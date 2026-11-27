@@ -211,9 +211,10 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
         if account is None or row is None or account.platform != row.agent:
             raise HTTPException(400, "This subscription account does not belong to the provider")
     if body.surface == "jarvis":
-        # Reopening the lead changes its seat only. A cached composer draft
-        # can carry an old mode, but the lead keeps its stored permissions.
-        from dodaios.agent_chat.lead import adopt_seat
+        # Dodaios keeps ONE endless conversation: "new chat" returns it with
+        # the picked model on its seat instead of opening a second chat.
+        # Reopening the lead changes its seat only; it keeps stored permissions.
+        from dodaios.agent_chat.lead import SeatBusy, adopt_seat
 
         try:
             lead = adopt_seat(
@@ -225,6 +226,8 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
                     "account_id": body.account_id,
                 },
             )
+        except SeatBusy as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if lead is not None:
