@@ -34,11 +34,13 @@ Decisions taken by the owner on 2026-11-28:
 - Sending a conversation with local content to Devin Cloud is asked once per thread and asked again only after new local turns.
 - In a folder with no remote repository, Devin Cloud asks and then allows the task, for work that does not need the folder's code.
 
+Decisions taken by the owner during clarification, 2026-11-28: a local approval request keeps the turn open; folder trust is asked again when the folder's Devin settings change; a quiet cloud turn frees the thread after 10 minutes. The owner left the other clarifications to the recommended defaults.
+
 Assumptions taken during specification, open to veto:
 
 - Dodaios finds the Devin CLI wherever Cognition's installers put it, including inside Devin Desktop, and offers to install it when it is missing, as it does for the other coding agents.
 - Signing in starts from Dodaios. On a computer with a screen it opens Devin's browser sign-in. On a server with no screen, the person pastes a sign-in token from another device.
-- A new thread on Devin starts in Devin's reads-only mode, the safest of the four.
+- A thread starts on Devin in Devin's reads-only mode, the safest of the four, also when it comes from another coding agent. One mode per thread serves both Devin entries.
 - One Devin sign-in serves the computer account Dodaios runs under, as the Devin CLI keeps it. Every thread on that Dodaios uses the account signed in there, and the connection screen always names it.
 - The model list for Devin comes from the models the person's Devin account offers. Devin Cloud has no model choice, because Devin chooses for its cloud sessions.
 - Devin Cloud works on the repository and branch of the thread's project folder. Dodaios never sends unpushed local changes on its own.
@@ -127,7 +129,7 @@ Assumptions taken during specification, open to veto:
 
 **Given** the rule that only a message from the person starts Devin's work
 **When** Dodaios checks whether Devin is installed and signed in, starts, restarts, opens or reopens a thread, or prepares an agent ahead of the first message as it does for other coding agents
-**Then** no Devin conversation and no cloud session is started or woken, no test or warm-up prompt is sent to Devin or Devin Cloud, and no credit is used
+**Then** no Devin conversation and no cloud session is started, loaded, resumed or woken, no test or warm-up prompt is sent to Devin or Devin Cloud, and no credit is used; the only things Dodaios may ask Devin then are whether it is installed and signed in, the account's name, its models, and the status of a cloud session it already knows
 
 ### AC-05 (US-02) — happy path
 
@@ -155,8 +157,8 @@ Assumptions taken during specification, open to veto:
 
 ### AC-09 (US-03) — cross-context
 
-**Given** a thread on Devin Cloud whose project folder has changes that were never pushed, or no remote repository
-**When** the person sends a task
+**Given** a thread on Devin Cloud whose project folder has changes that were never pushed (commits missing from the remote, uncommitted edits, new files that are not ignored, or a branch the remote does not have), no remote repository, or no project folder at all
+**When** the person sends a task that would start a new cloud session
 **Then** before any cloud session starts the person is told that Devin Cloud works only on what its repository holds (with no remote repository, that it will see none of this folder's files) and is asked to send the task anyway or cancel, cancelling starts nothing, and local changes are never sent on their own
 
 ### AC-10 (US-03) — error
@@ -175,25 +177,25 @@ Assumptions taken during specification, open to veto:
 
 **Given** the rule that a thread has at most one cloud session working at a time
 **When** a cloud session stays quiet for a long time (setting up its machine, a long build, asleep) or the turn that started it ended without a clear finish
-**Then** the thread does not report a failure for a session that is still working, says Devin Cloud is still working with its link, and the next message goes to that same cloud session instead of starting a second one
+**Then** the thread does not report a failure for a session that is still working; after 10 minutes with no news from Devin the turn ends as "Devin Cloud still working" with its link and the thread is free again; the next message goes to that same cloud session instead of starting a second one, and a cloud session counts as gone only when Devin reports it ended or failed
 
 ### AC-11c (US-03) — authorization
 
 **Given** a thread whose earlier turns ran locally, on Devin or on another coding agent, and so may hold file contents or command output from the computer
 **When** the person sends its first task to Devin Cloud, or a later one after new local turns
-**Then** the person is told the conversation so far will be sent to Cognition's service and chooses to send it or start the cloud session without it, nothing from those turns leaves the computer before that choice, and the choice holds for that thread, so a new cloud session after a Stop or a lost conversation follows it without asking again until new local turns happen
+**Then** the person is told the conversation so far will be sent to Cognition's service and chooses to send it or start the cloud session without it, nothing from those turns leaves the computer before that choice, and the choice holds for that thread, so a new cloud session after a Stop or a lost conversation follows it without asking again until new local turns happen; when a cloud session is still alive and new local turns happened since, the person chooses to send those turns to it or only the new message
 
 ### AC-12 (US-04) — authorization
 
 **Given** a thread on Devin in Devin's reads-only mode
 **When** Devin wants to edit a file or run a command
-**Then** the person sees what Devin wants to do and decides, a refused action is not done and Devin is told so, and nothing is approved for the person when they do not answer
+**Then** the person sees what Devin wants to do and decides, a refused action is not done and Devin is told so, and nothing is approved for the person when they do not answer: the turn stays open while the request waits, Stop refuses it and ends the turn, and after a restart of Dodaios the request is gone, the turn shows as interrupted and nothing was approved
 
 ### AC-12b (US-04) — happy path
 
 **Given** a thread on Devin, or on Devin Cloud where Devin accepts a mode for its cloud sessions
 **When** the person picks one of Devin's four modes (reads only, also edits, also what Devin's quick safety check judges safe, everything)
-**Then** each mode is explained in one line where it is picked, the mode applies from the next action Devin takes, and the thread keeps it after a restart; where Devin Cloud does not accept a mode, its entry says that its approvals follow the account's cloud settings instead
+**Then** each mode is explained in one line where it is picked, the mode applies from the next action Devin takes (also during a turn), the thread keeps one mode for both Devin entries and keeps it after a restart, and a thread that comes to Devin from another coding agent starts in reads-only; where Devin Cloud does not accept a mode, its entry says that its approvals follow the account's cloud settings instead
 
 ### AC-12c (US-04) — cross-context
 
@@ -204,12 +206,12 @@ Assumptions taken during specification, open to veto:
 ### AC-12d (US-04) — domain invariant violation
 
 **Given** the rule that a project's own Devin settings run nothing the person did not accept
-**When** the person starts the first Devin turn in a project folder whose own Devin settings start tools or allow commands
-**Then** before Devin starts, the person is told that this folder brings its own Devin settings and is asked to trust the folder or cancel, cancelling starts nothing, and the answer is remembered per folder
+**When** the person starts a turn on Devin in a project folder whose own Devin settings start tools or allow commands, and the folder is not trusted with those settings as they are now
+**Then** before Devin starts, the person is told that this folder brings its own Devin settings and is asked to trust the folder or cancel, cancelling starts nothing and holds for that turn only, a trust holds for that folder until its Devin settings change, and a change (after a pull or a checkout, say) asks again; Devin Cloud is not asked, because those settings act on Cognition's machine
 
 ### AC-13 (US-04) — domain invariant violation
 
-**Given** the rule that Devin works in the thread's project folder
+**Given** the rule that Devin, the local entry, works in the thread's project folder
 **When** a thread on Devin has no project folder, or its folder no longer exists
 **Then** no work starts and the person is asked to choose a folder
 
@@ -217,7 +219,7 @@ Assumptions taken during specification, open to veto:
 
 **Given** a turn on Devin in progress
 **When** the person presses Stop
-**Then** Devin stops, makes no further edits or commands, also from any part of Devin that keeps running in the background, the thread says the turn was stopped, and the next message continues the same Devin conversation
+**Then** Devin stops, makes no further edits or commands, also from any part of Devin that keeps running in the background, the commands it had already started (a server, a build) are ended too, the thread says the turn was stopped, and the next message continues the same Devin conversation
 
 ### AC-15 (US-05) — happy path
 
@@ -235,7 +237,7 @@ Assumptions taken during specification, open to veto:
 
 **Given** a turn on Devin Cloud in progress
 **When** Dodaios closes, crashes or the computer sleeps before the turn ends
-**Then** when the thread is next opened it says the cloud session may still be working, with its link, and the next message goes to that same cloud session instead of starting another
+**Then** when the thread is next opened it says the cloud session may still be working, with its link, what the session did meanwhile is filled into the thread as soon as Dodaios can read it without waking the session, or else with the next message, and the next message goes to that same cloud session instead of starting another
 
 ### AC-17 (US-06) — happy path
 
@@ -277,6 +279,7 @@ Assumptions taken during specification, open to veto:
 | Stop on Devin Cloud: cloud session confirmed ended, or the person warned | ≤ 15 s | one manual run on the owner's account, plus an automated test against a fake |
 | Credit used by connection checks, start-up, warm-up and reopened threads | 0 sessions started or woken, 0 prompts sent | automated test of AC-04 |
 | Cloud sessions working at once per thread | ≤ 1 | automated test of AC-11b and AC-16b |
+| A quiet cloud turn freeing the thread | after 10 min with no news from Devin | automated test against a fake |
 | Start-up cost of the feature without the Devin CLI | 0 ms added on the start-up path | start-up timing test |
 | Platform coverage of AC-01 to AC-18 | 3 of 3 (Windows, macOS, Linux) | automated tests per platform branch, plus one manual run on Windows |
 | Server with no screen | AC-19 passes, 0 attempts to open a browser | automated test |
