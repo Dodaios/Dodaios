@@ -17,7 +17,7 @@ A person who also pays for Devin has to leave Dodaios to use it. Devin's work th
 
 Devin works in two places. On the person's computer, Devin's command-line program edits the project's files like the other coding agents do. In the cloud, the same agent works in a cloud session on a machine Cognition runs, keeps going when the computer is closed, uses the account's credit and delivers its work as branches and pull requests. The owner wants both.
 
-The committed approach: two entries in a thread's agent picker, **Devin** and **Devin Cloud**, both signed in with the person's own Devin sign-in and driven through the Devin CLI. A turn shows Devin's work as it happens and ends when Devin finishes or waits for the person. Stop ends the work, and on Devin Cloud it ends the cloud session so it stops using credit.
+The committed approach: two entries in a thread's agent picker, **Devin** and **Devin Cloud**, both signed in with the person's own Devin sign-in and driven through the Devin CLI. A turn shows Devin's work as it happens and ends when Devin finishes or waits for the person. Stop ends local Devin's work. On Devin Cloud, Stop cancels the current reply; the current CLI cannot confirm that the cloud session ended, so the thread warns that it may keep working and using credit and links to its page for the person to end it.
 
 Decisions taken by the owner on 2026-11-28:
 
@@ -25,24 +25,24 @@ Decisions taken by the owner on 2026-11-28:
 - Two picker entries, not one entry with a switch.
 - Devin Cloud uses the Devin sign-in. The owner's first request said "the Devin API". When asked, the owner chose the sign-in over an API key, so a key-based connection is a non-goal of this version.
 - A turn ends when Devin finishes, waits for the person, or is stopped.
-- Stop ends the cloud session.
+- Stop on Devin Cloud cancels the current reply and warns that the cloud session may keep working and using credit; the person can end it on Devin's site. Only a confirmed close may be called an ended session.
 - The work ships in the owner's fork first and is then proposed to the upstream project.
 - Size L, route full.
-- What Devin may do without asking is chosen per thread among Devin's own four modes, not the thread permission steps the other coding agents use (the owner vetoed that assumption): reads only, also edits, also what Devin's quick safety check judges safe, or everything. Devin's approval requests appear in the thread.
+- What Devin may do without asking is chosen per thread among the modes Devin itself offers for the session, not the thread permission steps the other coding agents use (the owner vetoed that assumption). The protocol transcript of 2026-11-28 shows five: Ask (answers, no changes), Plan (plans, no changes), Code (writes and edits), Smart (also what Devin's own safety check judges safe) and Bypass (approves everything unless the organisation requires approval). Devin's approval requests appear in the thread.
 - When the project folder has changes that were never pushed, Devin Cloud asks before it starts rather than only warning.
-- After Stop on Devin Cloud, the next message starts a new cloud session that receives the conversation so far.
+- After Stop on Devin Cloud, the next message goes to the same cloud session while it may still exist; after a confirmed end, a new session receives the conversation so far as allowed by AC-11c.
 - Sending a conversation with local content to Devin Cloud is asked once per thread and asked again only after new local turns.
 - In a folder with no remote repository, Devin Cloud asks and then allows the task, for work that does not need the folder's code.
 
 Decisions taken by the owner during clarification, 2026-11-28: a local approval request keeps the turn open; folder trust is asked again when the folder's Devin settings change; a quiet cloud turn frees the thread after 10 minutes. The owner left the other clarifications to the recommended defaults.
 
-Decisions taken by the owner while confirming the flows, 2026-11-28: Devin's installer runs in the background with its progress shown, not in a visible terminal as for the other coding agents; moving a thread between Devin and Devin Cloud uses Devin's own handoff, which carries the repository, the branch, the conversation and the uncommitted changes, instead of sending the conversation again.
+Decisions taken by the owner while confirming the flows, 2026-11-28: Devin's installer runs in the background with its progress shown, not in a visible terminal as for the other coding agents; moving a thread between Devin and Devin Cloud uses Devin's own handoff only after its transfer behaviour is verified, otherwise it sends the conversation so far. The owner confirmed all seven flows and chose to keep Devin Cloud with the current Stop limitation shown explicitly.
 
 Assumptions taken during specification, open to veto:
 
 - Dodaios finds the Devin CLI wherever Cognition's installers put it, including inside Devin Desktop, and offers to install it when it is missing, as it does for the other coding agents.
 - Signing in starts from Dodaios. On a computer with a screen it opens Devin's browser sign-in. On a server with no screen, the person pastes a sign-in token from another device.
-- A thread starts on Devin in Devin's reads-only mode, the safest of the four, also when it comes from another coding agent. One mode per thread serves both Devin entries.
+- A thread starts on Devin in Devin's Ask mode (no changes), the safest Devin offers, also when it comes from another coding agent. One mode per thread serves both Devin entries.
 - One Devin sign-in serves the computer account Dodaios runs under, as the Devin CLI keeps it. Every thread on that Dodaios uses the account signed in there, and the connection screen always names it.
 - The model list for Devin comes from the models the person's Devin account offers. Devin Cloud has no model choice, because Devin chooses for its cloud sessions.
 - Devin Cloud works on the repository and branch of the thread's project folder. Dodaios never sends unpushed local changes on its own.
@@ -52,7 +52,7 @@ Assumptions taken during specification, open to veto:
 ## 2. Goals
 
 - A person who has Devin can work with it inside a Dodaios thread, locally or in the cloud, without opening another app.
-- The person keeps control of what Devin does and of the credit it uses: nothing runs without their message, and Stop always stops.
+- The person controls when Devin starts and sees the credit risk when stopping Devin Cloud: nothing starts without their message, local Stop ends local work, and cloud Stop cancels the reply with a warning and a link to end the session.
 - Devin behaves like the other coding agents: the same picker, approval cards, stopping, continuing and switching, on every supported operating system, with Devin's own modes deciding what it may do without asking.
 
 ## 3. Non-goals
@@ -92,8 +92,8 @@ Assumptions taken during specification, open to veto:
 ### US-05: Stop Devin
 
 **As a** person
-**I want** Stop to end Devin's work at once
-**So that** a wrong task wastes neither my files nor my credit
+**I want** Stop to end local work and cancel a cloud reply with a clear session warning
+**So that** I can prevent further local edits and know when I must end a cloud session on Devin's site to stop credit use
 
 ### US-06: Continue and switch
 
@@ -185,19 +185,19 @@ Assumptions taken during specification, open to veto:
 
 **Given** a thread whose earlier turns ran locally, on Devin or on another coding agent, and so may hold file contents or command output from the computer
 **When** the person sends its first task to Devin Cloud, or a later one after new local turns
-**Then** the person is told the conversation so far will be sent to Cognition's service and chooses to send it or start the cloud session without it, nothing from those turns leaves the computer before that choice, and the choice holds for that thread, so a new cloud session after a Stop or a lost conversation follows it without asking again until new local turns happen; when a cloud session is still alive and new local turns happened since, the person chooses to send those turns to it or only the new message
+**Then** the person is told the conversation so far will be sent to Cognition's service and chooses to send it or start the cloud session without it, nothing from those turns leaves the computer before that choice, and the choice holds for that thread, so a new cloud session after a confirmed end or a lost conversation follows it without asking again until new local turns happen; when a cloud session is still alive and new local turns happened since, the person chooses to send those turns to it or only the new message
 
 ### AC-12 (US-04) — authorization
 
-**Given** a thread on Devin in Devin's reads-only mode
+**Given** a thread on Devin in Devin's Ask mode
 **When** Devin wants to edit a file or run a command
 **Then** the person sees what Devin wants to do and decides, a refused action is not done and Devin is told so, and nothing is approved for the person when they do not answer: the turn stays open while the request waits, Stop refuses it and ends the turn, and after a restart of Dodaios the request is gone, the turn shows as interrupted and nothing was approved
 
 ### AC-12b (US-04) — happy path
 
 **Given** a thread on Devin, or on Devin Cloud where Devin accepts a mode for its cloud sessions
-**When** the person picks one of Devin's four modes (reads only, also edits, also what Devin's quick safety check judges safe, everything)
-**Then** each mode is explained in one line where it is picked, the mode applies from the next action Devin takes (also during a turn), the thread keeps one mode for both Devin entries and keeps it after a restart, and a thread that comes to Devin from another coding agent starts in reads-only; where Devin Cloud does not accept a mode, its entry says that its approvals follow the account's cloud settings instead
+**When** the person picks one of the modes Devin offers (today Ask, Plan, Code, Smart, Bypass)
+**Then** each mode is explained in one line where it is picked, the mode applies from the next action Devin takes (also during a turn), the thread keeps one mode for both Devin entries and keeps it after a restart, a mode Devin stops offering falls back to Ask with a notice, and a thread that comes to Devin from another coding agent starts in Ask; where Devin Cloud does not accept a mode, its entry says that its approvals follow the account's cloud settings instead
 
 ### AC-12c (US-04) — cross-context
 
@@ -227,13 +227,13 @@ Assumptions taken during specification, open to veto:
 
 **Given** a turn on Devin Cloud in progress
 **When** the person presses Stop
-**Then** the cloud session is ended so it stops using credit, the thread says it ended only once Devin confirms it and keeps the link to its page, and the next message starts a new cloud session that receives the conversation so far, as the thread's choice in AC-11c allows
+**Then** the current reply is cancelled, the thread warns within 15 seconds that the cloud session may keep working and using credit, keeps the link to its page so the person can end it there, and does not claim the session ended without confirmation; while the session may still exist, the next message goes to that same session rather than starting a second one
 
-### AC-16 (US-05) — error
+### AC-16 (US-05) — alternate path
 
-**Given** a turn on Devin Cloud whose cloud session Devin does not confirm as ended after the person pressed Stop
-**When** the confirmation does not come
-**Then** the thread never says the session ended, the person is told it may still be working and using credit, with the link to end it on Devin's site, and the next message goes to that same cloud session instead of starting a second one, unless Devin then reports it ended
+**Given** a turn on Devin Cloud after the person pressed Stop
+**When** Devin later confirms the cloud session ended, or the person ends it on Devin's site and Devin reports that end
+**Then** the thread records the confirmed end, keeps the link, and the next message may start a new cloud session with the conversation so far, subject to the choice in AC-11c; without that confirmation AC-15's warning and same-session rule remain in force
 
 ### AC-16b (US-05) — error
 
@@ -257,7 +257,7 @@ Assumptions taken during specification, open to veto:
 
 **Given** a thread whose last turn ran on Devin in a project folder with uncommitted changes, or on Devin Cloud
 **When** the person switches it between Devin and Devin Cloud
-**Then** the work moves with Devin's own handoff, carrying the repository, the branch, the conversation and the uncommitted changes; going to the cloud, the person is first told that the uncommitted changes and the conversation will go to Cognition's service and confirms or cancels, cancelling moves nothing; coming back from the cloud, the cloud session's work arrives on the local branch; and where a handoff is not possible the person is told and the conversation so far is sent instead, as in AC-18
+**Then** Devin's own handoff is used only where its transfer behaviour has been verified for that direction and this session supports it; before any uncommitted changes or conversation go to Cognition's service the person sees what will be sent and confirms or cancels, and cancelling moves nothing; when handoff is unavailable or unverified, the person is told that only the conversation so far is sent, and uncommitted changes are not claimed to move automatically or pushed by Dodaios
 
 ### AC-19 (US-07) — authorization
 
@@ -284,7 +284,7 @@ Assumptions taken during specification, open to veto:
 | Dodaios' own time from send to the task reaching Devin, p95 (Devin's start-up and model time excluded) | ≤ 1500 ms | timed over 20 turns against a fake Devin |
 | A Devin message or step reaching the thread after Dodaios receives it, p95 | ≤ 500 ms | same timed run |
 | Stop on Devin: no further edit or command after Stop, background part of Devin included | ≤ 5 s | automated test against a fake Devin that keeps a background part, plus one manual run on Windows |
-| Stop on Devin Cloud: cloud session confirmed ended, or the person warned | ≤ 15 s | one manual run on the owner's account, plus an automated test against a fake |
+| Stop on Devin Cloud: reply cancelled, warning and session link shown | ≤ 15 s | one manual run on the owner's account, plus an automated test against a fake |
 | Credit used by connection checks, start-up, warm-up and reopened threads | 0 sessions started or woken, 0 prompts sent | automated test of AC-04 |
 | Cloud sessions working at once per thread | ≤ 1 | automated test of AC-11b and AC-16b |
 | A quiet cloud turn freeing the thread | after 10 min with no news from Devin | automated test against a fake |
@@ -301,27 +301,27 @@ Throughput and availability: not applicable. Each turn is one person's action on
 - **Personal data touched:** nothing new is stored by Dodaios apart from each thread's reference to its Devin conversation and the link to its cloud session. The Devin sign-in stays in the Devin CLI's own store, and Dodaios neither reads nor copies it.
 - **AuthZ/AuthN impact:** Devin acts with the one Devin account signed in for the computer account Dodaios runs under. Every Devin thread on that Dodaios uses it, the entries name it, and only someone allowed to change Dodaios' settings may sign it in or out (AC-19b). Devin's own mode, chosen per thread, governs its edits and commands, and Devin's approval requests are answered in the thread (AC-12 to AC-12c). A project's own Devin settings run nothing before the person trusts the folder (AC-12d).
 - **Abuse cases:**
-  - Instructions planted in a repository make Devin run a harmful command: in reads-only mode, the default, the person sees the command before it runs. The everything mode stays an explicit choice of the person.
+  - Instructions planted in a repository make Devin run a harmful command: in Ask mode, the default, Devin makes no change and the person sees the command before it runs. The everything mode stays an explicit choice of the person.
   - A repository's own Devin settings start a tool when the session opens, before any approval: the folder must be trusted first (AC-12d).
-  - Spend runs away (warm-up prompts, retries, forgotten or duplicate cloud sessions): nothing starts, wakes or retries a cloud session on its own (AC-04, AC-10), a thread never runs two (AC-11b), and Stop ends one or warns that it could not (AC-15, AC-16, AC-16b).
+  - Spend runs away (warm-up prompts, retries, forgotten or duplicate cloud sessions): nothing starts, wakes or retries a cloud session on its own (AC-04, AC-10), a thread never runs two (AC-11b), and Stop cancels the reply while warning that the cloud session may keep using credit (AC-15, AC-16, AC-16b).
   - Unpushed or secret local data reaches the cloud: local changes are never sent on their own (AC-09), and a conversation holding local content is sent only after the person chooses it (AC-11c).
   - The sign-in token leaks through the server flow: it is never shown back, logged, stored by Dodaios or left readable by other programs (AC-19).
-  - A checkout of a pull request from outside the repository, opened in a thread, makes Devin run its code: the folder trust question (AC-12d) and Devin's reads-only default reduce this, as the thread permission does for the other coding agents. Refusing such checkouts outright is the developer preview tool's job and stays out of scope here.
+  - A checkout of a pull request from outside the repository, opened in a thread, makes Devin run its code: the folder trust question (AC-12d) and Devin's Ask default reduce this, as the thread permission does for the other coding agents. Refusing such checkouts outright is the developer preview tool's job and stays out of scope here.
 - **Security review:** Required. A new external service receives code, and a new agent process can edit files and run commands.
 
 ## 7. Metrics / KPIs
 
 - **Devin turns that end without a Dodaios-side error** — baseline: 0 (no Devin turns today), target: ≥ 95% of the owner's Devin and Devin Cloud turns within 30 days of shipping.
-- **Cloud sessions left working after Stop** — baseline: not measurable today, target: 0 in the owner's first 30 days, checked against the session list on Devin's site.
+- **Cloud Stop actions that show the session warning and link within 15 seconds** — baseline: 0 (no Devin Cloud turns today), target: 100% in the owner's first 30 days, checked in the thread against the session list on Devin's site.
 - **Time from "connect Devin" to a first answer in a thread** — baseline: not possible today, target: ≤ 5 minutes on the owner's Windows computer, Devin CLI already installed, timed once.
 - **Threads where the owner uses Devin or Devin Cloud** — baseline: 0, target: ≥ 3 different threads within 14 days of shipping.
 
 ## 8. Open questions
 
-- [ ] Does Devin's cloud connection end the cloud session on Stop, or only the current reply, and does it confirm the end? Default now: Dodaios reports an ended session only on Devin's confirmation; without one, AC-16's warning applies. — owner: Tech Lead, due: before sdd:design records its decisions
-- [ ] Do Devin's four modes and its approval requests reach the thread for Devin Cloud too? Default now: the mode applies to Devin Cloud when Devin accepts it there; if it does not, the Devin Cloud entry says its approvals follow the account's cloud settings. — owner: Tech Lead, due: before sdd:design records its decisions
-- [ ] How is a cloud session told which repository and branch to work on when it starts from Dodaios? Default now: the thread folder's remote and current branch go into the task's opening context. — owner: Tech Lead, due: before sdd:design records its decisions
-- [ ] Can Devin's handoff between the local agent and a cloud session be started by Dodaios, in both directions, and what does it leave on the local branch? Default now: when it cannot, AC-18b's fallback sends the conversation so far. — owner: Tech Lead, due: before sdd:design records its decisions
-- [ ] Can Dodaios' own tools be offered to Devin for one thread without changing the project's own Devin settings files? Default now: Devin gets Dodaios' tools only if that is possible without writing into the project; otherwise Devin works with its own tools in this version. — owner: Tech Lead, due: before sdd:tasks
+- [x] Does Devin's cloud connection end the cloud session on Stop? Resolved 2026-11-28 by the protocol transcript and owner choice: the cloud connection offers no close or delete (only listing sessions), so Stop cancels the current reply and AC-15's warning, with the link to end the session in Devin, applies. The local agent offers a forced close.
+- [ ] Do Devin's modes and its approval requests reach the thread for Devin Cloud too? Partly answered 2026-11-28: the cloud connection advertises a local approval mode and a local tools approver, but modes appear only once a session exists, and the probe opened none. Default stays: the mode applies when Devin Cloud accepts it; otherwise its entry says approvals follow the account's cloud settings. — owner: Tech Lead, due: first acceptance run on Devin Cloud
+- [x] How is a cloud session told which repository and branch to work on? Resolved 2026-11-28: the cloud connection accepts a repository mention in the prompt; Dodaios sends the thread folder's remote as that mention and names the current branch in the opening context.
+- [x] Can Dodaios start Devin's handoff? Resolved 2026-11-28: the local agent offers a `handoff` command (local to cloud) and a pickup capability (cloud to local); Dodaios sends the command as the turn's prompt. What it leaves on the local branch is checked in the acceptance run; AC-18b's fallback still covers a failed handoff.
+- [x] Can Dodaios' own tools be offered to Devin for one thread? Resolved 2026-11-28: the local agent takes HTTP and SSE tool servers per session, the cloud connection takes none. This version keeps Devin on its own tools (no session gets Dodaios' tools); offering them to local Devin is a later feature. The local agent also loads the person's own global Devin tool servers and skills, which is Devin's own behaviour and not changed.
 - [ ] Which Devin plans allow the local Devin CLI and cloud sessions through the Devin sign-in? Default now: Dodaios shows Devin's own refusal (AC-10) and promises nothing per plan. — owner: GVRO, due: before the acceptance run
 - [ ] Will the upstream project accept a new agent named after a third-party product, given the repository's rule against naming other coding agents' products? Default now: the fork ships it; the upstream proposal reads that rule with the trademark page, which allows a third-party name only to identify what an integration connects to, as the existing coding agents' names do. — owner: GVRO, due: before the upstream pull request
