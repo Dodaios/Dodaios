@@ -44,6 +44,10 @@ Each runner has its own permission ladder (`dodaios/agent_chat/permissions.py`).
 **Neutral**
 - Where Devin Cloud does not accept a mode, the entry says its approvals follow the account's cloud settings (AC-12b).
 
+## Probe result (2026-11-28)
+
+Over ACP the local agent offers five session modes, not the CLI's four permission modes: ask, plan, accept-edits (shown as Code), smart and bypass, set with `session/set_mode`. The ladder is those five, ask is the default, and the planner reads the modes each session offers, so a mode Devin drops falls back to ask with a notice. The model is a separate session config option.
+
 ## Links
 
 - Spec: [spec.md](../spec.md)
