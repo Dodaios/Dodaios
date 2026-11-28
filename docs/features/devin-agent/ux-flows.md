@@ -13,7 +13,7 @@ updated_at: "2026-11-28"
 - **Posture:** desktop-first. Dodaios is a desktop app that shows its web interface in a window, and remote viewers reach the same interface from a browser on another device. `docs/design-system.md` does not exist yet, so this follows the app's existing practice.
 - Devin and Devin Cloud enter through the places every coding agent already uses: the thread's agent picker, the Install action in that picker, and the sign-in list under Settings for subscription accounts. No new page is added.
 - Deviation, by the owner's choice: Devin's installer runs in the background with its progress shown in the picker, not in a visible terminal as for the other coding agents.
-- Moving a thread between Devin and Devin Cloud uses Devin's own handoff (repository, branch, conversation and uncommitted changes), confirmed in the cloud send dialog when it goes to the cloud.
+- Moving a thread between Devin and Devin Cloud uses Devin's own handoff only after its transfer behaviour has been verified for that direction. Otherwise the thread sends the conversation so far and says that uncommitted changes did not move.
 - Every question Devin's work raises before it starts (folder trust, unpushed changes, sending the conversation to the cloud) is a dialog in the thread that blocks the send until it is answered. Cancelling one starts nothing.
 - Every notice that does not need an answer (still working, could not confirm the end, account limit, a pull request) is a line in the thread's conversation, next to the turn it belongs to.
 - External pages (Devin's sign-in, a cloud session's page, a pull request) always open in the person's own browser, never inside Dodaios.
@@ -29,7 +29,7 @@ updated_at: "2026-11-28"
 | SCR-05 | Thread conversation | Devin's answer and steps as they come, the turn's end, notices, cloud session and pull-request links | Send from SCR-01 | Approval SCR-06; links to SCR-11; next message in SCR-01 |
 | SCR-06 | Approval card in the thread | Approve or refuse an edit or command Devin asks for | Devin asks during a turn shown in SCR-05 | Back to SCR-05, turn continues or ends |
 | SCR-07 | Folder trust dialog | Trust this folder's own Devin settings, or cancel | Send on Devin in a folder with untrusted Devin settings | SCR-05 if trusted; SCR-01 if cancelled |
-| SCR-08 | Cloud send dialog | Before a cloud session starts: unpushed changes or no remote, whether the conversation so far may go to the cloud, and confirming a handoff that carries uncommitted changes | Send on Devin Cloud when one of those holds | SCR-05 if sent; SCR-01 if cancelled |
+| SCR-08 | Cloud send dialog | Before a cloud session starts: unpushed changes or no remote, whether the conversation so far may go to the cloud, and confirming exactly what a verified handoff would carry | Send on Devin Cloud when one of those holds | SCR-05 if sent; SCR-01 if cancelled |
 | SCR-09 | Install progress | Cognition's installer runs in the background, its progress and its result shown | Install in SCR-01's picker | Back to SCR-01, entries re-checked |
 | SCR-10 | Folder chooser | Pick a project folder for a thread on Devin | Send on Devin with no folder or a missing one | Back to SCR-01 |
 | SCR-11 | Cloud session or pull request page (external) | See or end a cloud session, read a pull request | Links in SCR-05 | Back to Dodaios |
@@ -89,7 +89,7 @@ The person picks Devin in the composer, with one of Devin's modes and a model fr
 
 ```mermaid
 flowchart TD
-    A["SCR-01 pick Devin Cloud, write a task"] --> B{"A cloud session of this thread is still working?"}
+    A["SCR-01 pick Devin Cloud, write a task"] --> B{"A cloud session of this thread may still exist?"}
     B -->|yes| C{"New local turns since?"}
     C -->|yes| D["SCR-08 send those turns to it, or only the message"]
     C -->|no| E["SCR-05 message goes to the same cloud session"]
@@ -113,13 +113,13 @@ flowchart TD
     I -->|session page link| N["SCR-11 cloud session page"]
 ```
 
-The person picks Devin Cloud and writes a task. If a cloud session of this thread is still working (or asleep, waiting for them), the message goes to that same session; when local turns happened since, the cloud send dialog first asks whether to send those turns too or only the message. Otherwise a new cloud session would start, and the cloud send dialog appears first if the folder has unpushed changes, has no remote or there is no folder, or if earlier local turns have not yet been allowed to go to the cloud. Cancelling starts nothing; Dodaios never sends local changes on its own. Once the session starts, the thread links to its page and Devin's messages arrive as they come, with a link for each pull request Devin opens. The turn ends when Devin finishes or waits for the person, after 10 minutes with no news ("Devin Cloud still working", with the link, the thread free again), or when the account hits a limit (no cloud access, no credit, payment, usage limit), shown as an account limit and never retried on its own.
+The person picks Devin Cloud and writes a task. If a cloud session of this thread may still exist (working, asleep, waiting for them, or after Stop without a confirmed end), the message goes to that same session; when local turns happened since, the cloud send dialog first asks whether to send those turns too or only the message. Otherwise a new cloud session would start, and the cloud send dialog appears first if the folder has unpushed changes, has no remote or there is no folder, or if earlier local turns have not yet been allowed to go to the cloud. Cancelling starts nothing; Dodaios never sends local changes on its own. Once the session starts, the thread links to its page and Devin's messages arrive as they come, with a link for each pull request Devin opens. The turn ends when Devin finishes or waits for the person, after 10 minutes with no news ("Devin Cloud still working", with the link, the thread free again), or when the account hits a limit (no cloud access, no credit, payment, usage limit), shown as an account limit and never retried on its own.
 
 ### Flow: US-04 — Decide what Devin may do
 
 ```mermaid
 flowchart TD
-    A["SCR-01 Devin mode, reads only by default"] -->|pick another mode| B["SCR-01 mode explained in one line"]
+    A["SCR-01 Devin mode, Ask by default"] -->|pick another mode| B["SCR-01 mode explained in one line"]
     B --> C["SCR-05 applies from Devin's next action"]
     A --> C
     C -->|Devin wants to edit or run a command beyond the mode| D["SCR-06 approval card"]
@@ -133,7 +133,7 @@ flowchart TD
     I -->|person answers later| C
 ```
 
-A thread starts on Devin in Devin's reads-only mode, also when it comes from another coding agent, and one mode serves both Devin entries. Picking another mode shows a one-line explanation; the new mode applies from Devin's next action, also mid-turn, and stays after a restart. Where Devin Cloud does not accept a mode, its entry says its approvals follow the account's cloud settings. When Devin wants to do something its mode does not allow, the approval card shows what it wants to do. Approve lets it go on; refuse skips the action and Devin is told. With no answer the card waits and the turn stays open; Stop refuses it and stops the turn; a restart of Dodaios drops the request, the turn shows as interrupted and nothing was approved. On Devin Cloud, a request while the person is away leaves the session waiting, shown in the thread, until the person answers.
+A thread starts on Devin in Devin's Ask mode (no changes), also when it comes from another coding agent, and one mode serves both Devin entries. Picking another mode shows a one-line explanation; the new mode applies from Devin's next action, also mid-turn, and stays after a restart. Where Devin Cloud does not accept a mode, its entry says its approvals follow the account's cloud settings. When Devin wants to do something its mode does not allow, the approval card shows what it wants to do. Approve lets it go on; refuse skips the action and Devin is told. With no answer the card waits and the turn stays open; Stop refuses it and stops the turn; a restart of Dodaios drops the request, the turn shows as interrupted and nothing was approved. On Devin Cloud, a request while the person is away leaves the session waiting, shown in the thread, until the person answers.
 
 ### Flow: US-05 — Stop Devin
 
@@ -141,18 +141,17 @@ A thread starts on Devin in Devin's reads-only mode, also when it comes from ano
 flowchart TD
     A["SCR-05 a turn in progress"] -->|Stop on Devin| B["SCR-05 Devin, its background part and the commands it started all end"]
     B --> C["SCR-05 turn stopped, next message continues the same conversation"]
-    A -->|Stop on Devin Cloud| D{"Devin confirms the session ended?"}
-    D -->|yes| E["SCR-05 session ended, link kept"]
-    E --> F["SCR-01 next message starts a new cloud session with the conversation so far"]
-    D -->|no confirmation| G["SCR-05 may still be working and using credit, link to end it"]
+    A -->|Stop on Devin Cloud| G["SCR-05 reply cancelled; session may still work and use credit, link to end it"]
     G -->|end it on Devin's site| H["SCR-11 cloud session page"]
-    G --> I["SCR-01 next message goes to the same session"]
+    G -->|no confirmed end| I["SCR-01 next message goes to the same session"]
+    H -->|Devin confirms end| E["SCR-05 session ended, link kept"]
+    E --> F["SCR-01 next message may start a new session after cloud send choice"]
     J["Dodaios closed, crashed or asleep during a cloud turn"] --> K["SCR-05 on reopen: may still be working, with link"]
     K --> L["SCR-05 what the session did is filled in when it can be read without waking it"]
     L --> I
 ```
 
-Stop on Devin ends Devin, any part of it that runs in the background and the commands it had started, so no further edit or command happens; the thread says the turn stopped and the next message continues the same conversation. Stop on Devin Cloud asks Devin to end the cloud session. The thread says it ended only once Devin confirms; the link stays, and the next message starts a new cloud session that receives the conversation so far, as the thread's earlier choice allows. Without a confirmation the thread warns that the session may still be working and using credit, links to its page to end it there, and the next message goes to that same session. If Dodaios closes, crashes or the computer sleeps during a cloud turn, reopening the thread shows the same warning and link, fills in what the session did once it can be read without waking it (or else with the next message), and the next message goes to that same session.
+Stop on Devin ends Devin, any part of it that runs in the background and the commands it had started, so no further edit or command happens; the thread says the turn stopped and the next message continues the same conversation. Stop on Devin Cloud cancels the current reply and warns that the session may still be working and using credit, with a link to end it on Devin's site. The current cloud connection offers no close operation. Without a confirmed end, the next message goes to that same session. Once Devin confirms an end, the thread records it and a later message may start a new session after the cloud send choice. If Dodaios closes, crashes or the computer sleeps during a cloud turn, reopening the thread shows the warning and link, fills in what the session did once it can be read without waking it (or else with the next message), and the next message goes to that same session.
 
 ### Flow: US-06 — Continue and switch
 
@@ -163,11 +162,11 @@ flowchart TD
     C -->|yes| D["SCR-05 continues the same Devin conversation"]
     C -->|no| E["SCR-05 new conversation with the history, person told"]
     B -->|between Devin and Devin Cloud| K{"Devin handoff possible?"}
-    K -->|yes, to the cloud| L["SCR-08 uncommitted changes and conversation go to the cloud: confirm or cancel"]
-    L -->|confirm| M["SCR-05 cloud session continues the work on the same branch"]
+    K -->|verified for this direction, to the cloud| L["SCR-08 states exactly what goes to the cloud: confirm or cancel"]
+    L -->|confirm| M["SCR-05 handoff continues verified work on the same branch"]
     L -->|cancel| A
-    K -->|yes, back to local| N["SCR-05 cloud work arrives on the local branch"]
-    K -->|no| O["SCR-05 told why"]
+    K -->|verified for this direction, back to local| N["SCR-05 verified handoff brings cloud work to the local branch"]
+    K -->|unavailable or unverified| O["SCR-05 told only conversation moves; local changes require separate transfer"]
     O --> F
     B -->|switched from another coding agent| F{"Going to Devin Cloud with local turns not yet allowed?"}
     F -->|yes| G["SCR-08 cloud send dialog"]
@@ -178,7 +177,7 @@ flowchart TD
     H -->|Devin Cloud| J["SCR-05 told local edits are in its repository only once pushed"]
 ```
 
-The next message in a thread, also after Dodaios restarted, continues the same Devin conversation when the entry is the same; if Devin no longer has it, a new one starts with the conversation so far and the person is told. Switching between Devin and Devin Cloud uses Devin's own handoff, which carries the repository, the branch, the conversation and the uncommitted changes. Going to the cloud, the cloud send dialog first says that the uncommitted changes and the conversation will go to Cognition's service; confirming moves the work, cancelling moves nothing. Coming back, the cloud session's work arrives on the local branch. When a handoff is not possible the person is told why and the thread falls back to sending the conversation so far. Switching from another coding agent to Devin or Devin Cloud gives the next turn the conversation so far. Going to Devin Cloud with local turns not yet allowed to the cloud opens the cloud send dialog first: send them, start without them, or cancel. Devin Cloud is also told that edits made locally reach its repository only once pushed.
+The next message in a thread, also after Dodaios restarted, continues the same Devin conversation when the entry is the same; if Devin no longer has it, a new one starts with the conversation so far and the person is told. Switching between Devin and Devin Cloud uses Devin's own handoff only after its transfer behaviour has been verified for that direction and this session supports it. Going to the cloud, the cloud send dialog states exactly what would leave the computer; confirming sends it, cancelling moves nothing. A verified pickup may bring cloud work to the local branch. When handoff is unavailable or unverified, the person is told that only the conversation so far moves; Dodaios does not claim uncommitted changes moved or push them. Switching from another coding agent to Devin or Devin Cloud gives the next turn the conversation so far. Going to Devin Cloud with local turns not yet allowed to the cloud opens the cloud send dialog first: send them, start without them, or cancel. Devin Cloud is also told that edits made locally reach its repository only once pushed.
 
 ### Flow: US-07 — Use Devin on a server with no screen
 
@@ -219,8 +218,8 @@ A remote viewer of a Dodaios server with no screen opens the subscription accoun
 | AC-12d | Flow US-02 → SCR-07 folder trust dialog | |
 | AC-13 | Flow US-02 → SCR-10 folder chooser | |
 | AC-14 | Flow US-05 → Stop on Devin | |
-| AC-15 | Flow US-05 → Devin confirms → new session next | |
-| AC-16 | Flow US-05 → no confirmation → warning and link | |
+| AC-15 | Flow US-05 → reply cancelled → warning and link; same session next | |
+| AC-16 | Flow US-05 → later confirmed end → new session may start | |
 | AC-16b | Flow US-05 → Dodaios closed during a cloud turn | |
 | AC-17 | Flow US-06 → same entry → still has it, or new with history | |
 | AC-18 | Flow US-06 → switched from another agent → conversation so far; Devin Cloud told about pushes | |
