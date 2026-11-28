@@ -36,6 +36,8 @@ Decisions taken by the owner on 2026-11-28:
 
 Decisions taken by the owner during clarification, 2026-11-28: a local approval request keeps the turn open; folder trust is asked again when the folder's Devin settings change; a quiet cloud turn frees the thread after 10 minutes. The owner left the other clarifications to the recommended defaults.
 
+Decisions taken by the owner while confirming the flows, 2026-11-28: Devin's installer runs in the background with its progress shown, not in a visible terminal as for the other coding agents; moving a thread between Devin and Devin Cloud uses Devin's own handoff, which carries the repository, the branch, the conversation and the uncommitted changes, instead of sending the conversation again.
+
 Assumptions taken during specification, open to veto:
 
 - Dodaios finds the Devin CLI wherever Cognition's installers put it, including inside Devin Desktop, and offers to install it when it is missing, as it does for the other coding agents.
@@ -117,7 +119,7 @@ Assumptions taken during specification, open to veto:
 
 **Given** a computer without the Devin CLI
 **When** the person opens the agent picker
-**Then** Devin and Devin Cloud show as not installed, the person is offered Cognition's installer for their operating system, and no turn can start on them until one is found
+**Then** Devin and Devin Cloud show as not installed, the person is offered Cognition's installer for their operating system, which runs in the background with its progress shown and ends in a clear success or a reason it failed, and no turn can start on them until one is found
 
 ### AC-03 (US-01) — error
 
@@ -251,6 +253,12 @@ Assumptions taken during specification, open to veto:
 **When** the person switches it to Devin or Devin Cloud between turns, or between those two
 **Then** the next turn receives the conversation so far (for Devin Cloud, after the choice in AC-11c), and Devin Cloud is told that edits made locally are only in its repository once pushed
 
+### AC-18b (US-06) — cross-context
+
+**Given** a thread whose last turn ran on Devin in a project folder with uncommitted changes, or on Devin Cloud
+**When** the person switches it between Devin and Devin Cloud
+**Then** the work moves with Devin's own handoff, carrying the repository, the branch, the conversation and the uncommitted changes; going to the cloud, the person is first told that the uncommitted changes and the conversation will go to Cognition's service and confirms or cancels, cancelling moves nothing; coming back from the cloud, the cloud session's work arrives on the local branch; and where a handoff is not possible the person is told and the conversation so far is sent instead, as in AC-18
+
 ### AC-19 (US-07) — authorization
 
 **Given** a Dodaios server with no screen, used by a remote viewer
@@ -313,6 +321,7 @@ Throughput and availability: not applicable. Each turn is one person's action on
 - [ ] Does Devin's cloud connection end the cloud session on Stop, or only the current reply, and does it confirm the end? Default now: Dodaios reports an ended session only on Devin's confirmation; without one, AC-16's warning applies. — owner: Tech Lead, due: before sdd:design records its decisions
 - [ ] Do Devin's four modes and its approval requests reach the thread for Devin Cloud too? Default now: the mode applies to Devin Cloud when Devin accepts it there; if it does not, the Devin Cloud entry says its approvals follow the account's cloud settings. — owner: Tech Lead, due: before sdd:design records its decisions
 - [ ] How is a cloud session told which repository and branch to work on when it starts from Dodaios? Default now: the thread folder's remote and current branch go into the task's opening context. — owner: Tech Lead, due: before sdd:design records its decisions
+- [ ] Can Devin's handoff between the local agent and a cloud session be started by Dodaios, in both directions, and what does it leave on the local branch? Default now: when it cannot, AC-18b's fallback sends the conversation so far. — owner: Tech Lead, due: before sdd:design records its decisions
 - [ ] Can Dodaios' own tools be offered to Devin for one thread without changing the project's own Devin settings files? Default now: Devin gets Dodaios' tools only if that is possible without writing into the project; otherwise Devin works with its own tools in this version. — owner: Tech Lead, due: before sdd:tasks
 - [ ] Which Devin plans allow the local Devin CLI and cloud sessions through the Devin sign-in? Default now: Dodaios shows Devin's own refusal (AC-10) and promises nothing per plan. — owner: GVRO, due: before the acceptance run
 - [ ] Will the upstream project accept a new agent named after a third-party product, given the repository's rule against naming other coding agents' products? Default now: the fork ships it; the upstream proposal reads that rule with the trademark page, which allows a third-party name only to identify what an integration connects to, as the existing coding agents' names do. — owner: GVRO, due: before the upstream pull request
