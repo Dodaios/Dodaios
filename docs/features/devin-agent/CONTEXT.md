@@ -14,7 +14,7 @@ updated_at: "2026-11-28"
 - Devin conversation — Devin's own record of one thread's exchange with Devin or with Devin Cloud, which lets the next turn continue where the last one stopped. A thread keeps at most one per entry.
 - Cloud session — the Devin Cloud work unit a Devin conversation runs in. It has its own page on Devin's site, uses the account's credit while it works, and can open pull requests.
 - Credit — what the person's Devin plan counts usage in (ACUs, quota or on-demand usage, depending on the plan). Dodaios shows what Devin reports and never estimates it.
-- Devin mode — what Devin may do without asking in one thread, shared by both Devin entries, one of Devin's own four: reads only (the default), also edits, also what Devin's quick safety check judges safe, or everything. NOT the permission steps the other coding agents use.
+- Devin mode — what Devin may do without asking in one thread, shared by both Devin entries, one of the modes Devin offers for the session: Ask (the default, no changes), Plan, Code, Smart or Bypass. NOT the permission steps the other coding agents use.
 - Folder trust — the person's remembered acceptance that a project folder's own Devin settings (tools it starts, commands it allows) may take effect on the computer running Dodaios. Asked before Devin works there, and asked again when those settings change. NOT asked for Devin Cloud.
 - Person — someone using Dodaios on the computer where it runs, as in the rest of the product.
 - Remote viewer — someone using Dodaios from another device than the one it runs on, including any use of a server with no screen.
