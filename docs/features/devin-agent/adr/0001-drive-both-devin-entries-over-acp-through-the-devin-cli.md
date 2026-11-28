@@ -26,7 +26,7 @@ Dodaios must show Devin's work in a thread (text, steps, tool calls, approval re
 
 ## Considered options
 
-1. **ACP through the Devin CLI** (`devin acp`, `devin acp --cloud`) — structured updates, permission requests, `session/load`, `session/cancel`, `session/close`; the existing transport-free client already speaks it.
+1. **ACP through the Devin CLI** (`devin acp`, `devin acp --cloud`) — structured updates, permission requests, `session/load` and `session/cancel`; only the local connection advertises `session/close`, and the existing transport-free client speaks the shared operations.
 2. **Print mode** (`devin -p`) — one process per turn with plain text only: no steps, no tool calls, no approval relay, no documented way to read the session id.
 
 ## Decision outcome
@@ -40,7 +40,7 @@ Dodaios must show Devin's work in a thread (text, steps, tool calls, approval re
 - Capabilities are read from `initialize`, so a CLI update keeps working while the protocol does.
 
 **Negative**
-- Devin's own extensions (modes, model, close, handoff) sit in `_meta` and capability flags that Cognition may change; each needs a fallback (§11).
+- Devin's own extensions (modes, model, local close, handoff) sit in `_meta` and capability flags that Cognition may change; each needs a fallback (§11). The cloud connection currently has no close operation.
 
 **Neutral**
 - A key-based REST connection can be added later as its own feature without changing this one.
