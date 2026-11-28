@@ -15,32 +15,36 @@ ticket: "none"
 
 ## Context
 
-The owner chose Devin's own handoff to move a thread between Devin and Devin Cloud: it carries the repository, the branch, the conversation and the uncommitted changes. The CLI advertises a pickup capability in `initialize`; how a host starts it is not yet observed.
+The owner chose Devin's own handoff where its transfer behaviour is verified. The CLI advertises a handoff command and pickup capability, but no signed-in transfer has yet shown which changes move in either direction.
 
 ## Decision drivers
 
-- Spec AC-18b: handoff, a confirmation before uncommitted changes go to the cloud, and a fallback.
+- Spec AC-18b: verified handoff where supported, a confirmation before any local content goes to the cloud, and a transcript fallback that does not claim to move uncommitted changes.
 - Spec AC-11c: consent before local content leaves the computer.
 
 ## Considered options
 
-1. **Devin's handoff when the capability is offered, else the transcript replay** used for every other coding agent; the cloud send dialog confirms before uncommitted changes leave.
+1. **Devin's handoff only after its transfer behaviour is verified for that direction and session, else transcript replay** used for other coding agents; the cloud send dialog names exactly what would leave.
 2. **Push the branch for the person and start the cloud session from it** — the cloud sees committed work through the normal repository path, but Dodaios would write to the person's repository and uncommitted edits would still stay behind.
 
 ## Decision outcome
 
-**Chosen:** Handoff with the transcript fallback. It follows the owner's choice and never blocks a switch.
+**Chosen:** Verified handoff with transcript fallback. An advertised capability alone is insufficient to promise that local changes moved.
 
 ## Consequences
 
 **Positive**
-- Work in progress moves without a push.
+- Once verified for a direction, handoff can move work in progress without a push.
 
 **Negative**
-- Two code paths for one switch; the fallback is the well-tested one.
+- Two code paths for one switch; transcript fallback does not move uncommitted changes, which the person must see.
 
 **Neutral**
-- Confirmed by the protocol transcript task before implementation (§11).
+- The first signed-in acceptance run must record the transfer result in each direction before enabling handoff.
+
+## Probe result (2026-11-28)
+
+The local agent offers a `handoff` command and the `cognition.ai/pickup` capability. Local to cloud may use `/handoff` as the turn's prompt; cloud to local may use pickup. Neither transfer of uncommitted changes nor its effect on the local branch has been observed in a signed-in session. Use transcript fallback until each direction is verified.
 
 ## Links
 
