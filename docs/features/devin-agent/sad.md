@@ -120,12 +120,13 @@ dodaios/
 │                                   sign-in status and account name, models list, version
 ├── agent_chat/
 │   ├── catalog.py             + rows "devin" (runner devin-cli) and "devin-cloud" (runner devin-cloud-cli)
-│   ├── permissions.py         + the Devin ladder: ask (default), plan, accept-edits, smart, bypass
+│   ├── permissions.py         + the Devin ladder: ask (default), plan, code, smart, bypass
 │   ├── devin_gates.py         NEW: folder trust (settings digest) and the cloud send check
 │   │                               (git state, local-history consent)
-│   ├── devin_watch.py         NEW: cloud relay kept after a quiet turn (parked-work pattern); on boot a saved
-│   │                               row only shows "may still be working", nothing is reconnected
-│   ├── store.py               + table devin_folder_trust; thread state keys for Devin Cloud
+│   ├── devin_watch.py         NEW: cloud relay kept after a quiet turn (parked-work pattern); on boot
+│   │                               saved cloud state only shows "may still be working", nothing is reconnected
+│   ├── store.py               + tables devin_folder_trust and devin_thread_state; the existing
+│   │                               per-provider conversation table keeps each native conversation id
 │   └── runner_cli/
 │       ├── devin.py           NEW: plan_devin / plan_devin_cloud -> CliPlan(argv, env, acp=DevinAcpTurn)
 │       ├── plans.py           + register the two planners; a per-plan quiet limit (10 min for Devin Cloud)
@@ -366,7 +367,7 @@ sequenceDiagram
             Svc-->>UI: turn ends
         else 10 minutes with no news
             Svc-->>UI: turn ends as still working, thread free
-            Note over Svc,Store: persists the watched session row
+            Note over Svc,Store: persists the cloud link in Devin thread state
         end
     end
 ```
@@ -550,7 +551,7 @@ No new deployment unit. Devin runs as child processes of the existing backend: o
 | Error handling | Devin's own reasons are shown in plain language; account limits are a notice kind of their own, never an error that is retried; resume-lost retries fresh with the transcript (existing marker) | `dodaios/agent_chat/runner_cli/turn.py` |
 | Approvals | Every ACP permission request reaches the thread card; nothing is answered for the person; a pending request survives neither Stop nor a restart | [ADR-0005](./adr/0005-use-devins-own-modes-as-the-runner-ladder-and-relay-every-approval.md) |
 | Secrets | Dodaios stores no Devin credential; a pasted sign-in token goes only to the Devin CLI's stdin, never to argv, logs, events or config | `AGENTS.md`, [ADR-0011](./adr/0011-sign-in-through-the-devin-cli-login-in-the-account-flow.md) |
-| Configuration | No new config field; per-thread and per-folder state lives in the chat store | `dodaios/agent_chat/store.py` |
+| Configuration | No new config field; `devin_thread_state` holds the mode, cloud link and history choice for any coding thread, and `devin_folder_trust` holds settings digests | `dodaios/agent_chat/store.py` |
 | Boot path | Nothing Devin-related loads at start-up; the binary is looked up when a picker lists Devin | `AGENTS.md` |
 | Internationalisation | Every new text in every supported locale; Devin's own messages are shown as Devin wrote them | locale catalogs, parity tests |
 | Third-party names | "Devin" appears in the picker rows, their logo, the sign-in row, the docs and code identifiers, as the existing coding agents' names do (nominative use, §1 override) | `docs/legal/TRADEMARK.md` |
