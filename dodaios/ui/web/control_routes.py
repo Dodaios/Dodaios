@@ -63,6 +63,11 @@ from dodaios.setup.wizard import SECRETS as _WIZARD_SECRETS  # noqa: E402
 ALLOWED_SECRET_KEYS: frozenset[str] = frozenset(s.key for s in _WIZARD_SECRETS)
 
 
+def _secret_env_fallback(key: str) -> str | None:
+    """The wizard-declared environment variable for one allowlisted slot."""
+    return next((spec.env_fallback for spec in _WIZARD_SECRETS if spec.key == key), None)
+
+
 # ----------------------------------------------------------------------
 # Shared per-app writer + pending store (so confirm() finds a created entry)
 # ----------------------------------------------------------------------
@@ -428,7 +433,14 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
 async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
     if key not in ALLOWED_SECRET_KEYS:
         raise HTTPException(status_code=404, detail=f"Unknown secret key: {key}")
-    cfg_mod.delete_secret(key)
+    if not cfg_mod.delete_secret(key, env_fallback=_secret_env_fallback(key)):
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Credential deletion could not be verified. The platform "
+                "credential store may be locked or unavailable."
+            ),
+        )
     from dodaios.core.events import SecretConfigured
 
     await _emit(request, SecretConfigured(key=key, action="delete"))
