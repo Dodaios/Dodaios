@@ -943,9 +943,13 @@ def agent_argv(agent: str) -> tuple[str, ...] | None:
         from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
         exe = resolve_cursor_binary()
+    elif agent == "devin":
+        from dodaios.workspace.devin_cli import resolve_devin_binary
+
+        exe = resolve_devin_binary()
     else:
         exe = shutil.which(binary)
-    if exe is None and agent != "cursor":
+    if exe is None and agent not in {"cursor", "devin"}:
         for alias in spec.binary_aliases:
             exe = shutil.which(alias)
             if exe is not None:

@@ -47,18 +47,23 @@ def test_every_ide_coding_cli_has_a_chat_seat_with_a_planner() -> None:
     row's runner must be one the CLI runner can actually drive — otherwise the
     seat exists and every turn on it ends in "No runner for provider".
     """
-    rows = {row.agent: row for row in catalog.cli_rows()}
+    rows_by_agent: dict[str, list[catalog.ProviderRow]] = {}
+    for row in catalog.cli_rows():
+        rows_by_agent.setdefault(row.agent, []).append(row)
     for name in _ide_coding_clis():
-        assert name in rows, f"{name} is a pane in the IDE but not a seat in the chat"
-        assert rc.supports_cli_runner(rows[name].runner), name
-        assert rows[name].runner in rc.CLI_BINARIES, name
+        rows = rows_by_agent.get(name, [])
+        assert rows, f"{name} is a pane in the IDE but not a seat in the chat"
+        for row in rows:
+            assert rc.supports_cli_runner(row.runner), row.id
+            assert row.runner in rc.CLI_BINARIES, row.id
 
 
 def test_every_chat_cli_seat_names_a_registered_ide_entry_in_the_ide_order() -> None:
     for row in catalog.cli_rows():
         assert workspace_agents.get_agent(row.agent) is not None, row.id
     # The same order in both pickers, so a person finds one CLI in one place.
-    assert [row.agent for row in catalog.cli_rows()] == _ide_coding_clis()
+    ordered_agents = list(dict.fromkeys(row.agent for row in catalog.cli_rows()))
+    assert ordered_agents == _ide_coding_clis()
 
 
 def test_the_agent_and_jarvis_surfaces_offer_every_cli_seat() -> None:
@@ -105,7 +110,12 @@ def test_every_cli_runner_has_a_permission_ladder_and_a_typeahead_answer() -> No
     # GLM Coding Plan IS Claude Code: the same commands after "/", and Claude
     # Code's words, but acceptEdits instead of Auto (Auto needs Anthropic's
     # own classifier, which Z.ai's endpoint does not run).
-    assert permissions.permission_ids("glm-cli") == ("default", "acceptEdits", "plan", "bypassPermissions")
+    assert permissions.permission_ids("glm-cli") == (
+        "default",
+        "acceptEdits",
+        "plan",
+        "bypassPermissions",
+    )
     assert "auto" in permissions.permission_ids("claude-cli")
     assert typeahead.triggers_for("glm-cli") == typeahead.triggers_for("claude-cli")
     assert typeahead.triggers_for("dsh-cli") == ()

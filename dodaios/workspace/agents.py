@@ -312,6 +312,16 @@ def _cursor_cli_install() -> InstallMethods:
     return InstallMethods(script_url=url, recommended="script")
 
 
+def _devin_cli_install() -> InstallMethods:
+    """Official Devin CLI installer for the current operating system."""
+    url = (
+        "https://cli.devin.ai/install.ps1"
+        if sys.platform == "win32"
+        else "https://cli.devin.ai/install.sh"
+    )
+    return InstallMethods(script_url=url, recommended="script")
+
+
 KIMI_CURRENT = "kimi-code"
 KIMI_LEGACY = "kimi-cli"
 
@@ -557,6 +567,19 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         input_markers=("→",),
         version_regex=_LOOSE_SEMVER_RE,
         spoken_aliases=("cursor", "cursor cli", "cursor-cli", "cursor agent"),
+    ),
+    "devin": make_cli_agent(
+        "devin",
+        "Devin",
+        binary="devin",
+        homepage="https://devin.ai/cli",
+        description="Cognition's coding agent for local and Cloud sessions.",
+        install=_devin_cli_install(),
+        needs_trust=False,
+        extra_path_dirs=("~/.local/bin",),
+        file_reference="at",
+        instruction_filename="AGENTS.md",
+        spoken_aliases=("devin",),
     ),
     "opencode": make_cli_agent(
         "opencode",
@@ -1065,10 +1088,16 @@ async def _sweep_agents(prober: CliStatusProber) -> list[AgentInfo]:
     event loop) for user-added CLIs, shell check for the plain terminal."""
     registry = _registry()
     _augment_path()
-    specs = [a.spec for a in registry.values() if a.spec is not None and a.name != "cursor"]
+    specs = [
+        a.spec
+        for a in registry.values()
+        if a.spec is not None and a.name not in {"cursor", "devin"}
+    ]
     statuses = await prober.probe_all(specs) if specs else {}
     if "cursor" in registry:
         statuses["cursor"] = await _cursor_status()
+    if "devin" in registry:
+        statuses["devin"] = await _devin_status()
     shell = default_shell()
     unspecced = [a for a in registry.values() if a.spec is None and a.is_coding_agent]
     found: dict[str, bool] = {}
@@ -1148,6 +1177,8 @@ async def recheck_agent(name: str) -> AgentInfo | None:
     await asyncio.to_thread(_augment_path)
     if name == "cursor":
         return _agent_info(agent, status=await _cursor_status(), shell=None, on_path=False)
+    if name == "devin":
+        return _agent_info(agent, status=await _devin_status(), shell=None, on_path=False)
     if agent.spec is not None:
         status = await CliStatusProber().probe(agent.spec)
         return _agent_info(agent, status=status, shell=None, on_path=False)
@@ -1161,6 +1192,13 @@ async def _cursor_status() -> CliStatus:
     from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
     binary = await asyncio.to_thread(resolve_cursor_binary)
+    return CliStatus(installed=binary is not None, binary_path=binary)
+
+
+async def _devin_status() -> CliStatus:
+    from dodaios.workspace.devin_cli import resolve_devin_binary
+
+    binary = await asyncio.to_thread(resolve_devin_binary)
     return CliStatus(installed=binary is not None, binary_path=binary)
 
 

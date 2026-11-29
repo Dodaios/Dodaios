@@ -9,8 +9,8 @@ files_hint: ["dodaios/workspace/agents.py", "dodaios/workspace/devin_cli.py", "d
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "done"
+step: "COMMIT"
 ---
 
 # T01 — Register and install the Devin CLI

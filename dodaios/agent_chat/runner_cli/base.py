@@ -53,6 +53,8 @@ CLI_BINARIES: Final[dict[str, tuple[str, ...]]] = {
         "agent.exe",
         "agent.cmd",
     ),
+    "devin-cli": ("devin", "devin.cmd", "devin.exe"),
+    "devin-cloud-cli": ("devin", "devin.cmd", "devin.exe"),
 }
 
 
@@ -81,6 +83,10 @@ def cli_installed(runner: str) -> bool:
         from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
         return resolve_cursor_binary() is not None
+    if runner in {"devin-cli", "devin-cloud-cli"}:
+        from dodaios.workspace.devin_cli import resolve_devin_binary
+
+        return resolve_devin_binary() is not None
     return _rc._which(*CLI_BINARIES.get(runner, ())) is not None
 
 

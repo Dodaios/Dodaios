@@ -75,6 +75,8 @@ Runner = Literal[
     "glm-cli",
     "dsh-cli",
     "cursor-cli",
+    "devin-cli",
+    "devin-cloud-cli",
     # A CLI the user added themselves (``dodaios.workspace.custom_clis``) that
     # declares a headless command; one generic runner serves all of them.
     "custom-cli",
@@ -296,6 +298,26 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         default_model="",
         native_resume=True,
         agent="cursor",
+    ),
+    ProviderRow(
+        id="devin",
+        label="Devin",
+        family="devin",
+        runner="devin-cli",
+        models_source="curated",
+        default_model="",
+        native_resume=True,
+        agent="devin",
+    ),
+    ProviderRow(
+        id="devin-cloud",
+        label="Devin Cloud",
+        family="devin",
+        runner="devin-cloud-cli",
+        models_source="curated",
+        default_model="",
+        native_resume=True,
+        agent="devin",
     ),
     ProviderRow(
         id="opencode",

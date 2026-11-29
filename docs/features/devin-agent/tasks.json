@@ -18,7 +18,7 @@
         "dodaios/ui/web/cli_routes.py"
       ],
       "file": "docs/features/devin-agent/tasks/t01-register-and-install-the-devin-cli.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T02",
