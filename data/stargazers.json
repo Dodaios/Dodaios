@@ -1,10 +1,10 @@
 {
   "repo": "Dodaios/Dodaios",
-  "count": 468,
-  "forks": 170,
-  "placed": 99,
-  "stated": 118,
-  "generatedAt": "2026-11-29T10:45:27.903Z",
+  "count": 469,
+  "forks": 172,
+  "placed": 100,
+  "stated": 119,
+  "generatedAt": "2026-11-29T19:24:41.648Z",
   "clusters": [
     {
       "lat": 22.687,
@@ -144,6 +144,13 @@
       "lon": -101.911,
       "label": "Canada",
       "country": "Canada",
+      "count": 1
+    },
+    {
+      "lat": -33.918,
+      "lon": 18.433,
+      "label": "Cape Town",
+      "country": "South Africa",
       "count": 1
     },
     {
