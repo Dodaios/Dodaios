@@ -9,8 +9,8 @@ files_hint: ["docs/features/devin-agent/migrations/01_create_devin_thread_state.
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "done"
+step: "COMMIT"
 ---
 
 # T03 — Persist Devin thread and folder state

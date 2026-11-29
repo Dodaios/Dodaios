@@ -59,7 +59,7 @@
         "dodaios/agent_chat/store.py"
       ],
       "file": "docs/features/devin-agent/tasks/t03-persist-devin-thread-and-folder-state.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T04",
