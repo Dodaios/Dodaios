@@ -1,0 +1,208 @@
+openapi: 3.1.0
+info:
+  title: Devin thread API additions
+  version: 0.1.0
+  description: >-
+    Proposed additions to the existing Dodaios agent-chat API for folder trust,
+    cloud-send consent, and the state shown when a Devin Cloud session may still
+    be working. Existing install, account, message, approval, mode, Stop, and
+    WebSocket routes remain the transport for those actions.
+servers:
+  - url: /
+    description: The Dodaios web origin
+security:
+  - UiSession: []
+  - ControlKey: []
+paths:
+  /api/agent-chat/sessions/{session_id}/devin:
+    get:
+      operationId: getDevinThreadState
+      summary: Read the thread's Devin gates and cloud state without starting Devin
+      x-user-stories: [US-02, US-03, US-05, US-06]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Current state and read-only folder and repository checks
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevinThreadState' }
+              example:
+                mode: ask
+                folder_trust:
+                  required: true
+                  settings_digest: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+                cloud:
+                  session_id: ''
+                  url: ''
+                  end_confirmed: false
+                  may_still_be_working: false
+                  history_choice: ''
+                  history_decided_through_seq: 0
+                  history_choice_required: true
+                  repository_warnings: [unpushed_commits]
+                  repository_check_digest: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+        '404': { $ref: '#/components/responses/SessionNotFound' }
+  /api/agent-chat/sessions/{session_id}/devin/folder-trust:
+    put:
+      operationId: trustDevinFolderSettings
+      summary: Trust the exact settings digest shown for the current folder
+      x-user-stories: [US-02, US-04]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FolderTrustAnswer' }
+            example:
+              settings_digest: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+      responses:
+        '200':
+          description: The current settings digest was trusted; repeated PUT is safe
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FolderTrustResult' }
+              example: { trusted: true }
+        '400': { $ref: '#/components/responses/InvalidDevinSelection' }
+        '404': { $ref: '#/components/responses/SessionNotFound' }
+        '409': { $ref: '#/components/responses/StaleFolderSettings' }
+  /api/agent-chat/sessions/{session_id}/devin/cloud-consent:
+    put:
+      operationId: recordDevinCloudConsent
+      summary: Record one decision about local history and repository warnings
+      x-user-stories: [US-03, US-06]
+      description: >-
+        This request never starts, loads, or prompts a cloud session. The next
+        message still passes every gate. If the thread gained a local event or
+        its repository warnings changed, return 409 and ask again.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloudConsentAnswer' }
+            example:
+              history_choice: omit
+              history_decided_through_seq: 12
+              repository_warnings: [unpushed_commits]
+              repository_check_digest: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+      responses:
+        '200':
+          description: Decision recorded for this thread and event sequence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CloudConsentResult' }
+              example: { recorded: true, history_decided_through_seq: 12 }
+        '400': { $ref: '#/components/responses/InvalidDevinSelection' }
+        '404': { $ref: '#/components/responses/SessionNotFound' }
+        '409': { $ref: '#/components/responses/StaleCloudCheck' }
+components:
+  securitySchemes:
+    UiSession:
+      type: apiKey
+      in: cookie
+      name: jarvis_session
+      description: Existing web session cookie, checked with Origin on unsafe requests.
+    ControlKey:
+      type: http
+      scheme: bearer
+      description: Existing Dodaios control key, where the web boundary accepts it.
+  parameters:
+    SessionId:
+      in: path
+      name: session_id
+      required: true
+      schema: { type: string, minLength: 1 }
+  schemas:
+    DevinThreadState:
+      type: object
+      required: [mode, folder_trust, cloud]
+      properties:
+        mode: { type: string, description: 'devin_thread_state.mode; Ask if absent' }
+        folder_trust: { $ref: '#/components/schemas/FolderTrustCheck' }
+        cloud: { $ref: '#/components/schemas/CloudCheck' }
+    FolderTrustCheck:
+      type: object
+      required: [required, settings_digest]
+      properties:
+        required: { type: boolean }
+        settings_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+    CloudCheck:
+      type: object
+      required: [session_id, url, end_confirmed, may_still_be_working, history_choice, history_decided_through_seq, history_choice_required, repository_warnings, repository_check_digest]
+      properties:
+        session_id: { type: string }
+        url: { type: string }
+        end_confirmed: { type: boolean }
+        may_still_be_working: { type: boolean }
+        history_choice: { type: string, enum: ['', send, omit] }
+        history_decided_through_seq: { type: integer, minimum: 0 }
+        history_choice_required: { type: boolean }
+        repository_warnings:
+          type: array
+          items:
+            type: string
+            enum: [no_folder, no_remote, uncommitted_changes, untracked_files, unpushed_commits, branch_not_on_remote]
+        repository_check_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+    FolderTrustAnswer:
+      type: object
+      required: [settings_digest]
+      additionalProperties: false
+      properties:
+        settings_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+    FolderTrustResult:
+      type: object
+      required: [trusted]
+      properties:
+        trusted: { type: boolean }
+    CloudConsentAnswer:
+      type: object
+      required: [history_choice, history_decided_through_seq, repository_warnings, repository_check_digest]
+      additionalProperties: false
+      properties:
+        history_choice: { type: string, enum: [send, omit] }
+        history_decided_through_seq: { type: integer, minimum: 0 }
+        repository_warnings:
+          type: array
+          items:
+            type: string
+            enum: [no_folder, no_remote, uncommitted_changes, untracked_files, unpushed_commits, branch_not_on_remote]
+        repository_check_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+    CloudConsentResult:
+      type: object
+      required: [recorded, history_decided_through_seq]
+      properties:
+        recorded: { type: boolean }
+        history_decided_through_seq: { type: integer, minimum: 0 }
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: { type: string }
+  responses:
+    SessionNotFound:
+      description: No such coding thread
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { detail: session not found }
+    InvalidDevinSelection:
+      description: The thread is not on the applicable Devin entry
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { detail: Devin is not selected for this thread }
+    StaleFolderSettings:
+      description: Folder or settings changed after the dialog opened
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { detail: Folder settings changed; review them again }
+    StaleCloudCheck:
+      description: Local history or repository warnings changed after the dialog opened
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { detail: Local state changed; review the cloud send again }
