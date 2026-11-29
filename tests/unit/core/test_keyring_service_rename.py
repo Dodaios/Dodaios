@@ -235,6 +235,19 @@ def test_delete_clears_the_env_and_dotenv_copies_too(
     assert (tmp_path / ".env").read_text(encoding="utf-8") == "UNRELATED=keep\n"
 
 
+def test_delete_clears_the_wizard_declared_env_spelling(
+    platform: FakePlatformKeyring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JARVIS_REALTIME_GROQ_API_KEY", "from-env")
+
+    assert c.delete_secret(
+        "realtime_groq_api_key", env_fallback="JARVIS_REALTIME_GROQ_API_KEY"
+    ) is True
+
+    assert "JARVIS_REALTIME_GROQ_API_KEY" not in os.environ
+    assert c.get_secret("realtime_groq_api_key") is None
+
+
 # ---------------------------------------------------------------- writes
 
 
