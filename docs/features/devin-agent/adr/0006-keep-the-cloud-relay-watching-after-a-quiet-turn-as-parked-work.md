@@ -15,7 +15,7 @@ ticket: "none"
 
 ## Context
 
-A cloud session can stay quiet for a long time. The spec frees the thread after 10 minutes with no news, and the owner chose to keep the relay open afterwards to fill the thread as the cloud works. `dodaios/agent_chat/parked_work.py` already lets a turn close while its wait goes on outside it, saved in the chat database. Its boot rehydration restarts saved waits, which Devin must not do (AC-04): a saved Devin row is read only to show “may still be working”.
+A cloud session can stay quiet for a long time. The spec frees the thread after 10 minutes with no news, and the owner chose to keep the relay open afterwards to fill the thread as the cloud works. `dodaios/agent_chat/parked_work.py` provides the in-process ownership pattern. Its boot rehydration restarts saved waits, which Devin must not do (AC-04): the Devin watcher uses a separate `devin_thread_state` row for the cloud link and confirmed-end state, read only to show “may still be working” after a restart.
 
 ## Decision drivers
 
@@ -25,12 +25,12 @@ A cloud session can stay quiet for a long time. The spec frees the thread after 
 
 ## Considered options
 
-1. **Hand the relay to a cloud watcher built on the parked-work board** — the turn ends as still working, the same process keeps reading, later updates are appended to the thread, a new message is sent into the open session (Devin accepts prompts mid-turn) under a new thread turn, a permission request while watched opens the approval card and the session waits, and on boot the saved row only makes the thread say the session may still be working.
+1. **Hand the relay to a cloud watcher following the parked-work ownership pattern** — the turn ends as still working, the same process keeps reading, later updates are appended to the thread, a new message is sent into the open session (Devin accepts prompts mid-turn) under a new thread turn, a permission request while watched opens the approval card and the session waits, and on boot the saved `devin_thread_state` row only makes the thread say the session may still be working.
 2. **Close the relay and resume by id with the next message** — nothing runs on the computer, but the thread learns nothing until the person writes (the owner's rejected option).
 
 ## Decision outcome
 
-**Chosen:** The watcher on the parked-work board, capped at 6 hours. It follows the owner's choice and reuses a pattern that already survives restarts.
+**Chosen:** The watcher following the parked-work ownership pattern, capped at 6 hours. The live relay is held in memory; `devin_thread_state` persists only its cloud link and confirmed-end state, without the generic parked-work boot rehydration.
 
 ## Consequences
 
