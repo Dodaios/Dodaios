@@ -1,0 +1,415 @@
+{
+  "slug": "devin-agent",
+  "tasks": [
+    {
+      "id": "T01",
+      "title": "Register and install the Devin CLI",
+      "layer": "wiring",
+      "deps": [],
+      "acs": [
+        "AC-02",
+        "AC-20"
+      ],
+      "dod": "Resolve the CLI from PATH and official install locations, register one agent and two picker rows, and use the background install job without starting ACP.",
+      "files_hint": [
+        "dodaios/workspace/agents.py",
+        "dodaios/workspace/devin_cli.py",
+        "dodaios/agent_chat/catalog.py",
+        "dodaios/ui/web/cli_routes.py"
+      ],
+      "file": "docs/features/devin-agent/tasks/t01-register-and-install-the-devin-cli.md",
+      "status": "todo"
+    },
+    {
+      "id": "T02",
+      "title": "Connect the shared Devin account",
+      "layer": "app",
+      "deps": [
+        "T01"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-03",
+        "AC-19",
+        "AC-19b"
+      ],
+      "dod": "Use the existing login-flow service for browser sign-in and headless token input; enforce settings authority and never echo or persist the token in Dodaios.",
+      "files_hint": [
+        "dodaios/agent_accounts.py",
+        "dodaios/agent_login_flow.py",
+        "dodaios/ui/web/agent_accounts_routes.py"
+      ],
+      "file": "docs/features/devin-agent/tasks/t02-connect-the-shared-devin-account.md",
+      "status": "todo"
+    },
+    {
+      "id": "T03",
+      "title": "Persist Devin thread and folder state",
+      "layer": "migration",
+      "deps": [],
+      "acs": [
+        "AC-11b",
+        "AC-12b",
+        "AC-16b"
+      ],
+      "dod": "Promote the staged SQL into the chat store's inline schema, add typed accessors and session deletion, and open an old database safely.",
+      "files_hint": [
+        "docs/features/devin-agent/migrations/01_create_devin_thread_state.up.sql",
+        "docs/features/devin-agent/migrations/02_create_devin_folder_trust.up.sql",
+        "dodaios/agent_chat/store.py"
+      ],
+      "file": "docs/features/devin-agent/tasks/t03-persist-devin-thread-and-folder-state.md",
+      "status": "todo"
+    },
+    {
+      "id": "T04",
+      "title": "Gate local Devin on folder trust",
+      "layer": "domain",
+      "deps": [
+        "T03"
+      ],
+      "acs": [
+        "AC-12d",
+        "AC-13"
+      ],
+      "dod": "Hash the current project Devin settings, compare folder trust before process spawn, and return a stale-settings refusal if the digest changes while a dialog is open.",
+      "files_hint": [
+        "dodaios/agent_chat/devin_gates.py",
+        "dodaios/agent_chat/store.py"
+      ],
+      "file": "docs/features/devin-agent/tasks/t04-gate-local-devin-on-folder-trust.md",
+      "status": "todo"
+    },
+    {
+      "id": "T05",
+      "title": "Drive a local Devin turn over ACP",
+      "layer": "app",
+      "deps": [
+        "T01",
+        "T04"
+      ],
+      "acs": [
+        "AC-04",
+        "AC-05",
+        "AC-07"
+      ],
+      "dod": "Plan devin acp in the thread CLI runner, preserve containment and structured events, and prove readiness checks never create a session or prompt.",
+      "files_hint": [
+        "dodaios/agent_chat/runner_cli/devin.py",
+        "dodaios/agent_chat/runner_cli/plans.py",
+        "tests/fakes"
+      ],
+      "file": "docs/features/devin-agent/tasks/t05-drive-a-local-devin-turn-over-acp.md",
+      "status": "todo"
+    },
+    {
+      "id": "T06",
+      "title": "Apply Devin models, modes and approval requests",
+      "layer": "app",
+      "deps": [
+        "T05",
+        "T03"
+      ],
+      "acs": [
+        "AC-06",
+        "AC-12",
+        "AC-12b",
+        "AC-12c"
+      ],
+      "dod": "Use models and modes offered by the account and ACP session; bridge every actionable permission to the existing approval card without auto-approval.",
+      "files_hint": [
+        "dodaios/agent_chat/permissions.py",
+        "dodaios/agent_chat/runner_cli/devin.py",
+        "dodaios/agent_runtimes/acp.py"
+      ],
+      "file": "docs/features/devin-agent/tasks/t06-apply-devin-models-modes-and-approval-requests.md",
+      "status": "todo"
+    },
+    {
+      "id": "T07",
+      "title": "Check git state and local-history consent",
+      "layer": "domain",
+      "deps": [
+        "T03"
+      ],
+      "acs": [
+        "AC-09",
+        "AC-11c"
+      ],
+      "dod": "Read repository facts without side effects, hash the exact check, and enforce a separate send-or-omit decision for local thread history.",
+      "files_hint": [
+        "dodaios/agent_chat/devin_gates.py",
+        "dodaios/agentic_ide/git_local.py"
+      ],
+      "file": "docs/features/devin-agent/tasks/t07-check-git-state-and-local-history-consent.md",
+      "status": "todo"
+    },
+    {
+      "id": "T08",
+      "title": "Start or resume one Cloud session per thread",
+      "layer": "app",
+      "deps": [
+        "T05",
+        "T07"
+      ],
+      "acs": [
+        "AC-08",
+        "AC-10",
+        "AC-11"
+      ],
+      "dod": "Plan devin acp --cloud only after the person's message and gates, reuse a possibly live session, and show account-limit refusals without retry.",
+      "files_hint": [
+        "dodaios/agent_chat/runner_cli/devin.py",
+        "dodaios/agent_chat/runner_cli/plans.py"
+      ],
+      "file": "docs/features/devin-agent/tasks/t08-start-or-resume-one-cloud-session-per-thread.md",
+      "status": "todo"
+    },
+    {
+      "id": "T09",
+      "title": "Watch a quiet Cloud relay",
+      "layer": "app",
+      "deps": [
+        "T08",
+        "T03"
+      ],
+      "acs": [
+        "AC-11b",
+        "AC-12c",
+        "AC-16b"
+      ],
+      "dod": "After ten quiet minutes free the turn while watching the relay, persist the link, and show may-still-work on reopen without waking Devin.",
+      "files_hint": [
+        "dodaios/agent_chat/devin_watch.py",
+        "dodaios/agent_chat/parked_work.py"
+      ],
+      "file": "docs/features/devin-agent/tasks/t09-watch-a-quiet-cloud-relay.md",
+      "status": "todo"
+    },
+    {
+      "id": "T10",
+      "title": "Stop local work and cancel a Cloud reply",
+      "layer": "app",
+      "deps": [
+        "T05",
+        "T08",
+        "T09"
+      ],
+      "acs": [
+        "AC-14",
+        "AC-15",
+        "AC-16"
+      ],
+      "dod": "End the local process tree; on Cloud cancel the reply, keep the same-session link and warning, and mark an end only on Devin confirmation.",
+      "files_hint": [
+        "dodaios/agent_chat/runner_cli/drive.py",
+        "dodaios/ui/web/agent_chat_routes/turns.py"
+      ],
+      "file": "docs/features/devin-agent/tasks/t10-stop-local-work-and-cancel-a-cloud-reply.md",
+      "status": "todo"
+    },
+    {
+      "id": "T11",
+      "title": "Resume conversations and guard handoff",
+      "layer": "app",
+      "deps": [
+        "T08",
+        "T06"
+      ],
+      "acs": [
+        "AC-17",
+        "AC-18",
+        "AC-18b"
+      ],
+      "dod": "Keep native ids per provider, replay allowed transcript on a lost session, and use pickup only after transfer semantics are verified for that direction.",
+      "files_hint": [
+        "dodaios/agent_chat/thread_handoff.py",
+        "dodaios/agent_chat/runner_cli/turn.py"
+      ],
+      "file": "docs/features/devin-agent/tasks/t11-resume-conversations-and-guard-handoff.md",
+      "status": "todo"
+    },
+    {
+      "id": "T12",
+      "title": "Expose Devin state and gate answers",
+      "layer": "ports",
+      "deps": [
+        "T04",
+        "T07",
+        "T08"
+      ],
+      "acs": [
+        "AC-09",
+        "AC-11c",
+        "AC-12d"
+      ],
+      "dod": "Add read-only state and idempotent folder-trust and cloud-consent routes; recompute digests and reject stale answers with 409.",
+      "files_hint": [
+        "dodaios/ui/web/agent_chat_routes/devin.py",
+        "dodaios/ui/web/agent_chat_routes/models.py"
+      ],
+      "file": "docs/features/devin-agent/tasks/t12-expose-devin-state-and-gate-answers.md",
+      "status": "todo"
+    },
+    {
+      "id": "T13",
+      "title": "Show install and account connection in the UI",
+      "layer": "ui",
+      "deps": [
+        "T01",
+        "T02"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-19",
+        "AC-19b",
+        "AC-20"
+      ],
+      "dod": "Wire both picker rows, background install progress, shared account name, browser sign-in and masked headless token input.",
+      "files_hint": [
+        "dodaios/ui/web/frontend/src/components/agentic/AgentPicker.tsx",
+        "dodaios/ui/web/frontend/src/views/apikeys/SubscriptionAccounts.tsx"
+      ],
+      "file": "docs/features/devin-agent/tasks/t13-show-install-and-account-connection-in-the-ui.md",
+      "status": "todo"
+    },
+    {
+      "id": "T14",
+      "title": "Show local mode, model and folder controls",
+      "layer": "ui",
+      "deps": [
+        "T06",
+        "T04"
+      ],
+      "acs": [
+        "AC-05",
+        "AC-06",
+        "AC-12b",
+        "AC-13"
+      ],
+      "dod": "Reuse thread pickers and folder chooser; preserve the draft on a missing folder or sign-in and show model/mode fallback notices.",
+      "files_hint": [
+        "dodaios/ui/web/frontend/src/components/agentic/threads/ThreadComposer.tsx",
+        "dodaios/ui/web/frontend/src/components/agentic/threads/ThreadPickers.tsx"
+      ],
+      "file": "docs/features/devin-agent/tasks/t14-show-local-mode-model-and-folder-controls.md",
+      "status": "todo"
+    },
+    {
+      "id": "T15",
+      "title": "Build folder trust and Cloud send dialogs",
+      "layer": "ui",
+      "deps": [
+        "T12"
+      ],
+      "acs": [
+        "AC-09",
+        "AC-11c",
+        "AC-12d",
+        "AC-18b"
+      ],
+      "dod": "Block a send until the current settings and git check are accepted; show exact handoff contents only when verified.",
+      "files_hint": [
+        "dodaios/ui/web/frontend/src/components/agentic/threads/DevinFolderTrustDialog.tsx",
+        "dodaios/ui/web/frontend/src/components/agentic/threads/DevinCloudSendDialog.tsx"
+      ],
+      "file": "docs/features/devin-agent/tasks/t15-build-folder-trust-and-cloud-send-dialogs.md",
+      "status": "todo"
+    },
+    {
+      "id": "T16",
+      "title": "Render Cloud turn and Stop notices",
+      "layer": "ui",
+      "deps": [
+        "T09",
+        "T10",
+        "T11"
+      ],
+      "acs": [
+        "AC-07",
+        "AC-08",
+        "AC-10",
+        "AC-11b",
+        "AC-14",
+        "AC-15",
+        "AC-16",
+        "AC-16b",
+        "AC-17",
+        "AC-18"
+      ],
+      "dod": "Show streamed work, account limits, quiet turns, Stop warning and confirmed ends without claiming remote termination.",
+      "files_hint": [
+        "dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx"
+      ],
+      "file": "docs/features/devin-agent/tasks/t16-render-cloud-turn-and-stop-notices.md",
+      "status": "todo"
+    },
+    {
+      "id": "T17",
+      "title": "Verify platform, locale and paid-call safety",
+      "layer": "tests",
+      "deps": [
+        "T13",
+        "T14",
+        "T15",
+        "T16",
+        "T19"
+      ],
+      "acs": [
+        "AC-04",
+        "AC-19",
+        "AC-20"
+      ],
+      "dod": "Run fake-driven Windows, macOS and Linux paths, headless sign-in, locale parity, and the timed no-warmup check without a paid-provider loop.",
+      "files_hint": [
+        "tests/unit/agent_chat",
+        "tests/unit/workspace",
+        "dodaios/ui/web/frontend/src/i18n/locales"
+      ],
+      "file": "docs/features/devin-agent/tasks/t17-verify-platform-locale-and-paid-call-safety.md",
+      "status": "todo"
+    },
+    {
+      "id": "T19",
+      "title": "Render Devin approval cards",
+      "layer": "ui",
+      "deps": [
+        "T06",
+        "T09"
+      ],
+      "acs": [
+        "AC-12",
+        "AC-12c"
+      ],
+      "dod": "Show exact edit or command requests, leave them unanswered until the person acts, and show a Cloud waiting state without auto-approval.",
+      "files_hint": [
+        "dodaios/ui/web/frontend/src/components/agentchat/actionCard/ApprovalActionCard.tsx",
+        "dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx"
+      ],
+      "file": "docs/features/devin-agent/tasks/t19-render-devin-approval-cards.md",
+      "status": "todo"
+    },
+    {
+      "id": "T18",
+      "title": "Run bounded owner-account acceptance",
+      "layer": "tests",
+      "deps": [
+        "T17"
+      ],
+      "acs": [
+        "AC-08",
+        "AC-12b",
+        "AC-18b"
+      ],
+      "dod": "With the owner's authenticated plan, run one local and one Cloud turn at most, record offered modes and approval/handoff behavior, and leave unverified handoff on transcript fallback.",
+      "files_hint": [
+        "docs/features/devin-agent/_audit",
+        "tests/fakes"
+      ],
+      "file": "docs/features/devin-agent/tasks/t18-run-bounded-owner-account-acceptance.md",
+      "status": "todo"
+    }
+  ]
+}
