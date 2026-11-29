@@ -125,7 +125,8 @@ dodaios/
 │   │                               (git state, local-history consent)
 │   ├── devin_watch.py         NEW: cloud relay kept after a quiet turn (parked-work pattern); on boot
 │   │                               saved cloud state only shows "may still be working", nothing is reconnected
-│   ├── store.py               + tables devin_folder_trust and devin_thread_state; the existing
+│   ├── store.py               + tables devin_folder_trust and devin_thread_state (mode, cloud link,
+│   │                             history choice, accepted git-check digest); the existing
 │   │                               per-provider conversation table keeps each native conversation id
 │   └── runner_cli/
 │       ├── devin.py           NEW: plan_devin / plan_devin_cloud -> CliPlan(argv, env, acp=DevinAcpTurn)

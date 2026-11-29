@@ -36,6 +36,7 @@ erDiagram
         INTEGER cloud_end_confirmed_ms
         TEXT history_choice
         INTEGER history_decided_through_seq
+        TEXT cloud_git_consent_digest
         INTEGER updated_ms
     }
     devin_folder_trust {
@@ -62,9 +63,12 @@ These are logical relationships. The chat store's tables do not declare foreign 
 | `cloud_end_confirmed_ms` | `INTEGER` | not null, default `0` | `0` means no confirmed end. A positive value records Devin's confirmation, never a local assumption. |
 | `history_choice` | `TEXT` | not null, default empty | `send` or `omit` for earlier local turns; empty means no choice. |
 | `history_decided_through_seq` | `INTEGER` | not null, default `0` | Latest thread event covered by that choice. A later local turn prompts again. |
+| `cloud_git_consent_digest` | `TEXT` | not null, default empty | Digest of the read-only repository check that the person accepted for the next new cloud session. Empty means none accepted. |
 | `updated_ms` | `INTEGER` | not null | Application time in milliseconds, matching the chat store. |
 
 **Access patterns:** Look up by `session_id` before a Devin send, mode change, thread reopen and Stop. The primary key serves each query. When a new cloud session starts, store its id and link and reset `cloud_end_confirmed_ms` to `0` in the same update. A nonempty cloud id with no confirmed end blocks a second cloud session and directs the next message to the existing one. Do not persist prompt text, local file contents or credentials in this row.
+
+The cloud git consent digest hashes the normalized folder and the warning-producing git facts (remote, branch, tracked/untracked dirt and upstream comparison), never file contents. Record it only after an explicit send-anyway answer. Recompute just before the cloud prompt; a changed digest requires a new answer. Clear it after that new session starts. The existing history choice remains independent so it can be reused until new local turns arrive.
 
 ### `devin_folder_trust`
 
