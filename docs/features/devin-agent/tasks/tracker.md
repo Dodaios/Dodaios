@@ -3,7 +3,7 @@
 | # | Task | Layer | Owner | Estimate | Blocked by | Status | Step |
 |---|---|---|---|---|---|---|---|
 | T01 | Register and install the Devin CLI | wiring | Tech Lead | M | — | done | COMMIT |
-| T02 | Connect the shared Devin account | app | Tech Lead | M | T01 | todo | — |
+| T02 | Connect the shared Devin account | app | Tech Lead | M | T01 | done | COMMIT |
 | T03 | Persist Devin thread and folder state | migration | Tech Lead | M | — | todo | — |
 | T04 | Gate local Devin on folder trust | domain | Tech Lead | M | T03 | todo | — |
 | T05 | Drive a local Devin turn over ACP | app | Tech Lead | M | T01, T04 | todo | — |

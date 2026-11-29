@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import sys
 
+import pytest
+
+from dodaios import agent_accounts
+from dodaios.agent_accounts import AccountError
 from dodaios.agent_chat import catalog
 from dodaios.clis.installer import CliInstaller
 from dodaios.workspace.agents import get_agent
@@ -33,6 +37,28 @@ def test_devin_registers_one_cli_and_two_picker_rows_without_starting_acp() -> N
     assert rows["devin"].runner == "devin-cli"
     assert rows["devin-cloud"].agent == "devin"
     assert rows["devin-cloud"].runner == "devin-cloud-cli"
+
+
+def test_devin_uses_one_shared_native_login_and_the_vendor_setup_command(
+    monkeypatch,
+) -> None:
+    """Both picker rows share the CLI's native credential store, never Dodaios settings."""
+    agent = get_agent("devin")
+
+    assert agent is not None
+    assert agent.account is not None
+    assert agent.account.env == ()
+    assert agent.account.login_argv == ("setup",)
+
+    monkeypatch.setattr("shutil.which", lambda name: "/fake/devin" if name == "devin" else None)
+    account = agent_accounts.active_account("devin")
+    argv, _title = agent_accounts.login_command(account)
+
+    assert account.builtin is True
+    assert argv == ["/fake/devin", "setup"]
+
+    with pytest.raises(AccountError, match="one shared login"):
+        agent_accounts.create_account("devin", "Another account")
 
 
 def test_devin_resolves_the_windows_official_install_location(monkeypatch, tmp_path) -> None:

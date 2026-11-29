@@ -135,7 +135,10 @@ def env_var(platform: Platform) -> str | None:
 def _native_dir_template(platform: Platform) -> str:
     """Where the CLI looks when its override is unset."""
     spec = _account_spec(platform)
-    return spec.native_dir if spec is not None else "~"
+    if spec is None:
+        return "~"
+    template = spec.native_dir
+    return str(template() if callable(template) else template)
 
 
 def _display(platform: Platform) -> str:
@@ -425,6 +428,11 @@ def create_account(platform: Platform, label: str) -> AgentAccount:
     """
     if platform not in platforms():
         raise AccountError(f"Unknown platform: {platform}")
+    spec = _account_spec(platform)
+    if spec is None or not spec.dedicated:
+        raise AccountError(
+            f"{_display(platform)} has one shared login and cannot add a separate account."
+        )
     clean_label = (label or "").strip()[:MAX_LABEL_CHARS]
     if not clean_label:
         raise AccountError("An account needs a name.")

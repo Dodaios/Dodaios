@@ -34,6 +34,16 @@ def _official_locations() -> tuple[Path, ...]:
     )
 
 
+def native_devin_data_dir() -> Path:
+    """Return the vendor-managed root that retains CLI credentials and sessions."""
+    if sys.platform == "win32":
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            return Path(local_app_data) / "devin"
+    home = Path.home()
+    return Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share")) / "devin"
+
+
 def resolve_devin_binary() -> str | None:
     """Return a known CLI entrypoint from PATH or an official install location."""
     _augment_path()

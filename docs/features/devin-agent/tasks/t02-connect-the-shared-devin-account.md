@@ -9,8 +9,8 @@ files_hint: ["dodaios/agent_accounts.py", "dodaios/agent_login_flow.py", "dodaio
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "done"
+step: "COMMIT"
 ---
 
 # T02 — Connect the shared Devin account

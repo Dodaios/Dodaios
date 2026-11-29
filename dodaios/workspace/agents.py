@@ -19,6 +19,7 @@ from typing import Any, Literal
 from dodaios.clis.prober import CliStatusProber
 from dodaios.clis.spec import AuthConfig, CliSpec, CliStatus, InstallMethods, RiskConfig
 from dodaios.terminal.shells import default_shell
+from dodaios.workspace.devin_cli import native_devin_data_dir
 from dodaios.workspace.launch_picks import VALUE as picks_value
 from dodaios.workspace.launch_picks import LaunchPicks, RuntimePicks, flag_modes
 
@@ -68,7 +69,7 @@ class AccountSpec:
     """
 
     env: tuple[tuple[str, str], ...]
-    native_dir: str
+    native_dir: str | Callable[[], str | Path]
     shared_env: tuple[str, ...] = ()
     #: Paths in the account dir that prove a login; EMPTY = sign-in state unreadable.
     login_markers: tuple[str, ...] = ()
@@ -78,7 +79,7 @@ class AccountSpec:
     @property
     def dedicated(self) -> bool:
         """True when every variable that moves this CLI is its own."""
-        return not self.shared_env
+        return bool(self.env) and not self.shared_env
 
 
 @dataclass(frozen=True, slots=True)
@@ -575,6 +576,14 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         homepage="https://devin.ai/cli",
         description="Cognition's coding agent for local and Cloud sessions.",
         install=_devin_cli_install(),
+        # The CLI keeps its own one shared credential store.  It has no
+        # documented account-directory override, so the account service must
+        # never create a second login that the CLI would silently ignore.
+        account=AccountSpec(
+            env=(),
+            native_dir=native_devin_data_dir,
+            login_argv=("setup",),
+        ),
         needs_trust=False,
         extra_path_dirs=("~/.local/bin",),
         file_reference="at",
