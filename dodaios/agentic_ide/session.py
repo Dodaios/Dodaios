@@ -988,6 +988,30 @@ def _behind_win_shim(spec: workspace_agents.WorkspaceAgent, shim: str) -> tuple[
     return workspace_agents.behind_win_shim(spec, shim)
 
 
+def _command_prefix_len(argv: tuple[str, ...]) -> int:
+    """How many leading tokens belong to the wrapper + target CLI script.
+
+    On Windows a ``.cmd`` or ``.ps1`` shim may launch through ``cmd.exe /c <shim>``,
+    ``powershell -File <shim>``, or ``node <entry.js>``. Injecting agent flags
+    immediately after ``argv[0]`` puts CLI flags before ``/c`` or the script
+    path, causing the wrapper to reject them.
+    """
+    if not argv:
+        return 0
+    exe = Path(argv[0]).name.lower()
+    if exe in ("cmd", "cmd.exe") and len(argv) >= 3 and argv[1].lower() == "/c":
+        return 3
+    if (
+        exe in ("powershell", "powershell.exe", "pwsh", "pwsh.exe")
+        and len(argv) >= 5
+        and argv[3].lower() == "-file"
+    ):
+        return 5
+    if exe in ("node", "node.exe") and len(argv) >= 2 and not argv[1].startswith("-"):
+        return 2
+    return 1
+
+
 @dataclass(slots=True)
 class PaneViewer:
     """One attached screen and the geometry it most recently reported."""
@@ -4697,8 +4721,9 @@ class Registry:
             wiring_argv, wiring_env = await asyncio.to_thread(
                 pane_sessions.launch_wiring, term.history_id
             )
-            # Right behind the binary, so resume arguments stay last.
-            argv = (argv[0], *wiring_argv, *argv[1:])
+            # Right behind the binary (or Windows wrapper + target), so resume arguments stay last.
+            prefix_len = _command_prefix_len(argv)
+            argv = (*argv[:prefix_len], *wiring_argv, *argv[prefix_len:])
             base = env if env is not None else _without_parent_agent_session(dict(os.environ))
             env = {**(base if base is not None else os.environ), **wiring_env}
 
