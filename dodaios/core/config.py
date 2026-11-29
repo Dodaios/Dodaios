@@ -4411,6 +4411,8 @@ def _delete_secret_in(service: str, key: str) -> tuple[bool, bool]:
 
 def _secret_env_names(key: str, env_fallback: str | None = None) -> tuple[str, ...]:
     """Every environment spelling through which ``key`` can still be read."""
+    if env_fallback == "":
+        return ()
     names: dict[str, None] = {}
     for candidate in (env_fallback, key.upper()):
         if not candidate:

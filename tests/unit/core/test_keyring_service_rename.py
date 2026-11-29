@@ -248,6 +248,16 @@ def test_delete_clears_the_wizard_declared_env_spelling(
     assert c.get_secret("realtime_groq_api_key") is None
 
 
+def test_delete_with_no_env_fallback_leaves_the_process_env_alone(
+    platform: FakePlatformKeyring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("INTERNAL_SLOT", "not-a-credential-source")
+
+    assert c.delete_secret("internal_slot", env_fallback="") is True
+
+    assert os.environ["INTERNAL_SLOT"] == "not-a-credential-source"
+
+
 # ---------------------------------------------------------------- writes
 
 
