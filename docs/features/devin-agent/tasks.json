@@ -78,7 +78,7 @@
         "dodaios/agent_chat/store.py"
       ],
       "file": "docs/features/devin-agent/tasks/t04-gate-local-devin-on-folder-trust.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T05",
