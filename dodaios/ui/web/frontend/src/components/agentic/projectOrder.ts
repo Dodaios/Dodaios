@@ -15,6 +15,19 @@ export const PROJECT_DRAG_MIME = "application/x-jarvis-project-id";
 
 interface Orderable { id: string; pinned?: boolean }
 
+/** Move an existing row relative to another, returning null for a no-op. */
+export function orderAfterMove(ids: readonly string[], sourceId: string, targetId: string, before: boolean): string[] | null {
+  const source = ids.indexOf(sourceId);
+  const target = ids.indexOf(targetId);
+  if (source < 0 || target < 0 || source === target) return null;
+  const insertAt = target + Number(!before) - Number(source < target);
+  if (source === insertAt) return null;
+  const next = [...ids];
+  next.splice(source, 1);
+  next.splice(insertAt, 0, sourceId);
+  return next;
+}
+
 /**
  * The visible order after `sourceId` is dropped before or after `targetId`,
  * or null when nothing would change (same row, other section, unknown id).
@@ -24,13 +37,8 @@ export function projectOrderAfterMove<T extends Orderable>(visible: T[], sourceI
   const pinned = visible.filter((project) => project.pinned);
   const unpinned = visible.filter((project) => !project.pinned);
   const section = pinned.some((project) => project.id === sourceId) ? pinned : unpinned;
-  if (!section.some((project) => project.id === sourceId)) return null;
-  if (!section.some((project) => project.id === targetId)) return null;
-  const without = section.map((project) => project.id).filter((id) => id !== sourceId);
-  const targetIndex = without.indexOf(targetId);
-  const insertAt = before ? targetIndex : targetIndex + 1;
-  const sectionNext = [...without.slice(0, insertAt), sourceId, ...without.slice(insertAt)];
-  if (sectionNext.join("\u0000") === section.map((project) => project.id).join("\u0000")) return null;
+  const sectionNext = orderAfterMove(section.map((project) => project.id), sourceId, targetId, before);
+  if (!sectionNext) return null;
   const pinnedIds = section === pinned ? sectionNext : pinned.map((project) => project.id);
   const unpinnedIds = section === unpinned ? sectionNext : unpinned.map((project) => project.id);
   return [...pinnedIds, ...unpinnedIds];
