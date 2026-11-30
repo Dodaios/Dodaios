@@ -1,3 +1,4 @@
+import { appendChatNotice } from "./chatNotice";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
 import type { ChatControlState } from "@/lib/chatControlApi";
 import { hideAskBlocks } from "./askFence";
@@ -1752,17 +1753,6 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       const text = str(p.text);
       const kind = str(p.kind);
       if (!text && !kind) return base;
-      if (kind === "call_recap" && p.call_id) {
-        const index = base.items.findIndex((item) =>
-          item.type === "notice" && item.kind === kind && item.data.call_id === p.call_id);
-        if (index >= 0) {
-          const card = base.items[index] as NoticeItem;
-          if (p.status === "pending") return base;
-          return { ...base, items: replaceAt(base.items, index, {
-            ...card, text, status: str(p.status), data: p as Record<string, unknown>,
-          }) };
-        }
-      }
       if (kind === "approval_rule") {
         // A rule saved from an approval card patches that card, never a row of its own.
         const rule = parseSavedRule(p as Record<string, unknown>);
@@ -1882,24 +1872,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           };
         }
       }
-      return {
-        ...base,
-        items: [
-          ...base.items,
-          {
-            type: "notice",
-            id: `n-${seq || ev.ts_ms}`,
-            kind,
-            text,
-            agentName: str(p.agent_name),
-            agentId: str(p.agent_id),
-            status: str(p.status),
-            tsMs: ev.ts_ms,
-            data: p as Record<string, unknown>,
-            resolved: "",
-          },
-        ],
-      };
+      return appendChatNotice(base, ev);
     }
 
     default:

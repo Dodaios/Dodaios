@@ -55,7 +55,7 @@ export function PanelCall({ name, pet, call }: {
         <button type="button" data-testid="assistant-panel-call"
           className={BUTTON + " bg-destructive text-destructive-foreground hover:bg-destructive/85"}
           aria-label={t("agentic_grid.voice_bubble.hang_up")} disabled={connecting || call.busy} onClick={call.exit}>
-          <Phone className="-rotate-[135deg] fill-current" size={18} aria-hidden />
+          <Phone className="rotate-[135deg] fill-current" size={18} aria-hidden />
         </button>
       </div>
     </section>

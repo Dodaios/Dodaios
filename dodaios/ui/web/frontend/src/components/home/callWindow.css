@@ -23,6 +23,7 @@
 }
 
 @media (min-width: 1024px) {
+  .home-view:has(.panel-call) .composer-live-call-control,
   .home-view:has(.panel-call[data-details="false"]) .call-window:is([data-state="connecting"], [data-state="listening"], [data-state="speaking"], [data-state="thinking"], [data-state="paused"]) {
     display: none;
   }

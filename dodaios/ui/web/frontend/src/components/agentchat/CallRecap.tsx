@@ -39,10 +39,10 @@ export function CallRecap({ item }: { item: NoticeItem }) {
     : item.text || t("home.call.unavailable");
   return (
     <article data-message-id={item.id} data-testid="call-recap"
-      className="ml-auto w-fit min-w-0 max-w-[min(100%,26rem)] rounded-2xl bg-amber-100 px-4 py-3 text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+      className="ml-auto w-fit min-w-0 max-w-[min(100%,26rem)] rounded-2xl bg-yellow-100 px-4 py-3 text-yellow-950 dark:bg-yellow-900 dark:text-yellow-50">
       <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
         className="flex w-full items-center gap-2 rounded text-left text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
-        <Phone aria-hidden size={15} className="-rotate-[135deg]" />
+        <Phone aria-hidden size={15} className="rotate-[135deg]" />
         <span>{callClock(Number(item.data.duration_s) || 0)} · {t("home.call.ended")}</span>
         <ChevronRight size={16} aria-hidden className={expanded ? "ml-auto rotate-90" : "ml-auto"} />
       </button>
