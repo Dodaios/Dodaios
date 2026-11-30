@@ -610,17 +610,7 @@ class RunRecorder:
             if model and (not turn_id or turn_id == run.turn_id):
                 run.model_resolved = model
         elif kind == "session_updated":
-            model = str(payload.get("model") or "")
-            if model and payload.get("reported"):
-                # The CLI named the model this run was on all along: no switch.
-                run.model_resolved = run.model_resolved or model
-            elif model and run.turn_id:
-                # The thread moved to another model in the middle of this run.
-                self.store.update_run(run.run_id, mixed_model=True)
-                self.store.add_step(
-                    run.run_id, run.iteration, "model_switched", turn_id=run.turn_id,
-                    detail={"model": model}, ts_ms=int(ts_ms),
-                )
+            self._session_updated(run, payload, int(ts_ms))
         elif kind == "user_message":
             # A message without an author is not the lead's and not the app's.
             # One steered into the turn can also be a watchdog nudge, so only a
@@ -631,6 +621,19 @@ class RunRecorder:
             not run.turn_id or turn_id == run.turn_id
         ):
             self._output_ended(run, payload, ts_ms)
+
+    def _session_updated(self, run: _Open, payload: dict[str, Any], at: int) -> None:
+        model = str(payload.get("model") or "")
+        if model and payload.get("reported"):
+            # The CLI named the model this run was on all along: no switch.
+            run.model_resolved = run.model_resolved or model
+        elif model and run.turn_id:
+            # The thread moved to another model in the middle of this run.
+            self.store.update_run(run.run_id, mixed_model=True)
+            self.store.add_step(
+                run.run_id, run.iteration, "model_switched", turn_id=run.turn_id,
+                detail={"model": model}, ts_ms=at,
+            )
 
     # ------------------------------------------------- what the person did next
 

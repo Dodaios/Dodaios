@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -208,7 +209,8 @@ async def _name_model(svc: Any, session_id: str) -> None:
 
     try:
         await thread_model.fill_in(svc, session_id)
-    except Exception:  # noqa: BLE001 - the thread works without the name; logged
+    except (sqlite3.Error, OSError, ValueError, RuntimeError):
+        # The thread works without the name.
         _r.log.warning("agent chat %s: model not read", session_id, exc_info=True)
 
 

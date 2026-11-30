@@ -610,6 +610,24 @@ def _claude_compaction_events(obj: dict[str, Any], st: _ClaudeState) -> list[dic
     return []
 
 
+def _claude_system_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]]:
+    """A ``system`` line as events.
+
+    init / hooks are nothing the timeline shows; a sub-agent's life (started,
+    working, finished) is, a wait on open tasks is, and so is the agent
+    compacting its own conversation.
+    """
+    _claude_note_init(obj, st)
+    compaction = _claude_compaction_events(obj, st)
+    if compaction is not None:
+        return compaction
+    out = _claude_task_events(obj, st)
+    _claude_track_task(obj, st)
+    if obj.get("subtype") == "task_notification" and not st.saw_result:
+        st.notices_pending += 1
+    return out + _claude_wait_events(st)
+
+
 def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]]:
     """One Claude-shaped NDJSON object -> zero or more agent-chat events."""
     out: list[dict[str, Any]] = []
@@ -648,18 +666,7 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
         return []
 
     if kind == "system":
-        # init / hooks are nothing the timeline shows; a sub-agent's life
-        # (started, working, finished) is, a wait on open tasks is, and so is
-        # the agent compacting its own conversation.
-        _claude_note_init(obj, st)
-        compaction = _claude_compaction_events(obj, st)
-        if compaction is not None:
-            return compaction
-        out = _claude_task_events(obj, st)
-        _claude_track_task(obj, st)
-        if obj.get("subtype") == "task_notification" and not st.saw_result:
-            st.notices_pending += 1
-        return out + _claude_wait_events(st)
+        return _claude_system_line(obj, st)
 
     if kind == "stream_event":
         ev = obj.get("event") or {}
