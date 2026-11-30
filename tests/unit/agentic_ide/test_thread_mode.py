@@ -364,6 +364,13 @@ def test_a_thread_s_github_and_done_gate_status_read_its_cli_session(
         (record,) = seen["records"]
         assert (record.pane, record.agent, record.session_id) == ("thread", "claude", vendor)
         assert Path(record.folder) == repo.resolve()
+        # Its own record is read beside the transcript, and only once it has grown.
+        before = record.events_stamp()
+        service.store.append_event(
+            session.session_id, {"kind": "user_message", "ts_ms": 1, "payload": {"text": "hi"}}
+        )
+        assert record.events_stamp() > before
+        assert record.events()[-1]["kind"] == "user_message"
 
         gate = client.get(
             "/api/agentic-ide/git/thread-done-gate", params={"session_id": session.session_id}
@@ -376,10 +383,21 @@ def test_a_thread_s_github_and_done_gate_status_read_its_cli_session(
         assert missing.status_code == 404
 
 
-def test_a_thread_outside_a_connected_project_has_no_status(
+def test_a_thread_outside_a_connected_project_never_has_its_folder_read(
     repo: Path, tmp_path: Path, monkeypatch
 ) -> None:
+    """Another computer's thread, or a removed worktree's: only its own record is left."""
+    from dodaios.agentic_ide import github_status
+
     monkeypatch.setattr(thread_folders, "_known_roots", lambda: [])
+    seen: list[str] = []
+    board = github_status.board
+
+    def watched(key, records, *, wait=0):
+        seen.extend(record.folder for record in records)
+        return board(key, records, wait=wait)
+
+    monkeypatch.setattr(github_status, "board", watched)
     app, service = _chat_app(tmp_path)
     app.include_router(git_router)
     session = service.store.create_session(
@@ -394,7 +412,12 @@ def test_a_thread_outside_a_connected_project_has_no_status(
         status = client.get(
             "/api/agentic-ide/git/thread-status", params={"session_id": session.session_id}
         )
-        assert status.json() == {"panes": {"thread": None}}
+        assert status.json()["panes"] == {"thread": None}
+        assert seen == [""]
+        gate = client.get(
+            "/api/agentic-ide/git/thread-done-gate", params={"session_id": session.session_id}
+        )
+        assert gate.json() == {"panes": {"thread": None}}
 
 
 # ------------------------------------------------------------ terminal drawer

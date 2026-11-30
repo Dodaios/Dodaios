@@ -15,17 +15,20 @@ A creation call counts once it is confirmed, by either witness:
 * the tool result quotes Git's own "new branch" line, or
 * the repository's reflog records that branch as created while the call ran.
 
-The second witness is what makes this work for every coding CLI: a result that
-was piped through a filter, cut short, or written by a shell that reports no
-exit code still leaves the repository's own record of the creation.
+A call whose record does not say where it ran, or that reported an error,
+needs the second witness. It is also what makes this work for every coding CLI:
+a result that was piped through a filter, cut short, or written by a shell that
+reports no exit code still leaves the repository's own record of the creation.
+
+The pull requests a session opened are found without its branches too, see
+:mod:`dodaios.agentic_ide.session_pull_requests`.
 """
 
 from __future__ import annotations
 
-import ast
+import json
 import os
 import re
-import shlex
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -35,7 +38,14 @@ from typing import Any
 
 from loguru import logger
 
-from dodaios.agentic_ide import agent_transcript, claude_subagents, git_overview
+from dodaios.agentic_ide import (
+    agent_transcript,
+    claude_subagents,
+    git_overview,
+    session_pull_requests,
+)
+from dodaios.agentic_ide.session_calls import ToolRun, commands, enter, git_calls, tool_runs
+from dodaios.agentic_ide.session_pull_requests import Mention
 
 
 @dataclass(frozen=True)
@@ -49,10 +59,16 @@ class PaneBranchRecord:
     # Set by Jarvis only when it creates a fork's new branch/worktree.
     created_branch: str = ""
     started_at: float = 0
-    # A chat thread's own record of its tool calls, read when the CLI's
-    # transcript cannot be (no vendor session id, or a CLI this module does
-    # not read). The same event shape: ``kind``, ``payload``, ``ts_ms``.
+    # A chat thread's own record of its tool calls, read beside the CLI's
+    # transcript: it goes on when the thread changes to another CLI or loses
+    # its session there, and it is all there is for a CLI whose transcript
+    # cannot be read. The same event shape: ``kind``, ``payload``, ``ts_ms``.
     events: Callable[[], list[dict[str, Any]]] | None = field(
+        default=None, compare=False, hash=False, repr=False
+    )
+    # A number that changes whenever ``events`` has something new to say, so
+    # an unchanged record is not read again.
+    events_stamp: Callable[[], int] | None = field(
         default=None, compare=False, hash=False, repr=False
     )
 
@@ -68,123 +84,14 @@ class CreatedBranch:
     called_at: float = 0
     # False while only the command names the branch and its result does not.
     confirmed: bool = True
+    # Nothing but the repository's own record can confirm this one: the call
+    # failed, so the branch it names may well be somebody else's.
+    needs_record: bool = False
 
 
-_STRING = r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')"""
-_EXEC = re.compile(r"\b(?:tools\.)?exec_command\s*\(\s*\{(?:" + _STRING + r"""|[^}"'])*\}""")
-_FIELD = re.compile(r"""(?<!\w)["']?(cmd|workdir)["']?\s*:\s*(""" + _STRING + r")")
 _CREATED = re.compile(r"(?:new branch|[Cc]reated branch)\s+['\"]([^'\"]+)['\"]")
-
-
-def _commands(arguments: dict[str, Any]) -> Iterable[tuple[str, str]]:
-    command = arguments.get("cmd") or arguments.get("command") or arguments.get("CommandLine")
-    if isinstance(command, str):
-        yield command, str(arguments.get("workdir") or arguments.get("cwd") or "")
-        return
-    # Codex code-mode records the executed tool calls inside a JS orchestration
-    # string. Parse only literal exec_command arguments; never execute JS or
-    # interpret agent prose, file contents, templates or dynamic expressions.
-    source = arguments.get("input")
-    if not isinstance(source, str):
-        return
-    for match in _EXEC.finditer(source):
-        fields: dict[str, str] = {}
-        for key, literal in _FIELD.findall(match[0]):
-            try:
-                value = ast.literal_eval(literal)
-            except (SyntaxError, ValueError):
-                logger.debug("Session branch: unsupported command argument literal")
-                continue
-            if isinstance(value, str):
-                fields[key] = value
-        if re.search(r"""\bworkdir["']?\s*:""", match[0]) and "workdir" not in fields:
-            # A dynamic workdir can name a different repository. Its absence
-            # from the literal fields is not permission to assume this pane.
-            continue
-        if fields.get("cmd"):
-            yield fields["cmd"], fields.get("workdir", "")
-
-
-def _unquote(value: str) -> str:
-    return value[1:-1] if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'" else value
-
-
-_DRIVE_PATH = re.compile(r"/([A-Za-z])(/.*)?")
-
-
-def _enter(cwd: Path, target: str) -> Path:
-    """The directory a shell lands in after ``cd target`` from ``cwd``."""
-    if target == "~" or target[:2] in {"~/", "~\\"}:
-        return (Path.home() / target[2:]).resolve()
-    drive = _DRIVE_PATH.fullmatch(target) if os.name == "nt" else None
-    if drive:
-        # Git Bash on Windows spells a drive root as /c/.
-        return Path(f"{drive[1].upper()}:{drive[2] or '/'}").resolve()
-    return (cwd / target).resolve()
-
-
-def _lex(text: str) -> list[str] | None:
-    lexer = shlex.shlex(text, posix=False, punctuation_chars=";&|\n")
-    lexer.whitespace = " \t\r"
-    lexer.whitespace_split = True
-    try:
-        return [_unquote(word) for word in lexer]
-    except ValueError:
-        logger.debug("Session branch: unbalanced quotes, this text is not read as one command")
-        return None
-
-
-def _is_landing(args: list[str]) -> bool:
-    """Is this ``python scripts/agent_land.py``, however the interpreter is spelled?"""
-    return (
-        len(args) >= 2
-        and re.fullmatch(r"(?:.*[\\/])?(?:python[\d.]*|py)(?:\.exe)?", args[0], re.I) is not None
-        and re.search(r"(?:^|[\\/])agent_land\.py$", args[1]) is not None
-    )
-
-
-def _git_calls(command: str, folder: str) -> list[tuple[Path, list[str], int]]:
-    """Every literal ``git`` call: its folder, its arguments, the chain's length."""
-    words = _lex(command)
-    if words is None:
-        # A heredoc body or a quote that spans lines breaks the whole command.
-        # The lines that stand on their own are still commands.
-        words = []
-        for line in command.splitlines():
-            part = _lex(line)
-            if part:
-                words.extend([*part, "\n"])
-        if not words:
-            logger.debug("Session branch: incomplete quoted command")
-            return []
-    segments: list[list[str]] = [[]]
-    for word in words:
-        if word and all(character in ";&|\n" for character in word):
-            segments.append([])
-        else:
-            segments[-1].append(word)
-    cwd = Path(folder)
-    calls = []
-    for args in segments:
-        if not args:
-            continue
-        if args[0].lower() in {"cd", "set-location", "pushd"} and len(args) == 2:
-            cwd = _enter(cwd, args[1])
-            continue
-        if _is_landing(args):
-            # The landing script rebases and pushes the checkout it runs in.
-            calls.append((cwd, ["push"], len(segments)))
-            continue
-        if args[0] not in {"git", "git.exe"}:
-            continue
-        args = args[1:]
-        root = cwd
-        while len(args) >= 2 and args[0] in {"-C", "-c"}:
-            if args[0] == "-C":
-                root = _enter(root, args[1])
-            args = args[2:]
-        calls.append((root, args, len(segments)))
-    return calls
+#: A branch name as Git allows it, and not a shell variable or a pattern.
+_BRANCH = re.compile(r"[^\s\\~^:?*\[\]$`'\"(){}<>|;&%-][^\s\\~^:?*\[\]$`'\"(){}<>|;&%]*")
 
 
 #: Git commands that change a checkout or publish from it. Reading a folder
@@ -211,19 +118,22 @@ _GIT_WRITES = frozenset(
 )
 
 
-def written_by_command(command: str, folder: str) -> list[str]:
+def written_by_command(command: str, folder: str | None) -> list[str]:
     """The folders whose checkout this command line changed through Git."""
     return [
         str(root)
-        for root, args, _ in _git_calls(command, folder)
-        if args and args[0] in _GIT_WRITES
+        for root, args, _ in git_calls(command, folder)
+        if root is not None and args and args[0] in _GIT_WRITES
     ]
 
 
-def created_by_command(command: str, folder: str) -> list[CreatedBranch]:
-    """Understand literal Git creation commands; checking out a branch is not creation."""
+def created_by_command(command: str, folder: str | None) -> list[CreatedBranch]:
+    """Understand literal Git creation commands; checking out a branch is not creation.
+
+    ``folder`` is empty on a branch whose command does not say where it ran.
+    """
     found = []
-    for root, args, chained in _git_calls(command, folder):
+    for root, args, chained in git_calls(command, folder):
         branch = ""
         silent = False
         if args[:2] == ["worktree", "add"] and "-b" in args:
@@ -238,24 +148,51 @@ def created_by_command(command: str, folder: str) -> list[CreatedBranch]:
         elif len(args) >= 2 and args[0] == "branch" and not args[1].startswith("-"):
             branch = args[1]
             silent = chained == 1 and len(args) in {2, 3}
-        if branch and not branch.startswith("-"):
-            found.append(CreatedBranch(branch=branch, folder=str(root), silent_success=silent))
+        if _BRANCH.fullmatch(branch):
+            found.append(
+                CreatedBranch(
+                    branch=branch, folder=str(root) if root else "", silent_success=silent
+                )
+            )
     return found
 
 
-#: Shell tools across the coding CLIs, lower-cased and without a namespace.
-_SHELL_TOOLS = frozenset(
-    {
-        "exec",
-        "exec_command",
-        "bash",
-        "powershell",
-        "shell",
-        "run_shell_command",
-        "run_command",
-        "run_terminal_cmd",
-    }
-)
+def _created_in(run: ToolRun, folder: str) -> Iterator[CreatedBranch]:
+    """The branches one call may have created, confirmed where its result says so."""
+    candidates = [
+        created
+        for command in commands(run, folder)
+        for created in created_by_command(command.text, command.folder)
+    ]
+    names = set(_CREATED.findall(run.output))
+    spelled = {candidate.branch for candidate in candidates}
+    if names - spelled:
+        # Git reports a branch that no command here spells out in full, because
+        # the script or the shell put the command together. The call has to
+        # mention it: output alone may quote another session's work.
+        arguments = json.dumps(run.arguments, ensure_ascii=False, default=str)
+        candidates.extend(
+            CreatedBranch(branch=name, folder="")
+            for name in sorted(names - spelled)
+            if name in arguments and _BRANCH.fullmatch(name)
+        )
+    # A bare `git branch name` is silent on success. Require an actual
+    # zero exit code for that case, not merely the absence of is_error.
+    succeeded = bool(
+        re.search(r'(?:"exit_code"\s*:\s*0\b|Process exited with code 0\b)', run.output)
+    )
+    for candidate in candidates:
+        confirmed = candidate.branch in names or (
+            candidate.silent_success and succeeded and not names and "fatal:" not in run.output
+        )
+        yield replace(
+            candidate,
+            created_at=run.ended_at,
+            called_at=run.called_at,
+            silent_success=False,
+            confirmed=confirmed and bool(candidate.folder) and not run.is_error,
+            needs_record=run.is_error,
+        )
 
 
 def created_branches(
@@ -267,59 +204,16 @@ def created_branches(
 ) -> list[CreatedBranch]:
     """Branches this session's shell calls created, oldest first.
 
-    With ``unconfirmed`` a successful creation call whose result does not name
-    the branch is returned too, marked ``confirmed=False``: the caller has to
-    find the creation in the repository before it counts.
+    With ``unconfirmed`` a creation the call's result does not prove is
+    returned too, marked ``confirmed=False``: the caller has to find it in the
+    repository before it counts.
     """
-    calls: dict[str, tuple[float, list[CreatedBranch]]] = {}
-    found: list[CreatedBranch] = []
-    for event in events:
-        # A native conversation fork copies earlier tool records. Those belong
-        # to the parent session, not to the newly spawned pane.
-        if not_before and (event.get("ts_ms") or 0) < not_before * 1000:
-            continue
-        payload = event.get("payload") or {}
-        identity = str(payload.get("call_id") or "")
-        if event.get("kind") == "tool_call":
-            tool = str(payload.get("name") or "").rsplit(".", 1)[-1].lower()
-            if tool not in _SHELL_TOOLS:
-                continue
-            arguments = payload.get("input") or {}
-            if not isinstance(arguments, dict):
-                continue
-            candidates = []
-            for command, cwd in _commands(arguments):
-                candidates.extend(
-                    created_by_command(
-                        command, str((Path(folder) / cwd).resolve()) if cwd else folder
-                    )
-                )
-            calls[identity] = ((event.get("ts_ms") or 0) / 1000, candidates)
-        elif event.get("kind") == "tool_result" and not payload.get("is_error"):
-            output = str(payload.get("output") or "")
-            names = set(_CREATED.findall(output))
-            # A bare `git branch name` is silent on success. Require an actual
-            # zero exit code for that case, not merely the absence of is_error.
-            succeeded = bool(
-                re.search(r'(?:"exit_code"\s*:\s*0\b|Process exited with code 0\b)', output)
-            )
-            called_at, candidates = calls.pop(identity, (0, []))
-            ended_at = (event.get("ts_ms") or 0) / 1000
-            for candidate in candidates:
-                confirmed = candidate.branch in names or (
-                    candidate.silent_success and succeeded and not names and "fatal:" not in output
-                )
-                if confirmed or unconfirmed:
-                    found.append(
-                        CreatedBranch(
-                            candidate.branch,
-                            candidate.folder,
-                            ended_at,
-                            called_at=called_at,
-                            confirmed=confirmed,
-                        )
-                    )
-    return found
+    return [
+        created
+        for run in tool_runs(events, not_before=not_before)
+        for created in _created_in(run, folder)
+        if created.confirmed or unconfirmed
+    ]
 
 
 #: Tools that write one file, lower-cased and without a namespace. An unknown
@@ -337,9 +231,24 @@ _FILE_TOOLS = frozenset(
         "write_to_file",
         "replace_file_content",
         "multi_replace_file_content",
+        "search_replace",
+        "edit_file",
     }
 )
-_PATH_KEYS = ("file_path", "filePath", "notebook_path", "path", "TargetFile")
+_PATH_KEYS = ("file_path", "filePath", "notebook_path", "path", "Path", "TargetFile")
+
+
+def _written_in(run: ToolRun, folder: str) -> Iterator[str]:
+    """The folders one call changed."""
+    for command in commands(run, folder):
+        yield from written_by_command(command.text, command.folder)
+    if run.tool in _FILE_TOOLS:
+        target = next(
+            (found for key in _PATH_KEYS if isinstance(found := run.arguments.get(key), str)), ""
+        )
+        path = enter(Path(folder), target) if target else None
+        if path is not None:
+            yield str(path.parent)
 
 
 def worked_folders(
@@ -350,39 +259,46 @@ def worked_folders(
     Only a call whose result came back without an error counts, and reading a
     folder never does.
     """
-    calls: dict[str, list[str]] = {}
-    found: list[tuple[str, float]] = []
-    for event in events:
-        if not_before and (event.get("ts_ms") or 0) < not_before * 1000:
-            continue
-        payload = event.get("payload") or {}
-        identity = str(payload.get("call_id") or "")
-        if event.get("kind") == "tool_call":
-            tool = str(payload.get("name") or "").rsplit(".", 1)[-1].lower()
-            arguments = payload.get("input") or {}
-            if not isinstance(arguments, dict):
-                continue
-            folders: list[str] = []
-            if tool in _SHELL_TOOLS:
-                for command, cwd in _commands(arguments):
-                    folders.extend(
-                        written_by_command(
-                            command, str((Path(folder) / cwd).resolve()) if cwd else folder
-                        )
-                    )
-            elif tool in _FILE_TOOLS:
-                target = next(
-                    (arguments[key] for key in _PATH_KEYS if isinstance(arguments.get(key), str)),
-                    "",
-                )
-                if target:
-                    folders.append(str(_enter(Path(folder), target).parent))
-            if folders:
-                calls[identity] = folders
-        elif event.get("kind") == "tool_result" and not payload.get("is_error"):
-            at = (event.get("ts_ms") or 0) / 1000
-            found.extend((written, at) for written in calls.pop(identity, []))
-    return found
+    return [
+        (written, run.ended_at)
+        for run in tool_runs(events, not_before=not_before)
+        if not run.is_error
+        for written in _written_in(run, folder)
+    ]
+
+
+@dataclass(frozen=True)
+class _Found:
+    """What one record says its session did."""
+
+    candidates: list[CreatedBranch] = field(default_factory=list)
+    worked: list[tuple[str, float]] = field(default_factory=list)
+    pull_requests: list[Mention] = field(default_factory=list)
+
+
+def _read_from(events: list[dict[str, Any]], record: PaneBranchRecord) -> _Found:
+    since = record.started_at
+    # Without a folder there is no repository to find a branch in; the pull
+    # requests the record names are on GitHub all the same.
+    if not record.folder:
+        return _Found(pull_requests=session_pull_requests.mentions(events, not_before=since))
+    return _Found(
+        created_branches(events, record.folder, not_before=since, unconfirmed=True),
+        worked_folders(events, record.folder, not_before=since),
+        session_pull_requests.mentions(events, not_before=since),
+    )
+
+
+def _together(parts: list[_Found]) -> _Found:
+    """What several records of one session say, oldest first."""
+    parts = [part for part in parts if part.candidates or part.worked or part.pull_requests]
+    if len(parts) <= 1:
+        return parts[0] if parts else _Found()
+    return _Found(
+        sorted((c for part in parts for c in part.candidates), key=lambda made: made.created_at),
+        sorted((w for part in parts for w in part.worked), key=lambda touched: touched[1]),
+        session_pull_requests.merged(m for part in parts for m in part.pull_requests),
+    )
 
 
 @dataclass
@@ -394,8 +310,9 @@ class _Evidence:
     stamp: tuple[int, int] | None
     # The same for the sub-agent records filed beside it; None when there are none to see.
     substamp: tuple[int, int, int] | None
-    candidates: list[CreatedBranch]
-    worked: list[tuple[str, float]]
+    found: _Found
+    # False when the record could not be read, which is not an empty record.
+    readable: bool = True
 
 
 _cache: dict[tuple[str, str, str, float], _Evidence] = {}
@@ -405,6 +322,8 @@ _commons: dict[str, tuple[float, str]] = {}
 
 def _common(folder: str) -> str:
     """The repository ``folder`` belongs to; asked of git once a minute."""
+    if not folder:
+        return ""  # an empty path would be this process's own directory
     now = time.monotonic()
     with _cache_lock:
         known = _commons.get(folder)
@@ -466,49 +385,53 @@ def _recorded_creation(folder: str, branch: str, called_at: float, ended_at: flo
     return recorded
 
 
-_derived: dict[tuple[Any, ...], tuple[list[CreatedBranch], list[tuple[str, float]]]] = {}
+_derived: dict[tuple[Any, ...], _Found] = {}
 
 
-def _delegated(
-    record: PaneBranchRecord,
-) -> tuple[list[CreatedBranch], list[tuple[str, float]]] | None:
-    """What the session's sub-agents created and wrote; each record is worked out once."""
+def _delegated(record: PaneBranchRecord) -> list[_Found] | None:
+    """What the session's sub-agents did; each record is worked out once."""
     files = claude_subagents.read_files(record.agent, record.session_id, home=record.home)
     if files is None:
         return None
-    candidates: list[CreatedBranch] = []
-    worked: list[tuple[str, float]] = []
+    found: list[_Found] = []
     for path, file_stamp, events in files:
         key = (path, file_stamp, record.folder, record.started_at)
         with _cache_lock:
             known = _derived.get(key)
         if known is None:
-            known = (
-                created_branches(
-                    events, record.folder, not_before=record.started_at, unconfirmed=True
-                ),
-                worked_folders(events, record.folder, not_before=record.started_at),
-            )
+            known = _read_from(events, record)
             with _cache_lock:
                 if len(_derived) >= 800:
                     _derived.clear()
                 _derived[key] = known
-        candidates.extend(known[0])
-        worked.extend(known[1])
-    return candidates, worked
+        found.append(known)
+    return found
 
 
-def _evidence(record: PaneBranchRecord) -> tuple[list[CreatedBranch], list[tuple[str, float]]]:
-    """What this session's own record says it created and where it wrote."""
+def _evidence(record: PaneBranchRecord) -> _Found:
+    """What this session's records say it created, where it wrote and what it opened."""
     if not record.session_id or not agent_transcript.can_read(record.agent):
         return _own_evidence(record)
+    transcript = _transcript_evidence(record)
+    own = _own_evidence(record)
+    if transcript is None:
+        return own
+    # Both tell of the same calls, so the transcript alone says where the
+    # session worked: it keeps the folder of a call, which the thread's own
+    # record of some CLIs does not. What the thread did before it came to
+    # this CLI only its own record knows.
+    return _together([transcript, replace(own, worked=[])])
+
+
+def _transcript_evidence(record: PaneBranchRecord) -> _Found | None:
+    """The evidence in the CLI's own transcript; None when it could not be read."""
     key = (record.history_id, record.session_id, record.folder, record.started_at)
     now = time.monotonic()
     with _cache_lock:
         cached = _cache.get(key)
     if cached is not None and now - cached.read_at < 15:
         cached.used_at = now
-        return cached.candidates, cached.worked
+        return cached.found if cached.readable else None
     # A record that has not grown says what it said before. Reading one costs
     # seconds once it is tens of megabytes, and a session waiting for its next
     # prompt, in a tab nobody is looking at, adds nothing to it.
@@ -521,59 +444,67 @@ def _evidence(record: PaneBranchRecord) -> tuple[list[CreatedBranch], list[tuple
         and substamp == cached.substamp
     ):
         cached.used_at = now
-        return cached.candidates, cached.worked
+        return cached.found
     events = agent_transcript.read_events(record.agent, record.session_id, home=record.home)
+    readable = events is not None
     if events is None:
         # Not read (locked, being rotated): that is no evidence about the
         # record, so it is not kept beyond the short window either.
         events, stamp = [], None
-    candidates = created_branches(
-        events, record.folder, not_before=record.started_at, unconfirmed=True
-    )
-    worked = worked_folders(events, record.folder, not_before=record.started_at)
+    found = _read_from(events, record)
     # A lead that hands its Git work to sub-agents has none of it in its own
     # record; their records belong to this thread all the same.
     delegated = _delegated(record)
     if delegated is None:
         stamp = None
-    elif delegated[0] or delegated[1]:
-        candidates = sorted([*candidates, *delegated[0]], key=lambda made: made.created_at)
-        worked = sorted([*worked, *delegated[1]], key=lambda touched: touched[1])
+    else:
+        found = _together([found, *delegated])
+        readable = readable or bool(delegated)
     with _cache_lock:
-        _cache[key] = _Evidence(now, now, stamp, substamp, candidates, worked)
+        _cache[key] = _Evidence(now, now, stamp, substamp, found, readable)
         for expired in [key for key, entry in _cache.items() if now - entry.used_at > 1800]:
             del _cache[expired]
-    return candidates, worked
+    return found if readable else None
 
 
-def _own_evidence(record: PaneBranchRecord) -> tuple[list[CreatedBranch], list[tuple[str, float]]]:
+def _own_evidence(record: PaneBranchRecord) -> _Found:
     """The same evidence, from a chat thread's own stored tool calls."""
     if record.events is None:
-        return [], []
+        return _Found()
     key = (record.history_id, "", record.folder, record.started_at)
     now = time.monotonic()
     with _cache_lock:
         cached = _cache.get(key)
     if cached is not None and now - cached.read_at < 15:
         cached.used_at = now
-        return cached.candidates, cached.worked
+        return cached.found
     try:
+        stamp = (record.events_stamp(), 0) if record.events_stamp is not None else None
+        if cached is not None and stamp is not None and cached.stamp == stamp:
+            cached.read_at = cached.used_at = now
+            return cached.found
         events = record.events()
     except Exception as exc:  # noqa: BLE001 - no evidence is the honest answer
         logger.debug("session branches: thread record of {} unreadable: {}", record.history_id, exc)
-        return [], []
-    # The thread's record only grows: the same length says what it said before.
-    stamp = (len(events), 0)
-    if cached is not None and cached.stamp == stamp:
-        cached.read_at = cached.used_at = now
-        return cached.candidates, cached.worked
-    candidates = created_branches(
-        events, record.folder, not_before=record.started_at, unconfirmed=True
-    )
-    worked = worked_folders(events, record.folder, not_before=record.started_at)
+        return _Found()
+    if stamp is None:
+        # The thread's record only grows: the same length says what it said before.
+        stamp = (len(events), 0)
+        if cached is not None and cached.stamp == stamp:
+            cached.read_at = cached.used_at = now
+            return cached.found
+    found = _read_from(events, record)
     with _cache_lock:
-        _cache[key] = _Evidence(now, now, stamp, None, candidates, worked)
-    return candidates, worked
+        _cache[key] = _Evidence(now, now, stamp, None, found)
+    return found
+
+
+def named_pull_requests(record: PaneBranchRecord) -> list[Mention]:
+    """The pull requests this session's records name, oldest first.
+
+    Which of them it opened is GitHub's to say: :func:`session_pull_requests.opened`.
+    """
+    return _evidence(record).pull_requests
 
 
 _absent: dict[tuple[str, str], tuple[float, bool]] = {}
@@ -610,7 +541,7 @@ def _creations_of(record: PaneBranchRecord) -> Iterator[CreatedBranch]:
     was opened after the call. A branch that still exists and was created at
     some other time belongs to another session and is never passed on.
     """
-    candidates, _ = _evidence(record)
+    candidates = _evidence(record).candidates
     if not candidates:
         return
     root = _common(record.folder)
@@ -630,7 +561,11 @@ def _creations_of(record: PaneBranchRecord) -> Iterator[CreatedBranch]:
             record.folder, candidate.branch, candidate.called_at, candidate.created_at
         ):
             yield replace(candidate, folder=record.folder, confirmed=True)
-        elif candidate.created_at and _gone(record.folder, root, candidate.branch):
+        elif (
+            candidate.created_at
+            and not candidate.needs_record
+            and _gone(record.folder, root, candidate.branch)
+        ):
             yield replace(candidate, folder=record.folder, confirmed=False)
 
 
@@ -693,7 +628,7 @@ def _worked(record: PaneBranchRecord) -> Iterator[tuple[str, float]]:
     not hide the feature branch the session has been building. Each branch is
     named once, at its latest change.
     """
-    _, worked = _evidence(record)
+    worked = _evidence(record).worked
     if not worked:
         return
     root = _common(record.folder)
@@ -735,6 +670,9 @@ class PaneBranch:
     # The local branch is gone, so only a pull request opened after
     # ``created_at`` can still tie it to this pane.
     unproven: bool = False
+    # Nothing ties the branch to the session: it is merely checked out where
+    # the pane runs.
+    checked_out: bool = False
 
 
 def _since(created: CreatedBranch) -> float:
@@ -762,13 +700,16 @@ def _own_branch(record: PaneBranchRecord) -> PaneBranch | None:
 
 
 def _checked_out(record: PaneBranchRecord) -> PaneBranch | None:
+    if not record.folder:
+        return None  # an empty path would be this process's own directory
     path = Path(record.folder)
     head = (
         git_overview._out(["symbolic-ref", "--quiet", "--short", "HEAD"], path)
         if path.is_dir()
         else None
     )
-    return PaneBranch(head.strip(), record.folder) if head and head.strip() else None
+    branch = (head or "").strip()
+    return PaneBranch(branch, record.folder, checked_out=True) if branch else None
 
 
 def pane_branch(record: PaneBranchRecord) -> PaneBranch | None:
