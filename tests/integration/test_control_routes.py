@@ -42,7 +42,7 @@ def client(monkeypatch, tmp_path):
     def _get(k, env_fallback=None):
         return secret_store.get(k)
 
-    def _del(k):
+    def _del(k, env_fallback=None):
         secret_store.pop(k, None)
         return True
 
@@ -275,6 +275,19 @@ def test_unknown_secret_key_is_404(client) -> None:
     tc, _, _ = client
     res = tc.put("/api/control/secrets/not_a_real_key", json={"value": "x"}, headers=AUTH)
     assert res.status_code == 404
+
+
+def test_secret_delete_fails_closed_when_removal_is_unverified(client, monkeypatch) -> None:
+    tc, _, secret_store = client
+    some_key = sorted(ALLOWED_SECRET_KEYS)[0]
+    secret_store[some_key] = "still-there"
+    monkeypatch.setattr(cfg_mod, "delete_secret", lambda key, env_fallback=None: False)
+
+    res = tc.delete(f"/api/control/secrets/{some_key}", headers=AUTH)
+
+    assert res.status_code == 500
+    assert "could not be verified" in res.json()["detail"]
+    assert secret_store[some_key] == "still-there"
 
 
 # --- control-API key reveal + rotate ---

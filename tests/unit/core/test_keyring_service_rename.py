@@ -10,6 +10,7 @@ a fake: the process-wide ``keyring`` points at ``FakePlatformKeyring`` and the
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -216,6 +217,45 @@ def test_delete_reports_a_legacy_entry_it_could_not_remove(
     monkeypatch.setattr(platform, "delete_password", refuse_legacy)
 
     assert c.delete_secret(SLOT) is False
+
+
+def test_delete_clears_the_env_and_dotenv_copies_too(
+    platform: FakePlatformKeyring, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Issue #2050: a successful DELETE must not leave a readable credential behind."""
+    platform.entries[(CURRENT, SLOT)] = "current"
+    monkeypatch.setenv(ENV, "from-env")
+    (tmp_path / ".env").write_text(f"{ENV}=from-dotenv\nUNRELATED=keep\n", encoding="utf-8")
+
+    assert c.delete_secret(SLOT) is True
+
+    assert c.get_secret(SLOT) is None
+    assert (CURRENT, SLOT) not in platform.entries
+    assert ENV not in os.environ
+    assert (tmp_path / ".env").read_text(encoding="utf-8") == "UNRELATED=keep\n"
+
+
+def test_delete_clears_the_wizard_declared_env_spelling(
+    platform: FakePlatformKeyring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JARVIS_REALTIME_GROQ_API_KEY", "from-env")
+
+    assert c.delete_secret(
+        "realtime_groq_api_key", env_fallback="JARVIS_REALTIME_GROQ_API_KEY"
+    ) is True
+
+    assert "JARVIS_REALTIME_GROQ_API_KEY" not in os.environ
+    assert c.get_secret("realtime_groq_api_key") is None
+
+
+def test_delete_with_no_env_fallback_leaves_the_process_env_alone(
+    platform: FakePlatformKeyring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("INTERNAL_SLOT", "not-a-credential-source")
+
+    assert c.delete_secret("internal_slot", env_fallback="") is True
+
+    assert os.environ["INTERNAL_SLOT"] == "not-a-credential-source"
 
 
 # ---------------------------------------------------------------- writes

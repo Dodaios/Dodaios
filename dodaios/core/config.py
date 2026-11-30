@@ -35,6 +35,7 @@ from .instance import current_instance, data_dir_source, resolve_data_dir
 from .live_config import LiveConfig
 from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
+from .secret_env import delete_secret_env as _delete_secret_env
 
 # Pure stdlib: the wake-engine enum + the default phrase (single source of truth).
 from .wake_constants import DEFAULT_WAKE_PHRASE, WAKE_ENGINES
@@ -4409,18 +4410,16 @@ def _delete_secret_in(service: str, key: str) -> tuple[bool, bool]:
     return keyring_ok and file_ok, keyring_ok or file_ok
 
 
-def delete_secret(key: str) -> bool:
-    """Remove a secret from the OS keyring, the file fallback and legacy services.
-
-    True only if no backend still holds it. A failed OS delete does not swap the backend.
-    """
+def delete_secret(key: str, env_fallback: str | None = None) -> bool:
+    """Delete a secret everywhere get_secret reads it; True only when no copy remains."""
     _ensure_keyring_backend()
     results = [
         _delete_secret_in(service, key) for service in (KEYRING_SERVICE, *LEGACY_KEYRING_SERVICES)
     ]
-    if any(changed for _gone, changed in results):
+    env_gone, env_changed = _delete_secret_env(key, env_fallback, PROJECT_ROOT)
+    if env_changed or any(changed for _gone, changed in results):
         _mark_secret_changed(key)
-    return all(gone for gone, _changed in results)
+    return env_gone and all(gone for gone, _changed in results)
 
 
 # ----------------------------------------------------------------------

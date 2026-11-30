@@ -6,7 +6,9 @@ The tests run hermetically, without writing real credentials.
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -43,7 +45,7 @@ class _InMemorySecretStore:
         cfg_mod._mark_secret_changed(key)
         return True
 
-    def delete(self, key: str) -> bool:
+    def delete(self, key: str, env_fallback: str | None = None) -> bool:
         from dodaios.core import config as cfg_mod
 
         self.data.pop(key, None)
@@ -795,6 +797,70 @@ def test_delete_secret(server_with_brain: WebServer, secret_store: _InMemorySecr
         resp = client.delete("/api/secrets/gemini_api_key")
         assert resp.status_code == 200
     assert "gemini_api_key" not in secret_store.data
+
+
+def test_delete_secret_endpoint_removes_env_and_dotenv_copies(
+    server_with_brain: WebServer,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Regression for issue #2050 through the exact ``DELETE /api/secrets`` surface."""
+    import keyring
+
+    from dodaios.core import config as cfg_mod
+    from tests.fakes.fake_platform_keyring import FakePlatformKeyring
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(cfg_mod, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(cfg_mod, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(cfg_mod, "_KEYRING_BACKEND_READY", True)
+    monkeypatch.setattr(cfg_mod, "_FILE_BACKEND_ACTIVE", False)
+    monkeypatch.setattr(cfg_mod, "_PLATFORM_KEYRING_BACKEND", None)
+    monkeypatch.setenv("GEMINI_API_KEY", "from-env")
+    (tmp_path / ".env").write_text(
+        "GEMINI_API_KEY=from-dotenv\nUNRELATED=keep\n", encoding="utf-8"
+    )
+
+    original_backend = keyring.get_keyring()
+    platform = FakePlatformKeyring()
+    platform.entries[(cfg_mod.KEYRING_SERVICE, "gemini_api_key")] = "from-keyring"
+    keyring.set_keyring(platform)
+    try:
+        with TestClient(server_with_brain.app) as client:
+            resp = client.delete("/api/secrets/gemini_api_key")
+            assert resp.status_code == 200
+
+            assert cfg_mod.get_secret("gemini_api_key") is None
+            providers = client.get("/api/providers").json()["providers"]
+            gemini = next(provider for provider in providers if provider["id"] == "gemini")
+            assert gemini["secrets_set"]["gemini_api_key"] is False
+    finally:
+        keyring.set_keyring(original_backend)
+
+    assert platform.entries == {}
+    assert (tmp_path / ".env").read_text(encoding="utf-8") == "UNRELATED=keep\n"
+
+
+def test_delete_secret_never_reports_success_when_removal_is_unverified(
+    server_with_brain: WebServer,
+    secret_store: _InMemorySecretStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #2050: DELETE must fail closed when any credential copy may remain."""
+    from dodaios.core import config as cfg_mod
+
+    secret_store.set("gemini_api_key", "old")
+    monkeypatch.setattr(
+        cfg_mod,
+        "delete_secret",
+        lambda key, env_fallback=None: False,
+    )
+
+    with TestClient(server_with_brain.app) as client:
+        resp = client.delete("/api/secrets/gemini_api_key")
+        assert resp.status_code == 500
+        assert "could not be verified" in resp.json()["detail"]
+    assert secret_store.data["gemini_api_key"] == "old"
 
 
 # ----------------------------------------------------------------------
