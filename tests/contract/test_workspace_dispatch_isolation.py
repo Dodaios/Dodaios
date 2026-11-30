@@ -266,8 +266,10 @@ async def test_used_request_id_cannot_silently_become_a_correction(rig):
 async def test_creation_payload_change_and_earlier_idle_resolve_cannot_reassign(rig, runnable):
     old = await rig[0].run({"action": "resolve"})
     tool = WorkspaceOrchestrationTool(rig[0])
-    first = await tool.execute(create_args(), context())
-    changed = await tool.execute(create_args(prompt="Correction: new task"), context())
+    first = await tool.execute(create_args(request_id="mute"), context())
+    changed = await tool.execute(
+        create_args(prompt="Correction: new task", request_id="mute"), context()
+    )
     assert not changed.success
     bad = await tool.execute(
         {
