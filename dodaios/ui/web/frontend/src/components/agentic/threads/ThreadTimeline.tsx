@@ -17,7 +17,7 @@ import { ApprovalActionCard, type ApprovalDecide } from "@/components/agentchat/
 import { isReadingAloud, stopReadAloud, toggleReadAloud, useReadAloud } from "@/lib/readAloud";
 import { dismissAside } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
-import { callPurpose, callWords } from "./commandPurpose";
+import { callPurpose, callWords, groupPurpose } from "./commandPurpose";
 import { ChatThought } from "./ChatThought";
 import { PetMark } from "@/components/pets/PetMark";
 import { formatTokens, inputTokens, outputTokens } from "@/components/agentchat/toolView";
@@ -473,11 +473,11 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
   const plans = stretch.items.flatMap((item) => item.kind === "plan" ? [item] : []);
   // Only the wordless thought of a running turn: one live line, nothing to open.
   if (calls.length === 0 && said.length === 0 && plans.length === 0) return running ? <WorkRow label={t("thread_turn.thinking")} live /> : null;
-  // The runtime's own title for the calls wins; else what they did, counted.
+  const title = stretch.title || groupPurpose(calls, t);
   // Changes to the agent's own to-do list name a line only when it did nothing else.
   const label = calls.length === 0
     ? plans.length > 0 ? planText(plans[plans.length - 1].plan, t, lang) : t(stretch.live ? "thread_turn.thinking" : "work_trace.thought")
-    : stretch.title ? stretch.title : calls.length === 1 ? callWords(calls[0], t) : stretch.label;
+    : title ? title : calls.length === 1 ? callWords(calls[0], t) : stretch.label;
   const failed = calls.length === 1 && isFailed(calls[0]);
   // What the agent is thinking right now; it folds into the card once it speaks.
   const now = stretch.live && !open ? said[said.length - 1] : undefined;
@@ -487,12 +487,12 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
   const took = stretch.live ? null : stretchTook(stretch);
   return <div className="min-w-0">
     <WorkRow
-      label={calls.length > 1 && !stretch.title ? lineWords(label, calls, t, lang) : label}
+      label={calls.length > 1 && !title ? lineWords(label, calls, t, lang) : label}
       ariaLabel={stretch.live ? fill(t("thread_turn.steps_so_far"), { summary: label, count: stretch.items.length })
         : failed ? fill(t("thread_turn.call_failed"), { call: calls[0].text }) : undefined}
       trailing={<>
         {/* A titled line still says how many of its calls failed. */}
-        {stretch.title && calls.length > 1 && calls.some(isFailed) && <span className="shrink-0 text-[13px] text-destructive/80">
+        {title && calls.length > 1 && calls.some(isFailed) && <span className="shrink-0 text-[13px] text-destructive/80">
           {tr(t, `act.failed_${plural(lang, calls.filter(isFailed).length)}`, { count: calls.filter(isFailed).length })}
         </span>}
         <DiffStat added={stretch.added} removed={stretch.removed} />
