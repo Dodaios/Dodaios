@@ -183,6 +183,8 @@ class TurnHandle:
     #: the session keeps it even when the turn never reaches its end (a
     #: reboot, a crash). ``None``: only the turn's return value carries it.
     on_conversation: Callable[[str], None] | None = None
+    #: The phone reply style, carried as system context by the brain runner.
+    channel_style: str = ""
 
 
 async def _plain_images(handle: TurnHandle, brain: Any) -> tuple[Any, ...]:
