@@ -8135,6 +8135,10 @@
       "image": "viewed {count} images"
     },
     "call": {
+      "tests": "Ran tests",
+      "tests_at": "Ran tests in {target}",
+      "build": "Ran the build",
+      "check_with": "Checked with {target}",
       "read": "Read {target}",
       "list": "Listed {target}",
       "search": "Searched for {pattern}",

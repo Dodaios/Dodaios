@@ -8135,6 +8135,10 @@
       "image": "viu {count} imagens"
     },
     "call": {
+      "tests": "Executou os testes",
+      "tests_at": "Executou os testes em {target}",
+      "build": "Executou a compilação",
+      "check_with": "Verificou com {target}",
       "read": "Leu {target}",
       "list": "Listou {target}",
       "search": "Pesquisou {pattern}",

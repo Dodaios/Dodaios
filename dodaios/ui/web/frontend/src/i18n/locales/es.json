@@ -8135,6 +8135,10 @@
       "image": "vio {count} imágenes"
     },
     "call": {
+      "tests": "Ejecutó las pruebas",
+      "tests_at": "Ejecutó las pruebas en {target}",
+      "build": "Ejecutó la compilación",
+      "check_with": "Comprobó con {target}",
       "read": "Leyó {target}",
       "list": "Listó {target}",
       "search": "Buscó {pattern}",
