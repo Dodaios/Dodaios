@@ -1280,3 +1280,105 @@ async def test_an_inferred_skill_match_yields_to_any_local_action_plan(
 
     assert await rig.mgr.generate("open discord", use_history=False) == "brain answer"
     assert len(dispatched) == dispatches
+
+
+# ---------------------------------------------------------------------------
+# Cancellation: hanging up is a hard stop
+# ---------------------------------------------------------------------------
+
+
+class _Hang(FakeBrain):
+    """A brain whose stream signals it has started, then never finishes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+
+    async def complete(self, req: Any):  # type: ignore[override]
+        self.calls.append(req)
+        self.started.set()
+        await asyncio.Event().wait()
+        yield BrainDelta(content="never")  # pragma: no cover
+
+
+def _ledger_spy(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    from dodaios.brain import provider_health_ledger as ledger
+
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(ledger, "record_failure", lambda *a, **k: calls.append(("fail", a[0])))
+    monkeypatch.setattr(ledger, "record_success", lambda *a, **k: calls.append(("ok", a[0])))
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_cancelling_a_running_dispatch_is_a_hard_stop_and_the_manager_stays_usable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ledger_calls = _ledger_spy(monkeypatch)
+    rig = _Rig()
+    first = _Hang()
+    second = _text("must not run")
+    rig.brains[A] = first
+    rig.brains[B] = second
+    rig.chain(A, B)
+
+    task = asyncio.create_task(rig.mgr.generate("hello", use_history=True))
+    await asyncio.wait_for(first.started.wait(), timeout=30)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert len(first.calls) == 1
+    assert second.calls == []
+    assert [c[:2] for c in rig.get_brain_calls] == [A]
+    assert rig.mgr._history == []
+    assert rig.of(ResponseGenerated) == []
+    assert rig.of(BrainTurnCompleted) == []
+    assert ledger_calls == []
+    assert rig.mgr._dead_providers == set()
+    assert rig.mgr._dead_provider_models == set()
+    assert rig.mgr._rate_tracker.is_available(*A) is True
+    assert rig.mgr._last_turn_all_failed is False
+
+    # A normal turn on the same manager carries nothing over from the cancelled one.
+    rig.events.clear()
+    rig.get_brain_calls.clear()
+    rig.brains[A] = _text("fresh answer")
+    assert await rig.mgr.generate("again", use_history=True) == "fresh answer"
+    assert [m.content for m in rig.mgr._history] == ["again", "fresh answer"]
+    assert [e.text for e in rig.of(ResponseGenerated)] == ["fresh answer"]
+    assert [(e.provider, e.model) for e in rig.of(BrainTurnCompleted)] == [A]
+    assert [c[:2] for c in rig.get_brain_calls] == [A]
+    assert second.calls == []
+    assert ledger_calls == [("ok", A[0])]
+    assert rig.mgr._last_turn_all_failed is False
+
+
+@pytest.mark.asyncio
+async def test_cancelling_before_the_provider_chain_starts_calls_no_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ledger_calls = _ledger_spy(monkeypatch)
+    entered = asyncio.Event()
+
+    async def _stuck_refresh(manager: Any) -> None:
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("dodaios.brain.tool_surface.reconcile_tool_surface_async", _stuck_refresh)
+    rig = _Rig()
+    brain = _text("must not run")
+    rig.brains[A] = brain
+    rig.chain(A)
+
+    task = asyncio.create_task(rig.mgr.generate("hello", use_history=True))
+    await asyncio.wait_for(entered.wait(), timeout=30)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert brain.calls == []
+    assert rig.get_brain_calls == []
+    assert rig.mgr._history == []
+    assert rig.of(ResponseGenerated) == []
+    assert ledger_calls == []
