@@ -418,3 +418,6 @@ async def test_pause_starts_nothing_and_the_person_can_stop_a_run(
     await world.folio.pause(True)
     summary = await world.folio.tick()
     assert summary["note"] == "paused" and world.store.runs() == []
+    page = await world.folio.overview()
+    assert page["status"]["note"] == "Paused: nothing new starts."
+    assert page["status"]["running"] == "" and page["paused"] is True

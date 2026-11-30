@@ -660,6 +660,11 @@
       "failed": "A execução falhou: {reason}",
       "held": "A execução foi adiada: {reason}"
     },
+    "status": {
+      "paused": "Em pausa: nada novo começa.",
+      "holding": "Aguardando após um limite de uso ou porque nenhum agente de código estava livre. A próxima tentativa vem em meia hora.",
+      "idle": "Nada aguarda para começar."
+    },
     "note": {
       "waits_for_checks": "Aprovado. Será mesclado assim que as verificações passarem."
     }

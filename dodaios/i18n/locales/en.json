@@ -660,6 +660,11 @@
       "failed": "The run failed: {reason}",
       "held": "The run was put back: {reason}"
     },
+    "status": {
+      "paused": "Paused: nothing new starts.",
+      "holding": "Waiting after a usage limit, or because no coding agent was free. The next try comes within half an hour.",
+      "idle": "Nothing is waiting to start."
+    },
     "note": {
       "waits_for_checks": "Approved. It merges as soon as its checks pass."
     }

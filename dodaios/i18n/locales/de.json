@@ -660,6 +660,11 @@
       "failed": "Der Lauf ist gescheitert: {reason}",
       "held": "Der Lauf wurde zurückgestellt: {reason}"
     },
+    "status": {
+      "paused": "Angehalten: Es startet nichts Neues.",
+      "holding": "Wartet nach einem Nutzungslimit oder weil kein Coding-Agent frei war. Der nächste Versuch folgt innerhalb einer halben Stunde.",
+      "idle": "Nichts wartet auf den Start."
+    },
     "note": {
       "waits_for_checks": "Freigegeben. Es wird gemergt, sobald die Prüfungen bestanden sind."
     }

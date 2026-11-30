@@ -58,6 +58,8 @@ FIRST_TICK_S: Final[float] = 90.0
 SYNC_EVERY_S: Final[float] = 600.0
 SCOUT_EVERY_MS: Final[int] = 6 * 3_600_000
 EXPLORE_EVERY_MS: Final[int] = 24 * 3_600_000
+#: "Look for new work now" asks for ideas again only after this long.
+FORCED_EXPLORE_EVERY_MS: Final[int] = 10 * 60_000
 #: Proposals of one project that may wait at once; scouts stop above it.
 MAX_OPEN_PROPOSALS: Final[int] = 8
 #: Runs Folio starts by itself per project and day (what the person seals is not capped).
@@ -109,7 +111,9 @@ class Folio:
         self._sync_lock = asyncio.Lock()
         #: What the person asked coding agents lately, per project (thread titles).
         self._asked: dict[str, list[str]] = {}
-        self._status: dict[str, Any] = {"at_ms": 0, "note": "", "running": "", "seat": ""}
+        self._status: dict[str, Any] = {"at_ms": 0, "note": ""}
+        #: One look for new work per project at a time.
+        self._scouting: dict[str, asyncio.Lock] = {}
         self._change_pending = False
         deps.changed = self.changed
 
@@ -300,7 +304,15 @@ class Folio:
         return added
 
     async def scout(self, project: Project, *, force: bool = False) -> int:
-        """Look for new work in one project; how many proposals were added."""
+        """Look for new work in one project; how many proposals were added.
+
+        One look per project at a time: a second one waits, and then sees what
+        the first proposed, so the same idea is not written twice.
+        """
+        async with self._scouting.setdefault(project.key, asyncio.Lock()):
+            return await self._scout(project, force=force)
+
+    async def _scout(self, project: Project, *, force: bool) -> int:
         deps, store = self.deps, self.store
         project = store.project(project.key) or project
         stamp = now_ms()
@@ -335,7 +347,8 @@ class Folio:
             scouts.todos, project.folder, project=project.key, say=deps.say
         )
         added = self._store_found(project, found, room)
-        if force or stamp - project.explored_ms >= EXPLORE_EVERY_MS:
+        since_ideas = stamp - project.explored_ms
+        if since_ideas >= (FORCED_EXPLORE_EVERY_MS if force else EXPLORE_EVERY_MS):
             store.set_project(project.key, explored_ms=stamp)
             if added < room:
                 added += await self._explore(project, room - added)
@@ -554,18 +567,25 @@ class Folio:
 
     async def tick(self) -> dict[str, Any]:
         summary = await self._tick()
-        self._status = {
-            "at_ms": now_ms(),
-            "note": str(summary.get("note") or ""),
-            "running": self._busy(),
-            "seat": str(summary.get("seat") or ""),
-        }
+        key = str(summary.get("key") or "")
+        # The page shows the status in the person's language; ``note`` is for logs and tests.
+        self._status = {"at_ms": now_ms(), "note": self.deps.say(f"status.{key}") if key else ""}
         return summary
+
+    def _status_json(self) -> dict[str, Any]:
+        """The status line: when the last pass was, and what is being built now."""
+        running, seat = "", ""
+        run = self.store.run(self._busy()) if self._busy() else None
+        if run is not None:
+            proposal = self.store.proposal(run.proposal)
+            running = proposal.title if proposal is not None else run.id
+            seat = str(run.data.get("agent") or "")
+        return {**self._status, "running": running, "seat": seat}
 
     async def _tick(self) -> dict[str, Any]:
         store, deps = self.store, self.deps
         if not self.confirmed():
-            return {"note": "waiting for the person's first visit"}
+            return {"note": "waiting for the person's first visit", "key": ""}
         if time.monotonic() - self._synced > SYNC_EVERY_S:
             await self.sync()
         for run_id, order in await review.watch(deps):
@@ -581,10 +601,10 @@ class Folio:
                 except Exception as exc:  # noqa: BLE001  # broad-except: GitHub not answering: the next pass looks again
                     logger.debug("folio: could not look for a pull request ({})", exc)
         if self.paused():
-            return {"note": "paused"}
+            return {"note": "paused", "key": "paused"}
         hold_until = store.meta(META_HOLD_UNTIL, "0")
         if hold_until.isdigit() and int(hold_until) > now_ms():
-            return {"note": "holding after a usage limit or a missing seat"}
+            return {"note": "holding after a usage limit or a missing seat", "key": "holding"}
         stamp = now_ms()
         due = [
             p
@@ -594,13 +614,13 @@ class Folio:
         if due:
             await self.scout(min(due, key=lambda p: p.scouted_ms))
         if self._busy():
-            return {"note": "a run is working"}
+            return {"note": "a run is working", "key": ""}
         chosen = self._next()
         if chosen is None:
-            return {"note": "nothing to start"}
+            return {"note": "nothing to start", "key": "idle"}
         proposal, project = chosen
         run = self._begin(proposal, project)
-        return {"note": f"started {run.id}"}
+        return {"note": f"started {run.id}", "key": ""}
 
     # ------------------------------------------------------------ the page
 
@@ -716,7 +736,7 @@ class Folio:
         return {
             "paused": self.paused(),
             "first_visit": not self.confirmed(),
-            "status": dict(self._status, running=self._busy()),
+            "status": self._status_json(),
             "projects": [self.project_json(p) for p in projects],
             "proposals": [
                 self.proposal_json(p, by_key.get(p.project), levels.get(p.project, 1))

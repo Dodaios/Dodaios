@@ -660,6 +660,11 @@
       "failed": "La ejecución falló: {reason}",
       "held": "La ejecución se pospuso: {reason}"
     },
+    "status": {
+      "paused": "En pausa: no empieza nada nuevo.",
+      "holding": "En espera tras un límite de uso o porque no había ningún agente de código libre. El próximo intento llega en media hora.",
+      "idle": "Nada espera para empezar."
+    },
     "note": {
       "waits_for_checks": "Aprobado. Se fusiona en cuanto pasen sus comprobaciones."
     }
