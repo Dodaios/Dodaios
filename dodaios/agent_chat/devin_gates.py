@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from dataclasses import dataclass
 from enum import StrEnum
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Protocol
 
 from dodaios.agent_chat.store import AgentChatStore
+from dodaios.agentic_ide import git_local
 
 DEVIN_PROJECT_SETTINGS = (
     ".devin/config.json",
@@ -137,3 +139,154 @@ def _digest_part(digest: _Digest, name: str, contents: bytes) -> None:
     digest.update(encoded_name)
     digest.update(len(contents).to_bytes(8, "big"))
     digest.update(contents)
+
+
+@dataclass(frozen=True, slots=True)
+class DevinCloudGitCheck:
+    """Facts shown before a new Cloud session, without file names or contents."""
+
+    digest: str
+    folder_missing: bool = False
+    no_repository: bool = False
+    no_remote: bool = False
+    branch_missing_on_remote: bool = False
+    unpushed_commits: bool = False
+    uncommitted: bool = False
+    untracked: bool = False
+    unavailable: bool = False
+
+    @property
+    def requires_consent(self) -> bool:
+        return any(
+            (
+                self.folder_missing,
+                self.no_repository,
+                self.no_remote,
+                self.branch_missing_on_remote,
+                self.unpushed_commits,
+                self.uncommitted,
+                self.untracked,
+                self.unavailable,
+            )
+        )
+
+
+def check_devin_cloud_git(cwd: str | Path | None) -> DevinCloudGitCheck:
+    """Read local Git facts without fetching or changing the index."""
+    folder = _resolved_folder(cwd)
+    if folder is None:
+        return DevinCloudGitCheck(digest=_git_digest("missing"), folder_missing=True)
+    folder_key = hashlib.sha256(os.path.normcase(str(folder)).encode("utf-8")).hexdigest()
+    status = git_local.run_git(
+        ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"], folder
+    )
+    if status is None:
+        return DevinCloudGitCheck(digest=_git_digest(folder_key, "unavailable"), unavailable=True)
+    if status.returncode != 0:
+        return DevinCloudGitCheck(
+            digest=_git_digest(folder_key, "no-repository"), no_repository=True
+        )
+    remote = git_local.run_git(["remote"], folder)
+    if remote is None or remote.returncode != 0:
+        return DevinCloudGitCheck(
+            digest=_git_digest(folder_key, status.stdout, "remote-unavailable"),
+            unavailable=True,
+        )
+    has_remote = bool(remote.stdout.strip())
+    tracking = _remote_tracking(folder) if has_remote else None
+    if tracking is not None and tracking.ahead is None:
+        return DevinCloudGitCheck(
+            digest=_git_digest(folder_key, status.stdout, remote.stdout, "ahead-unavailable"),
+            unavailable=True,
+        )
+    upstream = tracking.upstream if tracking is not None else ""
+    ahead = tracking.ahead if tracking is not None else None
+    lines = status.stdout.splitlines()
+    return DevinCloudGitCheck(
+        digest=_git_digest(folder_key, status.stdout, remote.stdout, upstream, str(ahead or 0)),
+        no_remote=not has_remote,
+        branch_missing_on_remote=has_remote and tracking is None,
+        unpushed_commits=bool(ahead),
+        uncommitted=any(line.startswith(("1 ", "2 ", "u ")) for line in lines),
+        untracked=any(line.startswith("? ") for line in lines),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _RemoteTracking:
+    upstream: str
+    #: Commits the remote-tracking ref lacks; None when Git could not count them.
+    ahead: int | None
+
+
+def _remote_tracking(folder: Path) -> _RemoteTracking | None:
+    """The current branch's remote-tracking ref; None when it has none.
+
+    A branch may track another local branch, which says nothing about the remote.
+    """
+    upstream = git_local.run_git(["rev-parse", "--symbolic-full-name", "@{upstream}"], folder)
+    if (
+        upstream is None
+        or upstream.returncode != 0
+        or not upstream.stdout.startswith("refs/remotes/")
+    ):
+        return None
+    counted = git_local.run_git(["rev-list", "--count", "@{upstream}..HEAD"], folder)
+    if counted is None or counted.returncode != 0:
+        return _RemoteTracking(upstream.stdout, None)
+    return _RemoteTracking(upstream.stdout, int(counted.stdout.strip() or "0"))
+
+
+def _git_digest(*parts: str) -> str:
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class DevinCloudHistoryCheck:
+    """The local-turn boundary for sending or omitting thread history."""
+
+    through_seq: int
+    needs_choice: bool
+    choice: str
+
+
+def check_devin_cloud_history(store: AgentChatStore, session_id: str) -> DevinCloudHistoryCheck:
+    """Ask again only after a new local turn, independent of the Git check."""
+    state = store.devin_thread_state(session_id)
+    local_seq = max(
+        (
+            int(event.get("seq") or 0)
+            for event in store.list_events(session_id)
+            if event.get("kind") == "turn_started"
+            and isinstance(event.get("payload"), dict)
+            and event["payload"].get("runner") != "devin-cloud-cli"
+        ),
+        default=0,
+    )
+    needs_choice = bool(
+        local_seq
+        and (
+            state.history_choice not in {"send", "omit"}
+            or local_seq > state.history_decided_through_seq
+        )
+    )
+    return DevinCloudHistoryCheck(
+        through_seq=local_seq,
+        needs_choice=needs_choice,
+        choice="" if needs_choice else state.history_choice,
+    )
+
+
+def accept_devin_history_choice(
+    store: AgentChatStore, session_id: str, presented: DevinCloudHistoryCheck, choice: str
+) -> bool:
+    """Persist a choice only for the local-turn boundary the person saw."""
+    current = check_devin_cloud_history(store, session_id)
+    if not current.needs_choice or current != presented or choice not in {"send", "omit"}:
+        return False
+    store.save_devin_thread_state(
+        session_id,
+        history_choice=choice,
+        history_decided_through_seq=current.through_seq,
+    )
+    return True

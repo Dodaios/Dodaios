@@ -142,7 +142,7 @@
         "dodaios/agentic_ide/git_local.py"
       ],
       "file": "docs/features/devin-agent/tasks/t07-check-git-state-and-local-history-consent.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T08",

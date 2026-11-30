@@ -9,8 +9,8 @@ files_hint: ["dodaios/agent_chat/devin_gates.py", "dodaios/agentic_ide/git_local
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "done"
+step: "COMMIT"
 ---
 
 # T07 — Check git state and local-history consent
@@ -72,8 +72,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `dodaios/agent_chat/devin_gates.py`, `dodaios/agentic_ide/git_local.py`.
-- [ ] Add fake-driven tests for AC-09, AC-11c and inspect its negative branches.
+- [x] Make the scoped change in `dodaios/agent_chat/devin_gates.py`, `dodaios/agentic_ide/git_local.py`.
+- [x] Add fake-driven tests for AC-09, AC-11c and inspect its negative branches.
 
 ## Edge cases
 
@@ -84,5 +84,5 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-09, AC-11c pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-09, AC-11c pass and the relevant screen states or API responses match their manifest.
+- [x] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
