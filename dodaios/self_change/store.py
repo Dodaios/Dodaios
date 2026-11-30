@@ -100,7 +100,7 @@ BEGIN SELECT RAISE(ABORT, 'measurement evidence is append-only'); END;
 
 #: Columns added after the first release of the file: ``name -> declaration``.
 _ADDED_COLUMNS: Final[dict[str, str]] = {
-    # What a proposed change waits for: "" (the owner) or "measurement".
+    # What a proposed change waits for: "measurement", "check" or "" (an older one).
     "waits": "TEXT NOT NULL DEFAULT ''",
 }
 
@@ -131,7 +131,7 @@ class Change:
     created_ms: int
     updated_ms: int
     seq: int = 0
-    #: What a proposed change waits for: "" (the owner) or "measurement".
+    #: What a proposed change waits for: "measurement", "check" or "" (an older one).
     waits: str = ""
 
     def public(self, *, with_text: bool = False) -> dict[str, Any]:
