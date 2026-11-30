@@ -26,6 +26,12 @@ describe("pullRequestsOf", () => {
     ]);
   });
 
+  it("keeps two pull requests with the same number in different repositories", () => {
+    const site = branch(12, "merged", { repo: "acme/site", url: "https://github.com/acme/site/pull/12" });
+    const requests = pullRequestsOf(branch(12, "open", { others: [site] }));
+    expect(requests.map(({ repo, number }) => `${repo}#${number}`)).toEqual(["acme/app#12", "acme/site#12"]);
+  });
+
   it("leaves out plain branches, unpublished work and someone else's branch", () => {
     const status = branch(null, "branch", {
       others: [branch(5, "open", { published: false }), branch(6, "open", { owned: false }), branch(7, "draft")],

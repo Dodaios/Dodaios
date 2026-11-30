@@ -1,0 +1,344 @@
+"""A pull request belongs to the session whose own call opened it, and to no other."""
+
+import re
+from datetime import UTC, datetime
+
+import pytest
+
+from dodaios.agentic_ide import github_link, github_status
+from dodaios.agentic_ide import session_branches as branches
+from dodaios.agentic_ide import session_pull_requests as pulls
+
+REPO = "owner/project"
+
+
+def address(number, repo=REPO):
+    return f"https://github.com/{repo}/pull/{number}"
+
+
+def call(output, at, until, *, command="./ship.sh", tool="Bash", error=False, identity="call"):
+    return [
+        {
+            "kind": "tool_call",
+            "ts_ms": at * 1000,
+            "payload": {"call_id": identity, "name": tool, "input": {"command": command}},
+        },
+        {
+            "kind": "tool_result",
+            "ts_ms": until * 1000,
+            "payload": {"call_id": identity, "output": output, "is_error": error},
+        },
+    ]
+
+
+def answer(text, at, until, *calls):
+    return [
+        {"kind": "turn_started", "ts_ms": at * 1000, "payload": {}},
+        *calls,
+        {"kind": "assistant_text", "ts_ms": until * 1000, "payload": {"text": text}},
+        {"kind": "turn_finished", "ts_ms": until * 1000, "payload": {}},
+    ]
+
+
+class GitHub:
+    """GitHub with a fixed set of pull requests: ``(repo, number) -> when opened``."""
+
+    def __init__(self, opened):
+        self.opened = opened
+        self.state = "OPEN"
+        self.lookups = 0
+        self.reads = 0
+        self.down = False
+
+    def graphql(self, _token, query, variables=None):
+        if self.down:
+            raise github_link.GitHubError("GitHub could not be reached.")
+        if variables:
+            self.reads += 1
+            repo = f"{variables['owner']}/{variables['name']}"
+            return {"data": {"repository": {"pullRequest": self._full(repo, variables["number"])}}}
+        self.lookups += 1
+        asked = re.findall(
+            r'(r\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) '
+            r"\{ pullRequest\(number: (\d+)\)",
+            query,
+        )
+        return {
+            "data": {
+                alias: {"pullRequest": self._brief(f"{owner}/{name}", int(number))}
+                for alias, owner, name, number in asked
+            }
+        }
+
+    def _brief(self, repo, number):
+        at = self.opened.get((repo, number))
+        if at is None:
+            return None
+        stamp = datetime.fromtimestamp(at, UTC).isoformat().replace("+00:00", "Z")
+        return {"url": address(number, repo), "createdAt": stamp}
+
+    def _full(self, repo, number):
+        return {
+            "number": number,
+            "url": address(number, repo),
+            "state": self.state,
+            "title": f"Change {number}",
+            "headRefName": f"topic-{number}",
+            "additions": 3,
+            "deletions": 1,
+        }
+
+
+@pytest.fixture
+def github(monkeypatch):
+    pulls._known.clear()
+    branches._cache.clear()
+    github_status._pull_slot.cache_clear()
+    fake = GitHub({(REPO, 7): 1005})
+    monkeypatch.setattr(github_link, "graphql", fake.graphql)
+    monkeypatch.setattr(github_link, "credential", lambda: github_link.Credential("token", "gh"))
+    return fake
+
+
+def opened(events, **kwargs):
+    (found,) = pulls.opened("token", [pulls.mentions(events, **kwargs)])
+    return [(pull.repo, pull.number) for pull in found]
+
+
+# ------------------------------------------------- what makes one the session's
+
+
+def test_the_call_that_printed_it_was_running_when_it_was_opened(github):
+    assert opened(call(f"pushed\n{address(7)}\n", 1000, 1010)) == [(REPO, 7)]
+
+
+def test_one_that_was_there_before_the_call_is_somebody_else_s(github):
+    assert opened(call(address(7), 1100, 1110, command="gh pr view 7 --json url")) == []
+
+
+def test_one_opened_after_the_call_is_somebody_else_s(github):
+    assert opened(call(address(7), 900, 910, command="echo a guess at the next number")) == []
+
+
+def test_a_call_that_failed_after_opening_it_still_opened_it(github):
+    assert opened(call(address(7), 1000, 1010, error=True)) == [(REPO, 7)]
+
+
+def test_one_in_another_repository_counts(github):
+    github.opened[("owner/website", 3)] = 1006
+
+    assert opened(call(address(3, "owner/website"), 1000, 1010)) == [("owner/website", 3)]
+
+
+def test_one_call_may_open_several(github):
+    github.opened[(REPO, 8)] = 1008
+
+    assert opened(call(f"{address(7)}\n{address(8)}", 1000, 1010)) == [(REPO, 8), (REPO, 7)]
+
+
+def test_a_background_run_s_address_is_read_by_a_later_call(github):
+    for command, tool in (
+        ("gh pr create --fill", "Bash"),
+        ("python -u scripts/agent_land.py > land.log", "exec"),
+        ("", "mcp__github__create_pull_request"),
+    ):
+        started = call("running in the background", 1000, 1001, command=command, tool=tool)
+        read = call(address(7), 1030, 1031, command="tail land.log", identity="read")
+
+        assert opened([*started, *read]) == [(REPO, 7)], command
+
+
+def test_a_later_listing_is_not_a_background_run_s_receipt(github):
+    github.opened[(REPO, 8)] = 1006
+    started = call("running in the background", 1000, 1001, command="gh pr create --fill")
+    listing = call(f"{address(7)}\n{address(8)}", 1030, 1031, identity="read")
+
+    assert opened([*started, *listing]) == []
+
+
+def test_a_long_listing_is_never_a_receipt(github):
+    listing = "\n".join(address(number) for number in range(1, 9))
+
+    assert pulls.mentions(call(listing, 1000, 1010)) == []
+
+
+def test_calls_copied_from_the_session_it_was_forked_from_do_not_count(github):
+    assert opened(call(address(7), 1000, 1010), not_before=1050) == []
+
+
+def test_a_call_without_a_clock_proves_nothing(github):
+    assert opened(call(address(7), 0, 1010)) == []
+
+
+def test_a_cli_that_records_no_calls_is_believed_about_its_own_turn(github):
+    assert opened(answer(f"Done: {address(7)}", 1000, 1010)) == [(REPO, 7)]
+    assert opened(answer(f"See {address(7)}", 1100, 1110)) == []
+
+
+def test_prose_proves_nothing_where_the_calls_are_recorded(github):
+    events = answer(f"Another agent opened {address(7)}", 1000, 1010, *call("ok", 1001, 1002))
+
+    assert opened(events) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://github.com.evil.example/owner/project/pull/7",
+        "https://github.com/owner/project/issues/7",
+        "https://github.com/owner/project/pull/new/topic",
+        'https://github.com/ow"ner/project/pull/7',
+        "https://github.com/owner/project/pull/1234567890",
+    ],
+)
+def test_only_a_pull_request_address_is_read(text, github):
+    assert pulls.mentions(call(text, 1000, 1010)) == []
+
+
+# ------------------------------------------------------------------ asking GitHub
+
+
+def test_github_is_asked_once_when_a_pull_request_was_opened(github):
+    events = call(f"{address(7)} {address(99)}", 1000, 1010)
+
+    assert opened(events) == opened(events) == [(REPO, 7)]
+    assert github.lookups == 1
+
+
+def test_a_pull_request_github_did_not_show_is_asked_for_again_later(github):
+    events = call(address(8), 1000, 1010)
+    assert opened(events) == []
+    github.opened[(REPO, 8)] = 1005
+    assert opened(events) == []
+
+    pulls._known[(REPO, 8)] = pulls._Known(read_at=float("-inf"))
+
+    assert opened(events) == [(REPO, 8)]
+
+
+def test_no_answer_from_github_is_not_kept(github):
+    events = call(address(7), 1000, 1010)
+    github.down = True
+    assert opened(events) == []
+
+    github.down = False
+
+    assert opened(events) == [(REPO, 7)]
+
+
+def test_a_renamed_repository_s_pull_request_is_listed_once(github, monkeypatch):
+    brief = {"url": address(7), "createdAt": "1970-01-01T00:16:45Z"}
+    monkeypatch.setattr(
+        github_link,
+        "graphql",
+        lambda *_: {"data": {"r0": {"pullRequest": brief}, "r1": {"pullRequest": brief}}},
+    )
+
+    assert opened(call(f"{address(7)} {address(7, 'old/name')}", 1000, 1010)) == [(REPO, 7)]
+
+
+# ------------------------------------------------------------- the thread's marks
+
+
+def _thread(events, folder=""):
+    return branches.PaneBranchRecord("thread", "thread", folder, events=lambda: events)
+
+
+def test_a_thread_lists_what_it_opened_without_a_branch_or_a_folder(github):
+    shown = github_status.statuses([_thread(call(address(7), 1000, 1010))])["thread"]
+
+    assert (shown["repo"], shown["number"], shown["state"]) == (REPO, 7, "open")
+    assert (shown["branch"], shown["title"], shown["url"]) == ("topic-7", "Change 7", address(7))
+    assert shown["owned"] and shown["published"] and shown["available"]
+    assert shown["others"] == []
+
+
+def test_a_thread_lists_every_pull_request_it_opened(github):
+    github.opened.update({(REPO, 8): 1020, ("owner/website", 7): 1030})
+    events = [
+        *call(address(7), 1000, 1010, identity="a"),
+        *call(address(8), 1015, 1025, identity="b"),
+        *call(address(7, "owner/website"), 1027, 1032, identity="c"),
+    ]
+
+    shown = github_status.statuses([_thread(events)])["thread"]
+
+    assert [(row["repo"], row["number"]) for row in (shown, *shown["others"])] == [
+        ("owner/website", 7),
+        (REPO, 8),
+        (REPO, 7),
+    ]
+
+
+def test_the_folder_s_branch_gives_way_to_what_the_session_opened(github, monkeypatch, tmp_path):
+    stand_in = branches.PaneBranch("main", str(tmp_path), checked_out=True)
+    target = github_status.Checkout(REPO, "main", "")
+    monkeypatch.setattr(github_status, "ranked_branches", lambda _: [stand_in])
+    monkeypatch.setattr(github_status, "checkout", lambda *_: target)
+    monkeypatch.setattr(github_status, "_snapshot", lambda *_: github_status._Snapshot())
+
+    quiet = github_status.statuses([_thread([])])["thread"]
+    branches._cache.clear()
+    shown = github_status.statuses([_thread(call(address(7), 1000, 1010))])["thread"]
+
+    assert (quiet["branch"], quiet["number"]) == ("main", None)
+    assert (shown["branch"], shown["number"], shown["others"]) == ("topic-7", 7, [])
+
+
+def test_one_its_branch_already_leads_to_is_neither_read_nor_listed_twice(github, monkeypatch):
+    known = github_status.BranchStatus(
+        repo=REPO, branch="topic-7", url=address(7), published=True, state="open", number=7
+    )
+    monkeypatch.setattr(github_status, "_branch_statuses", lambda *_: [known])
+
+    shown = github_status.statuses([_thread(call(address(7), 1000, 1010))])["thread"]
+
+    assert (shown["number"], shown["others"], github.reads) == (7, [], 0)
+
+
+def test_two_panes_naming_one_pull_request_share_the_read(github):
+    events = call(address(7), 1000, 1010)
+    records = [
+        branches.PaneBranchRecord(pane, pane, "", events=lambda: events) for pane in ("t1", "t2")
+    ]
+
+    panes = github_status.statuses(records)
+
+    assert panes["t1"] == panes["t2"] and panes["t1"]["number"] == 7
+    assert github.reads == 1
+
+
+def test_a_merged_pull_request_is_read_rarely_and_never_looks_stale(github):
+    github.state = "MERGED"
+    record = _thread(call(address(7), 1000, 1010))
+    assert github_status.statuses([record])["thread"]["state"] == "merged"
+    slot = github_status._pull_slot(address(7), _fingerprint())
+    slot.fetched_at -= github_status._SETTLED_TTL * 2
+
+    shown = github_status.statuses([record])["thread"]
+
+    assert github.reads == 1
+    assert shown["fetched_at"] > slot.fetched_at
+
+
+def test_an_open_pull_request_is_unavailable_while_github_is_down(github):
+    record = _thread(call(address(7), 1000, 1010))
+    github_status.statuses([record])
+    github_status._pull_slot(address(7), _fingerprint()).fetched_at = 0
+    github.down = True
+
+    shown = github_status.statuses([record])["thread"]
+
+    assert (shown["number"], shown["available"]) == (7, False)
+    assert shown["reason"] == "GitHub could not be reached."
+
+
+def test_nothing_is_asked_without_a_github_connection(github, monkeypatch):
+    monkeypatch.setattr(github_link, "credential", lambda: None)
+
+    assert github_status.statuses([_thread(call(address(7), 1000, 1010))]) == {"thread": None}
+    assert github.lookups == 0
+
+
+def _fingerprint():
+    return github_status.hashlib.sha256(b"token").hexdigest()
