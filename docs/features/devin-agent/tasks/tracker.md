@@ -16,7 +16,7 @@
 | T12 | Expose Devin state and gate answers | ports | Tech Lead | M | T04, T07, T08 | done | COMMIT |
 | T13 | Show install and account connection in the UI | ui | Tech Lead | M | T01, T02 | todo | — |
 | T14 | Show local mode, model and folder controls | ui | Tech Lead | M | T06, T04 | todo | — |
-| T15 | Build folder trust and Cloud send dialogs | ui | Tech Lead | M | T12 | todo | — |
+| T15 | Build folder trust and Cloud send dialogs | ui | Tech Lead | M | T12 | done | COMMIT |
 | T16 | Render Cloud turn and Stop notices | ui | Tech Lead | M | T09, T10, T11 | todo | — |
 | T17 | Verify platform, locale and paid-call safety | tests | Tech Lead | M | T13, T14, T15, T16, T19 | todo | — |
 | T19 | Render Devin approval cards | ui | Tech Lead | M | T06, T09 | todo | — |

@@ -12453,5 +12453,39 @@
     "err_different_apps": "Las dos claves son de dos apps de Slack distintas. Toma las dos de la misma app.",
     "err_slack_unreachable": "Ahora no se puede llegar a Slack. Revisa la conexión a internet e inténtalo de nuevo.",
     "err_store_failed": "No se pudieron guardar las claves en este ordenador."
+  },
+  "devin": {
+    "nothing_sent": "No se envió nada a Devin.",
+    "cancel": "Cancelar",
+    "stale": "Algo cambió mientras decidías. Revísalo de nuevo.",
+    "trust": {
+      "title": "¿Confiar en la configuración de Devin de esta carpeta?",
+      "explain": "Esta carpeta trae su propia configuración de Devin, que puede iniciar herramientas o permitir comandos. Devin solo arranca si confías en ella. Si cambia, se vuelve a preguntar.",
+      "accept": "Confiar en esta configuración"
+    },
+    "cloud": {
+      "title": "¿Enviar a Devin Cloud?",
+      "explain": "Devin Cloud trabaja solo con lo que contiene el repositorio. Los cambios locales nunca se envían por su cuenta.",
+      "history": "Los turnos anteriores se ejecutaron en este equipo y pueden contener archivos o salidas de comandos. ¿Enviar la conversación hasta ahora al servicio de Cognition?",
+      "history_live": "Hubo turnos nuevos en este equipo. ¿Enviarlos a la sesión en la nube activa?",
+      "history_send": "Enviar la conversación",
+      "history_omit": "Empezar sin ellos",
+      "handoff": "Solo se traslada la conversación. Los cambios sin commit se quedan en este equipo.",
+      "send": "Enviar la tarea igualmente",
+      "warnings": {
+        "no_folder": "Sin carpeta de proyecto: Devin Cloud no ve ninguno de tus archivos",
+        "no_remote": "Sin repositorio remoto: Devin Cloud no ve ningún archivo de esta carpeta",
+        "uncommitted_changes": "Cambios sin commit",
+        "untracked_files": "Archivos nuevos que no están en el repositorio",
+        "unpushed_commits": "Commits que nunca se subieron",
+        "branch_not_on_remote": "Una rama que el remoto no tiene",
+        "check_unavailable": "No se pudo comprobar el repositorio"
+      }
+    },
+    "sign_in": {
+      "title": "Hay que iniciar sesión en Devin",
+      "explain": "Conecta Devin y vuelve a enviar tu mensaje. Sigue en el cuadro de texto.",
+      "open": "Abrir inicio de sesión"
+    }
   }
 }

@@ -9,8 +9,8 @@ files_hint: ["dodaios/ui/web/frontend/src/components/agentic/threads/DevinFolder
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "done"
+step: "COMMIT"
 ---
 
 # T15 — Build folder trust and Cloud send dialogs
@@ -90,8 +90,8 @@ No DB changes.
 
 ## Checklist
 
-- [ ] Make the scoped change in `dodaios/ui/web/frontend/src/components/agentic/threads/DevinFolderTrustDialog.tsx`, `dodaios/ui/web/frontend/src/components/agentic/threads/DevinCloudSendDialog.tsx`.
-- [ ] Add fake-driven tests for AC-09, AC-11c, AC-12d, AC-18b and inspect its negative branches.
+- [x] Make the scoped change in `dodaios/ui/web/frontend/src/components/agentic/threads/DevinFolderTrustDialog.tsx`, `dodaios/ui/web/frontend/src/components/agentic/threads/DevinCloudSendDialog.tsx`.
+- [x] Add fake-driven tests for AC-09, AC-11c, AC-12d, AC-18b and inspect its negative branches.
 
 ## Edge cases
 
@@ -102,5 +102,5 @@ No DB changes.
 
 ## Definition of Done
 
-- [ ] The tests for AC-09, AC-11c, AC-12d, AC-18b pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-09, AC-11c, AC-12d, AC-18b pass and the relevant screen states or API responses match their manifest.
+- [x] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.

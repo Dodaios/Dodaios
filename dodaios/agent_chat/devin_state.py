@@ -19,6 +19,7 @@ from dodaios.agent_chat.devin_gates import (
     check_local_devin_folder,
 )
 from dodaios.agent_chat.store import AgentChatStore
+from dodaios.workspace import devin_cli
 
 _WARNINGS: Final[tuple[tuple[str, str], ...]] = (
     ("folder_missing", "no_folder"),
@@ -40,8 +41,16 @@ def thread_state(store: AgentChatStore, session: Any) -> dict[str, Any]:
     ended = bool(state.cloud_end_confirmed_ms)
     may_work = bool(state.cloud_session_id) and not ended
     check = _new_session_check(session, may_work)
+    unanswered = (
+        check is not None
+        and check.requires_consent
+        and state.cloud_git_consent_digest != check.digest
+    )
+    account = devin_cli.auth_status()
     return {
         "mode": state.mode,
+        # None when the CLI could not say.
+        "signed_in": None if account is None else account.signed_in,
         "folder_trust": {
             "required": gate.status is DevinFolderGateStatus.TRUST_REQUIRED,
             "settings_digest": _folder_token(gate),
@@ -56,6 +65,7 @@ def thread_state(store: AgentChatStore, session: Any) -> dict[str, Any]:
             "history_choice_required": history.needs_choice,
             "repository_warnings": _warnings(check),
             "repository_check_digest": _digest(check),
+            "send_confirmation_required": history.needs_choice or unanswered,
         },
     }
 

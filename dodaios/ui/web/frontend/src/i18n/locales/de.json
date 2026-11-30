@@ -12453,5 +12453,39 @@
     "err_different_apps": "Die zwei Schlüssel gehören zu zwei verschiedenen Slack-Apps. Nimm beide aus derselben App.",
     "err_slack_unreachable": "Slack ist gerade nicht erreichbar. Prüfe die Internetverbindung und versuch es noch einmal.",
     "err_store_failed": "Die Schlüssel ließen sich auf diesem Computer nicht speichern."
+  },
+  "devin": {
+    "nothing_sent": "Nichts wurde an Devin gesendet.",
+    "cancel": "Abbrechen",
+    "stale": "Während deiner Entscheidung hat sich etwas geändert. Prüfe noch einmal.",
+    "trust": {
+      "title": "Den Devin-Einstellungen dieses Ordners vertrauen?",
+      "explain": "Dieser Ordner bringt eigene Devin-Einstellungen mit, die Werkzeuge starten oder Befehle erlauben können. Devin startet nur, wenn du ihnen vertraust. Ändern sie sich, wird erneut gefragt.",
+      "accept": "Diesen Einstellungen vertrauen"
+    },
+    "cloud": {
+      "title": "An Devin Cloud senden?",
+      "explain": "Devin Cloud arbeitet nur mit dem, was das Repository enthält. Lokale Änderungen werden nie von selbst gesendet.",
+      "history": "Frühere Schritte liefen auf diesem Computer und können Dateiinhalte oder Befehlsausgaben enthalten. Das bisherige Gespräch an den Dienst von Cognition senden?",
+      "history_live": "Neue Schritte liefen auf diesem Computer. An die laufende Cloud-Sitzung senden?",
+      "history_send": "Gespräch senden",
+      "history_omit": "Ohne sie starten",
+      "handoff": "Nur das Gespräch wird übertragen. Nicht committete Änderungen bleiben auf diesem Computer.",
+      "send": "Aufgabe trotzdem senden",
+      "warnings": {
+        "no_folder": "Kein Projektordner: Devin Cloud sieht keine deiner Dateien",
+        "no_remote": "Kein Remote-Repository: Devin Cloud sieht keine Dateien dieses Ordners",
+        "uncommitted_changes": "Nicht committete Änderungen",
+        "untracked_files": "Neue Dateien, die nicht im Repository sind",
+        "unpushed_commits": "Nie gepushte Commits",
+        "branch_not_on_remote": "Ein Branch, den das Remote nicht hat",
+        "check_unavailable": "Das Repository konnte nicht geprüft werden"
+      }
+    },
+    "sign_in": {
+      "title": "Bei Devin anmelden",
+      "explain": "Verbinde Devin und sende deine Nachricht dann erneut. Sie steht noch im Eingabefeld.",
+      "open": "Anmeldung öffnen"
+    }
   }
 }

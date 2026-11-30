@@ -316,7 +316,7 @@
         "dodaios/ui/web/frontend/src/components/agentic/threads/DevinCloudSendDialog.tsx"
       ],
       "file": "docs/features/devin-agent/tasks/t15-build-folder-trust-and-cloud-send-dialogs.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T16",

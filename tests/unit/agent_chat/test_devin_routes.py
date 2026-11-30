@@ -209,3 +209,31 @@ def test_the_gate_answers_are_marked_as_needing_the_persons_confirmation(
     operation = schema[f"/api/agent-chat/sessions/{{session_id}}/devin/{path}"]["put"]
 
     assert operation["x-jarvis-dangerous"] is True
+
+
+def test_state_says_whether_a_send_still_needs_the_persons_answer(tmp_path: Path) -> None:
+    api = _Api(tmp_path, "devin-cloud")
+    _git_init(api.work)
+    state = api.state()
+    assert state["cloud"]["send_confirmation_required"] is True
+
+    assert api.consent(state).status_code == 200
+
+    after = api.state()["cloud"]
+    assert after["send_confirmation_required"] is False
+    assert after["repository_warnings"] == ["no_remote"]
+
+
+@pytest.mark.parametrize(
+    ("printed", "signed_in"),
+    [("Logged in (via Devin).", True), ("Not logged in.", False), (None, None)],
+)
+def test_state_reports_the_sign_in_when_the_cli_can_say(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    printed: str | None,
+    signed_in: bool | None,
+) -> None:
+    monkeypatch.setattr("dodaios.workspace.devin_cli._run", lambda *_a: printed)
+
+    assert _Api(tmp_path, "devin").state()["signed_in"] is signed_in

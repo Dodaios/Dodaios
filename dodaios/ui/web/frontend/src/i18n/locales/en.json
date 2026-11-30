@@ -12453,5 +12453,39 @@
     "err_different_apps": "The two keys belong to two different Slack apps. Take both from the same app.",
     "err_slack_unreachable": "Slack is not reachable right now. Check the internet connection and try again.",
     "err_store_failed": "The keys could not be stored on this computer."
+  },
+  "devin": {
+    "nothing_sent": "Nothing was sent to Devin.",
+    "cancel": "Cancel",
+    "stale": "Something changed while you were deciding. Check again.",
+    "trust": {
+      "title": "Trust this folder's Devin settings?",
+      "explain": "This folder brings its own Devin settings, which can start tools or allow commands. Devin starts only if you trust them. A change to these settings asks again.",
+      "accept": "Trust these settings"
+    },
+    "cloud": {
+      "title": "Send to Devin Cloud?",
+      "explain": "Devin Cloud works only on what the repository holds. Local changes are never sent on their own.",
+      "history": "Earlier turns ran on this computer and may hold file contents or command output. Send the conversation so far to Cognition's service?",
+      "history_live": "New turns ran on this computer. Send them to the running cloud session?",
+      "history_send": "Send the conversation",
+      "history_omit": "Start without them",
+      "handoff": "Only the conversation moves. Uncommitted changes stay on this computer.",
+      "send": "Send task anyway",
+      "warnings": {
+        "no_folder": "No project folder: Devin Cloud sees none of your files",
+        "no_remote": "No remote repository: Devin Cloud sees none of this folder's files",
+        "uncommitted_changes": "Uncommitted edits",
+        "untracked_files": "New files that are not in the repository",
+        "unpushed_commits": "Commits that were never pushed",
+        "branch_not_on_remote": "A branch the remote does not have",
+        "check_unavailable": "The repository could not be checked"
+      }
+    },
+    "sign_in": {
+      "title": "Devin needs signing in",
+      "explain": "Connect Devin, then send your message again. It is still in the box.",
+      "open": "Open sign-in"
+    }
   }
 }

@@ -12453,5 +12453,39 @@
     "err_different_apps": "这两个密钥属于两个不同的 Slack 应用。请从同一个应用中获取。",
     "err_slack_unreachable": "现在无法连接 Slack。请检查网络连接后重试。",
     "err_store_failed": "无法在这台电脑上保存密钥。"
+  },
+  "devin": {
+    "nothing_sent": "没有向 Devin 发送任何内容。",
+    "cancel": "取消",
+    "stale": "在你做决定时情况已变化,请重新确认。",
+    "trust": {
+      "title": "信任此文件夹的 Devin 设置?",
+      "explain": "此文件夹带有自己的 Devin 设置,可能启动工具或允许命令。只有信任后 Devin 才会启动;设置一旦变化会再次询问。",
+      "accept": "信任这些设置"
+    },
+    "cloud": {
+      "title": "发送到 Devin Cloud?",
+      "explain": "Devin Cloud 只能使用仓库中的内容。本地改动绝不会自动发送。",
+      "history": "之前的回合在本机运行,可能包含文件内容或命令输出。要把目前的对话发送到 Cognition 的服务吗?",
+      "history_live": "本机又运行了新的回合。要发送到正在进行的云端会话吗?",
+      "history_send": "发送对话",
+      "history_omit": "不带它们开始",
+      "handoff": "只会带上对话。未提交的改动保留在本机。",
+      "send": "仍然发送任务",
+      "warnings": {
+        "no_folder": "没有项目文件夹:Devin Cloud 看不到你的任何文件",
+        "no_remote": "没有远程仓库:Devin Cloud 看不到此文件夹的任何文件",
+        "uncommitted_changes": "未提交的改动",
+        "untracked_files": "仓库中没有的新文件",
+        "unpushed_commits": "从未推送的提交",
+        "branch_not_on_remote": "远程没有的分支",
+        "check_unavailable": "无法检查仓库"
+      }
+    },
+    "sign_in": {
+      "title": "需要登录 Devin",
+      "explain": "连接 Devin 后再发送一次。消息仍保留在输入框中。",
+      "open": "打开登录"
+    }
   }
 }

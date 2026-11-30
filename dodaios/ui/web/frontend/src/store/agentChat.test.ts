@@ -6,6 +6,7 @@ import { EMPTY_TIMELINE, type Timeline, type UserItem } from "@/components/agent
 import { FRAME_IDLE_MS, TURN_START_GRACE_MS, createAgentChatStore, draftKey, joinProviderOptions, runningForTimeline } from "@/store/agentChat";
 import { invalidateAgentChatSessions } from "@/lib/agentChatApi";
 import { captureComposerDraftTarget, readComposerDraft, writeComposerDraft } from "@/components/agentchat/composerDrafts";
+import { useDevinGate } from "@/store/devinGate";
 
 /**
  * The store knows its surface: the front page's store speaks for the typed
@@ -1069,5 +1070,35 @@ describe("a pick the session refuses", () => {
 
     expect(store.getState().draft.provider).toBe("claude-api");
     expect(store.getState().lastError).toContain("Stop the running turn");
+  });
+});
+
+describe("a Devin thread's send gates", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("never posts the message when the person holds it at a Devin gate", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const calls: string[] = [];
+    const devin = { ...session("d1", "agent"), provider: "devin" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        calls.push(`${init?.method ?? "GET"} ${url}`);
+        if (url.endsWith("/devin")) {
+          return new Response(JSON.stringify({ signed_in: false }), { status: 200 });
+        }
+        return new Response(null, { status: 404 });
+      }),
+    );
+    const store = createAgentChatStore("agent");
+    store.setState({ sessions: [devin], activeSessionId: "d1", activeSession: devin });
+    const unsubscribe = useDevinGate.subscribe(({ question }) => question?.answer(false));
+
+    const outcome = await store.getState().send("do it");
+    unsubscribe();
+
+    expect(outcome).toBe("failed");
+    expect(calls.some((call) => call.includes("/messages"))).toBe(false);
   });
 });

@@ -12453,5 +12453,39 @@
     "err_different_apps": "As duas chaves são de dois apps do Slack diferentes. Use as duas do mesmo app.",
     "err_slack_unreachable": "O Slack não está acessível agora. Verifique a conexão com a internet e tente de novo.",
     "err_store_failed": "Não foi possível guardar as chaves neste computador."
+  },
+  "devin": {
+    "nothing_sent": "Nada foi enviado ao Devin.",
+    "cancel": "Cancelar",
+    "stale": "Algo mudou enquanto você decidia. Confira de novo.",
+    "trust": {
+      "title": "Confiar nas configurações do Devin desta pasta?",
+      "explain": "Esta pasta traz as próprias configurações do Devin, que podem iniciar ferramentas ou permitir comandos. O Devin só inicia se você confiar nelas. Se mudarem, a pergunta volta.",
+      "accept": "Confiar nestas configurações"
+    },
+    "cloud": {
+      "title": "Enviar ao Devin Cloud?",
+      "explain": "O Devin Cloud trabalha apenas com o que está no repositório. Alterações locais nunca são enviadas por conta própria.",
+      "history": "Turnos anteriores rodaram neste computador e podem conter arquivos ou saídas de comandos. Enviar a conversa até aqui ao serviço da Cognition?",
+      "history_live": "Houve turnos novos neste computador. Enviá-los para a sessão na nuvem em andamento?",
+      "history_send": "Enviar a conversa",
+      "history_omit": "Começar sem eles",
+      "handoff": "Só a conversa é levada. Alterações sem commit ficam neste computador.",
+      "send": "Enviar a tarefa mesmo assim",
+      "warnings": {
+        "no_folder": "Sem pasta de projeto: o Devin Cloud não vê nenhum arquivo seu",
+        "no_remote": "Sem repositório remoto: o Devin Cloud não vê nenhum arquivo desta pasta",
+        "uncommitted_changes": "Alterações sem commit",
+        "untracked_files": "Arquivos novos que não estão no repositório",
+        "unpushed_commits": "Commits que nunca foram enviados",
+        "branch_not_on_remote": "Uma branch que o remoto não tem",
+        "check_unavailable": "Não foi possível verificar o repositório"
+      }
+    },
+    "sign_in": {
+      "title": "É preciso entrar no Devin",
+      "explain": "Conecte o Devin e envie a mensagem de novo. Ela continua na caixa.",
+      "open": "Abrir login"
+    }
   }
 }

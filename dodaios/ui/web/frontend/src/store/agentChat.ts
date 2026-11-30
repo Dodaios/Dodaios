@@ -56,6 +56,7 @@ import { jitteredDelay, requestConnect } from "../lib/connectBudget";
 import { HISTORY_CHANGED, reuseHistoryRows } from "@/lib/historyRequests";
 import { outboxEntry, recordedEntries, type OutboxEntry } from "@/components/agentchat/outbox";
 import { bestModelId } from "@/lib/modelRanking";
+import { passDevinGates } from "@/store/devinGate";
 
 /**
  * The agent chat's store — one per SURFACE (`createAgentChatStore`).
@@ -1373,10 +1374,9 @@ export function createAgentChatStore(
             }
           }
           const sid = lane.sessionId;
-          // A turn stopped on screen may still be unwinding in the backend;
-          // a message sent right after Stop waits for that instead of
-          // bouncing off the busy session.
+          // A message sent right after Stop waits for the stopped turn to unwind.
           await stopping.get(sid);
+          await passDevinGates(get().sessions.find((row) => row.session_id === sid));
           const sent = await sendAgentChatMessage(sid, content, attachments, toolChoices, delivery);
           // A message steered into the running turn, answered beside it or
           // waiting in a queue is drawn there, never as a message of its own.

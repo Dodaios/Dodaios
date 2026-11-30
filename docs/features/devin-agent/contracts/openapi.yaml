@@ -118,8 +118,9 @@ components:
   schemas:
     DevinThreadState:
       type: object
-      required: [mode, folder_trust, cloud]
+      required: [mode, signed_in, folder_trust, cloud]
       properties:
+        signed_in: { type: [boolean, 'null'], description: 'null when the CLI could not say' }
         mode: { type: string, description: 'devin_thread_state.mode; Ask if absent' }
         folder_trust: { $ref: '#/components/schemas/FolderTrustCheck' }
         cloud: { $ref: '#/components/schemas/CloudCheck' }
@@ -131,7 +132,7 @@ components:
         settings_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
     CloudCheck:
       type: object
-      required: [session_id, url, end_confirmed, may_still_be_working, history_choice, history_decided_through_seq, history_choice_required, repository_warnings, repository_check_digest]
+      required: [session_id, url, end_confirmed, may_still_be_working, history_choice, history_decided_through_seq, history_choice_required, repository_warnings, repository_check_digest, send_confirmation_required]
       properties:
         session_id: { type: string }
         url: { type: string }
@@ -140,6 +141,7 @@ components:
         history_choice: { type: string, enum: ['', send, omit] }
         history_decided_through_seq: { type: integer, minimum: 0 }
         history_choice_required: { type: boolean }
+        send_confirmation_required: { type: boolean }
         repository_warnings:
           type: array
           items:

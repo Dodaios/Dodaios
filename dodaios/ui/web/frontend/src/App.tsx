@@ -26,6 +26,7 @@ import { VoiceWarmingBanner } from "@/components/layout/VoiceWarmingBanner";
 import { MainView } from "@/components/layout/MainView";
 import { ToastLayer } from "@/components/ToastLayer";
 import { HtmlOpenDialog } from "@/components/agentic/threads/HtmlOpenDialog";
+import { DevinGateHost } from "@/components/agentic/threads/devin/DevinGateHost";
 import { PluginReconnectHost } from "@/components/PluginReconnectHost";
 import { AppshotEditorHost } from "@/components/appshot/AppshotEditorHost";
 import { EditContextMenu } from "@/components/EditContextMenu";
@@ -299,6 +300,7 @@ export default function App() {
         </main>
         <ToastLayer />
         <HtmlOpenDialog />
+        <DevinGateHost />
         {/* Only this window's own "Edit" opens it here; the card's request
             goes to the main window (handleAppshotEditRequest). */}
         <AppshotEditorHost />
@@ -381,6 +383,7 @@ export default function App() {
         <PluginReconnectHost />
       </ToastLayer>
       <HtmlOpenDialog />
+      <DevinGateHost />
       {/* A node opened from a conversation: a window over the app, the node on
           the left and that conversation on the right (components/nodes/peek).
           Inside this root, so the window caption stays above it. */}
