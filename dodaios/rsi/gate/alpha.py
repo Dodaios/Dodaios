@@ -23,12 +23,13 @@ night after night (:mod:`dodaios.rsi.gate.rules`).
 
 from __future__ import annotations
 
+import math
 from typing import Final
 
 from dodaios.rsi.bench.model import Domain, Split
 from dodaios.rsi.bench.store import BenchStore
 
-__all__ = ["ALPHA", "MAX_DECISIONS", "AlphaLedger", "grown"]
+__all__ = ["ALPHA", "MAX_DECISIONS", "AlphaLedger", "grown", "needed"]
 
 #: Level of every single decision.
 ALPHA: Final[float] = 0.05
@@ -42,6 +43,11 @@ _MIN_NEW_GROUPS: Final[int] = 5
 def grown(before: int, now: int) -> bool:
     """Has a split that held ``before`` grown enough to be asked again?"""
     return now - before >= max(_MIN_NEW_GROUPS, before * _GROWTH)
+
+
+def needed(before: int) -> int:
+    """The size from which a split that held ``before`` has :func:`grown` enough."""
+    return before + max(_MIN_NEW_GROUPS, math.ceil(before * _GROWTH))
 
 
 class AlphaLedger:

@@ -44,7 +44,8 @@
         "cost_label": "Mensagem e pedido por tarefa",
         "effect_shorter": "mensagem e pedido {tokens} tokens mais curtos",
         "effect_longer": "mensagem e pedido {tokens} tokens mais longos",
-        "range_unclear_cheaper": "Tanto quanto foi medido, é tão bom como de origem: a diferença de qualidade está entre {low} e {high} pontos, e isso inclui o zero. A mensagem e o pedido são {pct} mais curtos."
+        "range_unclear_cheaper": "Tanto quanto foi medido, é tão bom como de origem: a diferença de qualidade está entre {low} e {high} pontos, e isso inclui o zero. A mensagem e o pedido são {pct} mais curtos.",
+        "range_open_cheaper": "Ainda não é certo se resolve mais ou menos tarefas: a diferença real está entre {low} e {high} pontos, e isso inclui o zero. A mensagem e o pedido são {pct} mais curtos."
       }
     },
     "area": {
@@ -57,6 +58,8 @@
       "range_better": "A diferença real está entre {low} e {high} pontos, por isso o ganho é certo.",
       "range_worse": "A diferença real está entre {low} e {high} pontos: tal como está agora, sai-se pior do que no estado de origem.",
       "range_unclear": "A diferença ainda não é certa: o valor real está entre {low} e {high} pontos, e isso inclui o zero.",
+      "held": "Em {names}, a última comparação não mostrou uma diferença clara. A próxima chega quando houver {need} tarefas para decidir; agora há {have}. Até lá, as rondas criam tarefas com o que há de novo nas tuas mensagens e memórias.",
+      "quoted": "«{title}»",
       "scores_label": "Resolvidas",
       "scores": "agora {now}, de origem {shipped}, em {n} tarefas com que nunca aprendeu",
       "part_needs_memory": "É precisa uma memória",
@@ -70,6 +73,7 @@
       "quality_label": "Tarefas resolvidas",
       "shorter": "mais curto",
       "range_unclear_cheaper": "Tanto quanto foi medido, é tão bom como de origem: a diferença de qualidade está entre {low} e {high} pontos, e isso inclui o zero. O seu prompt é {pct} mais curto.",
+      "range_open_cheaper": "Ainda não é certo se resolve mais ou menos tarefas: a diferença real está entre {low} e {high} pontos, e isso inclui o zero. O seu prompt é {pct} mais curto.",
       "building": "Até agora há {n} tarefas de teste da sua memória e das suas mensagens. A medição começa quando houver suficientes para decidir: {need} na parte com que decide, que tem agora {have}."
     },
     "curve": {

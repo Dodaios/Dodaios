@@ -49,7 +49,7 @@ from dodaios.rsi.sequential import PairedSequence
 from dodaios.self_change import SelfChangeError, SelfChangeRegistry, StaleEvidence, State, Surface
 from dodaios.self_change.store import Change
 
-from .alpha import ALPHA, AlphaLedger, grown
+from .alpha import ALPHA, AlphaLedger, grown, needed
 from .evidence import Evidence, Verdict
 from .rules import MIN_PAIRS, UNCLEAR, Compared, admit_verdict, keep_verdict
 
@@ -197,9 +197,13 @@ class MeasuredGate:
         Read from the registry's record, so decisions made before this rule
         existed count too.
         """
+        return frozenset(self.unclear_until(domain))
+
+    def unclear_until(self, domain: Domain) -> dict[str, int]:
+        """The parameters of :meth:`unclear`, with the select tasks each one waits for."""
         now = len(self.tasks(domain, Split.SELECT))
         seen: set[str] = set()
-        found: set[str] = set()
+        found: dict[str, int] = {}
         for change in self.registry.store.list(limit=2000):  # the newest first
             if change.surface is not Surface.PARAMETER or change.target in seen:
                 continue
@@ -214,10 +218,10 @@ class MeasuredGate:
             if target.get("domain") != domain.value:
                 continue
             seen.add(change.target)
-            reason = str(decided[-1].get("reason") or "")
-            if reason.startswith(UNCLEAR) and not grown(int(target.get("n") or 0), now):
-                found.add(change.target)
-        return frozenset(found)
+            reason, pairs = str(decided[-1].get("reason") or ""), int(target.get("n") or 0)
+            if reason.startswith(UNCLEAR) and not grown(pairs, now):
+                found[change.target] = needed(pairs)
+        return found
 
     @staticmethod
     def _seed(step: str, change: Change) -> str:

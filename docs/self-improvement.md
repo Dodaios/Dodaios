@@ -957,7 +957,13 @@ The Self-improvement page (Workspace, after "Built for you";
   learning rounds (German "Lernrunde"), never of nights, in every language;
 - per measured area the learned advantage in points, with the two scores and
   the prompt cost behind it. A difference whose range includes zero is called
-  "not certain yet", whatever its sign;
+  "not certain yet", whatever its sign. With a shorter prompt it is called "as
+  good as shipped" only when the range stays above the loss the gate allows
+  (`NOT_WORSE`, 5 points);
+- under an area, while the tuner leaves a parameter alone after an unclear
+  comparison (`held` in the API): which ones, how many tasks can decide now and
+  from how many the next comparison comes. Without it a stretch of rounds that
+  change nothing reads as if the learning had stopped;
 - the advantage round by round with its range, a mark where the app version
   changed, and a table of the same numbers;
 - what is in effect, each change with the measurement that let it in and the
