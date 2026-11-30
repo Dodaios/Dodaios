@@ -209,7 +209,7 @@ def model_assessor(config: Callable[[], Any]) -> Assess:
                 return verdict
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 - no seat or no answer: the plain reading decides
+        except Exception as exc:  # noqa: BLE001  # broad-except: no seat or no answer: the plain reading decides
             logger.debug("folio: no model assessment ({})", type(exc).__name__)
         reason = looks_unfinished(text, steps)
         return Verdict(not reason, reason, carry_on(reason) if reason else "")
@@ -264,58 +264,81 @@ class Supervisor:
             turn_id = await self.thread.send(session_id, first)
         while True:
             situation = await self._wait(session_id, turn_id)
-            events = self.thread.events(session_id)
-            if situation == "stopped":
-                await self.thread.stop(session_id)
-                return Outcome(False, error="stopped", held=True)
-            if situation == "timeout":
-                await self.thread.stop(session_id)
-                minutes = int(self._turn_timeout_s / 60)
-                return Outcome(False, error=f"one turn did not finish within {minutes} min")
+            ended = await self._ended(session_id, situation)
+            if ended is not None:
+                return ended
             if situation in ("question", "plan"):
-                if self._count("answers") > MAX_ANSWERS:
-                    await self.thread.stop(session_id)
-                    return Outcome(False, error=f"asked more than {MAX_ANSWERS} questions")
-                text = DECIDE if situation == "question" else BUILD
-                self._note("answer", "question" if situation == "question" else "plan")
-                consumed = situation == "question" and await self.thread.answer(session_id, text)
-                if not consumed:
-                    turn_id = await self.thread.send(session_id, text)
-                else:
-                    await asyncio.sleep(self._poll_s)  # let the card close before the next look
+                turn_id = await self._answer(session_id, situation, turn_id)
                 continue
-            status, text, error = _last_turn(events)
-            if status not in _OK_STATUS:
-                problem = (error or status or "no answer").strip()
-                if _LIMIT.search(problem):
-                    return Outcome(False, error=f"the coding CLI stopped: {problem}", held=True)
-                order = (
-                    f"Your last turn ended with an error ({problem[:300]}). Look at what is "
-                    "already done, carry on from there and finish the goal."
-                )
-                reason = f"the turn ended with an error: {problem[:160]}"
-            else:
-                verdict = await self._assess(goal, text, open_steps(events))
-                if verdict.done:
-                    order = await check(text)
-                    if not order:
-                        return Outcome(True, summary=_closing(events) or text)
-                    reason = "the check of the result found something"
-                else:
-                    order, reason = verdict.order, verdict.reason or "the work is not finished"
+            outcome, order, reason = await self._judge_turn(session_id, goal, check)
+            if outcome is not None:
+                return outcome
             now_print = self._fingerprint()
             stale = stale + 1 if now_print == last_print else 0
             last_print = now_print
-            if stale > MAX_STALE:
-                return Outcome(
-                    False, error=f"no progress after {MAX_STALE} follow-up orders: {reason}"
-                )
-            if self._count("nudges") > MAX_NUDGES:
-                return Outcome(
-                    False, error=f"still not finished after {MAX_NUDGES} follow-up orders: {reason}"
-                )
+            spent = self._spent(stale, reason)
+            if spent is not None:
+                return spent
             self._note("nudge", reason)
             turn_id = await self.thread.send(session_id, order)
+
+    async def _ended(self, session_id: str, situation: str) -> Outcome | None:
+        """The outcome when the run cannot go on: stopped, out of time, too many questions."""
+        if situation == "stopped":
+            await self.thread.stop(session_id)
+            return Outcome(False, error="stopped", held=True)
+        if situation == "timeout":
+            await self.thread.stop(session_id)
+            minutes = int(self._turn_timeout_s / 60)
+            return Outcome(False, error=f"one turn did not finish within {minutes} min")
+        if situation in ("question", "plan") and self._count("answers") > MAX_ANSWERS:
+            await self.thread.stop(session_id)
+            return Outcome(False, error=f"asked more than {MAX_ANSWERS} questions")
+        return None
+
+    async def _answer(self, session_id: str, situation: str, turn_id: str) -> str:
+        """Answer a question or a plan card; the id of the turn to wait for next."""
+        asked = situation == "question"
+        text = DECIDE if asked else BUILD
+        self._note("answer", "question" if asked else "plan")
+        if asked and await self.thread.answer(session_id, text):
+            await asyncio.sleep(self._poll_s)  # let the card close before the next look
+            return turn_id
+        return await self.thread.send(session_id, text)
+
+    async def _judge_turn(
+        self, session_id: str, goal: str, check: Check
+    ) -> tuple[Outcome | None, str, str]:
+        """A turn ended: ``(outcome, "", "")`` when the run is over, else the next order."""
+        events = self.thread.events(session_id)
+        status, text, error = _last_turn(events)
+        if status not in _OK_STATUS:
+            problem = (error or status or "no answer").strip()
+            if _LIMIT.search(problem):
+                held = Outcome(False, error=f"the coding CLI stopped: {problem}", held=True)
+                return held, "", ""
+            order = (
+                f"Your last turn ended with an error ({problem[:300]}). Look at what is "
+                "already done, carry on from there and finish the goal."
+            )
+            return None, order, f"the turn ended with an error: {problem[:160]}"
+        verdict = await self._assess(goal, text, open_steps(events))
+        if not verdict.done:
+            return None, verdict.order, verdict.reason or "the work is not finished"
+        order = await check(text)
+        if not order:
+            return Outcome(True, summary=_closing(events) or text), "", ""
+        return None, order, "the check of the result found something"
+
+    def _spent(self, stale: int, reason: str) -> Outcome | None:
+        """The outcome when the run used up its follow-up orders; counts this one."""
+        if stale > MAX_STALE:
+            return Outcome(False, error=f"no progress after {MAX_STALE} follow-up orders: {reason}")
+        if self._count("nudges") > MAX_NUDGES:
+            return Outcome(
+                False, error=f"still not finished after {MAX_NUDGES} follow-up orders: {reason}"
+            )
+        return None
 
     def _count(self, name: str) -> int:
         self.counters[name] = self.counters.get(name, 0) + 1
@@ -426,5 +449,5 @@ class ChatThread:
         try:
             if not await service.cancel(session_id):
                 await service.seal_stopped_turn(session_id)
-        except Exception:  # noqa: BLE001 - the run is abandoned either way
+        except Exception:  # noqa: BLE001  # broad-except: the run is abandoned either way
             logger.opt(exception=True).warning("folio: could not stop thread {}", session_id)

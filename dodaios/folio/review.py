@@ -89,56 +89,81 @@ async def look(deps: Deps, run: Run) -> str:
     return ""
 
 
+def _corrected(run: Run, pull: Any) -> bool:
+    """Was the pull request changed after Folio (or its agent) pushed it?"""
+    head = str(run.data.get("pr_head") or run.data.get("head") or "")
+    return bool(head) and pull.head_oid != head
+
+
+def _note_refusal(deps: Deps, run: Run, exc: Exception) -> str:
+    """Write down why a merge was refused, once per reason; the reason."""
+    reason = " ".join(str(exc).split())[:240] or type(exc).__name__
+    if run.data.get("merge_refused") != reason:
+        deps.store.save_run(run, merge_refused=reason)
+        builder._note(deps, run, "review", deps.say("journal.merge_refused", reason=reason))
+    return reason
+
+
+async def _keep_held(deps: Deps, run: Run, host: Any, pull: Any, released: bool) -> Any:
+    """Hold a pull request that may not merge yet, and keep the page's copy current."""
+    if not released and (not pull.draft or pull.auto_merge):
+        pull = await asyncio.to_thread(host.hold, pull)
+        if not run.data.get("hold_noted"):
+            deps.store.save_run(run, hold_noted=True)
+            builder._note(deps, run, "review", deps.say("journal.pull_held"))
+    if builder.pull_json(pull) != run.data.get("pr"):
+        deps.store.save_run(run, pr=builder.pull_json(pull))
+        deps.changed()
+    return pull
+
+
+def _ci_follow_up(deps: Deps, run: Run, pull: Any) -> str:
+    """The order for a failing check, while the run has follow-ups left; else ``""``."""
+    fixes = int(run.data.get("ci_fixes") or 0)
+    if fixes >= MAX_CI_FIXES or not run.data.get("session_id"):
+        return ""
+    deps.store.save_run(run, ci_fixes=fixes + 1)
+    failing = ", ".join(pull.failing)
+    builder._note(deps, run, "nudge", deps.say("journal.ci_failed", checks=failing))
+    return ci_order(pull.failing)
+
+
+def _green(run: Run, pull: Any) -> bool:
+    if pull.checks == "SUCCESS":
+        return True
+    age = now_ms() - int(run.data.get("opened_ms") or run.updated_ms)
+    return not pull.checks and age >= NO_CI_GRACE_MS
+
+
+async def _land(deps: Deps, run: Run, host: Any, pull: Any) -> None:
+    """Mark the pull request ready and merge it; a refusal is written down, never bypassed."""
+    try:
+        await asyncio.to_thread(host.release, pull)
+        await asyncio.to_thread(host.merge, pull)
+    except Exception as exc:  # noqa: BLE001  # broad-except: a repository rule refuses: wait
+        _note_refusal(deps, run, exc)
+        return
+    await settle(deps, run, "merged", corrected=_corrected(run, pull))
+
+
 async def _look_pull(deps: Deps, run: Run) -> str:
     host = deps.host()
     if host is None:
         return ""
-    store = deps.store
-    repo = str(run.data.get("repo") or "")
     number = int((run.data.get("pr") or {}).get("number") or 0)
-    pull = await asyncio.to_thread(host.get, repo, number)
+    pull = await asyncio.to_thread(host.get, str(run.data.get("repo") or ""), number)
     if pull.state == "MERGED":
-        head = str(run.data.get("pr_head") or run.data.get("head") or "")
-        await settle(deps, run, "merged", corrected=bool(head) and pull.head_oid != head)
+        await settle(deps, run, "merged", corrected=_corrected(run, pull))
         return ""
     if pull.state == "CLOSED":
         await settle(deps, run, "closed")
         return ""
     released = bool(run.data.get("released")) or run.mode >= 3
-    if not released and (not pull.draft or pull.auto_merge):
-        pull = await asyncio.to_thread(host.hold, pull)
-        if not run.data.get("hold_noted"):
-            store.save_run(run, hold_noted=True)
-            builder._note(deps, run, "review", deps.say("journal.pull_held"))
-    if builder.pull_json(pull) != run.data.get("pr"):
-        store.save_run(run, pr=builder.pull_json(pull))
-        deps.changed()
-    fixes = int(run.data.get("ci_fixes") or 0)
+    pull = await _keep_held(deps, run, host, pull, released)
     if pull.checks in _RED:
-        if fixes < MAX_CI_FIXES and run.data.get("session_id"):
-            store.save_run(run, ci_fixes=fixes + 1)
-            builder._note(
-                deps, run, "nudge", deps.say("journal.ci_failed", checks=", ".join(pull.failing))
-            )
-            return ci_order(pull.failing)
-        return ""
-    if not released:
-        return ""
-    age = now_ms() - int(run.data.get("opened_ms") or run.updated_ms)
-    green = pull.checks == "SUCCESS" or (not pull.checks and age >= NO_CI_GRACE_MS)
-    if not green:
-        return ""
-    try:
-        await asyncio.to_thread(host.release, pull)
-        await asyncio.to_thread(host.merge, pull)
-    except Exception as exc:  # noqa: BLE001 - a rule of the repository refuses: wait, never bypass
-        reason = " ".join(str(exc).split())[:200] or type(exc).__name__
-        if run.data.get("merge_refused") != reason:
-            store.save_run(run, merge_refused=reason)
-            builder._note(deps, run, "review", deps.say("journal.merge_refused", reason=reason))
-        return ""
-    head = str(run.data.get("pr_head") or run.data.get("head") or "")
-    await settle(deps, run, "merged", corrected=bool(head) and pull.head_oid != head)
+        return _ci_follow_up(deps, run, pull)
+    if released and _green(run, pull):
+        await _land(deps, run, host, pull)
     return ""
 
 
@@ -227,7 +252,7 @@ async def approve(deps: Deps, run: Run) -> str:
             head = str(run.data.get("pr_head") or run.data.get("head") or "")
             await settle(deps, run, "merged", corrected=bool(head) and pull.head_oid != head)
             return ""
-    except Exception as exc:  # noqa: BLE001 - GitHub refused; the next pass tries again
+    except Exception as exc:  # noqa: BLE001  # broad-except: GitHub refused; the next pass tries again
         reason = " ".join(str(exc).split())[:200] or type(exc).__name__
         store.save_run(run, merge_refused=reason)
         builder._note(deps, run, "review", deps.say("journal.merge_refused", reason=reason))
@@ -296,7 +321,7 @@ async def watch(deps: Deps) -> list[tuple[str, str]]:
     for run in deps.store.runs(states=("review",), limit=50):
         try:
             order = await look(deps, run)
-        except Exception:  # noqa: BLE001 - one unreadable pull request must not stop the rest
+        except Exception:  # noqa: BLE001  # broad-except: one unreadable pull request must not stop the rest
             logger.opt(exception=True).info("folio: look at run {} failed", run.id)
             continue
         if order:

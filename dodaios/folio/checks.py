@@ -168,6 +168,83 @@ def run_command(argv: list[str], worktree: Path, *, timeout: float) -> tuple[str
     return "failed", f"`{shown}` failed after {took} s:\n{result.tail()}"
 
 
+def _stored(
+    store: FolioStore,
+    project: str,
+    root: Path,
+    changed: list[str],
+    lines: list[str],
+    timeout: float,
+) -> tuple[str, int]:
+    """Run the project's active checks for this area: ``(failure, how many ran)``."""
+    ran = 0
+    for check in store.checks(project, states=("active",)):
+        if not applies(check, changed) or not safe(check.command):
+            continue
+        verdict, detail = run_command(split(check.command), root, timeout=timeout)
+        if verdict == "timeout":
+            lines.append(detail)
+            continue
+        store.count_check(check.id, passed=verdict == "passed")
+        if verdict == "failed":
+            if check.fails + 1 - check.passes >= ARCHIVE_AFTER_FAILS:
+                store.set_check_state(check.id, "archived")
+            return "A check that proved earlier changes in this area fails now.\n" + detail, ran
+        lines.append(detail)
+        ran += 1
+    return "", ran
+
+
+def _named(
+    store: FolioStore,
+    project: str,
+    run_id: str,
+    root: Path,
+    changed: list[str],
+    summary: str,
+    lines: list[str],
+    timeout: float,
+) -> tuple[str, int]:
+    """Run the commands the agent named, and remember those that pass: ``(failure, ran)``."""
+    ran = 0
+    trigger = area(changed)
+    for command in harvest(summary):
+        verdict, detail = run_command(split(command), root, timeout=timeout)
+        if verdict == "failed":
+            return "A check you named in your summary fails when run again.\n" + detail, ran
+        lines.append(detail)
+        if verdict == "passed":
+            ran += 1
+            store.note_check(project, command, trigger=trigger, origin=run_id, title=command[:80])
+    return "", ran
+
+
+def _suite(
+    store: FolioStore,
+    project: str,
+    root: Path,
+    tests: list[list[str]],
+    setup: list[list[str]],
+    lines: list[str],
+    timeout: float,
+) -> str:
+    """Run the repository's own test command; the failure, or ``""``."""
+    env = judge._env(root)
+    for argv in setup:
+        if judge._needs_setup(root, argv):
+            done = gitcmd.run(resolve(argv, root), root, timeout=judge.SETUP_TIMEOUT_S, env=env)
+            if not done.ok:
+                return f"`{commands.shown(argv)}` failed:\n{done.tail()}"
+    for argv in tests:
+        verdict, detail = run_command(argv, root, timeout=timeout)
+        if verdict == "failed":
+            return "The repository's tests fail with your change.\n" + detail
+        if verdict == "timeout":
+            store.set_meta(f"slow_suite:{project}", "1")
+        lines.append(detail)
+    return ""
+
+
 def judge_change(
     store: FolioStore,
     *,
@@ -195,51 +272,22 @@ def judge_change(
             "instruction files). Revert your changes to: " + ", ".join(blocked[:8])
         )
     lines: list[str] = []
-    scoped = 0
-    for check in store.checks(project, states=("active",)):
-        if not applies(check, changed) or not safe(check.command):
-            continue
-        verdict, detail = run_command(split(check.command), root, timeout=check_timeout_s)
-        if verdict == "timeout":
-            lines.append(detail)
-            continue
-        store.count_check(check.id, passed=verdict == "passed")
-        if verdict == "failed":
-            if check.fails + 1 - check.passes >= ARCHIVE_AFTER_FAILS:
-                store.set_check_state(check.id, "archived")
-            return False, "A check that proved earlier changes in this area fails now.\n" + detail
-        lines.append(detail)
-        scoped += 1
-    trigger = area(changed)
-    for command in harvest(summary):
-        verdict, detail = run_command(split(command), root, timeout=check_timeout_s)
-        if verdict == "failed":
-            return False, "A check you named in your summary fails when run again.\n" + detail
-        lines.append(detail)
-        if verdict == "passed":
-            scoped += 1
-            store.note_check(project, command, trigger=trigger, origin=run_id, title=command[:80])
-    slow_key = f"slow_suite:{project}"
+    failure, stored = _stored(store, project, root, changed, lines, check_timeout_s)
+    if failure:
+        return False, failure
+    failure, named = _named(store, project, run_id, root, changed, summary, lines, check_timeout_s)
+    if failure:
+        return False, failure
     if not tests:
         lines.append("This repository has no test command; no test suite was run.")
-    elif ci_runs_suite and scoped:
+    elif ci_runs_suite and stored + named:
         lines.append("The full test command was left to CI; the checks above cover the change.")
-    elif store.meta(slow_key) == "1":
+    elif store.meta(f"slow_suite:{project}") == "1":
         lines.append("The full test command takes too long for a local run here; CI runs it.")
     else:
-        env = judge._env(root)
-        for argv in setup:
-            if judge._needs_setup(root, argv):
-                done = gitcmd.run(resolve(argv, root), root, timeout=judge.SETUP_TIMEOUT_S, env=env)
-                if not done.ok:
-                    return False, f"`{commands.shown(argv)}` failed:\n{done.tail()}"
-        for argv in tests:
-            verdict, detail = run_command(argv, root, timeout=suite_timeout_s)
-            if verdict == "failed":
-                return False, "The repository's tests fail with your change.\n" + detail
-            if verdict == "timeout":
-                store.set_meta(slow_key, "1")
-            lines.append(detail)
+        failure = _suite(store, project, root, tests, setup, lines, suite_timeout_s)
+        if failure:
+            return False, failure
     return True, "\n".join(lines)
 
 

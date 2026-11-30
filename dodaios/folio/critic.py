@@ -99,7 +99,7 @@ async def review(
         answer = await brain.ask(config, _SYSTEM, "\n".join(parts), max_tokens=900)
     except asyncio.CancelledError:
         raise
-    except Exception as exc:  # noqa: BLE001 - no seat or no answer: the change is "not reviewed"
+    except Exception as exc:  # noqa: BLE001  # broad-except: no seat or no answer: the change is "not reviewed"
         logger.debug("folio: no critic ({})", type(exc).__name__)
         return {"verdict": "", "findings": []}
     return parse(answer) or {"verdict": "", "findings": []}

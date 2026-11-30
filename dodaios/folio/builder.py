@@ -108,7 +108,7 @@ async def target(deps: Deps, project: Project, brief: Any) -> tuple[str, str]:
             try:
                 permission = await asyncio.to_thread(host.permission, project.repo)
                 snap = await asyncio.to_thread(host.snapshot, project.repo)
-            except Exception as exc:  # noqa: BLE001 - GitHub not answering holds the run
+            except Exception as exc:  # noqa: BLE001  # broad-except: GitHub not answering holds the run
                 raise Held(f"GitHub could not be asked ({type(exc).__name__})") from exc
             if permission in CAN_PUSH:
                 base = str(getattr(snap, "default_branch", "") or "")
@@ -278,7 +278,7 @@ async def execute(deps: Deps, run_id: str, *, first: str = "") -> None:
         await fail(deps, run, proposal, str(exc))
     except asyncio.CancelledError:
         raise
-    except Exception as exc:  # noqa: BLE001 - an unexpected error fails this run only
+    except Exception as exc:  # noqa: BLE001  # broad-except: an unexpected error fails this run only
         logger.opt(exception=exc).warning("folio: run {} crashed", run.id)
         await fail(deps, run, proposal, f"unexpected error: {type(exc).__name__}")
     finally:
@@ -457,61 +457,79 @@ def pull_json(pull: Pull) -> dict[str, Any]:
     return pull.to_json()
 
 
+async def _push(deps: Deps, run: Run, head: str) -> str:
+    deps.store.save_run(run, stage="pushing", pushed=True, head=head)
+    return await asyncio.to_thread(
+        code_builder.push,
+        str(run.data["worktree"]),
+        str(run.data["branch"]),
+        str(run.data["repo"]),
+    )
+
+
+async def _pull_for(
+    deps: Deps, host: Any, run: Run, proposal: Proposal, head: str
+) -> tuple[Pull, bool, str]:
+    """``(pull request, adopted, pushed head)``: the one the agent opened, or a new one."""
+    repo, branch = str(run.data["repo"]), str(run.data["branch"])
+    adopt = int(run.data.get("adopt") or 0)
+    if adopt:
+        landed: Pull = await asyncio.to_thread(host.get, repo, adopt)
+        if landed.state == "CLOSED":
+            raise BuildError("the pull request the coding agent opened was closed")
+        return landed, True, head
+    found: Pull | None = await asyncio.to_thread(host.find, repo, branch)
+    if found is not None and found.state == "OPEN":
+        if found.head_oid != head:
+            head = await _push(deps, run, head)
+        return found, True, head
+    head = await _push(deps, run, head)
+    worktree = str(run.data["worktree"])
+    summary = str(run.data.get("summary") or "")
+    made: Pull = await asyncio.to_thread(
+        host.create,
+        repo,
+        head=branch,
+        base=str(run.data["base"]),
+        title=proposal.title.strip()[:120],
+        body=pr_body(proposal=proposal, run=run, summary=summary, worktree=worktree),
+        draft=run.mode < 3,
+    )
+    return made, False, head
+
+
+async def _publish_local(deps: Deps, run: Run, proposal: Proposal, head: str) -> None:
+    branch = str(run.data["branch"])
+    deps.store.save_run(run, state="review", stage="review", head=head, reviewing=True)
+    deps.store.update_proposal(proposal.id, state="review")
+    _note(deps, run, "review", deps.say("journal.local_review", branch=branch))
+    if run.mode >= 3:
+        from .review import merge_local
+
+        await merge_local(deps, run)
+
+
 async def publish(deps: Deps, run: Run, proposal: Proposal, project: Project) -> None:
     """Hand the accepted change over: a pull request, or a local branch for review."""
     store = deps.store
-    worktree, branch = str(run.data["worktree"]), str(run.data["branch"])
-    head = await asyncio.to_thread(gitcmd.out, ["rev-parse", "HEAD"], worktree)
+    head = await asyncio.to_thread(gitcmd.out, ["rev-parse", "HEAD"], str(run.data["worktree"]))
     if run.data.get("host") != "github":
-        store.save_run(run, state="review", stage="review", head=head, reviewing=True)
-        store.update_proposal(proposal.id, state="review")
-        _note(deps, run, "review", deps.say("journal.local_review", branch=branch))
-        if run.mode >= 3:
-            from .review import merge_local
-
-            await merge_local(deps, run)
+        await _publish_local(deps, run, proposal, head)
         return
     host = deps.host()
     if host is None:
         raise Held("GitHub is not connected")
-    repo = project.repo
-    adopt = int(run.data.get("adopt") or 0)
-    pull = (
-        await asyncio.to_thread(host.get, repo, adopt)
-        if adopt
-        else await asyncio.to_thread(host.find, repo, branch)
-    )
-    if adopt and pull is not None:
-        if pull.state == "CLOSED":
-            raise BuildError("the pull request the coding agent opened was closed")
-    adopted = pull is not None and pull.state in ("OPEN", "MERGED" if adopt else "OPEN")
-    if not adopt and (not adopted or (pull is not None and pull.head_oid != head)):
-        store.save_run(run, stage="pushing", pushed=True, head=head)
-        head = await asyncio.to_thread(code_builder.push, worktree, branch, repo)
-    if not adopted or pull is None:
-        pull = await asyncio.to_thread(
-            host.create,
-            repo,
-            head=branch,
-            base=str(run.data["base"]),
-            title=proposal.title.strip()[:120],
-            body=pr_body(
-                proposal=proposal,
-                run=run,
-                summary=str(run.data.get("summary") or ""),
-                worktree=worktree,
-            ),
-            draft=run.mode < 3,
-        )
+    pull, adopted, head = await _pull_for(deps, host, run, proposal, head)
     if run.mode < 3 and not run.data.get("released"):
         pull = await asyncio.to_thread(host.hold, pull)
+    landed_itself = bool(run.data.get("adopt"))
     store.save_run(
         run,
         state="review",
         stage="review" if run.mode < 3 else "landing",
         head=head,
         # What "as built" means on GitHub: the agent's own branch when it landed itself.
-        pr_head=(pull.head_oid if adopt else "") or head,
+        pr_head=(pull.head_oid if landed_itself else "") or head,
         pr=pull_json(pull),
         pr_id=pull.id,
         reviewing=True,
@@ -542,7 +560,7 @@ async def cleanup(deps: Deps, run: Run, *, force: bool, remote: bool) -> None:
     if session_id:
         try:
             await deps.thread.stop(session_id)
-        except Exception:  # noqa: BLE001 - a thread that cannot be stopped ends on its own
+        except Exception:  # noqa: BLE001  # broad-except: a thread that cannot be stopped ends on its own
             logger.opt(exception=True).debug("folio: thread {} not stopped", session_id)
     try:
         if remote and run.data.get("pushed") and run.data.get("head"):
@@ -553,7 +571,7 @@ async def cleanup(deps: Deps, run: Run, *, force: bool, remote: bool) -> None:
                 str(run.data["head"]),
             )
         await asyncio.to_thread(remove_local, run, force=force)
-    except Exception:  # noqa: BLE001 - leftovers are named in the run's data and harmless
+    except Exception:  # noqa: BLE001  # broad-except: leftovers are named in the run's data and harmless
         logger.opt(exception=True).info("folio: cleanup of run {} incomplete", run.id)
 
 

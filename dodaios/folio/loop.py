@@ -20,15 +20,26 @@ the default: a proposal waits until the person seals it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import Awaitable, Callable
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Final
 
 from loguru import logger
 
-from . import activity, builder, capability, checks, critic, explore, review, scouts, signals
+from . import (
+    activity,
+    builder,
+    capability,
+    checks,
+    critic,
+    explore,
+    library,
+    review,
+    scouts,
+    signals,
+)
 from .context import META_CONFIRMED, META_HOLD_UNTIL, META_PAUSED, BuildError, Deps
 from .store import (
     DB_NAME,
@@ -52,8 +63,6 @@ MAX_OPEN_PROPOSALS: Final[int] = 8
 #: Runs Folio starts by itself per project and day (what the person seals is not capped).
 MAX_AUTO_RUNS_PER_DAY: Final[int] = 4
 MODES: Final[tuple[int, ...]] = (1, 2, 3)
-#: A coding thread in a worktree Folio made is Folio's work, not the person's.
-FOLIO_WORKTREE: Final[str] = "/.worktrees/dodaios"
 CHOICES: Final[tuple[str, ...]] = ("auto", "on", "off")
 _SOURCE_ORDER: Final[dict[str, int]] = {"issue": 0, "scout": 1, "signal": 2, "idea": 3}
 _DAY_MS: Final[int] = 86_400_000
@@ -126,18 +135,18 @@ class Folio:
             self._wake.set()
 
     async def _run(self) -> None:
-        self._wake = asyncio.Event()
-        await asyncio.sleep(FIRST_TICK_S)
+        wake = self._wake = asyncio.Event()
+        pause = FIRST_TICK_S
         while True:
+            # A kick (the person confirmed, sealed or changed a mode) ends the wait early.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(wake.wait(), timeout=pause)
+            wake.clear()
+            pause = TICK_S
             try:
                 await self.tick()
-            except Exception:  # noqa: BLE001 - the next pass retries
+            except Exception:  # noqa: BLE001  # broad-except: the pass loop; the next pass retries
                 logger.opt(exception=True).warning("folio: pass failed")
-            self._wake.clear()
-            try:
-                await asyncio.wait_for(self._wake.wait(), timeout=TICK_S)
-            except TimeoutError:  # the normal end of the wait: time for the next pass
-                pass
 
     def changed(self) -> None:
         """Tell the window something changed (coalesced; safe from any thread)."""
@@ -160,7 +169,7 @@ class Folio:
                 await coro
             except asyncio.CancelledError:
                 raise
-            except Exception:  # noqa: BLE001 - a side task never takes the pass down
+            except Exception:  # noqa: BLE001  # broad-except: a side task never takes the pass down
                 logger.opt(exception=True).warning("folio: a background step failed")
 
         task = asyncio.ensure_future(guarded())
@@ -202,107 +211,42 @@ class Folio:
 
     def _read_library(self) -> None:
         """Blocking: read every library project's repository and activity into the store."""
-        from dodaios.self_build.code import commands, gitcmd
-        from dodaios.self_build.code.intake import repo_of
-
-        groups: dict[str, dict[str, Any]] = {}
+        store = self.store
+        repos, plain = library.group(
+            library.entries(self._library_projects()), self._library_threads
+        )
+        library.add_chat_threads(repos, self._chat_threads())
         keep: set[str] = set()
-        for item in self._library_projects():
-            if getattr(item, "scratch", False) or getattr(item, "archived", False):
-                continue
-            path = str(getattr(item, "path", "") or "")
-            if not path:
-                continue
-            root = activity.main_root(path) if Path(path).is_dir() else ""
-            name = str(getattr(item, "name", "") or Path(path).name)
-            if not root:
-                key = activity.key_for(path)
-                keep.add(key)
-                self.store.sync_project(
-                    key,
-                    folder=path,
-                    name=name,
-                    repo="",
-                    active=False,
-                    activity=activity.Activity(
-                        opened_days_ago=activity.days_since(
-                            float(getattr(item, "last_opened_at", 0) or 0)
-                        )
-                    ).to_json(),
-                    blocked=self.deps.say("blocked.not_git"),
-                    has_tests=False,
-                )
-                continue
-            group = groups.setdefault(root, {"name": "", "threads": [], "asked": [], "opened": 0.0})
-            if not group["name"] or Path(path) == Path(root):
-                group["name"] = name
-            group["opened"] = max(group["opened"], float(getattr(item, "last_opened_at", 0) or 0))
-            for thread in self._library_threads(str(getattr(item, "id", ""))):
-                moved = float(getattr(thread, "updated_at", 0) or 0)
-                group["threads"].append(moved)
-                words = str(getattr(thread, "title", "") or getattr(thread, "preview", "") or "")
-                if words.strip():
-                    group["asked"].append((moved, " ".join(words.split())[:160]))
-        self._count_chat_threads(groups)
-
-        def one(item: tuple[str, dict[str, Any]]) -> tuple[str, Any]:
-            root, group = item
-            act = activity.read(root, threads=group["threads"], last_opened=group["opened"])
-            has_commit = bool(gitcmd.out(["rev-parse", "--verify", "--quiet", "HEAD"], root))
-            facts = (act, has_commit, repo_of(root), bool(commands.detect(root).get("test")))
-            return activity.key_for(root), (root, group, facts)
-
-        # Each repository costs a handful of git calls; a long library is read side by side.
-        with ThreadPoolExecutor(max_workers=6, thread_name_prefix="folio-sync") as pool:
-            read: dict[str, tuple[str, dict[str, Any], Any]] = dict(pool.map(one, groups.items()))
-        active = activity.choose({key: found[2][0].score for key, found in read.items()})
-        for key, (root, group, (act, has_commit, repo, has_tests)) in read.items():
+        for entry in plain:
+            key = activity.key_for(entry.path)
             keep.add(key)
-            self.store.sync_project(
+            quiet = activity.Activity(opened_days_ago=activity.days_since(entry.opened))
+            store.sync_project(
                 key,
-                folder=root,
-                name=group["name"] or Path(root).name,
-                repo=repo,
-                active=key in active and has_commit,
-                activity=act.to_json(),
-                blocked="" if has_commit else self.deps.say("blocked.no_commit"),
-                has_tests=has_tests,
+                folder=entry.path,
+                name=entry.name,
+                repo="",
+                active=False,
+                activity=quiet.to_json(),
+                blocked=self.deps.say("blocked.not_git"),
+                has_tests=False,
             )
-            asked = sorted(group["asked"], reverse=True)[:20]
-            self._asked[key] = [words for _moved, words in asked]
-        self.store.mark_gone(keep)
-
-    def _count_chat_threads(self, groups: dict[str, dict[str, Any]]) -> None:
-        """Add the app's coding threads to the repositories they ran in.
-
-        The threads are the best sign of real use. One that ran in a worktree
-        counts for its repository; one Folio started itself does not count.
-        """
-        cutoff = time.time() - activity.DAYS * 86_400
-        roots = {activity.norm(root): root for root in groups}
-        resolved: dict[str, str] = {}
-        for folder, moved, title in self._chat_threads():
-            where = activity.norm(folder)
-            if moved < cutoff or not where or FOLIO_WORKTREE in where:
-                continue
-            root = next(
-                (
-                    r
-                    for known, r in roots.items()
-                    if where == known or where.startswith(known + "/")
-                ),
-                "",
+        read = library.read_all(repos)
+        active = activity.choose({key: facts.activity.score for key, (_r, facts) in read.items()})
+        for key, (found, facts) in read.items():
+            keep.add(key)
+            store.sync_project(
+                key,
+                folder=found.root,
+                name=found.name or Path(found.root).name,
+                repo=facts.repo,
+                active=key in active and facts.has_commit,
+                activity=facts.activity.to_json(),
+                blocked="" if facts.has_commit else self.deps.say("blocked.no_commit"),
+                has_tests=facts.has_tests,
             )
-            if not root:
-                if where not in resolved and len(resolved) < 60:
-                    found = activity.main_root(folder) if Path(folder).is_dir() else ""
-                    resolved[where] = roots.get(activity.norm(found), "") if found else ""
-                root = resolved.get(where, "")
-            if not root:
-                continue
-            groups[root]["threads"].append(moved)
-            if title.strip():
-                groups[root]["asked"].append((moved, " ".join(title.split())[:160]))
+            self._asked[key] = found.last_asked()
+        store.mark_gone(keep)
 
     async def sync(self) -> None:
         async with self._sync_lock:
@@ -382,7 +326,7 @@ class Folio:
                     has_tests=project.has_tests,
                     say=deps.say,
                 )
-            except Exception as exc:  # noqa: BLE001 - GitHub not answering: the other scouts still run
+            except Exception as exc:  # noqa: BLE001  # broad-except: GitHub not answering: the other scouts still run
                 logger.info("folio: issues of {} unreadable ({})", project.repo, type(exc).__name__)
         found += await asyncio.to_thread(
             scouts.untested, project.folder, project=project.key, say=deps.say
@@ -419,7 +363,7 @@ class Folio:
             )
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 - no seat or no answer: the scouts' findings stand
+        except Exception as exc:  # noqa: BLE001  # broad-except: no seat or no answer: the scouts' findings stand
             logger.info("folio: no ideas for {} ({})", project.name, type(exc).__name__)
             return 0
         return self._store_found(project, ideas, room)
@@ -634,7 +578,7 @@ class Folio:
             else:
                 try:
                     await review.hold_building(deps, run)
-                except Exception as exc:  # noqa: BLE001 - GitHub not answering: the next pass looks again
+                except Exception as exc:  # noqa: BLE001  # broad-except: GitHub not answering: the next pass looks again
                     logger.debug("folio: could not look for a pull request ({})", exc)
         if self.paused():
             return {"note": "paused"}
@@ -844,7 +788,7 @@ def install(
 
         try:
             sessions = chat().store.list_sessions(limit=400, surface=THREAD_SURFACE)
-        except Exception as exc:  # noqa: BLE001 - no chat service here: git and the library still count
+        except Exception as exc:  # noqa: BLE001  # broad-except: no chat service here: git and the library still count
             logger.debug("folio: coding threads unreadable ({})", type(exc).__name__)
             return []
         return [

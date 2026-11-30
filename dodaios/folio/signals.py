@@ -52,7 +52,7 @@ async def team_talk(name: str, *, search: Any = None) -> list[str]:
         found = await search(query=f'"{name}"', limit=MAX_MESSAGES)
     except asyncio.CancelledError:
         raise
-    except Exception as exc:  # noqa: BLE001 - Slack not connected or not answering: no team talk today
+    except Exception as exc:  # noqa: BLE001  # broad-except: Slack not connected or not answering: no team talk today
         logger.debug("folio: no team talk for {} ({})", name, type(exc).__name__)
         return []
     messages = found.get("messages") if isinstance(found, dict) else None

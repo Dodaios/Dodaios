@@ -20,6 +20,28 @@ else:
     _HostBase = object
 
 
+def _include_own_work_routes(app: FastAPI) -> None:
+    """The pages on what the assistant does on its own. Each state slot is filled
+    at startup (``lifecycle``); until then its routes answer 503."""
+    from ..folio_routes import router as folio_router
+    from ..self_build_routes import router as self_build_router
+    from ..self_change_routes import router as self_change_router
+    from ..self_improvement_routes import router as self_improvement_router
+
+    # "Built for you": the self-building ledger (/api/self-build/*).
+    app.state.self_build = None
+    app.include_router(self_build_router)
+    # The self-change registry (/api/self-change/*): gated, versioned, reversible.
+    app.state.self_change = None
+    app.include_router(self_change_router)
+    # The Self-improvement page (/api/self-improvement/*): measured, read-only, stop and undo.
+    app.state.self_improvement = None
+    app.include_router(self_improvement_router)
+    # Folio (/api/folio/*): proposals, runs and reviews for the person's coding projects.
+    app.state.folio = None
+    app.include_router(folio_router)
+
+
 class AppSetupMixin(_HostBase):
     """App assembly: the route graph hand-off and the registries mounted on the app."""
 
@@ -90,7 +112,6 @@ class AppSetupMixin(_HostBase):
         from ..drop_routes import router as drop_router
         from ..federation_proxy_routes import router as federation_proxy_router
         from ..feedback_routes import router as feedback_router
-        from ..folio_routes import router as folio_router
         from ..friends_routes import router as friends_router
         from ..frontier_routes import router as frontier_router
         from ..grok_build_routes import router as grok_build_router
@@ -136,9 +157,6 @@ class AppSetupMixin(_HostBase):
         from ..routine_hooks_routes import router as routine_hooks_router
         from ..runtime_gateway_routes import router as runtime_gateway_router
         from ..screen_context_routes import router as screen_context_router
-        from ..self_build_routes import router as self_build_router
-        from ..self_change_routes import router as self_change_router
-        from ..self_improvement_routes import router as self_improvement_router
         from ..self_mod_routes import router as self_mod_router
         from ..server_pairing_routes import router as server_pairing_router
         from ..sessions_routes import router as sessions_router
@@ -297,18 +315,7 @@ class AppSetupMixin(_HostBase):
         app.state.team_threads = None
         app.include_router(team_thread_router)
         app.include_router(project_router)
-        # "Built for you": the self-building ledger (/api/self-build/*).
-        app.state.self_build = None
-        app.include_router(self_build_router)
-        # The self-change registry (/api/self-change/*): gated, versioned, reversible.
-        app.state.self_change = None
-        app.include_router(self_change_router)
-        # The Self-improvement page (/api/self-improvement/*): measured, read-only, stop and undo.
-        app.state.self_improvement = None
-        app.include_router(self_improvement_router)
-        # Folio (/api/folio/*): proposals, runs and reviews for the person's coding projects.
-        app.state.folio = None
-        app.include_router(folio_router)
+        _include_own_work_routes(app)
         # The Skills tab's library of saved Markdown prompts (/api/agentic-ide/skills/*).
         app.include_router(ide_skills_router)
         app.include_router(agentic_ide_router)
@@ -701,6 +708,7 @@ class AppSetupMixin(_HostBase):
 
     def _schedule_registry_bootstraps(self) -> None:
         """Start registry discovery after composition without delaying readiness."""
+
         async def bootstrap(registry: Any, label: str) -> None:
             try:
                 await registry.bootstrap()

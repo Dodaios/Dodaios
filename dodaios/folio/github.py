@@ -139,26 +139,40 @@ def _split(repo: str) -> tuple[str, str]:
     return owner, name
 
 
+def _failed(ctx: Any) -> bool:
+    if not isinstance(ctx, dict):
+        return False
+    return str(ctx.get("conclusion") or ctx.get("state") or "").upper() in _BAD
+
+
+def _rollup(node: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
+    """``(state, failing check names)`` of the head commit's check rollup."""
+    commits = (node.get("commits") or {}).get("nodes") or []
+    last = commits[-1] if commits else None
+    rollup = ((last or {}).get("commit") or {}).get("statusCheckRollup") or {}
+    contexts = (rollup.get("contexts") or {}).get("nodes") or []
+    failing = [
+        str(ctx.get("name") or ctx.get("context") or "check") for ctx in contexts if _failed(ctx)
+    ]
+    return str(rollup.get("state") or ""), tuple(failing[:10])
+
+
+def _text(node: dict[str, Any], key: str) -> str:
+    return str(node.get(key) or "")
+
+
 def _pull(node: dict[str, Any]) -> Pull:
-    nodes = (node.get("commits") or {}).get("nodes") or []
-    rollup = ((nodes[-1] or {}).get("commit") or {}).get("statusCheckRollup") if nodes else None
-    failing: list[str] = []
-    for ctx in ((rollup or {}).get("contexts") or {}).get("nodes") or []:
-        if not isinstance(ctx, dict):
-            continue
-        verdict = str(ctx.get("conclusion") or ctx.get("state") or "").upper()
-        if verdict in _BAD:
-            failing.append(str(ctx.get("name") or ctx.get("context") or "check"))
+    checks, failing = _rollup(node)
     return Pull(
-        id=str(node.get("id") or ""),
+        id=_text(node, "id"),
         number=int(node.get("number") or 0),
-        url=str(node.get("url") or ""),
-        state=str(node.get("state") or ""),
+        url=_text(node, "url"),
+        state=_text(node, "state"),
         draft=bool(node.get("isDraft")),
         auto_merge=bool(node.get("autoMergeRequest")),
-        head_oid=str(node.get("headRefOid") or ""),
-        checks=str((rollup or {}).get("state") or ""),
-        failing=tuple(failing[:10]),
+        head_oid=_text(node, "headRefOid"),
+        checks=checks,
+        failing=failing,
     )
 
 
