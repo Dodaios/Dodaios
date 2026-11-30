@@ -318,29 +318,12 @@ This project has an auto-memory at `~/.claude/projects/<your-claude-project-dir>
 
 The personal memory vault is the long-term memory tier (ADR-0044, `dodaios/memory/vault/`): one SQLite file, written through the `remember` tool and read by recall. The Knowledge Wiki and its Obsidian vault are retired; the old folder (`[wiki_integration].vault_root`, default `wiki/obsidian-vault/`) is only read once, by the vault's legacy import.
 
-Realtime and chat memory use a durable two-stage path. A recall-biased extractor
-reviews a turn only when the user explicitly asked to keep it (the brain
-acknowledged the save) or when the user starts a backfill; the automatic review
-of every turn, the end-of-call sweep and the periodic auto-backfill were removed
-on 2026-09-30 because they billed paid keys around the clock. Every model call
-the wiki makes on its own bills only what background work may bill
-(`dodaios/brain/background_policy.py`) and passes the runaway guard in
-`dodaios/memory/wiki/background_guard.py` (backoff plus a daily cap on the number
-of calls, default 200). Candidates carry an exact user-turn
-ID plus a bounded, secret-redacted user-only evidence excerpt in
-`data/jarvis.db`; assistant text can resolve a reference but is never evidence.
-The body-aware consolidator is the binding cleanliness gate: it compares that
-evidence with complete related pages, then chooses ADD, UPDATE, NOOP, or
-INVALIDATE through the guarded AtomicWriter. Same-target candidates are
-serialized, token-capped batches are bisected, transient edit conflicts remain
-pending, and successful pages receive deterministic session/turn provenance.
-Topic questions cannot become user-interest claims without an explicit
-self-disclosure, even when a provider proposes one. Stage 2 also rejects new
-numeric values absent from the candidate, exact evidence, or existing page.
-An explicit remember/note/add-to-wiki request makes its supported fact binding:
-a NOOP is valid only for an unchanged duplicate or unsupported evidence; the
-control command itself is never stored as knowledge.
-`POST /api/wiki/backfill` safely re-reviews recent persisted Realtime sessions
-under policy-v3 review keys without draining unrelated journal rows.
+Chat and realtime share the vault. An explicit remember request stores a memory
+directly. Background learning compares new candidates against existing entries.
+The store preserves the history of superseded facts, and the Memory section can
+export and re-import the vault. The [vault ADR](adr/0044-personal-memory-vault.md)
+describes the storage and reconciliation contracts. The implementation and
+the `/api/memory/vault` routes live in `dodaios/memory/vault/` and
+`dodaios/ui/web/personal_memory_routes.py`.
 
 The legacy Curator-Merger is soft-disabled since 2026-05-17 (`[memory.legacy_curator] enabled = false`, gated in `dodaios/brain/factory.py`). The `data/workspace/` snapshot stays on disk and ~35 reader sites keep rendering it — but no new writes land there. The hard cut (refactor the readers, delete `dodaios/memory/curator/`) remains open.
