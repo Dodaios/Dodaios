@@ -7,7 +7,7 @@ worktree-scoped, so the captured diff was empty;
 the Critic's GROUND-TRUTH-RULE then deterministically failed the mission 3×
 with `critic_loop_exhausted` even though the file existed and was correct.
 
-`Kontrollierer._augment_diff_with_external_writes` closes the gap: it pairs the
+`Controller._augment_diff_with_external_writes` closes the gap: it pairs the
 worker's real Write/Edit tool calls (from the stream) with an on-disk existence
 check and appends the verified file content to the diff the Critic reviews — so
 a genuine external deliverable is no longer invisible. Hallucinated writes (no
@@ -26,12 +26,11 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.missions.kontrollierer.orchestrator import (
-    Kontrollierer,
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.missions.controller.orchestrator import (
+    Controller,
     _real_diff_is_empty,
 )
-from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
-
 
 # The fixture's git calls ignore the developer's or runner's global and system
 # config (commit signing, hooks, templates), which could otherwise prompt, fail
@@ -81,9 +80,9 @@ def worktree(tmp_path: Path):
 
 
 @pytest.fixture
-def kontrollierer() -> Kontrollierer:
+def controller() -> Controller:
     """Bare instance — the helper only needs `self` for method binding."""
-    return object.__new__(Kontrollierer)
+    return object.__new__(Controller)
 
 
 def _stream(lines: list[dict]) -> str:
@@ -112,7 +111,7 @@ def _write_stream(path: str, content: str, *, errored: bool = False) -> str:
 
 
 def test_external_file_written_outside_worktree_is_credited(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """The exact mission_019e7abd shape: file on the user's Desktop, written by
     a real Write tool call, must appear in the augmented diff with its content."""
@@ -121,7 +120,7 @@ def test_external_file_written_outside_worktree_is_credited(
     ext.write_text("<h1>Hello, World!</h1>", encoding="utf-8")
     stream = _write_stream(str(ext), "<h1>Hello, World!</h1>")
 
-    diff = kontrollierer._augment_diff_with_external_writes("", stream, worktree)
+    diff = controller._augment_diff_with_external_writes("", stream, worktree)
 
     assert diff.strip(), "expected a non-empty diff after crediting the external file"
     assert "hello.html" in diff
@@ -129,7 +128,7 @@ def test_external_file_written_outside_worktree_is_credited(
 
 
 def test_augmented_diff_is_not_seen_as_empty(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """The whole point: `_real_diff_is_empty` must return False so the Critic's
     GROUND-TRUTH-RULE no longer vetoes a genuine external deliverable."""
@@ -138,13 +137,13 @@ def test_augmented_diff_is_not_seen_as_empty(
     ext.write_text("real content here\n", encoding="utf-8")
     stream = _write_stream(str(ext), "real content here\n")
 
-    diff = kontrollierer._augment_diff_with_external_writes("", stream, worktree)
+    diff = controller._augment_diff_with_external_writes("", stream, worktree)
 
     assert _real_diff_is_empty(diff) is False
 
 
 def test_write_inside_worktree_is_not_appended(
-    worktree: Path, kontrollierer: Kontrollierer
+    worktree: Path, controller: Controller
 ) -> None:
     """In-worktree writes are already captured by `_capture_diff` — the augment
     must NOT double-report them (would duplicate content for the Critic)."""
@@ -152,26 +151,26 @@ def test_write_inside_worktree_is_not_appended(
     inside.write_text("<p>inside</p>", encoding="utf-8")
     stream = _write_stream(str(inside), "<p>inside</p>")
 
-    diff = kontrollierer._augment_diff_with_external_writes("", stream, worktree)
+    diff = controller._augment_diff_with_external_writes("", stream, worktree)
 
     assert diff == "", f"in-worktree write must not be appended, got: {diff!r}"
 
 
 def test_nonexistent_external_file_is_not_credited(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """Anti-hallucination: a write tool_use whose file does NOT exist on disk
     must yield nothing — the empty-diff veto must still bite."""
     ghost = tmp_path / "ghost" / "missing.html"  # never created
     stream = _write_stream(str(ghost), "<h1>ghost</h1>")
 
-    diff = kontrollierer._augment_diff_with_external_writes("", stream, worktree)
+    diff = controller._augment_diff_with_external_writes("", stream, worktree)
 
     assert diff == "", f"nonexistent external file must not be credited: {diff!r}"
 
 
 def test_errored_external_write_is_not_credited(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """A write that errored (e.g. `File has not been read yet`) is not a write
     — even if a stale file happens to exist at the path, it must not be credited
@@ -181,13 +180,13 @@ def test_errored_external_write_is_not_credited(
     ext.write_text("pre-existing unrelated content\n", encoding="utf-8")
     stream = _write_stream(str(ext), "new", errored=True)
 
-    diff = kontrollierer._augment_diff_with_external_writes("", stream, worktree)
+    diff = controller._augment_diff_with_external_writes("", stream, worktree)
 
     assert diff == "", f"errored write must not be credited: {diff!r}"
 
 
 def test_empty_external_file_is_marked(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """A 0-byte external file (a touch-only deliverable) is still credited, but
     the block must label it `empty file` so the Critic does not mistake the
@@ -197,7 +196,7 @@ def test_empty_external_file_is_marked(
     ext.write_text("", encoding="utf-8")  # 0 bytes
     stream = _write_stream(str(ext), "")
 
-    diff = kontrollierer._augment_diff_with_external_writes("", stream, worktree)
+    diff = controller._augment_diff_with_external_writes("", stream, worktree)
 
     assert "touched.txt" in diff
     assert "empty file" in diff.lower()
@@ -205,7 +204,7 @@ def test_empty_external_file_is_marked(
 
 
 def test_existing_diff_is_preserved(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """When the worktree diff is non-empty, the external block is appended, not
     substituted — both the in-worktree changes and the external file survive."""
@@ -214,7 +213,7 @@ def test_existing_diff_is_preserved(
     stream = _write_stream(str(ext), "data\n")
     base = "diff --git a/x b/x\nnew file mode 100644\n--- /dev/null\n+++ b/x\n+hello\n"
 
-    diff = kontrollierer._augment_diff_with_external_writes(base, stream, worktree)
+    diff = controller._augment_diff_with_external_writes(base, stream, worktree)
 
     assert "diff --git a/x b/x" in diff, "original worktree diff must be preserved"
     assert "extra.txt" in diff, "external file must be appended"

@@ -2,7 +2,7 @@
 
 The "always a document" guarantee lives in
 ``deliverable.materialize_answer_document`` (unit-tested in
-``test_answer_document.py``). This test proves the Kontrollierer actually CALLS
+``test_answer_document.py``). This test proves the Controller actually CALLS
 it on the approve path — an informational mission that left a text answer but no
 file deliverable must end with a Markdown report in its archive subtree, so the
 Outputs view is never empty. A code mission that already wrote a file must NOT
@@ -17,10 +17,10 @@ from pathlib import Path
 
 import pytest
 
-import dodaios.missions.kontrollierer.deliverable as deliv_mod
-import dodaios.missions.kontrollierer.orchestrator as orch_mod
+import dodaios.missions.controller.deliverable as deliv_mod
+import dodaios.missions.controller.orchestrator as orch_mod
+from dodaios.missions.controller.orchestrator import Controller
 from dodaios.missions.events import MissionApproved
-from dodaios.missions.kontrollierer.orchestrator import Kontrollierer
 
 _LONG_ANSWER = (
     "To relocate to San Francisco you need a work visa, housing secured early, "
@@ -54,15 +54,15 @@ class _FakeBudget:
 
 def _build_orch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, stub_deliver: bool = True
-) -> Kontrollierer:
-    """A bare Kontrollierer with only the state _approve_mission touches.
+) -> Controller:
+    """A bare Controller with only the state _approve_mission touches.
 
     ``stub_deliver`` replaces ``deliver_to_user_folder`` with a no-op so a unit
     test never writes into the real ``~/Downloads/Jarvis-Outputs``. The
     integration test sets it False to exercise the real mirror path (with
     ``resolve_deliverables_dir`` redirected to a tmp dir instead).
     """
-    o = object.__new__(Kontrollierer)
+    o = object.__new__(Controller)
     o._isolation_root = tmp_path / "iso"
     o._isolation_root.mkdir(parents=True, exist_ok=True)
     o._task_answers = {}
@@ -81,18 +81,18 @@ def _build_orch(
 
 
 @pytest.fixture
-def orch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Kontrollierer:
-    """A bare Kontrollierer with deliver_to_user_folder stubbed out."""
+def orch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Controller:
+    """A bare Controller with deliver_to_user_folder stubbed out."""
     return _build_orch(tmp_path, monkeypatch, stub_deliver=True)
 
 
-def _mission_dir(o: Kontrollierer, mission_id: str) -> Path:
+def _mission_dir(o: Controller, mission_id: str) -> Path:
     d = o._isolation_root / f"mission_{mission_id[:13]}"
     (d / "tasks" / "019edf4c-task1").mkdir(parents=True, exist_ok=True)
     return d
 
 
-async def test_approve_materialises_report_for_text_answer(orch: Kontrollierer) -> None:
+async def test_approve_materialises_report_for_text_answer(orch: Controller) -> None:
     """Informational mission (text answer, no file) → a report document appears."""
     mission_id = "019edf4c-f827aaaa"
     mdir = _mission_dir(orch, mission_id)
@@ -108,7 +108,7 @@ async def test_approve_materialises_report_for_text_answer(orch: Kontrollierer) 
 
 
 async def test_approve_no_duplicate_report_when_file_deliverable_exists(
-    orch: Kontrollierer,
+    orch: Controller,
 ) -> None:
     """A real file deliverable already present → no extra report is written."""
     mission_id = "019edf4c-f827bbbb"
@@ -136,7 +136,7 @@ def _approved_event(store: _FakeStore) -> MissionApproved:
 
 
 async def test_approve_builds_english_summary_en_for_file_deliverable(
-    orch: Kontrollierer,
+    orch: Controller,
 ) -> None:
     """summary_en must be genuinely English (de/en diverge) for a file mission.
 

@@ -1,4 +1,4 @@
-"""Integration tests for the Kontrollierer.run_mission loop.
+"""Integration tests for the Controller.run_mission loop.
 
 Uses FakeWorker + FakeCriticRunner — NO real subprocess spawns,
 no real claude-CLI calls. Verifies state machine, iteration cap,
@@ -16,23 +16,22 @@ from unittest.mock import MagicMock
 import pytest
 
 from dodaios.missions.budget import BudgetTracker
-from dodaios.missions.critic.reflections import ReflectionMemory
-from dodaios.missions.critic.verdict import (
-    CriticAxis,
-    CriticVerdict,
-    REQUIRED_AXES,
-)
-from dodaios.missions.kontrollierer.decomposer import MissionDecomposer, MissionPlan, Step
-from dodaios.missions.kontrollierer.orchestrator import (
+from dodaios.missions.controller.decomposer import MissionDecomposer, MissionPlan, Step
+from dodaios.missions.controller.orchestrator import (
     MAX_WORKERS_PER_MISSION,
-    Kontrollierer,
+    Controller,
     TaskOutcome,
 )
-from dodaios.missions.kontrollierer.worker_prompt import WORKER_CONTRACT
+from dodaios.missions.controller.worker_prompt import WORKER_CONTRACT
+from dodaios.missions.critic.reflections import ReflectionMemory
+from dodaios.missions.critic.verdict import (
+    REQUIRED_AXES,
+    CriticAxis,
+    CriticVerdict,
+)
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
 from dodaios.missions.workers.base import SpawnedWorker
-
 
 # --- Fakes ---
 
@@ -189,7 +188,7 @@ async def manager(tmp_missions_db: Path):
     await m.stop()
 
 
-def _make_kontrollierer(
+def _make_controller(
     *,
     manager: MissionManager,
     tmp_path: Path,
@@ -197,8 +196,8 @@ def _make_kontrollierer(
     worker_factory_fn=None,
     decomposer_plan: MissionPlan | None = None,
     budget: BudgetTracker | None = None,
-) -> Kontrollierer:
-    """Helper function to build a Kontrollierer with fakes."""
+) -> Controller:
+    """Helper function to build a Controller with fakes."""
 
     decomposer = MagicMock(spec=MissionDecomposer)
     if decomposer_plan is None:
@@ -219,7 +218,7 @@ def _make_kontrollierer(
         def worker_factory_fn(step):  # type: ignore[no-redef]
             return shared_worker
 
-    return Kontrollierer(
+    return Controller(
         manager=manager,
         decomposer=decomposer,
         critic_runner=critic,  # type: ignore[arg-type]
@@ -241,7 +240,7 @@ async def test_happy_path_iteration_0_approves(
 ) -> None:
     """Worker spawnt -> Critic approves on iter 0 -> MissionApproved."""
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(manager=manager, tmp_path=tmp_path, critic=critic)
+    k = _make_controller(manager=manager, tmp_path=tmp_path, critic=critic)
     mid = await manager.dispatch(prompt="build palindrome function")
 
     end_state = await k.run_mission(mid)
@@ -258,7 +257,7 @@ async def test_two_iterations_approve_on_second(
 ) -> None:
     """Iter 0 revise -> iter 1 approve -> MissionApproved + 1 reflection."""
     critic = FakeCriticRunner(_make_revise_verdict("missing edge case"), _make_approve_verdict())
-    k = _make_kontrollierer(manager=manager, tmp_path=tmp_path, critic=critic)
+    k = _make_controller(manager=manager, tmp_path=tmp_path, critic=critic)
     mid = await manager.dispatch(prompt="build X")
 
     end_state = await k.run_mission(mid)
@@ -288,7 +287,7 @@ async def test_iter1_does_not_resume_jarvis_agent_session(
     """
     critic = FakeCriticRunner(_make_revise_verdict("needs fix"), _make_approve_verdict())
     shared_worker = FakeWorker(session="s-iter0")
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
@@ -331,14 +330,14 @@ async def test_critic_crash_on_delivered_work_parks_and_fails_only_after_retries
 
     critic = _CrashingCritic()
     shared_worker = FakeWorker()
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,  # type: ignore[arg-type]
         worker_factory_fn=lambda step: shared_worker,
     )
     monkeypatch.setattr(
-        Kontrollierer,
+        Controller,
         "_capture_diff",
         lambda self, worktree: (
             "diff --git a/docs/BUGS.md b/docs/BUGS.md\n"
@@ -348,7 +347,7 @@ async def test_critic_crash_on_delivered_work_parks_and_fails_only_after_retries
         ),
     )
     # The fake worktrees are plain dirs: report the archived work as restored.
-    monkeypatch.setattr(Kontrollierer, "_restore_task_workspace", lambda self, wt, art: True)
+    monkeypatch.setattr(Controller, "_restore_task_workspace", lambda self, wt, art: True)
 
     mid = await manager.dispatch(prompt="add BUG-021 entry to BUGS.md")
     assert await k.run_mission(mid) == MissionState.WAITING_CAPACITY
@@ -377,7 +376,7 @@ async def test_three_iter_exhaustion_fails_mission(
     """Three revisions fail once, after exactly three worker spawns."""
     critic = FakeCriticRunner(*[_make_revise_verdict() for _ in range(3)])
     shared_worker = FakeWorker()
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
@@ -401,7 +400,7 @@ async def test_reject_early_stops_loop(
     """Iter 0 reject -> MissionFailed immediately, no retry."""
     critic = FakeCriticRunner(_make_reject_verdict())
     shared_worker = FakeWorker()
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
@@ -423,7 +422,7 @@ async def test_budget_exceeded_aborts_loop(
     critic = FakeCriticRunner(_make_revise_verdict(), _make_revise_verdict())
     shared_worker = FakeWorker(cost=0.50)
     budget = BudgetTracker(per_mission_usd=0.40, daily_usd=10.0)
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
@@ -445,7 +444,7 @@ async def test_reflections_persist_across_iterations(
         _make_approve_verdict(),
     )
     shared_worker = FakeWorker()
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
@@ -466,7 +465,7 @@ async def test_state_machine_transitions_fire(
 ) -> None:
     """Mission durchlaeuft PENDING -> RUNNING -> CRITIQUING -> APPROVED."""
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(manager=manager, tmp_path=tmp_path, critic=critic)
+    k = _make_controller(manager=manager, tmp_path=tmp_path, critic=critic)
     mid = await manager.dispatch(prompt="build X")
     await k.run_mission(mid)
 
@@ -486,7 +485,7 @@ async def test_publishes_critic_verdict_ready_event(
     manager: MissionManager, tmp_path: Path
 ) -> None:
     critic = FakeCriticRunner(_make_revise_verdict("issue X"), _make_approve_verdict())
-    k = _make_kontrollierer(manager=manager, tmp_path=tmp_path, critic=critic)
+    k = _make_controller(manager=manager, tmp_path=tmp_path, critic=critic)
     mid = await manager.dispatch(prompt="build X")
     await k.run_mission(mid)
 
@@ -505,7 +504,7 @@ async def test_publishes_mission_plan_ready(
     manager: MissionManager, tmp_path: Path
 ) -> None:
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(manager=manager, tmp_path=tmp_path, critic=critic)
+    k = _make_controller(manager=manager, tmp_path=tmp_path, critic=critic)
     mid = await manager.dispatch(prompt="build X")
     await k.run_mission(mid)
 
@@ -524,7 +523,7 @@ async def test_unknown_mission_id_raises(
     manager: MissionManager, tmp_path: Path
 ) -> None:
     critic = FakeCriticRunner()
-    k = _make_kontrollierer(manager=manager, tmp_path=tmp_path, critic=critic)
+    k = _make_controller(manager=manager, tmp_path=tmp_path, critic=critic)
     with pytest.raises(KeyError, match="Mission not found"):
         await k.run_mission("00000000-0000-0000-0000-000000000000")
 
@@ -560,7 +559,7 @@ async def test_all_three_iters_critic_exception_fails_critic_unavailable(
 
     critic = _AlwaysTimingOutCritic()
     shared_worker = FakeWorker()
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,  # type: ignore[arg-type]
@@ -622,7 +621,7 @@ async def test_mixed_critic_outcomes_one_valid_revise_yields_exhausted(
 
     critic = _MixedCritic()
     shared_worker = FakeWorker()
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,  # type: ignore[arg-type]
@@ -673,7 +672,7 @@ async def test_first_two_valid_then_iter2_crashes_yields_exhausted(
 
     critic = _LateCrashCritic()
     shared_worker = FakeWorker()
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,  # type: ignore[arg-type]
@@ -741,7 +740,7 @@ async def test_readonly_mission_speaks_worker_answer(
     worker = _ReadonlyAnswerWorker(
         "Du hast 32 aktive Repositories (1 öffentlich, 31 privat)."  # i18n-allow: simulated German voice-readback answer (summary_de)
     )
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
         worker_factory_fn=lambda step: worker,
     )
@@ -764,7 +763,7 @@ async def test_empty_diff_without_tool_evidence_keeps_generic_summary(
     fabricated answer — the generic completion phrase stays."""
     critic = FakeCriticRunner(_make_approve_verdict())
     worker = _ReadonlyAnswerWorker("Habe alles erledigt.", with_tools=False)
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
         worker_factory_fn=lambda step: worker,
     )
@@ -827,14 +826,14 @@ async def test_mission_deadline_fails_as_timed_out(
     critic = FakeCriticRunner(_make_approve_verdict())
     hanging_worker = _HangingWorker()
 
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
         worker_factory_fn=lambda step: hanging_worker,
     )
-    # Inject the tiny deadline directly onto the Kontrollierer instance so we
-    # do not need to thread it through _make_kontrollierer's kwargs.
+    # Inject the tiny deadline directly onto the Controller instance so we
+    # do not need to thread it through _make_controller's kwargs.
     k._mission_deadline_s = 0.3
 
     mid = await manager.dispatch(prompt="build something that hangs")
@@ -871,7 +870,7 @@ async def test_fast_mission_not_affected_by_deadline(
     fast FakeWorker must still yield MissionState.APPROVED.
     """
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(manager=manager, tmp_path=tmp_path, critic=critic)
+    k = _make_controller(manager=manager, tmp_path=tmp_path, critic=critic)
     # Leave _mission_deadline_s at the default (2400s) — no injection needed.
 
     mid = await manager.dispatch(prompt="build palindrome function fast")
@@ -937,7 +936,7 @@ async def test_worker_timeout_retries_then_approves(
     OAuth-contention mass-failure (95 task_error / 630s hangs)."""
     worker = _TimeoutThenOkWorker()
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
         worker_factory_fn=lambda step: worker,
     )
@@ -973,7 +972,7 @@ async def test_worker_timeout_every_iteration_fails_with_timeout_reason(
 
     worker = _AlwaysTimeoutWorker()
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
         worker_factory_fn=lambda step: worker,
     )
@@ -1053,7 +1052,7 @@ async def test_worker_auth_error_retries_with_fresh_factory_pick(
         return dead_worker if len(factory_calls) == 1 else healthy_worker
 
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
         worker_factory_fn=_factory,
     )
@@ -1077,7 +1076,7 @@ async def test_worker_auth_error_every_iteration_fails_honestly(
     never an infinite loop, and the kill reason stays worker_error."""
     worker = _AuthErrorWorker()
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
         worker_factory_fn=lambda step: worker,
     )
@@ -1102,7 +1101,7 @@ async def test_mission_failed_carries_error_classification(
     provider slug of the worker that failed."""
     worker = _AuthErrorWorker()
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
         worker_factory_fn=lambda step: worker,
     )
@@ -1150,7 +1149,7 @@ async def test_critic_rejection_does_not_inherit_stale_worker_error_context(
 
     worker = _AuthErrorWithDiffWorker()
     critic = FakeCriticRunner(_make_reject_verdict())
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
         worker_factory_fn=lambda step: worker,
     )
@@ -1190,7 +1189,7 @@ async def test_critic_timeout_retries_then_approves(
             return _make_approve_verdict()
 
     critic = _TimeoutThenApproveCritic()
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,  # type: ignore[arg-type]
     )
     mid = await manager.dispatch(prompt="build X, critic blips once")
@@ -1236,13 +1235,13 @@ async def test_timeout_with_real_diff_is_graded_not_discarded(
     the ground-truth judge — let it grade the partial deliverable instead."""
     worker = _AlwaysTimeoutWorkerWithDiff()
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
         worker_factory_fn=lambda step: worker,
     )
     # Simulate the worker having written a real file before the cap fired.
     monkeypatch.setattr(
-        Kontrollierer,
+        Controller,
         "_capture_diff",
         lambda self, wt: (
             "diff --git a/out.html b/out.html\n"
@@ -1304,11 +1303,11 @@ async def test_git_push_evidence_reaches_critic_as_nonempty_diff(
     git-push tool call. The critic must SEE a non-empty diff carrying the
     command evidence (so its empty-diff GROUND-TRUTH veto no longer fires) and
     the mission can succeed instead of failing critic_loop_exhausted."""
-    from dodaios.missions.kontrollierer.orchestrator import _real_diff_is_empty
+    from dodaios.missions.controller.orchestrator import _real_diff_is_empty
 
     worker = _GitPushWorker()
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
         worker_factory_fn=lambda step: worker,
     )
@@ -1344,7 +1343,7 @@ async def test_empty_task_outcomes_is_not_approved(
         expected_output="nothing — degenerate zero-step plan",
     )
 
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=FakeCriticRunner(),  # never called — plan has no steps
@@ -1384,7 +1383,7 @@ async def test_worker_error_outranks_review_time_budget_in_multi_task_mission(
         n_workers=2,
         expected_output="two results",
     )
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=FakeCriticRunner(),
@@ -1417,7 +1416,7 @@ async def test_default_max_concurrent_missions_is_one(
     """The heavy claude phase is serialised by default (OAuth-contention guard,
     2026-05-28). Two concurrent claude-direct missions saturate Max OAuth."""
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(manager=manager, tmp_path=tmp_path, critic=critic)
+    k = _make_controller(manager=manager, tmp_path=tmp_path, critic=critic)
     # Semaphore initial value == configured concurrency cap.
     assert k._mission_sem._value == 1  # noqa: SLF001 — asserting the default
 
@@ -1518,7 +1517,7 @@ async def test_worker_progress_events_emitted_during_run(
     note must carry a human-readable description of the latest activity."""
     critic = FakeCriticRunner(_make_approve_verdict())
     worker = _ToolUseProgressWorker()
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
         worker_factory_fn=lambda step: worker,
     )
@@ -1555,7 +1554,7 @@ async def test_swarm_phase_output_is_logged_for_mission_run(
         n_workers=2,
         expected_output="research report",
     )
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
@@ -1564,7 +1563,7 @@ async def test_swarm_phase_output_is_logged_for_mission_run(
     )
     mid = await manager.dispatch(prompt="deep research")
 
-    with caplog.at_level(logging.INFO, logger="dodaios.missions.kontrollierer.orchestrator"):
+    with caplog.at_level(logging.INFO, logger="dodaios.missions.controller.orchestrator"):
         end = await k.run_mission(mid)
 
     assert end == MissionState.APPROVED
@@ -1585,11 +1584,11 @@ async def test_desktop_launch_evidence_reaches_critic_as_nonempty_diff(
     fires) and the mission can succeed instead of failing critic_loop_exhausted.
     Mirrors test_git_push_evidence_reaches_critic_as_nonempty_diff for the
     desktop-launch shape (Task 3.1)."""
-    from dodaios.missions.kontrollierer.orchestrator import _real_diff_is_empty
+    from dodaios.missions.controller.orchestrator import _real_diff_is_empty
 
     worker = _DesktopLaunchWorker()
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
         worker_factory_fn=lambda step: worker,
     )
@@ -1621,7 +1620,7 @@ async def test_worker_prompt_carries_the_worker_contract(
         n_workers=1,
         expected_output="x",
     )
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,

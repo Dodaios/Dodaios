@@ -1,5 +1,5 @@
 """Regression tests for the 2026-05-29 sub-agent robustness fix:
-``Kontrollierer.run_mission`` is idempotent against COMPLETED missions
+``Controller.run_mission`` is idempotent against COMPLETED missions
 (APPROVED success / user-CANCELLED) so a stale re-dispatch from the REST or
 voice path can't replay a second created->plan->approved lifecycle or re-spend.
 
@@ -8,7 +8,7 @@ crash_recovery'd mission can still be retried to completion — see
 ``test_recovery_then_rerun_is_idempotent`` in ``test_recovery.py``.
 
 Uses a light hand-rolled fake (fakes-not-mock convention) and builds the
-Kontrollierer via ``object.__new__`` so it exercises the real method without
+Controller via ``object.__new__`` so it exercises the real method without
 standing up the full mission stack.
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from dodaios.missions.kontrollierer.orchestrator import Kontrollierer
+from dodaios.missions.controller.orchestrator import Controller
 from dodaios.missions.state_machine import MissionState
 
 
@@ -43,8 +43,8 @@ class _FakeManager:
         self.transition_calls += 1
 
 
-def _make_kontrollierer(view: _FakeView) -> tuple[Kontrollierer, _FakeManager]:
-    k = object.__new__(Kontrollierer)
+def _make_controller(view: _FakeView) -> tuple[Controller, _FakeManager]:
+    k = object.__new__(Controller)
     mgr = _FakeManager(view)
     k._manager = mgr
     k._state_locks = {}
@@ -60,7 +60,7 @@ def test_run_mission_skips_completed_mission(done_state: MissionState) -> None:
     """An APPROVED (success, idempotent) or CANCELLED (user aborted) mission
     must return its state immediately and NOT re-drive the state machine — no
     duplicate created->plan->approved lifecycle, no re-spend."""
-    k, mgr = _make_kontrollierer(_FakeView(state=done_state))
+    k, mgr = _make_controller(_FakeView(state=done_state))
     result = asyncio.run(k.run_mission("mission-xyz"))
     assert result == done_state
     assert mgr.transition_calls == 0, (
@@ -77,7 +77,7 @@ def test_run_mission_still_runs_error_state(error_state: MissionState) -> None:
     path needs to be able to retry it to completion. The guard only skips
     APPROVED/CANCELLED, so an error-state mission proceeds to the first
     transition (which our fake records)."""
-    k, mgr = _make_kontrollierer(_FakeView(state=error_state))
+    k, mgr = _make_controller(_FakeView(state=error_state))
     # The bare instance has no _decomposer/_manager.store, so run_mission
     # raises somewhere AFTER the guard. That's fine — the point is the guard
     # let it THROUGH: the first RUNNING transition fired, proving an error
@@ -98,7 +98,7 @@ def test_run_mission_unknown_mission_raises() -> None:
         async def mission(self, mission_id: str):
             return None
 
-    k = object.__new__(Kontrollierer)
+    k = object.__new__(Controller)
     k._manager = _NoneManager()
     k._state_locks = {}
     k._running_missions = {}  # run_mission tracks its in-flight task here

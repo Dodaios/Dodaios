@@ -399,7 +399,7 @@ def test_apply_falls_back_to_the_last_good_release(
 # --------------------------------------------------------------------------- #
 # The handover ends this app — mission guard first, quit after
 # --------------------------------------------------------------------------- #
-class _FakeKontrollierer:
+class _FakeController:
     def __init__(self, running: list[str]) -> None:
         self._running = running
 
@@ -423,7 +423,7 @@ def _client_with(
     app = FastAPI()
     app.include_router(update_router)
     if missions is not None:
-        app.state.kontrollierer = _FakeKontrollierer(missions)
+        app.state.kontrollierer = _FakeController(missions)
     if desktop is not None:
         app.state.desktop_app = desktop
     return TestClient(app)
@@ -544,20 +544,20 @@ def test_a_mission_started_during_the_download_still_stops_the_handover(
 ) -> None:
     _patch_frozen(monkeypatch)
     _patch_latest(monkeypatch, _release("1.6.0"))
-    kontrollierer = _FakeKontrollierer([])
+    controller = _FakeController([])
     seen = _capture_install(monkeypatch)
     real_download = u.download_and_verify
 
     async def _download_then_mission(*args: Any, **kwargs: Any) -> Path:
         path = await real_download(*args, **kwargs)
-        kontrollierer._running = ["m-late"]
+        controller._running = ["m-late"]
         return path
 
     monkeypatch.setattr(u, "download_and_verify", _download_then_mission)
     desktop = _FakeDesktop()
     app = FastAPI()
     app.include_router(update_router)
-    app.state.kontrollierer = kontrollierer
+    app.state.kontrollierer = controller
     app.state.desktop_app = desktop
 
     response = TestClient(app).post("/api/update/apply")

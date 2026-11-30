@@ -115,7 +115,7 @@ async def test_approved_emits_announcement(store_and_bus) -> None:
 
     assert len(captured) == 1
     ann = captured[0]
-    # The announcer passes the Kontrollierer-signed summary_de through
+    # The announcer passes the Controller-signed summary_de through
     # verbatim (ADR-0009). The summary is name-neutral: it carries the
     # status phrase, no owner name, and never "Sir".
     assert ann.text == "Mission abgeschlossen."
@@ -134,7 +134,7 @@ async def test_approved_emits_announcement(store_and_bus) -> None:
 @pytest.mark.asyncio
 async def test_the_signed_summary_is_spoken_without_a_model_call(store_and_bus) -> None:
     """No flash composer rephrases a mission result any more (2026-09-30): the
-    announcer has no composer to wire, and the Kontrollierer-signed summary is
+    announcer has no composer to wire, and the Controller-signed summary is
     the spoken line, verbatim (ADR-0009)."""
     import inspect
 

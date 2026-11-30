@@ -6,7 +6,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from dodaios.missions.kontrollierer.decomposer import (
+from dodaios.missions.controller.decomposer import (
     EXTERNAL_SYSTEM_MARKERS,
     MAX_STEPS,
     SHORT_PROMPT_CHAR_LIMIT,

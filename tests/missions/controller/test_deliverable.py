@@ -4,10 +4,10 @@ Live regression 2026-05-26: after a CODE task succeeded, the user heard the
 canned "Mission abgeschlossen." with no mention of WHERE the generated file
 landed. Two real HTML deliverables existed today on disk but the user never
 heard about either — they thought nothing was produced. This helper turns the
-archived-file inventory into a TTS-safe sentence the Kontrollierer can use as
+archived-file inventory into a TTS-safe sentence the Controller can use as
 ``MissionApproved.summary_de``.
 
-The archive layout is laid down by ``Kontrollierer._archive_task_artifacts``:
+The archive layout is laid down by ``Controller._archive_task_artifacts``:
 
     <mission_dir>/tasks/<task_id[:13]>/artifacts/files/<rel-path>
 """
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dodaios.missions.kontrollierer.deliverable import (
+from dodaios.missions.controller.deliverable import (
     build_deliverable_summary,
     build_delivered_summary,
 )

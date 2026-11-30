@@ -144,7 +144,7 @@ async def test_suppress_artifact_carries_marker() -> None:
 # --------------------------------------------------------------------------- #
 
 
-class _OkKontrollierer:
+class _OkController:
     def __init__(self) -> None:
         self.runs: list[str] = []
 
@@ -210,14 +210,14 @@ async def test_background_dispatch_releases_gate_on_failure() -> None:
 async def test_background_dispatch_releases_gate_on_success() -> None:
     """The counter must also return to 0 on the happy path."""
     mgr = _FakeMissionManager()
-    kontrollierer = _OkKontrollierer()
+    controller = _OkController()
     tool = SpawnWorkerTool(bus=EventBus(), manager=mgr)
     tool._active_dispatches = 1
 
-    await tool._background_dispatch("x", "x", mgr, kontrollierer)
+    await tool._background_dispatch("x", "x", mgr, controller)
 
     assert tool._active_dispatches == 0
-    assert kontrollierer.runs, "run_mission should have been invoked"
+    assert controller.runs, "run_mission should have been invoked"
 
 
 @pytest.mark.asyncio
@@ -341,7 +341,7 @@ def test_suppress_acks_are_short_and_unique() -> None:
 # --------------------------------------------------------------------------- #
 
 
-class _HeldKontrollierer:
+class _HeldController:
     """A mission that is still running when the next order arrives."""
 
     async def run_mission(self, mission_id: str) -> None:
@@ -361,7 +361,7 @@ async def _typed(tool: SpawnWorkerTool, turn: str, typed: str, utterance: str | 
 
 def _held_tool() -> tuple[SpawnWorkerTool, _FakeMissionManager]:
     mgr = _FakeMissionManager()
-    return SpawnWorkerTool(bus=EventBus(), manager=mgr, kontrollierer=_HeldKontrollierer()), mgr
+    return SpawnWorkerTool(bus=EventBus(), manager=mgr, controller=_HeldController()), mgr
 
 
 @pytest.mark.asyncio

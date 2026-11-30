@@ -211,7 +211,7 @@ def build_worker_env(
     # The external `openclaw` CLI reads `<MISSION_STATE_DIR>/openclaw.json` to
     # find `agents.defaults.workspace`; without that redirect, file_write/edit
     # tool calls land in `~/.openclaw/workspace` instead of the per-mission
-    # git worktree, and `Kontrollierer._capture_diff(worktree)` then sees an
+    # git worktree, and `Controller._capture_diff(worktree)` then sees an
     # empty diff and the mission is rejected as a no-op. Pinning the
     # state-dir to the mission root keeps the openclaw.json materialized in
     # provider_chain reachable to the CLI. Previously this was derived
