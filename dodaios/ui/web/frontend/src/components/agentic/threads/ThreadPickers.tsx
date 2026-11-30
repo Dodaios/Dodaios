@@ -125,6 +125,7 @@ export function AgentModelPicker({
     label: agentName(provider),
     icon: <ProviderMark provider={provider} />,
     muted: !provider.connected || (lockedProvider !== null && provider.id !== lockedProvider),
+    installed: provider.cli_installed,
   })), [providers, lockedProvider]);
   const pickedIcon = providers.find((provider) => provider.id === draft.provider);
   if (subagentModel) {
@@ -134,7 +135,7 @@ export function AgentModelPicker({
       <span className="truncate">{subagentModel}</span>
     </span>;
   }
-  return <ComposerBrainPicker testId="thread-model-picker" ariaLabel={t("ide_threads.agent_model_aria")}
+  return <ComposerBrainPicker agentRail testId="thread-model-picker" ariaLabel={t("ide_threads.agent_model_aria")}
     value={brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider}
     onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
     fallbackLabel={draft.model || (providers.length ? t("ide_threads.choose_agent") : t("ide_threads.loading_agents"))} searchPlaceholder={t("ide_threads.search_agents_models")}
