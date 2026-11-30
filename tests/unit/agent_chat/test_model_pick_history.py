@@ -67,7 +67,7 @@ async def test_switch_away_and_back_keeps_both_sides_of_the_chat(tmp_path, monke
 async def test_compact_model_gets_recent_conversation_after_a_reset(monkeypatch, society):
     class Brain:
         async def render_surface_prompt(self, **kwargs):
-            return "Identity line.\\n" * 3000, ""
+            return "Identity line.\n" * 3000, ""
 
     monkeypatch.setattr(harness, "_brain", Brain)
     history = [
@@ -81,7 +81,7 @@ async def test_compact_model_gets_recent_conversation_after_a_reset(monkeypatch,
         history=history,
         resume="",
         with_file=False,
-        prompt_override="Agent briefing.\\n" * 3000 if society else None,
+        prompt_override="Agent briefing.\n" * 3000 if society else None,
     )
     assert len(identity.compact) <= harness.COMPACT_MAX_CHARS
     prompt = runner_cli._identity_message("grok-cli", "When?", identity, "")

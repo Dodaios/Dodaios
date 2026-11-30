@@ -783,8 +783,10 @@ class AgentChatStore:
                 "UPDATE agent_chat_sessions SET vendor_session = ?, updated_ms = ? "
                 "WHERE session_id = ? AND provider = ? AND runtime = ? "
                 "AND cwd = ? AND computer_id = ?",
-                (vendor, now_ms(), session.session_id, session.provider, session.runtime,
-                 session.cwd, session.computer_id),
+                (
+                    vendor, now_ms(), session.session_id, session.provider, session.runtime,
+                    session.cwd, session.computer_id,
+                ),
             )
             self._conn.commit()
 

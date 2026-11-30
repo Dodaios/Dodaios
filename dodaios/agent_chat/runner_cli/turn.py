@@ -489,6 +489,30 @@ async def _surface_identity(session: Any) -> str | None:
     return text or None
 
 
+async def _turn_resume(handle: TurnHandle, runner: str, identity: bool) -> str | None:
+    """Resolve the conversation this CLI can actually resume before building its prompt."""
+    resume = None if runner == "dsh-cli" else handle.session.vendor_session or None
+    if (
+        resume
+        and identity
+        and handle.session.surface == "society"
+        and dodaios_harness.society_rollover_due(handle.history)
+    ):
+        # One endless chat, bounded CLI conversations: start fresh from the
+        # briefing, memory and recent transcript, and mark where it began.
+        resume = None
+        await handle.emit(
+            make_event(
+                "notice",
+                {
+                    "kind": dodaios_harness.ROLLOVER_NOTICE_KIND,
+                    "text": "Started a fresh working context from memory and recent messages.",
+                },
+            )
+        )
+    return resume
+
+
 async def run_cli_turn(
     handle: TurnHandle,
     user_text: str,
@@ -512,25 +536,7 @@ async def run_cli_turn(
     """
     t0 = time.perf_counter()
     session = handle.session
-    resume = None if runner == "dsh-cli" else session.vendor_session or None
-    if (
-        resume
-        and identity
-        and session.surface == "society"
-        and dodaios_harness.society_rollover_due(handle.history)
-    ):
-        # One endless chat, bounded CLI conversations: start fresh from the
-        # briefing, memory and recent transcript, and mark where it began.
-        resume = None
-        await handle.emit(
-            make_event(
-                "notice",
-                {
-                    "kind": dodaios_harness.ROLLOVER_NOTICE_KIND,
-                    "text": "Started a fresh working context from memory and recent messages.",
-                },
-            )
-        )
+    resume = await _turn_resume(handle, runner, identity)
     from dodaios.agent_chat.task_recovery import ToolRecovery, blocks_automatic_recovery
 
     recovery = ToolRecovery()
