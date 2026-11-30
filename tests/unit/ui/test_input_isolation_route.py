@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 
 from dodaios.platform.input_isolation import (
@@ -208,7 +209,7 @@ class TestRouteContract:
         """check_danger_metadata.py requires the flag on destructive routes."""
         route = next(
             r
-            for r in settings_routes.router.routes
+            for r in iter_route_contexts(settings_routes.router.routes)
             if getattr(r, "path", "") == "/api/settings/restart-unelevated"
         )
         assert route.openapi_extra == {"x-jarvis-dangerous": True}
@@ -216,7 +217,7 @@ class TestRouteContract:
     def test_status_route_is_a_plain_get(self):
         route = next(
             r
-            for r in settings_routes.router.routes
+            for r in iter_route_contexts(settings_routes.router.routes)
             if getattr(r, "path", "") == "/api/settings/input-isolation"
         )
         assert set(route.methods) == {"GET"}

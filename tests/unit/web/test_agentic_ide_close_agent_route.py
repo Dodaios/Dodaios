@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from fastapi.routing import iter_route_contexts
 
 from dodaios.ui.web import agentic_ide_routes as routes
 
@@ -51,7 +52,7 @@ async def test_close_by_agent_returns_state_and_refreshes_clients(
 def test_close_by_agent_route_is_cli_visible_and_dangerous() -> None:
     route = next(
         route
-        for route in routes.router.routes
+        for route in iter_route_contexts(routes.router.routes)
         if getattr(route, "path", "") == "/api/agentic-ide/terminals/agent/{agent}"
     )
     assert route.methods == {"DELETE"}
