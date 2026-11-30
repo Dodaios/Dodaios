@@ -46,6 +46,12 @@ describe("Devin Cloud notices", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
+  it("does not link a persisted Cloud API attachment notice", () => {
+    render(<ThreadTimeline items={[devinNotice("devin_cloud_session", "https://api.devin.ai/v3/organizations/example/attachments")]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByTestId("devin-cloud-notice")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Devin Cloud/i })).toBeNull();
+  });
+
   it("distinguishes a confirmed end from a quiet session and shows account limits", () => {
     render(<ThreadTimeline items={[
       devinNotice("devin_cloud_still_working"),

@@ -36,7 +36,10 @@ export function DevinNoticeLine({ item }: { item: NoticeItem }) {
   let cloudUrl = "";
   try {
     const url = new URL(rawUrl);
-    if (url.protocol === "https:" && !url.username && !url.password) cloudUrl = url.href;
+    const sessionHost = url.hostname === "app.devin.ai" || url.hostname.endsWith(".devinenterprise.com");
+    if (url.protocol === "https:" && sessionHost && !url.port && !url.username && !url.password
+      && !url.search && !url.hash && url.pathname.startsWith("/sessions/")
+      && url.pathname.length > "/sessions/".length) cloudUrl = url.href;
   } catch {
     // A missing or malformed link leaves the notice readable without a link.
   }
