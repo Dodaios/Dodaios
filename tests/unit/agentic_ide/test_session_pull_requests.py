@@ -140,12 +140,31 @@ def test_a_background_run_s_address_is_read_by_a_later_call(github):
     for command, tool in (
         ("gh pr create --fill", "Bash"),
         ("python -u scripts/agent_land.py > land.log", "exec"),
+        ('"C:/a b/python.exe" scripts/agent_land.py', "PowerShell"),
+        ("bash -lc 'gh pr create --fill'", "RunCommand"),
         ("", "mcp__github__create_pull_request"),
     ):
         started = call("running in the background", 1000, 1001, command=command, tool=tool)
         read = call(address(7), 1030, 1031, command="tail land.log", identity="read")
 
         assert opened([*started, *read]) == [(REPO, 7)], command
+
+
+@pytest.mark.parametrize(
+    "command", ["cat scripts/agent_land.py", "rg 'gh pr' scripts/agent_land.py", "gh pr list"]
+)
+def test_reading_about_opening_one_is_not_opening_one(command, github):
+    looked = call("def main(): ...", 1000, 1001, command=command)
+    read = call(address(7), 1030, 1031, identity="read")
+
+    assert opened([*looked, *read]) == []
+
+
+def test_a_background_run_s_receipt_is_not_awaited_for_ever(github):
+    started = call("running in the background", 1000, 1001, command="gh pr create --fill")
+    read = call(address(7), 9000, 9001, command="cat report.txt", identity="read")
+
+    assert opened([*started, *read]) == []
 
 
 def test_a_later_listing_is_not_a_background_run_s_receipt(github):

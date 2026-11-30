@@ -91,7 +91,12 @@ _FOLDER_KEYS = ("workdir", "cwd", "Cwd", "workingDirectory", "working_directory"
 #: Tools whose ``input`` is a script that starts shell commands (code mode).
 _SCRIPT_TOOLS = frozenset({"exec", "exec_command"})
 
-_SHELL = re.compile(r"(?:^|[\\/])(?:powershell|pwsh|bash|zsh|dash|fish|sh|cmd)(?:\.exe)?$", re.I)
+_SHELL_NAME = r"(?:powershell|pwsh|bash|zsh|dash|fish|sh|cmd)(?:\.exe)?"
+_SHELL = re.compile(rf"(?:^|[\\/]){_SHELL_NAME}$", re.I)
+# The line's first word, bare or quoted. Only such a line is worth taking apart.
+_SHELL_START = re.compile(
+    rf"""\s*(?:"(?:[^"\n]*[\\/])?{_SHELL_NAME}"|(?:[^\s"']*[\\/])?{_SHELL_NAME})\s""", re.I
+)
 _SHELL_FLAG = re.compile(r"-command|-[a-z]*c|/c", re.I)
 
 
@@ -100,9 +105,6 @@ def _script_of(argv: list[str]) -> str | None:
     if len(argv) >= 3 and _SHELL.search(argv[0]) and _SHELL_FLAG.fullmatch(argv[-2]):
         return argv[-1]
     return None
-
-
-_SHELL_START = re.compile(r"\s*[\"']?[^\"'\n]{0,300}?(?:shell|pwsh|sh|cmd)(?:\.exe)?[\"']?\s", re.I)
 
 
 def _unwrapped(command: str) -> str | None:

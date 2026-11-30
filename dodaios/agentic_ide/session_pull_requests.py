@@ -12,7 +12,6 @@ name or folder no command of the session spells out.
 
 from __future__ import annotations
 
-import json
 import re
 import threading
 import time
@@ -24,14 +23,22 @@ from typing import Any
 from loguru import logger
 
 from dodaios.agentic_ide import github_link
-from dodaios.agentic_ide.session_calls import ToolRun, tool_runs
+from dodaios.agentic_ide.session_calls import ToolRun, commands, tool_runs
 
 _ADDRESS = re.compile(
     r"https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)/pull/([1-9]\d{0,8})(?!\d)"
 )
-#: A call that starts opening a pull request. When it goes to the background, a
-#: later call prints the address.
-_OPENING = re.compile(r"\bpr\s+create\b|agent_land\.py|create_?pull_?request", re.I)
+#: A command that opens a pull request. Reading such a script, or searching for
+#: its name, is not running it.
+_OPENING = re.compile(
+    r"""\bgh(?:\.exe)?["']?\s+pr\s+create\b"""
+    r"""|\b(?:python[\d.]*|py)(?:\.exe)?["']?\s+(?:-\S+\s+)*["']?[^\s"';&|]*agent_land\.py""",
+    re.I,
+)
+_OPENING_TOOL = re.compile(r"create_?pull_?request", re.I)
+#: How long after such a command went to the background a later call may still
+#: print its address. Tests that run first can take most of this.
+_BACKGROUND_S = 3600
 #: An output naming more pull requests than this is a listing, not a receipt.
 _MAX_NAMED = 5
 #: The newest pull requests of one session that GitHub is asked about.
@@ -61,6 +68,13 @@ def _named(text: str) -> set[tuple[str, int]]:
     return found if len(found) <= _MAX_NAMED else set()
 
 
+def _opens(run: ToolRun) -> bool:
+    """Did this call start opening a pull request?"""
+    if _OPENING_TOOL.search(run.tool):
+        return True
+    return any(_OPENING.search(command.text) for command in commands(run, ""))
+
+
 def _from_calls(runs: Iterable[ToolRun]) -> Iterator[_Found]:
     opening_since = 0.0
     for run in runs:
@@ -70,10 +84,12 @@ def _from_calls(runs: Iterable[ToolRun]) -> Iterator[_Found]:
         # A log being read or a background task being waited for: the newest
         # call that started opening a pull request is where this one began.
         # Only an output about one pull request says that much.
-        later = len(found) == 1 and 0 < opening_since < run.called_at
+        waited = opening_since > 0 and run.ended_at - opening_since <= _BACKGROUND_S
+        later = waited and len(found) == 1
         for repo, number in found:
-            yield repo, number, opening_since if later else run.called_at, run.ended_at
-        if _OPENING.search(f"{run.tool} {json.dumps(run.arguments, default=str)}"):
+            since = min(opening_since, run.called_at) if later else run.called_at
+            yield repo, number, since, run.ended_at
+        if _opens(run):
             opening_since = run.called_at
 
 

@@ -153,6 +153,14 @@ def test_a_command_without_a_known_folder_places_nobody(tmp_path):
     assert worked(f"cd {elsewhere.as_posix()} && git push") == [str(elsewhere)]
 
 
+@pytest.mark.parametrize(
+    "command",
+    ["git push origin x", "cd a && bash -c 'git push'", "./push.sh -c x", "bash run.sh now"],
+)
+def test_only_a_line_that_is_one_shell_call_is_unwrapped(command):
+    assert session_calls._unwrapped(command) is None
+
+
 def test_code_mode_with_a_variable_folder_places_nobody(tmp_path):
     source = 'tools.exec_command({cmd:"git push",workdir:load("w")})'
     shorthand = 'const workdir="x"; tools.exec_command({cmd:"git push",workdir})'
