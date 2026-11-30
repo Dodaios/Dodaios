@@ -142,7 +142,7 @@ function BranchList({ rows, appearance, pending }: {
   const menu = createPortal(<div ref={menuRef} id={menuId} role="menu" hidden={!open}
     data-testid="session-github-branches" aria-label={t("ide_panes.github.branches_title")}
     className="fixed z-[90] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg border p-1 shadow-lg"
-    style={{ ...(position ?? { left: 0, top: 0 }), width: MENU_WIDTH, borderColor: chrome.border,
+    style={{ ...(position ?? { left: 0, top: 0, maxHeight: 0 }), width: MENU_WIDTH, borderColor: chrome.border,
       background: chrome.float, color: brand.ink, "--pane-chip": brand.chip } as CSSProperties}
     onPointerDown={(event) => event.stopPropagation()}
     onMouseDown={(event) => event.stopPropagation()}
