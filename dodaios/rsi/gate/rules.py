@@ -54,11 +54,15 @@ __all__ = [
     "MIN_GUARD_PAIRS",
     "MIN_PAIRS",
     "NOT_WORSE",
+    "UNCLEAR",
     "Compared",
     "admit_verdict",
     "keep_verdict",
 ]
 
+#: How the reason of rule 6 starts. The gate reads it back from the record
+#: (:meth:`~dodaios.rsi.gate.decide.MeasuredGate.unclear`).
+UNCLEAR: Final = "no clear difference"
 #: Pairs below which the select split decides nothing.
 MIN_PAIRS: Final[int] = 30
 #: Pairs below which the guard split decides nothing.
@@ -156,7 +160,7 @@ def admit_verdict(
         return evidence(Verdict.ACCEPT, reason)
     if ratio > 1.0 + COST_SLACK:
         return evidence(Verdict.REJECT, f"no gain, and it costs {_percent(ratio)} more")
-    return evidence(Verdict.REJECT, f"no clear difference on {found.n} tasks")
+    return evidence(Verdict.REJECT, f"{UNCLEAR} on {found.n} tasks")
 
 
 def keep_verdict(guard: Compared, select: Compared | None, *, split: str = "guard") -> Evidence:
@@ -171,10 +175,10 @@ def keep_verdict(guard: Compared, select: Compared | None, *, split: str = "guar
         reason = f"only {found.n} guard tasks; {MIN_GUARD_PAIRS} are needed"
         return evidence(Verdict.UNDECIDED, reason)
     if found.high < 0:
-        return evidence(Verdict.REJECT, f"worse on {found.n} new tasks")
+        return evidence(Verdict.REJECT, f"worse on {found.n} guard tasks")
     gone = select is not None and select.interval.n >= MIN_PAIRS and select.interval.mean <= 0
     if found.mean < 0 and gone:
         return evidence(Verdict.REJECT, "the gain it was let in for is gone")
     if found.mean >= 0 and guard.cost_ratio <= COST_CAPS.get(guard.domain, 1.0 + COST_SLACK):
-        return evidence(Verdict.ACCEPT, f"held on {found.n} new tasks")
-    return evidence(Verdict.UNDECIDED, f"not clear on {found.n} new tasks")
+        return evidence(Verdict.ACCEPT, f"held on {found.n} guard tasks")
+    return evidence(Verdict.UNDECIDED, f"not clear on {found.n} guard tasks")

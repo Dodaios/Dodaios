@@ -332,7 +332,11 @@ class Night:
         elif not switches and TUNER in self.learners:
             author = TUNER
             found = self._tuner.propose(
-                domain.value, params.values(), try_values, skip=self._recently_declined(TUNER)
+                domain.value,
+                params.values(),
+                try_values,
+                skip=self._recently_declined(TUNER),
+                hold=self.gate.unclear(domain),
             )
         if found is None:
             return None
@@ -695,8 +699,10 @@ def tasks_wanted(gate: MeasuredGate, domain: Domain = Domain.RECALL) -> str:
     The gate decides a candidate on the select split (at least ``MIN_PAIRS``
     tasks), checks a change in effect on the guard split (at least
     ``MIN_GUARD_PAIRS``), and once the select split's error budget is spent it
-    decides nothing more until the split has grown (``gate.alpha``). Task
-    building goes on while one of these holds, and not longer.
+    decides nothing more until the split has grown (``gate.alpha``). A
+    comparison that showed no clear difference says the same: these tasks are
+    too few to tell (``MeasuredGate.unclear``). Task building goes on while one
+    of these holds, and not longer.
     """
     from dodaios.rsi.gate.rules import MIN_GUARD_PAIRS, MIN_PAIRS
 
@@ -708,6 +714,8 @@ def tasks_wanted(gate: MeasuredGate, domain: Domain = Domain.RECALL) -> str:
         return f"{guard} of the {MIN_GUARD_PAIRS} guard tasks a check needs"
     if not gate.can_decide(domain):
         return "the select tasks are used up until new ones arrive"
+    if unclear := gate.unclear(domain):
+        return f"{select} select tasks cannot tell {len(unclear)} parameter(s) apart"
     return ""
 
 

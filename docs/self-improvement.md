@@ -137,9 +137,11 @@ quiet.
 How many calls a round makes is the work's to decide (`night.tasks_wanted`).
 Building goes on while the gate still lacks tasks: fewer than 30 in the select
 split (too few to decide on a candidate), fewer than 15 in the guard split (too
-few to check a change in effect), or a select split whose error budget is spent
-until it has grown. It stops when the gate has enough, when every memory and
-message was used, or when three batches in a row added no task. Every call
+few to check a change in effect), a select split whose error budget is spent
+until it has grown, or a parameter whose last comparison showed no clear
+difference on the tasks there are. It stops when the gate has enough, when
+every memory and message was used, or when three batches in a row added no
+task. Every call
 asks the round's budget first ("What a round may spend"), on the plan the
 assistant's seat bills. While that plan's usage cannot be read (a local model,
 a CLI whose usage this build cannot read), the fixed caps of before hold: at
@@ -161,11 +163,22 @@ Nothing could be decided in the first two rounds (15 and 28 select tasks). In
 round 3 the tuner proposed `recall.min_score` 0 -> 4 and the gate let it in
 (as good on 44 tasks and 33 % cheaper); round 4 checked it again on 26 new
 guard tasks, kept it, and let in 4 -> 8 the same way. Round 5 turned down
-`recall.entity_boost` 1.5 -> 1.9 (no gain, 14 % dearer). The learned advantage
-on 36 sealed tasks went from 0 to +11.1 points (0.583 as shipped, 0.694 now),
-and the memories a message brings into the prompt from 112 to 43 tokens on
-average: the shipped settings bring up a weak match for many messages that need
-none.
+`recall.entity_boost` 1.5 -> 1.9 (no gain, 14 % dearer). On 36 sealed tasks the
+mean went from 0.583 as shipped to 0.694, and the memories a message brings into
+the prompt from 112 to 43 tokens on average. Both changes were let in as "as
+good and cheaper". The gain of 11.1 points is NOT proven: its range was not
+kept, and one as wide as on the 35 tasks of the next paragraph includes zero.
+
+Five rounds on the maintainer's own installation (2026-11-25 to 11-29) agree on
+the direction and not on the size. `recall.min_score` 0 -> 4 was let in on
+54 tasks ("as good and 31 % cheaper") and has held on the 21 guard tasks since.
+On 35 sealed tasks the difference is +14.3 points with a range from -5.5 to
++32.0, which includes zero: not certain. The memories per message went from 143
+to 122 tokens there. 4 -> 8, let in on the copy, was turned down here as "no
+clear difference". None of the five rounds added a recall task (30 in the
+select split counted as enough), and rounds two to five each asked about another
+value of the same parameter on the same 54 tasks. With the two decisions of the
+first round that used 6 of the 12. Hence rule 6 below.
 
 ### Splits
 
@@ -732,6 +745,13 @@ assistant as it is with the assistant plus the candidate:
 5. No clear gain and more than 10 % more expensive: rejected.
 6. Otherwise rejected as "no clear difference": every task of the split was
    used, and asking again without new tasks would only spend the error budget.
+   So the tuner leaves that parameter alone, whatever the value, and the rounds
+   build tasks, until the split holds a quarter more (at least five) than the
+   comparison had (`MeasuredGate.unclear`). A larger move of the same parameter
+   that today's tasks could tell apart waits with it. How soon that is depends
+   on the person: on 2026-11-30 the maintainer's installation had 33 memories
+   never asked about and 4 new usable messages left, about 21 messages a week,
+   and needed 14 more select tasks, about 56 tasks over all splits.
 
 Where a domain has tasks whose truth the person only accepted (first_move's
 accepted turns), rule 3 rests on the other tasks alone, the ones whose right
@@ -755,7 +775,8 @@ would in the end fit those very tasks. So the select tasks of a domain are a
 budget of twelve decisions, each made at 5 % (`dodaios/rsi/gate/alpha.py`).
 When it is used up, nothing more is decided there and no learner is asked to
 propose, until new tasks arrive: when the split grew by a quarter, a new
-budget opens, on tasks the earlier candidates never met.
+budget opens. The old tasks stay in the split, so at least a fifth of its tasks
+are ones the earlier candidates never met, not all of them.
 
 This bounds each single decision, and it means at most 0.6 wrongly admitted
 changes per budget on average. It does not promise that none slips in. That is
