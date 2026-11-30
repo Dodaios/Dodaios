@@ -778,11 +778,38 @@ propose, until new tasks arrive: when the split grew by a quarter, a new
 budget opens. The old tasks stay in the split, so at least a fifth of its tasks
 are ones the earlier candidates never met, not all of them.
 
-This bounds each single decision, and it means at most 0.6 wrongly admitted
-changes per budget on average. It does not promise that none slips in. That is
-what the second measurement is for: every admitted change has to hold again on
-the guard tasks, which no candidate was ever decided on, and it is checked
-there again in later rounds.
+What this bounds. A change is let in wrongly when it goes in as better and is
+not, or as "as good" and is more than 5 points worse. Under two conditions,
+the interval a rule rests on allows that with at most 5 %:
+
+- the candidate was picked without any result of the select tasks;
+- the tasks are independent of each other.
+
+| Decisions | Wrongly let in on average, at most | With two intervals |
+|---|---|---|
+| one budget (12) | 0.6 | 1.2 |
+| a split grows from 30 to 100 groups: 6 budgets (72) | 3.6 | 7.2 |
+| from 30 to 1000 groups: 16 budgets (192) | 9.6 | 19.2 |
+
+The right column is for a domain with tasks the person only accepted: there
+"better" rests on one interval and "as good" on another. The numbers are the
+worst case, in which no candidate is any good and every budget opens as early
+as it can. They are averages, not a promise that none slips in, and they add
+up: there is no limit over all budgets.
+
+Neither condition holds strictly:
+
+- Learners read practice tasks only. But earlier verdicts on the same select
+  tasks decide which values are left out next and what a candidate is compared
+  with, and old tasks stay in the split when a new budget opens. How much that
+  adds is not worked out.
+- A comparison counts each task by itself, also two tasks of one group (a
+  corrected request and its correction, for example). On 2026-11-30 every
+  group on the maintainer's installation held one task.
+
+Every admitted change also has to hold on the guard tasks, which no candidate
+was decided on, and it is checked there again in later rounds. That can take a
+wrong one back. How often it does is not worked out.
 
 The order in which a comparison walks its tasks follows the question alone
 (the target and the version of the change), never the results. So the same

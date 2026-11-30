@@ -267,11 +267,11 @@ def _driver(tmp_path: Path, mode: str, timeout_s: float = 30.0) -> tuple[ClaudeR
 
 def test_the_replay_takes_the_first_move_and_stops_the_cli(tmp_path: Path) -> None:
     driver, out = _driver(tmp_path, "tool")
-    started = time.monotonic()
     move = driver(
         LeadInput("SYSTEM PROMPT", "Let Scout compare note apps"), Platform("claude-cli", "opus")
     )
-    assert time.monotonic() - started < 15  # stopped at the call, not after the CLI's 20 s
+    # Not stopped at the call, it would end as an error at its own limit (30 s):
+    # the CLI goes on for 60 s. No wall clock here: a busy machine starts it late.
     assert move.tool == "delegate"  # the schema load before it is not the move
     assert move.args == {"target": "agent:Scout", "task": "compare note apps"}
     assert move.opening.startswith("On it")
@@ -765,6 +765,36 @@ def test_nothing_is_learned_from_a_turn_that_was_undone_unfinished_too_new_or_ca
         "carried a running task on",
         "too new to know whether it was corrected",
     }
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_a_turn_carried_on_later_keeps_the_move_its_request_got(newest_first: bool) -> None:
+    rows = [
+        _row(1, "a", tool="mcp__dodaios__delegate"),
+        _row(2, "a", tool="mcp__dodaios__navigate", continuation=True),
+    ]
+    chat = [_chat("a", "Ask Scout for the quarterly report numbers", 0)]
+    mined = own_lead.mine(rows[::-1] if newest_first else rows, chat, now_ms=NOW)
+    [task] = mined.tasks
+    assert task.payload["turn"]["seq"] == 1
+    assert task.check["expect"]["tools"] == ["delegate"]
+    assert mined.skipped == {}
+
+
+def test_a_continuation_is_never_the_right_answer_to_a_corrected_request() -> None:
+    asked = _row(1, "a", tool="mcp__dodaios__message_agent")
+    carried = _row(3, "b", tool="mcp__dodaios__navigate", continuation=True)
+    chat = [
+        _chat("a", "Ask Scout for the quarterly report numbers", 0),
+        _chat("b", "No, hand it to Scout as a job: the quarterly report numbers", 5 * MIN),
+    ]
+    # Only the continuation of the accepted turn is on record: nothing says what was right.
+    assert own_lead.mine([asked, carried], chat, now_ms=NOW).tasks == []
+    # With its first record, that move is the answer, not the continuation's.
+    first = _row(2, "b", tool="mcp__dodaios__delegate")
+    mined = own_lead.mine([asked, first, carried], chat, now_ms=NOW)
+    gain = next(t for t in mined.tasks if t.check["role"] == Role.GAIN.value)
+    assert gain.check["expect"]["tools"] == ["delegate"]
 
 
 def test_a_schema_load_names_its_tool_only_when_the_record_says_which() -> None:
