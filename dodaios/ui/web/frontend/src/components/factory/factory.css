@@ -350,10 +350,11 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 9px;
+  padding: 5px 7px;
   border: 1px solid transparent;
   border-radius: 6px;
   color: var(--factory-dim);
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 600;
 }

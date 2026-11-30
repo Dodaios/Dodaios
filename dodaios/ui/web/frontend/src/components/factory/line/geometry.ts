@@ -113,6 +113,6 @@ export function operatorSpot(node: Node): { x: number; y: number; z: number } {
     case "pick": return { x: NODE_X.pick + 0.4, y: LEVEL_1, z: WALK_Z0 + 1 };
     case "cradle": return { x: LIFT_X - 1.2, y: LEVEL_1, z: WALK_Z0 + 1.4 };
     case "top": return { x: LIFT_X - 1.2, y: LEVEL_2, z: WALK_Z0 + 1.4 };
-    default: return { x: BENCH_X + 2.2, y: LEVEL_2, z: WALK_Z0 + 0.9 };
+    default: return { x: BENCH_X - 2.6, y: LEVEL_2, z: WALK_Z0 + 0.75 };
   }
 }

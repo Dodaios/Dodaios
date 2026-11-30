@@ -85,7 +85,7 @@ export function createMaterials(textureSize: number): FactoryMaterials {
     brass: metal(steelMaps, 1, 0.75, 0.5, "#d9a04a"),
     iron: metal(ironMaps, 0.7, 1, 1.1),
     steel: metal(steelMaps, 0.95, 0.9, 0.6),
-    chrome: metal(steelMaps, 0.95, 0.72, 0.25, "#c9c1b4"),
+    chrome: metal(steelMaps, 0.95, 0.78, 0.25, "#b9b1a4"),
     rust: metal(rustMaps, 0.35, 1, 1.2),
     rock: new MeshStandardMaterial({
       map: rockMaps.map, normalMap: rockMaps.normalMap, normalScale: new Vector2(1.6, 1.6),

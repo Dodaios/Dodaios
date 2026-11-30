@@ -62,7 +62,7 @@ export function buildInspection(context: MachineContext): Inspection {
     return { verdict, material };
   });
   const lit: Record<"failed" | "running" | "passed", Color> = {
-    failed: new Color(1.9, 0.16, 0.08), running: new Color(1.8, 1, 0.12), passed: new Color(0.18, 1.5, 0.4),
+    failed: new Color(1, 0.12, 0.05), running: new Color(1, 0.6, 0.06), passed: new Color(0.12, 0.92, 0.34),
   };
   const dark = new Color("#1c1512");
 

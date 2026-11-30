@@ -283,7 +283,7 @@ export function buildCavern({ materials, lineFrames, detail }: CavernOptions): C
     const colour = new Color().setRGB(1, 0.2 + (1 - heat) * 0.32, 0.06 + (1 - heat) * 0.1);
     const sheet = new Mesh(
       new PlaneGeometry(SHAFT_RADIUS * 2.1, SHAFT_RADIUS * 2.1),
-      glowSheetMaterial(materials.hazeTextures[index % materials.hazeTextures.length], `#${colour.getHexString()}`, 0.16 + (1 - heat) * 0.3),
+      glowSheetMaterial(materials.hazeTextures[index % materials.hazeTextures.length], `#${colour.getHexString()}`, 0.2 + (1 - heat) * 0.42),
     );
     sheet.rotation.x = -Math.PI / 2;
     sheet.position.y = level;

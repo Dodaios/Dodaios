@@ -62,6 +62,7 @@ export interface Operator {
    */
   update: (dt: number, time: number, target: { x: number; y: number; z: number }, ground: (x: number) => number, state: OrderState, face: { x: number; z: number } | null, still: boolean) => void;
   position: () => { x: number; y: number; z: number };
+  showTag: (shown: boolean) => void;
   dispose: () => void;
 }
 
@@ -96,7 +97,7 @@ export function buildOperator(agent: string, hue: Color): Operator {
   body.scale.setScalar(HEIGHT_M);
 
   // The ring it stands in: the order's colour, so figure, sled and console read as one.
-  const ringMaterial = new MeshBasicMaterial({ color: hue.clone().multiplyScalar(1.6), toneMapped: false, transparent: true, opacity: 0.95 });
+  const ringMaterial = new MeshBasicMaterial({ color: hue.clone(), toneMapped: false, transparent: true, opacity: 0.95 });
   owned.push(ringMaterial);
   const ring = new Mesh(new RingGeometry(0.62, 0.74, 40), ringMaterial);
   ring.rotation.x = -Math.PI / 2;
@@ -117,9 +118,9 @@ export function buildOperator(agent: string, hue: Color): Operator {
 
   let placed = false;
   let hop = 0;
-  const amber = new Color(3, 1.7, 0.2);
-  const red = new Color(3.2, 0.3, 0.12);
-  const base = hue.clone().multiplyScalar(1.6);
+  const amber = new Color(1, 0.6, 0.06);
+  const red = new Color(1, 0.12, 0.05);
+  const base = hue.clone();
 
   return {
     group,
@@ -130,6 +131,7 @@ export function buildOperator(agent: string, hue: Color): Operator {
       placed = true;
     },
     position: () => group.position,
+    showTag: (shown) => { tag.visible = shown; },
     update: (dt, time, target, ground, state, face, still) => {
       if (!placed) {
         group.position.set(target.x, target.y, target.z);

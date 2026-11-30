@@ -46,7 +46,7 @@ export interface LineEnv {
 }
 
 const LAMP_TONE: Record<ConsoleTone, Color> = {
-  idle: new Color("#2a211b"), work: new Color(1.7, 1.1, 0.45), ask: new Color(2, 1.15, 0.15), bad: new Color(2.1, 0.2, 0.08), good: new Color(0.2, 1.6, 0.45),
+  idle: new Color("#2a211b"), work: new Color(1, 0.62, 0.22), ask: new Color(1, 0.6, 0.06), bad: new Color(1, 0.12, 0.05), good: new Color(0.12, 0.92, 0.34),
 };
 /** A slab is cold this long after the mould lifted. */
 const COOLING_S = 50;
@@ -484,6 +484,9 @@ export class ProductionLine {
     const ground = (x: number) => (upstairs ? LEVEL_2 : walkHeight(x));
     const near = env.person && Math.hypot(env.person.x - target.x, env.person.z - target.z) < 9 ? env.person : null;
     operator.update(env.dt, env.time, target, ground, order.state, near, env.still);
+    // A name tag an arm's length from the eyes would fill the view: it is read from a few steps away.
+    const stands = operator.position();
+    operator.showTag(!env.person || Math.hypot(env.person.x - stands.x, env.person.z - stands.z, env.person.y - stands.y) > 2.4);
     const tagKey = `${order.agent_label}|${order.code}|${order.state}`;
     if (tagKey !== this.tagKey) {
       this.tagKey = tagKey;

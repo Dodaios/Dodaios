@@ -105,6 +105,8 @@ export interface PerfReport {
 }
 
 const FOG = 0x180906;
+/** Frames are drawn no faster than this: a shell without vertical sync would otherwise draw hundreds a second. */
+const MAX_FPS = 60;
 
 /** What the metal reflects: a dark cavern with a hot floor and a few lamps. */
 function buildEnvironment(renderer: WebGLRenderer): Texture {
@@ -394,6 +396,7 @@ export class FactoryEngine {
       return;
     }
     const elapsed = now - this.last;
+    if (elapsed < 1000 / MAX_FPS - 1.5) return;
     this.last = now;
     const dt = Math.min(0.05, elapsed / 1000);
     this.time += dt;
@@ -567,7 +570,8 @@ export class FactoryEngine {
       x *= scale;
       y *= scale;
     }
-    this.marker.style.display = distance < 2.5 ? "none" : "block";
+    // Close by, the sled itself is in view: the marker would only cover its plate.
+    this.marker.style.display = distance < 7 ? "none" : "block";
     this.marker.style.left = `${(x * 0.5 + 0.5) * 100}%`;
     this.marker.style.top = `${(-y * 0.5 + 0.5) * 100}%`;
     this.marker.dataset.edge = edge ? "1" : "0";

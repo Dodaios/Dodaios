@@ -111,7 +111,7 @@ export function buildSled(materials: FactoryMaterials): Sled {
   const cold = new Color(0.7, 0.7, 0.7);
   const hue = new Color("#8a6a3a");
   const off = new Color("#2a1d12");
-  const red = new Color(3.4, 0.25, 0.1);
+  const red = new Color(1, 0.12, 0.05);
 
   return {
     group,
@@ -130,8 +130,8 @@ export function buildSled(materials: FactoryMaterials): Sled {
     setHue: (colour) => { hue.copy(colour); },
     setSignal: (signal, time) => {
       if (signal === "bad") stripe.color.copy(red);
-      else if (signal === "ask") stripe.color.copy(Math.sin(time * 6) > 0 ? hue : off).multiplyScalar(1.9);
-      else stripe.color.copy(hue).multiplyScalar(1.5);
+      else if (signal === "ask") stripe.color.copy(Math.sin(time * 6) > 0 ? hue : off);
+      else stripe.color.copy(hue);
     },
     showPlate: (shown) => { plate.visible = shown; },
     dispose: () => {

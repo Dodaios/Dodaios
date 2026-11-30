@@ -67,7 +67,7 @@ export function buildConsole(context: MachineContext, x: number, level: number):
   context.movers.add(screen);
 
   const lamp = new MeshBasicMaterial({ color: "#2a211b", toneMapped: false });
-  const bulb = new Mesh(new SphereGeometry(0.07, 10, 8), lamp);
+  const bulb = new Mesh(new SphereGeometry(0.045, 10, 8), lamp);
   bulb.position.set(x + 0.33, level + 1.5, z - 0.1);
   bulb.name = "console-lamp";
   context.movers.add(bulb);
