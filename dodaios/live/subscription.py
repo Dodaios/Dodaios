@@ -10,6 +10,7 @@ import time
 from typing import Any
 from uuid import uuid4
 
+from dodaios.agentic_ide.dispatch_intent import is_coding_agent_inspection
 from dodaios.core.events import BrainTurnCompleted, BrainTurnStarted
 from dodaios.core.live_limits import (
     BRIEF_TOKENS,
@@ -249,14 +250,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 self._resume_needs_input = False
                 self._reconnect_attempts = 0
             revision = self._tools.revision
-            prompt = str(
-                event.get("prompt")
-                or getattr(
-                    self._tools,
-                    "request_text",
-                    self._tools.user_text,
-                )
-            )
+            prompt = self._delegation_prompt(event)
             if not event.get("application_event"):
                 # Admit before yielding. Intermediate requests remain context
                 # even when a later correction takes ownership of the reply.
@@ -287,8 +281,8 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                             None if identifier in self._local_delegations else identifier
                         ),
                         "content": "The application accepted the follow-up. Reasoning will use "
-                        "it now, or after the current tool returns its receipt. Already started "
-                        "agents continue working. This is acceptance, not task completion.",
+                        "it now, or after the current tool returns its receipt. "
+                        "This is acceptance, not task completion.",
                     })
                 except Exception:
                     # Admission already succeeded; a failed status must not erase it.
@@ -320,6 +314,14 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                     await self.end(reason="provider_closed")
             return
         await super()._event(event)
+
+    def _delegation_prompt(self, event: dict) -> str:
+        assert self._tools is not None
+        caption = self._tools.user_text
+        if not event.get("application_event") and is_coding_agent_inspection(caption):
+            # The speaking model can rephrase a lookup as a new assignment.
+            return caption
+        return str(event.get("prompt") or getattr(self._tools, "request_text", caption))
 
     async def _caption(self, event: dict) -> None:
         assert self._ledger is not None and self._tools is not None
@@ -583,6 +585,11 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             # Search runs through Jarvis's tools; never imply a hosted API tool
             # is authorized by this different Codex subscription credential.
             tools = [tool for tool in backend["tools"] if tool.get("type") == "function"]
+            inspection_progress = (
+                identifier
+                if not application_event and is_coding_agent_inspection(requests[-1])
+                else None
+            )
             backend["instructions"] += (
                 " Follow-up user requests can steer unfinished work. Preserve earlier "
                 "requests unless the user changes or cancels them; the latest correction "
@@ -693,19 +700,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                         for call in calls:
                             if self._closing:
                                 return
-                            try:
-                                args = json.loads(call.get("arguments") or "{}")
-                                if not isinstance(args, dict):
-                                    raise ValueError("Arguments must be an object")
-                            except (TypeError, ValueError):
-                                log.debug("Subscription reasoning supplied invalid tool arguments.")
-                                result = {
-                                    "success": False,
-                                    "executed": False,
-                                    "error": "Invalid tool arguments.",
-                                }
-                            else:
-                                result = await self._execute_steerable_call(call, args, revision)
+                            result, inspection_progress = await self._run_delegated_tool(
+                                call, revision, inspection_progress,
+                            )
                             images = take_images(result)
                             result_item = {
                                 "type": "function_call_output",
@@ -766,6 +763,46 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                     "Subscription Live delegation finished in %.0f ms",
                     (time.monotonic() - started) * 1000,
                 )
+
+    async def _run_delegated_tool(
+        self, call: dict, revision: int, inspection_progress: str | None,
+    ) -> tuple[dict, str | None]:
+        assert self._tools is not None
+        try:
+            args = json.loads(call.get("arguments") or "{}")
+            if not isinstance(args, dict):
+                raise ValueError("Arguments must be an object")
+        except (TypeError, ValueError):
+            log.debug("Subscription reasoning supplied invalid tool arguments.")
+            return {
+                "success": False,
+                "executed": False,
+                "error": "Invalid tool arguments.",
+            }, inspection_progress
+        result = await self._execute_steerable_call(call, args, revision)
+        if (
+            inspection_progress is not None
+            and revision == self._tools.revision
+            and not self._closing
+            and result.get("success")
+            and self._tools.workspace_inspection_read(str(call.get("name") or ""), args)
+        ):
+            await self._note_inspection_progress(inspection_progress)
+            return result, None
+        return result, inspection_progress
+
+    async def _note_inspection_progress(self, identifier: str) -> None:
+        """Give the speaker a grounded cue without ending the delegation."""
+        try:
+            await self._connection.send({
+                "type": "session.thinking.append",
+                "delegation_id": None if identifier in self._local_delegations else identifier,
+                "content": "A lookup of existing coding agents ran. If you give a spoken "
+                "progress update, say in the user's language that you are checking the "
+                "existing agent. Wait for the result before reporting what you found.",
+            })
+        except (OSError, RuntimeError, ValueError):
+            log.warning("Live inspection progress could not be delivered", exc_info=True)
 
     async def _steerable_reasoning_round(
         self, identifier: str, items: list[dict], backend: dict, tools: list[dict], revision: int,

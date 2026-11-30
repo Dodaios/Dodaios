@@ -90,7 +90,7 @@ async def wait_for_jobs(session):
     await asyncio.sleep(0)
 
 
-async def delegate_input(session, identifier, prompt):
+async def delegate_input(session, identifier, prompt, *, delegation_prompt=None):
     timestamp = max(session._last_end.values()) + 1
     await session._event({
         "type": "session.input_transcript.done", "segment_id": identifier,
@@ -100,7 +100,7 @@ async def delegate_input(session, identifier, prompt):
     await session._event({
         "type": "session.delegation.created",
         "delegation": {"id": identifier},
-        "prompt": prompt,
+        "prompt": prompt if delegation_prompt is None else delegation_prompt,
     })
 
 
@@ -141,6 +141,107 @@ def agent_call(identifier, name, args):
         "name": "call_tool",
         "arguments": json.dumps({"name": name, "arguments_json": json.dumps(args)}),
     }
+
+
+@pytest.mark.parametrize(
+    ("caption", "delegated", "wrong_create", "actions"),
+    [
+        (
+            "Kannste mal auf den Readme für Dodaios neu ausrichten "  # i18n-allow: caption
+            "Agent um draufschauen",
+            "Start an agent to look at the README.",
+            False,
+            ["find", "observe"],
+        ),
+        (
+            "Kannste äh mal auf den Read me für Dodaios neu ausrichten "  # i18n-allow: caption
+            "Agenten äh drauf schauen?",  # i18n-allow: caption
+            "Get someone to check the README.",
+            True,
+            ["find", "observe"],
+        ),
+        (
+            "Nein, nein, nein, nein, mach's nicht. Du sollst einem "  # i18n-allow: caption
+            "Agenten anschauen, "
+            "der gerade arbeitet",
+            "Send an agent to check the README.",
+            True,
+            ["find", "observe"],
+        ),
+        (
+            "Starte bitte einen neuen Coding-Agenten, "  # i18n-allow: caption
+            "der sich das README anschauen soll.",  # i18n-allow: caption
+            "Start a new agent to review the README.",
+            False,
+            ["create"],
+        ),
+    ],
+    ids=["named-inspection", "noisy-inspection", "correction", "explicit-create"],
+)
+async def test_live_coding_agent_intent_and_narration(
+    make_session, caption, delegated, wrong_create, actions,
+):
+    from dodaios.brain.workspace_tool import WorkspaceOrchestrationTool
+    from dodaios.core.protocols import SupervisorToolDescriptor, ToolResult
+    from dodaios.plugins.realtime.openai_subscription_live import _session_config
+
+    tool = WorkspaceOrchestrationTool
+    thread = "thread:07cd108f74434761a91eab163865a3f4"
+    receipts = {
+        "find": {"status": "found", "threads": [{"terminal_id": thread}]},
+        "observe": {"status": "observed", "terminal_id": thread},
+        "create": {"status": "created", "terminal_id": "thread:new"},
+    }
+
+    class WorkspaceGateway(SubscriptionGateway):
+        def catalog(self):
+            return (SupervisorToolDescriptor(tool.name, tool.description, tool.schema, "monitor"),)
+
+        async def execute(self, name, args, request):
+            self.calls.append((name, args, request))
+            return ToolResult(True, receipts[args["action"]])
+
+    args = {
+        "find": {"action": "find", "query": "README für Dodaios neu ausrichten"},  # i18n-allow
+        "observe": {"action": "observe", "terminal_id": thread},
+        "create": {"action": "create", "prompt": "Review the README."},
+    }
+    script = ["create", *actions] if wrong_create else actions
+    answer = (
+        "Ich habe den bestehenden Agenten gefunden und seinen Stand geprüft."  # i18n-allow
+        if "observe" in actions else "Der neue Agent wurde gestartet."  # i18n-allow
+    )
+    rounds = [
+        completed_response(f"response-{i}", [agent_call(f"call-{i}", tool.name, args[action])])
+        for i, action in enumerate(script)
+    ]
+    rounds.append(completed_response("answer", [spoken_result(answer)]))
+    session, reasoning, gateway, _, _, config = make_session(rounds, WorkspaceGateway())
+    config.brain.reply_language = "de"
+    if caption.startswith("Nein"):
+        session._tools.user_text = "Starte einen neuen Agenten, der das README prüft."  # i18n-allow
+    await delegate_input(session, "coding", caption, delegation_prompt=delegated)
+    await wait_for_jobs(session)
+
+    assert [call[1] for call in gateway.calls] == [args[action] for action in actions]
+    actual_request = reasoning.requests[0]["input"][-1]["content"][0]["text"]
+    assert actual_request == (caption if "observe" in actions else delegated)
+    wire = _session_config(config.live.session_config(language="de", tools=[]))
+    speaker_rule = wire["initial_items"][0]["content"][0]["text"]
+    assert "say you are checking the existing agent" in speaker_rule
+    assert "announce an agent start only after a start receipt" in speaker_rule
+    progress = [event for event in session._connection.sent
+                if event["type"] == "session.thinking.append"]
+    if "observe" in actions:
+        assert len(progress) == 1
+        assert progress[0]["delegation_id"] == "coding"
+        assert "A lookup of existing coding agents ran." in progress[0]["content"]
+        assert "you are checking the existing agent" in progress[0]["content"]
+    else:
+        assert progress == []
+    spoken = [event["content"] for event in session._connection.sent
+              if event["type"] == "session.commentary.append"]
+    assert spoken == [answer]
 
 
 @pytest.mark.parametrize("uncertain", [False, True])
