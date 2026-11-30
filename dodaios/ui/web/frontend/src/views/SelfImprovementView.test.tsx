@@ -284,6 +284,28 @@ describe("SelfImprovementView", () => {
     expect(screen.queryByTestId("si-part-something_new")).toBeNull();
   });
 
+  it("says what an area waits for after a comparison without a clear difference", async () => {
+    const data = fullOverview();
+    data.domains[0].held = { params: ["recall.min_score", "recall.turn_limit"], have: 54, need: 68 };
+    installFetch(data);
+    renderView();
+    const held = await screen.findByTestId("si-held");
+    expect(held.textContent).toBe(
+      "The last comparison of Minimum match for a memory and Memories per message showed no clear difference. " +
+        "The next one comes when there are 68 tasks to decide on; there are 54 now. " +
+        "Until then, learning rounds build tasks from what is new in your messages and memories.",
+    );
+  });
+
+  it("says nothing about waiting when nothing waits, or an older backend does not tell", async () => {
+    const data = fullOverview();
+    data.domains[0].held = null;
+    installFetch(data);
+    renderView();
+    await screen.findByTestId("si-scores");
+    expect(screen.queryByTestId("si-held")).toBeNull();
+  });
+
   it("shows no part rows for a point measured before parts existed", async () => {
     installFetch(fullOverview());
     renderView();

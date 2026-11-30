@@ -357,6 +357,15 @@ function Area({ domain, points, locale }: { domain: DomainSummary; points: Advan
               : fill(t("self_improvement.area.waiting"), { n: domain.tasks_total })}
         </p>
       )}
+      {domain.held && domain.held.params.length > 0 && (
+        <p className="mt-3 px-1 text-sm leading-relaxed text-muted-foreground" data-testid="si-held">
+          {fill(t("self_improvement.area.held"), {
+            names: new Intl.ListFormat(locale).format(domain.held.params.map((name) => paramTitle(t, name))),
+            have: domain.held.have,
+            need: domain.held.need,
+          })}
+        </p>
+      )}
     </section>
   );
 }

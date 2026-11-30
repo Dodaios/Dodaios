@@ -57,6 +57,7 @@
       "range_better": "The true difference lies between {low} and {high} points, so the gain is certain.",
       "range_worse": "The true difference lies between {low} and {high} points: as it is now, it does worse than as shipped.",
       "range_unclear": "The difference is not certain yet: the true value lies between {low} and {high} points, and that includes zero.",
+      "held": "The last comparison of {names} showed no clear difference. The next one comes when there are {need} tasks to decide on; there are {have} now. Until then, learning rounds build tasks from what is new in your messages and memories.",
       "scores_label": "Solved",
       "scores": "now {now}, as shipped {shipped}, on {n} tasks it never learned from",
       "part_needs_memory": "Memory needed",

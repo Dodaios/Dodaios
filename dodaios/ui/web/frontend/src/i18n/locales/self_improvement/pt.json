@@ -57,6 +57,7 @@
       "range_better": "A diferença real está entre {low} e {high} pontos, por isso o ganho é certo.",
       "range_worse": "A diferença real está entre {low} e {high} pontos: tal como está agora, sai-se pior do que no estado de origem.",
       "range_unclear": "A diferença ainda não é certa: o valor real está entre {low} e {high} pontos, e isso inclui o zero.",
+      "held": "Em {names}, a última comparação não mostrou uma diferença clara. A próxima chega quando houver {need} tarefas para decidir; agora há {have}. Até lá, as rondas criam tarefas com o que há de novo nas tuas mensagens e memórias.",
       "scores_label": "Resolvidas",
       "scores": "agora {now}, de origem {shipped}, em {n} tarefas com que nunca aprendeu",
       "part_needs_memory": "É precisa uma memória",

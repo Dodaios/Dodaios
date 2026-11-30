@@ -57,6 +57,7 @@
       "range_better": "Der wahre Unterschied liegt zwischen {low} und {high} Punkten, der Gewinn ist also sicher.",
       "range_worse": "Der wahre Unterschied liegt zwischen {low} und {high} Punkten: So, wie er jetzt ist, schneidet er schlechter ab als im Auslieferungszustand.",
       "range_unclear": "Der Unterschied ist noch nicht sicher: Der wahre Wert liegt zwischen {low} und {high} Punkten, und das schließt null ein.",
+      "held": "Bei {names} ergab der letzte Vergleich keinen klaren Unterschied. Der nächste kommt, sobald es {need} Aufgaben zum Entscheiden gibt; gerade sind es {have}. Bis dahin bauen die Lernrunden Aufgaben aus dem, was in deinen Nachrichten und Erinnerungen neu ist.",
       "scores_label": "Gelöst",
       "scores": "jetzt {now}, ausgeliefert {shipped}, auf {n} Aufgaben, aus denen er nie gelernt hat",
       "part_needs_memory": "Erinnerung nötig",
