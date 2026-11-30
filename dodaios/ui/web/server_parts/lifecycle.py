@@ -267,6 +267,21 @@ class LifecycleMixin(_HostBase):
                 "self-build ledger init failed — nothing will be self-built this run"
             )
 
+        # Folio: opens folio.db and starts its pass. The pass does nothing until
+        # the person opened the Folio page and confirmed their projects.
+        try:
+            from dodaios.folio import install as install_folio
+
+            self.app.state.folio = install_folio(
+                Path(self.cfg.memory.data_dir),
+                lambda: self.cfg,
+                app_state=self.app.state,
+                publish=self.bus.publish,
+            )
+        except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — folio
+            module_health.report_failure("folio", exc)
+            logger.opt(exception=exc).warning("Folio not started — no project is looked after")
+
         # Jarvis' own self-learning loop: two bus subscriptions, nothing else
         # at boot. Reviews run later in the background (dodaios/memory/learning).
         try:

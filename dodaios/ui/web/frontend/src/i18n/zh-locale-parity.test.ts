@@ -14,6 +14,8 @@ import nodeEditorsZh from "./locales/node_editors/zh.json";
 import appshotEditorZh from "./locales/appshot_editor/zh.json";
 import computersEn from "./locales/computers/en.json";
 import computersZh from "./locales/computers/zh.json";
+import folioEn from "./locales/folio/en.json";
+import folioZh from "./locales/folio/zh.json";
 import localModelsEn from "./locales/local_models/en.json";
 import localModelsZh from "./locales/local_models/zh.json";
 import marketplaceEn from "./locales/marketplace/en.json";
@@ -46,6 +48,7 @@ const PAIRS: [string, Tree, Tree][] = [
   ["society", societyEn, societyZh],
   ["self_build", selfBuildEn, selfBuildZh],
   ["self_improvement", selfImprovementEn, selfImprovementZh],
+  ["folio", folioEn, folioZh],
 ];
 
 function leaves(tree: Tree, prefix = ""): Map<string, unknown> {

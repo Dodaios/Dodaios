@@ -7,6 +7,10 @@ a draft unless the person opted the repository in to landing, and every
 build can be undone with one click. This is the `code` kind of the
 [self-building loop](self-build.md); the code lives in `dodaios/self_build/code/`.
 
+Work on the person's coding projects that the person steers (proposals, three
+modes, review) is [Folio](folio.md); it reuses this loop's git, brief and
+judge helpers.
+
 **Status: watch only.** Code changes have no measured path of their own yet,
 so `policy.autonomy(Kind.CODE)` is `watch` and there is no setting that
 changes it. The loop takes in no new issue, opens no case and starts no coding

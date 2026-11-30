@@ -147,6 +147,9 @@ const SelfImprovementView = lazyView(["self-improvement"], () =>
     default: m.SelfImprovementView,
   })),
 );
+const FolioView = lazyView(["folio"], () =>
+  import("@/views/FolioView").then((m) => ({ default: m.FolioView })),
+);
 
 /** Quiet time before a loading section admits it is loading. */
 export const LOADING_HINT_MS = 400;
@@ -548,6 +551,9 @@ function SwitchOnActiveSection({ active }: { active: string }) {
     // Self-improvement: what the nights measured and changed, with stop and undo.
     case "self-improvement":
       return <SelfImprovementView />;
+    // Folio: the proposals, runs and reviews of the autonomous build loop.
+    case "folio":
+      return <FolioView />;
     // Deliberately nothing: the coding workspace is rendered by the STICKY
     // branch in `MainView` above, which keeps it mounted across section
     // changes. This switch is not rendered at all while one of those ids is

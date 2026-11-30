@@ -26,6 +26,7 @@ import {
   BuiltIcon,
   DocsIcon,
   ExtensionsIcon,
+  FolioIcon,
   MarketplaceIcon,
   MeasureIcon,
   MicrophoneIcon,
@@ -153,6 +154,7 @@ export const HUB_GROUPS: readonly { id: string; labelKey: string; entries: reado
       { kind: "link", id: "docs", labelKey: "nav.docs", icon: DocsIcon },
       { kind: "link", id: "self-build", labelKey: "nav.self_build", icon: BuiltIcon },
       { kind: "link", id: "self-improvement", labelKey: "nav.self_improvement", icon: MeasureIcon },
+      { kind: "link", id: "folio", labelKey: "nav.folio", icon: FolioIcon },
     ],
   },
   {

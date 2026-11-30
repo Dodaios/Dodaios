@@ -86,6 +86,9 @@ KNOWN: frozenset[str] = frozenset(
         # Self-improvement: what the assistant measured and changed in itself,
         # with stop and undo.
         "self-improvement",
+        # Folio: work Dodaios proposes for the person's coding projects, the
+        # runs it looks after and the changes that wait for review.
+        "folio",
         # Trust & privacy: what runs without asking, what is known and where
         # it goes. A Settings-hub page.
         "trust",
@@ -283,6 +286,9 @@ _ALIASES: dict[str, str] = {
     "self-improving": "self-improvement",
     "selbstverbesserung": "self-improvement",  # i18n-allow: input vocab
     "automejora": "self-improvement",  # i18n-allow: input vocab
+    "folio": "folio",
+    "the folio": "folio",
+    "project proposals": "folio",
     "market": "marketplace",
     "market place": "marketplace",
     "store": "marketplace",

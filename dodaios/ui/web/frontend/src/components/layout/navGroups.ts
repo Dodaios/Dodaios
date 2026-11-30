@@ -22,6 +22,7 @@ import {
   DocsIcon,
   ExtensionsIcon,
   FeedbackIcon,
+  FolioIcon,
   AssistantIcon,
   MarketplaceIcon,
   MeasureIcon,
@@ -145,6 +146,9 @@ export const NAV_GROUPS: NavItem[][] = [
       icon: MeasureIcon,
       fallbackLabel: "Self-improvement",
     },
+    // Folio — the work the assistant proposes and builds in the person's own
+    // coding projects: seal a proposal, review a run, set the mode per project.
+    { id: "folio", labelKey: "nav.folio", icon: FolioIcon, fallbackLabel: "Folio" },
     // The compact catalog opens on Plugins; direct section navigation selects
     // its corresponding tab and keeps this shared row highlighted.
     {

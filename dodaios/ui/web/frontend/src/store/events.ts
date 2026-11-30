@@ -130,6 +130,9 @@ export type SectionId =
   // Self-improvement: is the assistant getting better, what it changed in
   // itself and what proved it, with stop and undo (docs/self-improvement.md).
   | "self-improvement"
+  // Folio: the work the assistant proposes and builds in the person's own
+  // coding projects, with the seal, the review and the mode per project.
+  | "folio"
   // Trust & privacy: what runs without asking (standing rules, revocable),
   // what is known and where it goes. A Settings-hub page.
   | "trust";
@@ -179,6 +182,7 @@ export const SECTION_IDS = [
   "marketplace",
   "self-build",
   "self-improvement",
+  "folio",
   "trust",
 ] as const satisfies readonly SectionId[];
 
@@ -300,6 +304,7 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   marketplace: "Marketplace",
   "self-build": "Built for you",
   "self-improvement": "Self-improvement",
+  folio: "Folio",
   trust: "Trust and privacy",
 };
 /**
@@ -349,6 +354,7 @@ export const SECTION_LABEL_KEYS: Record<SectionId, string> = {
   marketplace: "nav.marketplace",
   "self-build": "nav.self_build",
   "self-improvement": "nav.self_improvement",
+  folio: "nav.folio",
   trust: "trust.nav",
 };
 

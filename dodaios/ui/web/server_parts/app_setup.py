@@ -90,6 +90,7 @@ class AppSetupMixin(_HostBase):
         from ..drop_routes import router as drop_router
         from ..federation_proxy_routes import router as federation_proxy_router
         from ..feedback_routes import router as feedback_router
+        from ..folio_routes import router as folio_router
         from ..friends_routes import router as friends_router
         from ..frontier_routes import router as frontier_router
         from ..grok_build_routes import router as grok_build_router
@@ -305,6 +306,9 @@ class AppSetupMixin(_HostBase):
         # The Self-improvement page (/api/self-improvement/*): measured, read-only, stop and undo.
         app.state.self_improvement = None
         app.include_router(self_improvement_router)
+        # Folio (/api/folio/*): proposals, runs and reviews for the person's coding projects.
+        app.state.folio = None
+        app.include_router(folio_router)
         # The Skills tab's library of saved Markdown prompts (/api/agentic-ide/skills/*).
         app.include_router(ide_skills_router)
         app.include_router(agentic_ide_router)
