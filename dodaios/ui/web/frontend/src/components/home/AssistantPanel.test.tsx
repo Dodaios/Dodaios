@@ -365,8 +365,10 @@ describe("AssistantPanel", () => {
     cleanup();
     call.live = true;
     mount([]);
-    expect(screen.getByTestId("assistant-panel-call").textContent).toBe("Hang up");
-    expect(screen.getByTestId("assistant-panel-status").textContent).toBe("On a call");
+    expect(screen.getByTestId("assistant-panel-call").getAttribute("aria-label")).toBe("Hang up");
+    expect(screen.getByTestId("panel-call-time").textContent).toBe("00:00");
+    fireEvent.click(screen.getByTestId("assistant-panel-call"));
+    expect(call.toggle).toHaveBeenCalledTimes(2);
     // On a call the pet follows the voice: it talks while the assistant speaks.
     act(() => useEventStore.setState({ voiceState: "speaking" }));
     expect(screen.getByTestId("pet").getAttribute("data-state")).toBe("talking");

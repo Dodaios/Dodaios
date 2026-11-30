@@ -968,6 +968,12 @@
   },
   "home": {
     "call": {
+      "details": "通话详情",
+      "summarizing": "正在生成通话摘要…",
+      "no_words": "此次通话没有对话记录。",
+      "unavailable": "摘要暂不可用。",
+      "excerpt": "通话摘录：",
+      "transcript_unavailable": "通话文字记录暂不可用。",
       "label": "与 {name} 通话",
       "muted": "麦克风已关闭",
       "mute_failed": "无法切换麦克风。",

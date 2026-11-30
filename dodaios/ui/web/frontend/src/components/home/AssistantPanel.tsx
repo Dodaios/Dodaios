@@ -6,6 +6,8 @@ import { EarlierChatsLink } from "@/components/home/EarlierChatsLink";
 import { PanelActivity } from "@/components/home/PanelActivity";
 import { PanelComputers } from "@/components/home/PanelComputers";
 import { PanelOutputs } from "@/components/home/PanelOutputs";
+import { PanelCall } from "@/components/home/PanelCall";
+import { useHomeStore } from "@/store/home";
 import { PanelReach } from "@/components/home/PanelReach";
 import { PanelRituals } from "@/components/home/PanelRituals";
 import { ASSISTANT_ID, PanelRoutines } from "@/components/home/PanelRoutines";
@@ -90,6 +92,7 @@ export default function AssistantPanel({ onConversation }: { onConversation: () 
   const conversation = useConversation();
   const assistantName = useEventStore((s) => s.assistantName);
   const call = useVoiceModeSwitch();
+  const pending = useHomeStore((s) => s.callPending);
   const now = usePanelNow(conversation.id, call.live);
   const [tab, setTab] = useState<Tab>(readTab);
   const [routineId, setRoutineId] = useState<string | null>(null);
@@ -121,16 +124,22 @@ export default function AssistantPanel({ onConversation }: { onConversation: () 
     <aside aria-label={name} data-testid="assistant-panel"
       className="flex h-full w-[336px] shrink-0 flex-col overflow-y-auto p-3 scrollbar-jarvis">
       <div className="rounded-xl border border-border bg-card p-3">
-        <button type="button" data-testid="assistant-panel-conversation" onClick={onConversation} title={name}
-          className={cn("flex w-full min-w-0 items-center gap-3 rounded-lg p-1 text-left", FOCUS)}>
-          <PetMark size={48} state={now.pet} className="shrink-0" />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-base font-semibold text-foreground-strong">{name}</span>
-            <PanelStatus now={now} />
-          </span>
-        </button>
+        {call.live || pending ? (
+          <PanelCall name={name} pet={now.pet} call={call} />
+        ) : (
+          <>
+            <button type="button" data-testid="assistant-panel-conversation" onClick={onConversation} title={name}
+              className={cn("flex w-full min-w-0 items-center gap-3 rounded-lg p-1 text-left", FOCUS)}>
+              <PetMark size={48} state={now.pet} className="shrink-0" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-base font-semibold text-foreground-strong">{name}</span>
+                <PanelStatus now={now} />
+              </span>
+            </button>
 
-        <PanelReach call={call} name={name} />
+            <PanelReach call={call} name={name} />
+          </>
+        )}
 
         <div role="tablist" aria-label={name} className="mt-3 flex items-center gap-1">
           {(["activity", "library"] as const).map((id) => (

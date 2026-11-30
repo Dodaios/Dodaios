@@ -21,6 +21,19 @@ function ev(kind: string, payload: Record<string, unknown>, persisted = true): A
   return { seq: persisted ? seq : 0, ts_ms: 1_000 + seq, kind, payload };
 }
 
+it("replays one recap per ended call and preserves its place while the next call finishes", () => {
+  const recap = (call_id: string, status: string, text = "") =>
+    ev("notice", { kind: "call_recap", call_id, status, text, duration_s: 27 });
+  const pending = recap("first", "pending");
+  const second = recap("second", "empty");
+  const done = recap("first", "done", "You agreed on Thursday.");
+  const timeline = reduceEvents(EMPTY_TIMELINE, [pending, second, done, done, pending]);
+  expect(timeline.items).toMatchObject([
+    { type: "notice", text: "You agreed on Thursday.", tsMs: pending.ts_ms, status: "done" },
+    { type: "notice", tsMs: second.ts_ms, status: "empty" },
+  ]);
+});
+
 describe("side threads", () => {
   const started = () => ev("notice", { kind: "side_thread_started", side_id: "s1", text: "What is the capital of Australia?" });
 

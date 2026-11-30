@@ -961,7 +961,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                 title={callMute.muted ? t("home.call.unmute") : t("home.call.mute")}
                 data-testid="composer-call-mute"
                 className={cn(
-                  "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong",
+                  "composer-live-call-control inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong",
                   callMute.muted ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary hover:text-foreground",
                 )}
               >
@@ -1009,7 +1009,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                 aria-label={t("agentic_grid.voice_bubble.hang_up_title")}
                 title={t("agentic_grid.voice_bubble.hang_up_title")}
                 data-testid="composer-hang-up"
-                className="ml-1 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-foreground pl-3 pr-3.5 text-sm font-medium text-background transition-colors hover:bg-foreground/85 disabled:opacity-60"
+                className="composer-live-call-control ml-1 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-foreground pl-3 pr-3.5 text-sm font-medium text-background transition-colors hover:bg-foreground/85 disabled:opacity-60"
               >
                 <span aria-hidden className="composer-call-dot" />
                 {t("agentic_grid.voice_bubble.hang_up")}

@@ -509,7 +509,7 @@ class BootStacksMixin(_HostBase):
                 except Exception:  # noqa: BLE001 — mirroring stays best-effort
                     return None
 
-            self._voice_chat_mirror = VoiceChatMirror(_mirror_service)
+            self._voice_chat_mirror = VoiceChatMirror(_mirror_service, state.session_store)
             self._voice_chat_mirror.attach(self.bus)
         except Exception as exc:  # noqa: BLE001 — never break boot for the mirror
             logger.debug("Voice chat mirror init failed: {}", exc)

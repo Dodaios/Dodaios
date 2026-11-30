@@ -968,6 +968,12 @@
   },
   "home": {
     "call": {
+      "details": "Detalhes da chamada",
+      "summarizing": "A resumir a chamada…",
+      "no_words": "Não foi registada conversa nesta chamada.",
+      "unavailable": "O resumo não está disponível.",
+      "excerpt": "Da conversa:",
+      "transcript_unavailable": "A transcrição não está disponível.",
       "label": "Chamada com {name}",
       "muted": "Microfone desligado",
       "mute_failed": "Não foi possível alternar o microfone.",

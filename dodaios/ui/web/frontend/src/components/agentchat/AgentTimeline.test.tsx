@@ -13,6 +13,14 @@ function draw(events: AgentChatEvent[], pictures?: PictureDisplay) {
  return render(<AgentTimeline items={reduceEvents(EMPTY_TIMELINE, events).items} assistantName="Jarvis" providerLabel={id => id} onDecide={() => undefined} pictures={pictures} />);
 }
 afterEach(() => { cleanup(); seq = 0; });
+it("draws an ended call as its own chat card after replay", () => {
+  draw([ev("notice", { kind: "call_recap", call_id: "one", status: "done",
+    duration_s: 27, text: "You agreed on Thursday." })]);
+  const card = screen.getByTestId("call-recap");
+  expect(card.textContent).toContain("00:27");
+  expect(card.textContent).toContain("You agreed on Thursday.");
+  expect(screen.queryByTestId("background-run")).toBeNull();
+});
 it("replays persisted events through the new shared trace", () => {
  draw([ev("turn_started", { turn_id: "t1" }), ev("tool_call", { turn_id: "t1", call_id: "c1", name: "list_dir", input: { path: "src" } }), ev("tool_result", { turn_id: "t1", call_id: "c1", output: "index.ts", duration_ms: 800 }), ev("turn_finished", { turn_id: "t1", status: "done" })]);
  expect(screen.getByTestId("work-trace")).toBeTruthy();

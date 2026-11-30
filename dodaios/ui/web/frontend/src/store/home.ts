@@ -47,6 +47,7 @@ interface HomeStore {
    */
   liveReply: string;
   liveSessionId: string | null;
+  callStartedMs: number | null;
   /**
    * A call asked for from this window that the host has not answered yet:
    * the call window opens at the click, not when the first state arrives.
@@ -153,6 +154,7 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
   transcript: [],
   liveReply: "",
   liveSessionId: null,
+  callStartedMs: null,
   callPending: false,
   setCallPending: (callPending) => set({ callPending }),
   callProblem: null,
@@ -242,7 +244,7 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
         // must not restore the last archive selection. The call is over, so
         // the lead's card goes back to the conversation.
         set({
-          transcript: [], liveReply: "", jarvisCardMode: "chat",
+          transcript: [], liveReply: "", callStartedMs: null, jarvisCardMode: "chat",
           continuedVoiceId: get().voiceSwitchStopping ? get().continuedVoiceId : null,
           freshVoicePending: !get().voiceSwitchStopping,
           voiceSelectionPending: get().voiceSwitchStopping && get().voiceSelectionPending,
@@ -262,6 +264,7 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
         callNotice: null,
         // The lead's card shows a running call, however it was started.
         jarvisCardMode: "voice",
+        callStartedMs: get().liveSessionId === sessionId ? get().callStartedMs ?? tsMs : tsMs,
         liveSessionId: sessionId,
         liveConversationId: continued && events.activeKind === "voice" && events.activeThreadId === continued
           ? continued : sessionId,

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Phone, PhoneOff } from "lucide-react";
+import { Phone } from "lucide-react";
 
 import { FOCUS } from "@/components/home/panelParts";
 import { fill, useT } from "@/i18n";
@@ -68,15 +68,14 @@ export function PanelReach({ call, name }: { call: CallSwitch; name: string }) {
     setActive("plugins");
   };
 
-  const CallIcon = call.live ? PhoneOff : Phone;
   return (
     <div data-testid="assistant-panel-reach" className="mt-3 flex items-stretch gap-1.5">
       <button type="button" data-testid="assistant-panel-call" data-live={call.live} disabled={call.busy}
         onClick={call.toggle} onPointerEnter={() => warmVoiceCall()} onFocus={() => warmVoiceCall()}
-        title={call.live ? t("agentic_grid.voice_bubble.hang_up_title") : t("assistant_chat.voice_enter_hint")}
+        title={fill(t("assistant_chat.voice_enter_hint"), { name })}
         className={cn(BUTTON, "shrink-0")}>
-        <CallIcon aria-hidden strokeWidth={1.75} className={cn("h-4 w-4 shrink-0", call.live && "text-destructive")} />
-        <span className="truncate">{call.live ? t("agentic_grid.voice_bubble.hang_up") : t("sidebar.call")}</span>
+        <Phone aria-hidden strokeWidth={1.75} className="h-4 w-4 shrink-0" />
+        <span className="truncate">{t("sidebar.call")}</span>
       </button>
       {CHANNELS.map((id) => {
         const channel = channels.data?.find((row) => row.id === id);
