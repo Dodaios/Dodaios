@@ -267,11 +267,11 @@ def _driver(tmp_path: Path, mode: str, timeout_s: float = 30.0) -> tuple[ClaudeR
 
 def test_the_replay_takes_the_first_move_and_stops_the_cli(tmp_path: Path) -> None:
     driver, out = _driver(tmp_path, "tool")
-    started = time.monotonic()
     move = driver(
         LeadInput("SYSTEM PROMPT", "Let Scout compare note apps"), Platform("claude-cli", "opus")
     )
-    assert time.monotonic() - started < 15  # stopped at the call, not after the CLI's 20 s
+    # Not stopped at the call, it would end as an error at its own limit (30 s):
+    # the CLI goes on for 60 s. No wall clock here: a busy machine starts it late.
     assert move.tool == "delegate"  # the schema load before it is not the move
     assert move.args == {"target": "agent:Scout", "task": "compare note apps"}
     assert move.opening.startswith("On it")

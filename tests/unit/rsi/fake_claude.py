@@ -122,7 +122,7 @@ def main() -> int:
             },
         }
     )
-    time.sleep(20)
+    time.sleep(60)
     (out / "ran-on.txt").write_text("the turn went on past its first move", encoding="utf-8")
     return 0
 
@@ -186,7 +186,7 @@ def brief(args: list[str], out: Path, model: str, *, look: bool = False) -> int:
             }
         ],
     )
-    time.sleep(20)
+    time.sleep(60)
     (out / "ran-on.txt").write_text("the turn went on past the brief", encoding="utf-8")
     return 0
 
