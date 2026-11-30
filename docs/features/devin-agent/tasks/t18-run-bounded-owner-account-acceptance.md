@@ -10,7 +10,7 @@ owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
 status: "in_progress"
-step: "Preflight recorded; Dev preview and owner-account turns pending"
+step: "Bounded turns recorded; Cloud answer and remaining UI acceptance unresolved"
 ---
 
 # T18 — Run bounded owner-account acceptance
