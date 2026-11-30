@@ -9,8 +9,8 @@ files_hint: ["dodaios/agent_accounts.py", "dodaios/agent_login_flow.py", "dodaio
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "done"
-step: "COMMIT"
+status: "in_progress"
+step: "REVIEW"
 ---
 
 # T02 — Connect the shared Devin account
@@ -98,3 +98,15 @@ Internal — no new API surface.
 
 - [ ] The tests for AC-01, AC-03, AC-19, AC-19b pass and the relevant screen states or API responses match their manifest.
 - [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+
+## Still open
+
+Reopened on review: the first commit does not meet AC-01, AC-03 or AC-19.
+
+- The sign-in command is `devin setup`; ADR-0011 names `devin auth login`, with
+  `--force-manual-token-flow` on a computer with no screen.
+- The account declares no login markers, so Dodaios reads it as not signed in and
+  the guided sign-in can never report success.
+- Nothing checks the sign-in before a send, and no account name is read.
+
+All three depend on what `devin auth status` prints, which has not been captured.
