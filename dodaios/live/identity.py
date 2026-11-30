@@ -12,6 +12,7 @@ import logging
 from typing import Any
 
 log = logging.getLogger(__name__)
+_RECALL_BUDGET_S = 0.15
 
 
 def _identity(config: Any, *, include_memory: bool = True) -> str:
@@ -96,7 +97,9 @@ async def recall_memory(text: str) -> str:
     from dodaios.memory.vault.runtime import turn_block
 
     try:
-        return await asyncio.wait_for(asyncio.to_thread(turn_block, text), timeout=0.15)
+        return await asyncio.wait_for(
+            asyncio.to_thread(turn_block, text), timeout=_RECALL_BUDGET_S,
+        )
     except TimeoutError:
         log.info("live voice: memory recall skipped (over 150 ms)")
         return ""

@@ -59,6 +59,8 @@ async def world(tmp_path, monkeypatch):
     monkeypatch.setattr(learning, "_loop", loop)
     monkeypatch.setattr(native, "user_data_dir", lambda: tmp_path)
     monkeypatch.setattr("dodaios.agent_chat.screen_reference._switch_on", lambda: False)
+    # These checks assert prompt content. A loaded runner may schedule the SQLite worker late.
+    monkeypatch.setattr("dodaios.live.identity._RECALL_BUDGET_S", 5.0)
 
     config = JarvisConfig()
     config.safety.approval_mode = "ask"

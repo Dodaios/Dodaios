@@ -24,6 +24,7 @@ from dodaios.live.coordination import (
     ON_SCREEN_RULE,
     TEAM_TALK_RULE,
     WORK_STATUS_RULE,
+    WORKSPACE_INSPECTION_RULE,
     conversation_rules,
 )
 from dodaios.live.identity import _identity, _memory, recall_memory
@@ -268,17 +269,18 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     "task_id keeps running in the background and its result is handed to you "
                     "later. Say that it is running, take the next request, never call it again; "
                     "use task_status when the user asks how far a task is or wants one stopped. "
-                    "Use workspace-orchestrate for coding tasks: inspect and resolve project, "
-                    "workspace and agent references, then send to the returned stable IDs. "
+                    "Use workspace-orchestrate for coding agents. To assign work to an "
+                    "existing agent, resolve, then send to the returned stable IDs. "
                     "For a NEW coding agent call workspace-orchestrate create (cli, count, "
                     "prompt) in the named or visible workspace or project; never spawn_worker. "
                     "It opens as a chat thread; pass mode grid only when the user asked for a "
                     "terminal, a pane or the grid. "
                     "'Agent' alone means a coding agent unless the user clearly means a team "
-                    "agent. An older coding chat, or one named by its code, is action find. "
+                    "agent. "
                     "Explicit references override the visible workspace; ask on ambiguity. "
                     "Do not switch the UI to address another workspace. Reuse request_id on "
                     "retries and never replay uncertain delivery. "
+                    + WORKSPACE_INSPECTION_RULE
                     + WORK_STATUS_RULE
                     + ON_SCREEN_RULE
                     + TEAM_TALK_RULE
