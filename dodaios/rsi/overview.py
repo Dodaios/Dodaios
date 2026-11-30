@@ -23,9 +23,10 @@ from pathlib import Path
 from typing import Any
 
 import dodaios
+from dodaios.rsi import lines as standing
 from dodaios.rsi import params
 from dodaios.rsi.bench import run
-from dodaios.rsi.bench.model import Source, Split
+from dodaios.rsi.bench.model import Domain, Source, Split
 from dodaios.rsi.budget import CEILING_CALLS, FIRST_MOVE_CALLS, FULL_PERCENT
 from dodaios.rsi.night import (
     BUDGET_SHARE,
@@ -318,6 +319,21 @@ def _policies(changes: list[Change]) -> tuple[set[str], list[Change]]:
     return hidden, sorted(trials, key=lambda c: c.seq)
 
 
+def _held(night: Night, domain: Domain, have: int) -> dict[str, Any] | None:
+    """What the tuner leaves alone in ``domain`` until there are more select tasks.
+
+    The line learner does not wait for tasks, so its switches are not listed.
+    """
+    waits = {
+        name: size
+        for name, size in night.gate.unclear_until(domain).items()
+        if name not in standing.LEARNABLE
+    }
+    if not waits:
+        return None
+    return {"params": sorted(waits), "have": have, "need": min(waits.values())}
+
+
 def _domains(night: Night) -> list[dict[str, Any]]:
     counts = night.bench.counts()
     latest: dict[str, dict[str, Any]] = {}
@@ -334,6 +350,7 @@ def _domains(night: Night) -> list[dict[str, Any]]:
                 "all_tasks": counts.get(domain.value, {}),
                 "measured": domain.value in latest,
                 "point": latest.get(domain.value),
+                "held": _held(night, domain, own[Split.SELECT.value]),
             }
         )
     return out

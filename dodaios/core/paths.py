@@ -15,6 +15,7 @@ go through the getters defined here.
 
 from __future__ import annotations
 
+import os
 import sys
 import sysconfig
 from pathlib import Path
@@ -206,6 +207,45 @@ def board_db_path() -> Path:
     cloud upload.
     """
     return user_data_dir() / "data" / "board" / "personal.db"
+
+
+def resolve_outputs_root(repo_root: Path) -> Path:
+    """Return the mission outputs root (not created).
+
+    ``JARVIS_ISOLATION_ROOT``, ``JARVIS_DATA_DIR``, else ``<repo_root>.parent/
+    jarvis-agent-outputs/`` (legacy ``sub-agents-outputs/`` if only that exists).
+    """
+    explicit_root = os.environ.get("JARVIS_ISOLATION_ROOT", "").strip()
+    if explicit_root:
+        return Path(explicit_root).expanduser().resolve()
+
+    data_root = os.environ.get("JARVIS_DATA_DIR", "").strip()
+    if data_root:
+        return Path(data_root).expanduser().resolve() / "jarvis-agent-outputs"
+
+    parent = repo_root.resolve().parent
+    new_dir = parent / "jarvis-agent-outputs"
+    old_dir = parent / "sub-agents-outputs"
+    if not new_dir.exists() and old_dir.exists():
+        return old_dir  # back-compat: keep existing missions accessible
+    return new_dir
+
+
+def resolve_readable_outputs_roots(repo_root: Path) -> tuple[Path, ...]:
+    """Return output roots that may hold mission history, primary first.
+
+    Adds the legacy sibling unless an explicit root is set.
+    """
+    primary = resolve_outputs_root(repo_root)
+    if os.environ.get("JARVIS_ISOLATION_ROOT", "").strip():
+        return (primary,)
+    if os.environ.get("JARVIS_DATA_DIR", "").strip():
+        return (primary,)
+
+    legacy = repo_root.resolve().parent / "sub-agents-outputs"
+    if legacy.is_dir() and legacy != primary:
+        return (primary, legacy)
+    return (primary,)
 
 
 def user_outputs_dir() -> Path:

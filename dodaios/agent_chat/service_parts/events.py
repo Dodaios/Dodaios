@@ -171,8 +171,7 @@ class EventsMixin(_HostBase):
                 if event.get("kind") == "tool_result"
                 else ""
             )
-            from dodaios.core.paths import repo_root
-            from dodaios.missions.isolation.worktree import resolve_outputs_root
+            from dodaios.core.paths import repo_root, resolve_outputs_root
 
             session = self.store.get_session(session_id)
             if session is not None:

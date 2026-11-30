@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import sqlite3
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -27,6 +28,8 @@ from dodaios.nodes import library, shell
 from dodaios.nodes.kinds import NodeKind
 from dodaios.nodes.store import NodeStore
 from dodaios.nodes.types import NODE_TYPES
+from dodaios.ui.web.nodes_routes import list_runs
+from dodaios.ui.web.outputs_routes import list_output_artifacts
 
 _NODE_MODEL = (
     Path(__file__).resolve().parents[3]
@@ -162,8 +165,8 @@ def _library(root: Path, missions: Missions | None = None, **options: Any) -> di
     request = _request(root, missions)
     store = NodeStore(root=root)
     return library.build_library(
-        request,
-        runs=asyncio.run(library.list_runs(request)),
+        partial(list_output_artifacts, request=request),
+        runs=asyncio.run(list_runs(request)),
         nodes=store.list_nodes(),
         store=store,
         living_store=LivingPageStore(root=root),
@@ -592,12 +595,14 @@ def test_only_the_newest_runs_are_searched_for_files(tmp_path: Path) -> None:
 def test_a_run_that_vanished_since_the_run_list_was_read_does_not_fail(tmp_path: Path) -> None:
     _files(tmp_path, "mission_aaaaaaaa0001", {"page.html": _html("Still here")})
     request = _request(tmp_path)
-    runs = asyncio.run(library.list_runs(request))
+    runs = asyncio.run(list_runs(request))
     runs.append({"slug": "mission_bbbbbbbb0002", "utterance": "Gone", "status": "success"})
     runs.append({"slug": "../outside", "utterance": "Not a run", "status": "success"})
 
     store = NodeStore(root=tmp_path)
-    result = library.build_library(request, runs=runs, nodes=[], store=store)
+    result = library.build_library(
+        partial(list_output_artifacts, request=request), runs=runs, nodes=[], store=store
+    )
     assert [card["title"] for card in result["nodes"]] == ["Still here", "Gone", "Not a run"]
     assert result["scanned_runs"] == 3
 

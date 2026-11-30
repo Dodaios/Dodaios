@@ -143,10 +143,7 @@ class BootStacksMixin(_HostBase):
         # cleanup_days by mtime, not DB-gated): without this seam an isolated
         # headless boot (e.g. scripts/measure_boot.py) would sweep real mission
         # outputs older than 14 days.
-        from dodaios.missions.isolation.worktree import (
-            resolve_outputs_root,
-            resolve_readable_outputs_roots,
-        )
+        from dodaios.core.paths import resolve_outputs_root, resolve_readable_outputs_roots
 
         _iso_override = os.environ.get("JARVIS_ISOLATION_ROOT")
         if _iso_override:
@@ -811,7 +808,8 @@ class BootStacksMixin(_HostBase):
         """Build the agent-chat service on first use (see agent_chat_routes)."""
         from dodaios.agent_chat.service import AgentChatService, remember_app_loop
         from dodaios.agent_chat.store import AgentChatStore
-        from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME, resolve_assistant_name
+        from dodaios.brain.assistant_name import resolve_assistant_name
+        from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
         # Every builder comes through here (routes, the voice mirror, the
         # channel bridge, the agents' MCP tools), from any kind of thread.

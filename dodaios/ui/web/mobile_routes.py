@@ -144,7 +144,8 @@ def _port(request: Request) -> int:
 
 
 def _assistant_name(request: Request) -> str:
-    from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME, resolve_assistant_name
+    from dodaios.brain.assistant_name import resolve_assistant_name
+    from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
     config = getattr(request.app.state, "config", None)
     try:

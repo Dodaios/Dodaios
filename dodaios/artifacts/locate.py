@@ -20,8 +20,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from dodaios.core.paths import repo_root
-from dodaios.missions.isolation.worktree import resolve_readable_outputs_roots
+from dodaios.core.paths import repo_root, resolve_readable_outputs_roots
 
 log = logging.getLogger(__name__)
 

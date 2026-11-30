@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import html
 
+from dodaios.core.hangup_signal import END_CALL_SIGNAL
 from dodaios.core.redact import redact_secrets
-from dodaios.speech.hangup import END_CALL_SIGNAL
 
 __all__ = ["readable_text", "telegram_html", "without_fences"]
 

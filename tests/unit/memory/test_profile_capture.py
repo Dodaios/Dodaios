@@ -14,13 +14,13 @@ from pathlib import Path
 
 import pytest
 
+from dodaios.core.profile_vocabulary import CANONICAL_FIELDS
 from dodaios.memory.profile_capture import (
     apply_profile_facts,
     capture_from_utterance,
     extract_profile_facts,
 )
 from dodaios.memory.user_profile import UserProfile
-from dodaios.plugins.tool.profile_update import _CANONICAL_FIELDS
 
 # ----------------------------------------------------------------------
 # Extraction — the shapes people actually use
@@ -153,10 +153,10 @@ def test_every_emitted_field_is_canonical() -> None:
     """No pattern may name a field the Knowledge matrix never renders."""
     for utterance, cluster, field, _value in POSITIVE:
         for fact in extract_profile_facts(utterance):
-            assert fact.field in _CANONICAL_FIELDS[fact.cluster], (
+            assert fact.field in CANONICAL_FIELDS[fact.cluster], (
                 f"{fact.cluster}.{fact.field} is outside the canonical allow-list"
             )
-        assert field in _CANONICAL_FIELDS[cluster]
+        assert field in CANONICAL_FIELDS[cluster]
 
 
 # ----------------------------------------------------------------------

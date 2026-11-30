@@ -42,7 +42,7 @@ from dodaios.brain.ollama_inventory import (
     OllamaServerError,
     same_model,
 )
-from dodaios.plugins.brain.ollama import normalize_server_root
+from dodaios.core.ollama_endpoint import normalize_server_root
 
 log = logging.getLogger(__name__)
 

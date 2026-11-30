@@ -46,8 +46,8 @@ from typing import Any, Final
 
 from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.protocols import ExecutionContext, ToolResult
+from dodaios.core.reply_policy import REPLY_POLICY_SCHEMA
 from dodaios.orchestrator import jobs
-from dodaios.society.communication import REPLY_POLICY_SCHEMA
 
 log = logging.getLogger(__name__)
 

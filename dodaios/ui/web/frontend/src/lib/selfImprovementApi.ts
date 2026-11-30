@@ -178,6 +178,11 @@ export interface DomainSummary {
   all_tasks: Record<string, number>;
   measured: boolean;
   point: AdvantagePoint | null;
+  /**
+   * Parameters whose last comparison showed no clear difference: nothing more is
+   * asked about them until `need` tasks can decide (absent on an older backend).
+   */
+  held?: { params: string[]; have: number; need: number } | null;
 }
 
 export interface Effect {

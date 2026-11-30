@@ -12,6 +12,8 @@ import re
 import time
 from typing import Final
 
+from dodaios.core.hangup_signal import END_CALL_SIGNAL
+
 # Closing-command candidates. Mishearings only trigger a question; the final
 # matcher below requires the complete utterance, never a substring of a task.
 _HANGUP_PATTERNS: Final[tuple[str, ...]] = (
@@ -108,7 +110,6 @@ def matched_hangup_pattern(text: str) -> str | None:
     )
 
 # --- Brain control sentinel (post-brain, semantic) ------------------------
-END_CALL_SIGNAL: Final[str] = "[[END_CALL]]"
 
 
 def contains_end_signal(text: str | None) -> bool:

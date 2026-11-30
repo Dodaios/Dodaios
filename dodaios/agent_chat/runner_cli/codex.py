@@ -534,8 +534,7 @@ async def _deliver_codex_images(
 ) -> bool:
     """Recover native visual results omitted by the CLI's text event stream."""
     from dodaios.agent_chat.generated_images import collect_generated_images
-    from dodaios.core.paths import repo_root
-    from dodaios.missions.isolation.worktree import resolve_outputs_root
+    from dodaios.core.paths import repo_root, resolve_outputs_root
 
     raw_home = env.get("CODEX_HOME", "")
     home = Path(raw_home) if raw_home else Path.home() / ".codex"

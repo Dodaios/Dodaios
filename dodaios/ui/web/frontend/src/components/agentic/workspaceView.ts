@@ -10,7 +10,7 @@
  * grid is only one of the things that reads it. A module every one of them can
  * import without pulling a 3000-line grid behind it.
  *
- * Layer 4 of the enum contract; `dodaios/agentic_ide/workspace_view.py` is the
+ * Layer 4 of the enum contract; `dodaios/core/workspace_view.py` is the
  * source of truth and the backend asserts the two agree at import.
  */
 export type WorkspaceView = "grid" | "chat";

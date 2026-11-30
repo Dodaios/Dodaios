@@ -80,6 +80,11 @@ from uuid import uuid4
 
 from loguru import logger
 
+from dodaios.core.workspace_view import (
+    VIEW_CHAT,
+    VIEW_GRID,
+    coerce_view,
+)
 from dodaios.workspace import agents as workspace_agents
 from dodaios.workspace import launch_picks
 
@@ -117,11 +122,6 @@ from .terminal_input import (
     is_pointer_noise_only,
 )
 from .transcript import ReplayBuffer, Transcript
-from .workspace_view import (
-    VIEW_CHAT,
-    VIEW_GRID,
-    coerce_view,
-)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from dodaios.agent_accounts import AgentAccount
@@ -1660,7 +1660,7 @@ class Session:
     # reported by the mounted frontend and deliberately excluded from resume
     # snapshots: after a restart the UI reports what it actually shows again.
     #
-    # Which reading mode is on screen — see ``agentic_ide.workspace_view``. It
+    # Which reading mode is on screen — see ``core.workspace_view``. It
     # travels as a name rather than the ``chat_view`` boolean it replaced, so a
     # further mode reads correctly here without re-deriving what "not chat" was
     # supposed to mean.

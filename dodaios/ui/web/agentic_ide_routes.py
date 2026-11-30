@@ -147,11 +147,8 @@ from dodaios.agentic_ide.session import (
     workspace_changed_event,
 )
 from dodaios.agentic_ide.terminal_input import classify_terminal_input, is_terminal_report_only
-from dodaios.agentic_ide.workspace_view import (
-    WORKSPACE_VIEWS,
-    view_from_legacy_chat_flag,
-)
 from dodaios.core import presence
+from dodaios.core.workspace_view import WORKSPACE_VIEWS, view_from_legacy_chat_flag
 
 from .control_auth import person_at_window
 from .surface_security import credentials_valid, is_loopback_request
@@ -485,7 +482,7 @@ WorkspaceViewName = Literal["grid", "chat"]
 if set(get_args(WorkspaceViewName)) != set(WORKSPACE_VIEWS):  # pragma: no cover - guard
     raise RuntimeError(
         "WorkspaceViewName drifted from WORKSPACE_VIEWS — update both "
-        "(dodaios/agentic_ide/workspace_view.py is the source of truth)."
+        "(dodaios/core/workspace_view.py is the source of truth)."
     )
 
 

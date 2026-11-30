@@ -46,7 +46,7 @@ from dodaios.agent_chat.tools import (
     shell_label,
     summarize_call,
 )
-from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME
+from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 from dodaios.core.protocols import BrainDelta, BrainMessage, BrainRequest
 from dodaios.core.response_style import CONVERSATIONAL_RESPONSE_STYLE
 

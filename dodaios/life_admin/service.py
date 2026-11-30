@@ -491,7 +491,8 @@ async def apply_settings(new: LifeAdminSettings) -> dict[str, Any]:
             lead, {"task_id": str(existing["id"]), "operation": "delete"}, task_store, scheduler
         )
     if new.digest_on:
-        from dodaios.agent_chat.proactive_checks import QUIET_TAG, _seat_for_checks
+        from dodaios.agent_chat.proactive_checks import _seat_for_checks
+        from dodaios.core.proactive_markers import QUIET_TAG
 
         spec = build_task_spec(
             lead,

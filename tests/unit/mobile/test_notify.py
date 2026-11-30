@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from dodaios.agent_chat.attention import AgentAttentionChanged
+from dodaios.core.events import AgentAttentionChanged
 from dodaios.mobile.devices import MobileDevices, PushSubscription
 from dodaios.mobile.notify import MobilePushNotifier
 

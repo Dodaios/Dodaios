@@ -25,7 +25,7 @@ import pytest
 from dodaios.agent_runtimes.provider_errors import classify
 from dodaios.brain import stream_markup
 from dodaios.brain.tool_use_loop import ToolUseLoop
-from dodaios.brain.tools_rejection import tools_rejection_hint
+from dodaios.core.tools_rejection import tools_rejection_hint
 from dodaios.core.protocols import BrainDelta, BrainMessage, BrainRequest, ToolResult
 from dodaios.plugins.brain import _openai_base
 from dodaios.plugins.brain._openai_base import stream_complete

@@ -37,10 +37,10 @@ import httpx
 
 from dodaios.brain import local_context
 from dodaios.core import config as cfg
+from dodaios.core.ollama_endpoint import normalize_server_root
 from dodaios.core.protocols import BrainDelta, BrainRequest
 
 from ._openai_base import stream_complete
-from .ollama import normalize_server_root
 
 log = logging.getLogger(__name__)
 

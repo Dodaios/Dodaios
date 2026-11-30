@@ -10,11 +10,12 @@ import pytest
 
 from dodaios.agent_chat import lead_compaction, token_efficiency
 from dodaios.agent_chat.events import make_event
-from dodaios.agent_chat.proactive_checks import NOTHING, skip_reason
+from dodaios.agent_chat.proactive_checks import skip_reason
 from dodaios.agent_chat.proactive_settings import ProactiveSettings
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
 from dodaios.agent_chat.surface_kits import kit_for
+from dodaios.core.proactive_markers import NOTHING
 from dodaios.core.protocols import BrainDelta
 from dodaios.costs.aggregate import build_report
 from dodaios.costs.model import CostEntry, share_in_tokens
