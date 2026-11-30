@@ -190,10 +190,6 @@ class _Outcome:
     tool_error: bool = False
 
 
-#: How a Codex turn that left a tool failure unresolved says so.
-_UNRESOLVED_TOOLS: Final[str] = "Unresolved tool failure: "
-
-
 def _note_lead_input(
     plan: CliPlan,
     *,
@@ -1445,9 +1441,6 @@ async def _drive_cli(
                 or raw_tail
                 or f"{runner} exited with code {proc.returncode}."
             )
-        elif plan.shape == "codex" and state.failed_tools:
-            status = "error"
-            error_text = _UNRESOLVED_TOOLS + ", ".join(sorted(state.failed_tools))
         elif (runner in {"claude-cli", "glm-cli"} or plan.acp is not None) and not state.saw_result:
             status = "error"
             error_text = f"{runner} exited without a terminal result; its output may be incomplete."
@@ -1524,8 +1517,7 @@ async def _drive_cli(
         cost_usd,
         vendor_session,
         signal if isinstance(signal, LimitSignal) and signal.hit else None,
-        tool_error=bool(error_text)
-        and (error_text in not_the_cli or error_text.startswith(_UNRESOLVED_TOOLS)),
+        tool_error=bool(error_text) and error_text in not_the_cli,
     )
 
 

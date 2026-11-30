@@ -187,7 +187,6 @@ class _CodexState:
     started_at: dict[str, float] = field(default_factory=dict)
     #: The last top-level ``error`` notification (retryable until turn.failed).
     last_error: str | None = None
-    failed_tools: set[str] = field(default_factory=set)
     #: What the stream said about a usage / rate limit (``model_fallback``).
     limit: LimitSignal = field(default_factory=LimitSignal)
     #: A sub-agent's thread id -> the ``spawn_agent`` call that started it.
@@ -459,10 +458,10 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                     or (isinstance(result, dict) and bool(result.get("isError")))
                 )
                 if is_error:
-                    st.failed_tools.add(name)
+                    # The call's own row shows it. It never fails the turn: the
+                    # agent read the failure and may have gone another way, and
+                    # ``turn.completed`` / ``turn.failed`` say how the turn ended.
                     st.last_error = st.last_tool_error = f"{name} failed: {output[:300]}"
-                else:
-                    st.failed_tools.discard(name)
             else:
                 output = "done"
                 is_error = False
