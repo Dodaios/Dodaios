@@ -98,8 +98,11 @@ def safe(command: str) -> bool:
     argv = split(command)
     if not argv:
         return False
-    head = Path(argv[0]).name.lower().removesuffix(".exe").removesuffix(".cmd")
-    if head not in _HEADS or Path(argv[0]).is_absolute():
+    # A bare program name only: a path (also a Windows one on another system) is
+    # somebody's own binary, not the runner the name stands for.
+    if any(mark in argv[0] for mark in ("/", "\\", ":")):
+        return False
+    if argv[0].lower().removesuffix(".exe").removesuffix(".cmd") not in _HEADS:
         return False
     return not any(arg.lower() in _FORBIDDEN_ARGS for arg in argv[1:])
 

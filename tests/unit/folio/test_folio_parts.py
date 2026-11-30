@@ -166,6 +166,8 @@ def test_only_known_runners_without_shell_syntax_are_run() -> None:
         "git push origin main",
         "python ../outside.py",
         "C:/tools/pytest.exe -q",
+        "/usr/local/bin/pytest -q",
+        "./pytest -q",
         "pytest $(whoami)",
     ):
         assert not checks.safe(bad), bad
@@ -245,7 +247,7 @@ def test_lessons_are_found_by_words(tmp_path: Path) -> None:
 def test_scouts_find_issues_untested_files_and_open_notes(tmp_path: Path) -> None:
     work = sandbox(tmp_path)
     body = "def parse(text):\n" + "    # TODO: handle tabs\n" * 4 + "    return text.split()\n"
-    (work / "parser.py").write_text(body + "\n" * 40 + "# padding\n" * 120, encoding="utf-8")
+    (work / "parser.py").write_text(body + "\n" * 40 + "# padding\n" * 400, encoding="utf-8")
     git(work, "add", "-A")
     git(work, "commit", "-m", "add parser")
 
