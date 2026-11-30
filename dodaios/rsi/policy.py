@@ -15,7 +15,7 @@ canonical JSON), so a run records exactly which one it ran under. Three parts:
   A policy can choose less, never more.
 * **T, turn material:** ``domain_block``, at most 600 characters a run's first
   brief would carry. It is empty in every policy the app makes on its own;
-  text changes wait for the person's approval (decision 5.4).
+  any other text than the fixed lines (``mining.LINES``) is refused.
 
 What is checked, the review's triggers and the audit rate are not part of a
 policy: a policy that checked less would always look cheaper.
@@ -74,7 +74,8 @@ class Policy:
     p_max: int = 2
     #: Seconds the checks of an output are waited for, at most ``driver.EVIDENCE_WAIT_S``.
     evidence_wait_s: int = 45 * 60
-    #: Text a run's first brief carries; empty unless the person approved one.
+    #: Text a run's first brief carries: fixed lines, or empty. An earlier version
+    #: let the person approve other text, which still applies.
     domain_block: str = ""
     #: The run is held until its output was checked, and a finding brings a
     #: follow-up order. ``False``: judged only, nothing is held or sent.

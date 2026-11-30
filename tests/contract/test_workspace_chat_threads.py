@@ -465,6 +465,28 @@ async def test_a_finished_thread_reports_to_the_spoken_conversation(rig: Rig):
     assert sid not in rig.orchestrator.threads._tracked
 
 
+async def test_a_thread_started_in_a_call_finishes_in_the_original_chat_after_hangup(rig: Rig):
+    from dodaios.core.call_reports import end_call, open_call
+    from dodaios.core.delegation import origin_metadata
+
+    lead = rig.service.create_session(provider="claude-api", surface="jarvis")
+    open_call("original", lead.session_id)
+    token = current_delegation_origin.set(origin_metadata(voice_call_id="original"))
+    rig.service.hold = asyncio.Event()
+    try:
+        result = await create(rig)
+        assert not rig.results()
+    finally:
+        end_call("original")
+        current_delegation_origin.reset(token)
+        rig.service.hold.set()
+    await rig.settle()
+    [written] = rig.results()
+    assert isinstance(written, DelegationResultReady)
+    assert written.voice_delivery_id and written.session_id == lead.session_id
+    assert written.thread_id == result["agents"][0]["terminal_id"].removeprefix("thread:")
+
+
 async def test_a_typed_conversation_gets_a_card_and_the_result_in_its_chat(rig: Rig):
     lead = rig.service.create_session(provider="claude-api", surface="jarvis")
     current_delegation_origin.set(

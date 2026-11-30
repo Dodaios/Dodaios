@@ -194,7 +194,11 @@ def measure(
                 ts_ms=int(time.time() * 1000),
             )
             out.append(result)
-            fresh.append(result)
+            if store is not None and task.domain in NEEDS_MODEL:
+                # It was paid for: kept at once, so a backend that ends here loses none.
+                store.add_results([result])
+            else:
+                fresh.append(result)
     if store is not None and fresh:
         store.add_results(fresh)
     return out

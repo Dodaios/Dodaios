@@ -183,6 +183,10 @@ class EventsAndRepliesMixin(_HostBase):
     def _settle_agent_reply(self, *, completed: bool) -> None:
         """Only a drained speaker queue confirms a realtime agent readback."""
         event = getattr(self, "_agent_reply_inflight", None)
+        if event is not None and completed:
+            from dodaios.core.call_reports import spoken
+
+            spoken(event)
         self._agent_reply_inflight = None
         self._agent_reply_inflight_text = ""
         self._agent_reply_inflight_session = None

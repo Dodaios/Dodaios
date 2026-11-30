@@ -5,8 +5,8 @@ Flow of a proposal (``propose``)::
     record exact before/after + diff
       -> gate (offline regression for the surface)
            fail         -> blocked, never applied, one written notice
-           core surface -> proposed, waits for the owner (never applied by the agent)
-           unavailable  -> proposed, waits for the owner
+           core surface -> blocked, never applied: nobody is asked to allow it
+           unavailable  -> proposed, not applied: nothing here can check it
            pass         -> applied, state ``trial``
            pass, on a measured surface -> proposed as a candidate: not applied,
                            waits for its measurement, nobody is asked
@@ -26,10 +26,11 @@ Every one of these stores the evidence it acted on. ``stack`` lists what is in
 effect and was not made by the owner, oldest first: the things the assistant
 learned, each with the numbers that let it in.
 
-Only the owner's routes call ``approve``, ``reject``, ``promote`` and ``rollback``;
+No change waits for a person, and nothing can approve one. Only the owner's routes
+call ``promote`` and ``rollback``;
 only the kernel calls ``admit``, ``decline`` and ``settle``. The agent's tools
 get ``propose`` through the surfaces that already exist (skill authoring,
-self-build); none of them can approve, grade, measure, or touch the audit.
+self-build); none of them can grade, measure, or touch the audit.
 Every step also lands in the owner's audit log.
 """
 
@@ -57,6 +58,8 @@ OWNER: Final = "owner"
 GATE: Final = "gate"
 #: What a candidate of a measured surface waits for (``Change.waits``).
 MEASUREMENT: Final = "measurement"
+#: What a change waits for that nothing here can check or apply. It is never applied.
+UNCHECKED: Final = "check"
 #: ``ref`` prefix of changes mirrored from the self-build ledger.
 MIRROR_PREFIX: Final = "build:"
 
@@ -135,7 +138,7 @@ class SelfChangeRegistry:
         self._changed = changed
         self.gate = gate or Gate(self.store)
         self._handlers: dict[Surface, Handler] = {}
-        #: A handler a proposal brought for one target; later approve/rollback reuse it.
+        #: A handler a proposal brought for one target; a later rollback reuses it.
         self._overrides: dict[tuple[Surface, str], Handler] = {}
         self._external: ExternalReverter | None = None
         #: ``ref`` prefix -> what takes back a change another store applied.
@@ -260,9 +263,11 @@ class SelfChangeRegistry:
             waits = ""
             if report.status == FAIL:
                 state, note = State.BLOCKED, report.summary()
-            elif core or report.status == UNAVAILABLE or handler is None:
-                state = State.PROPOSED
-                note = "; ".join(reasons) or report.summary() or "no handler can apply it here"
+            elif core:
+                state, note = State.BLOCKED, "; ".join(reasons)
+            elif report.status == UNAVAILABLE or handler is None:
+                state, waits = State.PROPOSED, UNCHECKED
+                note = report.summary() or "no handler can apply it here"
             elif self.gate.measured(draft.surface):
                 state, waits = State.PROPOSED, MEASUREMENT
                 note = "a candidate: waits for its measurement"
@@ -296,24 +301,16 @@ class SelfChangeRegistry:
 
     def _announce_proposal(self, change: Change, report: GateReport, note: str) -> None:
         label = self._label(change)
-        if change.waits == MEASUREMENT and change.state is State.PROPOSED:
-            # The person is not asked and not told (``_say`` stays quiet for a
-            # measured surface); the candidate is in the list.
-            self._log(change, "propose", "candidate", change.author, note)
+        if change.state is State.PROPOSED:
+            # Not applied, and the person is neither asked nor told: a candidate waits
+            # for its measurement, anything else cannot be checked here. Both are listed.
+            outcome = "candidate" if change.waits == MEASUREMENT else "blocked"
+            self._log(change, "propose", outcome, change.author, note)
         elif change.state is State.BLOCKED:
-            self._say(
-                change,
-                f"I did not change my {label}: it failed the regression check ({note}). "
-                "Nothing is different.",
-            )
+            failed = report.status == FAIL
+            why = "it failed the regression check" if failed else "I may not change that"
+            self._say(change, f"I did not change my {label}: {why} ({note}). Nothing is different.")
             self._log(change, "propose", "blocked", change.author, note)
-        elif change.state is State.PROPOSED:
-            self._say(
-                change,
-                f"I would like to change my {label}, but that needs your approval ({note}). "
-                "Nothing is different until you approve it in Trust.",
-            )
-            self._log(change, "propose", "awaiting_confirmation", change.author, note)
         else:
             self._log(change, "propose", "executed", change.author, note)
 
@@ -347,35 +344,6 @@ class SelfChangeRegistry:
         if change is None:
             raise SelfChangeError(f"unknown change {change_id}")
         return change
-
-    def approve(self, change_id: str) -> Change:
-        """The owner lets a waiting change go live. The only way a core change is applied."""
-        with self._lock:
-            change = self._get(change_id)
-            if change.state is not State.PROPOSED:
-                raise SelfChangeError(f"a {change.state.value} change cannot be approved")
-            if change.waits == MEASUREMENT:
-                raise SelfChangeError("this change is decided by measurement, not by approval")
-            handler = self._handler(change.surface, change.target)
-            if handler.read(change.target) != change.before:
-                note = "the target changed since the proposal"
-                moved = self.store.move(change.id, State.BLOCKED, actor=OWNER, note=note)
-                self._log(moved, "approve", "blocked", OWNER, moved.note)
-                raise SelfChangeError("the target changed since the proposal; propose it again")
-            applied = self._apply(change, actor=OWNER, to=State.LIVE, note="approved by the owner")
-            outcome = "executed" if applied.state is State.LIVE else "failed"
-            self._log(applied, "approve", outcome, OWNER)
-            return self._tell(applied)
-
-    def reject(self, change_id: str) -> Change:
-        with self._lock:
-            change = self._get(change_id)
-            if change.state is not State.PROPOSED:
-                raise SelfChangeError(f"a {change.state.value} change cannot be refused")
-            note = "refused by the owner"
-            moved = self.store.move(change.id, State.BLOCKED, actor=OWNER, note=note)
-            self._log(moved, "reject", "denied", OWNER)
-            return self._tell(moved)
 
     def promote(self, change_id: str) -> Change:
         """Keep a change that is on trial."""
@@ -604,7 +572,9 @@ class SelfChangeRegistry:
         candidates = sum(1 for r in rows if r.state is State.PROPOSED and r.waits == MEASUREMENT)
         return {
             "total": len(rows),
-            "waiting": count(State.PROPOSED) - candidates,
+            # Never applied: nothing can check them, or (from an earlier version,
+            # which asked the owner) nobody was asked any more.
+            "not_applied": count(State.PROPOSED) - candidates,
             "candidates": candidates,
             "on_trial": count(State.TRIAL),
             "live": count(State.LIVE),

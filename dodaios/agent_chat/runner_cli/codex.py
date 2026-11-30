@@ -75,6 +75,39 @@ def read_codex_models(*, required_model: str = "") -> list[dict[str, Any]] | Non
     return rows
 
 
+def codex_identity_args() -> list[str]:
+    """The flags of a Jarvis seat on Codex (the lead's own turns and their replays).
+
+    A Jarvis seat must use the browser and connections visible in Jarvis.
+    Inheriting the coding CLI's plugins gives it a second, unrelated
+    browser whose actions never appear in the agent's live viewer.
+    """
+    args = ["--ignore-user-config", "--ignore-rules"]
+    for feature in ("browser_use", "plugins", "computer_use", "apps", "web_search_request"):
+        args += ["--disable", feature]
+    # The vendor's own web search is off too: results come from the Dodaios web tools.
+    return [*args, "-c", 'web_search="disabled"']
+
+
+def codex_effort(model: str, effort: str) -> str:
+    """``effort`` as ``model`` takes it.
+
+    The account's catalog says which levels THIS model takes (5.5 stops
+    at xhigh, terra goes to ultra); an unsupported level is snapped
+    rather than sent for the server to reject.
+    """
+    prepared = _PREPARED_MODELS.get()
+    models = (
+        prepared.get("codex-cli")
+        if prepared is not None and "codex-cli" in prepared
+        else _rc.read_codex_models()
+    )
+    for row in models or []:
+        if row.get("id") == model and "efforts" in row:
+            return snap_to_ladder(effort, list(row["efforts"]))
+    return effort
+
+
 def plan_codex(
     *,
     prompt: str,
@@ -101,14 +134,7 @@ def plan_codex(
     # the person's ~/.codex/config.toml is never touched.
     argv += dodaios_harness.codex_config_args(identity.session_id if identity else None)
     if identity is not None:
-        # A Jarvis seat must use the browser and connections visible in Jarvis.
-        # Inheriting the coding CLI's plugins gives it a second, unrelated
-        # browser whose actions never appear in the agent's live viewer.
-        argv += ["--ignore-user-config", "--ignore-rules"]
-        for feature in ("browser_use", "plugins", "computer_use", "apps", "web_search_request"):
-            argv += ["--disable", feature]
-        # The vendor's own web search is off too: results come from the Dodaios web tools.
-        argv += ["-c", 'web_search="disabled"']
+        argv += codex_identity_args()
     # The TUI's presets, spelled out for ``exec`` (codex 0.149): Read only /
     # Auto (workspace-write) / Full access (``--yolo``), plus "approve for
     # me" — Codex's own reviewer model decides what would have asked you,
@@ -148,19 +174,7 @@ def plan_codex(
         sandbox = "workspace-write" if mode == "auto" else "read-only"
         argv += ["-c", f'sandbox_mode="{sandbox}"']
     if model:
-        # The account's catalog says which levels THIS model takes (5.5 stops
-        # at xhigh, terra goes to ultra); an unsupported level is snapped
-        # rather than sent for the server to reject.
-        prepared = _PREPARED_MODELS.get()
-        models = (
-            prepared.get("codex-cli")
-            if prepared is not None and "codex-cli" in prepared
-            else _rc.read_codex_models()
-        )
-        for row in models or []:
-            if row.get("id") == model and "efforts" in row:
-                effort = snap_to_ladder(effort, list(row["efforts"]))
-                break
+        effort = codex_effort(model, effort)
     if effort:
         argv += ["-c", f"model_reasoning_effort={effort}"]
     # Without a summary setting no ``reasoning`` items appear at all.
@@ -187,7 +201,6 @@ class _CodexState:
     started_at: dict[str, float] = field(default_factory=dict)
     #: The last top-level ``error`` notification (retryable until turn.failed).
     last_error: str | None = None
-    failed_tools: set[str] = field(default_factory=set)
     #: What the stream said about a usage / rate limit (``model_fallback``).
     limit: LimitSignal = field(default_factory=LimitSignal)
     #: A sub-agent's thread id -> the ``spawn_agent`` call that started it.
@@ -459,10 +472,10 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                     or (isinstance(result, dict) and bool(result.get("isError")))
                 )
                 if is_error:
-                    st.failed_tools.add(name)
+                    # The call's own row shows it. It never fails the turn: the
+                    # agent read the failure and may have gone another way, and
+                    # ``turn.completed`` / ``turn.failed`` say how the turn ended.
                     st.last_error = st.last_tool_error = f"{name} failed: {output[:300]}"
-                else:
-                    st.failed_tools.discard(name)
             else:
                 output = "done"
                 is_error = False
