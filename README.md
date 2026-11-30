@@ -99,10 +99,7 @@ computer. Two things change on the way.
 ## The loop at a glance
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/learning-loop-dark.svg" />
-    <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/learning-loop-light.svg" alt="The goal and learning loop: set a goal, act, check, correct, keep what worked. An outer loop, learn to learn, improves the loop itself. A kernel the assistant cannot change judges every change." width="880" />
-  </picture>
+  <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/learning-loop.png" alt="The goal and learning loop: set a goal, act, check, correct, keep what worked. An outer loop, learn to learn, improves the loop itself. A kernel the assistant cannot change judges every change." width="880" />
 </p>
 
 - **1 Set a goal** (partly). Today the assistant counts what you do again and
@@ -130,10 +127,7 @@ computer. Two things change on the way.
 ## How the parts fit
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/system-overview-dark.svg" />
-    <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/system-overview-light.svg" alt="How the parts fit. Works today: you, the assistant, the work, the record, the benchmark, the gate, the registry, what it has learned, and the learners. Benchmark, gate and registry are a kernel the assistant cannot change. Vision, in research: its own goals, lessons and skills, learning to learn, and a wider reach." width="880" />
-  </picture>
+  <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/system-overview.png" alt="How the parts fit. Works today: you, the assistant, the work, the record, the benchmark, the gate, the registry, what it has learned, and the learners. Benchmark, gate and registry are a kernel the assistant cannot change. Vision, in research: its own goals, lessons and skills, learning to learn, and a wider reach." width="880" />
 </p>
 
 - **Learners propose, the kernel decides.** The assistant cannot edit the

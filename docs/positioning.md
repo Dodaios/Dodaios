@@ -162,11 +162,11 @@ When an update is asked for:
    when the code on main does it.
 2. Bring in the new concepts or decisions the maintainer names, each with
    its mark.
-3. Update the two diagrams in `assets/readme/` when a part or a mark changed:
-   `learning-loop` and `system-overview`, each as `-dark.svg` and
-   `-light.svg`. The two files of a diagram differ only in the `:root` line
-   of their style block, so edit one and copy it. Render both and look at
-   them: no text cut off, nothing overlapping, at 880 pixels wide.
+3. Make the two figures in `assets/readme/` again when a part or a mark changed:
+   `learning-loop.png` and `system-overview.png`. An image model makes them from
+   the prompts in [readme-figures.md](readme-figures.md), in the look of a figure
+   in a research paper. Never draw them by hand as boxes. Read every label in
+   the result against the prompt, and look at the figure at 880 pixels wide.
 4. Keep the status table, the list of what comes next and the numbers in
    step with the diagrams.
 5. Run `python scripts/ci/check_readme_absolute_urls.py`.
