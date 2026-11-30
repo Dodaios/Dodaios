@@ -170,6 +170,11 @@ async def test_a_new_cloud_session_is_recorded_with_its_link(
         "https://devin.ai.example.com/sessions/abc",
         "https://user:pw@app.devin.ai/sessions/abc",
         "https://app.devin.ai/sessions/abc?token=secret",
+        "https://app.devin.ai:8443/sessions/abc",
+        "https://api.devin.ai/v3/organizations/example/attachments",
+        "https://api.devin.ai/sessions/abc",
+        "https://app.devin.ai/attachments/abc",
+        "https://app.devin.ai/sessions/",
     ],
 )
 async def test_an_unsafe_cloud_link_is_never_kept(
@@ -181,6 +186,32 @@ async def test_an_unsafe_cloud_link_is_never_kept(
     await cloud.run()
 
     assert cloud.state().cloud_url == ""
+
+
+async def test_a_cloud_attachment_does_not_replace_the_session_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cloud = _Cloud(
+        tmp_path,
+        monkeypatch,
+        offers={
+            "_meta": {
+                "attachmentUrl": "https://api.devin.ai/v3/organizations/example/attachments",
+                "url": _LINK,
+            }
+        },
+    )
+    cloud.consent_to_the_folder()
+
+    await cloud.run()
+
+    assert cloud.state().cloud_url == _LINK
+    cloud_links = [
+        notice.get("cloud_url")
+        for notice in cloud.notices()
+        if notice["kind"] == "devin_cloud_session"
+    ]
+    assert cloud_links == [_LINK]
 
 
 async def test_an_unpushed_folder_needs_the_persons_answer_before_anything_starts(

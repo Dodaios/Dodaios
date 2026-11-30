@@ -29,7 +29,7 @@ _NO_SAFE_MODE: Final[str] = "Devin offered no mode Dodaios can apply, so nothing
 
 #: Where a cloud session's page may live. Anything else is never opened.
 _LINK_HOSTS: Final[tuple[str, ...]] = ("app.devin.ai",)
-_LINK_SUFFIXES: Final[tuple[str, ...]] = (".devin.ai", ".devinenterprise.com")
+_LINK_SUFFIXES: Final[tuple[str, ...]] = (".devinenterprise.com",)
 #: Words in Devin's refusal that mean the account cannot start or go on.
 _ACCOUNT_LIMIT: Final[tuple[str, ...]] = (
     "credit",
@@ -160,13 +160,22 @@ class _ModeControl:
 
 
 def _safe_link(value: str) -> bool:
-    """An HTTPS page on Devin's own origin that carries no credential."""
+    """A credential-free Devin session page, never an API attachment URL."""
     try:
         parts = urlsplit(value)
         host = parts.hostname or ""
+        port = parts.port
     except ValueError:  # not a URL at all: nothing to open
         return False
-    if parts.scheme != "https" or "@" in parts.netloc or parts.query or parts.fragment:
+    if (
+        parts.scheme != "https"
+        or port not in {None, 443}
+        or "@" in parts.netloc
+        or parts.query
+        or parts.fragment
+        or not parts.path.startswith("/sessions/")
+        or len(parts.path) <= len("/sessions/")
+    ):
         return False
     return host in _LINK_HOSTS or host.endswith(_LINK_SUFFIXES)
 
