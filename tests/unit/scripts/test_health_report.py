@@ -196,7 +196,8 @@ def _git_repo(root, files: dict[str, bytes]):
 
 def test_collect_counts_a_function_in_a_bom_file(tmp_path):
     body = "def big():\n" + "    pass\n" * 250
-    _git_repo(tmp_path, {"dodaios/__init__.py": b"", "dodaios/m.py": b"\xef\xbb\xbf" + body.encode()})
+    bom = b"\xef\xbb\xbf"
+    _git_repo(tmp_path, {"dodaios/__init__.py": b"", "dodaios/m.py": bom + body.encode()})
     report = hr.collect(tmp_path, workers=1)
     assert report["functions_over_200_lines"]["count"] == 1
 
