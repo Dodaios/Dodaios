@@ -447,8 +447,9 @@ model is called for it.
 
 ### Replaying a lead turn
 
-The runner (`dodaios/rsi/bench/lead_replay.py`, `lead_cli.py`) gives the lead's
-CLI what a turn gave it, with the change under test applied:
+The runner (`dodaios/rsi/bench/lead_replay.py`) gives the lead's CLI what a turn
+gave it, with the change under test applied. `lead_cli.py` starts Claude Code,
+as described here; what differs on Codex follows below.
 
 - a task from the person's turns: the recorded system prompt and message, with
   the standing lines switched as the run's overlay says (`dodaios/rsi/lines.py`);
@@ -478,8 +479,60 @@ different models are no pair.
 
 What a replay cannot see: the CLI's own conversation on a resumed turn (the
 record names it, it is not part of the input), so a replay starts a fresh
-conversation with the recorded system prompt and message. Only Claude Code has a
-replay today; the domain's tasks wait on another lead CLI.
+conversation with the recorded system prompt and message.
+
+Claude Code and Codex have a replay (`lead_world.CLIS`). On another lead CLI the
+domain's tasks wait. A task from a recorded turn runs only while the lead is on
+the CLI it was recorded on.
+
+#### On Codex
+
+`dodaios/rsi/bench/lead_codex.py` starts `codex exec` with the flags that also
+isolate the lead's own turn (`codex_identity_args`) and gives it the same tool
+server as above. Codex asks nobody before a call, so the safeguards differ:
+
+- **No command and no change.** Eight of Codex's features are off
+  (`REPLAY_OFF`). Without `shell_tool` the model has no tool that runs a
+  command. Its `apply_patch` tool stays, and the read-only sandbox with the
+  approval policy `never` refuses every patch. No session is kept, and without
+  one a sub-agent does not start.
+- **The switches are checked, not trusted.** Codex stops before its first model
+  request on a feature it does not know, and with `--strict-config` on a setting
+  it does not know. But it can accept a switch and leave the feature on:
+  codex-cli 0.172 does that with `unified_exec`. So each round first asks
+  `codex features list` what is really off (`still_on`, no model call). If one
+  switch does not work, there is no replay and the report says which one.
+- **Only the plan pays.** Keys that could be billed per token are taken out of
+  the environment. The login file must also say that only the plan can be
+  billed (`codex_auth.only_bills_plan`). It is only read. Codex's own
+  `forced_login_method` is not used, because a login that does not match may be
+  signed out.
+- **The move costs no second request.** Codex shows a call before its answer. If
+  the answer came at once, Codex would ask the model again before it is stopped.
+  So the tool server holds every call the replay does not answer
+  (`replay_tools`, `--hold`). Against the stand-in below, a first move took one
+  model request with the hold and two without, and a brief after the kit two
+  instead of three. A model that looks through its tools in a script first, or
+  tries a patch, still makes more than one request in a replay. The budget
+  counts the replay as one call; what bounds all requests is the share of the
+  plan's windows.
+- **The instructions are in the message.** Codex gets them only when a
+  conversation is new. A turn recorded in a continued one does not hold them, so
+  it is not replayed and gives no brief template. On 2026-11-30 that was two of
+  the maintainer's five recorded Codex turns.
+
+This was measured on 2026-11-30 with codex-cli 0.172.0 on Windows, against a
+stand-in for the model API on 127.0.0.1, with an empty `CODEX_HOME` and no
+account, on `gpt-6-luna` and `gpt-6.2-astra`. A planted shell command, patch and
+sub-agent call each failed. The replay itself found a first move, a text answer
+and a brief after the kit. Other versions, models and systems were not measured;
+there, the checks above are what holds.
+
+What differs from the lead's own turn: the lead may have a shell, depending on
+the chat's permission mode, and the model is told about the read-only sandbox.
+Both arms of a comparison have the same limits, and a task whose right first
+move is one of Codex's own tools cannot score. Codex's stream names no model, so
+the check that the right model answered does nothing there.
 
 ### What a round may spend
 
@@ -492,9 +545,9 @@ a finished comparison asks nothing). What it may make is fixed in
 first_move and brief replays):
 
 - only on a subscription or a local model, never a key billed per token. For
-  the replays that means the lead's plan: Claude Code signed in, no API key in
-  its environment (it would bill that key per token), not cooling down after a
-  limit. Without that, no replay is built and the tasks wait;
+  the replays that means the lead's plan: its CLI signed in to the plan, no API
+  key in its environment (it would bill that key per token), not cooling down
+  after a limit. Without that, no replay is built and the tasks wait;
 - only while the person is away; a call is not started once they are back,
   nor once the backend lets go of the round (the app opens over the
   background service, or the backend stops);
@@ -1059,7 +1112,7 @@ There is no other control on purpose: the person only stops or undoes
 | Coding policy changes in `GET /api/self-improvement`, with the measurement that let them in | built |
 | The first_move domain's check, shared with the routing eval; its 226 seed tasks packaged and pinned to the YAML | built |
 | first_move tasks from the person's lead turns: corrected-then-accepted (can show a gain), accepted (guards) | built; taken in every round |
-| The replay of a lead turn on Claude Code: tools offered, none run, stopped at the first move; results reused per arm | built; other lead CLIs wait |
+| The replay of a lead turn on Claude Code or Codex: tools offered, none run, stopped at the first move; results reused per arm | built; not yet run in a learning round; other lead CLIs wait |
 | The budget of a round: as many calls as the work needs, 20 % of a usage window, never above 80 %, the old caps (8/24 to build, 40 replays) without a usage reading, a ceiling of 200 calls of one kind, only on the plan, only while away | built |
 | The line learner, and `FIRST_LINE` as the one learnable standing line | built |
 | The brief replay: a mined request in the pinned lead input, the kit and the folder look-ups answered from the repository at the task's commit, the hand-off scored | built |

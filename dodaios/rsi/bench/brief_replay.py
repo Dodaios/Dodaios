@@ -74,7 +74,7 @@ from dodaios.rsi.budget import Budget
 from . import brief, replay_tools
 from .at_commit import CommitFiles
 from .first_move import Move
-from .lead_replay import LeadInput, Platform, same_model
+from .lead_replay import LeadInput, Platform, instructions, same_model
 from .model import Measured, Task
 
 __all__ = [
@@ -130,6 +130,7 @@ class Template:
 
 def template_of(system: str, message: str) -> Template | str:
     """The template a recorded lead turn gives, or why it gives none."""
+    system, message = instructions(system, message)
     if not system.strip():
         return "the recorded turn has no system prompt"
     effort = _harness("EFFORT_LINE")
@@ -163,7 +164,7 @@ KitAnswer = Callable[[Task, CommitFiles, Mapping[str, Any]], str]
 #: What a read-only folder tool answers in the repository at a commit: the text and
 #: whether it is an error, or ``None`` when the call reaches outside the repository.
 LookAnswer = Callable[[CommitFiles, str, Mapping[str, Any]], "tuple[str, bool] | None"]
-#: Replays one turn, answering the calls ``serve`` answers (``lead_cli.ClaudeReplay``).
+#: Replays one turn, answering the calls ``serve`` answers (``lead_cli.Replay``).
 BriefDriver = Callable[..., Move]
 
 

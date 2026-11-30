@@ -6,10 +6,14 @@ only when everything a replay needs is there and paid for the right way:
 
 * a recorded lead turn: the newest one names the lead's CLI, model and effort
   and its chat, whose tool list the replay offers;
-* the lead runs on Claude Code (``lead_cli.RUNNERS``); other CLIs have no
-  replay yet;
+* the lead runs on a CLI that has a replay (:data:`CLIS`: Claude Code and
+  Codex);
 * the CLI is signed in to its plan and no API key reaches it (it would bill
-  that key per token instead), and the plan is not cooling down after a limit;
+  that key per token instead), and the plan is not cooling down after a limit.
+  On Codex the login file itself must say that only the plan can be billed
+  (``codex_auth.only_bills_plan``);
+* on Codex, every switch that keeps a replay from running anything works in the
+  installed version (``lead_codex.still_on``);
 * the app's tool list can be read (the replay offers it, ``replay_tools``).
 
 Without any of these there is no world, the first_move tasks wait, and nothing
@@ -29,21 +33,22 @@ import json
 import logging
 import subprocess
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
 from dodaios.core.paths import replay_workspace_dir
 from dodaios.core.process_utils import child_argv, child_creationflags
-from dodaios.rsi.budget import CEILING_CALLS, REPLAY_CALLS, Budget, Usage, plan_usage
+from dodaios.rsi.budget import CEILING_CALLS, REPLAY_CALLS, Budget, plan_usage
 
 from . import brief_world
 from .brief_replay import BriefWorld
-from .lead_cli import RUNNERS, ClaudeReplay
+from .lead_cli import ClaudeReplay, Replay
+from .lead_codex import CodexReplay, still_on
 from .lead_replay import FirstMoveWorld, Platform
 
-__all__ = ["Built", "build"]
+__all__ = ["CLIS", "Built", "build"]
 
 log = logging.getLogger(__name__)
 
@@ -62,11 +67,6 @@ class Built:
     brief_reason: str = ""
 
 
-def _usage() -> Usage | None:
-    """How full the lead's plan windows are (``budget.plan_usage``); ``None``: unreadable."""
-    return plan_usage("claude")
-
-
 def _cooling() -> bool:
     try:
         from dodaios.claude_auth_state import claude_auth_dead
@@ -76,6 +76,74 @@ def _cooling() -> bool:
     except Exception:  # broad-except: an unreadable state is a reason to wait
         log.debug("self-improvement: the plan's state could not be read", exc_info=True)
         return True
+
+
+def _claude_prefix() -> list[str]:
+    from dodaios.agent_chat.runner_cli import claude_argv_prefix
+
+    return claude_argv_prefix()
+
+
+def _claude_unfit(prefix: Sequence[str], env: dict[str, str]) -> str:
+    from dodaios.brain.background_policy import login_state
+
+    if any(env.get(name) for name in _KEY_VARS):
+        return "an API key reaches the lead's CLI; it would be billed per token"
+    if login_state("claude-cli") is not True:
+        return "the lead's CLI is not signed in to its plan"
+    if _cooling():
+        return "the lead's plan is cooling down after a limit"
+    return ""
+
+
+def _codex_prefix() -> list[str]:
+    from dodaios.agent_chat.runner_cli import codex_argv_prefix
+
+    return codex_argv_prefix()
+
+
+def _codex_cooling() -> bool:
+    try:
+        from dodaios.codex_auth_state import codex_needs_reauth
+        from dodaios.codex_quota_state import codex_in_quota_cooldown
+
+        return bool(codex_in_quota_cooldown() or codex_needs_reauth())
+    except Exception:  # broad-except: an unreadable state is a reason to wait
+        log.debug("self-improvement: the plan's state could not be read", exc_info=True)
+        return True
+
+
+def _codex_unfit(prefix: Sequence[str], env: dict[str, str]) -> str:
+    from dodaios.codex_auth import only_bills_plan
+
+    home = Path(env.get("CODEX_HOME") or Path.home() / ".codex")
+    if not only_bills_plan(home):
+        return "the lead's CLI is not signed in so that only its plan can be billed"
+    if _codex_cooling():
+        return "the lead's plan is cooling down after a limit"
+    broken = still_on(prefix, env)
+    return f"this version of the lead's CLI cannot be held back: {broken}" if broken else ""
+
+
+@dataclass(frozen=True, slots=True)
+class LeadCli:
+    """What a round has to know about a lead CLI before it replays on it."""
+
+    #: The account platform whose plan is billed and whose windows are read.
+    account: str
+    #: How the CLI is started.
+    prefix: Callable[[], list[str]]
+    #: Why it cannot be used now ("" when it can). Starts no turn.
+    unfit: Callable[[Sequence[str], dict[str, str]], str]
+    driver: type[Replay]
+
+
+#: The lead CLIs a replay can run. GLM's plan is Claude Code too, but bills its own
+#: key; it waits until its billing can be told apart from a per-token key.
+CLIS: Final[dict[str, LeadCli]] = {
+    "claude-cli": LeadCli("claude", _claude_prefix, _claude_unfit, ClaudeReplay),
+    "codex-cli": LeadCli("codex", _codex_prefix, _codex_unfit, CodexReplay),
+}
 
 
 def _version(prefix: list[str], env: dict[str, str]) -> str:
@@ -129,7 +197,8 @@ def build(
     if not newest:
         return Built(None, "no lead turn is on record yet")
     lead = newest[0]
-    if lead.cli not in RUNNERS:
+    cli = CLIS.get(lead.cli)
+    if cli is None:
         return Built(None, f"no replay for the lead's CLI ({lead.cli}) yet")
     if getattr(sys, "frozen", False):
         return Built(None, "this build cannot start the replay's tool server")
@@ -137,20 +206,15 @@ def build(
         from dodaios.agent_chat.runner_cli import (
             SILENT_TURN_REMINDER_ENV,
             _account_env,  # noqa: PLC2701 - the lead's own account environment
-            claude_argv_prefix,
         )
-        from dodaios.brain.background_policy import login_state
 
-        env = _account_env("claude")
-        prefix = claude_argv_prefix()
+        env = _account_env(cli.account)
+        prefix = cli.prefix()
     except Exception as exc:  # broad-except: no CLI or no account: no replay tonight
         return Built(None, f"the lead's CLI cannot start: {type(exc).__name__}")
-    if any(env.get(name) for name in _KEY_VARS):
-        return Built(None, "an API key reaches the lead's CLI; it would be billed per token")
-    if login_state("claude-cli") is not True:
-        return Built(None, "the lead's CLI is not signed in to its plan")
-    if _cooling():
-        return Built(None, "the lead's plan is cooling down after a limit")
+    unfit = cli.unfit(prefix, env)
+    if unfit:
+        return Built(None, unfit)
     try:
         rows = _tool_rows(lead.session_id, loop)
     except Exception:  # broad-except: without the tool list a replay would offer other tools
@@ -171,7 +235,7 @@ def build(
         cli_version=_version(prefix, env),
         tools=hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16],
     )
-    driver = ClaudeReplay(
+    driver = cli.driver(
         tools_file=tools_file,
         scratch=scratch,
         env=env,
@@ -183,7 +247,14 @@ def build(
     world = FirstMoveWorld(
         platform=platform,
         driver=driver,
-        budget=Budget(CEILING_CALLS, fallback=cap, usage=_usage, idle=idle, halted=halted),
+        budget=Budget(
+            CEILING_CALLS,
+            fallback=cap,
+            # How full the lead's plan windows are; ``None``: unreadable.
+            usage=lambda: plan_usage(cli.account),
+            idle=idle,
+            halted=halted,
+        ),
         offered=frozenset(str(row["name"]) for row in rows),
         recorded=turns.turn,
     )
