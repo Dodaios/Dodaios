@@ -1752,6 +1752,17 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       const text = str(p.text);
       const kind = str(p.kind);
       if (!text && !kind) return base;
+      if (kind === "call_recap" && p.call_id) {
+        const index = base.items.findIndex((item) =>
+          item.type === "notice" && item.kind === kind && item.data.call_id === p.call_id);
+        if (index >= 0) {
+          const card = base.items[index] as NoticeItem;
+          if (p.status === "pending") return base;
+          return { ...base, items: replaceAt(base.items, index, {
+            ...card, text, status: str(p.status), data: p as Record<string, unknown>,
+          }) };
+        }
+      }
       if (kind === "approval_rule") {
         // A rule saved from an approval card patches that card, never a row of its own.
         const rule = parseSavedRule(p as Record<string, unknown>);

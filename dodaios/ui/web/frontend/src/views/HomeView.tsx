@@ -81,7 +81,7 @@ export function HomeView() {
     startNewTextChat();
   };
   return (
-    <div className="flex h-full min-h-0" data-testid="home-view">
+    <div className="home-view flex h-full min-h-0" data-testid="home-view">
       <div ref={home} className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid="home-conversation-column">
         {placed && createPortal(<AssistantChat />, conversation)}
       </div>

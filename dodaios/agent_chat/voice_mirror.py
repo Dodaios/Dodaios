@@ -23,6 +23,7 @@ agents have no microphone.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from typing import Any, Final
@@ -36,7 +37,9 @@ SURFACE: Final[str] = "jarvis"
 class VoiceChatMirror:
     """Bus subscriber that files voice turns into the Jarvis chat."""
 
-    def __init__(self, get_service: Callable[[], Any | None]) -> None:
+    def __init__(self, get_service: Callable[[], Any | None], session_store: Any = None) -> None:
+        self._sessions = session_store
+        self._summaries: set[asyncio.Task[None]] = set()
         self._get_service = get_service
         self._attached = False
 
@@ -45,9 +48,16 @@ class VoiceChatMirror:
         if self._attached:
             return
         try:
-            from dodaios.core.events import VoiceTurnCompleted
+            from dodaios.core.events import (
+                VoiceSessionEnded,
+                VoiceSessionStarted,
+                VoiceTurnCompleted,
+            )
 
             bus.subscribe(VoiceTurnCompleted, self._on_turn)
+            if self._sessions is not None:
+                bus.subscribe(VoiceSessionStarted, self._on_start)
+                bus.subscribe(VoiceSessionEnded, self._on_end)
         except Exception as exc:  # noqa: BLE001 — mirroring must never break boot
             log.warning("voice chat mirror could not attach: %s", exc)
             return
@@ -86,6 +96,31 @@ class VoiceChatMirror:
             )
         except Exception as exc:  # noqa: BLE001 — an observer must never break a turn
             log.warning("voice chat mirror skipped a turn: %s", exc)
+
+    async def _on_start(self, event: Any) -> None:
+        svc = self._get_service()
+        if not svc or not event.session_id or svc.voice_session_continued:
+            return
+        target = self._target_session(svc, event.session_id, event)
+        if target:
+            svc.pin_voice_call(event.session_id, target.session_id)
+
+    async def _on_end(self, event: Any) -> None:
+        from dodaios.sessions.constants import HANGUP_DESKTOP_FALLBACK, HANGUP_REALTIME_FALLBACK
+
+        if event.hangup_reason in (HANGUP_DESKTOP_FALLBACK, HANGUP_REALTIME_FALLBACK):
+            return
+        svc = self._get_service()
+        chat_id = svc.voice_call_chat(event.session_id) if svc else None
+        if not chat_id:
+            return
+        if not svc.store.claim_voice_turn(f"call-recap:{event.session_id}", chat_id):
+            return
+        from dodaios.agent_chat.call_recap import post_call_recap
+
+        job = asyncio.create_task(post_call_recap(svc, self._sessions, chat_id, event))
+        self._summaries.add(job)
+        job.add_done_callback(self._summaries.discard)
 
     @staticmethod
     def _target_session(svc: Any, call_id: str = "", event: Any = None) -> Any | None:
