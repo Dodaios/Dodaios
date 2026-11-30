@@ -180,7 +180,7 @@ def _server_root(cfg: Any) -> str:
     ollama = providers.get("ollama") if isinstance(providers, dict) else None
     override = str(getattr(ollama, "base_url", "") or "")
     if override:
-        from dodaios.plugins.brain.ollama import normalize_server_root
+        from dodaios.core.ollama_endpoint import normalize_server_root
 
         return normalize_server_root(override)
     from dodaios.brain.ollama_pull import server_root

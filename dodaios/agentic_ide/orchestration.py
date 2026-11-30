@@ -21,6 +21,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from dodaios.core.protocols import CodingSessionGateway
+from dodaios.core.workspace_view import VIEW_CHAT, VIEW_GRID
 from dodaios.live.state import LiveLedger
 
 from .awareness import snapshot
@@ -42,7 +43,6 @@ from .session import (
     terminals_added_event,
 )
 from .workspace_catalog import project_graph
-from .workspace_view import VIEW_CHAT, VIEW_GRID
 
 
 def _matches(reference: str, *values: str) -> bool:

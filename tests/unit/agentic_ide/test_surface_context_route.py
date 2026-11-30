@@ -145,7 +145,7 @@ def test_the_pydantic_literal_still_matches_the_source_of_truth() -> None:
     """
     from typing import get_args
 
-    from dodaios.agentic_ide.workspace_view import WORKSPACE_VIEWS
+    from dodaios.core.workspace_view import WORKSPACE_VIEWS
 
     assert set(get_args(agentic_ide_routes.WorkspaceViewName)) == set(WORKSPACE_VIEWS)
 

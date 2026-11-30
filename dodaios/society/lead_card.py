@@ -30,7 +30,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
-from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME
+from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
 from .capabilities import CapabilityRow
 from .roster import LEAD_AGENT_ID, AgentRecord

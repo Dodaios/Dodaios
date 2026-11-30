@@ -311,7 +311,8 @@ async def run_owned_routine(
     if service is None:
         raise RuntimeError("The canonical chat service is unavailable")
     from dodaios.agent_chat.effort import default_effort
-    from dodaios.agent_chat.proactive_checks import NOTHING, precheck_skip
+    from dodaios.agent_chat.proactive_checks import precheck_skip
+    from dodaios.core.proactive_markers import NOTHING
 
     skipped = await precheck_skip(runtime, service, tags)
     if skipped:

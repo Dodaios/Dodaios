@@ -35,16 +35,13 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
+from dodaios.core.profile_vocabulary import BOOL_FIELDS, CANONICAL_FIELDS, LIST_FIELDS
+
 # Single source of truth for the writable field vocabulary + field shapes,
 # shared with the brain's update_profile tool so the inline editor and the brain
 # can never drift on what is writable (the BUG-008 enum-drift class). The parity
 # with the UI's CLUSTER_FIELD_KEYS is pinned by test_profile_update.py.
-from dodaios.plugins.tool.profile_update import (
-    _BOOL_FIELDS,
-    _CANONICAL_FIELDS,
-    _LIST_FIELDS,
-    _coerce_bool,
-)
+from dodaios.plugins.tool.profile_update import _coerce_bool
 
 log = logging.getLogger(__name__)
 
@@ -540,15 +537,15 @@ async def patch_field(request: Request, body: FieldEditBody) -> dict[str, Any]:
     value = body.value
 
     # Validate against the shared allow-list — never write an unknown field.
-    if cluster not in _CANONICAL_FIELDS:
+    if cluster not in CANONICAL_FIELDS:
         raise HTTPException(status_code=400, detail=f"Unknown cluster {cluster!r}.")
-    if field not in _CANONICAL_FIELDS[cluster]:
+    if field not in CANONICAL_FIELDS[cluster]:
         raise HTTPException(
             status_code=400,
             detail=f"Unknown field {field!r} for cluster {cluster!r}.",
         )
 
-    is_list = (cluster, field) in _LIST_FIELDS
+    is_list = (cluster, field) in LIST_FIELDS
 
     # The operation must match the field shape (a set on a list would clobber it
     # into a scalar; an append on a scalar makes no sense).
@@ -569,7 +566,7 @@ async def patch_field(request: Request, body: FieldEditBody) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="Missing 'value'.")
 
     # Coerce the boolean fields (emoji_ok) from the string the UI may send.
-    if op == "set" and (cluster, field) in _BOOL_FIELDS:
+    if op == "set" and (cluster, field) in BOOL_FIELDS:
         coerced = _coerce_bool(value)
         if coerced is None:
             raise HTTPException(

@@ -27,8 +27,9 @@ from pathlib import Path
 from typing import Any, Final
 
 from dodaios.core.protocols import ToolResult
+from dodaios.core.reply_policy import REPLY_POLICY_SCHEMA
 
-from .communication import REPLY_POLICY_SCHEMA, reply_policy, select_reply_policy
+from .communication import reply_policy, select_reply_policy
 from .delivery import incoming_context
 from .display_name import display_name
 from .events import MsgType

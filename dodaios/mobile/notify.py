@@ -250,7 +250,7 @@ def install(bus: Any, *, config: Any = None) -> MobilePushNotifier:
         _CONFIG = config
     current = notifier()
     try:
-        from dodaios.agent_chat.attention import AgentAttentionChanged
+        from dodaios.core.events import AgentAttentionChanged
 
         bus.subscribe(AgentAttentionChanged, current.on_attention)
     except Exception:  # noqa: BLE001 — without the attention module there is nothing to carry
@@ -273,7 +273,8 @@ def _lead_id() -> str | None:
 def _assistant_name() -> str:
     """What the person calls the assistant (from the wake phrase), or a neutral word."""
     try:
-        from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME, resolve_assistant_name
+        from dodaios.brain.assistant_name import resolve_assistant_name
+        from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
         return resolve_assistant_name(_CONFIG) if _CONFIG is not None else DEFAULT_ASSISTANT_NAME
     except Exception:  # noqa: BLE001 — the neutral word is a fine title

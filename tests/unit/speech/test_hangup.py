@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from dodaios.core.hangup_signal import END_CALL_SIGNAL
 from dodaios.speech.hangup import (
-    END_CALL_SIGNAL,
     HANGUP_RE,
     HangupConfirmation,
     contains_end_signal,

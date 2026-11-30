@@ -2864,7 +2864,7 @@ async def set_provider_base_url(
         if keeps_openai_base:
             cleaned = cleaned.rstrip("/").replace("://0.0.0.0", "://localhost", 1)
         else:
-            from dodaios.plugins.brain.ollama import normalize_server_root
+            from dodaios.core.ollama_endpoint import normalize_server_root
 
             cleaned = normalize_server_root(cleaned)
     from dodaios.core import config_writer

@@ -40,12 +40,12 @@ from typing import TYPE_CHECKING, Any
 # The single source of truth for what may be written and how it is typed —
 # shared with the brain's update_profile tool and the REST editor so the three
 # writers can never disagree about the vocabulary (the BUG-008 enum-drift
-# class). profile_routes.py imports the same private names.
-from dodaios.plugins.tool.profile_update import (
-    _BOOL_FIELDS,
-    _CANONICAL_FIELDS,
-    _DO_NOT_RECORD,
-    _LIST_FIELDS,
+# class).
+from dodaios.core.profile_vocabulary import (
+    BOOL_FIELDS,
+    CANONICAL_FIELDS,
+    DO_NOT_RECORD,
+    LIST_FIELDS,
 )
 
 if TYPE_CHECKING:
@@ -158,7 +158,7 @@ def _violates_privacy(value: Any, evidence: str) -> bool:
     phrased.
     """
     haystack = f"{value} {evidence}".casefold()
-    return any(term in haystack for term in _DO_NOT_RECORD)
+    return any(term in haystack for term in DO_NOT_RECORD)
 
 
 # ----------------------------------------------------------------------
@@ -353,7 +353,7 @@ def extract_profile_facts(text: str) -> tuple[ProfileFact, ...]:
     def add(cluster: str, field: str, value: Any, evidence: str) -> None:
         # Defence in depth: never emit a field the canonical map does not own,
         # even if a pattern above is edited to name one.
-        if field not in _CANONICAL_FIELDS.get(cluster, frozenset()):
+        if field not in CANONICAL_FIELDS.get(cluster, frozenset()):
             log.debug("profile_capture: pattern named unknown field %s.%s", cluster, field)
             return
         if _violates_privacy(value, evidence):
@@ -450,9 +450,9 @@ async def apply_profile_facts(
             # value the list already holds, set() skips an unchanged scalar, and
             # both answer "did this change anything". Re-stating "call me Chef"
             # therefore writes nothing and publishes nothing.
-            if key in _LIST_FIELDS:
+            if key in LIST_FIELDS:
                 changed = profile.append_list(fact.cluster, fact.field, fact.value)
-            elif key in _BOOL_FIELDS:
+            elif key in BOOL_FIELDS:
                 changed = profile.set(fact.cluster, fact.field, bool(fact.value))
             else:
                 changed = profile.set(fact.cluster, fact.field, fact.value)
@@ -487,7 +487,7 @@ async def apply_profile_facts(
                         subject="user",
                         cluster=fact.cluster,
                         field=fact.field,
-                        operation="append" if (fact.cluster, fact.field) in _LIST_FIELDS else "set",
+                        operation="append" if (fact.cluster, fact.field) in LIST_FIELDS else "set",
                         confidence=1.0,
                         evidence=fact.evidence,
                     )

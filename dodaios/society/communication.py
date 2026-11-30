@@ -8,17 +8,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from dodaios.core.reply_policy import REPLY_POLICIES
+
 from .events import MsgType, SocietyEnvelope
 
-REPLY_POLICIES = ("none", "on_error", "always")
-REPLY_POLICY_SCHEMA: dict[str, Any] = {
-    "type": "string",
-    "enum": list(REPLY_POLICIES),
-    "description": (
-        "none: information or an explicitly silent task; on_error: only blockers "
-        "reported; always: a question, requested result or decision."
-    ),
-}
 
 def select_reply_policy(value: Any, kind: MsgType) -> str:
     """Validate tool input, preserving compatible defaults for older callers."""

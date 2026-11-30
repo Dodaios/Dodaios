@@ -207,8 +207,8 @@ def test_persona_ends_with_the_ending_the_call_section() -> None:
     """The realtime path cuts ``ENDING THE CALL`` to the end of the text, so the
     section must be the last one; the legacy sentinel is gone."""
     from dodaios.brain.persona_loader import invalidate_cache, load_persona_prompt
+    from dodaios.core.hangup_signal import END_CALL_SIGNAL
     from dodaios.realtime.session import _realtime_persona
-    from dodaios.speech.hangup import END_CALL_SIGNAL
 
     invalidate_cache()
     try:

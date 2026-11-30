@@ -89,8 +89,7 @@ async def _resolve_artifact(job_id: str, rest: str) -> DelegateRecord | str:
 
 def _find_artifact_file(name: str, since_ms: int) -> str:
     """The newest deliverable called ``name`` a mission wrote after ``since_ms``."""
-    from dodaios.core.paths import repo_root
-    from dodaios.missions.isolation.worktree import resolve_readable_outputs_roots
+    from dodaios.core.paths import repo_root, resolve_readable_outputs_roots
 
     best: tuple[float, str] = (0.0, "")
     for root in resolve_readable_outputs_roots(repo_root()):
@@ -131,9 +130,8 @@ async def _resolve_ledger(job_id: str) -> Resolved:
             record.test_result = str(job.meta.get("test_result") or record.test_result)
         return record
     if job.kind == "ide_submission" and job.target.startswith("thread:"):
-        from dodaios.orchestrator.verification.verdict import for_job
-
         from dodaios.briefs.acceptance import with_done_when
+        from dodaios.orchestrator.verification.verdict import for_job
 
         recorded = await asyncio.to_thread(for_job, job_id)
         # The order's own done-when points, checked when the turn ended

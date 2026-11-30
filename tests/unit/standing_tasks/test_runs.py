@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from dodaios.agent_chat import proactive, proactive_checks
-from dodaios.agent_chat.proactive_checks import NOTHING
 from dodaios.brain.background_policy import BackgroundDeferred
+from dodaios.core.proactive_markers import NOTHING
 from dodaios.standing_tasks import service, work_order
 from dodaios.standing_tasks.models import (
     MAX_INTERVAL_MIN,

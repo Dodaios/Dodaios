@@ -33,7 +33,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME, resolve_assistant_name
+from dodaios.brain.assistant_name import resolve_assistant_name
+from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
 log = logging.getLogger(__name__)
 

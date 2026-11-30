@@ -21,7 +21,8 @@ import logging
 import re
 from typing import Any, Final
 
-from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME, resolve_assistant_name
+from dodaios.brain.assistant_name import resolve_assistant_name
+from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
 from .roster import LEAD_AGENT_ID
 

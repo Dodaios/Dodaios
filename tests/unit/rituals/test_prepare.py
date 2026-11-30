@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from dodaios.agent_chat.proactive_checks import QUIET_TAG
+from dodaios.core.proactive_markers import QUIET_TAG
 from dodaios.rituals import prepare, service
 from dodaios.rituals.models import TAG_PREFIX, RitualError
 from dodaios.rituals.store import get_store
