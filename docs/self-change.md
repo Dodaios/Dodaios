@@ -1,14 +1,16 @@
 # Safe self-improvement
 
 Every change the assistant makes to its own behaviour is recorded, checked
-before it counts, and can be undone. The owner decides everything that defines
-who the assistant is or how it is judged.
+before it counts, and can be undone. The assistant may not change what defines
+who it is or how it is judged. Nothing asks the owner for approval: they can keep
+or undo what is in effect.
 
 ```
  propose ──> gate ──> trial ──> live
               │         └────> reverted (one click, exact previous text)
               ├─ fail ──────> blocked (never applied, one written notice)
-              └─ core / unverified ──> proposed (waits for the owner)
+              ├─ core ──────> blocked (never applied, one written notice)
+              └─ unverified > proposed (never applied, no notice)
 ```
 
 A change of a **measured surface** (today: a parameter) takes another path. No
@@ -21,8 +23,8 @@ one is asked, and no check of its wording lets it in: the benchmark decides
                 └──decline──> blocked (never applied)
 ```
 
-- **candidate**: recorded, not applied, waits for its measurement. The owner
-  cannot approve it: no approval stands in for a measurement.
+- **candidate**: recorded, not applied, waits for its measurement. Nothing
+  stands in for that.
 - **admit**: the kernel's gate found it better on the tasks it decides on. It is
   applied on trial, and only while the assistant is still in the state the
   evidence was measured against. If another change went in meanwhile, nothing
@@ -68,9 +70,10 @@ Offline, no model call, never on the live state:
 
 A check answers `pass`, `fail` or `unavailable`. `fail` blocks the change.
 `unavailable` (no golden set in this build, no tests named, a surface without
-a check) does not block it, but it is not trusted: it waits for the owner.
+a check) does not block it, but it is not trusted: it is recorded, never
+applied, and nobody is asked or told.
 
-## Core changes need the owner
+## Core changes are refused
 
 A change is core when it touches the persona, a safety, trust or provider
 setting, the provider lock, evaluation code or the golden set, the judges, the
@@ -80,18 +83,22 @@ asking"). A coding policy that would tell coding agents something is core too,
 unless its text is made only of the fixed lines written in the code
 (`LINES` in `dodaios/rsi/mining.py`): those go on trial by themselves and the
 selector's gate decides (`docs/rsi-policy-selector.md`). A core change is
-recorded as `proposed` and applied only after the owner approves it on the
-Trust page (Self-changes). No gate result stands in for that.
+recorded as `blocked` and never applied. No gate result lets it in, and there is
+no approval. The owner is told that it was refused and why. Who wants it makes
+the change themselves, outside this registry.
+
+Earlier versions asked the owner. A change that was still waiting then stays in
+the list as `proposed` ("Not applied"). Nothing can apply it any more.
 
 ## Tamper-proof
 
 - The agent's tools get no route into the registry: nothing records a result,
   approves, grades or edits the audit. The owner routes
-  (`/api/self-change/*`) only approve, refuse, keep and roll back.
+  (`/api/self-change/*`) only keep and roll back what is in effect.
 - The `evaluations` and `history` tables refuse `UPDATE` and `DELETE` (triggers);
   a recorded change cannot be deleted.
 - Every step is also written to the owner's audit log (`dodaios/trust/audit.py`,
-  hash chained), with the author and, for owner decisions, the approval.
+  hash chained), with the author and, for a keep or roll back, the owner's click.
 
 ## Rollback
 
@@ -103,5 +110,6 @@ self-build changes are reverted through the self-build ledger's own undo.
 ## What the owner sees
 
 Settings, Trust and privacy, Self-changes: each change with state, reason,
-author, version, diff and regression result, with Approve / Refuse / Keep /
-Roll back, and "Revert every self-change from the last hour, day or 7 days".
+author, version, diff and regression result, with Keep / Roll back for what is
+in effect, and "Revert every self-change from the last hour, day or 7 days". A
+candidate is shown as "Being measured".

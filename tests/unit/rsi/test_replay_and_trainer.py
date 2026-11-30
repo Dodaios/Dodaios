@@ -580,18 +580,20 @@ def test_a_mined_line_is_measured_like_any_candidate(world):
 
 
 def test_a_candidate_the_owner_let_in_by_hand_is_still_claimed_before_its_data(world):
-    block = "Run `make check` before you commit."  # not a fixed line: the owner's call
-    change = world.registry.propose(
-        trainer.Trainer._draft(
-            target_for(CELL, CANDIDATE),
-            Policy(domain_block=block, hold=True),
-            "by hand",
-        )
-    )
-    assert change.state.value == "proposed"
-    assert "it changes what coding agents are told" in change.core_reasons
-    world.registry.approve(change.id)
+    # What an earlier version left behind, where the owner could approve such a text.
+    block = "Run `make check` before you commit."  # not a fixed line: refused today
+    candidate = Policy(domain_block=block, hold=True)
+    world.policies.write(target_for(CELL, CANDIDATE), candidate.to_text())
 
     assert world.trainer.consider(CELL) == "trial goes on"
     [claim] = world.trainer.claims()
     assert (claim["branch"], claim["target"]) == ("B", "p")
+
+
+def test_a_refused_candidate_is_not_proposed_again_at_every_verdict(world):
+    candidate = Policy(domain_block="Run `make check` before you commit.", hold=True)
+    draft = trainer.Trainer._draft(target_for(CELL, CANDIDATE), candidate, "a reason")
+    assert not world.trainer._already_proposed(CELL, candidate)
+    assert world.registry.propose(draft).state.value == "blocked"
+    assert world.trainer._already_proposed(CELL, candidate)
+    assert not world.trainer._already_proposed(CELL, Policy(p_max=1, hold=True))

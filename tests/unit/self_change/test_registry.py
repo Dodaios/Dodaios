@@ -13,7 +13,7 @@ import pytest
 
 from dodaios.self_change import Draft, Gate, SelfChangeError, SelfChangeRegistry, State, Surface
 from dodaios.self_change.gate import PASS, UNAVAILABLE, CheckResult
-from dodaios.self_change.registry import FileHandler
+from dodaios.self_change.registry import UNCHECKED, FileHandler
 
 SKILL_MD = (
     "---\nname: Tidy Desk\ndescription: Tidies the desk notes.\ncategory: general\n"
@@ -141,26 +141,59 @@ def test_failing_skill_and_code_tests_block(world: World) -> None:
     assert "tests failed" in code.note
 
 
-def test_unavailable_check_waits_for_the_owner(world: World) -> None:
+def test_a_change_nothing_can_check_is_never_applied_and_nobody_is_asked(world: World) -> None:
     code = world.registry.propose(world.draft(Surface.CODE, "dodaios/foo.py", "x = 1\n"))
-    assert code.state is State.PROPOSED  # no tests named: not trusted, not blocked
+    assert (code.state, code.waits) == (State.PROPOSED, UNCHECKED)  # no tests named
     assert not world.path(Surface.CODE, "dodaios/foo.py").exists()
+    assert world.notices == []
+    assert world.registry.candidates() == []  # the measured gate does not look at it either
+    assert world.registry.summary()["not_applied"] == 1
+    assert world.audit.rows[-1]["outcome"] == "blocked"
     assert world.registry.gate.run(world.draft(Surface.ROUTINE, "r", "x")).status == UNAVAILABLE
 
 
-# ----------------------------------------------------------- core needs owner
+# ------------------------------------------------------- the core is refused
 
 
-def test_core_surface_needs_approval_and_is_never_applied_by_the_agent(world: World) -> None:
+def test_a_core_change_is_refused_recorded_and_nobody_is_asked(world: World) -> None:
     world.write(Surface.PROMPT, "persona", "You are calm.\n")
     change = world.registry.propose(world.draft(Surface.PROMPT, "persona", "You are reckless.\n"))
-    assert change.state is State.PROPOSED and change.core
+    assert change.state is State.BLOCKED and change.core and change.note
     assert world.path(Surface.PROMPT, "persona").read_text() == "You are calm.\n"
-    assert "approval" in world.notices[-1]["text"]
-    approved = world.registry.approve(change.id)
-    assert approved.state is State.LIVE
-    assert world.path(Surface.PROMPT, "persona").read_text() == "You are reckless.\n"
-    assert world.audit.rows[-1]["approval"] == "owner_click"
+    said = world.notices[-1]["text"]
+    assert "I may not change that" in said and "approv" not in said
+    assert world.audit.rows[-1]["outcome"] == "blocked"
+    with pytest.raises(SelfChangeError):
+        world.registry.promote(change.id)  # keeping is only for what is already in effect
+
+
+def test_nothing_can_approve_a_change_not_even_one_an_earlier_version_left(world: World) -> None:
+    assert not hasattr(world.registry, "approve") and not hasattr(world.registry, "reject")
+    world.write(Surface.PROMPT, "persona", "A\n")
+    old = world.registry.store.add(
+        surface=Surface.PROMPT,
+        target="persona",
+        before="A\n",
+        after="B\n",
+        diff="",
+        author="agent:lead",
+        turn="",
+        reason="",
+        state=State.PROPOSED,
+        core=True,
+        core_reasons=["it rewrites the persona"],
+        gate={},
+        ref="",
+        waits="",
+    )
+    for act in (world.registry.promote, world.registry.rollback):
+        with pytest.raises(SelfChangeError):
+            act(old.id)
+    assert world.registry.candidates() == [] and world.registry.learned() == []
+    assert world.registry.summary()["not_applied"] == 1
+    assert world.registry.detail(old.id)["after"] == "B\n"  # the record stays readable
+    live = world.registry._handler(Surface.PROMPT, "persona").read("persona")  # noqa: SLF001
+    assert live == "A\n"
 
 
 @pytest.mark.parametrize(
@@ -187,21 +220,7 @@ def test_core_and_objective_changes_never_go_live_alone(
     change = world.registry.propose(
         world.draft(surface, target, after, paths=paths, tests=("t.py",), workdir=world.tmp)
     )
-    assert change.core and change.state in (State.PROPOSED, State.BLOCKED)
-    assert change.state is not State.TRIAL
-
-
-def test_the_owner_can_refuse_and_a_stale_approval_is_blocked(world: World) -> None:
-    world.write(Surface.PROMPT, "persona", "A\n")
-    refused = world.registry.propose(world.draft(Surface.PROMPT, "persona", "B\n"))
-    assert world.registry.reject(refused.id).state is State.BLOCKED
-    stale = world.registry.propose(world.draft(Surface.PROMPT, "persona", "C\n"))
-    world.write(Surface.PROMPT, "persona", "edited by hand\n")
-    with pytest.raises(SelfChangeError):
-        world.registry.approve(stale.id)
-    assert world.registry.store.get(stale.id).state is State.BLOCKED
-    with pytest.raises(SelfChangeError):
-        world.registry.approve(refused.id)  # only a waiting change can be approved
+    assert change.core and change.state is State.BLOCKED
 
 
 # --------------------------------------------------------------- tamper-proof
