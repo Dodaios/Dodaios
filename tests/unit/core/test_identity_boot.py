@@ -172,7 +172,7 @@ def test_the_desktop_mirror_keeps_a_folder_under_its_earlier_name(
 def test_the_deliverables_folder_keeps_a_folder_under_its_earlier_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dodaios.missions.kontrollierer.deliverable import resolve_deliverables_dir
+    from dodaios.missions.controller.deliverable import resolve_deliverables_dir
 
     home = tmp_path / "home"
     (home / "Downloads").mkdir(parents=True)

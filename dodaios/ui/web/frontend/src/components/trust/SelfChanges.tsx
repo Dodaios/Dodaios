@@ -18,7 +18,8 @@ const WINDOWS = [
   { id: "week", ms: 7 * 24 * HOUR },
 ] as const;
 
-type Action = "approve" | "reject" | "keep" | "rollback";
+/** Nothing asks for approval: what is in effect can be kept or undone, and that is all. */
+type Action = "keep" | "rollback";
 
 /** Settings, Trust and privacy, Self-changes: what the assistant changed in itself, with one-click undo. */
 export function SelfChanges() {
@@ -75,13 +76,13 @@ export function SelfChanges() {
 
   const decide = (row: SelfChange, action: Action) => (
     <Button
-      variant={action === "approve" ? "default" : "outline"}
+      variant="outline"
       size="sm"
       disabled={busy !== null}
       data-testid={`self-change-${action}`}
       onClick={() => void act(row.id, () => decideSelfChange(row.id, action))}
     >
-      {t(`trust.page.change_${action === "reject" ? "refuse" : action}`)}
+      {t(`trust.page.change_${action}`)}
     </Button>
   );
 
@@ -94,11 +95,12 @@ export function SelfChanges() {
           <>
             <p className="mt-3 text-xs text-muted-foreground" data-testid="self-changes-counts">
               {fill(t("trust.page.changes_counts"), {
-                waiting: summary.waiting,
+                candidates: summary.candidates,
                 trial: summary.on_trial,
                 live: summary.live,
                 reverted: summary.reverted,
                 blocked: summary.blocked,
+                not_applied: summary.not_applied,
               })}
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-foreground-secondary">
@@ -139,6 +141,7 @@ export function SelfChanges() {
           <ul className="mt-4 divide-y divide-border rounded-lg border border-border" data-testid="self-change-list">
             {rows.map((row) => {
               const active = row.state === "trial" || row.state === "live";
+              const candidate = row.state === "proposed" && row.waits === "measurement";
               const why = row.core_reasons.join("; ") || row.note;
               const checks = row.gate.checks ?? [];
               return (
@@ -155,9 +158,9 @@ export function SelfChanges() {
                         {fill(t("trust.page.change_by"), { author: row.author, version: row.version })} ·{" "}
                         {new Date(row.created_ms).toLocaleString()}
                       </p>
-                      {row.state === "proposed" && (
+                      {row.state === "proposed" && !candidate && why && (
                         <p className="m-0 text-xs text-foreground-secondary">
-                          {fill(t("trust.page.change_needs_owner"), { why })}
+                          {fill(t("trust.page.change_not_applied"), { why })}
                         </p>
                       )}
                       {row.state === "blocked" && row.note && (
@@ -168,16 +171,10 @@ export function SelfChanges() {
                       className="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-foreground-secondary"
                       data-testid="self-change-state"
                     >
-                      {t(`trust.page.state_${row.state}`)}
+                      {t(`trust.page.state_${candidate ? "candidate" : row.state}`)}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {row.state === "proposed" && (
-                      <>
-                        {decide(row, "approve")}
-                        {decide(row, "reject")}
-                      </>
-                    )}
                     {row.state === "trial" && decide(row, "keep")}
                     {active && decide(row, "rollback")}
                     <Button

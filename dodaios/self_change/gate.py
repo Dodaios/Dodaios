@@ -11,7 +11,7 @@ A check answers one of three things:
 ``fail``         a regression or a defect: the change is blocked and never applied.
 ``unavailable``  the check could not run (no golden set in this build, no tests
                  named for a code change). The change is not blocked, but it is
-                 not trusted either: it waits for the owner.
+                 not trusted either: it is never applied.
 
 A surface without any check is ``unavailable``: the gate fails closed.
 """

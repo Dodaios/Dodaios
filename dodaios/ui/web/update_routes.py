@@ -1163,8 +1163,8 @@ def _running_missions(request: Request | None) -> list[str]:
     """IDs of the missions an app quit would kill right now (empty on doubt)."""
     if request is None:
         return []
-    kontrollierer = getattr(request.app.state, "kontrollierer", None)
-    list_running = getattr(kontrollierer, "running_mission_ids", None)
+    controller = getattr(request.app.state, "kontrollierer", None)
+    list_running = getattr(controller, "running_mission_ids", None)
     if not callable(list_running):
         return []
     try:

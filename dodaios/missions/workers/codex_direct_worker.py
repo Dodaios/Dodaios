@@ -12,7 +12,7 @@ event format (``thread.started`` / ``turn.started`` / ``item.completed``
 / ``turn.completed`` JSONL frames instead of Anthropic's
 ``system`` / ``assistant`` / ``result`` shape). Translates the Codex
 events into the WorkerProtocol's Claude-shaped events so the
-Kontrollierer/Critic loop does not have to know which CLI produced the
+Controller/Critic loop does not have to know which CLI produced the
 trace.
 
 Spawn discipline mirrors :class:`ClaudeDirectWorker`:
@@ -198,7 +198,7 @@ def _build_codex_env(env: dict[str, str], *, oauth_available: bool) -> dict[str,
 
 
 # Anthropic-flavoured model aliases the MissionDecomposer emits as a
-# legacy default (`kontrollierer/decomposer.py:57` -> `model: str = "sonnet"`).
+# legacy default (`controller/decomposer.py:57` -> `model: str = "sonnet"`).
 # Codex with a ChatGPT account rejects these with HTTP 400 -- "The
 # 'sonnet' model is not supported when using Codex with a ChatGPT
 # account." Live repro 2026-05-18 mission_019e3c52-0acd. The
@@ -447,7 +447,7 @@ class CodexDirectWorker:
     Conforms to ``WorkerProtocol`` structurally (no inheritance -- see
     ``dodaios/missions/workers/base.py``). Yields ``ClaudeSystemInit``,
     ``ClaudeAssistantMessage``, and ``ClaudeResult`` so the existing
-    Kontrollierer / Critic loop works unchanged. Codex's native event
+    Controller / Critic loop works unchanged. Codex's native event
     types (``thread.started``, ``item.completed``, ``turn.completed``)
     are translated in-line so the rest of the codebase stays
     CLI-agnostic.

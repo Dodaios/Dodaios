@@ -40,6 +40,7 @@ from dodaios.missions.capacity import (
     decide_route,
     paid_api_fallback_enabled,
 )
+from dodaios.missions.controller.decomposer import MissionPlan, Step
 from dodaios.missions.critic.verdict import REQUIRED_AXES, CriticAxis, CriticVerdict
 from dodaios.missions.events import (
     EventEnvelope,
@@ -47,14 +48,13 @@ from dodaios.missions.events import (
     MissionWaitingCapacity,
     now_ms,
 )
-from dodaios.missions.kontrollierer.decomposer import MissionPlan, Step
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
 from tests.fakes.fake_mission_runtime import (
     FakeMissionWorker,
     FakePaidOption,
     ResultEvent,
-    make_kontrollierer,
+    make_controller,
     make_policy,
 )
 
@@ -251,7 +251,7 @@ def test_unreadable_daily_ledger_fails_closed(tmp_path: Path) -> None:
 
 async def test_setting_off_parks_and_never_pays(manager: MissionManager, tmp_path: Path) -> None:
     paid = FakePaidOption(OFFER, calls=[(0.2, 0.2)])
-    k = make_kontrollierer(manager, tmp_path, _one_step(), SpentSubscriptions(), paid_option=paid)
+    k = make_controller(manager, tmp_path, _one_step(), SpentSubscriptions(), paid_option=paid)
     mission_id = await manager.dispatch(prompt="write the report")
 
     assert await k.run_mission(mission_id) == MissionState.WAITING_CAPACITY
@@ -266,7 +266,7 @@ async def test_setting_on_continues_on_the_key_within_the_caps(
 ) -> None:
     policy, _pinned, _paid = make_policy(tmp_path, paid_fallback=True)
     paid = FakePaidOption(OFFER, calls=[(0.3, 0.25), (0.3, 0.2)])
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, _one_step(), SpentSubscriptions(), paid_option=paid,
         capacity_policy=policy,
     )
@@ -288,7 +288,7 @@ async def test_a_key_only_install_ignores_the_setting(
     parks for capacity in the first place (its factory crosses families)."""
     policy, _pinned, _paid = make_policy(tmp_path, pinned=False, paid_fallback=True)
     paid = FakePaidOption(OFFER, calls=[(0.3, 0.25)])
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, _one_step(), lambda _s: FakeMissionWorker(family="openrouter"),
         paid_option=paid, capacity_policy=policy,
     )
@@ -302,7 +302,7 @@ async def test_a_usage_less_call_counts_its_whole_reservation(
 ) -> None:
     policy, _pinned, _paid = make_policy(tmp_path, paid_fallback=True)
     paid = FakePaidOption(OFFER, calls=[(0.7, None)])
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, _one_step(), SpentSubscriptions(), paid_option=paid,
         capacity_policy=policy,
     )
@@ -322,7 +322,7 @@ async def test_parallel_workers_share_one_two_dollar_ledger(
     paid = FakePaidOption(OFFER, calls=[(0.4, 0.4)] * 3, call_delay_s=0.01)
     steps = [Step(slug=f"s{i}", prompt=f"part {i}") for i in range(4)]
     plan = MissionPlan(steps=steps, n_workers=4)
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, plan, SpentSubscriptions(), paid_option=paid,
         capacity_policy=policy,
     )
@@ -347,7 +347,7 @@ async def test_the_automatic_cap_is_cumulative_across_runs(
     policy, _pinned, _paid = make_policy(tmp_path, paid_fallback=True)
     paid = FakePaidOption(OFFER, calls=[(0.5, 0.5)] * 3)
     critic = GateAwareCritic(cost=0.6)
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, _one_step(), SpentSubscriptions(), critic=critic,
         paid_option=paid, capacity_policy=policy,
     )
@@ -374,7 +374,7 @@ async def test_a_spent_daily_cap_parks_without_a_worker(
     policy, _pinned, _paid = make_policy(tmp_path, paid_fallback=True)
     policy.daily.record(PAID_DAILY_CAP_USD, automatic=True, mission_id="earlier")
     paid = FakePaidOption(OFFER, calls=[(0.2, 0.2)])
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, _one_step(), SpentSubscriptions(), paid_option=paid,
         capacity_policy=policy,
     )
@@ -391,7 +391,7 @@ async def test_the_daily_cap_stops_a_call_that_would_cross_it(
     policy, _pinned, _paid = make_policy(tmp_path, paid_fallback=True)
     policy.daily.record(PAID_DAILY_CAP_USD - 0.1, automatic=True, mission_id="earlier")
     paid = FakePaidOption(OFFER, calls=[(0.4, 0.4)])
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, _one_step(), SpentSubscriptions(), paid_option=paid,
         capacity_policy=policy,
     )
@@ -451,7 +451,7 @@ async def test_switching_the_setting_off_parks_at_the_next_call(
             return _TogglingWorker(gate, paid_switch)
 
     paid = _Option(OFFER)
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, _one_step(), SpentSubscriptions(), paid_option=paid,
         capacity_policy=policy,
     )
@@ -473,7 +473,7 @@ async def test_resume_never_goes_metered_with_the_setting_off(
     policy, _pinned, paid_switch = make_policy(tmp_path)
     paid = FakePaidOption(OFFER, calls=[(0.3, 0.3)])
     factory = SpentSubscriptions()
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, _one_step(), factory, paid_option=paid, capacity_policy=policy
     )
     mission_id = await manager.dispatch(prompt="write the report")
@@ -500,7 +500,7 @@ async def test_approval_covers_the_critic_and_shows_the_spend(
 ) -> None:
     critic = GateAwareCritic(cost=0.3)
     paid = FakePaidOption(OFFER, calls=[(0.4, 0.4)])
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, _one_step(), SpentSubscriptions(), critic=critic, paid_option=paid
     )
     mission_id = await manager.dispatch(prompt="write the report")
@@ -547,7 +547,7 @@ async def test_manual_approval_is_not_blocked_by_the_daily_cap(
     policy, _pinned, _paid = make_policy(tmp_path)
     policy.daily.record(PAID_DAILY_CAP_USD, automatic=True, mission_id="earlier")
     paid = FakePaidOption(OFFER, calls=[(0.4, 0.4)])
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, _one_step(), SpentSubscriptions(), paid_option=paid,
         capacity_policy=policy,
     )
@@ -572,7 +572,7 @@ async def test_setting_on_lets_the_critic_pay_within_the_same_ledger(
     policy, _pinned, _paid = make_policy(tmp_path, paid_fallback=True)
     critic = GateAwareCritic(cost=1.9)  # worker $0.40 + critic $1.90 > $2
     paid = FakePaidOption(OFFER, calls=[(0.4, 0.4)])
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, _one_step(), SpentSubscriptions(), critic=critic,
         paid_option=paid, capacity_policy=policy,
     )
@@ -656,7 +656,7 @@ async def test_routes_read_and_persist_the_switch(
 ) -> None:
     policy, _pinned, _paid = make_policy(tmp_path)
     policy.daily.record(1.25, automatic=True, mission_id="m")
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, _one_step(), SpentSubscriptions(),
         paid_option=FakePaidOption(OFFER), capacity_policy=policy,
     )

@@ -10,7 +10,7 @@ to reach runtime objects that are owned by the app/server layer and only exist
 - the live ``MCPRegistry`` (to reload/start MCP servers after an mcp.json edit).
 
 This module is the single, centralised home for those references — the same
-lazy-singleton pattern already used for the MissionManager / Kontrollierer in
+lazy-singleton pattern already used for the MissionManager / Controller in
 ``dodaios/brain/factory.py`` (``set_mission_manager`` etc.), but collected in one
 low-layer module so the tools import *one* thing and the bootstrap sites set
 *one* thing.

@@ -146,6 +146,13 @@ The sections are: Abstract, 1 Introduction, 2 Method (2.1 to 2.4), 3
 Experiments, 4 Limitations and future work, 5 Getting started, then plans and
 keys, good to know, documentation, contributing and the license.
 
+The voice of a paper, in plain sentences. One idea to a sentence; the
+abstract is several short paragraphs, not one block. A term of the method
+("sealed tasks", "gate", "learning round") is explained before it is used, and
+the abstract does without such terms. No word from the app's screens stands
+without what it means. A reader who only wants to run the app finds the way
+to Install in the first screen.
+
 Every sentence about what Dodaios does is in the present tense and names
 something the code on main does. Nobody installs an idea. A number names its
 measure and its count of tasks; a gain whose range includes zero is written

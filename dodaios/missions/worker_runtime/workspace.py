@@ -32,7 +32,7 @@ def _agents_md(mission_id: str) -> str:
 def materialize_worker_contract(worktree: Path, mission_id: str) -> Path:
     """Write ``AGENTS.md`` into ``worktree`` and gitignore it locally.
 
-    Called by ``Kontrollierer`` right after ``WorktreeManager.create()``
+    Called by ``Controller`` right after ``WorktreeManager.create()``
     returns a fresh per-task worktree.
 
     The path is added to the worktree's *local* exclude file

@@ -11,7 +11,7 @@ Startup order per plan §"Block D":
 4. WorktreeManager (driven by cfg)
 5. CriticRunner
 6. MissionDecomposer (optional brain)
-7. Kontrollierer (wires everything + safety_enabled)
+7. Controller (wires everything + safety_enabled)
 8. ConnectionManager-Bus-Bridge — already done in Phase-4 server.py
 9. MissionVoiceListener (when TTS is available)
 10. daily_cleanup_task (when config.daily=true)
@@ -43,12 +43,12 @@ from .capacity import (
     pinned_to_subscription,
 )
 from .cleanup import daily_cleanup_task, startup_sweep
+from .controller.decomposer import MissionDecomposer
+from .controller.orchestrator import Controller
 from .critic.runner import CriticRunner
 from .event_bus import MissionBus
 from .isolation.env import build_worker_env, read_live_claude_oauth_token
 from .isolation.worktree import WorktreeManager
-from .kontrollierer.decomposer import MissionDecomposer
-from .kontrollierer.orchestrator import Kontrollierer
 from .manager import MissionManager
 from .task_bridge import MissionEventBridge
 from .voice.announcer import MissionAnnouncer
@@ -1263,7 +1263,7 @@ async def bootstrap_missions(
     _spawn_boot_cleanup(_bg_worktree_sweep(), name="mission-boot-worktree-sweep")
 
     # 5. CriticRunner
-    # Same containment job factory the orchestrator (Kontrollierer) uses for
+    # Same containment job factory the orchestrator (Controller) uses for
     # workers below (AP-10) — a critic subprocess (claude-direct / codex-direct)
     # previously escaped every ambient job (create_worker_subprocess sets
     # CREATE_BREAKAWAY_FROM_JOB) and never got one of its own.
@@ -1313,7 +1313,7 @@ async def bootstrap_missions(
     if not sub_jarvis_provider:
         sub_jarvis_provider = brain_primary
 
-    # 7. Kontrollierer
+    # 7. Controller
     def _env_builder(mission_dir: Path) -> dict[str, str]:
         # Each worker CLI reads its own API-key env
         # var. Pull all three from Jarvis' secret store (Windows Credential
@@ -1652,7 +1652,7 @@ async def bootstrap_missions(
             return cross
         return ClaudeDirectWorker(capability_inventory=capability_inventory)
 
-    kontrollierer = Kontrollierer(
+    controller = Controller(
         manager=manager,
         decomposer=decomposer,
         critic_runner=critic_runner,
@@ -1748,7 +1748,7 @@ async def bootstrap_missions(
 
     return {
         "manager": manager,
-        "kontrollierer": kontrollierer,
+        "kontrollierer": controller,
         "budget": budget,
         "voice_listener": voice_listener,
         "mission_announcer": mission_announcer,

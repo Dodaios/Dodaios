@@ -148,8 +148,8 @@ class BackgroundServicesMixin(_HostBase):
     def _nothing_a_restart_would_end(self) -> bool:
         """Whether the app may restart by itself right now without costing anybody work."""
         app = self.app
-        kontrollierer = getattr(app.state, "kontrollierer", None)
-        running = getattr(kontrollierer, "running_mission_ids", None)
+        controller = getattr(app.state, "kontrollierer", None)
+        running = getattr(controller, "running_mission_ids", None)
         if callable(running) and running():
             return False
         # A chat that answers in this process (the front page's, a created
@@ -159,6 +159,10 @@ class BackgroundServicesMixin(_HostBase):
         chat = getattr(app.state, "agent_chat", None)
         interrupted = getattr(chat, "turns_a_restart_would_end", None)
         if callable(interrupted) and interrupted():
+            return False
+        # A learning round makes model calls the plan pays for, and a restart cuts it.
+        holds = getattr(getattr(app.state, "self_improvement", None), "holds_restart", None)
+        if callable(holds) and holds():
             return False
         from dodaios.live.runtime import active
 
