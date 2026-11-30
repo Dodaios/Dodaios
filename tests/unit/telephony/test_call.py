@@ -331,6 +331,25 @@ async def test_session_failure_ends_the_call_as_failed():
     assert call.status == CALL_FAILED and line.hung_up == 1
 
 
+async def test_a_line_the_phone_cannot_speak_is_logged_without_its_words(caplog):
+    """What is said on a call stays out of the log: only its kind and length."""
+    line = Line()
+    call = _call(line)
+    await call.start()
+    await _settle(call)
+    assert line.session is not None
+    words = "Your doctor moved the appointment to Tuesday."
+    with caplog.at_level("DEBUG"):
+        await line.session.emit(
+            {"type": "error_spoken", "text": words, "spoken_kind": "unavailable"}
+        )
+    logged = [r.getMessage() for r in caplog.records if "the phone cannot speak" in r.getMessage()]
+    assert len(logged) == 1
+    assert "unavailable" in logged[0] and str(len(words)) in logged[0]
+    assert "doctor" not in caplog.text and "Tuesday" not in caplog.text
+    assert not call.ended
+
+
 async def test_time_cap_hangs_up():
     line = Line()
     call = _call(line, max_call_seconds=0.01)
