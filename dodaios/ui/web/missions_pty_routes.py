@@ -6,7 +6,7 @@ Current state:
 - Hello handshake + token auth identical to ``missions_ws_routes``.
 - If the worker has no known log file: close ``4404``.
 - The real tail loop (with backpressure via pause/resume frames) gets wired
-  up in Phase 5, once the worker log map hangs off the ``Kontrollierer``.
+  up in Phase 5, once the worker log map hangs off the ``Controller``.
 
 The backpressure constants are documented here so Phase 5 can adopt them
 without a refactor.
@@ -34,7 +34,7 @@ _HELLO_TIMEOUT_S: Final[float] = 5.0
 
 
 def _resolve_worker_log(worker_id: str, app_state: Any) -> Path | None:
-    """Resolves the worker log path (TODO: replace with the Kontrollierer map in Phase 5).
+    """Resolves the worker log path (TODO: replace with the Controller map in Phase 5).
 
     Currently we only check whether an optional state entry
     ``app.state.mission_worker_logs`` exists (dict[worker_id, Path]).

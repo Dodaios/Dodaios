@@ -13,16 +13,16 @@ from typing import get_args
 import pytest
 
 from dodaios.brain.manager import SUPPORTED_REPLY_LANGUAGES
+from dodaios.missions.controller.deliverable import (
+    MISSION_COMPLETED_PHRASES,
+    build_delivered_summary,
+)
 from dodaios.missions.events import (
     MISSION_LANGUAGES,
     MissionApproved,
     MissionDispatched,
     MissionLanguage,
     coerce_mission_language,
-)
-from dodaios.missions.kontrollierer.deliverable import (
-    MISSION_COMPLETED_PHRASES,
-    build_delivered_summary,
 )
 from dodaios.missions.voice.readback import (
     CAPACITY_WAIT_PHRASES,

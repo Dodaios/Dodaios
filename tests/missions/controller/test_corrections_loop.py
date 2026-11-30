@@ -6,14 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.missions.kontrollierer import orchestrator
+from dodaios.missions.controller import orchestrator
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
-from tests.missions.kontrollierer.test_loop import (
+from tests.missions.controller.test_loop import (
     FakeCriticRunner,
     FakeWorker,
     _make_approve_verdict,
-    _make_kontrollierer,
+    _make_controller,
     _make_revise_verdict,
     manager,  # noqa: F401 - the shared MissionManager fixture
 )
@@ -28,7 +28,7 @@ class _AmendingWorker(FakeWorker):
     def __init__(self, *, amend_during: int) -> None:
         super().__init__()
         self._amend_during = amend_during
-        self.kontrollierer = None
+        self.controller = None
         self.mission_id = ""
 
     async def spawn(self, prompt, **kwargs):
@@ -36,16 +36,16 @@ class _AmendingWorker(FakeWorker):
         async for event in super().spawn(prompt, **kwargs):
             yield event
         if attempt == self._amend_during:
-            self.kontrollierer.amend_mission(self.mission_id, _CORRECTION)
+            self.controller.amend_mission(self.mission_id, _CORRECTION)
 
 
 async def _run(manager, tmp_path, critic, worker, *, amend_first: bool = False):  # noqa: F811
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic, worker_factory_fn=lambda step: worker
     )
     mid = await manager.dispatch(prompt="build the settings page")
     if isinstance(worker, _AmendingWorker):
-        worker.kontrollierer, worker.mission_id = k, mid
+        worker.controller, worker.mission_id = k, mid
     if amend_first:
         k.amend_mission(mid, _CORRECTION)
     return k, mid, await k.run_mission(mid)

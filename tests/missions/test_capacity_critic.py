@@ -26,17 +26,17 @@ from dodaios.missions.capacity import (
     WorkerCapacityUnavailable,
     read_checkpoint,
 )
+from dodaios.missions.controller.decomposer import MissionPlan, Step
+from dodaios.missions.controller.orchestrator import Controller
 from dodaios.missions.critic.runner import CriticRunner
 from dodaios.missions.critic.verdict import REQUIRED_AXES, CriticAxis, CriticVerdict
 from dodaios.missions.events import MissionFailed, MissionPaidUsage, MissionWaitingCapacity
-from dodaios.missions.kontrollierer.decomposer import MissionPlan, Step
-from dodaios.missions.kontrollierer.orchestrator import Kontrollierer
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
 from tests.fakes.fake_mission_runtime import (
     FakeMissionWorker,
     FakePaidOption,
-    make_kontrollierer,
+    make_controller,
 )
 from tests.missions.critic.test_runner_claude_direct import _patch_direct
 
@@ -362,8 +362,8 @@ async def manager(tmp_missions_db: Path):
 @pytest.fixture(autouse=False)
 def delivered(monkeypatch: pytest.MonkeyPatch) -> None:
     """The worker's result is a real diff, restorable after a park."""
-    monkeypatch.setattr(Kontrollierer, "_capture_diff", lambda self, wt: DELIVERED_DIFF)
-    monkeypatch.setattr(Kontrollierer, "_restore_task_workspace", lambda self, wt, art: True)
+    monkeypatch.setattr(Controller, "_capture_diff", lambda self, wt: DELIVERED_DIFF)
+    monkeypatch.setattr(Controller, "_restore_task_workspace", lambda self, wt, art: True)
 
 
 class CountingFactory:
@@ -392,7 +392,7 @@ async def test_spent_critic_parks_delivered_work_and_resume_only_reviews(
     factory = CountingFactory()
     critic = ScriptedCritic(CriticCapacityUnavailable("provider_quota", "claude"))
     plan = MissionPlan(steps=[Step(slug="report", prompt="write it")], n_workers=1)
-    k = make_kontrollierer(manager, tmp_path, plan, factory, critic=critic)
+    k = make_controller(manager, tmp_path, plan, factory, critic=critic)
     mission_id = await manager.dispatch(prompt="write the report")
 
     assert await k.run_mission(mission_id) == MissionState.WAITING_CAPACITY
@@ -424,7 +424,7 @@ async def test_capacity_waits_never_count_toward_failing_the_review(
     spent = [CriticCapacityUnavailable("provider_quota", "claude")] * (MAX_REVIEW_RETRIES + 2)
     critic = ScriptedCritic(*spent)
     plan = MissionPlan(steps=[Step(slug="report", prompt="write it")], n_workers=1)
-    k = make_kontrollierer(manager, tmp_path, plan, factory, critic=critic)
+    k = make_controller(manager, tmp_path, plan, factory, critic=critic)
     mission_id = await manager.dispatch(prompt="write the report")
 
     assert await k.run_mission(mission_id) == MissionState.WAITING_CAPACITY
@@ -454,7 +454,7 @@ async def test_paid_run_without_critic_consent_parks_without_paying_again(
     factory.capacity = False  # Claude Pro is spent: the first run parks
     critic = ScriptedCritic(CriticCapacityUnavailable("provider_quota", "claude"))
     plan = MissionPlan(steps=[Step(slug="report", prompt="write it")], n_workers=1)
-    k = make_kontrollierer(manager, tmp_path, plan, factory, critic=critic, paid_option=paid)
+    k = make_controller(manager, tmp_path, plan, factory, critic=critic, paid_option=paid)
     mission_id = await manager.dispatch(prompt="write the report")
     assert await k.run_mission(mission_id) == MissionState.WAITING_CAPACITY
     assert len(critic.calls) == 0

@@ -1,4 +1,4 @@
-"""Fakes for driving ``Kontrollierer`` end-to-end without subprocesses.
+"""Fakes for driving ``Controller`` end-to-end without subprocesses.
 
 Workers yield one synthetic ``result`` event, the critic approves, worktrees
 are plain directories that are really created and removed. Per AGENTS.md:
@@ -22,9 +22,9 @@ from dodaios.missions.capacity import (
     PaidCallRefused,
     PaidOffer,
 )
+from dodaios.missions.controller.decomposer import MissionPlan, Step
+from dodaios.missions.controller.orchestrator import Controller
 from dodaios.missions.critic.verdict import REQUIRED_AXES, CriticAxis, CriticVerdict
-from dodaios.missions.kontrollierer.decomposer import MissionPlan, Step
-from dodaios.missions.kontrollierer.orchestrator import Kontrollierer
 from dodaios.missions.manager import MissionManager
 
 SESSION_LIMIT_ERROR = "You've hit your session limit · resets 11:10pm"
@@ -248,7 +248,7 @@ def make_policy(
     return policy, pinned_switch, paid_switch
 
 
-def make_kontrollierer(
+def make_controller(
     manager: MissionManager,
     tmp_path: Path,
     plan: MissionPlan,
@@ -256,12 +256,12 @@ def make_kontrollierer(
     critic: Any | None = None,
     paid_option: Any | None = None,
     capacity_policy: CapacityPolicy | None = None,
-) -> Kontrollierer:
-    """A Kontrollierer on fakes. By default a subscription install (pinned)
+) -> Controller:
+    """A Controller on fakes. By default a subscription install (pinned)
     with the paid-API fallback OFF and a temp daily ledger."""
     if capacity_policy is None:
         capacity_policy, _pinned, _paid = make_policy(tmp_path)
-    return Kontrollierer(
+    return Controller(
         manager=manager,
         decomposer=FixedPlanDecomposer(plan),  # type: ignore[arg-type]
         critic_runner=critic or ApprovingCritic(),  # type: ignore[arg-type]

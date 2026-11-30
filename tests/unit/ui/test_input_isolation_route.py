@@ -27,14 +27,14 @@ from dodaios.ui.web import settings_routes
 from dodaios.ui.web.settings_routes import router
 
 
-def _client(desktop=None, kontrollierer=None, mission_manager=None):
+def _client(desktop=None, controller=None, mission_manager=None):
     app = FastAPI()
     app.include_router(router)
     app.state.config = SimpleNamespace(ui=SimpleNamespace())
     if desktop is not None:
         app.state.desktop_app = desktop
-    if kontrollierer is not None:
-        app.state.kontrollierer = kontrollierer
+    if controller is not None:
+        app.state.kontrollierer = controller
     if mission_manager is not None:
         app.state.mission_manager = mission_manager
     return TestClient(app)
@@ -194,7 +194,7 @@ class TestRepairRoute:
         )
         client = _client(
             desktop,
-            kontrollierer=SimpleNamespace(running_mission_ids=lambda: ["019e-aaa"]),
+            controller=SimpleNamespace(running_mission_ids=lambda: ["019e-aaa"]),
             mission_manager=SimpleNamespace(),
         )
         r = client.post("/api/settings/restart-unelevated")

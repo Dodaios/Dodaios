@@ -24,14 +24,14 @@ from dodaios.missions.capacity import (
     read_checkpoint,
     worker_family,
 )
+from dodaios.missions.controller.decomposer import MissionPlan, Step
 from dodaios.missions.events import MissionFailed, MissionWaitingCapacity
-from dodaios.missions.kontrollierer.decomposer import MissionPlan, Step
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
 from dodaios.missions.workers.api_agent_worker import ApiAgentWorker
 from dodaios.missions.workers.claude_direct_worker import ClaudeDirectWorker
 from dodaios.missions.workers.codex_direct_worker import CodexDirectWorker
-from tests.fakes.fake_mission_runtime import FakeMissionWorker, make_kontrollierer
+from tests.fakes.fake_mission_runtime import FakeMissionWorker, make_controller
 
 
 @pytest.fixture
@@ -95,7 +95,7 @@ async def _park_second_step(
             raise WorkerCapacityUnavailable("provider_quota", "claude")
         return factory(step)
 
-    k = make_kontrollierer(manager, tmp_path, plan, _first_ok_then_parked)
+    k = make_controller(manager, tmp_path, plan, _first_ok_then_parked)
     mission_id = await manager.dispatch(prompt="two-part job")
     assert await k.run_mission(mission_id) == MissionState.WAITING_CAPACITY
     # From now on the test's factory decides capacity for every step.
@@ -351,15 +351,15 @@ async def test_resume_without_a_critic_probe_answer_stays_parked(
         def capacity_available(self) -> bool:
             return self.available
 
-    from dodaios.missions.kontrollierer.orchestrator import Kontrollierer
+    from dodaios.missions.controller.orchestrator import Controller
 
     critic = ProbedCritic(CriticCapacityUnavailable("provider_quota", "claude"))
     factory = SwitchableFactory()
     plan = MissionPlan(steps=[Step(slug="report", prompt="write it")], n_workers=1)
-    k = make_kontrollierer(manager, tmp_path, plan, factory, critic=critic)
+    k = make_controller(manager, tmp_path, plan, factory, critic=critic)
     k._capture_diff = lambda wt: DELIVERED_DIFF  # type: ignore[method-assign]
     k._restore_task_workspace = lambda wt, art: True  # type: ignore[method-assign]
-    assert isinstance(k, Kontrollierer)
+    assert isinstance(k, Controller)
     mission_id = await manager.dispatch(prompt="write the report")
     assert await k.run_mission(mission_id) == MissionState.WAITING_CAPACITY
 
@@ -425,10 +425,10 @@ async def test_shutdown_reparks_a_resumed_mission_instead_of_cancelling(
 # --- Restoring work into a git workspace --------------------------------------
 
 
-def _offline_kontrollierer(tmp_path: Path) -> Any:
-    """A Kontrollierer for calling workspace helpers; its store is never opened."""
+def _offline_controller(tmp_path: Path) -> Any:
+    """A Controller for calling workspace helpers; its store is never opened."""
     plan = MissionPlan(steps=[Step(slug="s", prompt="p")], n_workers=1)
-    return make_kontrollierer(
+    return make_controller(
         MissionManager(tmp_path / "unused.db"), tmp_path, plan, SwitchableFactory()
     )
 
@@ -461,13 +461,13 @@ def test_restore_applies_the_archived_patch(tmp_path: Path) -> None:
     git("reset", "-q", "--hard", "HEAD", cwd=repo)
     assert not (repo / "new.txt").exists()
 
-    assert _offline_kontrollierer(tmp_path)._restore_task_workspace(repo, artifacts) is True
+    assert _offline_controller(tmp_path)._restore_task_workspace(repo, artifacts) is True
     assert (repo / "notes.txt").read_text(encoding="utf-8") == "line one\nline two\n"
     assert (repo / "new.txt").read_text(encoding="utf-8") == "fresh\n"
 
 
 def test_restore_with_nothing_archived_is_a_clean_start(tmp_path: Path) -> None:
-    k = _offline_kontrollierer(tmp_path)
+    k = _offline_controller(tmp_path)
     workspace = tmp_path / "ws"
     workspace.mkdir()
     (tmp_path / "artifacts").mkdir()

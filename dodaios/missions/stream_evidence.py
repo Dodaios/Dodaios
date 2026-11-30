@@ -2,7 +2,7 @@
 
 Shared keystone between the Critic (which must SEE that real tools ran, even
 when the rich tool_result frames fall outside the 4000-char log summary) and
-the Kontrollierer (which must surface the worker's actual answer to voice for
+the Controller (which must surface the worker's actual answer to voice for
 read-only / informational missions).
 
 The parser is deliberately tolerant: every line is best-effort JSON, anything
@@ -347,7 +347,7 @@ def _normalize_worker_stream(stream_text: str) -> str:
 def normalize_worker_stream(stream_text: str) -> str:
     """Public canonicalizer for archived worker streams.
 
-    Single source of truth shared by the Critic/Kontrollierer extractors above
+    Single source of truth shared by the Critic/Controller extractors above
     and the Outputs/Visualization step-timeline reader
     (``dodaios.ui.web.run_plan``). Both must see the SAME claude-shaped frames
     for every worker backend, or a codex/gemini run would grade one way and
@@ -462,8 +462,8 @@ def extract_write_targets(stream_text: str) -> tuple[str, ...]:
     is NOT credited — otherwise a malformed frame could let a pre-existing file
     masquerade as freshly written and re-open the false-APPROVE vector the
     GROUND-TRUTH-RULE exists to close (BUG-LIVE-05, mission_019e2c18). The
-    Kontrollierer additionally pairs each returned path with an on-disk
-    existence check (:meth:`Kontrollierer._augment_diff_with_external_writes`),
+    Controller additionally pairs each returned path with an on-disk
+    existence check (:meth:`Controller._augment_diff_with_external_writes`),
     so a confirmed write whose file does not exist is still rejected downstream.
 
     Tolerant by design: unparseable lines are skipped; a tool_use with no
@@ -913,7 +913,7 @@ def _has_inworktree_hunk(diff_text: str) -> bool:
     """True if the diff carries a real in-worktree change (a ``diff --git`` hunk).
 
     An external-target-only diff — out-of-worktree deliverables surfaced by the
-    Kontrollierer as ``diff --external-target`` blocks — is NOT an in-worktree
+    Controller as ``diff --external-target`` blocks — is NOT an in-worktree
     code change, so the worker's spoken answer (which names the external file)
     should still be read back rather than suppressed as a "code task".
     """
@@ -924,7 +924,7 @@ def _has_inworktree_hunk(diff_text: str) -> bool:
 
 # Every diff-block prefix the pipeline uses to record a real, ground-truth
 # worker action: an in-worktree file change (``diff --git``), an out-of-worktree
-# deliverable (``diff --external-target``, Kontrollierer-augmented), a verified
+# deliverable (``diff --external-target``, Controller-augmented), a verified
 # state-changing git/gh command (``diff --command-evidence``), or a verified
 # desktop launch (``diff --desktop-action-evidence``). Each one is observable
 # ground truth that the worker DID something — the same standard the empty-diff

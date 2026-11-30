@@ -21,12 +21,12 @@ import pytest
 
 from dodaios.missions import init as mi
 from dodaios.missions.capacity import WorkerCapacityUnavailable
-from dodaios.missions.kontrollierer.decomposer import MissionPlan, Step
+from dodaios.missions.controller.decomposer import MissionPlan, Step
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
 from dodaios.missions.workers.api_agent_worker import ApiAgentWorker
 from dodaios.missions.workers.claude_direct_worker import ClaudeDirectWorker
-from tests.fakes.fake_mission_runtime import FakePaidOption, make_kontrollierer
+from tests.fakes.fake_mission_runtime import FakePaidOption, make_controller
 
 FAKE_API_KEY = "sk-ant-api03-FAKE-NOT-A-SECRET"
 FAKE_OAUTH = "sk-ant-oat01-FAKE-NOT-A-SECRET"
@@ -247,7 +247,7 @@ async def test_no_resume_ever_falls_back_to_the_key(
         return worker
 
     plan = MissionPlan(steps=[_step()], n_workers=1)
-    k = make_kontrollierer(manager, tmp_path / "k", plan, _factory, paid_option=paid)
+    k = make_controller(manager, tmp_path / "k", plan, _factory, paid_option=paid)
     mission_id = await manager.dispatch(prompt="write the report")
     assert await k.run_mission(mission_id) == MissionState.WAITING_CAPACITY
 

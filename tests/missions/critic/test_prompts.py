@@ -151,8 +151,8 @@ def test_every_verified_evidence_block_carries_the_ground_truth_marker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The prompt refers to ``# ground-truth:``; every block renderer must emit it."""
+    from dodaios.missions.controller import orchestrator
     from dodaios.missions.critic import runner
-    from dodaios.missions.kontrollierer import orchestrator
 
     blocks = [
         orchestrator._format_external_write_block(Path("C:/out/report.md"), b"hello"),
