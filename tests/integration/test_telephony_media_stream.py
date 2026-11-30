@@ -19,6 +19,7 @@ with ``app.state.telephony_skip_signature``.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import math
 import struct
@@ -198,9 +199,10 @@ def test_call_is_refused_when_no_realtime_session_can_hold_it(app, sessions):
 
 
 
+
 def test_socket_dropped_without_stop_still_records_a_finished_call(app, sessions):
-    """Twilio can drop the socket with no ``stop`` frame (network loss, a race
-    with the close). The call is over then, never left ``in_progress``."""
+    """Twilio can drop the socket with no ``stop`` frame: the call is over, never
+    left ``in_progress``."""
     with TestClient(app) as client:
         with client.websocket_connect("/api/telephony/media") as ws:
             ws.send_json(_start("CA88"))
@@ -212,3 +214,89 @@ def test_socket_dropped_without_stop_still_records_a_finished_call(app, sessions
     calls = app.state.telephony_manager.recent_calls()
     assert [c["call_sid"] for c in calls] == ["CA88"]
     assert calls[0]["status"] == "completed"
+
+
+def test_cancelled_handler_records_a_finished_call_not_in_progress(app, sessions, monkeypatch):
+    """Starlette's TestClient queues ``disconnect`` and then cancels the app task
+    when the websocket block ends. A handler still busy with an earlier frame is
+    cancelled before it reads the queued ``stop``: the call must still be settled
+    (completed, the line was served) and recorded, never left ``in_progress``."""
+    original = call_mod.PhoneCall.handle_media
+
+    async def slow_media(self: Any, payload_b64: str) -> None:
+        await original(self, payload_b64)
+        await asyncio.sleep(5)  # the handler is still here when the client leaves
+
+    monkeypatch.setattr(call_mod.PhoneCall, "handle_media", slow_media)
+    with TestClient(app) as client:
+        with client.websocket_connect("/api/telephony/media") as ws:
+            ws.send_json(_start("CA55"))
+            ws.send_json({"event": "media", "media": {"payload": _ulaw_frame_b64()}})
+            ws.send_json({"event": "stop", "stop": {"callSid": "CA55"}})
+    (session,) = sessions.built
+    assert session.ended_with == "client_stop"
+    (call,) = app.state.telephony_manager.recent_calls()
+    assert call["call_sid"] == "CA55"
+    assert call["status"] == "completed"
+    assert app.state.telephony_manager.active_calls == 0
+
+
+def test_exception_in_the_media_handler_is_recorded_failed_and_not_swallowed(
+    app, sessions, monkeypatch, caplog
+):
+    async def boom(self: Any, payload_b64: str) -> None:
+        raise ValueError("handler blew up")
+
+    monkeypatch.setattr(call_mod.PhoneCall, "handle_media", boom)
+    with pytest.raises(ValueError, match="handler blew up"):
+        with TestClient(app) as client:
+            with client.websocket_connect("/api/telephony/media") as ws:
+                ws.send_json(_start("CA66"))
+                ws.send_json({"event": "media", "media": {"payload": _ulaw_frame_b64()}})
+                for _ in range(50):
+                    ws.receive_json()
+    (call,) = app.state.telephony_manager.recent_calls()
+    assert call["call_sid"] == "CA66"
+    assert call["status"] == "failed"
+    assert app.state.telephony_manager.active_calls == 0
+    assert any("CA66" in r.getMessage() for r in caplog.records if r.levelname == "ERROR")
+
+
+def test_start_that_raises_is_recorded_failed_and_not_swallowed(app, sessions, monkeypatch):
+    async def boom(self: Any) -> bool:
+        raise RuntimeError("start blew up")
+
+    monkeypatch.setattr(call_mod.PhoneCall, "start", boom)
+    with pytest.raises(RuntimeError, match="start blew up"):
+        with TestClient(app) as client:
+            with client.websocket_connect("/api/telephony/media") as ws:
+                ws.send_json(_start("CA67"))
+                for _ in range(50):
+                    ws.receive_json()
+    (call,) = app.state.telephony_manager.recent_calls()
+    assert call["status"] == "failed"
+
+
+def test_failed_provider_start_keeps_its_failed_status_after_a_stop(app, sessions):
+    """The session fails to start (``end(failed)``); a later ``stop`` must not
+    turn the final status into completed."""
+
+    class _FailsToStart(_AnsweringSession):
+        async def handle_control(self, msg: dict[str, Any]) -> None:
+            raise RuntimeError("provider refused")
+
+    def factory(*, send_binary: Any, send_json: Any, call_brief: str) -> Any:
+        return _FailsToStart(send_binary=send_binary, send_json=send_json, call_brief=call_brief)
+
+    app.state.telephony_realtime_session_factory = factory
+    with TestClient(app) as client:
+        with client.websocket_connect("/api/telephony/media") as ws:
+            ws.send_json(_start("CA68"))
+            ws.send_json({"event": "media", "media": {"payload": _ulaw_frame_b64()}})
+            ws.send_json({"event": "stop"})
+            with pytest.raises(WebSocketDisconnect):
+                for _ in range(50):
+                    ws.receive_json()
+    (call,) = app.state.telephony_manager.recent_calls()
+    assert call["call_sid"] == "CA68"
+    assert call["status"] == "failed"
