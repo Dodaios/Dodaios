@@ -856,6 +856,7 @@ class LiveTools:
                     "retryable": True,
                     "error": "arguments_json must be a JSON object. Correct it and call again.",
                 }
+            canonical = self._names.get(canonical, canonical)
         descriptor = next((d for d in self.catalog() if d.name == canonical), None)
         if descriptor is None:
             return {
@@ -882,6 +883,30 @@ class LiveTools:
                     "Correct it and call again."
                 ),
             }
+        return await self._execute_catalog_tool(canonical, args, revision, call_id, operation_token)
+
+    async def _execute_catalog_tool(
+        self, canonical: str, args: dict, revision: int, call_id: str, operation_token: CancelToken,
+    ) -> dict:
+        if (
+            canonical in {"spawn_worker", "spawn-worker", "delegate", "delegate_to_agent",
+                          "delegate-to-agent"}
+            or (
+                canonical == "workspace-orchestrate"
+                and args.get("action") in {"create", "open_workspace", "send", "restart", "fork"}
+            )
+        ):
+            from dodaios.agentic_ide.dispatch_intent import is_coding_agent_inspection
+
+            if is_coding_agent_inspection(self.user_text):
+                return {
+                    "success": False,
+                    "executed": False,
+                    "status": "inspection_only",
+                    "error": "The user's latest request is to inspect an existing agent. "
+                    "Use workspace-orchestrate find and observe. No agent was started "
+                    "or assigned work by this call.",
+                }
         trace = uuid4()
         from dodaios.core.model_selection import ModelSelection, use_operation_model
 
@@ -1017,6 +1042,14 @@ class LiveTools:
         if name in _BUILTIN_TOOLS or self._reads_only(name, args):
             return None
         return json.dumps([name, args], sort_keys=True, ensure_ascii=False)
+
+    def workspace_inspection_read(self, name: str, args: dict) -> bool:
+        """Identify the workspace read from the actual call, including wrappers."""
+        call = self._replay_call(name, args)
+        return bool(
+            call and call[0] == "workspace-orchestrate"
+            and call[1].get("action") in {"find", "observe"}
+        )
 
     def approval_effect_key(self, name: str, args: dict) -> str | None:
         """The pending effect's identity; the confirmation itself is never replayed."""
