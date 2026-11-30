@@ -1,4 +1,4 @@
-"""Tests for WorkerSupervisor signal classification + Kontrollierer wire.
+"""Tests for WorkerSupervisor signal classification + Controller wire.
 
 H9 (2026-05-17 audit): WorkerSupervisor (dodaios/missions/workers/supervisor.py)
 was implemented but never instantiated in production code — the
@@ -23,7 +23,6 @@ from dodaios.missions.workers.supervisor import (
     WorkerState,
     WorkerSupervisor,
 )
-
 
 # --- WorkerSupervisor signal classification ------------------------------
 

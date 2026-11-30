@@ -12,20 +12,20 @@ from fastapi.testclient import TestClient
 from dodaios.ui.web.settings_routes import restart_app, router
 
 
-def _client(desktop=None, kontrollierer=None, mission_manager=None):
+def _client(desktop=None, controller=None, mission_manager=None):
     app = FastAPI()
     app.include_router(router)
     app.state.config = SimpleNamespace(ui=SimpleNamespace())
     if desktop is not None:
         app.state.desktop_app = desktop
-    if kontrollierer is not None:
-        app.state.kontrollierer = kontrollierer
+    if controller is not None:
+        app.state.kontrollierer = controller
     if mission_manager is not None:
         app.state.mission_manager = mission_manager
     return TestClient(app)
 
 
-def _running_kontrollierer(*ids):
+def _running_controller(*ids):
     return SimpleNamespace(running_mission_ids=lambda: list(ids))
 
 
@@ -87,11 +87,11 @@ def test_restart_blocked_409_when_missions_running():
     """A live mission must not be silently killed by a restart (no force)."""
     calls = {"n": 0}
     desktop = SimpleNamespace(request_restart=lambda: calls.__setitem__("n", 1))
-    k = _running_kontrollierer("019e-aaa", "019e-bbb")
+    k = _running_controller("019e-aaa", "019e-bbb")
     mgr = _manager_with_prompts(
         {"019e-aaa": "research US visa rules", "019e-bbb": "build the dashboard"}
     )
-    r = _client(desktop, kontrollierer=k, mission_manager=mgr).post(
+    r = _client(desktop, controller=k, mission_manager=mgr).post(
         "/api/settings/restart-app"
     )
     assert r.status_code == 409
@@ -109,9 +109,9 @@ def test_restart_forced_through_when_missions_running():
     """``?force=true`` is the explicit override — restart proceeds."""
     calls = {"n": 0}
     desktop = SimpleNamespace(request_restart=lambda: calls.__setitem__("n", 1) or True)
-    k = _running_kontrollierer("019e-aaa")
+    k = _running_controller("019e-aaa")
     mgr = _manager_with_prompts({"019e-aaa": "long mission"})
-    r = _client(desktop, kontrollierer=k, mission_manager=mgr).post(
+    r = _client(desktop, controller=k, mission_manager=mgr).post(
         "/api/settings/restart-app?force=true"
     )
     assert r.status_code == 200
@@ -123,20 +123,20 @@ def test_restart_proceeds_when_no_missions_running():
     """No live mission → the guard is transparent, normal restart."""
     calls = {"n": 0}
     desktop = SimpleNamespace(request_restart=lambda: calls.__setitem__("n", 1) or True)
-    k = _running_kontrollierer()  # empty
-    r = _client(desktop, kontrollierer=k, mission_manager=_manager_with_prompts({})).post(
+    k = _running_controller()  # empty
+    r = _client(desktop, controller=k, mission_manager=_manager_with_prompts({})).post(
         "/api/settings/restart-app"
     )
     assert r.status_code == 200
     assert calls["n"] == 1
 
 
-def _fake_request(desktop=None, kontrollierer=None, mission_manager=None):
+def _fake_request(desktop=None, controller=None, mission_manager=None):
     state = SimpleNamespace()
     if desktop is not None:
         state.desktop_app = desktop
-    if kontrollierer is not None:
-        state.kontrollierer = kontrollierer
+    if controller is not None:
+        state.kontrollierer = controller
     if mission_manager is not None:
         state.mission_manager = mission_manager
     return SimpleNamespace(app=SimpleNamespace(state=state))
@@ -195,7 +195,7 @@ async def test_restart_guard_does_not_hang_on_wedged_mission_manager():
 
     request = _fake_request(
         SimpleNamespace(request_restart=lambda: True),
-        kontrollierer=_running_kontrollierer("019e-aaa"),
+        controller=_running_controller("019e-aaa"),
         mission_manager=SimpleNamespace(mission=mission),
     )
     from fastapi import HTTPException

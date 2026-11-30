@@ -1,6 +1,6 @@
 """Single source of truth for "is this archive path a genuine deliverable?".
 
-A worker runs in a fresh ``git worktree``; the Kontrollierer archives its
+A worker runs in a fresh ``git worktree``; the Controller archives its
 outputs into ``<mission_dir>/tasks/<id>/artifacts/files/<rel>`` by enumerating
 untracked files (``git ls-files --others``) AND — since the 2026-05-27 hardening
 audit — gitignored files (``git ls-files --others --ignored``, the "union" that
@@ -11,7 +11,7 @@ so a denylist must keep tool-scratch out of ``artifacts/files/``.
 Three layers consume this predicate, so it lives in ONE module to stop the
 multi-layer drift bug class (AGENTS.md / BUG-008):
 
-  * the archive filter — :func:`Kontrollierer._archive_task_artifacts`
+  * the archive filter — :func:`Controller._archive_task_artifacts`
     (``orchestrator.py``) — keeps scratch out of the archive at the source;
   * the Outputs-view listing + download/raw/view guards
     (``ui/web/outputs_routes.py``) — hides scratch already on disk from

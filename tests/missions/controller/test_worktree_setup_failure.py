@@ -16,9 +16,9 @@ from pathlib import Path
 
 import pytest
 
+from dodaios.missions.controller.decomposer import Step
+from dodaios.missions.controller.orchestrator import Controller, TaskOutcome
 from dodaios.missions.isolation.worktree import SourceCheckoutUnavailableError
-from dodaios.missions.kontrollierer.decomposer import Step
-from dodaios.missions.kontrollierer.orchestrator import Kontrollierer, TaskOutcome
 
 
 class _NoopBudget:
@@ -85,7 +85,7 @@ class _SourceCheckoutUnavailableWorktrees:
 async def test_worktree_path_cap_failure_returns_setup_failed(
     tmp_path: Path,
 ) -> None:
-    k = object.__new__(Kontrollierer)
+    k = object.__new__(Controller)
     k._budget = _NoopBudget()
     k._setup_failure_reason = {}
     k._worktrees = _PathCapWorktrees()
@@ -108,7 +108,7 @@ async def test_worktree_path_cap_failure_returns_setup_failed(
 async def test_worktree_git_lock_failure_returns_setup_failed(
     tmp_path: Path,
 ) -> None:
-    k = object.__new__(Kontrollierer)
+    k = object.__new__(Controller)
     k._budget = _NoopBudget()
     k._setup_failure_reason = {}
     k._worktrees = _GitLockWorktrees()
@@ -140,7 +140,7 @@ async def test_worktree_missing_git_binary_yields_honest_setup_failed_reason(
     with an actionable reason — never a raw FileNotFoundError escaping the
     task loop (which used to crash every mission, even pure in-process
     API-worker tasks, since every task is wrapped in a worktree first)."""
-    k = object.__new__(Kontrollierer)
+    k = object.__new__(Controller)
     k._budget = _NoopBudget()
     k._setup_failure_reason = {}
     k._worktrees = _GitMissingWorktrees()
@@ -167,7 +167,7 @@ async def test_worktree_not_a_git_repository_yields_zip_install_reason(
     must be distinguished from the generic setup failure so the user hears
     the actionable "install via git, not a ZIP" cause instead of the
     unhelpful generic "I could not create a workspace."."""
-    k = object.__new__(Kontrollierer)
+    k = object.__new__(Controller)
     k._budget = _NoopBudget()
     k._setup_failure_reason = {}
     k._worktrees = _NotAGitRepositoryWorktrees()
@@ -192,7 +192,7 @@ async def test_source_checkout_capability_failure_is_distinct(
     """Copied application files are a supported runtime shape, not a broken
     ZIP install. Source-dependent missions must surface their own capability
     reason before a worker is started."""
-    k = object.__new__(Kontrollierer)
+    k = object.__new__(Controller)
     k._budget = _NoopBudget()
     k._setup_failure_reason = {}
     k._worktrees = _SourceCheckoutUnavailableWorktrees()
@@ -238,7 +238,7 @@ async def test_worktree_create_runs_off_the_event_loop(tmp_path: Path) -> None:
     import threading
 
     worktrees = _ThreadRecordingWorktrees()
-    k = object.__new__(Kontrollierer)
+    k = object.__new__(Controller)
     k._budget = _NoopBudget()
     k._setup_failure_reason = {}
     k._worktrees = worktrees

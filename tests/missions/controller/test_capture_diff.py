@@ -1,4 +1,4 @@
-"""Regression tests for Kontrollierer._capture_diff.
+"""Regression tests for Controller._capture_diff.
 
 BUG-LIVE-01 (2026-05-14): on a live voice mission the `_capture_diff`
 helper returned an empty string even though the worker had written a
@@ -34,8 +34,8 @@ from pathlib import Path
 import pytest
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.missions.controller.orchestrator import Controller
 from dodaios.missions.isolation.worktree import WorktreeManager
-from dodaios.missions.kontrollierer.orchestrator import Kontrollierer
 from dodaios.missions.worker_runtime.workspace import materialize_worker_contract
 
 # Fixture-side git calls ignore the developer's or runner's global and system
@@ -111,32 +111,32 @@ def worktree(tmp_path: Path, seed_repo: Path) -> Iterator[Path]:
 
 
 @pytest.fixture
-def kontrollierer() -> Kontrollierer:
-    """Bind `_capture_diff` to a bare Kontrollierer instance.
+def controller() -> Controller:
+    """Bind `_capture_diff` to a bare Controller instance.
 
     `_capture_diff` doesn't touch any instance state besides `self` —
     bypassing __init__ keeps the test free of unrelated dependencies
     (MissionManager, BudgetTracker, …) so a failure here points
     unambiguously at the helper itself.
     """
-    return object.__new__(Kontrollierer)
+    return object.__new__(Controller)
 
 
-def test_capture_diff_surfaces_newly_created_file(worktree: Path, kontrollierer: Kontrollierer) -> None:
+def test_capture_diff_surfaces_newly_created_file(worktree: Path, controller: Controller) -> None:
     """BUG-LIVE-01 — a brand-new file in the worktree must appear in the
     captured diff. `git add -N .` + `git diff HEAD` is supposed to handle
     this, but if it doesn't the belt-and-braces `ls-files --others`
     trailer kicks in. Either way the file name must be present."""
     (worktree / "hello.py").write_text("print('hello world')\n", encoding="utf-8")
 
-    diff = kontrollierer._capture_diff(worktree)
+    diff = controller._capture_diff(worktree)
 
     assert diff, "expected non-empty diff for a freshly created file"
     assert "hello.py" in diff, f"hello.py missing from diff: {diff!r}"
 
 
 def test_capture_diff_surfaces_modified_tracked_file(
-    worktree: Path, kontrollierer: Kontrollierer
+    worktree: Path, controller: Controller
 ) -> None:
     """Tracked file modifications must show up via `git diff HEAD`."""
     target = worktree / "README.md"
@@ -147,7 +147,7 @@ def test_capture_diff_surfaces_modified_tracked_file(
         encoding="utf-8",
     )
 
-    diff = kontrollierer._capture_diff(worktree)
+    diff = controller._capture_diff(worktree)
 
     assert diff, "expected non-empty diff for a modified tracked file"
     assert "README.md" in diff
@@ -155,12 +155,12 @@ def test_capture_diff_surfaces_modified_tracked_file(
 
 
 def test_capture_diff_returns_empty_string_for_untouched_worktree(
-    worktree: Path, kontrollierer: Kontrollierer
+    worktree: Path, controller: Controller
 ) -> None:
     """An untouched worktree should still return an empty string — the
     Critic relies on this signal to detect "worker produced nothing"
     (which BUG-LIVE-02's pre-gate then short-circuits on)."""
-    diff = kontrollierer._capture_diff(worktree)
+    diff = controller._capture_diff(worktree)
     assert diff == "", f"expected empty diff for untouched worktree, got: {diff!r}"
 
 
@@ -188,7 +188,7 @@ def lean_manager(tmp_path: Path, seed_repo: Path) -> WorktreeManager:
 
 @pytest.mark.skipif(not _GIT_AVAILABLE, reason="git not in PATH")
 def test_capture_diff_on_lean_workspace_surfaces_worker_file(
-    lean_manager: WorktreeManager, kontrollierer: Kontrollierer
+    lean_manager: WorktreeManager, controller: Controller
 ) -> None:
     """A file written into a LEAN workspace must appear in the captured diff
     via the identical `git add -A .` + `git diff --cached HEAD` sequence — the
@@ -200,7 +200,7 @@ def test_capture_diff_on_lean_workspace_surfaces_worker_file(
         (ws / "today.html").write_text(
             "<h1>Today's headlines</h1>\n", encoding="utf-8"
         )
-        diff = kontrollierer._capture_diff(ws)
+        diff = controller._capture_diff(ws)
         assert diff, "expected non-empty diff for a lean-workspace file"
         assert "today.html" in diff, f"deliverable missing from diff: {diff!r}"
         assert "Today's headlines" in diff
@@ -210,7 +210,7 @@ def test_capture_diff_on_lean_workspace_surfaces_worker_file(
 
 @pytest.mark.skipif(not _GIT_AVAILABLE, reason="git not in PATH")
 def test_capture_diff_on_lean_workspace_strips_materialized_contract(
-    lean_manager: WorktreeManager, kontrollierer: Kontrollierer
+    lean_manager: WorktreeManager, controller: Controller
 ) -> None:
     """materialize_worker_contract must work against the lean repo (it resolves
     the lean repo's own gitdir and excludes AGENTS.md), so the captured diff
@@ -223,7 +223,7 @@ def test_capture_diff_on_lean_workspace_strips_materialized_contract(
         assert (ws / "AGENTS.md").exists(), "contract must be on disk"
         (ws / "robot-haiku.txt").write_text("silicon dreams\n", encoding="utf-8")
 
-        diff = kontrollierer._capture_diff(ws)
+        diff = controller._capture_diff(ws)
 
         assert "robot-haiku.txt" in diff, f"deliverable missing: {diff!r}"
         # The materialized contract must be excluded from the diff exactly like
@@ -236,7 +236,7 @@ def test_capture_diff_on_lean_workspace_strips_materialized_contract(
 
 
 def test_capture_diff_marks_files_missed_by_add_n(
-    worktree: Path, kontrollierer: Kontrollierer
+    worktree: Path, controller: Controller
 ) -> None:
     """If a worker writes into a nested subdirectory created during the
     run, `git add -N` may still surface it — but we also want to verify
@@ -249,7 +249,7 @@ def test_capture_diff_marks_files_missed_by_add_n(
     nested.mkdir(parents=True)
     (nested / "note.txt").write_text("nested note\n", encoding="utf-8")
 
-    diff = kontrollierer._capture_diff(worktree)
+    diff = controller._capture_diff(worktree)
 
     assert "deeply/nested/note.txt" in diff or "deeply\\nested\\note.txt" in diff, (
         f"nested file missing from diff: {diff!r}"
@@ -260,7 +260,7 @@ def test_capture_diff_marks_files_missed_by_add_n(
 
 
 def test_archive_task_artifacts_writes_diff_and_copies_untracked(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """Forensic-report Defect B: worker outputs vanish with the worktree
     in the cleanup `finally:`. The new `_archive_task_artifacts` helper
@@ -279,7 +279,7 @@ def test_archive_task_artifacts_writes_diff_and_copies_untracked(
     mission_dir.mkdir()
     task_id = "abcdef1234567890"
 
-    artifacts = kontrollierer._archive_task_artifacts(
+    artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -302,7 +302,7 @@ def test_archive_task_artifacts_writes_diff_and_copies_untracked(
 
 
 def test_archive_task_artifacts_handles_empty_worktree(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """Helper must succeed (empty diff.patch, no files/ dir) when the
     worker produced no changes — caller relies on this to keep the
@@ -311,7 +311,7 @@ def test_archive_task_artifacts_handles_empty_worktree(
     mission_dir.mkdir()
     task_id = "00000000ffffffff"
 
-    artifacts = kontrollierer._archive_task_artifacts(
+    artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -323,7 +323,7 @@ def test_archive_task_artifacts_handles_empty_worktree(
 
 
 def test_draft_snapshot_survives_before_final_archive_and_retains_history(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """A published draft must already have a durable file outside its worktree."""
     task_id = "draft-snapshot-task"
@@ -331,10 +331,10 @@ def test_draft_snapshot_survives_before_final_archive_and_retains_history(
     mission_dir.mkdir()
     output = worktree / "report.html"
     output.write_text("<!doctype html><p>first draft</p>", encoding="utf-8")
-    first_diff = kontrollierer._capture_diff(worktree)
-    kontrollierer._task_iter_diffs = {task_id: [(0, first_diff)]}
+    first_diff = controller._capture_diff(worktree)
+    controller._task_iter_diffs = {task_id: [(0, first_diff)]}
 
-    draft_artifacts = kontrollierer._archive_task_artifacts(
+    draft_artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -344,12 +344,12 @@ def test_draft_snapshot_survives_before_final_archive_and_retains_history(
     assert draft_artifacts is not None
     durable = draft_artifacts / "files" / "report.html"
     assert durable.read_text(encoding="utf-8") == "<!doctype html><p>first draft</p>"
-    assert task_id in kontrollierer._task_iter_diffs
+    assert task_id in controller._task_iter_diffs
 
     output.write_text("<!doctype html><p>corrected draft</p>", encoding="utf-8")
-    second_diff = kontrollierer._capture_diff(worktree)
-    kontrollierer._task_iter_diffs[task_id].append((1, second_diff))
-    final_artifacts = kontrollierer._archive_task_artifacts(
+    second_diff = controller._capture_diff(worktree)
+    controller._task_iter_diffs[task_id].append((1, second_diff))
+    final_artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -359,11 +359,11 @@ def test_draft_snapshot_survives_before_final_archive_and_retains_history(
     assert (final_artifacts / "diff.iter0.patch").is_file()
     assert (final_artifacts / "diff.iter1.patch").is_file()
     assert durable.read_text(encoding="utf-8") == "<!doctype html><p>corrected draft</p>"
-    assert task_id not in kontrollierer._task_iter_diffs
+    assert task_id not in controller._task_iter_diffs
 
 
 def test_final_archive_replaces_a_deleted_and_renamed_first_draft(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """Canonical files must reflect the latest iteration, not the largest diff."""
     task_id = "rename-draft"
@@ -371,10 +371,10 @@ def test_final_archive_replaces_a_deleted_and_renamed_first_draft(
     mission_dir.mkdir()
     first = worktree / "draft-one.html"
     first.write_text("<!doctype html><p>first</p>", encoding="utf-8")
-    first_diff = kontrollierer._capture_diff(worktree)
-    kontrollierer._task_iter_diffs = {task_id: [(0, first_diff)]}
+    first_diff = controller._capture_diff(worktree)
+    controller._task_iter_diffs = {task_id: [(0, first_diff)]}
 
-    draft_artifacts = kontrollierer._archive_task_artifacts(
+    draft_artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -386,10 +386,10 @@ def test_final_archive_replaces_a_deleted_and_renamed_first_draft(
     first.unlink()
     final = worktree / "final.html"
     final.write_text("<!doctype html><p>final</p>", encoding="utf-8")
-    second_diff = kontrollierer._capture_diff(worktree)
-    kontrollierer._task_iter_diffs[task_id].append((1, second_diff))
+    second_diff = controller._capture_diff(worktree)
+    controller._task_iter_diffs[task_id].append((1, second_diff))
 
-    final_artifacts = kontrollierer._archive_task_artifacts(
+    final_artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -406,7 +406,7 @@ def test_final_archive_replaces_a_deleted_and_renamed_first_draft(
 
 def test_snapshot_copy_failure_preserves_previous_durable_draft(
     worktree: Path,
-    kontrollierer: Kontrollierer,
+    controller: Controller,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -417,7 +417,7 @@ def test_snapshot_copy_failure_preserves_previous_durable_draft(
     output = worktree / "report.html"
     output.write_text("<!doctype html><p>durable draft</p>", encoding="utf-8")
 
-    draft_artifacts = kontrollierer._archive_task_artifacts(
+    draft_artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -441,7 +441,7 @@ def test_snapshot_copy_failure_preserves_previous_durable_draft(
 
     monkeypatch.setattr(shutil, "copy2", fail_new_snapshot_copy)
 
-    failed_archive = kontrollierer._archive_task_artifacts(
+    failed_archive = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -456,7 +456,7 @@ def test_snapshot_copy_failure_preserves_previous_durable_draft(
 
 def test_snapshot_promotion_failure_rolls_back_previous_durable_draft(
     worktree: Path,
-    kontrollierer: Kontrollierer,
+    controller: Controller,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -467,7 +467,7 @@ def test_snapshot_promotion_failure_rolls_back_previous_durable_draft(
     output = worktree / "report.html"
     output.write_text("<!doctype html><p>durable draft</p>", encoding="utf-8")
 
-    draft_artifacts = kontrollierer._archive_task_artifacts(
+    draft_artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -489,7 +489,7 @@ def test_snapshot_promotion_failure_rolls_back_previous_durable_draft(
 
     monkeypatch.setattr(Path, "replace", fail_staged_promotion)
 
-    failed_archive = kontrollierer._archive_task_artifacts(
+    failed_archive = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -506,7 +506,7 @@ def test_snapshot_promotion_failure_rolls_back_previous_durable_draft(
 
 def test_snapshot_promotion_rides_out_a_transient_share_lock(
     worktree: Path,
-    kontrollierer: Kontrollierer,
+    controller: Controller,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -531,7 +531,7 @@ def test_snapshot_promotion_rides_out_a_transient_share_lock(
     mission_dir = tmp_path / "mission_root"
     mission_dir.mkdir()
 
-    artifacts = kontrollierer._archive_task_artifacts(
+    artifacts = controller._archive_task_artifacts(
         worktree=worktree, mission_dir=mission_dir, task_id="share-lock",
     )
 
@@ -548,7 +548,7 @@ def test_snapshot_promotion_rides_out_a_transient_share_lock(
 
 
 def test_archive_copies_non_ascii_deliverable(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """HIGH finding `archive-newfile-octal-escape-drops-nonascii-deliverable`:
     a worker deliverable with an umlaut name (routine for a German assistant)
@@ -562,7 +562,7 @@ def test_archive_copies_non_ascii_deliverable(
     mission_dir.mkdir()
     task_id = "deadbeefcafe0000"
 
-    artifacts = kontrollierer._archive_task_artifacts(
+    artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -583,7 +583,7 @@ def test_archive_copies_non_ascii_deliverable(
 
 
 def test_archive_copies_gitignored_deliverable(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """MEDIUM finding `archive-untracked-copy-relies-on-git-enumeration`:
     a deliverable whose name matches .gitignore (the repo ignores `/*.log`)
@@ -602,7 +602,7 @@ def test_archive_copies_gitignored_deliverable(
     mission_dir.mkdir()
     task_id = "feedface12340000"
 
-    artifacts = kontrollierer._archive_task_artifacts(
+    artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -615,7 +615,7 @@ def test_archive_copies_gitignored_deliverable(
 
 
 def test_archive_skips_managed_contract_files(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """Regression guard for the `--ignored` union: materialized worker
     contract files (AGENTS.md etc.) must NEVER be copied into
@@ -627,7 +627,7 @@ def test_archive_skips_managed_contract_files(
     mission_dir.mkdir()
     task_id = "abcabcabc1230000"
 
-    artifacts = kontrollierer._archive_task_artifacts(
+    artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -694,7 +694,7 @@ def test_create_writes_base_sha_sidecar(lean_manager: WorktreeManager) -> None:
 
 @pytest.mark.skipif(not _GIT_AVAILABLE, reason="git not in PATH")
 def test_capture_diff_surfaces_committed_file(
-    lean_manager: WorktreeManager, kontrollierer: Kontrollierer
+    lean_manager: WorktreeManager, controller: Controller
 ) -> None:
     """A deliverable the worker COMMITS must still appear in the captured diff.
 
@@ -710,7 +710,7 @@ def test_capture_diff_surfaces_committed_file(
             encoding="utf-8",
         )
         _commit(ws, "schokolade-99.html", message="feat: add chocolate page")
-        diff = kontrollierer._capture_diff(ws)
+        diff = controller._capture_diff(ws)
         assert diff, "committed deliverable produced an empty diff"
         assert "schokolade-99.html" in diff, (
             f"committed file missing from diff: {diff!r}"
@@ -721,7 +721,7 @@ def test_capture_diff_surfaces_committed_file(
 
 @pytest.mark.skipif(not _GIT_AVAILABLE, reason="git not in PATH")
 def test_archive_captures_committed_deliverable(
-    lean_manager: WorktreeManager, kontrollierer: Kontrollierer, tmp_path: Path
+    lean_manager: WorktreeManager, controller: Controller, tmp_path: Path
 ) -> None:
     """The core regression: a worker that commits its file still yields the file
     (not a `.md` summary) in artifacts/files/. Reproduces mission 019f26d0-bb07.
@@ -739,7 +739,7 @@ def test_archive_captures_committed_deliverable(
         )
         _commit(ws, "schokolade-99.html", message="feat: add chocolate page")
 
-        artifacts = kontrollierer._archive_task_artifacts(
+        artifacts = controller._archive_task_artifacts(
             worktree=ws, mission_dir=mission_dir, task_id=task_id,
         )
 
@@ -757,7 +757,7 @@ def test_archive_captures_committed_deliverable(
 
 
 def test_archive_skips_browser_profile_scratch(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """Live forensic 2026-06-21 (mission_019eeb34-bb67): a browser/QA worker
     launched headless Chrome with a ``--user-data-dir`` under ``qa-artifacts/``
@@ -799,7 +799,7 @@ def test_archive_skips_browser_profile_scratch(
     mission_dir.mkdir()
     task_id = "beefcafe98760000"
 
-    artifacts = kontrollierer._archive_task_artifacts(
+    artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id=task_id,
@@ -821,7 +821,7 @@ def test_archive_skips_browser_profile_scratch(
 
 
 def test_archive_skips_sandbox_local_uv_cache(
-    worktree: Path, kontrollierer: Kontrollierer, tmp_path: Path
+    worktree: Path, controller: Controller, tmp_path: Path
 ) -> None:
     """A writable uv fallback cache must not become hundreds of results."""
     (worktree / "wiki-audit.md").write_text("# Findings\n", encoding="utf-8")
@@ -835,7 +835,7 @@ def test_archive_skips_sandbox_local_uv_cache(
 
     mission_dir = tmp_path / "mission_root"
     mission_dir.mkdir()
-    artifacts = kontrollierer._archive_task_artifacts(
+    artifacts = controller._archive_task_artifacts(
         worktree=worktree,
         mission_dir=mission_dir,
         task_id="019fa4bc91100000",

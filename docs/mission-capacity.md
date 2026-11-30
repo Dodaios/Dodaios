@@ -4,7 +4,7 @@ How a mission behaves when the provider it runs on has no capacity left (a
 spent usage window, an expired login, a provider that cannot run), and when it
 may spend money on an API key. Code: `dodaios/missions/capacity.py`; worker
 choice: `dodaios/missions/init.py`; orchestration:
-`dodaios/missions/kontrollierer/orchestrator.py`; critic:
+`dodaios/missions/controller/orchestrator.py`; critic:
 `dodaios/missions/critic/runner.py`.
 
 ## Who is affected

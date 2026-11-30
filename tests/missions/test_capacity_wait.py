@@ -25,8 +25,8 @@ from dodaios.missions.capacity import (
     WorkerCapacityUnavailable,
     pinned_to_subscription,
 )
+from dodaios.missions.controller.decomposer import MissionPlan, Step
 from dodaios.missions.events import MissionWaitingCapacity
-from dodaios.missions.kontrollierer.decomposer import MissionPlan, Step
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.recovery import startup_recover
 from dodaios.missions.state_machine import MissionState, is_terminal, transition
@@ -37,7 +37,7 @@ from dodaios.missions.workers.codex_direct_worker import CodexDirectWorker
 from tests.fakes.fake_mission_runtime import (
     ApprovingCritic,
     FakeMissionWorker,
-    make_kontrollierer,
+    make_controller,
 )
 
 #: The real login probe — the missions conftest stubs it for every test.
@@ -381,7 +381,7 @@ async def test_spent_quota_parks_mission_with_checkpoint(
 ) -> None:
     worker = FakeMissionWorker(quota=True)
     plan = MissionPlan(steps=[Step(slug="task", prompt="do it")], n_workers=1)
-    k = make_kontrollierer(manager, tmp_path, plan, lambda _s: worker, ApprovingCritic())
+    k = make_controller(manager, tmp_path, plan, lambda _s: worker, ApprovingCritic())
     mid = await manager.dispatch(prompt="write the report")
 
     state = await k.run_mission(mid)
@@ -413,7 +413,7 @@ async def test_factory_refusal_parks_without_spawning(
 
     plan = MissionPlan(steps=[Step(slug="task", prompt="do it")], n_workers=1)
     critic = ApprovingCritic()
-    k = make_kontrollierer(manager, tmp_path, plan, _factory, critic)
+    k = make_controller(manager, tmp_path, plan, _factory, critic)
     mid = await manager.dispatch(prompt="p")
 
     assert await k.run_mission(mid) == MissionState.WAITING_CAPACITY
@@ -435,7 +435,7 @@ async def test_finished_steps_are_kept_and_counted(
         return FakeMissionWorker()
 
     plan = MissionPlan(steps=[ok, blocked], n_workers=1)
-    k = make_kontrollierer(manager, tmp_path, plan, _factory, ApprovingCritic())
+    k = make_controller(manager, tmp_path, plan, _factory, ApprovingCritic())
     mid = await manager.dispatch(prompt="p")
 
     assert await k.run_mission(mid) == MissionState.WAITING_CAPACITY
@@ -457,7 +457,7 @@ async def test_key_only_install_never_parks_on_a_spent_quota(
     worker = FakeMissionWorker(quota=True)
     plan = MissionPlan(steps=[Step(slug="task", prompt="do it")], n_workers=1)
     policy, _pinned, _paid = make_policy(tmp_path, pinned=False)
-    k = make_kontrollierer(
+    k = make_controller(
         manager, tmp_path, plan, lambda _s: worker, ApprovingCritic(), capacity_policy=policy
     )
     mid = await manager.dispatch(prompt="write the report")
@@ -473,7 +473,7 @@ async def test_parked_mission_can_be_cancelled(
         raise WorkerCapacityUnavailable("provider_quota", "claude")
 
     plan = MissionPlan(steps=[Step(slug="task", prompt="x")], n_workers=1)
-    k = make_kontrollierer(manager, tmp_path, plan, _factory, ApprovingCritic())
+    k = make_controller(manager, tmp_path, plan, _factory, ApprovingCritic())
     mid = await manager.dispatch(prompt="p")
     await k.run_mission(mid)
 
@@ -497,7 +497,7 @@ async def test_recovery_never_sweeps_a_parked_mission(
         raise WorkerCapacityUnavailable("provider_quota", "claude")
 
     plan = MissionPlan(steps=[Step(slug="task", prompt="x")], n_workers=1)
-    k = make_kontrollierer(manager, tmp_path, plan, _factory, ApprovingCritic())
+    k = make_controller(manager, tmp_path, plan, _factory, ApprovingCritic())
     mid = await manager.dispatch(prompt="p")
     await k.run_mission(mid)
 
