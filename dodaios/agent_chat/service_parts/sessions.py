@@ -125,7 +125,7 @@ class SessionsMixin(_HostBase):
             build_mode=build,
         )
 
-    def _keep_conversation(self, session_id: str, vendor: str) -> None:
+    def _keep_conversation(self, session: AgentChatSession, vendor: str) -> None:
         """Write a CLI's conversation id to its session while the turn still runs.
 
         The turn's return value carries the id too, but only a turn that
@@ -134,11 +134,11 @@ class SessionsMixin(_HostBase):
         that knew nothing of the work so far.
         """
         try:
-            self.store.update_session(session_id, vendor_session=vendor)
+            self.store.keep_vendor_session(session, vendor)
         except sqlite3.Error:
             # The turn's end writes it again; the turn itself must go on.
             _s.log.warning(
-                "agent chat %s: conversation id not saved yet", session_id, exc_info=True
+                "agent chat %s: conversation id not saved yet", session.session_id, exc_info=True
             )
 
     def _set_steerer(

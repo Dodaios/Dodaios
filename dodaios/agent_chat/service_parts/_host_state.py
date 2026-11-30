@@ -19,7 +19,7 @@ from dodaios.agent_chat.credential_requests import CredentialRequests, Credentia
 from dodaios.agent_chat.parked_work import ParkedWorkBoard
 from dodaios.agent_chat.questions import QuestionAnswer
 from dodaios.agent_chat.service import _OpenQuestion, _Running
-from dodaios.agent_chat.store import AgentChatStore
+from dodaios.agent_chat.store import AgentChatSession, AgentChatStore
 from dodaios.society.delivery import IncomingMessage
 
 
@@ -79,7 +79,7 @@ class AgentChatHostState:
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:
         raise NotImplementedError
 
-    def _keep_conversation(self, session_id: str, vendor: str) -> None:
+    def _keep_conversation(self, session: AgentChatSession, vendor: str) -> None:
         raise NotImplementedError
 
     async def _language_of_the_person(self, session_id: str, author: dict[str, str]) -> str:
