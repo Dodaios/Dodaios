@@ -939,17 +939,11 @@ def agent_argv(agent: str) -> tuple[str, ...] | None:
         ensure_cli_paths()
     except Exception:  # noqa: BLE001, S110 - PATH augmentation is best-effort
         pass
-    if agent == "cursor":
-        from dodaios.workspace.cursor_cli import resolve_cursor_binary
+    from dodaios.workspace.official_cli import official_resolver
 
-        exe = resolve_cursor_binary()
-    elif agent == "devin":
-        from dodaios.workspace.devin_cli import resolve_devin_binary
-
-        exe = resolve_devin_binary()
-    else:
-        exe = shutil.which(binary)
-    if exe is None and agent not in {"cursor", "devin"}:
+    resolve = official_resolver(agent)
+    exe = resolve() if resolve else shutil.which(binary)
+    if exe is None and resolve is None:
         for alias in spec.binary_aliases:
             exe = shutil.which(alias)
             if exe is not None:

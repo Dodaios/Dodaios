@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import sys
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 def _augment_path() -> None:
@@ -14,8 +17,8 @@ def _augment_path() -> None:
         from dodaios.core.path_augment import ensure_cli_paths
 
         ensure_cli_paths()
-    except Exception:  # noqa: BLE001, S110 - detection remains useful without augmentation
-        pass
+    except Exception as exc:  # broad-except: detection still works on the inherited PATH
+        log.debug("Devin CLI PATH augmentation failed: %s", type(exc).__name__)
 
 
 def _official_locations() -> tuple[Path, ...]:

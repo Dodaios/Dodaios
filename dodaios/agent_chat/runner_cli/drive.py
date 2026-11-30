@@ -226,6 +226,33 @@ def _note_lead_input(
         log.debug("agent chat: lead turn input not recorded", exc_info=True)
 
 
+async def _codex_model_ladder(handle: TurnHandle) -> list[str] | None:
+    """The picked Codex model's effort levels; None when its catalog lacks it."""
+    wanted = handle.session.model
+    models = await asyncio.to_thread(_rc.read_codex_models, required_model=wanted)
+    if wanted and (models is None or not any(row["id"] == wanted for row in models)):
+        # Pass it through: Codex itself reports an invalid model, as it does in a terminal.
+        log.warning(
+            "agent chat %s: model %r is not in the Codex catalog; passing it on",
+            handle.turn_id,
+            wanted,
+        )
+    for row in models or []:
+        if row["id"] == wanted:
+            return list(row.get("efforts", []))
+    return None
+
+
+def _runner_plan_kwargs(handle: TurnHandle, runner: str) -> dict[str, Any]:
+    """The arguments only some planners take."""
+    if runner == "custom-cli":
+        session = handle.session
+        return {"provider": session.provider, "session_id": session.session_id}
+    if runner in {"devin-cli", "devin-cloud-cli"}:
+        return {"turn_id": handle.turn_id}
+    return {}
+
+
 async def _run_cli_once(
     handle: TurnHandle,
     user_text: str,
@@ -239,28 +266,11 @@ async def _run_cli_once(
     # The previous turn's CLI may still be shutting down after its answer.
     if not await _await_lingering(session.session_id, getattr(handle, "cancel", None)):
         return _Outcome("cancelled", None, {}, None, None)
-    devin_gate = None
-    devin_store = None
-    if runner == "devin-cli":
-        from dodaios.agent_chat.devin_gates import DevinFolderGateStatus, check_local_devin_folder
+    from dodaios.agent_chat.runner_cli.devin import LocalFolderGuard
 
-        store = getattr(getattr(handle, "control_service", None), "store", None)
-        if store is None:
-            return _Outcome("error", "Devin folder trust is unavailable.", {}, None, None)
-        gate = check_local_devin_folder(store, session.cwd)
-        if gate.status is not DevinFolderGateStatus.READY:
-            reason = {
-                DevinFolderGateStatus.FOLDER_REQUIRED: (
-                    "Choose an existing project folder for Devin."
-                ),
-                DevinFolderGateStatus.SETTINGS_UNREADABLE: "Devin project settings cannot be read.",
-                DevinFolderGateStatus.TRUST_REQUIRED: (
-                    "Review and trust the current Devin project settings before sending."
-                ),
-            }.get(gate.status, "Devin project settings changed; review them again.")
-            return _Outcome("error", reason, {}, None, None)
-        devin_gate = gate
-        devin_store = store
+    devin = LocalFolderGuard(handle, runner)
+    if reason := devin.refusal():
+        return _Outcome("error", reason, {}, None, None)
     cwd = _resolved_cwd(session.cwd or Path.home())
     effort = normalize_effort(session.provider, session.effort)
     # The picked model's own levels when the catalog knows them (``None`` =
@@ -300,23 +310,7 @@ async def _run_cli_once(
             ignore_user_config=identity is not None or bool(getattr(handle, "gateway_only", False)),
         ):
             if runner == "codex-cli" and placement is None:
-                models = await asyncio.to_thread(
-                    _rc.read_codex_models, required_model=session.model
-                )
-                if session.model and (
-                    models is None or not any(row["id"] == session.model for row in models)
-                ):
-                    # Pass it through: Codex itself reports an invalid model,
-                    # as it does in a terminal.
-                    log.warning(
-                        "agent chat %s: model %r is not in the Codex catalog; passing it on",
-                        handle.turn_id,
-                        session.model,
-                    )
-                for row in models or []:
-                    if row["id"] == session.model:
-                        model_ladder = list(row.get("efforts", []))
-                        break
+                model_ladder = await _codex_model_ladder(handle)
             if runner == "claude-cli":
                 from dodaios.agent_chat.catalog import claude_model_efforts
 
@@ -368,15 +362,8 @@ async def _run_cli_once(
                         )
                 if runner in _CLAUDE_CODE_RUNNERS:
                     await asyncio.to_thread(_rc.warm_claude_capabilities)
-                custom_kwargs: dict[str, Any] = (
-                    {"provider": session.provider, "session_id": session.session_id}
-                    if runner == "custom-cli"
-                    else {}
-                )
-                if runner in {"devin-cli", "devin-cloud-cli"}:
-                    custom_kwargs["turn_id"] = handle.turn_id
                 plan = planner(
-                    **custom_kwargs,
+                    **_runner_plan_kwargs(handle, runner),
                     prompt=planned_prompt,
                     cwd=cwd,
                     model=session.model,
@@ -446,14 +433,9 @@ async def _run_cli_once(
             session.session_id, vendor_session=vendor_session
         )
     log.info("agent chat %s: %s argv=%s", handle.turn_id, runner, plan.argv[:6])
-    if devin_gate is not None:
-        from dodaios.agent_chat.devin_gates import check_local_devin_folder
-
-        if check_local_devin_folder(devin_store, session.cwd) != devin_gate:
-            _release_plan(plan)
-            return _Outcome(
-                "error", "Devin project settings changed; review them again.", {}, None, None
-            )
+    if reason := devin.refusal():
+        _release_plan(plan)
+        return _Outcome("error", reason, {}, None, None)
     started_at = time.time()
     tree = None
     #: Where a remote thread's folder went for this turn (``remote.Placement``).
