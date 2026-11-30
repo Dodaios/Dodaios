@@ -457,7 +457,11 @@ CLI what a turn gave it, with the change under test applied:
 
 The CLI starts with the lead's own flags (only the app's tool server; the
 vendor's web, sub-agent and shell tools removed), the lead's model and effort,
-one empty working folder for every replay and no session kept on disk. The app's tool server is
+one empty working folder for every replay and no session kept on disk. That
+folder (`paths.replay_workspace_dir`) is next to the one the lead's own turns
+start in, not in the data directory. A source install keeps its data inside the
+app's checkout, and the CLI reads the rules (`AGENTS.md`, `CLAUDE.md`) of the
+folders above it, which the lead never gets. The app's tool server is
 replaced by `replay_tools.py`, which lists exactly the tools the lead's chat is
 offered and answers every call with "not run". Every permission prompt is
 denied. The stream is read with the live chat's own parser; at the first tool
