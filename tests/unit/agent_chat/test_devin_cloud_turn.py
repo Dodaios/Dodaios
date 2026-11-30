@@ -140,7 +140,7 @@ def test_the_cloud_planner_describes_the_cloud_relay(
         prompt="task", cwd=tmp_path, resume="cloud-1", turn_id="t", thread=SimpleNamespace()
     )
 
-    assert plan.argv == ["devin", "acp", "--cloud"]
+    assert plan.argv == ["devin", "acp", "--cloud", "--process-model", "in-process"]
     assert plan.acp is not None and plan.acp.resume == "cloud-1"
     assert plan.acp.cloud is True
 

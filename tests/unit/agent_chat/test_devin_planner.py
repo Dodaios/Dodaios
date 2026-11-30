@@ -41,7 +41,7 @@ def test_local_devin_plan_only_describes_an_acp_turn(tmp_path: Path, monkeypatch
         thread=SimpleNamespace(),
     )
 
-    assert plan.argv == ["devin", "acp"]
+    assert plan.argv == ["devin", "acp", "--process-model", "in-process"]
     assert plan.shape == "acp"
     assert plan.acp is not None
     assert plan.acp.prompt_text == "inspect the project"
@@ -194,4 +194,21 @@ def test_the_cloud_entry_never_plans_the_local_agent(
         prompt="inspect", cwd=tmp_path, resume=None, turn_id="turn-1", thread=SimpleNamespace()
     )
 
-    assert plan.argv == ["devin", "acp", "--cloud"]
+    assert plan.argv == ["devin", "acp", "--cloud", "--process-model", "in-process"]
+
+
+def test_the_persons_shell_settings_do_not_choose_devins_mode_or_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The thread decides: an exported bypass mode must not start a session in it."""
+    monkeypatch.setattr(
+        "dodaios.agent_chat.runner_cli.devin.resolve_devin_binary", lambda: "devin"
+    )
+    for name in ("DEVIN_PERMISSION_MODE", "DEVIN_MODEL", "DEVIN_REFUSAL_FALLBACK"):
+        monkeypatch.setenv(name, "dangerous")
+
+    plan = plan_devin(
+        prompt="task", cwd=tmp_path, resume=None, turn_id="t", thread=SimpleNamespace()
+    )
+
+    assert not {"DEVIN_PERMISSION_MODE", "DEVIN_MODEL", "DEVIN_REFUSAL_FALLBACK"} & set(plan.env)

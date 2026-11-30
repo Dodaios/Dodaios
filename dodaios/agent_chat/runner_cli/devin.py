@@ -21,6 +21,15 @@ from dodaios.workspace.devin_cli import resolve_devin_binary
 
 _LOCAL: Final[str] = "devin-cli"
 _CLOUD: Final[str] = "devin-cloud-cli"
+#: The agent runs inside the process Dodaios contains, never in the CLI's shared
+#: background daemon, where Stop could not reach it (ADR-0002).
+_IN_PROCESS: Final[tuple[str, ...]] = ("--process-model", "in-process")
+#: Shell settings that would choose a mode or model before the thread does.
+_OWN_CHOICES: Final[tuple[str, ...]] = (
+    "DEVIN_PERMISSION_MODE",
+    "DEVIN_MODEL",
+    "DEVIN_REFUSAL_FALLBACK",
+)
 _FOLDER_CHANGED = "Devin project settings changed; review them again."
 
 
@@ -152,8 +161,8 @@ def _plan(arguments: list[str], acp: DevinAcpTurn) -> CliPlan:
     if binary is None:
         raise CliUnavailable("Devin CLI is not installed or not available to Dodaios.")
     return CliPlan(
-        argv=[binary, *arguments],
-        env=dict(os.environ),
+        argv=[binary, *arguments, *_IN_PROCESS],
+        env={name: value for name, value in os.environ.items() if name not in _OWN_CHOICES},
         stdin_text=None,
         shape="acp",
         vendor_session=None,
