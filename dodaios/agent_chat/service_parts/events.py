@@ -200,6 +200,8 @@ class EventsMixin(_HostBase):
                         ),
                     ]
                 for item in expanded:
+                    if payload.get("voice_transcript"):
+                        item["payload"]["voice_transcript"] = payload["voice_transcript"]
                     await self._publish_event_off_loop(session_id, item)
                 return
         await self._publish_event_off_loop(session_id, event)

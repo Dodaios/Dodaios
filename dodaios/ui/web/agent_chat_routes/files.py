@@ -20,6 +20,7 @@ from fastapi import (
 )
 
 from dodaios.agent_chat import attachments as chat_attachments
+from dodaios.agent_chat.archived_speech import mark_archived_speech
 from dodaios.agent_chat.service import (
     SUBSCRIBER_DROPPED,
 )
@@ -232,6 +233,10 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
 
             await close_orphans(svc, session_id)
         events = svc.store.list_events(session_id, after_seq=after)
+        if session.surface == "jarvis":
+            events = await asyncio.to_thread(
+                mark_archived_speech, events, getattr(ws.app.state, "session_store", None)
+            )
         d = session.to_dict()
         d["running"] = _r._reported_running(svc, session_id)
         d["pending_approvals"] = svc.pending_approvals(session_id)

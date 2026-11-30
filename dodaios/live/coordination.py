@@ -20,8 +20,8 @@ WORK_STATUS_RULE: Final[str] = (
 
 #: For the model that executes tools: what goes on screen instead of into speech.
 ON_SCREEN_RULE: Final[str] = (
-    "Tables, code, diffs or links go to show_on_screen; say the takeaway. navigate opens a "
-    "section, chat or workspace. "
+    "Use show_on_screen to send useful links, code or steps to the chat during the call, even "
+    "unprompted. Say the takeaway. navigate opens a section, chat or workspace. "
 )
 
 

@@ -1,25 +1,4 @@
-"""Mirror completed voice turns into the Jarvis agent-chat history.
-
-Spoken and typed conversations reach the same assistant through different
-stacks with different stores: a voice turn lands in ``sessions.db`` (and on
-the voice stage's live transcript), a typed turn in ``agent_chat.db``. The
-Jarvis agent card shows one of the two at a time (``Voice | Chat``), so a
-spoken question and its spoken answer never appeared in the chat — switching
-back from voice to chat showed nothing of what was just said.
-
-This bridge closes that gap at the turn boundary, off the voice hot path
-(AP-9): it subscribes to :class:`VoiceTurnCompleted` on the app bus and files
-each turn's two texts into the lead's one conversation (``lead.py``) via
-:meth:`AgentChatService.import_voice_turn` — no runner starts, nothing
-re-answers, and a session that is busy typing keeps running. When the front
-page bound a chat (``AgentChatService.bind_voice_chat``) the turn goes there
-instead, and every turn of one call stays in the chat its first turn chose.
-The imported turn also becomes context for the next typed turn, because the
-API runner rebuilds its history from the same event log.
-
-Only the lead's chat (surface ``jarvis``) is mirrored: the other society
-agents have no microphone.
-"""
+"""Keep spoken turns as chat context, post deliberate written messages, and file call recaps."""
 
 from __future__ import annotations
 
@@ -49,6 +28,7 @@ class VoiceChatMirror:
             return
         try:
             from dodaios.core.events import (
+                VoiceContentShown,
                 VoiceSessionEnded,
                 VoiceSessionStarted,
                 VoiceTurnCompleted,
@@ -56,6 +36,7 @@ class VoiceChatMirror:
 
             bus.subscribe(VoiceTurnCompleted, self._on_turn)
             if self._sessions is not None:
+                bus.subscribe(VoiceContentShown, self._on_written_message)
                 bus.subscribe(VoiceSessionStarted, self._on_start)
                 bus.subscribe(VoiceSessionEnded, self._on_end)
         except Exception as exc:  # noqa: BLE001 — mirroring must never break boot
@@ -91,11 +72,29 @@ class VoiceChatMirror:
                 jarvis_text,
                 provider=str(getattr(event, "provider", "") or ""),
                 model=str(getattr(event, "model", "") or ""),
+                voice_call_id=call_id,
                 voice_turn_id=str(getattr(event, "turn_id", "") or ""),
                 tool_calls=tuple(getattr(event, "tool_calls", ()) or ()),
             )
         except Exception as exc:  # noqa: BLE001 — an observer must never break a turn
             log.warning("voice chat mirror skipped a turn: %s", exc)
+
+    async def _on_written_message(self, event: Any) -> None:
+        """Deliver only an explicit in-call send to the chat pinned at call start."""
+        svc = self._get_service()
+        if svc is None or not event.session_id or not event.markdown.strip():
+            return
+        chat_id = svc.voice_call_chat(event.session_id)
+        if not chat_id:
+            return
+        delivery = f"shown:{event.session_id}:{event.trace_id}:{event.timestamp_ns}"
+        if svc.store.claim_voice_turn(delivery, chat_id):
+            body = f"**{event.title}**\n\n{event.markdown}" if event.title else event.markdown
+            try:
+                await svc.post_notice(chat_id, {"kind": "call_message", "text": body})
+            except BaseException:  # broad-except: release the claim even if delivery was cancelled
+                svc.store.release_voice_turn(delivery)
+                raise
 
     async def _on_start(self, event: Any) -> None:
         svc = self._get_service()
