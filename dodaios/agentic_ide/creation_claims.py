@@ -24,10 +24,10 @@ from collections.abc import Container
 from typing import Any, NamedTuple
 from uuid import uuid4
 
+from dodaios.core.workspace_view import VIEW_CHAT
 from dodaios.live.state import LiveLedger
 
 from .chat_threads import spawn_mode
-from .workspace_view import VIEW_CHAT
 
 _UNCONFIRMED = {
     "status": "uncertain",
