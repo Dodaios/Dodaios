@@ -293,6 +293,7 @@ def _disk_revisions(session: AgentChatSession, reading: _Reading) -> list[dict[s
         started_ms=reading.started_ms,
         seq=int(reading.snapshot.get("seq") or 0),
         known_paths=known,
+        settled=reading.snapshot.get("finished") is not None,
     )
 
 

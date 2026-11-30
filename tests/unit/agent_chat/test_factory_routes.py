@@ -766,3 +766,35 @@ def test_a_check_is_current_until_a_change_is_newer_than_it(app: Factory, repo: 
     app.store.append_event(sid, make_event("notice", {"kind": "tick"}))
     row = app.order(sid)
     assert (row["check"]["current"], row["revisions"]) == (False, 1)
+
+
+def test_a_working_threads_folder_is_not_read_again_at_every_event(
+    app: Factory, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.ui.web.agent_chat_routes import factory_disk
+
+    events = _shell_turn("cat > textutil.py <<'EOF'\nEOF", "", finish=False)
+    sid = app.thread(events)
+    monkeypatch.setattr(agent_chat_routes, "_reported_running", lambda svc, session_id: True)
+    scans: list[str] = []
+    real = factory_disk.workspace_changes
+    monkeypatch.setattr(
+        factory_disk, "workspace_changes", lambda *a, **k: scans.append("scan") or real(*a, **k)
+    )
+    target = repo / "textutil.py"
+    target.write_bytes(b"def shout(text):\n    return text\n")
+    written_s = (events[2]["ts_ms"] + 200) / 1000
+    os.utime(target, (written_s, written_s))
+
+    assert app.order(sid)["revisions"] == 1
+    # More events of the running turn: the earlier reading stands, no second Git call.
+    app.store.append_event(sid, make_event("notice", {"kind": "tick"}))
+    app.store.append_event(sid, make_event("notice", {"kind": "tick"}))
+    assert app.order(sid)["revisions"] == 1
+    assert scans == ["scan"]
+    # The turn ends: the folder is read once more, at once.
+    app.store.append_event(
+        sid, make_event("turn_finished", {"turn_id": "turn-1", "status": "done", "error": None})
+    )
+    assert app.order(sid)["finished"]["status"] == "done"
+    assert scans == ["scan", "scan"]

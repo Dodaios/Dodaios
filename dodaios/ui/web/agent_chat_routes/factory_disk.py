@@ -17,13 +17,15 @@ Its lines are Git's diff of the file, not a guess. A folder that is no Git
 repository has no such changes: nothing is shown that cannot be diffed.
 
 The reading is kept per thread until the thread's log moves on, so a quiet
-thread costs no Git call.
+thread costs no Git call. A working thread is read again at most every
+:data:`MIN_RESCAN_S` seconds, and once more as soon as its turn has ended.
 """
 
 from __future__ import annotations
 
 import hashlib
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Final
@@ -40,6 +42,10 @@ MAX_DIFF_LINES: Final[int] = 400
 #: order's: file systems round a time stamp down.
 _MTIME_SLACK_MS: Final[int] = 2_000
 _MAX_SESSIONS: Final[int] = 64
+#: While a thread works, its folder is read again at most this often: a busy
+#: thread writes an event every second, and each reading is a Git call in a
+#: checkout that may be large and shared with other threads.
+MIN_RESCAN_S: Final[float] = 15.0
 _SHOWN_STATES: Final[frozenset[str]] = frozenset({"modified", "added", "untracked"})
 
 
@@ -66,12 +72,24 @@ def _lines_of(folder: Path, rel: str) -> tuple[list[dict[str, str]], int, int]:
     return lines[:MAX_DIFF_LINES], diff.added, diff.removed
 
 
+class _Held:
+    """One thread's last reading: what it was read for, what was found, and when."""
+
+    __slots__ = ("at", "found", "key", "settled")
+
+    def __init__(self, key: tuple[int, int], found: list[dict[str, Any]], settled: bool) -> None:
+        self.key = key
+        self.found = found
+        self.settled = settled
+        self.at = time.monotonic()
+
+
 class DiskChanges:
     """The command-written files of each thread's current order."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._read: OrderedDict[str, tuple[tuple[int, int], list[dict[str, Any]]]] = OrderedDict()
+        self._read: OrderedDict[str, _Held] = OrderedDict()
 
     def revisions(
         self,
@@ -82,6 +100,7 @@ class DiskChanges:
         started_ms: int,
         seq: int,
         known_paths: set[str],
+        settled: bool = True,
     ) -> list[dict[str, Any]]:
         """The order's command-written files as revisions, oldest first.
 
@@ -89,22 +108,30 @@ class DiskChanges:
         files an editing tool already changed (resolved, lower case): those
         have their own revision. Each returned revision carries ``source:
         "disk"`` and its ``lines``; its ``number`` is set by the caller.
+        ``settled`` says the order's turn has ended: its folder is then read
+        at once; while the turn runs, an earlier reading is reused for a while.
         """
         if not named or not started_ms:
             return []
         key = (seq, started_ms)
         with self._lock:
             held = self._read.get(session_id)
-            if held is not None and held[0] == key:
+            if held is not None and (held.key == key or self._still_fresh(held, key, settled)):
                 self._read.move_to_end(session_id)
-                return [dict(revision) for revision in held[1]]
+                return [dict(revision) for revision in held.found]
         found = self._scan(session_id, folder, named, started_ms, known_paths)
         with self._lock:
-            self._read[session_id] = (key, found)
+            self._read[session_id] = _Held(key, found, settled)
             self._read.move_to_end(session_id)
             while len(self._read) > _MAX_SESSIONS:
                 self._read.popitem(last=False)
         return [dict(revision) for revision in found]
+
+    @staticmethod
+    def _still_fresh(held: _Held, key: tuple[int, int], settled: bool) -> bool:
+        """Whether an earlier reading of the same, still running order may stand for now."""
+        same_order = held.key[1] == key[1]
+        return same_order and not settled and time.monotonic() - held.at < MIN_RESCAN_S
 
     def _scan(
         self,
