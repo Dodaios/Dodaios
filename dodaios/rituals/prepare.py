@@ -434,7 +434,8 @@ async def _after_failure(ritual: Ritual, day: str) -> None:
 
 async def ensure_routine(ritual: Ritual, services: tuple[Any, Any, Any, Any]) -> Ritual:
     """The ritual with a live backing routine; creates one when it has none."""
-    from dodaios.agent_chat.proactive_checks import QUIET_TAG, _seat_for_checks
+    from dodaios.agent_chat.proactive_checks import _seat_for_checks
+    from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.society.routines import build_task_spec, create_routine
 
     runtime, task_store, scheduler, lead = services

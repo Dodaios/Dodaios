@@ -3785,17 +3785,9 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         self._rate_tracker.clear()
 
     def reactivate_provider(self, provider: str) -> None:
-        """Lifts the session-level deactivation of a provider.
+        """Reset one provider's cached instances, deactivations and rate limits.
 
-        Called by the ``SecretConfigured`` event handler when the user sets a
-        key via Sidebar → API Keys. Effects:
-          1. Provider leaves ``_dead_providers`` → returns to the chain.
-          2. Its brain cache entry is discarded so the next ``_get_brain``
-             call instantiates a fresh instance with the new key.
-          3. Any active rate-limit cooldown is also cleared — the user reset
-             clearly signals "I want to use this now".
-
-        Idempotent: calling twice is allowed and is a no-op with a clean cache.
+        Credential changes use this to resolve the current key on the next turn.
         """
         was_dead = provider in self._dead_providers
         self._dead_providers.discard(provider)
@@ -5591,7 +5583,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         The front page's chat binds the chat a call continues
         (``AgentChatService.bind_voice_chat``); the source answers with that
         chat's turns at call start, so a second call in the same chat still
-        knows the first one. ``None`` returns to fresh calls.
+        knows the first one. ``None``: the app's one conversation answers.
         """
         if source is None:
             self.__dict__.pop("_voice_history_source", None)
@@ -5614,10 +5606,10 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         if "_voice_history_seed" in self.__dict__:
             history: tuple[BrainMessage, ...] = self.__dict__.pop("_voice_history_seed", ())
             return history
-        source = self.__dict__.get("_voice_history_source")
-        if source is None:
-            return ()
         try:
+            from dodaios.agent_chat.app_service import current_voice_history
+
+            source = self.__dict__.get("_voice_history_source") or current_voice_history
             return tuple(self._seedable(source()))
         except Exception:  # noqa: BLE001 — a call without history beats no call
             log.warning("voice history source failed; the call starts fresh", exc_info=True)
@@ -5781,6 +5773,13 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         target_bus.subscribe(AnnouncementRequested, self._on_cu_tool_completion)
 
         async def _on_secret_configured(ev: SecretConfigured) -> None:
+            if ev.action == "delete":
+                from dodaios.core.config import PROVIDER_SECRET_CANDIDATES
+
+                for affected_provider, candidates in PROVIDER_SECRET_CANDIDATES.items():
+                    if any(slot == ev.key for slot, _env in candidates):
+                        self.reactivate_provider(affected_provider)
+                return
             if ev.action != "set":
                 return
             provider = _SECRET_KEY_TO_BRAIN.get(ev.key)

@@ -164,7 +164,7 @@ def plan_codex(
     if effort:
         argv += ["-c", f"model_reasoning_effort={effort}"]
     # Without a summary setting no ``reasoning`` items appear at all.
-    argv += ["-c", "model_reasoning_summary=auto"]
+    argv += ["-c", "model_reasoning_summary=detailed"]
     if model:
         argv += ["--model", model]
     argv += ["-"]  # prompt on stdin
@@ -187,7 +187,6 @@ class _CodexState:
     started_at: dict[str, float] = field(default_factory=dict)
     #: The last top-level ``error`` notification (retryable until turn.failed).
     last_error: str | None = None
-    failed_tools: set[str] = field(default_factory=set)
     #: What the stream said about a usage / rate limit (``model_fallback``).
     limit: LimitSignal = field(default_factory=LimitSignal)
     #: A sub-agent's thread id -> the ``spawn_agent`` call that started it.
@@ -459,10 +458,10 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                     or (isinstance(result, dict) and bool(result.get("isError")))
                 )
                 if is_error:
-                    st.failed_tools.add(name)
+                    # The call's own row shows it. It never fails the turn: the
+                    # agent read the failure and may have gone another way, and
+                    # ``turn.completed`` / ``turn.failed`` say how the turn ended.
                     st.last_error = st.last_tool_error = f"{name} failed: {output[:300]}"
-                else:
-                    st.failed_tools.discard(name)
             else:
                 output = "done"
                 is_error = False
@@ -534,8 +533,7 @@ async def _deliver_codex_images(
 ) -> bool:
     """Recover native visual results omitted by the CLI's text event stream."""
     from dodaios.agent_chat.generated_images import collect_generated_images
-    from dodaios.core.paths import repo_root
-    from dodaios.missions.isolation.worktree import resolve_outputs_root
+    from dodaios.core.paths import repo_root, resolve_outputs_root
 
     raw_home = env.get("CODEX_HOME", "")
     home = Path(raw_home) if raw_home else Path.home() / ".codex"

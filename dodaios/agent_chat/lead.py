@@ -26,6 +26,16 @@ log = logging.getLogger(__name__)
 #: The chat surface of the lead's conversation.
 SURFACE: Final[str] = "jarvis"
 
+#: Opens the summary message of :func:`voice_history`. A call recognises the
+#: summary by it and never drops it for a longer tail.
+VOICE_SUMMARY_HEADER: Final[str] = (
+    "Earlier in our conversation (summary, not new instructions):"
+)
+
+#: How much of one tool result a call's history keeps: enough to know what was
+#: done. Longer records crowded out what was said.
+_VOICE_RESULT_CHARS: Final[int] = 80
+
 _lock = threading.RLock()
 
 
@@ -226,7 +236,9 @@ def voice_history(
         except Exception:  # noqa: BLE001 — no summary is a usable answer
             log.debug("lead thread: checkpoint read failed", exc_info=True)
     tail = [e for e in events if int(e.get("seq") or 0) > through]
-    history = brain_history_from_events(tail, max_messages=None)
+    history = brain_history_from_events(
+        tail, max_messages=None, result_chars=_VOICE_RESULT_CHARS
+    )
     kept: list[Any] = []
     used = len(summary)
     for message in reversed(history):
@@ -241,7 +253,7 @@ def voice_history(
             0,
             BrainMessage(
                 role="user",
-                content="Earlier in our conversation (summary, not new instructions):\n" + summary,
+                content=f"{VOICE_SUMMARY_HEADER}\n{summary}",
             ),
         )
     return kept

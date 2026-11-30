@@ -143,10 +143,7 @@ class BootStacksMixin(_HostBase):
         # cleanup_days by mtime, not DB-gated): without this seam an isolated
         # headless boot (e.g. scripts/measure_boot.py) would sweep real mission
         # outputs older than 14 days.
-        from dodaios.missions.isolation.worktree import (
-            resolve_outputs_root,
-            resolve_readable_outputs_roots,
-        )
+        from dodaios.core.paths import resolve_outputs_root, resolve_readable_outputs_roots
 
         _iso_override = os.environ.get("JARVIS_ISOLATION_ROOT")
         if _iso_override:
@@ -478,6 +475,7 @@ class BootStacksMixin(_HostBase):
 
         if not enabled:
             logger.info("Voice-session recorder disabled via [sessions].enabled=false")
+            self._attach_voice_chat_mirror(None)
             return
 
         db_path = self._resolve_sessions_db_path()
@@ -492,10 +490,10 @@ class BootStacksMixin(_HostBase):
         self.app.state.session_store = result["store"]
         self._session_recorder = result["recorder"]
         logger.info("Session recorder online (db={}, retention={}d)", db_path, retention_days)
-        # Spoken turns also appear in the Jarvis agent chat (Voice | Chat):
-        # the mirror files each completed voice turn into the newest
-        # jarvis-surface session without answering it. Best-effort — the
-        # voice path stays untouched when the chat is unavailable.
+        self._attach_voice_chat_mirror(result["store"])
+
+    def _attach_voice_chat_mirror(self, session_store: Any) -> None:
+        """Route coding reports even when the person disabled transcript recording."""
         try:
             from dodaios.agent_chat.voice_mirror import VoiceChatMirror
 
@@ -509,8 +507,8 @@ class BootStacksMixin(_HostBase):
                 except Exception:  # noqa: BLE001 — mirroring stays best-effort
                     return None
 
-            self._voice_chat_mirror = VoiceChatMirror(_mirror_service)
-            self._voice_chat_mirror.attach(self.bus)
+            self._voice_chat_mirror = VoiceChatMirror(_mirror_service, session_store)
+            self._voice_chat_mirror.attach(self.bus, record_turns=session_store is not None)
         except Exception as exc:  # noqa: BLE001 — never break boot for the mirror
             logger.debug("Voice chat mirror init failed: {}", exc)
 
@@ -811,7 +809,8 @@ class BootStacksMixin(_HostBase):
         """Build the agent-chat service on first use (see agent_chat_routes)."""
         from dodaios.agent_chat.service import AgentChatService, remember_app_loop
         from dodaios.agent_chat.store import AgentChatStore
-        from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME, resolve_assistant_name
+        from dodaios.brain.assistant_name import resolve_assistant_name
+        from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
         # Every builder comes through here (routes, the voice mirror, the
         # channel bridge, the agents' MCP tools), from any kind of thread.

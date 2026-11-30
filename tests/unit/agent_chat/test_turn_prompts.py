@@ -310,8 +310,10 @@ def test_every_cli_without_a_question_channel_learns_the_protocol(
     from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
 
     prompt = _prompt_seen(monkeypatch, tmp_path, runner, provider, "agent")
-    # The question block, then what the thread draws, then the person's words.
-    assert prompt == turn_prompts.ASK_PROTOCOL + VISUALS_GUIDE + "\n\nbuild the thing"
+    # Progress arrives during work; decisions and pictures keep their existing protocol.
+    assert prompt == (
+        turn_prompts.PROGRESS_GUIDE + turn_prompts.ASK_PROTOCOL + VISUALS_GUIDE + "\n\nbuild the thing"
+    )
 
 
 def test_claude_and_other_surfaces_keep_their_own_prompt(
@@ -591,6 +593,19 @@ def _npm_layout(tmp_path: Path, shim: str, *target: str) -> Path:
     cmd = tmp_path / f"{shim}.cmd"
     cmd.write_text("@echo off\r\n", encoding="utf-8")
     return cmd
+
+
+@pytest.mark.parametrize("with_legacy", [False, True])
+def test_opencode_prefers_scoped_npm_binary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, with_legacy: bool,
+) -> None:
+    if with_legacy:
+        _npm_layout(tmp_path, "opencode", "opencode-ai", "bin", "opencode.exe")
+    cmd = _npm_layout(tmp_path, "opencode", "@opencode", "cli", "bin", "opencode.exe")
+    monkeypatch.setattr(rc, "_which", lambda *names: str(cmd))
+    assert rc.opencode_argv_prefix() == [
+        str(tmp_path / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe")
+    ]
 
 
 def test_a_multi_line_prompt_skips_the_batch_shim(

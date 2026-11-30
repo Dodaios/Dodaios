@@ -12,6 +12,7 @@ from fastapi import (
     Request,
 )
 
+from dodaios.agent_chat.archived_speech import mark_archived_speech
 from dodaios.agent_chat.catalog import offers
 from dodaios.agent_chat.effort import normalize_effort
 from dodaios.agent_chat.events import make_event
@@ -160,6 +161,10 @@ async def get_session(
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
     events = await asyncio.to_thread(svc.store.list_events, session_id, tail=tail)
+    if session.surface == "jarvis":
+        events = await asyncio.to_thread(
+            mark_archived_speech, events, getattr(request.app.state, "session_store", None)
+        )
     return {"session": d, "events": events}
 
 

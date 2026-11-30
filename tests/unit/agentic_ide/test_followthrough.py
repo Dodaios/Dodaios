@@ -276,3 +276,19 @@ async def test_a_prompt_typed_after_the_watch_ends_it(pane):
     events = []
     assert not await ft.publish_result("completed", term, pending, events.append)
     assert not events
+
+
+@pytest.mark.asyncio
+async def test_watched_voice_pane_reports_to_chat_after_original_call_ends(pane):
+    from dodaios.core import call_reports
+    from dodaios.core.delegation import origin_metadata
+
+    call_reports.open_call("voice-pane", "original-chat")
+    origin = origin_metadata(voice_call_id="voice-pane")
+    pending = await arm(pane, **origin)
+    call_reports.end_call("voice-pane")
+    pane[1].extend(_finished("Fix the bug", "Resolved."))
+    events = []
+    assert await ft.publish_result("completed", pane[0], pending, events.append)
+    assert isinstance(events[0], DelegationResultReady)
+    assert events[0].session_id == "original-chat" and events[0].voice_delivery_id

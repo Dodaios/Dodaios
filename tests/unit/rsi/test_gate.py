@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
@@ -11,9 +12,9 @@ from dodaios.rsi import night as nights
 from dodaios.rsi import params
 from dodaios.rsi.bench.model import Domain, Source, Split
 from dodaios.rsi.bench.store import BenchStore
-from dodaios.rsi.gate.alpha import ALPHA, MAX_DECISIONS, AlphaLedger
+from dodaios.rsi.gate.alpha import ALPHA, MAX_DECISIONS, AlphaLedger, grown
 from dodaios.rsi.gate.evidence import Effect, Evidence, Verdict
-from dodaios.rsi.gate.rules import Compared, admit_verdict, keep_verdict
+from dodaios.rsi.gate.rules import UNCLEAR, Compared, admit_verdict, keep_verdict
 from dodaios.rsi.sequential import Interval
 from dodaios.self_change import Draft, State, Surface
 
@@ -162,6 +163,45 @@ def test_a_worse_value_and_one_without_effect_stay_out(box) -> None:
     assert {c.state for c in box.registry.store.list()} == {State.BLOCKED}
 
 
+def test_a_parameter_without_a_clear_difference_waits_for_a_quarter_more_tasks(box) -> None:
+    gate, name = box.night.gate, "recall.fetch_factor"
+    assert gate.unclear(Domain.RECALL) == frozenset()
+    assert gate.consider(propose(box, name, 12)).outcome == "declined"
+    assert gate.unclear(Domain.RECALL) == {name}
+    # "Worse" and "dearer" are clear answers: another value may be asked about at once.
+    assert gate.consider(propose(box, SCORE, BLIND)).outcome == "declined"
+    assert gate.consider(propose(box, LIMIT, 10)).outcome == "declined"
+    propose(box, name, 8)  # a candidate that only waits does not hide the last answer
+    assert gate.unclear(Domain.RECALL) == {name}
+    assert gate.unclear(Domain.SKILL) == frozenset()
+
+    more = fakeworld.tasks(3 * fakeworld.TASKS)
+    have = len(gate.tasks(Domain.RECALL, Split.SELECT))
+    counts = list(accumulate(task.split is Split.SELECT for task in more))
+    enough = next(i + 1 for i, count in enumerate(counts) if grown(have, count))
+    box.bench.put_tasks(more[: enough - 1])
+    assert gate.unclear(Domain.RECALL) == {name}  # one task short of a quarter more
+    box.bench.put_tasks(more[:enough])
+    assert gate.unclear(Domain.RECALL) == frozenset()
+
+
+def test_the_newest_decision_about_a_parameter_counts(box) -> None:
+    gate = box.night.gate
+    have = len(gate.tasks(Domain.RECALL, Split.SELECT))
+    unclear = Evidence(
+        Verdict.REJECT,
+        target=Effect("recall", 0.0, -0.1, 0.1, have),
+        split="select",
+        reason=f"{UNCLEAR} on {have} tasks",
+    )
+    box.registry.decline(propose(box, LIMIT, 4).id, unclear)
+    assert gate.unclear(Domain.RECALL) == {LIMIT}
+    assert gate.consider(propose(box, LIMIT, 2)).outcome == "admitted"
+    assert gate.unclear(Domain.RECALL) == frozenset()  # let in since: that question is answered
+    box.registry.decline(propose(box, LIMIT, 3).id, unclear)
+    assert gate.unclear(Domain.RECALL) == {LIMIT}  # as on a real installation: in, then unclear
+
+
 def test_a_change_that_does_harm_is_taken_back_with_its_exact_previous_value(box) -> None:
     gate = box.night.gate
     change = propose(box, SCORE, BLIND)
@@ -218,3 +258,24 @@ def test_an_installation_without_tasks_of_its_own_measures_nothing_and_applies_n
         assert not home.gate.can_decide(Domain.RECALL)
     finally:
         box.close()
+
+
+@pytest.mark.parametrize(("top", "budgets"), [(100, 6), (1000, 16)])
+def test_a_growing_split_opens_as_many_budgets_as_the_docs_say(
+    tmp_path: Path, top: int, budgets: int
+) -> None:
+    """The table under "The error budget" in docs/self-improvement.md, spent for real."""
+    bench = BenchStore(tmp_path / "bench.db")
+    ledger, decisions = AlphaLedger(bench), 0
+    try:
+        for groups in range(30, top + 1):  # every size, each used up at once: the worst case
+            while ledger.spend(Domain.RECALL, Split.SELECT, groups):
+                decisions += 1
+        assert ledger.state(Domain.RECALL, Split.SELECT)["epoch"] == budgets
+    finally:
+        bench.close()
+    assert decisions == budgets * MAX_DECISIONS
+    docs = Path(__file__).resolve().parents[3] / "docs" / "self-improvement.md"
+    wrong = decisions * ALPHA
+    row = f"{budgets} budgets ({decisions}) | {wrong:.1f} | {2 * wrong:.1f} |"
+    assert row in docs.read_text(encoding="utf-8")

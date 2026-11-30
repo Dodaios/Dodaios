@@ -477,8 +477,9 @@ def _wake_phrase(config: Any) -> str:
 
 
 def _payload(request: Request) -> dict[str, Any]:
-    from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME, resolve_assistant_name
+    from dodaios.brain.assistant_name import resolve_assistant_name
     from dodaios.brain.identity import PRODUCT_NAME, soul_path
+    from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
     from dodaios.memory.learning import notebook as notebook_module
 
     config = _config(request)

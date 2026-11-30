@@ -57,7 +57,8 @@ def _assistant_name(request: Request) -> str:
     Resolved per request from the wake word, so a renamed assistant shows up
     in the next export without a restart.
     """
-    from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME, resolve_assistant_name
+    from dodaios.brain.assistant_name import resolve_assistant_name
+    from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
     config = getattr(request.app.state, "config", None)
     return resolve_assistant_name(config) if config is not None else DEFAULT_ASSISTANT_NAME

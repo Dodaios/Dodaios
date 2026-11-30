@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from dodaios.agent_chat.lead import lead_session
-from dodaios.agent_chat.proactive_checks import NOTHING, QUIET_TAG
+from dodaios.core.proactive_markers import NOTHING, QUIET_TAG
 from dodaios.society import routine_runner
 from dodaios.society.autonomous_routines import ORIGIN_PERMISSION_TAG, ORIGIN_SESSION_TAG
 from dodaios.society.display_name import display_name

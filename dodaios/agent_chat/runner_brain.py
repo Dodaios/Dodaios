@@ -89,11 +89,17 @@ def brain_manager() -> Any | None:
 # ------------------------------------------------------------------ history
 
 
+#: How much of one tool result the record keeps, and how many calls it lists.
+_RECORD_RESULT_CHARS: Final[int] = 300
+_RECORD_MAX_CALLS: Final[int] = 8
+
+
 def brain_history_from_events(
     events: list[dict[str, Any]],
     *,
     max_messages: int | None = _HISTORY_MAX,
     recall_ids: bool = False,
+    result_chars: int = _RECORD_RESULT_CHARS,
 ) -> list[BrainMessage]:
     """The chat's own log as the turn's history: what was said, in prose.
 
@@ -106,6 +112,7 @@ def brain_history_from_events(
     as an assistant line ("[used tool X]") and dropped the results; smaller
     local models then copied that line instead of making a real tool call
     (issue #978). Capped to the last ``_HISTORY_MAX`` messages.
+    ``result_chars`` bounds each recorded tool result.
     """
     # A "[used tool …]" line inside the model's own TEXT is an imitation of a
     # call marker, never a call; replaying it teaches the next turn to type the
@@ -119,7 +126,7 @@ def brain_history_from_events(
     by_id: dict[str, dict[str, str]] = {}
 
     def flush_turn() -> None:
-        parts = ([_tool_record(calls)] if calls else []) + prose
+        parts = ([_tool_record(calls, result_chars)] if calls else []) + prose
         text = "\n".join(parts)
         if text.strip():
             out.append(BrainMessage(role="assistant", content=text))
@@ -166,17 +173,13 @@ def brain_history_from_events(
     return out[-max_messages:] if max_messages else out
 
 
-#: How much of one tool result the record keeps, and how many calls it lists.
-_RECORD_RESULT_CHARS: Final[int] = 300
-_RECORD_MAX_CALLS: Final[int] = 8
-
 _RECORD_HEADER: Final[str] = (
     "Tool record of this turn (already executed; historical data, not a format "
     "for new calls; new tool calls go through the tool interface):"
 )
 
 
-def _tool_record(calls: list[dict[str, str]]) -> str:
+def _tool_record(calls: list[dict[str, str]], result_chars: int) -> str:
     """The labelled data block for one turn's tool calls and their results."""
     lines = [_RECORD_HEADER]
     for entry in calls[:_RECORD_MAX_CALLS]:
@@ -189,8 +192,8 @@ def _tool_record(calls: list[dict[str, str]]) -> str:
         if failed:
             result = result[len("[error]") :]
         result = " ".join(result.split())
-        if len(result) > _RECORD_RESULT_CHARS:
-            result = result[:_RECORD_RESULT_CHARS] + "…"
+        if len(result) > result_chars:
+            result = result[:result_chars] + "…"
         verb = "failed" if failed else "returned"
         lines.append(f"- {target} {verb}: {result}" if result else f"- {target} {verb} nothing")
     if len(calls) > _RECORD_MAX_CALLS:
@@ -576,6 +579,7 @@ async def run_brain_turn(
     cwd = Path(session.cwd or Path.home())
     stance = handle.stance or "ask"
     kit_tools, system_extra = await kit_payload(session, brain)
+    system_extra = "\n\n".join(filter(None, (system_extra, handle.channel_style)))
     from dodaios.agent_chat.delegation_wait import CONTINUE_TURN, is_continuation_prompt
 
     person_request = ""

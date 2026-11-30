@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -43,7 +44,7 @@ class _InMemorySecretStore:
         cfg_mod._mark_secret_changed(key)
         return True
 
-    def delete(self, key: str) -> bool:
+    def delete(self, key: str, *, env_fallback: str | None = None) -> bool:
         from dodaios.core import config as cfg_mod
 
         self.data.pop(key, None)
@@ -795,6 +796,97 @@ def test_delete_secret(server_with_brain: WebServer, secret_store: _InMemorySecr
         resp = client.delete("/api/secrets/gemini_api_key")
         assert resp.status_code == 200
     assert "gemini_api_key" not in secret_store.data
+
+
+@pytest.fixture
+def file_secret_backend(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import keyring.core
+    from keyring.backends import fail
+
+    from dodaios.core import config
+
+    monkeypatch.setattr(keyring.core, "_keyring_backend", fail.Keyring())
+    monkeypatch.setattr(config, "_KEYRING_BACKEND_READY", False)
+    monkeypatch.setattr(config, "_FILE_BACKEND_ACTIVE", False)
+    monkeypatch.setattr(config, "_PLATFORM_KEYRING_BACKEND", None)
+    monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path))
+
+
+@pytest.mark.usefixtures("file_secret_backend")
+def test_delete_secret_reports_unwritable_dotenv(
+    web_server: WebServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from dodaios.core import config, secret_environment
+
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    (tmp_path / ".env").write_text("NVIDIA_API_KEY=synthetic-key\n", encoding="utf-8")
+
+    attempted: list[Path] = []
+
+    def deny_write(path: Path, _content: str) -> None:
+        attempted.append(path)
+        raise PermissionError("synthetic write failure")
+
+    monkeypatch.setattr(secret_environment, "_atomic_write_text", deny_write)
+    with TestClient(web_server.app) as client:
+        response = client.delete("/api/secrets/nvidia_api_key")
+    assert response.status_code == 500
+    assert attempted == [tmp_path / ".env"]
+    assert config.get_secret("nvidia_api_key") == "synthetic-key"
+
+
+@pytest.mark.usefixtures("file_secret_backend")
+def test_delete_nvidia_credential_clears_fallbacks_and_cached_brain(
+    web_server: WebServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from dodaios.brain.manager import BrainManager
+    from dodaios.core import config
+    from dodaios.plugins.brain.nvidia import NvidiaBrain
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "synthetic-environment-key")
+    env_file = tmp_path / ".env"
+    unrelated = b"# local config\r\nGEMINI_API_KEY=synthetic-unrelated-key\r\n"
+    env_file.write_bytes(unrelated + b' NVIDIA_API_KEY = "synthetic-file-key"\r\n')
+    web_server.app.state.bus = web_server.bus
+    manager = BrainManager.from_tier_config("router", web_server.cfg, web_server.bus)
+    monkeypatch.setattr(
+        manager._registry, "instantiate", lambda name, **kwargs: NvidiaBrain(**kwargs)
+    )
+    store = config._FileCredStore()
+
+    def nvidia_row(client: TestClient) -> dict[str, Any]:
+        response = client.get("/api/providers")
+        assert response.status_code == 200
+        return next(row for row in response.json()["providers"] if row["id"] == "nvidia")
+
+    with TestClient(web_server.app) as client:
+        saved = client.post("/api/secrets/nvidia_api_key", json={"value": "synthetic-saved-key"})
+        assert saved.status_code == 200
+        assert nvidia_row(client)["configured"] is True
+        assert store.get(config.KEYRING_SERVICE, "nvidia_api_key") == "synthetic-saved-key"
+        manager.attach_to_bus(web_server.bus)
+        brain = manager._get_brain("nvidia", "synthetic-model")
+        assert isinstance(brain, NvidiaBrain)
+        assert brain._ensure_client().api_key == "synthetic-environment-key"
+
+        response = client.delete("/api/secrets/nvidia_api_key")
+        assert response.status_code == 200
+        assert response.json() == {"ok": True, "key": "nvidia_api_key"}
+        assert nvidia_row(client)["secrets_set"] == {"nvidia_api_key": False}
+        assert nvidia_row(client)["configured"] is False
+        assert config.get_provider_secret("nvidia") is None
+        replacement = manager._get_brain("nvidia", "synthetic-model")
+        assert replacement is not brain
+        with pytest.raises(RuntimeError, match="No NVIDIA API key"):
+            replacement._ensure_client()
+
+    assert store.get(config.KEYRING_SERVICE, "nvidia_api_key") is None
+    assert env_file.read_bytes() == unrelated
+    assert config.get_secret("gemini_api_key") == "synthetic-unrelated-key"
+    restarted_server = WebServer(web_server.cfg.model_copy(deep=True), bus=EventBus())
+    with TestClient(restarted_server.app) as client:
+        assert nvidia_row(client)["configured"] is False
 
 
 # ----------------------------------------------------------------------

@@ -347,6 +347,18 @@ export function UpdateButton({ placement = "titlebar" }: { placement?: "titlebar
   // verdict file survives on disk, so a ref alone would re-announce the same
   // update on every launch until the next one overwrote it.
   const lastResult = status?.last_result;
+  const lastFailure = lastResult && !lastResult.ok
+    ? t(lastResult.rolled_back ? "topbar.update_rolled_back" : "topbar.update_rollback_incomplete")
+    : null;
+  const failureDetail = lastResult?.failure_stage
+    ? t(`topbar.update_failure_${lastResult.failure_stage}`)
+    : null;
+  const failureNotice = lastFailure && (
+    <div className="mt-2 text-micro leading-relaxed text-warning">
+      <p>{lastFailure}</p>
+      {failureDetail && <p>{failureDetail}</p>}
+    </div>
+  );
   useEffect(() => {
     if (!lastResult) return;
     const key = `${lastResult.ok ? "ok" : "fail"}:${lastResult.completed_at ?? "unknown"}`;
@@ -359,10 +371,10 @@ export function UpdateButton({ placement = "titlebar" }: { placement?: "titlebar
         "success",
         fill(t("topbar.update_installed"), { version: status?.current ?? "" }),
       );
-    } else {
-      pushToast("warning", t("topbar.update_rolled_back"));
+    } else if (lastFailure) {
+      pushToast("warning", lastFailure);
     }
-  }, [lastResult, pushToast, status?.current, t]);
+  }, [lastResult, lastFailure, pushToast, status?.current, t]);
 
   const idle = !status?.managed || (!status.update_available && !status.pending_update);
   // In the title strip the button only exists while there is something to
@@ -372,6 +384,7 @@ export function UpdateButton({ placement = "titlebar" }: { placement?: "titlebar
   if (idle && !inSidebar) return null;
   if (idle) {
     const managed = Boolean(status?.managed);
+    const idleTitle = t(lastFailure ? "topbar.update_failed" : "topbar.update_up_to_date");
     const checkNow = async () => {
       if (checking) return;
       setChecking(true);
@@ -386,8 +399,8 @@ export function UpdateButton({ placement = "titlebar" }: { placement?: "titlebar
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          aria-label={t("topbar.update_up_to_date")}
-          title={t("topbar.update_up_to_date")}
+          aria-label={idleTitle}
+          title={idleTitle}
           aria-haspopup="dialog"
           aria-expanded={open}
           data-testid="update-button"
@@ -402,16 +415,17 @@ export function UpdateButton({ placement = "titlebar" }: { placement?: "titlebar
         {open && (
           <div
             role="dialog"
-            aria-label={t("topbar.update_up_to_date")}
+            aria-label={idleTitle}
             data-testid="update-panel"
             className="absolute bottom-full left-0 z-50 mb-2 w-64 rounded-lg bg-popover p-3 text-left shadow-float"
           >
-            <div className="text-meta font-semibold text-foreground-strong">{t("topbar.update_up_to_date")}</div>
+            <div className="text-meta font-semibold text-foreground-strong">{idleTitle}</div>
             {status?.current && (
               <div className="mt-0.5 text-micro text-muted-foreground">
                 {fill(t("topbar.update_current_version"), { version: status.current })}
               </div>
             )}
+            {failureNotice}
             {managed ? (
               <button
                 type="button"
@@ -709,6 +723,7 @@ export function UpdateButton({ placement = "titlebar" }: { placement?: "titlebar
               <div className="mt-0.5 text-micro text-muted-foreground">
                 {fill(t("topbar.update_current_version"), { version: status.current })}
               </div>
+              {failureNotice}
               {notes && (
                 <div className="mt-2.5 max-h-48 overflow-y-auto whitespace-pre-wrap border-t border-border pt-2.5 text-micro leading-relaxed text-muted-foreground">
                   {notes}

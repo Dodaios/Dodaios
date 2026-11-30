@@ -52,7 +52,8 @@ class ConnectBody(BaseModel):
 
 
 def _assistant(request: Request) -> str:
-    from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME, resolve_assistant_name
+    from dodaios.brain.assistant_name import resolve_assistant_name
+    from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
     cfg = getattr(request.app.state, "config", None) or getattr(request.app.state, "cfg", None)
     try:

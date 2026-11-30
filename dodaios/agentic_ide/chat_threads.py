@@ -34,7 +34,7 @@ from uuid import uuid4
 
 from loguru import logger
 
-from .workspace_view import VIEW_CHAT, VIEW_GRID
+from dodaios.core.workspace_view import VIEW_CHAT, VIEW_GRID
 
 THREAD_PREFIX: Final[str] = "thread:"
 THREAD_SURFACE: Final[str] = "agent"
@@ -174,6 +174,8 @@ class _Tracked:
     reply_session_id: str
     #: When the turn was handed over; an older turn's end is not its result.
     started_ms: int = 0
+    voice_call_id: str = ""
+    after_call_chat: str = ""
     job_id: str = ""
     reported: list[str] = field(default_factory=list)
     last_kind: str = ""
@@ -587,6 +589,7 @@ class ChatThreads:
             request=prompt,
             language=origin.get("lang", ""),
             reply_session_id=origin.get("reply_session_id", ""),
+            voice_call_id=origin.get("voice_call_id", ""), after_call_chat=origin.get("after_call_chat", ""),
             started_ms=started_ms,
         )
         self._tracked[session_id] = tracked
@@ -1504,15 +1507,14 @@ class ChatThreads:
                 name=tracked.name, request=tracked.request, status=kind,
                 report=report, language=tracked.language, evidence=evidence,
             )
-            if tracked.reply_session_id:
-                from dodaios.core.events import DelegationResultReady
+            from dodaios.core.call_reports import coding_result
 
-                event = DelegationResultReady(
-                    trace_id=event.trace_id, source_layer="agentic_ide.chat_threads",
-                    session_id=tracked.reply_session_id, request_id=tracked.request_id,
-                    agent_name=tracked.name, status=kind, text=event.text,
-                    report=event.report or "", thread_id=session_id,
-                )
+            event = coding_result(
+                event, chat_id=tracked.reply_session_id, call_id=tracked.voice_call_id,
+                after_call_chat=tracked.after_call_chat, request_id=tracked.request_id,
+                source="agentic_ide.chat_threads", agent_name=tracked.name, status=kind,
+                thread_id=session_id,
+            )
             if kind != "needs_input" and self._tracked.get(session_id) is tracked:
                 del self._tracked[session_id]
             if self.publish is None:

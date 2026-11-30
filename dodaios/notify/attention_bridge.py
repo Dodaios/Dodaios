@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from dodaios.agent_chat.attention import AgentAttentionChanged
+from dodaios.core.events import AgentAttentionChanged
 from dodaios.notify.notifier import Notifier
 from dodaios.notify.reminders import notification_language, phrase
 

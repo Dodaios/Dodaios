@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from dodaios.missions.isolation.worktree import (
-    resolve_outputs_root,
-    resolve_readable_outputs_roots,
-)
+from dodaios.core.paths import resolve_outputs_root, resolve_readable_outputs_roots
 
 
 def test_headless_data_dir_keeps_outputs_in_writable_volume(

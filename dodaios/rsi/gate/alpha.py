@@ -9,25 +9,33 @@ the end fit those very tasks.
 So the tasks of a split are a budget of :data:`MAX_DECISIONS` decisions. Each
 is made at :data:`ALPHA`. When the budget is used up the gate decides nothing
 more on that split, and candidates wait, until new tasks arrive: when the
-split has grown by a quarter (and by at least five groups) a new epoch starts,
-and decisions rest on tasks the earlier candidates were never tried on.
+split has grown by a quarter (and by at least five groups, :func:`grown`) a new
+epoch starts. The old tasks stay in the split: at least a fifth of it is new
+then, not all of it.
 
-What this guarantees, and what it does not. Each single decision errs with at
-most 5 %. Over a whole epoch that is at most 0.6 wrongly admitted changes on
-average. It is not a guarantee that none slips in. That is what the second
-measurement is for: every admitted change has to hold again on the guard
-tasks, which no candidate was ever decided on, and is checked there again
-night after night (:mod:`dodaios.rsi.gate.rules`).
+What this bounds, and what it does not. An interval errs on the side that lets
+a change in with at most 5 %, if the change was picked without any result of
+these tasks and the tasks are independent. Then an epoch lets in at most 0.6
+changes wrongly on average, or 1.2 where "better" and "as good" rest on two
+intervals (a domain with ``Role.GUARD`` tasks). Epochs add up, with no limit
+over all of them. Neither condition holds strictly: earlier verdicts on the
+same tasks decide what is proposed next and what it is compared with, and a
+comparison counts each task by itself, also two of one group.
+
+An admitted change has to hold again on the guard tasks, which no candidate
+was decided on (:mod:`dodaios.rsi.gate.rules`). That can take a wrong one
+back; how often it does is not worked out.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Final
 
 from dodaios.rsi.bench.model import Domain, Split
 from dodaios.rsi.bench.store import BenchStore
 
-__all__ = ["ALPHA", "MAX_DECISIONS", "AlphaLedger"]
+__all__ = ["ALPHA", "MAX_DECISIONS", "AlphaLedger", "grown", "needed"]
 
 #: Level of every single decision.
 ALPHA: Final[float] = 0.05
@@ -36,6 +44,16 @@ MAX_DECISIONS: Final[int] = 12
 #: Growth of a split (in groups) that opens a new epoch.
 _GROWTH: Final[float] = 0.25
 _MIN_NEW_GROUPS: Final[int] = 5
+
+
+def grown(before: int, now: int) -> bool:
+    """Has a split that held ``before`` grown enough to be asked again?"""
+    return now - before >= max(_MIN_NEW_GROUPS, before * _GROWTH)
+
+
+def needed(before: int) -> int:
+    """The size from which a split that held ``before`` has :func:`grown` enough."""
+    return before + max(_MIN_NEW_GROUPS, math.ceil(before * _GROWTH))
 
 
 class AlphaLedger:
@@ -59,8 +77,7 @@ class AlphaLedger:
     def _current(self, domain: Domain, split: Split, groups: int) -> dict[str, int]:
         """The state a decision made now would count against (a new epoch after growth)."""
         state = self.state(domain, split)
-        grown = groups - state["groups"]
-        if state["decisions"] and grown >= max(_MIN_NEW_GROUPS, state["groups"] * _GROWTH):
+        if state["decisions"] and grown(state["groups"], groups):
             return {"epoch": state["epoch"] + 1, "decisions": 0, "groups": groups}
         if not state["decisions"]:
             state["groups"] = groups

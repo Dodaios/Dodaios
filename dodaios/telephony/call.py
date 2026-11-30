@@ -412,8 +412,11 @@ class PhoneCall:
         elif kind == "error_spoken":
             # A line the session wanted spoken by a surface's own speech output.
             # A phone line has none: the call carries only the model's voice.
+            # Only its kind and length are logged, never what was to be said.
             log.warning("telephony[%s] the session asked for a line the phone cannot "
-                        "speak: %s", self.call_sid, str(message.get("text", ""))[:200])
+                        "speak: kind=%s chars=%d", self.call_sid,
+                        message.get("spoken_kind") or "unknown",
+                        len(str(message.get("text") or "")))
 
     async def _clear_playback(self) -> None:
         """Barge-in: Twilio drops the audio it still holds of the old answer."""

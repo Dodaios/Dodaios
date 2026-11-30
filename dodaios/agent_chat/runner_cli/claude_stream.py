@@ -53,6 +53,9 @@ class _ClaudeState:
     #: (``context_window.tokens_in_context``) and the model it named.
     context_used: int = 0
     context_model: str = ""
+    #: The model the CLI's ``init`` line names: what the turn runs on
+    #: (``thread_model``), in the spelling ``--model`` takes.
+    init_model: str = ""
     emitted_tool_ids: set[str] = field(default_factory=set)
     emitted_text: bool = False
     status: str = "done"
@@ -576,6 +579,13 @@ def _claude_compaction_close(
     return [make_event("compaction", payload)]
 
 
+def _claude_note_init(obj: dict[str, Any], st: _ClaudeState) -> None:
+    """Remember the model of the CLI's ``init`` line."""
+    model = obj.get("model") if obj.get("subtype") == "init" else None
+    if isinstance(model, str) and model and not model.startswith("<"):
+        st.init_model = model
+
+
 def _claude_compaction_events(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]] | None:
     """A compaction line as ``compaction`` events; ``None`` for any other system line.
 
@@ -598,6 +608,24 @@ def _claude_compaction_events(obj: dict[str, Any], st: _ClaudeState) -> list[dic
         reason = str(obj.get("compact_error") or "The conversation could not be compacted.")
         return _claude_compaction_close(st, {}, error=reason)
     return []
+
+
+def _claude_system_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]]:
+    """A ``system`` line as events.
+
+    init / hooks are nothing the timeline shows; a sub-agent's life (started,
+    working, finished) is, a wait on open tasks is, and so is the agent
+    compacting its own conversation.
+    """
+    _claude_note_init(obj, st)
+    compaction = _claude_compaction_events(obj, st)
+    if compaction is not None:
+        return compaction
+    out = _claude_task_events(obj, st)
+    _claude_track_task(obj, st)
+    if obj.get("subtype") == "task_notification" and not st.saw_result:
+        st.notices_pending += 1
+    return out + _claude_wait_events(st)
 
 
 def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]]:
@@ -638,17 +666,7 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
         return []
 
     if kind == "system":
-        # init / hooks are nothing the timeline shows; a sub-agent's life
-        # (started, working, finished) is, a wait on open tasks is, and so is
-        # the agent compacting its own conversation.
-        compaction = _claude_compaction_events(obj, st)
-        if compaction is not None:
-            return compaction
-        out = _claude_task_events(obj, st)
-        _claude_track_task(obj, st)
-        if obj.get("subtype") == "task_notification" and not st.saw_result:
-            st.notices_pending += 1
-        return out + _claude_wait_events(st)
+        return _claude_system_line(obj, st)
 
     if kind == "stream_event":
         ev = obj.get("event") or {}

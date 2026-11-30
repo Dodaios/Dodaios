@@ -33,6 +33,7 @@ import { TypingBubble } from "./TypingBubble";
 import { PetMark } from "@/components/pets/PetMark";
 import { PetStageContext } from "@/components/pets/petStage";
 import type { PetState } from "@/lib/petStates";
+import { CallRecap } from "./CallRecap";
 import { SIDE_THREAD_STARTED, waitsInBackground, type TimelineItem, type TurnItem, type TextBlock, type UserAttachment } from "./reduce";
 import { TraceMessageLine } from "./TraceTimeline";
 import { attachTurnMessages, type TraceMessage } from "./turnMessages";
@@ -358,6 +359,7 @@ export function AgentTimeline({
       );
     }
     if (item.type === "notice") {
+      if (item.kind === "call_recap") return <CallRecap key={item.id} item={item} />;
       if (item.kind === "native_goal_verdict") return <p key={item.id} className="text-xs text-muted-foreground">{t("slash.verifying")}</p>;
       if (item.kind === "message_queued") {
         // A message typed while a turn is still answering: it starts next.

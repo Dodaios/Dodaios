@@ -284,6 +284,44 @@ describe("SelfImprovementView", () => {
     expect(screen.queryByTestId("si-part-something_new")).toBeNull();
   });
 
+  it("says what an area waits for after a comparison without a clear difference", async () => {
+    const data = fullOverview();
+    data.domains[0].held = { params: ["recall.min_score", "recall.turn_limit"], have: 54, need: 68 };
+    installFetch(data);
+    renderView();
+    const held = await screen.findByTestId("si-held");
+    expect(held.textContent).toBe(
+      "The last comparison of “Minimum match for a memory” and “Memories per message” showed no clear difference. " +
+        "The next one comes when there are 68 tasks to decide on; there are 54 now. " +
+        "Until then, learning rounds build tasks from what is new in your messages and memories.",
+    );
+  });
+
+  it("calls a shorter prompt as good as shipped only inside the margin the gate allows", async () => {
+    const data = fullOverview();
+    data.domains[0].point = { ...data.domains[0].point!, diff: 0.143, low: -0.055, high: 0.32, now_tokens: 122, factory_tokens: 143 };
+    installFetch(data);
+    renderView();
+    expect((await screen.findByTestId("si-range")).textContent).toBe(
+      "Whether it solves more or fewer tasks is not certain yet: the true difference lies between " +
+        "-5.5 and +32.0 points, and that includes zero. Its prompt is 15% shorter.",
+    );
+    cleanup();
+    data.domains[0].point = { ...data.domains[0].point!, low: -0.049 };
+    installFetch(data);
+    renderView();
+    expect((await screen.findByTestId("si-range")).textContent).toContain("as good as shipped");
+  });
+
+  it("says nothing about waiting when nothing waits, or an older backend does not tell", async () => {
+    const data = fullOverview();
+    data.domains[0].held = null;
+    installFetch(data);
+    renderView();
+    await screen.findByTestId("si-scores");
+    expect(screen.queryByTestId("si-held")).toBeNull();
+  });
+
   it("shows no part rows for a point measured before parts existed", async () => {
     installFetch(fullOverview());
     renderView();

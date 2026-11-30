@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.core.paths import replay_workspace_dir
 from dodaios.core.process_utils import child_argv, child_creationflags
 from dodaios.rsi.budget import CEILING_CALLS, REPLAY_CALLS, Budget, Usage, plan_usage
 
@@ -177,6 +178,7 @@ def build(
         argv_prefix=prefix,
         session_id=lead.session_id,
         halted=halted,
+        cwd=replay_workspace_dir(),
     )
     world = FirstMoveWorld(
         platform=platform,

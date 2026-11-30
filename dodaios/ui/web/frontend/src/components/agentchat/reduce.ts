@@ -1,3 +1,4 @@
+import { appendChatNotice } from "./chatNotice";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
 import type { ChatControlState } from "@/lib/chatControlApi";
 import { hideAskBlocks } from "./askFence";
@@ -1100,10 +1101,10 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
   const turnId = str(p.turn_id);
   const stamped: Timeline =
     seq > tl.lastSeq ? { ...tl, lastSeq: seq, sessionPatch: null } : tl.sessionPatch ? { ...tl, sessionPatch: null } : tl;
+  if (p.voice_transcript) return stamped;
   const base = withOrphanTurn(stamped, ev, seq, turnId);
   // A sub-agent's own step names the agent; it folds into that agent's conversation.
   const agentId = str(p.agent_id);
-
   switch (ev.kind) {
     case "agent_message": {
       const id = str(p.message_id);
@@ -1871,24 +1872,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           };
         }
       }
-      return {
-        ...base,
-        items: [
-          ...base.items,
-          {
-            type: "notice",
-            id: `n-${seq || ev.ts_ms}`,
-            kind,
-            text,
-            agentName: str(p.agent_name),
-            agentId: str(p.agent_id),
-            status: str(p.status),
-            tsMs: ev.ts_ms,
-            data: p as Record<string, unknown>,
-            resolved: "",
-          },
-        ],
-      };
+      return appendChatNotice(base, ev);
     }
 
     default:

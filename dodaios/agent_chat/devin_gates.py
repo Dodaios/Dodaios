@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Protocol
 
 from dodaios.agent_chat.store import AgentChatStore
-from dodaios.agentic_ide import git_local
 
 DEVIN_PROJECT_SETTINGS = (
     ".devin/config.json",
@@ -173,6 +172,8 @@ class DevinCloudGitCheck:
 
 def check_devin_cloud_git(cwd: str | Path | None) -> DevinCloudGitCheck:
     """Read local Git facts without fetching or changing the index."""
+    from dodaios.agentic_ide import git_local
+
     folder = _resolved_folder(cwd)
     if folder is None:
         return DevinCloudGitCheck(digest=_git_digest("missing"), folder_missing=True)
@@ -224,6 +225,8 @@ def _remote_tracking(folder: Path) -> _RemoteTracking | None:
 
     A branch may track another local branch, which says nothing about the remote.
     """
+    from dodaios.agentic_ide import git_local
+
     upstream = git_local.run_git(["rev-parse", "--symbolic-full-name", "@{upstream}"], folder)
     if (
         upstream is None

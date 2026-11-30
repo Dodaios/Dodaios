@@ -49,9 +49,9 @@ from dodaios.rsi.sequential import PairedSequence
 from dodaios.self_change import SelfChangeError, SelfChangeRegistry, StaleEvidence, State, Surface
 from dodaios.self_change.store import Change
 
-from .alpha import ALPHA, AlphaLedger
+from .alpha import ALPHA, AlphaLedger, grown, needed
 from .evidence import Evidence, Verdict
-from .rules import MIN_PAIRS, Compared, admit_verdict, keep_verdict
+from .rules import MIN_PAIRS, UNCLEAR, Compared, admit_verdict, keep_verdict
 
 __all__ = ["LIVE", "Decision", "MeasuredGate"]
 
@@ -186,6 +186,42 @@ class MeasuredGate:
             return False
         groups = self.bench.groups(domain, Split.SELECT, self.sources)
         return self._alpha.left(domain, Split.SELECT, groups) > 0
+
+    def unclear(self, domain: Domain) -> frozenset[str]:
+        """Parameters whose last decision on these select tasks was "no clear difference".
+
+        Every task of the split was used for that answer. Another value of the
+        same parameter would meet the same tasks and mostly spend error budget,
+        so nothing more is asked about it until the split has grown
+        (:func:`~dodaios.rsi.gate.alpha.grown`, from the pairs that decided).
+        Read from the registry's record, so decisions made before this rule
+        existed count too.
+        """
+        return frozenset(self.unclear_until(domain))
+
+    def unclear_until(self, domain: Domain) -> dict[str, int]:
+        """The parameters of :meth:`unclear`, with the select tasks each one waits for."""
+        now = len(self.tasks(domain, Split.SELECT))
+        seen: set[str] = set()
+        found: dict[str, int] = {}
+        for change in self.registry.store.list(limit=2000):  # the newest first
+            if change.surface is not Surface.PARAMETER or change.target in seen:
+                continue
+            decided = [
+                row["evidence"]
+                for row in self.registry.store.evidence(change.id)
+                if row["step"] in ("admit", "decline")
+            ]
+            if not decided:
+                continue  # waits for its decision, or was never measured
+            target = decided[-1].get("target") or {}
+            if target.get("domain") != domain.value:
+                continue
+            seen.add(change.target)
+            reason, pairs = str(decided[-1].get("reason") or ""), int(target.get("n") or 0)
+            if reason.startswith(UNCLEAR) and not grown(pairs, now):
+                found[change.target] = needed(pairs)
+        return found
 
     @staticmethod
     def _seed(step: str, change: Change) -> str:

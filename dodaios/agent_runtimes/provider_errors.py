@@ -35,7 +35,7 @@ import re
 from dataclasses import dataclass
 from typing import Final
 
-from dodaios.brain.tools_rejection import TOOLS_UNSUPPORTED_PHRASES, tools_rejection_hint
+from dodaios.core.tools_rejection import TOOLS_UNSUPPORTED_PHRASES, tools_rejection_hint
 
 log = logging.getLogger(__name__)
 

@@ -1,28 +1,8 @@
-"""Mirror completed voice turns into the Jarvis agent-chat history.
-
-Spoken and typed conversations reach the same assistant through different
-stacks with different stores: a voice turn lands in ``sessions.db`` (and on
-the voice stage's live transcript), a typed turn in ``agent_chat.db``. The
-Jarvis agent card shows one of the two at a time (``Voice | Chat``), so a
-spoken question and its spoken answer never appeared in the chat — switching
-back from voice to chat showed nothing of what was just said.
-
-This bridge closes that gap at the turn boundary, off the voice hot path
-(AP-9): it subscribes to :class:`VoiceTurnCompleted` on the app bus and files
-each turn's two texts into the lead's one conversation (``lead.py``) via
-:meth:`AgentChatService.import_voice_turn` — no runner starts, nothing
-re-answers, and a session that is busy typing keeps running. When the front
-page bound a chat (``AgentChatService.bind_voice_chat``) the turn goes there
-instead, and every turn of one call stays in the chat its first turn chose.
-The imported turn also becomes context for the next typed turn, because the
-API runner rebuilds its history from the same event log.
-
-Only the lead's chat (surface ``jarvis``) is mirrored: the other society
-agents have no microphone.
-"""
+"""Keep spoken turns as chat context, post deliberate written messages, and file call recaps."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from typing import Any, Final
@@ -36,18 +16,29 @@ SURFACE: Final[str] = "jarvis"
 class VoiceChatMirror:
     """Bus subscriber that files voice turns into the Jarvis chat."""
 
-    def __init__(self, get_service: Callable[[], Any | None]) -> None:
+    def __init__(self, get_service: Callable[[], Any | None], session_store: Any = None) -> None:
+        self._sessions = session_store
+        self._summaries: set[asyncio.Task[None]] = set()
         self._get_service = get_service
         self._attached = False
 
-    def attach(self, bus: Any) -> None:
+    def attach(self, bus: Any, *, record_turns: bool = True) -> None:
         """Subscribe to completed voice turns. Idempotent."""
         if self._attached:
             return
         try:
-            from dodaios.core.events import VoiceTurnCompleted
+            from dodaios.core.events import (
+                VoiceContentShown,
+                VoiceSessionEnded,
+                VoiceSessionStarted,
+                VoiceTurnCompleted,
+            )
 
-            bus.subscribe(VoiceTurnCompleted, self._on_turn)
+            if record_turns:
+                bus.subscribe(VoiceTurnCompleted, self._on_turn)
+            bus.subscribe(VoiceContentShown, self._on_written_message)
+            bus.subscribe(VoiceSessionStarted, self._on_start)
+            bus.subscribe(VoiceSessionEnded, self._on_end)
         except Exception as exc:  # noqa: BLE001 — mirroring must never break boot
             log.warning("voice chat mirror could not attach: %s", exc)
             return
@@ -81,11 +72,69 @@ class VoiceChatMirror:
                 jarvis_text,
                 provider=str(getattr(event, "provider", "") or ""),
                 model=str(getattr(event, "model", "") or ""),
+                voice_call_id=call_id,
                 voice_turn_id=str(getattr(event, "turn_id", "") or ""),
                 tool_calls=tuple(getattr(event, "tool_calls", ()) or ()),
             )
         except Exception as exc:  # noqa: BLE001 — an observer must never break a turn
             log.warning("voice chat mirror skipped a turn: %s", exc)
+
+    async def _on_written_message(self, event: Any) -> None:
+        """Deliver only an explicit in-call send to the chat pinned at call start."""
+        svc = self._get_service()
+        if svc is None or not event.session_id or not event.markdown.strip():
+            return
+        chat_id = svc.voice_call_chat(event.session_id)
+        if not chat_id:
+            return
+        delivery = f"shown:{event.session_id}:{event.trace_id}:{event.timestamp_ns}"
+        if svc.store.claim_voice_turn(delivery, chat_id):
+            body = f"**{event.title}**\n\n{event.markdown}" if event.title else event.markdown
+            try:
+                await svc.post_notice(chat_id, {"kind": "call_message", "text": body})
+            except BaseException:  # broad-except: release the claim even if delivery was cancelled
+                svc.store.release_voice_turn(delivery)
+                raise
+
+    async def _on_start(self, event: Any) -> None:
+        svc = self._get_service()
+        if not svc or not event.session_id:
+            return
+        target = self._target_session(svc, event.session_id, event)
+        if target:
+            from dodaios.core.call_reports import open_call
+
+            open_call(event.session_id, target.session_id)
+            if svc.voice_session_continued:
+                return
+            svc.pin_voice_call(event.session_id, target.session_id)
+
+    async def _on_end(self, event: Any) -> None:
+        from dodaios.sessions.constants import HANGUP_DESKTOP_FALLBACK, HANGUP_REALTIME_FALLBACK
+
+        if event.hangup_reason in (HANGUP_DESKTOP_FALLBACK, HANGUP_REALTIME_FALLBACK):
+            return
+        from dodaios.core.call_reports import end_call
+
+        remaining = end_call(event.session_id)
+        svc = self._get_service()
+        if svc is None:
+            return
+        if remaining:
+            from dodaios.agent_chat.call_report_message import post_call_report
+
+            for report in remaining:
+                await post_call_report(svc, report)
+        chat_id = svc.voice_call_chat(event.session_id)
+        if not chat_id or self._sessions is None:
+            return
+        if not svc.store.claim_voice_turn(f"call-recap:{event.session_id}", chat_id):
+            return
+        from dodaios.agent_chat.call_recap import post_call_recap
+
+        job = asyncio.create_task(post_call_recap(svc, self._sessions, chat_id, event))
+        self._summaries.add(job)
+        job.add_done_callback(self._summaries.discard)
 
     @staticmethod
     def _target_session(svc: Any, call_id: str = "", event: Any = None) -> Any | None:

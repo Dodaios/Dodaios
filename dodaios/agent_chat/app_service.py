@@ -56,3 +56,18 @@ def service_from_state(state: Any) -> AgentChatService | None:
             return None
         state.agent_chat = svc
         return svc
+
+
+def current_voice_history() -> list[Any]:
+    """What a call starts from when no page bound a chat first.
+
+    A wake word, a hotkey or the bar can start the first call after an app
+    start, before any page called ``bind_voice_chat``. That call still belongs
+    to the lead's one conversation. Empty without a running app. Blocking
+    (SQLite): call it off the event loop.
+    """
+    from dodaios.core.runtime_refs import get_web_app
+
+    app = get_web_app()
+    svc = service_from_state(app.state) if app is not None else None
+    return svc.voice_chat_history() if svc is not None else []

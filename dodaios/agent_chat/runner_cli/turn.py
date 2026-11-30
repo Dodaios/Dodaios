@@ -494,9 +494,28 @@ async def _surface_identity(session: Any) -> str | None:
     return text or None
 
 
-def _held_conversation(session: Any) -> str | None:
-    """The vendor conversation to resume: a provider switch stores ``""``, which is none."""
-    return session.vendor_session or None
+async def _turn_resume(handle: TurnHandle, runner: str, identity: bool) -> str | None:
+    """Resolve the conversation this CLI can actually resume before building its prompt."""
+    resume = None if runner == "dsh-cli" else handle.session.vendor_session or None
+    if (
+        resume
+        and identity
+        and handle.session.surface == "society"
+        and dodaios_harness.society_rollover_due(handle.history)
+    ):
+        # One endless chat, bounded CLI conversations: start fresh from the
+        # briefing, memory and recent transcript, and mark where it began.
+        resume = None
+        await handle.emit(
+            make_event(
+                "notice",
+                {
+                    "kind": dodaios_harness.ROLLOVER_NOTICE_KIND,
+                    "text": "Started a fresh working context from memory and recent messages.",
+                },
+            )
+        )
+    return resume
 
 
 async def run_cli_turn(
@@ -522,25 +541,7 @@ async def run_cli_turn(
     """
     t0 = time.perf_counter()
     session = handle.session
-    resume = _held_conversation(session)
-    if (
-        resume
-        and identity
-        and session.surface == "society"
-        and dodaios_harness.society_rollover_due(handle.history)
-    ):
-        # One endless chat, bounded CLI conversations: start fresh from the
-        # briefing, memory and recent transcript, and mark where it began.
-        resume = None
-        await handle.emit(
-            make_event(
-                "notice",
-                {
-                    "kind": dodaios_harness.ROLLOVER_NOTICE_KIND,
-                    "text": "Started a fresh working context from memory and recent messages.",
-                },
-            )
-        )
+    resume = await _turn_resume(handle, runner, identity)
     from dodaios.agent_chat.task_recovery import ToolRecovery, blocks_automatic_recovery
 
     recovery = ToolRecovery()
@@ -628,7 +629,7 @@ async def run_cli_turn(
                 ),
             )
     from dodaios.agent_chat.surface_kits import kit_for
-    from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL
+    from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
 
     if (
         runner not in _CLAUDE_CODE_RUNNERS
@@ -640,7 +641,7 @@ async def run_cli_turn(
         # thread also draws pictures, which a terminal CLI cannot know.
         from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
 
-        user_text = ASK_PROTOCOL + VISUALS_GUIDE + "\n\n" + user_text
+        user_text = PROGRESS_GUIDE + ASK_PROTOCOL + VISUALS_GUIDE + "\n\n" + user_text
     if runner not in _CLAUDE_CODE_RUNNERS:
         from dodaios.briefs import standing
 

@@ -1,9 +1,8 @@
 {
- "largest_cycle_size": 33,
+ "largest_cycle_size": 10,
  "module_level": [
   "dodaios.__main__ -> dodaios.ui [A: __main__ is a lower layer than ui]",
   "dodaios.browser_voice.route -> dodaios.ui [A: browser_voice is a lower layer than ui]",
-  "dodaios.nodes.library -> dodaios.ui [A: nodes is a lower layer than ui]",
   "dodaios.platform.clipboard -> dodaios.core [A: platform is a lower layer than core]",
   "dodaios.platform.clipboard_image -> dodaios.core [A: platform is a lower layer than core]",
   "dodaios.platform.clipboard_reader -> dodaios.core [A: platform is a lower layer than core]",
@@ -200,7 +199,6 @@
   "dodaios.plugins.tool.vercel_rest -> dodaios.marketplace [B: a plugin may import only core/platform/i18n]",
   "dodaios.plugins.tool.verify_delegate -> dodaios.agentic_ide [B: a plugin may import only core/platform/i18n]",
   "dodaios.plugins.tool.verify_delegate -> dodaios.briefs [B: a plugin may import only core/platform/i18n]",
-  "dodaios.plugins.tool.verify_delegate -> dodaios.missions [B: a plugin may import only core/platform/i18n]",
   "dodaios.plugins.tool.verify_delegate -> dodaios.orchestrator [B: a plugin may import only core/platform/i18n]",
   "dodaios.plugins.tool.verify_delegate -> dodaios.society [B: a plugin may import only core/platform/i18n]",
   "dodaios.plugins.tool.wait_for_element -> dodaios.vision [B: a plugin may import only core/platform/i18n]",

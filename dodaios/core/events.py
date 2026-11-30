@@ -655,6 +655,7 @@ class AnnouncementRequested(Event):
     # Raw material for a live model to phrase itself; classic TTS speaks ``text``. Never spoken
     # verbatim.
     report: str | None = None
+    voice_call_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -668,6 +669,7 @@ class DelegationResultReady(Event):
     text: str = ""
     report: str = ""
     thread_id: str = ""
+    voice_delivery_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1331,6 +1333,9 @@ class VoiceTurnCompleted(Event):
     tool_calls: tuple[str, ...] = ()
     voice: str | None = None
     voice_provider: str | None = None
+    # Continuous calls archive as one row. Preserve their utterance boundaries
+    # for learning: (user, assistant, successful remember receipt).
+    learning_turns: tuple[tuple[str, str, bool], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1652,3 +1657,24 @@ class NodeChanged(Event):
     author_id: str = ""
     session_id: str = ""
     step: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class AgentAttentionChanged(Event):
+    """The list of things waiting on the person changed.
+
+    ``count`` is the whole list's length (the badge). When the change is worth
+    telling, ``transition`` says which (``needs_input`` | ``done``) with the
+    agent and card it is about; otherwise it is empty and clients only refresh
+    their list. Shown as a badge, an in-app toast or a desktop notification;
+    never spoken.
+    """
+
+    count: int = 0
+    transition: str = ""
+    agent_id: str = ""
+    agent_name: str = ""
+    session_id: str = ""
+    kind: str = ""
+    ref_id: str = ""
+    summary: str = ""

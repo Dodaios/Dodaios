@@ -70,6 +70,7 @@ const SELECTION_KEY = "jarvis.agenticIde.threadSelection.v1";
 const PROJECT_OF_KEY = "jarvis.agenticIde.threadProjects.v1";
 const SEEN_KEY = "jarvis.agenticIde.threadSeen.v1";
 const ARCHIVED_KEY = "jarvis.agenticIde.threadArchived.v1";
+const ORDER_KEY = "jarvis.agenticIde.threadOrder.v1";
 const SPLIT_KEY = "jarvis.agenticIde.threadSplit.v1";
 /** Bounds on the two maps kept in storage — oldest entries go first. */
 const MAX_REMEMBERED = 400;
@@ -119,6 +120,15 @@ const parseNumberMap = (raw: unknown): Record<string, number> | null => {
   return Object.fromEntries(Object.entries(raw).filter(([, value]) => typeof value === "number")) as Record<string, number>;
 };
 
+const parseThreadOrder = (raw: unknown): Record<string, string[]> | null => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  return Object.fromEntries(Object.entries(raw).flatMap(([projectId, value]) => {
+    if (!Array.isArray(value)) return [];
+    const ids = [...new Set(value.filter((id): id is string => typeof id === "string" && id.length > 0))];
+    return ids.length ? [[projectId, ids]] : [];
+  }));
+};
+
 const parseSplit = (raw: unknown): { split: SplitThread[]; mainAt: number } | null => {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const row = raw as Record<string, unknown>;
@@ -153,6 +163,8 @@ interface IdeThreadsState {
   seen: Record<string, number>;
   /** Threads moved out of the list, with when; each project shows them under "Archived". */
   archived: Record<string, number>;
+  /** The manual row order, stored only for projects whose list has been rearranged. */
+  threadOrder: Record<string, string[]>;
   /** Bumped to ask the thread view to focus its composer. */
   focusNonce: number;
   /** What was on screen before the team start form opened; its cancel goes back there. */
@@ -186,6 +198,7 @@ interface IdeThreadsState {
   archiveThread: (sessionId: string) => void;
   /** Bring an archived thread back into its project's list. */
   restoreThread: (sessionId: string) => void;
+  setThreadOrder: (projectId: string, ids: string[] | null) => void;
   /**
    * Show a thread in its own column at `index` among all columns, the main one
    * included. A thread already in a side column moves there; `replace` swaps
@@ -212,6 +225,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
   projectOf: read(PROJECT_OF_KEY, parseStringMap, {}),
   seen: read(SEEN_KEY, parseNumberMap, {}),
   archived: read(ARCHIVED_KEY, parseNumberMap, {}),
+  threadOrder: read(ORDER_KEY, parseThreadOrder, {}),
   focusNonce: 0,
   beforeTeamDraft: null,
   ...read(SPLIT_KEY, parseSplit, { split: [], mainAt: 0 }),
@@ -280,12 +294,24 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     write(PROJECT_OF_KEY, projectOf);
     write(SEEN_KEY, seen);
     write(ARCHIVED_KEY, archived);
+    for (const [projectId, ids] of Object.entries(get().threadOrder)) {
+      if (ids.includes(sessionId)) {
+        const remaining = ids.filter((id) => id !== sessionId);
+        get().setThreadOrder(projectId, remaining.length ? remaining : null);
+      }
+    }
     const selection = get().selection.sessionId === sessionId
       ? { projectId: get().selection.projectId, sessionId: null }
       : get().selection;
     write(SELECTION_KEY, selection);
     set({ projectOf, seen, archived, selection, ...withoutSplit(get(), sessionId) });
   },
+  setThreadOrder: (projectId, ids) => set((state) => {
+    const { [projectId]: _previous, ...rest } = state.threadOrder;
+    const threadOrder = ids === null ? rest : { ...rest, [projectId]: ids };
+    write(ORDER_KEY, threadOrder);
+    return { threadOrder };
+  }),
   archiveThread: (sessionId) => {
     const { [sessionId]: _previous, ...rest } = get().archived;
     const archived = bounded({ ...rest, [sessionId]: Date.now() }, MAX_ARCHIVED);

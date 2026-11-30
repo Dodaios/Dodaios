@@ -21,6 +21,33 @@ function ev(kind: string, payload: Record<string, unknown>, persisted = true): A
   return { seq: persisted ? seq : 0, ts_ms: 1_000 + seq, kind, payload };
 }
 
+it("keeps spoken lines inside their call and deliberate written messages in the chat", () => {
+  const timeline = reduceEvents(EMPTY_TIMELINE, [
+    ev("user_message", { text: "typed" }),
+    ev("user_message", { text: "spoken", voice_transcript: "call" }),
+    ev("turn_started", { turn_id: "spoken", runner: "voice", voice_transcript: "call" }),
+    ev("assistant_text", { turn_id: "spoken", text: "said aloud", voice_transcript: "call" }),
+    ev("turn_finished", { turn_id: "spoken", voice_transcript: "call" }),
+    ev("notice", { kind: "call_message", text: "The link you can keep." }),
+    ev("notice", { kind: "call_recap", call_id: "call", status: "done", text: "Call recap" }),
+  ]);
+  expect(timeline.items).toMatchObject([{ type: "user", text: "typed" },
+    { type: "notice", kind: "call_message", text: "The link you can keep." }, { type: "notice", kind: "call_recap" }]);
+});
+
+it("replays one recap per ended call and preserves its place while the next call finishes", () => {
+  const recap = (call_id: string, status: string, text = "") =>
+    ev("notice", { kind: "call_recap", call_id, status, text, duration_s: 27 });
+  const pending = recap("first", "pending");
+  const second = recap("second", "empty");
+  const done = recap("first", "done", "You agreed on Thursday.");
+  const timeline = reduceEvents(EMPTY_TIMELINE, [pending, second, done, done, pending]);
+  expect(timeline.items).toMatchObject([
+    { type: "notice", text: "You agreed on Thursday.", tsMs: pending.ts_ms, status: "done" },
+    { type: "notice", tsMs: second.ts_ms, status: "empty" },
+  ]);
+});
+
 describe("side threads", () => {
   const started = () => ev("notice", { kind: "side_thread_started", side_id: "s1", text: "What is the capital of Australia?" });
 

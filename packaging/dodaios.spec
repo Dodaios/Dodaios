@@ -385,7 +385,9 @@ excludes = [
 block_cipher = None
 
 a = Analysis(
-    ["dodaios/__main__.py"],
+    # Absolute like every other path here: PyInstaller resolves a relative
+    # script against this file's folder (packaging/), not the checkout root.
+    [str(PROJECT_ROOT / "dodaios" / "__main__.py")],
     pathex=[str(PROJECT_ROOT)],
     binaries=[],
     datas=datas,
@@ -401,6 +403,9 @@ a = Analysis(
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
+    # The offline Whisper readiness probe reads the installed alias table as
+    # source, without importing the native engine on a settings poll.
+    module_collection_mode={"faster_whisper.utils": "pyz+py"},
     noarchive=False,
 )
 

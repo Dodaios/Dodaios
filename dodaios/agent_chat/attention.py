@@ -52,7 +52,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, NamedTuple
 
-from dodaios.core.events import Event
+from dodaios.core.events import AgentAttentionChanged
 
 log = logging.getLogger(__name__)
 
@@ -429,27 +429,6 @@ def _unattended(session_id: str) -> bool:
 
 
 # ---------------------------------------------------------------------- event
-
-
-@dataclass(frozen=True, slots=True)
-class AgentAttentionChanged(Event):
-    """The list of things waiting on the person changed.
-
-    ``count`` is the whole list's length (the badge). When the change is worth
-    telling, ``transition`` says which (``needs_input`` | ``done``) with the
-    agent and card it is about; otherwise it is empty and clients only refresh
-    their list. Shown as a badge, an in-app toast or a desktop notification;
-    never spoken.
-    """
-
-    count: int = 0
-    transition: str = ""
-    agent_id: str = ""
-    agent_name: str = ""
-    session_id: str = ""
-    kind: str = ""
-    ref_id: str = ""
-    summary: str = ""
 
 
 # ------------------------------------------------------------------- service

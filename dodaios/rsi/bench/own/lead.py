@@ -106,6 +106,22 @@ def _task(row: Any, group: str, check: dict[str, Any], role: Role) -> Task:
     )
 
 
+def _by_turn(rows: Sequence[Any]) -> dict[tuple[str, str], Any]:
+    """One record per turn: the one that answered the person's request.
+
+    A turn that was carried on later has a second record under the same id,
+    marked as a continuation. Its first move belongs to the work already
+    running, so it never stands in for the move the request got.
+    """
+    out: dict[tuple[str, str], Any] = {}
+    for row in rows:
+        key = (row.session_id, row.turn_id)
+        held = out.get(key)
+        if held is None or (held.continuation and not row.continuation):
+            out[key] = row
+    return out
+
+
 def mine(rows: Sequence[Any], chat: Sequence[Any], *, now_ms: int) -> Mined:
     """Tasks from recorded lead turns (``rows``) and the chat's turns (``chat``).
 
@@ -116,7 +132,7 @@ def mine(rows: Sequence[Any], chat: Sequence[Any], *, now_ms: int) -> Mined:
     from dodaios.evals.agent_score.signals import follow_up_kind
 
     out = Mined()
-    recorded = {(r.session_id, r.turn_id): r for r in rows}
+    recorded = _by_turn(rows)
     by_session: dict[str, list[Any]] = {}
     for turn in chat:
         by_session.setdefault(turn.session_id, []).append(turn)
@@ -184,7 +200,9 @@ def _accepted_after(
             return None
         if at == len(turns) - 1 and now_ms - turn.ts_ms <= REPEAT_WINDOW_MS:
             return None  # too new to know whether it went through
-        return recorded.get((turn.session_id, turn.turn_id))
+        found = recorded.get((turn.session_id, turn.turn_id))
+        # A continuation's first move answers no request: it is no truth to learn.
+        return None if found is None or found.continuation else found
     return None
 
 

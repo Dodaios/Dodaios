@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from dodaios.agent_chat.attention import AgentAttentionChanged
+from dodaios.core.events import AgentAttentionChanged
 from dodaios.notify import attention_bridge
 from dodaios.notify.notifier import Verdict
 

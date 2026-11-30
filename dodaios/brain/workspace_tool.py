@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dodaios.agentic_ide.workspace_view import VIEW_CHAT, VIEW_GRID
 from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.protocols import ExecutionContext, ToolResult, WorkspaceOrchestrationGateway
+from dodaios.core.workspace_view import VIEW_CHAT, VIEW_GRID
 
 
 def _point_at_jarvis_agent(args: dict, result: dict) -> dict:
@@ -55,12 +55,17 @@ class WorkspaceOrchestrationTool:
     is_action_tool = True
     description = (
         "Drive the user's coding agents: the chat threads and terminal panes of the Agentic IDE "
-        "(Projects > Workspaces > agents). When the user says 'agent' with no other context they mean one of these. "
+        "(Projects > Workspaces > agents). When the user says 'agent' with no other context "
+        "they mean one of these. "
         "The user's named Dodaios agents (a Scout, a Gmail agent) are not panes: use "
         "delegate_to_agent or message_agent; a resolve result with jarvis_agent means that. "
         "These are the user's own app actions: run them when asked, without asking back. "
+        "To look at an existing coding agent, use find by title or code and observe its "
+        "returned terminal_id. This is a read; do not create or send. Follow a correction "
+        "to inspect an existing agent even if earlier words mentioned starting one. "
         "Actions: "
-        "create opens count new agents of a cli (cli, model, effort as the user said them; "
+        "create is only for an explicit request for a new agent. It opens count new agents "
+        "of a cli (cli, model, effort as the user said them; "
         "mixed CLIs go in agents: [{cli, count, model, effort}]) and, with prompt, hands each "
         "the task. It is the ONLY way to start a coding agent: never use run-app-action or "
         "spawn_worker for that, and never reuse an existing agent. Agents open as chat threads "
@@ -164,7 +169,9 @@ class WorkspaceOrchestrationTool:
             # one mistyped character. The orchestrator repairs the id instead.
             "request_id": {
                 "type": "string",
-                "description": "request_id from resolve; keep it unchanged on retries.",
+                "description": (
+                    "request_id from resolve; keep it unchanged on retries. create needs none."
+                ),
             },
             "while_busy": {
                 "type": "string",
@@ -339,6 +346,7 @@ class WorkspaceOrchestrationTool:
 
         token = current_delegation_origin.set(origin_metadata(
             language=str(ctx.config.get("output_language") or ""),
+            voice_call_id=str(ctx.config.get("live_session_id") or ""),
         ))
         try:
             result = await self.gateway.run(

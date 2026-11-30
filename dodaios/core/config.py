@@ -3535,8 +3535,8 @@ class _FileCredStore:
     def delete(self, service: str, username: str) -> None:
         with _FILE_CRED_STORE_LOCK:
             data = self._load()
-            data.pop(self._k(service, username), None)
-            self._save(data)
+            if data.pop(self._k(service, username), None) is not None:
+                self._save(data)
 
     def usernames(self, service: str) -> tuple[str, ...]:
         """Every entry name stored under ``service`` (this store, unlike an OS one, can list)."""
@@ -4329,8 +4329,7 @@ def set_secret(key: str, value: str) -> bool:
 
 def _delete_secret_in(service: str, key: str) -> tuple[bool, bool]:
     """Delete ``key`` under one service: ``(nothing is left there, a store confirmed it)``."""
-    # The retained platform store is a second live copy after a fallback swap;
-    # keep the newer file copy if its deletion cannot be confirmed.
+    # Keep the newer file copy when deletion from the retained platform store fails.
     retained_backend = _PLATFORM_KEYRING_BACKEND
     if _FILE_BACKEND_ACTIVE and _is_platform_keyring_backend(retained_backend):
         try:
@@ -4385,18 +4384,17 @@ def _delete_secret_in(service: str, key: str) -> tuple[bool, bool]:
     return keyring_ok and file_ok, keyring_ok or file_ok
 
 
-def delete_secret(key: str) -> bool:
-    """Remove a secret from the OS keyring, the file fallback and legacy services.
+def delete_secret(key: str, *, env_fallback: str | None = None) -> bool:
+    """Remove one slot from the keyring, file store and environment fallbacks."""
+    from dodaios.core.secret_environment import delete_secret_environment
 
-    True only if no backend still holds it. A failed OS delete does not swap the backend.
-    """
     _ensure_keyring_backend()
-    results = [
-        _delete_secret_in(service, key) for service in (KEYRING_SERVICE, *LEGACY_KEYRING_SERVICES)
-    ]
-    if any(changed for _gone, changed in results):
+    results = [_delete_secret_in(svc, key) for svc in (KEYRING_SERVICE, *LEGACY_KEYRING_SERVICES)]
+    gone = all(absent for absent, _ in results)
+    gone = gone and delete_secret_environment(key, PROJECT_ROOT / ".env", env_fallback)
+    if any(confirmed for _absent, confirmed in results):
         _mark_secret_changed(key)
-    return all(gone for gone, _changed in results)
+    return gone
 
 
 # ----------------------------------------------------------------------

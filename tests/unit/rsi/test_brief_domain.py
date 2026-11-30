@@ -179,9 +179,9 @@ def test_the_replay_answers_the_kit_request_and_takes_the_brief_after_it(tmp_pat
         asked.append((tool, dict(args)))
         return "THE KIT" if replay_tools.served(tool, args) else None
 
-    started = time.monotonic()
     move = driver(LeadInput("S", "Fix the flicker"), Platform("claude-cli", "opus"), serve)
-    assert time.monotonic() - started < 15  # stopped at the brief, not after the CLI's 20 s
+    # Not stopped at the brief, it would end as an error at its own limit (30 s):
+    # the CLI goes on for 60 s. No wall clock here: a busy machine starts it late.
     assert move.tool == "delegate" and "dodaios/x.py" in move.args["task"]
     assert asked == [
         (

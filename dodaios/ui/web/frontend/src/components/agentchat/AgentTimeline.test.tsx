@@ -13,6 +13,29 @@ function draw(events: AgentChatEvent[], pictures?: PictureDisplay) {
  return render(<AgentTimeline items={reduceEvents(EMPTY_TIMELINE, events).items} assistantName="Jarvis" providerLabel={id => id} onDecide={() => undefined} pictures={pictures} />);
 }
 afterEach(() => { cleanup(); seq = 0; });
+it("shows a link sent deliberately during the call beside the recap", () => {
+  const words = { voice_transcript: "one", turn_id: "spoken" };
+  draw([
+    ev("user_message", { ...words, text: "Spoken question" }),
+    ev("turn_started", { ...words, runner: "voice" }),
+    ev("notice", { kind: "call_message", text: "[Schedule](https://example.org)" }),
+    ev("assistant_text", { ...words, text: "Spoken reply" }),
+    ev("turn_finished", { ...words, status: "done" }),
+    ev("notice", { kind: "call_recap", call_id: "one", status: "done", text: "Discussed the schedule." }),
+  ]);
+  expect(screen.getByRole("link", { name: "Schedule" }).getAttribute("href")).toBe("https://example.org");
+  expect(screen.getByTestId("call-recap")).toBeTruthy();
+  expect(screen.queryByText("Spoken question")).toBeNull();
+  expect(screen.queryByText("Spoken reply")).toBeNull();
+});
+it("draws an ended call as its own chat card after replay", () => {
+  draw([ev("notice", { kind: "call_recap", call_id: "one", status: "done",
+    duration_s: 27, text: "You agreed on Thursday." })]);
+  const card = screen.getByTestId("call-recap");
+  expect(card.textContent).toContain("00:27");
+  expect(card.textContent).toContain("You agreed on Thursday.");
+  expect(screen.queryByTestId("background-run")).toBeNull();
+});
 it("replays persisted events through the new shared trace", () => {
  draw([ev("turn_started", { turn_id: "t1" }), ev("tool_call", { turn_id: "t1", call_id: "c1", name: "list_dir", input: { path: "src" } }), ev("tool_result", { turn_id: "t1", call_id: "c1", output: "index.ts", duration_ms: 800 }), ev("turn_finished", { turn_id: "t1", status: "done" })]);
  expect(screen.getByTestId("work-trace")).toBeTruthy();

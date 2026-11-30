@@ -502,7 +502,7 @@ async def probe_host(base_url: str, *, transport: object | None = None) -> dict[
     ``transport`` is the test seam (an ``httpx`` transport); production
     passes nothing.
     """
-    from dodaios.plugins.brain.ollama import normalize_server_root  # lazy (AP-26)
+    from dodaios.core.ollama_endpoint import normalize_server_root
 
     root = normalize_server_root(base_url)
     url = f"{root}/api/version"

@@ -1,7 +1,7 @@
 """Standing tasks at run time: taking one on, its backing routine, its runs.
 
 A standing task is carried by ONE recurring lead routine (``society/routines.py``)
-tagged ``TAG_PREFIX + id`` and :data:`~dodaios.agent_chat.proactive_checks.QUIET_TAG`:
+tagged ``TAG_PREFIX + id`` and :data:`~dodaios.core.proactive_markers.QUIET_TAG`:
 no start card, and a run with nothing to say posts nothing. The routine's stored
 prompt is one stable line; the real work order is composed for every run from the
 task, its notes and its run log (:func:`run_context`). The run reports through the
@@ -231,7 +231,8 @@ def _routine_fields(task: StandingTask) -> dict[str, Any]:
 
 
 async def _create_routine(task: StandingTask, services: tuple[Any, Any, Any, Any]) -> str:
-    from dodaios.agent_chat.proactive_checks import QUIET_TAG, _seat_for_checks
+    from dodaios.agent_chat.proactive_checks import _seat_for_checks
+    from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.society.routines import build_task_spec, create_routine
 
     runtime, task_store, scheduler, lead = services
@@ -885,7 +886,7 @@ async def precheck_skip(tags: Sequence[str]) -> str:
 
 async def run_context(tags: Sequence[str]) -> str:
     """The work order of this run, or ``""`` when the routine is no active standing task."""
-    from dodaios.agent_chat.proactive_checks import NOTHING
+    from dodaios.core.proactive_markers import NOTHING
 
     standing_id = standing_id_of(tags)
     if not standing_id:
@@ -1058,7 +1059,7 @@ async def after_run(
 
     A run that reported is left as it is. One that did not gets a run written
     for it: ``failed`` with the error, ``skipped`` when it was stopped,
-    ``quiet`` for the :data:`~dodaios.agent_chat.proactive_checks.NOTHING`
+    ``quiet`` for the :data:`~dodaios.core.proactive_markers.NOTHING`
     reply, else ``reported`` with the start of its answer. What the run wrote
     for the owner is posted into the conversation. Three failures in a row
     pause the task and say so once.

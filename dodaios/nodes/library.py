@@ -27,10 +27,10 @@ import asyncio
 import html
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Final
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException
 
 from dodaios.artifacts.living import SLUG_INFIX as LIVING_SLUG_INFIX
 from dodaios.artifacts.living import LivingPageStore
@@ -39,7 +39,6 @@ from dodaios.nodes.kinds import kind_of
 from dodaios.nodes.model import SLUG_INFIX as NODE_SLUG_INFIX
 from dodaios.nodes.model import Node
 from dodaios.nodes.store import NodeStore
-from dodaios.ui.web.outputs_routes import list_output_artifacts, list_outputs
 
 log = logging.getLogger(__name__)
 
@@ -378,17 +377,20 @@ def _run_card(run: Mapping[str, Any], files: Sequence[Mapping[str, Any]]) -> dic
 # -------------------------------------------------------------------- listings
 
 
-async def list_runs(request: Request) -> list[dict[str, Any]]:
-    """The runs of the archive, newest first, exactly as ``/api/outputs`` lists them."""
-    return [session.model_dump() for session in (await list_outputs(request)).sessions]
+#: One run's deliverable files, as ``/api/outputs/{slug}/artifacts`` lists them.
+#: The web layer passes its own handler in (this module is below it and never
+#: imports it); the run list is read there too, see ``nodes_routes.list_runs``.
+ArtifactLister = Callable[[str], Awaitable[Mapping[str, Any]]]
 
 
-async def _file_listings(request: Request, slugs: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
+async def _file_listings(
+    list_artifacts: ArtifactLister, slugs: Sequence[str]
+) -> dict[str, list[dict[str, Any]]]:
     """Each run's deliverable files, as ``/api/outputs/{slug}/artifacts`` lists them."""
     listings: dict[str, list[dict[str, Any]]] = {}
     for slug in slugs:
         try:
-            listings[slug] = list((await list_output_artifacts(slug, request))["files"])
+            listings[slug] = list((await list_artifacts(slug))["files"])
         except HTTPException as exc:
             # The run was removed since the run list was read, or its folder
             # cannot be walked. Half a library is still a library.
@@ -397,7 +399,7 @@ async def _file_listings(request: Request, slugs: Sequence[str]) -> dict[str, li
 
 
 def build_library(
-    request: Request,
+    list_artifacts: ArtifactLister,
     *,
     runs: Sequence[Mapping[str, Any]],
     nodes: Sequence[Node],
@@ -411,9 +413,9 @@ def build_library(
     (``asyncio.to_thread``), never on the event loop.
 
     Inputs:
-        request: the HTTP request; the outputs listing reads the archive
-            roots from its app state.
-        runs: the run list (:func:`list_runs`), newest first.
+        list_artifacts: reads one run's deliverable files (the outputs
+            listing of the web layer, bound to its request).
+        runs: the run list (``nodes_routes.list_runs``), newest first.
         nodes: the typed nodes (``NodeStore.list_nodes()``), with
             ``refreshing`` already checked by a caller that can.
         store: where those nodes live (for the size of their pages).
@@ -437,7 +439,9 @@ def build_library(
     # without ever awaiting. On the app's event loop sixty of those walks in
     # a row would stall every other request, so the handler runs to the end
     # here, on this worker thread, in a loop of its own.
-    listings = asyncio.run(_file_listings(request, [_text(run.get("slug")) for run in scanned]))
+    listings = asyncio.run(
+        _file_listings(list_artifacts, [_text(run.get("slug")) for run in scanned])
+    )
 
     for run in others:
         slug = _text(run.get("slug"))
@@ -470,9 +474,9 @@ __all__ = [
     "MAX_SCAN_LIMIT",
     "VISUAL_EXTENSIONS",
     "brief_title",
+    "ArtifactLister",
     "build_library",
     "clean_request",
-    "list_runs",
     "node_card",
     "request_headline",
     "run_title",

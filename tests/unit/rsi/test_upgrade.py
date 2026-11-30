@@ -24,11 +24,15 @@ from dodaios.rsi.bench.model import Domain, Source, Split
 from dodaios.rsi.bench.store import SCHEMA as BENCH_SCHEMA
 from dodaios.rsi.bench.store import BenchStore
 from dodaios.rsi.params.live import SCHEMA as PARAMS_SCHEMA
+from dodaios.rsi.policy import Policy, PolicyStore
 from dodaios.self_change import SelfChangeRegistry, State, Surface
 
 from . import fakeworld, upgrade_fixture
 
-STATES = sorted(p.name for p in upgrade_fixture.ROOT.iterdir() if p.is_dir())
+STATES = sorted(
+    (p.name for p in upgrade_fixture.ROOT.iterdir() if p.is_dir()),
+    key=lambda name: int(name.removeprefix("v")),
+)
 
 
 def _manifest(name: str) -> dict[str, Any]:
@@ -44,8 +48,60 @@ def home(request, tmp_path: Path, monkeypatch):
     params.install(None)
 
 
+def _shape(path: Path) -> tuple[int, dict[str, set[str]]]:
+    """A file's schema version and its tables with their columns."""
+    conn = sqlite3.connect(path)
+    try:
+        version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        names = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+        tables = {
+            name: {row[1] for row in conn.execute(f"PRAGMA table_info({name})")}
+            for (name,) in names
+        }
+    finally:
+        conn.close()
+    return version, tables
+
+
 def test_there_is_a_frozen_state_to_test_against() -> None:
-    assert "v1" in STATES
+    assert {"v1", "v2"} <= set(STATES)
+
+
+def test_the_newest_frozen_state_has_todays_schema(tmp_path: Path) -> None:
+    """A changed kernel schema needs a frozen state of its own, or nothing tests its update."""
+    frozen, fresh = tmp_path / "frozen", tmp_path / "fresh"
+    upgrade_fixture.restore(upgrade_fixture.ROOT / STATES[-1], frozen)
+    store = params.install(fresh)
+    try:
+        registry = SelfChangeRegistry(fresh)
+        registry.store.list(limit=1)  # its file is made on the first read
+        registry.close()
+        BenchStore(fresh / "bench.db").close()
+        PolicyStore(fresh / "rsi.db").close()
+    finally:
+        params.release(store)
+        params.install(None)
+    for name in upgrade_fixture.FILES:
+        assert _shape(frozen / name) == _shape(fresh / name), (
+            f"the schema of {name} changed since {STATES[-1]}: freeze a new state with"
+            f" python -m tests.unit.rsi.upgrade_fixture v{len(STATES) + 1}"
+        )
+
+
+def test_a_learned_coding_policy_still_applies(home) -> None:
+    path, manifest = home
+    store = PolicyStore(path / "rsi.db")
+    try:
+        for target, frozen in manifest.get("policies", {}).items():
+            assert store.read(target) == frozen["text"]
+            cell, _, slot = target.rpartition("#")
+            policy = store.policy(cell, slot)
+            # The id is how a run names its policy: the same policy must keep it.
+            assert policy == Policy.from_text(frozen["text"]) and policy.id == frozen["id"]
+    finally:
+        store.close()
 
 
 def test_what_was_learned_still_applies(home) -> None:
@@ -91,6 +147,9 @@ def test_the_benchmark_keeps_its_tasks_their_splits_and_its_history(home) -> Non
         assert len(bench.series()) == manifest["series"]
         assert len(bench.nights()) == manifest["nights"]
         assert all(point["app"] == manifest["app"] for point in bench.series())
+        # A state from before the parts were kept reads as having none.
+        parts = manifest.get("parts", [{}] * manifest["series"])
+        assert [point["parts"] for point in bench.series()] == parts
     finally:
         bench.close()
     raw = sqlite3.connect(path / "bench.db")

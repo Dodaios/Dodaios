@@ -30,6 +30,8 @@ class PendingResult:
     prepared_at: float = 0.0
     #: The job was typed by someone else and only its end is awaited (``watch``).
     watched: bool = False
+    voice_call_id: str = ""
+    after_call_chat: str = ""
 
 
 def _events(term: Any) -> list:
@@ -154,6 +156,7 @@ async def watch(term: Any, origin: dict[str, str]) -> PendingResult:
         language=origin.get("lang", ""), baseline=_fingerprint(events),
         generation=term.process_generation,
         reply_session_id=origin.get("reply_session_id", ""),
+        voice_call_id=origin.get("voice_call_id", ""), after_call_chat=origin.get("after_call_chat", ""),
         submitted_at=term.last_submit_at, prepared_at=prepared_at, watched=True,
     )
     term.delegation_result = pending
@@ -171,6 +174,7 @@ async def prepare(term: Any, prompt: str, request: str, origin: dict[str, str]) 
         language=origin.get("lang", ""), baseline=_fingerprint(events),
         generation=term.process_generation,
         reply_session_id=origin.get("reply_session_id", ""),
+        voice_call_id=origin.get("voice_call_id", ""), after_call_chat=origin.get("after_call_chat", ""),
         prepared_at=prepared_at,
     )
 
@@ -238,19 +242,18 @@ async def publish_result(
             evidence = "explicit interruption in the current CLI session"
         elif kind in {"failed", "exited"}:
             report = f"Process state: {kind}; exit code: {getattr(term, 'exit_code', None)}"
-        event = result_announcement(
+        announcement = result_announcement(
             source="agentic_ide.readback", request_id=pending.request_id,
             name=str(term.name), request=pending.request, status=kind,
             report=report, language=pending.language, evidence=evidence,
         )
-        if pending.reply_session_id:
-            from dodaios.core.events import DelegationResultReady
+        from dodaios.core.call_reports import coding_result
 
-            event = DelegationResultReady(
-                trace_id=event.trace_id, source_layer="agentic_ide.followthrough",
-                session_id=pending.reply_session_id, request_id=pending.request_id,
-                agent_name=str(term.name), status=kind, text=event.text, report=event.report or "",
-            )
+        event = coding_result(
+            announcement, chat_id=pending.reply_session_id, call_id=pending.voice_call_id,
+            after_call_chat=pending.after_call_chat, request_id=pending.request_id,
+            source="agentic_ide.followthrough", agent_name=str(term.name), status=kind,
+        )
         value = publish(event)
         if inspect.isawaitable(value):
             await value

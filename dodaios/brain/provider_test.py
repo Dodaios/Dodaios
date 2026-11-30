@@ -468,16 +468,16 @@ def _default_make_tts(cfg: Any, provider: str) -> Any:
     return _build_provider(cfg.tts, provider)
 
 
-def _local_readiness(provider: str) -> Any:
+def _local_readiness(provider: str, cfg: Any = None) -> Any:
     """On-disk readiness of an on-device provider; ``None`` for cloud ones.
 
     Lazily imported and defensively wrapped: a probe failure must not turn the
     provider test into an integration error about the probe itself.
     """
     try:
-        from dodaios.speech.local_models import local_status
+        from dodaios.speech.local_models import local_status, whisper_card_model
 
-        return local_status(provider)
+        return local_status(provider, model_override=whisper_card_model(cfg))
     except Exception:  # noqa: BLE001 — an unavailable probe means "not local"
         return None
 
@@ -492,6 +492,10 @@ def _default_make_stt(cfg: Any, provider: str) -> Any:
         object.__setattr__(stt_cfg, "provider", provider)
     except Exception:  # noqa: BLE001
         stt_cfg.provider = provider  # type: ignore[attr-defined]
+    if provider == "faster-whisper":
+        from dodaios.speech.local_models import whisper_card_model
+
+        stt_cfg.model = whisper_card_model(cfg)
     return build_stt_from_config(stt_cfg)
 
 
@@ -592,7 +596,7 @@ async def run_provider_test(
     # anything is built, because building an on-device provider is deliberately
     # cheap — the weights load on first use (AP-26), so a successful
     # construction proves nothing at all about whether it can run.
-    local_state = _local_readiness(provider)
+    local_state = _local_readiness(provider, cfg)
     if local_state is not None and not local_state.ready:
         return ProviderTestResult(provider, NOT_CONFIGURED, local_state.detail)
 

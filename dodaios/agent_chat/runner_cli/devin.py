@@ -18,7 +18,6 @@ from dodaios.agent_chat.devin_gates import (
 )
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_cli.base import CliPlan, CliUnavailable
-from dodaios.agentic_ide import git_local
 from dodaios.workspace import devin_cli
 from dodaios.workspace.devin_cli import resolve_devin_binary
 
@@ -196,6 +195,8 @@ def _plan(arguments: list[str], acp: DevinAcpTurn) -> CliPlan:
 
 def _repository_note(folder: Path) -> str:
     """Which repository and branch a new cloud session is asked to work on."""
+    from dodaios.agentic_ide import git_local
+
     remotes = (git_local.git_out(["remote"], folder) or "").split()
     if not remotes:
         return ""

@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 
 from dodaios.rsi import night as nights
 from dodaios.rsi import params
+from dodaios.rsi.gate.alpha import grown, needed
+from dodaios.self_change import Draft, Surface
 from dodaios.ui.web.self_improvement_routes import router
 from tests.unit.rsi import fakeworld
 from tests.unit.rsi.fakeworld import BLIND, LIMIT, SCORE
@@ -97,6 +99,21 @@ def test_the_page_gets_what_was_measured_what_is_in_effect_and_what_the_nights_d
     assert before["decided"][0]["outcome"] == "admitted" and before["proposed"][0]["value"] == 8.0
     # The planted value did not come through the registry: it is no learned change.
     assert body["resting"] == [] and body["candidates"] == []
+
+
+def test_the_page_says_what_an_unclear_comparison_waits_for(http, box) -> None:
+    def held() -> dict | None:
+        return http.get("/api/self-improvement").json()["domains"][0]["held"]
+
+    assert held() is None
+    name = "recall.fetch_factor"
+    text = params.text_for(params.INDEX.by_name(name), 12)
+    change = box.registry.propose(Draft(Surface.PARAMETER, name, text, author="tuner"))
+    decision = box.night.gate.consider(change)
+    assert "no clear difference" in decision.evidence.reason
+    have = decision.evidence.target.n
+    assert held() == {"params": [name], "have": have, "need": needed(have)}
+    assert not grown(have, needed(have) - 1) and grown(have, needed(have))
 
 
 def test_the_person_can_stop_the_loop_and_take_a_change_back(http, box) -> None:

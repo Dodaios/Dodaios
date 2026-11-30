@@ -270,7 +270,7 @@ class RestoreMixin(_HostBase):
             # message sent mid-turn could not reach it, and "Send now" stopped
             # the whole turn, its sub-agents with it.
             on_steer=lambda writer: self._set_steerer(session_id, turn_id, writer),
-            on_conversation=lambda vendor: self._keep_conversation(session_id, vendor),
+            on_conversation=lambda vendor: self._keep_conversation(session, vendor),
         )
         superseded = self._hold_unanswered_approvals(session_id, turn_id, handle.history)
         left_open = _s._questions_left_open(turn_id, handle.history)
@@ -297,7 +297,7 @@ class RestoreMixin(_HostBase):
                 vendor = await resume_hosted_cli_turn(handle, proc)
                 finished = True
                 if vendor and vendor != session.vendor_session:
-                    self.store.update_session(session_id, vendor_session=vendor)
+                    self.store.keep_vendor_session(session, vendor)
             except asyncio.CancelledError:
                 if not run.detached:
                     await self._emit(

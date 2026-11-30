@@ -365,3 +365,153 @@ def test_the_mirror_passes_the_calls_tools_on(tmp_path: Path) -> None:
         assert names == ["open_app"]
 
     asyncio.run(scenario())
+
+
+def test_ended_call_recap_uses_only_that_calls_words_and_original_chat(tmp_path, monkeypatch):
+    from dodaios.core.events import VoiceSessionEnded, VoiceSessionStarted, VoiceTurnStarted
+    from dodaios.sessions.recorder import SessionRecorder
+    from dodaios.sessions.store import SessionStore
+
+    async def scenario() -> None:
+        svc = _service(tmp_path)
+        chat = _open_session(svc).session_id
+        other = _open_session(svc).session_id
+        store = SessionStore(tmp_path / "sessions.db")
+        store.open()
+        bus = EventBus()
+        SessionRecorder(store).attach(bus)
+        mirror = VoiceChatMirror(lambda: svc, store)
+        mirror.attach(bus)
+        release = asyncio.Event()
+        started = asyncio.Event()
+
+        async def writer(prompt: str) -> str:
+            assert "Plan Thursday" in prompt and "Thursday works." in prompt
+            started.set()
+            await release.wait()
+            return '{"recap": "You agreed on Thursday."}'
+
+        monkeypatch.setattr("dodaios.agent_chat.call_recap.seat_write", writer)
+        svc.bind_voice_chat(chat)
+        await bus.publish(VoiceSessionStarted(session_id="one"))
+        svc.bind_voice_chat(other)
+        await bus.publish(VoiceTurnStarted(session_id="one", turn_id="first"))
+        await bus.publish(_turn("one", "first", "Plan Thursday", "Thursday works."))
+        end = VoiceSessionEnded(session_id="one", duration_s=27, hangup_reason="hotkey")
+        await bus.publish(end)
+        await asyncio.wait_for(started.wait(), 5)
+        await bus.publish(end)
+        await bus.publish(VoiceSessionStarted(session_id="two"))
+        await bus.publish(VoiceSessionEnded(session_id="two", hangup_reason="hotkey"))
+        release.set()
+        await asyncio.gather(*mirror._summaries)
+        cards = [ev["payload"] for ev in svc.store.list_events(chat) if ev["kind"] == "notice"]
+        assert [card["status"] for card in cards] == ["pending", "done"]
+        assert cards[-1]["text"] == "You agreed on Thursday."
+        assert cards[-1]["duration_s"] == 27
+        other_cards = [e["payload"] for e in svc.store.list_events(other) if e["kind"] == "notice"]
+        assert [card["status"] for card in other_cards] == ["pending", "empty"]
+        store.close()
+
+    asyncio.run(scenario())
+
+
+def test_an_account_notice_is_not_a_call_summary(monkeypatch):
+    from types import SimpleNamespace
+
+    from dodaios.agent_chat.call_recap import _summarize
+
+    async def limited(prompt: str) -> str:
+        return "Account limit reached. Try again tomorrow."
+
+    monkeypatch.setattr("dodaios.agent_chat.call_recap.seat_write", limited)
+    turn = SimpleNamespace(user_lang="en", user_text="Thursday?", jarvis_text="Yes.")
+    outcome = asyncio.run(_summarize([turn]))
+    assert outcome["status"] == "excerpt"
+    assert "Thursday?" in outcome["text"] and "Yes." in outcome["text"]
+    assert "Account" not in outcome["text"]
+
+
+def test_only_deliberately_written_call_messages_are_visible(tmp_path: Path) -> None:
+    from dodaios.core.events import VoiceContentShown, VoiceSessionStarted
+
+    async def scenario() -> None:
+        svc = _service(tmp_path)
+        sid = _open_session(svc).session_id
+        svc.bind_voice_chat(sid)
+        bus = EventBus()
+        VoiceChatMirror(lambda: svc, object()).attach(bus)
+        await bus.publish(VoiceSessionStarted(session_id="call"))
+        await bus.publish(_turn("call", "spoken", "Which link?", "I sent it."))
+        other = _open_session(svc)
+        svc.bind_voice_chat(other.session_id)
+        shown = VoiceContentShown(session_id="call", markdown="[Schedule](https://example.org)")
+        await bus.publish(shown)
+        await bus.publish(shown)
+        await bus.publish(VoiceContentShown(session_id="", markdown="Other screen"))
+        events = svc.store.list_events(sid)
+        visible = [e for e in events if not e["payload"].get("voice_transcript")]
+        assert [e["kind"] for e in visible] == ["notice"]
+        assert visible[0]["payload"] == {"kind": "call_message", "text": shown.markdown}
+        from dodaios.agent_chat.runner_api import messages_from_events
+
+        assert messages_from_events(visible)[0].content == shown.markdown
+        assert svc.store.list_events(other.session_id) == []
+        assert [e["payload"]["voice_transcript"] for e in events[:4]] == ["call"] * 4
+
+    asyncio.run(scenario())
+
+
+def test_coding_reports_switch_to_the_original_chat_only_after_hangup(tmp_path):
+    from types import SimpleNamespace
+
+    from dodaios.core import call_reports
+    from dodaios.core.delegation import ResultInbox, origin_metadata, result_announcement
+    from dodaios.core.events import DelegationResultReady, VoiceSessionEnded, VoiceSessionStarted
+    from dodaios.ui.web.server import WebServer
+
+    async def scenario():
+        svc = _service(tmp_path)
+        chat = _open_session(svc).session_id
+        other = _open_session(svc).session_id
+        bus = EventBus()
+        mirror = VoiceChatMirror(lambda: svc)
+        mirror.attach(bus, record_turns=False)
+        server = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent_chat=svc)))
+        svc.bind_voice_chat(chat)
+        await bus.publish(VoiceSessionStarted(session_id="origin"))
+        origin = origin_metadata(language="en", voice_call_id="origin")
+        assert origin["after_call_chat"] == chat
+
+        def result(request, outcome):
+            notice = result_announcement(source="agentic_ide.readback", request_id=request,
+                name="Worker", request="Build", status="completed", report=outcome)
+            return call_reports.coding_result(notice, chat_id="", call_id=origin["voice_call_id"],
+                after_call_chat=origin["after_call_chat"], source="agentic_ide.chat_threads",
+                request_id=request, agent_name="Worker", status="completed", thread_id="thread")
+
+        heard = result("heard", "First change.")
+        queue = ResultInbox()
+        queue.add(heard)
+        from dodaios.speech.pipeline import SpeechPipeline
+
+        voice = SimpleNamespace(_agent_reply_inflight=queue.take())
+        SpeechPipeline._settle_agent_reply(voice, completed=True)
+        waiting = result("waiting", "Second change.")
+        assert call_reports.owed(waiting)
+        assert not svc.store.list_events(chat)
+        svc.bind_voice_chat(other)
+        await bus.publish(VoiceSessionEnded(session_id="origin", hangup_reason="client_stop"))
+        assert not call_reports.owed(waiting)
+        await bus.publish(VoiceSessionStarted(session_id="next"))
+        late = result("late", "Third change.")
+        assert isinstance(late, DelegationResultReady)
+        await WebServer._forward_delegation_to_chat(server, late)
+        await WebServer._forward_delegation_to_chat(server, late)
+        written = [row["payload"] for row in svc.store.list_events(chat)]
+        assert [row["kind"] for row in written] == ["call_message", "call_message"]
+        assert [row["text"] for row in written] == ["**Worker**\n\nSecond change.", "**Worker**\n\nThird change."]
+        assert not svc.store.list_events(other)
+        await bus.publish(VoiceSessionEnded(session_id="next"))
+
+    asyncio.run(scenario())

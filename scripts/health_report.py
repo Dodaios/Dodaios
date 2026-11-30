@@ -29,6 +29,12 @@ BIG_FILE_LINES = 3000
 BIG_FUNC_LINES = 200
 BIG_BLOB_BYTES = 1024 * 1024
 UPPER_LAYERS = ("ui", "speech", "brain", "live", "harness")
+IMPORT_GRAPH_METHOD = (
+    "nodes = top-level dodaios packages and single-file modules; an edge = an import between "
+    "two nodes, read with ast; `if TYPE_CHECKING` bodies never run and are left out of every "
+    "headline number; module level = top level, class bodies, try/if blocks (the set "
+    "scripts/ci/check_layers.py gates); all imports = module level plus function bodies"
+)
 ENV_RE = re.compile(r"\b(JARVIS|DODAIOS)_[A-Z0-9_]+\b")
 TYPE_IGNORE_RE = re.compile(r"#\s*type:\s*ignore")
 SOURCE_READ_RE = re.compile(r"read_text\(|getsource\(")
@@ -91,43 +97,84 @@ def _module_parts(path: str) -> list[str]:
     return parts[:-1] if parts[-1] == "__init__" else parts
 
 
-def _visit_imports(node, module_level, src, base, packages, all_edges, top_edges) -> None:
+def _is_type_checking(test: ast.expr) -> bool:
+    """True for ``TYPE_CHECKING`` / ``typing.TYPE_CHECKING`` (same test as check_layers)."""
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def _import_targets(child: ast.AST, base: list[str]) -> list[str]:
+    targets: list[str] = []
+    if isinstance(child, ast.Import):
+        targets = [a.name for a in child.names]
+    elif isinstance(child, ast.ImportFrom):
+        if child.level:
+            up = base[: len(base) - (child.level - 1)]
+            name = ".".join(up + ([child.module] if child.module else []))
+        else:
+            name = child.module or ""
+        targets = [name]
+        if name == "dodaios":
+            targets = [f"dodaios.{a.name}" for a in child.names]
+    return targets
+
+
+def _visit_imports(node, module_level, type_checking, src, base, packages, edges) -> None:
+    """Collect edges into ``edges`` = {"runtime", "module", "type_checking"}.
+
+    ``module_level`` is True while the statement runs at import time: top level,
+    class bodies, ``try``/``if`` blocks. Function and lambda bodies are deferred.
+    The body of ``if TYPE_CHECKING:`` never runs; its imports go to ``type_checking``.
+    """
     for child in ast.iter_child_nodes(node):
-        targets: list[str] = []
-        if isinstance(child, ast.Import):
-            targets = [a.name for a in child.names]
-        elif isinstance(child, ast.ImportFrom):
-            if child.level:
-                up = base[: len(base) - (child.level - 1)]
-                name = ".".join(up + ([child.module] if child.module else []))
-            else:
-                name = child.module or ""
-            targets = [name]
-            if name == "dodaios":
-                targets = [f"dodaios.{a.name}" for a in child.names]
-        for target in targets:
+        for target in _import_targets(child, base):
             dst = _package_of(target, packages)
             if dst and dst != src:
-                all_edges.add((src, dst))
-                if module_level:
-                    top_edges.add((src, dst))
-        deferred = isinstance(child, (*FUNC_NODES, ast.ClassDef, ast.Lambda))
+                if type_checking:
+                    edges["type_checking"].add((src, dst))
+                else:
+                    edges["runtime"].add((src, dst))
+                    if module_level:
+                        edges["module"].add((src, dst))
+        if isinstance(child, ast.If) and _is_type_checking(child.test):
+            for stmt in child.body:
+                _visit_stmt(stmt, module_level, True, src, base, packages, edges)
+            for stmt in child.orelse:
+                _visit_stmt(stmt, module_level, type_checking, src, base, packages, edges)
+            continue
+        deferred = isinstance(child, (*FUNC_NODES, ast.Lambda))
         _visit_imports(
-            child, module_level and not deferred, src, base, packages, all_edges, top_edges
+            child, module_level and not deferred, type_checking, src, base, packages, edges
         )
 
 
-def package_edges(trees: dict[str, ast.AST], packages: set[str]) -> tuple[set, set]:
-    """Return (all_edges, module_level_edges) between dodaios subpackages."""
-    all_edges: set[tuple[str, str]] = set()
-    top_edges: set[tuple[str, str]] = set()
+def _visit_stmt(stmt, module_level, type_checking, src, base, packages, edges) -> None:
+    """Visit one statement of an ``if`` branch: the statement itself, then its children."""
+    holder = ast.Module(body=[stmt], type_ignores=[])
+    _visit_imports(holder, module_level, type_checking, src, base, packages, edges)
+
+
+def package_edges(trees: dict[str, ast.AST], packages: set[str]) -> dict[str, set]:
+    """Import edges between top-level ``dodaios`` units, split by when they run.
+
+    Returns ``{"runtime", "module", "type_checking"}``, each a set of (src, dst):
+    ``runtime`` = every import that can execute (module and function level),
+    ``module`` = the subset that runs while the module is imported,
+    ``type_checking`` = imports under ``if TYPE_CHECKING`` only (never run).
+    """
+    edges: dict[str, set[tuple[str, str]]] = {
+        "runtime": set(),
+        "module": set(),
+        "type_checking": set(),
+    }
     for path, tree in trees.items():
         mod = _module_parts(path)
         if len(mod) < 2 or mod[1] not in packages:
             continue
         base = mod if path.endswith("/__init__.py") else mod[:-1]
-        _visit_imports(tree, True, mod[1], base, packages, all_edges, top_edges)
-    return all_edges, top_edges
+        _visit_imports(tree, True, False, mod[1], base, packages, edges)
+    return edges
 
 
 def largest_scc(nodes: set[str], edges: set[tuple[str, str]]) -> list[str]:
@@ -274,7 +321,7 @@ def analyze_file(args: tuple[str, str, frozenset[str]]) -> dict:
     if rel.startswith("dodaios/"):
         res["patterns"] = pattern_counts(texts, trees)
         res["comments"] = comment_share(texts, trees)
-        res["edges"] = [sorted(e) for e in package_edges(trees, set(packages))]
+        res["edges"] = {k: sorted(v) for k, v in package_edges(trees, set(packages)).items()}
     if rel.startswith("tests/"):
         res["tests_src"] = tests_reading_source(texts, trees)
     return res
@@ -287,8 +334,18 @@ def collect(root: Path, workers: int = 0) -> dict:
         for p in tracked
         if p.startswith("dodaios/") and p.count("/") >= 2 and p.endswith("/__init__.py")
     )
+    # Graph nodes = every top-level unit: the subpackages and the single-file modules
+    # (dodaios/foo.py). scripts/ci/check_layers.py builds the same node set.
+    nodes = packages | frozenset(
+        p.split("/")[1][:-3]
+        for p in tracked
+        if p.startswith("dodaios/")
+        and p.count("/") == 1
+        and p.endswith(".py")
+        and p != "dodaios/__init__.py"
+    )
     wanted = [p for p in tracked if Path(p).suffix in CODE_EXTS]
-    jobs = [(str(root), p, packages) for p in wanted]
+    jobs = [(str(root), p, nodes) for p in wanted]
     if workers == 1:
         results = [analyze_file(j) for j in jobs]
     else:
@@ -300,14 +357,16 @@ def collect(root: Path, workers: int = 0) -> dict:
     big_funcs = [f for r in results for f in r.get("long_funcs", [])]
     dod = [r for r in results if r["path"].startswith("dodaios/") and r["path"].endswith(".py")]
 
-    all_edges: set[tuple[str, str]] = set()
-    top_edges: set[tuple[str, str]] = set()
+    edges: dict[str, set[tuple[str, str]]] = {
+        "runtime": set(),
+        "module": set(),
+        "type_checking": set(),
+    }
     patterns = {"except_exception": 0, "bare_except": 0, "type_ignore": 0, "global_statements": 0}
     cs = {"lines": 0, "comment_lines": 0, "docstring_lines": 0}
     for r in dod:
-        all_part, top_part = r["edges"]
-        all_edges.update(map(tuple, all_part))
-        top_edges.update(map(tuple, top_part))
+        for kind, part in r["edges"].items():
+            edges[kind].update(map(tuple, part))
         for k in patterns:
             patterns[k] += r["patterns"][k]
         for k in cs:
@@ -329,9 +388,17 @@ def collect(root: Path, workers: int = 0) -> dict:
             blobs.append((p, size))
     blobs.sort(key=lambda t: -t[1])
 
-    core_bad = sorted({b for a, b in top_edges if a == "core" and b in UPPER_LAYERS})
-    scc_all = largest_scc(set(packages), all_edges)
-    scc_top = largest_scc(set(packages), top_edges)
+    core_bad = sorted({b for a, b in edges["module"] if a == "core" and b in UPPER_LAYERS})
+    def cycle(found: list[str]) -> list[str]:
+        """A lone node is no cycle (check_layers reports 0 as well)."""
+        return found if len(found) > 1 else []
+
+    scc_all = cycle(largest_scc(set(nodes), edges["runtime"]))
+    scc_top = cycle(largest_scc(set(nodes), edges["module"]))
+    # The old method: the same graph with the never-run TYPE_CHECKING imports added.
+    tc = edges["type_checking"]
+    scc_all_tc = cycle(largest_scc(set(nodes), edges["runtime"] | tc))
+    scc_top_tc = cycle(largest_scc(set(nodes), edges["module"] | tc))
     tests_src = [r["tests_src"] for r in results if "tests_src" in r]
 
     return {
@@ -343,9 +410,14 @@ def collect(root: Path, workers: int = 0) -> dict:
         "code_files_over_3000_lines": {"count": len(big_files), "top10": top(big_files)},
         "functions_over_200_lines": {"count": len(big_funcs), "top10": top(big_funcs)},
         "import_graph": {
+            "method": IMPORT_GRAPH_METHOD,
             "packages": len(packages),
-            "edges_all": len(all_edges),
-            "edges_module_level": len(top_edges),
+            "nodes": len(nodes),
+            "edges_all": len(edges["runtime"]),
+            "edges_module_level": len(edges["module"]),
+            "edges_type_checking_only": len(tc - edges["runtime"]),
+            "largest_scc_module_level_incl_type_checking": len(scc_top_tc),
+            "largest_scc_all_imports_incl_type_checking": len(scc_all_tc),
             "largest_scc_all_imports": len(scc_all),
             "largest_scc_all_imports_members": scc_all,
             "largest_scc_module_level": len(scc_top),
@@ -389,10 +461,13 @@ def to_markdown(r: dict) -> str:
         for row in r[key]["top10"]:
             out.append(f"  - {row['lines']}  {row['name']}")
     out.append(
-        f"- Import graph ({g['packages']} subpackages): largest strongly connected component "
-        f"{g['largest_scc_all_imports']} (all imports), "
-        f"{g['largest_scc_module_level']} (module level)"
+        f"- Import graph ({g['nodes']} top-level units): largest strongly connected component "
+        f"{g['largest_scc_module_level']} (module level), "
+        f"{g['largest_scc_all_imports']} (all runtime imports); counting `if TYPE_CHECKING` "
+        f"imports too: {g['largest_scc_module_level_incl_type_checking']} / "
+        f"{g['largest_scc_all_imports_incl_type_checking']}"
     )
+    out.append(f"  - Method: {g['method']}")
     if g["core_imports_upper_layers_at_module_level"]:
         core = "YES: " + ", ".join(g["core_upper_layers_imported"])
     else:

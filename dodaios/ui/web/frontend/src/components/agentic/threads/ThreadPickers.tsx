@@ -83,6 +83,12 @@ export function modelsOf(provider: ProviderOption, liveModels: Record<string, Cu
   return provider.models_source === "live" && live && live.length ? live : provider.curated_models ?? [];
 }
 
+/** What a model the list does not hold is called: "claude-x[1m]" by the name of "claude-x". */
+function modelName(id: string, models: CuratedModel[]): string {
+  const base = id.replace(/\[1m\]$/i, "");
+  return models.find((model) => model.id === base)?.label || id;
+}
+
 export function AgentModelPicker({
   providers,
   liveModels,
@@ -151,20 +157,27 @@ export function AgentModelPicker({
     label: agentName(provider),
     icon: <ProviderMark provider={provider} />,
     muted: !provider.connected || (lockedProvider !== null && provider.id !== lockedProvider),
+    installed: provider.cli_installed,
   })), [providers, lockedProvider]);
-  const pickedIcon = providers.find((provider) => provider.id === draft.provider);
+  const picked = providers.find((provider) => provider.id === draft.provider);
   if (subagentModel) {
     return <span data-testid="thread-model-picker-subagent" role="status" aria-label={t("ide_threads.agent_model_aria")}
       className="inline-flex h-8 min-w-0 max-w-[240px] items-center gap-1.5 px-2 text-sm font-medium text-foreground/80">
-      {pickedIcon && <ProviderMark provider={pickedIcon} />}
+      {picked && <ProviderMark provider={picked} />}
       <span className="truncate">{subagentModel}</span>
     </span>;
   }
-  return <ComposerBrainPicker testId="thread-model-picker" ariaLabel={t("ide_threads.agent_model_aria")}
+  // A model off the list keeps a readable name. A thread whose agent has not
+  // said yet which model it runs shows the agent: one is chosen already.
+  const fallbackLabel = draft.model
+    ? modelName(draft.model, picked ? modelsOf(picked, liveModels) : [])
+    : lockedProvider !== null && picked ? agentName(picked)
+    : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
+  return <ComposerBrainPicker agentRail testId="thread-model-picker" ariaLabel={t("ide_threads.agent_model_aria")}
     value={brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider}
     onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
-    fallbackLabel={draft.model || (providers.length ? t("ide_threads.choose_agent") : t("ide_threads.loading_agents"))} searchPlaceholder={t("ide_threads.search_agents_models")}
-    triggerPrefix={pickedIcon ? <ProviderMark provider={pickedIcon} /> : undefined} />;
+    fallbackLabel={fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
+    triggerPrefix={picked ? <ProviderMark provider={picked} /> : undefined} />;
 }
 
 /** The speed tiers the picked model offers ([] = no fast mode for it). */

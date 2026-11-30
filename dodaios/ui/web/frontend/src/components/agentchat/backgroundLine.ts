@@ -24,6 +24,8 @@ export interface BackgroundRunItem {
  * `AgentTimeline.renderItem`.
  */
 export const OWN_NOTICE_KINDS: ReadonlySet<string> = new Set([
+  "call_recap",
+  "call_message",
   "native_goal_verdict",
   "message_queued",
   "message_dequeued",

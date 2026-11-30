@@ -113,7 +113,7 @@ async def test_a_first_turn_cut_off_by_a_hard_stop_keeps_its_conversation(tmp_pa
         emit,
         _no_approval,
         asyncio.Event(),
-        on_conversation=lambda vendor: service._keep_conversation(session.session_id, vendor),
+        on_conversation=lambda vendor: service._keep_conversation(session, vendor),
     )
     proc, task = await _drive(handle, _fake_claude("conv-1"), tmp_path)
     try:

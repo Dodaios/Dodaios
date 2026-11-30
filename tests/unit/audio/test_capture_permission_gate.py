@@ -416,9 +416,11 @@ async def test_a_regrant_between_check_and_ensure_does_not_end_the_stream(
                 PermissionId.MICROPHONE, PermissionOutcome.GRANTED, state=PermissionState.DENIED
             ),
         )
-        await asyncio.sleep(0.1)
+        # Wait for the real signal (a tick looked), not a fixed sleep: a loaded
+        # runner may not run the first tick within 100 ms.
+        await _wait_for(lambda: bool(gate.check_calls(PermissionId.MICROPHONE)))
+        await asyncio.sleep(0.05)  # let the ensure that follows the check settle
         assert not mic.revoked
-        assert gate.check_calls(PermissionId.MICROPHONE)  # the tick did look
 
 
 @pytest.mark.asyncio

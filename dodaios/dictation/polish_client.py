@@ -65,10 +65,7 @@ class PolishFamily:
             return self.base_url
         try:
             from dodaios.core import config as cfg  # noqa: PLC0415 — lazy (AP-26)
-            from dodaios.plugins.brain.ollama import (  # noqa: PLC0415 — pure helpers
-                default_server_root,
-                normalize_server_root,
-            )
+            from dodaios.core.ollama_endpoint import default_server_root, normalize_server_root
 
             endpoint = cfg.resolve_provider_endpoint(
                 self.endpoint_provider, vendor_default_base_url=default_server_root()

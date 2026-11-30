@@ -33,12 +33,11 @@ from dodaios.agent_chat.proactive_settings import (
     save_settings,
     topic_sentences,
 )
+from dodaios.core.proactive_markers import NOTHING, QUIET_TAG
 
 log = logging.getLogger(__name__)
 
 CHECK_TAG: Final[str] = "lead-check:needs-you"
-#: A lead routine that posts no start card; an empty / sentinel result is dropped.
-QUIET_TAG: Final[str] = "lead-quiet"
 #: A lead routine whose previous result is handed to its next run.
 ADAPTIVE_TAG: Final[str] = "lead-adaptive"
 #: Tag prefixes of lead routines that are quiet by nature: a living page's
@@ -49,8 +48,6 @@ ADAPTIVE_TAG: Final[str] = "lead-adaptive"
 #: posts its result, not a start card.
 QUIET_TAG_PREFIXES: Final[tuple[str, ...]] = ("living-page:", "node:", "skill-cron:")
 CHECK_TITLE: Final[str] = "Needs you"
-#: The exact reply of a check with nothing worth saying.
-NOTHING: Final[str] = "NOTHING_TO_REPORT"
 #: How much of the previous result the next run sees.
 _LAST_RESULT_CHARS: Final[int] = 1500
 
@@ -514,8 +511,6 @@ __all__ = [
     "ADAPTIVE_TAG",
     "CHECK_TAG",
     "CHECK_TITLE",
-    "NOTHING",
-    "QUIET_TAG",
     "QUIET_TAG_PREFIXES",
     "apply_settings",
     "check_prompt",

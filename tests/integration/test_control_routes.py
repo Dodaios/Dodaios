@@ -42,7 +42,7 @@ def client(monkeypatch, tmp_path):
     def _get(k, env_fallback=None):
         return secret_store.get(k)
 
-    def _del(k):
+    def _del(k, *, env_fallback=None):
         secret_store.pop(k, None)
         return True
 
@@ -269,6 +269,16 @@ def test_secrets_roundtrip(client) -> None:
     # delete
     assert tc.delete(f"/api/control/secrets/{some_key}", headers=AUTH).status_code == 200
     assert some_key not in secret_store
+
+
+def test_delete_secret_reports_unverified_deletion(client, monkeypatch) -> None:
+    tc, _, _ = client
+    monkeypatch.setattr(cfg_mod, "delete_secret", lambda _key, **_kwargs: False)
+
+    response = tc.delete("/api/control/secrets/nvidia_api_key", headers=AUTH)
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Credential deletion could not be verified."
 
 
 def test_unknown_secret_key_is_404(client) -> None:

@@ -825,6 +825,39 @@ class AgentChatStore:
             ).fetchall()
         return [self._row_to_session(row) for row in rows]
 
+    def keep_vendor_session(self, session: AgentChatSession, vendor: str) -> None:
+        """Save a turn's resume id only while its provider still owns the chat."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE agent_chat_sessions SET vendor_session = ?, updated_ms = ? "
+                "WHERE session_id = ? AND provider = ? AND runtime = ? "
+                "AND cwd = ? AND computer_id = ?",
+                (
+                    vendor, now_ms(), session.session_id, session.provider, session.runtime,
+                    session.cwd, session.computer_id,
+                ),
+            )
+            self._conn.commit()
+
+    def adopt_model(self, session_id: str, provider: str, model: str) -> bool:
+        """Keep the model the CLI said it runs on; True when the thread is on it.
+
+        Only for a thread without one: a pick made meanwhile stays. Leaves
+        ``updated_ms`` alone, so no thread moves in the list.
+        """
+        with self._lock:
+            self._conn.execute(
+                "UPDATE agent_chat_sessions SET model = ? "
+                "WHERE session_id = ? AND provider = ? AND model = ''",
+                (model, session_id, provider),
+            )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT provider, model FROM agent_chat_sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return row is not None and (row["provider"], row["model"]) == (provider, model)
+
     def reseat_session(self, session_id: str, *, provider: str, model: str) -> None:
         """Move a session onto another provider, leaving ``updated_ms`` alone.
 
@@ -1640,6 +1673,19 @@ class AgentChatStore:
                 }
             )
         return out
+
+    def last_seq(self, session_id: str) -> int:
+        """The number of the newest event; 0 for a conversation without one.
+
+        Whoever keeps something worked out from :meth:`list_events` asks this
+        first: while it stays the same, the events are the same too.
+        """
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MAX(seq) AS seq FROM agent_chat_events WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return int(row["seq"] or 0) if row else 0
 
     # ------------------------------------------------------------- helpers
 

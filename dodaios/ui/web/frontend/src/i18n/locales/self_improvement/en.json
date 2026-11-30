@@ -44,7 +44,8 @@
         "cost_label": "Message and brief per task",
         "effect_shorter": "message and brief {tokens} tokens shorter",
         "effect_longer": "message and brief {tokens} tokens longer",
-        "range_unclear_cheaper": "As far as measured it is as good as shipped: the quality difference lies between {low} and {high} points, and that includes zero. Its message and brief are {pct} shorter."
+        "range_unclear_cheaper": "As far as measured it is as good as shipped: the quality difference lies between {low} and {high} points, and that includes zero. Its message and brief are {pct} shorter.",
+        "range_open_cheaper": "Whether it solves more or fewer tasks is not certain yet: the true difference lies between {low} and {high} points, and that includes zero. Its message and brief are {pct} shorter."
       }
     },
     "area": {
@@ -57,6 +58,8 @@
       "range_better": "The true difference lies between {low} and {high} points, so the gain is certain.",
       "range_worse": "The true difference lies between {low} and {high} points: as it is now, it does worse than as shipped.",
       "range_unclear": "The difference is not certain yet: the true value lies between {low} and {high} points, and that includes zero.",
+      "held": "The last comparison of {names} showed no clear difference. The next one comes when there are {need} tasks to decide on; there are {have} now. Until then, learning rounds build tasks from what is new in your messages and memories.",
+      "quoted": "“{title}”",
       "scores_label": "Solved",
       "scores": "now {now}, as shipped {shipped}, on {n} tasks it never learned from",
       "part_needs_memory": "Memory needed",
@@ -70,6 +73,7 @@
       "quality_label": "Tasks solved",
       "shorter": "shorter",
       "range_unclear_cheaper": "As far as measured it is as good as shipped: the quality difference lies between {low} and {high} points, and that includes zero. Its prompt is {pct} shorter.",
+      "range_open_cheaper": "Whether it solves more or fewer tasks is not certain yet: the true difference lies between {low} and {high} points, and that includes zero. Its prompt is {pct} shorter.",
       "building": "{n} test tasks from your own memory and messages so far. Measuring starts when there are enough to decide on: {need} in the part it decides on, which holds {have} now."
     },
     "curve": {

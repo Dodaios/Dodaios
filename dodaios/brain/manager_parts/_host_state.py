@@ -35,6 +35,7 @@ class BrainHostState:
 
     _HISTORY_MAX: int
     _active_name: str
+    _active_turn_identity: tuple[str, str | None] | None
     _bus: EventBus
     _config: JarvisConfig
     _conversation_language: str

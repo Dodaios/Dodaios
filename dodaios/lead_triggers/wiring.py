@@ -121,7 +121,7 @@ def job_prompt(event: TriggerEvent, policy: Policy, reason: str) -> str:
 
 async def _start_job(event: TriggerEvent, policy: Policy, reason: str) -> str:
     """A one-shot lead routine: the existing delegation path, billing hold included."""
-    from dodaios.agent_chat.proactive_checks import QUIET_TAG
+    from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.society.roster import LEAD_AGENT_ID
     from dodaios.society.routines import build_task_spec, create_routine
 
@@ -274,7 +274,7 @@ async def _agent_json(title: str, prompt: str, budget_s: float) -> dict[str, Any
     The job is cancelled when the budget runs out. It starts like any lead routine, so the
     billing hold, the owner's stop and the approval tiers apply to everything it does.
     """
-    from dodaios.agent_chat.proactive_checks import QUIET_TAG
+    from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.society.roster import LEAD_AGENT_ID
     from dodaios.society.routines import build_task_spec, create_routine
 
