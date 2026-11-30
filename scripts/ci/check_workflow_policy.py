@@ -52,6 +52,7 @@ def audit(workflows: dict[str, dict]) -> list[str]:
     provenance = signing["jobs"]["provenance"]["with"]
     if provenance.get("upload-assets") is not False or "draft-release" in provenance:
         findings.append("sign-installer.yml: provenance must only produce a workflow artifact")
+    findings += _health_report_findings(ci)
     findings += _release_bot_findings(workflows)
     findings += _signing_key_findings(workflows)
     return findings
@@ -86,6 +87,19 @@ def _signing_key_findings(workflows: dict[str, dict]) -> list[str]:
                     "environment may read the release signing keys"
                 )
     return findings
+
+
+def _health_report_findings(ci: dict) -> list[str]:
+    """The health report is a summary step of an existing job: it must never fail a PR."""
+    steps = [s for s in ci["gates"]["steps"] if "health_report.py" in s.get("run", "")]
+    if len(steps) != 1:
+        return ["ci.yml: gates must run scripts/health_report.py in exactly one step"]
+    step = steps[0]
+    if step.get("continue-on-error") is not True or "exit 0" not in step["run"]:
+        return ["ci.yml: the health report step must be report-only (continue-on-error, exit 0)"]
+    if "secrets." in step["run"] or "secrets." in str(step.get("env", "")):
+        return ["ci.yml: the health report step must not use secrets"]
+    return []
 
 
 def _release_bot_findings(workflows: dict[str, dict]) -> list[str]:
