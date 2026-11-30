@@ -103,6 +103,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         brief = min(brief + 100, BRIEF_TOKENS)
         return min(HISTORY_TOKENS, START_TOKENS - brief)
 
+    def _start_input(self, fragments: list[dict], receipts: list[dict]) -> list[dict]:
+        return seed_messages(fragments, receipts, max_tokens=self._history_tokens())
+
     def _report_sent(self) -> None:
         self._report_state = "sent"
         self._report_response_id = ""

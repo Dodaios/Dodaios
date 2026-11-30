@@ -840,17 +840,13 @@ class LiveVoiceSession:
             self._watch_input_mute()
             await self._send_json({"type": "input_mute", "muted": self._input_muted})
             await self._publish_phase("connecting")
-            from dodaios.live.recovery import seed_messages
-
             # The seed reads the lead's whole endless conversation out of
             # SQLite. On the voice loop — which also serves the web routes —
             # that read froze the app window for ~10 s at every call start
             # (live 2026-11-10). Off the loop it costs nothing visible.
             self._initial_seed = await asyncio.to_thread(self._take_initial_context)
             if self._initial_seed:
-                config["input"] = seed_messages(
-                    self._initial_seed, [], max_tokens=self._history_tokens()
-                )
+                config["input"] = self._start_input(self._initial_seed, [])
 
             if self._closing:
                 return
@@ -1145,11 +1141,11 @@ class LiveVoiceSession:
         except Exception:  # noqa: BLE001 — the start failure still propagates
             log.warning("Live start failure notice could not be sent", exc_info=True)
 
-    def _history_tokens(self) -> int:
-        """How much of the earlier conversation the speaking model receives."""
-        from dodaios.core.live_limits import HISTORY_TOKENS
+    def _start_input(self, fragments: list[dict], receipts: list[dict]) -> list[dict]:
+        """The earlier conversation, as far as this route may start with it."""
+        from dodaios.live.recovery import seed_messages
 
-        return HISTORY_TOKENS
+        return seed_messages(fragments, receipts)
 
     def _take_initial_context(self) -> list[dict]:
         if not self._shares_desktop_voice:
@@ -1157,30 +1153,9 @@ class LiveVoiceSession:
             # conversation (and never consumes the desk's pending seed).
             return []
         from dodaios.core.runtime_refs import get_brain_manager
+        from dodaios.live.history import call_history
 
-        brain = self._brain or get_brain_manager()
-        take = getattr(brain, "take_voice_history_seed", None)
-        if not callable(take):
-            return []
-        from dodaios.agent_chat.lead import VOICE_SUMMARY_HEADER
-
-        seed: list[dict] = []
-        for message in take():
-            if message.role not in {"user", "assistant"} or not message.content:
-                continue
-            text = str(message.content)
-            entry: dict[str, Any] = {"role": message.role, "delta": text}
-            if text.startswith(VOICE_SUMMARY_HEADER):
-                entry["summary"] = True
-            seed.append(entry)
-        # The size only, never the words: whether a call knew the chat could
-        # not be read from the log (2026-11-30).
-        log.info(
-            "Live call starts with %d earlier messages (%d characters).",
-            len(seed),
-            sum(len(entry["delta"]) for entry in seed),
-        )
-        return seed
+        return call_history(self._brain or get_brain_manager())
 
     def _adopt_desktop_session(self) -> None:
         if not self._shares_desktop_voice:
@@ -1716,7 +1691,7 @@ class LiveVoiceSession:
             log.exception("Live tool-result delivery failed; receipt retained")
 
     async def _recover(self) -> bool:
-        from dodaios.live.recovery import connection_permit, seed_messages
+        from dodaios.live.recovery import connection_permit
 
         if (
             self._closing
@@ -1746,9 +1721,7 @@ class LiveVoiceSession:
             await asyncio.sleep(delay)
             await connection_permit()
             fragments = await asyncio.to_thread(self._ledger.transcript, self.session_id)
-            history = seed_messages(
-                self._initial_seed + fragments, receipts, max_tokens=self._history_tokens()
-            )
+            history = self._start_input(self._initial_seed + fragments, receipts)
             self._timeline_offset = max(self._last_end.values()) + 1
             self._past_voice_seconds = self._voice_seconds
             self._wire_seconds = 0.0

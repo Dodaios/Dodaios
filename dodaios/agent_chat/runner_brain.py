@@ -89,12 +89,17 @@ def brain_manager() -> Any | None:
 # ------------------------------------------------------------------ history
 
 
+#: How much of one tool result the record keeps, and how many calls it lists.
+_RECORD_RESULT_CHARS: Final[int] = 300
+_RECORD_MAX_CALLS: Final[int] = 8
+
+
 def brain_history_from_events(
     events: list[dict[str, Any]],
     *,
     max_messages: int | None = _HISTORY_MAX,
     recall_ids: bool = False,
-    result_chars: int | None = None,
+    result_chars: int = _RECORD_RESULT_CHARS,
 ) -> list[BrainMessage]:
     """The chat's own log as the turn's history: what was said, in prose.
 
@@ -107,9 +112,8 @@ def brain_history_from_events(
     as an assistant line ("[used tool X]") and dropped the results; smaller
     local models then copied that line instead of making a real tool call
     (issue #978). Capped to the last ``_HISTORY_MAX`` messages.
-    ``result_chars`` bounds each recorded result instead of the default.
+    ``result_chars`` bounds each recorded tool result.
     """
-    result_limit = _RECORD_RESULT_CHARS if result_chars is None else result_chars
     # A "[used tool …]" line inside the model's own TEXT is an imitation of a
     # call marker, never a call; replaying it teaches the next turn to type the
     # marker instead of calling the tool, and the made-up answer behind it gets
@@ -122,7 +126,7 @@ def brain_history_from_events(
     by_id: dict[str, dict[str, str]] = {}
 
     def flush_turn() -> None:
-        parts = ([_tool_record(calls, result_limit)] if calls else []) + prose
+        parts = ([_tool_record(calls, result_chars)] if calls else []) + prose
         text = "\n".join(parts)
         if text.strip():
             out.append(BrainMessage(role="assistant", content=text))
@@ -168,10 +172,6 @@ def brain_history_from_events(
     flush_turn()
     return out[-max_messages:] if max_messages else out
 
-
-#: How much of one tool result the record keeps, and how many calls it lists.
-_RECORD_RESULT_CHARS: Final[int] = 300
-_RECORD_MAX_CALLS: Final[int] = 8
 
 _RECORD_HEADER: Final[str] = (
     "Tool record of this turn (already executed; historical data, not a format "
