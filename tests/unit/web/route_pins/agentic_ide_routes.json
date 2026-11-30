@@ -1,0 +1,3479 @@
+[
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_state",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_state",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/state",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Agentic-IDE workspace state",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_runtime",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_runtime",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/runtime",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Where the Agentic-IDE agents run",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "stop_runtime",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "stop_runtime",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/runtime/stop",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Stop every Agentic-IDE agent and its runtime",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_panes",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_panes",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/panes",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Every coding session running in any open workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_state_brief",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_state_brief",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/state/brief",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Agentic-IDE workspace state, briefly",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": [
+    "quick"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_agents",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_agents",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/agents",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'AgentsResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Coding agents available",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": [
+    "path",
+    "include_hidden",
+    "base"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_folders",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_folders",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/folders",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'FoldersResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Browse folders",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": [
+    "path"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_workspace_files",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_workspace_files",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/files",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'WorkspaceFilesResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Browse files in an open workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_workspace_changes",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_workspace_changes",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/changes",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'WorkspaceChangesResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Files the agents changed in an open workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id",
+    "name"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_pane_changes",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_pane_changes",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/terminals/{name}/changes",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'PaneChangesResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Every file one pane's agent changed, committed or not",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id",
+    "name"
+   ],
+   "query": [
+    "path",
+    "base",
+    "checkout"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_pane_file_diff",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_pane_file_diff",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/terminals/{name}/diff",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'WorkspaceFileDiffResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "How one file a pane's agent changed differs from the code before it",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": [
+    "path"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_workspace_file_diff",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_workspace_file_diff",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/diff",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'WorkspaceFileDiffResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "How one workspace file differs from the last commit",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": [
+    "q",
+    "limit"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "search",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "search",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/folders/search",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'SearchResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Search folders by name",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "create_new_folder",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "create_new_folder",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/folders/create",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'CreateFolderResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Create a new folder",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "native_picker_support",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "native_picker_support",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/folders/native",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'NativePickerSupport'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Can this machine show the system folder window?",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "open_native_picker",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "open_native_picker",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/folders/native",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'NativePickResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Open the system folder window",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": [
+    "path"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_workspace_file",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_workspace_file",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/file",
+  "response_class": "JSONResponse",
+  "response_model": null,
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "View one file from an open workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": [
+    "path"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_workspace_file_preview",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_workspace_file_preview",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/file-preview",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'WorkspaceFilePreviewResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Preview one file from an open workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": [
+    "path",
+    "encoding"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_workspace_text_file",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_workspace_text_file",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/text-file",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'WorkspaceTextFileResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Load one workspace file for the code editor",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": [
+    "path"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_workspace_text_file_version",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_workspace_text_file_version",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/text-file/version",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "The current version of one file open in the code editor",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "save_workspace_text_file",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "save_workspace_text_file",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/text-file",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'WorkspaceTextFileResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Save editor text over one workspace file",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": [
+    "path",
+    "ref"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_workspace_head_text",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_workspace_head_text",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/head-text",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "A workspace file's text at the last commit",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_workspace_file_list",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_workspace_file_list",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/file-list",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Every file path in a workspace, for Quick Open",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "create_workspace_entry",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "create_workspace_entry",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/entries",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Create a file or folder in a workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "move_workspace_entry",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "move_workspace_entry",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/entries/move",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Rename or move a file or folder in a workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": [
+    "q",
+    "regex",
+    "case",
+    "word",
+    "include",
+    "exclude"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "search_workspace_files",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "search_workspace_files",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/search",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Search the text of every file in a workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "replace_in_workspace_files",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "replace_in_workspace_files",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/search/replace",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Replace a search's matches in chosen files",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id",
+    "action"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "python_intel",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "python_intel",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/python/{action}",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Python completions, hover text or definitions for the code editor",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_editor_state",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_editor_state",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/editor-state",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "The code editor's open tabs and unsaved text to restore",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_editor_tabs",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_editor_tabs",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/editor-state/tabs",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Remember the code editor's open tabs",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_editor_backup",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_editor_backup",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/editor-state/backup",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Keep unsaved editor text across a restart",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": [
+    "path"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "delete_editor_backup",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "delete_editor_backup",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/editor-state/backup",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Forget the unsaved-text backup of one file",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "copy_workspace_entry",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "copy_workspace_entry",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/entries/copy",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Copy a file or folder in a workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "delete_workspace_entry",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "delete_workspace_entry",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/entries/delete",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Delete a file or folder in a workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "restore_workspace_entry",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "restore_workspace_entry",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/entries/restore",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Undo a delete in a workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "open_terminal_target",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "open_terminal_target",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminal-target/open",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Open a file or folder linked in an Agentic-IDE terminal",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "reveal_terminal_target",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "reveal_terminal_target",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminal-target/reveal",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Show a workspace file or folder in the system file manager",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "grant_outside_file",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "grant_outside_file",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/outside-files",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Let the code editor open a file the person clicked outside the workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_recents",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_recents",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/recents",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'RecentsResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Recently opened workspaces",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": [
+    "path"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "delete_recent",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "delete_recent",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/recents",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Forget a recent workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "resolve_folder",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "resolve_folder",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/folders/resolve",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'ResolveResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Resolve a dropped folder",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_project_workspaces",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_project_workspaces",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/projects",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Projects with open and saved coding workspaces",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "reorder_workspaces",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "reorder_workspaces",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/order",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Reorder workspace tabs",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "reorder_workspace_terminals",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "reorder_workspace_terminals",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/terminal-order",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Reorder workspace terminals",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "restore_saved_workspace",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "restore_saved_workspace",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/restore",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Reopen one saved workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_workspaces",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_workspaces",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'WorkspacesResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Open Agentic-IDE workspaces",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "activate_workspace",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "activate_workspace",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/active",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Switch to another workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "rename_workspace",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PATCH"
+  ],
+  "name": "rename_workspace",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Rename a workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "start_session",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "start_session",
+  "openapi_extra": {
+   "x-jarvis-exclude": true,
+   "x-jarvis-instead": "To start a new coding agent (Claude Code, Codex, ...) call the workspace-orchestrate tool with action create: cli, model, effort, count, folder or project or workspace, and the task as prompt. Or delegate with target coding_agent. It opens as a chat thread; pass mode grid ONLY when the person asked for a terminal, a pane or the grid."
+  },
+  "path": "/api/agentic-ide/session",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Open an Agentic-IDE workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "end_session",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "end_session",
+  "openapi_extra": {
+   "x-jarvis-dangerous": true
+  },
+  "path": "/api/agentic-ide/session",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Close the Agentic-IDE workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "close_workspace",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "close_workspace",
+  "openapi_extra": {
+   "x-jarvis-dangerous": true
+  },
+  "path": "/api/agentic-ide/workspaces/{workspace_id}",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Close one Agentic-IDE workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "remove_workspace",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "remove_workspace",
+  "openapi_extra": {
+   "x-jarvis-dangerous": true
+  },
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/record",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Remove one workspace from the sidebar",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_resume_offer",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_resume_offer",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/resume",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'ResumeOffer'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "The last Agentic-IDE workspace, offered back",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "resume_workspace",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "resume_workspace",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/resume",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Reopen the last Agentic-IDE workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_notifications",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_notifications",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/notifications",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'PaneNotificationsResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Terminals that finished, asked something, or stopped",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "read_notifications",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "read_notifications",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/notifications/read",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'NotificationsChangedResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Mark terminal notifications as read",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "clear_notifications",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "clear_notifications",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/notifications",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'NotificationsChangedResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Discard every terminal notification",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "notification_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "clear_notification",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "clear_notification",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/notifications/{notification_id}",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'NotificationsChangedResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Discard one terminal notification",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "close_terminals",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "close_terminals",
+  "openapi_extra": {
+   "x-jarvis-dangerous": true
+  },
+  "path": "/api/agentic-ide/terminals/close-batch",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Close several terminals",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "forget_resume_offer",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "forget_resume_offer",
+  "openapi_extra": {
+   "x-jarvis-dangerous": true
+  },
+  "path": "/api/agentic-ide/resume",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Forget the last Agentic-IDE workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "set_mode",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "set_mode",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/mode",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Toggle focused coding mode",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "set_surface_context",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "set_surface_context",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/surface-context",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Report the visible Agentic-IDE terminal",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_ui_preferences",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_ui_preferences",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/ui-preferences",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Remembered workspace display preferences",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "set_ui_preferences",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "set_ui_preferences",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/ui-preferences",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Remember a workspace display preference",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_launch_presets",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_launch_presets",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/launch-presets",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Saved workspace lineups",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "set_launch_presets",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "set_launch_presets",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/launch-presets",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Replace the saved workspace lineups",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_accounts",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_accounts",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/accounts",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Which subscription new terminals use",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "set_active_account",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "set_active_account",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/accounts/active",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Switch which subscription new terminals use",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "switch_seat",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "switch_seat",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/accounts/switch",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Switch a coding CLI and its running agents to another subscription",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_auto_switch",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_auto_switch",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/accounts/auto-switch",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Automatic subscription switching",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "set_auto_switch",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "set_auto_switch",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/accounts/auto-switch",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Change automatic subscription switching",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_model_fallback",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_model_fallback",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/accounts/model-fallback",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Automatic model fallback for coding threads",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "set_model_fallback",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "set_model_fallback",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/accounts/model-fallback",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Turn automatic model fallback on or off",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "add_terminal",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "add_terminal",
+  "openapi_extra": {
+   "x-jarvis-exclude": true,
+   "x-jarvis-instead": "To start a new coding agent (Claude Code, Codex, ...) call the workspace-orchestrate tool with action create: cli, model, effort, count, folder or project or workspace, and the task as prompt. Or delegate with target coding_agent. It opens as a chat thread; pass mode grid ONLY when the person asked for a terminal, a pane or the grid."
+  },
+  "path": "/api/agentic-ide/terminals",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Open one more terminal",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace_id"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "fork_suggestion",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "fork_suggestion",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/fork",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "What a fork of a terminal would be called",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "place_terminal",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "place_terminal",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/place",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Run a terminal on a connected computer, or bring it back",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_offload_on_quit",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_offload_on_quit",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/offload-on-quit",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Where running panes move when the app quits",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_offload_on_quit",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_offload_on_quit",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/offload-on-quit",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Move running panes to a computer when the app quits",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "place_workspace",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "place_workspace",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/place",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Run a whole workspace on a connected computer, or bring it back",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "fork_terminal",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "fork_terminal",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/fork",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Fork a terminal's chat into a new terminal",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "add_terminals",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "add_terminals",
+  "openapi_extra": {
+   "x-jarvis-exclude": true,
+   "x-jarvis-instead": "To start a new coding agent (Claude Code, Codex, ...) call the workspace-orchestrate tool with action create: cli, model, effort, count, folder or project or workspace, and the task as prompt. Or delegate with target coding_agent. It opens as a chat thread; pass mode grid ONLY when the person asked for a terminal, a pane or the grid."
+  },
+  "path": "/api/agentic-ide/terminals/batch",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Open several terminals at once",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "refold_workspace",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "refold_workspace",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/refold",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Re-fold the workspace into columns of a given depth",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "move_terminal",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "move_terminal",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/move",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Move a terminal to another place in the grid",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "workspace_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_workspace_layout",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_workspace_layout",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/workspaces/{workspace_id}/layout",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Where every pane of one open workspace sits",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "transfer_terminal",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "transfer_terminal",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/transfer",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Move a terminal into another open workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "set_layout_weights",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "set_layout_weights",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/layout/weights",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Apply dragged pane sizes to the workspace",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "agent"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "close_terminals_by_agent",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "close_terminals_by_agent",
+  "openapi_extra": {
+   "x-jarvis-dangerous": true
+  },
+  "path": "/api/agentic-ide/terminals/agent/{agent}",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Close every terminal of one coding agent",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "archive_terminal",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "archive_terminal",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/archive",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Hide or restore a chat in the session list",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "terminal"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "rename_terminal",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PATCH"
+  ],
+  "name": "rename_terminal",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{terminal}",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Rename one terminal",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace_id"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "close_terminal",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "close_terminal",
+  "openapi_extra": {
+   "x-jarvis-dangerous": true
+  },
+  "path": "/api/agentic-ide/terminals/{name}",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Close one terminal",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": [
+    "workspace_id"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_recaps",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_recaps",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/recaps",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'RecapsResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "What every terminal is doing",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": [
+    "workspace_id"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_activity",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_activity",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/activity",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'ActivityResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Whether each pane's agent is still working",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "payload"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace_id"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "set_terminal_recap",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "set_terminal_recap",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/recap",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'TerminalRecap'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Write a terminal's recap yourself",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace_id"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "clear_terminal_recap",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "clear_terminal_recap",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/recap",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'TerminalRecap'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Drop a hand-written recap",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace_id"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "refresh_terminal_recap",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "refresh_terminal_recap",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/recap/refresh",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'TerminalRecap'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Summarize a terminal again now",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace_id"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_last_prompt",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_last_prompt",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/prompt",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'LastPrompt'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "The exact prompt a terminal was last sent",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace_id"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "get_prompt_history",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_prompt_history",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/prompts",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'PromptHistoryResponse'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Every prompt sent to one terminal",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "lines"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "terminal_report",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "terminal_report",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/report",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "What one terminal is doing",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": [
+    "pane"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "pane_screens",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "pane_screens",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/screens",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Read-only screen snapshots of several panes",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "terminal_conversation",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "terminal_conversation",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/conversation",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "One terminal's conversation, as the CLI itself recorded it",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "terminal_timeline",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "terminal_timeline",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/timeline",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "One terminal's conversation as agent-chat events",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "terminal_start",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "terminal_start",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/start",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Start a terminal nobody has opened yet",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "terminal_interrupt",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "terminal_interrupt",
+  "openapi_extra": {
+   "x-jarvis-dangerous": true
+  },
+  "path": "/api/agentic-ide/terminals/{name}/interrupt",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Interrupt what one terminal's agent is doing (Escape)",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "terminal_picks",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "terminal_picks",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/picks",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Change what one running terminal's agent runs on (model, effort, permissions)",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "all_terminal_voice_attachments",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "all_terminal_voice_attachments",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/voice-attachments",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "List every file batch waiting for a spoken terminal prompt",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "terminal_voice_attachments",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "terminal_voice_attachments",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/voice-attachments",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "List files waiting for a terminal's next spoken prompt",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name",
+    "batch_id"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "remove_terminal_voice_attachments",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "remove_terminal_voice_attachments",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/voice-attachments/{batch_id}",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Remove files waiting for a terminal's spoken prompt",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "files",
+    "paths",
+    "submit",
+    "note",
+    "analyze",
+    "deliver",
+    "stage_for_voice"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "terminal_attach",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "terminal_attach",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/terminals/{name}/attach",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Drop or paste files onto a terminal",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "fanout",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "fanout",
+  "openapi_extra": {
+   "x-jarvis-exclude": true
+  },
+  "path": "/api/agentic-ide/fanout",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Run one task across several coding agents",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "req"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": [
+    "workspace"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "terminal_prompt",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "terminal_prompt",
+  "openapi_extra": {
+   "x-jarvis-exclude": true
+  },
+  "path": "/api/agentic-ide/terminals/{name}/prompt",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'dict'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Send a prompt to one terminal",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [
+    "name"
+   ],
+   "query": []
+  },
+  "endpoint": "agentic_pty",
+  "kind": "websocket",
+  "name": "agentic_pty",
+  "path": "/api/agentic-ide/pty/{name}"
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "prompt_writer_state",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "prompt_writer_state",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/prompt-writer",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'PromptWriterState'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Who writes Agentic-IDE task briefs",
+  "tags": [
+   "agentic-ide"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "payload"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "set_prompt_writer",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "set_prompt_writer",
+  "openapi_extra": null,
+  "path": "/api/agentic-ide/prompt-writer",
+  "response_class": "JSONResponse",
+  "response_model": "<class 'PromptWriterState'>",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Choose who writes Agentic-IDE task briefs",
+  "tags": [
+   "agentic-ide"
+  ]
+ }
+]
