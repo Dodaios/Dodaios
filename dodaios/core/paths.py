@@ -82,6 +82,19 @@ def chat_workspace_dir() -> Path:
     return user_data_dir() / "chat-workspace"
 
 
+def replay_workspace_dir() -> Path:
+    """The empty folder a replayed lead turn works in (``dodaios.rsi.bench.lead_cli``).
+
+    Next to :func:`chat_workspace_dir`, where the lead's own turns start. Not in
+    the runtime data directory: on a source install that is inside the app's
+    checkout, and a coding CLI reads the rules (``AGENTS.md``) of the folders
+    above the one it works in. The lead never gets those.
+
+    Does NOT create the directory.
+    """
+    return user_data_dir() / "replay-workspace"
+
+
 def workspace_clis_dir() -> Path:
     """Where the user's own terminal CLIs and their logos are kept.
 
