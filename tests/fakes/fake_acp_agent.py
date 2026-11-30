@@ -40,6 +40,12 @@ What a prompt does depends on its text:
 
 ``FAKE_ACP_MODE=hang-after-init`` answers ``initialize`` and then nothing.
 
+``FAKE_ACP_SESSION`` is a JSON object merged into the ``session/new`` and
+``session/load`` results (``modes``, ``configOptions``). ``session/set_mode``
+and ``session/set_config_option`` are accepted, or refused with
+``FAKE_ACP_REFUSE_SETTINGS``. With ``FAKE_ACP_END_ON_SETTING`` a ``SLOW``
+prompt ends once a setting arrives while it runs.
+
 ``session/load`` of an unknown id answers ``{}`` (Hermes' behaviour).
 """
 
@@ -102,6 +108,20 @@ def _read() -> dict[str, Any] | None:
         with open(log, "a", encoding="utf-8") as handle:
             handle.write(line)
     return json.loads(line)
+
+
+_SETTING_METHODS = ("session/set_mode", "session/set_config_option")
+
+
+def _session_extras() -> dict[str, Any]:
+    return json.loads(os.environ.get("FAKE_ACP_SESSION") or "{}")
+
+
+def _answer_setting(rid: Any) -> None:
+    if os.environ.get("FAKE_ACP_REFUSE_SETTINGS"):
+        _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "not allowed"}})
+        return
+    _send({"jsonrpc": "2.0", "id": rid, "result": {}})
 
 
 def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -> None:
@@ -217,6 +237,12 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
             frame = _read()
             if frame is None:
                 return
+            if frame.get("method") in _SETTING_METHODS:
+                _answer_setting(frame.get("id"))
+                if os.environ.get("FAKE_ACP_END_ON_SETTING"):
+                    _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+                    return
+                continue
             if frame.get("method") == "session/cancel" and not os.environ.get(
                 "FAKE_ACP_IGNORE_CANCEL"
             ):
@@ -328,7 +354,8 @@ def main() -> int:
             session_id = uuid.uuid4().hex
             store[session_id] = []
             _save_store(store)
-            _send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": session_id}})
+            result = {"sessionId": session_id, **_session_extras()}
+            _send({"jsonrpc": "2.0", "id": rid, "result": result})
         elif method == "session/load":
             session_id = str(params.get("sessionId"))
             if session_id not in store:
@@ -337,7 +364,10 @@ def main() -> int:
             for old in store[session_id]:
                 _text(session_id, old, kind="user_message_chunk")
                 _text(session_id, "replayed answer")
-            _send({"jsonrpc": "2.0", "id": rid, "result": {"modes": None, "_meta": {}}})
+            result = {"modes": None, "_meta": {}, **_session_extras()}
+            _send({"jsonrpc": "2.0", "id": rid, "result": result})
+        elif method in _SETTING_METHODS:
+            _answer_setting(rid)
         elif method == "session/prompt":
             blocks = params.get("prompt") or []
             text = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict))

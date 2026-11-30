@@ -6,13 +6,13 @@ import os
 from pathlib import Path
 from typing import Any
 
+from dodaios.agent_chat.devin_acp import DevinAcpTurn, DevinThreadSettings
 from dodaios.agent_chat.devin_gates import (
     DevinFolderGate,
     DevinFolderGateStatus,
     check_local_devin_folder,
 )
 from dodaios.agent_chat.runner_cli.base import CliPlan, CliUnavailable
-from dodaios.agent_runtimes.acp import AcpTurn
 from dodaios.workspace.devin_cli import resolve_devin_binary
 
 _FOLDER_CHANGED = "Devin project settings changed; review them again."
@@ -57,7 +57,15 @@ def plan_devin_cloud(**_: Any) -> CliPlan:
     raise CliUnavailable("Devin Cloud turns are not available yet.")
 
 
-def plan_devin(*, prompt: str, cwd: Path, resume: str | None, turn_id: str, **_: Any) -> CliPlan:
+def plan_devin(
+    *,
+    prompt: str,
+    cwd: Path,
+    resume: str | None,
+    turn_id: str,
+    thread: DevinThreadSettings,
+    **_: Any,
+) -> CliPlan:
     """Describe one local ACP turn without starting the CLI while planning."""
     binary = resolve_devin_binary()
     if binary is None:
@@ -69,5 +77,7 @@ def plan_devin(*, prompt: str, cwd: Path, resume: str | None, turn_id: str, **_:
         shape="acp",
         vendor_session=None,
         keep_stdin=True,
-        acp=AcpTurn(turn_id=turn_id, cwd=str(cwd), prompt_text=prompt, resume=resume),
+        acp=DevinAcpTurn(
+            turn_id=turn_id, cwd=str(cwd), prompt_text=prompt, resume=resume, thread=thread
+        ),
     )

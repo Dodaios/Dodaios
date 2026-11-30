@@ -224,6 +224,29 @@ _CURSOR: Final[tuple[PermissionMode, ...]] = (
     ),
 )
 
+#: Devin's own session modes, in its ids; one thread mode serves both entries.
+_DEVIN: Final[tuple[PermissionMode, ...]] = (
+    PermissionMode("ask", "Ask", "Answers questions. Nothing is changed."),
+    PermissionMode("plan", "Plan", "Reads and plans, changes nothing."),
+    PermissionMode(
+        "accept-edits",
+        "Code",
+        "Writes and edits files. Devin asks here before what it will not do on its own.",
+    ),
+    PermissionMode(
+        "smart",
+        "Smart",
+        "Also runs what Devin's own safety check judges safe, without asking you.",
+    ),
+    PermissionMode(
+        "bypass",
+        "Bypass",
+        "Devin approves everything, unless your organization requires approval.",
+    ),
+)
+
+_DEVIN_RUNNERS: Final[frozenset[str]] = frozenset({"devin-cli", "devin-cloud-cli"})
+
 _API: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "ask",
@@ -306,6 +329,8 @@ _LADDERS: Final[dict[str, tuple[tuple[PermissionMode, ...], str]]] = {
     "dsh-cli": (_DSH, "auto"),
     "custom-cli": (_CUSTOM, "auto"),
     "cursor-cli": (_CURSOR, "auto"),
+    "devin-cli": (_DEVIN, "ask"),
+    "devin-cloud-cli": (_DEVIN, "ask"),
     "api": (_API, "auto"),
     JARVIS_LADDER: (_JARVIS, "bypass"),
     "society": (_SOCIETY, "bypass"),
@@ -331,6 +356,7 @@ _STANCE: Final[dict[str, int]] = {
     "skip-permissions": 3,
     "bypass": 3,
     "always_ask": 1,
+    "smart": 2,
 }
 
 
@@ -456,6 +482,10 @@ def normalize_permission(runner: str, mode: str | None, source: str = "") -> str
     ids = permission_ids(runner)
     if not picked:
         return default_permission(runner)
+    if runner in _DEVIN_RUNNERS:
+        # A mode from another agent never carries over: Devin starts in Ask.
+        kept = picked in ids and (not source or source in _DEVIN_RUNNERS)
+        return picked if kept else default_permission(runner)
     origin = source if source and source != runner else ""
     if picked in ids and (not origin or _stance(origin, picked) == _stance(runner, picked)):
         return picked

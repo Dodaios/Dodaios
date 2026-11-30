@@ -226,6 +226,12 @@ def _note_lead_input(
         log.debug("agent chat: lead turn input not recorded", exc_info=True)
 
 
+async def _acp_tick(acp: Any, io: Any) -> None:
+    """Wait one watch tick, then send what the person changed meanwhile."""
+    await asyncio.sleep(_rc._ACP_WATCH_TICK_S)
+    await acp.sync(io)
+
+
 async def _codex_model_ladder(handle: TurnHandle) -> list[str] | None:
     """The picked Codex model's effort levels; None when its catalog lacks it."""
     wanted = handle.session.model
@@ -249,7 +255,9 @@ def _runner_plan_kwargs(handle: TurnHandle, runner: str) -> dict[str, Any]:
         session = handle.session
         return {"provider": session.provider, "session_id": session.session_id}
     if runner in {"devin-cli", "devin-cloud-cli"}:
-        return {"turn_id": handle.turn_id}
+        from dodaios.agent_chat.devin_acp import DevinThreadSettings
+
+        return {"turn_id": handle.turn_id, "thread": DevinThreadSettings(handle)}
     return {}
 
 
@@ -1152,7 +1160,7 @@ async def _drive_cli(
         started = time.monotonic()
         reason = ""
         while not acp.saw_result and proc.returncode is None:
-            await asyncio.sleep(_rc._ACP_WATCH_TICK_S)
+            await _acp_tick(acp, acp_io)
             now = time.monotonic()
             if (
                 approval_pending[0]

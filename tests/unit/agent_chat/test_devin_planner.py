@@ -33,7 +33,13 @@ def test_local_devin_plan_only_describes_an_acp_turn(tmp_path: Path, monkeypatch
         "dodaios.agent_chat.runner_cli.devin.resolve_devin_binary", lambda: "devin"
     )
 
-    plan = plan_devin(prompt="inspect the project", cwd=tmp_path, resume=None, turn_id="turn-1")
+    plan = plan_devin(
+        prompt="inspect the project",
+        cwd=tmp_path,
+        resume=None,
+        turn_id="turn-1",
+        thread=SimpleNamespace(),
+    )
 
     assert plan.argv == ["devin", "acp"]
     assert plan.shape == "acp"

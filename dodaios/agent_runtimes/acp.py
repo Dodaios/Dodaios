@@ -49,6 +49,8 @@ PROTOCOL_VERSION: Final[int] = 1
 _INITIALIZE_ID: Final[int] = 1
 _SESSION_ID: Final[int] = 2
 _PROMPT_ID: Final[int] = 3
+#: Ids from here on are session settings (mode, model) sent around the prompt.
+_SETTING_ID: Final[int] = 100
 
 #: Error text the CLI runner's resume-lost detection recognises
 #: (``runner_cli._RESUME_LOST_MARKERS``) so a vanished conversation is
@@ -244,6 +246,9 @@ class AcpTurn:
     #: The tag of the CLI process this turn reads (``runner_cli.run_tag``):
     #: a turn run twice must not reuse its first run's to-do list ids.
     run: str = field(default="", init=False)
+    _pending_settings: list[tuple[str, dict[str, Any]]] = field(default_factory=list, init=False)
+    _settings_sent: int = field(default=0, init=False)
+    _prompted: bool = field(default=False, init=False)
 
     # ------------------------------------------------------------------ frames
 
@@ -341,7 +346,9 @@ class AcpTurn:
                     await self._on_update(params, io)
             return
         if "id" in obj:
-            await self._on_response(obj, io)
+            rid = obj.get("id")
+            setting = isinstance(rid, int) and rid >= _SETTING_ID
+            await (self._on_setting_response if setting else self._on_response)(obj, io)
 
     async def _on_response(self, obj: dict[str, Any], io: AcpIO) -> None:
         rid = obj.get("id")
@@ -374,7 +381,8 @@ class AcpTurn:
                 self._fail("ACP session/new returned no session id")
                 return
             self.vendor_session = self.report_session or self._acp_session
-            await io.write(self._prompt_request())
+            self._pending_settings = list(await self.session_setup(res, io))
+            await self._send_next(io)
             return
         if rid == _PROMPT_ID:
             await self._flush_thought(io)
@@ -413,6 +421,46 @@ class AcpTurn:
                     )
                 )
             return
+
+    # ------------------------------------------------------- session settings
+
+    async def session_setup(
+        self, result: dict[str, Any], io: AcpIO
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """Settings to apply, in order, between opening the session and the prompt."""
+        return []
+
+    async def sync(self, io: AcpIO) -> None:
+        """Called on every watch tick while the turn runs."""
+
+    async def awaiting_person(self, call_id: str, io: AcpIO) -> None:
+        """Called before a permission request waits on the person."""
+
+    async def send_setting(self, io: AcpIO, method: str, params: dict[str, Any]) -> None:
+        self._settings_sent += 1
+        params = params | {"sessionId": self._acp_session}
+        await io.write(_request(_SETTING_ID + self._settings_sent, method, params))
+
+    async def _send_next(self, io: AcpIO) -> None:
+        """The next pending setting, or the prompt once all are accepted."""
+        if self.saw_result:
+            return
+        if self._pending_settings:
+            await self.send_setting(io, *self._pending_settings.pop(0))
+            return
+        self._prompted = True
+        await io.write(self._prompt_request())
+
+    async def _on_setting_response(self, obj: dict[str, Any], io: AcpIO) -> None:
+        """A refused setting ends the turn: it must not run under another one."""
+        error = obj.get("error")
+        if isinstance(error, dict):
+            if self._prompted:
+                await self.cancel(io)
+            self._fail(f"The agent refused a session setting: {_error_text(error)}")
+            return
+        if not self._prompted:
+            await self._send_next(io)
 
     async def cancel(self, io: AcpIO) -> None:
         """Abort the upstream session before its stdio bridge is terminated."""
@@ -461,6 +509,7 @@ class AcpTurn:
             decision = "allow"
         else:
             await self._flush_text(io)
+            await self.awaiting_person(call_id, io)
             decision = await io.ask(call_id, name, args, summary)
             if decision == "allow_always" and self.always_ask:
                 decision = "allow"

@@ -123,7 +123,7 @@
         "dodaios/agent_runtimes/acp.py"
       ],
       "file": "docs/features/devin-agent/tasks/t06-apply-devin-models-modes-and-approval-requests.md",
-      "status": "todo"
+      "status": "in_progress"
     },
     {
       "id": "T07",

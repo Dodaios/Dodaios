@@ -9,8 +9,8 @@ files_hint: ["dodaios/agent_chat/permissions.py", "dodaios/agent_chat/runner_cli
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "in_progress"
+step: "REVIEW"
 ---
 
 # T06 — Apply Devin models, modes and approval requests
@@ -98,3 +98,7 @@ Internal — no new API surface.
 
 - [ ] The tests for AC-06, AC-12, AC-12b, AC-12c pass and the relevant screen states or API responses match their manifest.
 - [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+
+## Still open
+
+- AC-06, first clause: listing the account's models in the picker before a session exists. ADR-0004 names `devin models list` for it; its output format has not been captured, so no parser was written. The turn already applies a picked model the session offers and falls back with a notice.

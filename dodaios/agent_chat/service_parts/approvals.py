@@ -29,16 +29,11 @@ class ApprovalsMixin(_HostBase):
         args: dict[str, Any],
         summary: str,
     ) -> str:
-        # A hard limit (money, credentials, deleting for good, a new recipient)
-        # always asks: no rule of the person's, however it was saved, covers it.
-        from dodaios.trust.hooks import before_execute
-
         if self.deferred_approvals.take_grant(session_id, name, args):
             # The person approved exactly this call on a card they had set aside
             # (approval_defer.py): their click, given earlier, answers it.
             return "allow"
-        limited = before_execute(name, args).needs_person
-        if not limited:
+        if self._saved_rules_may_answer(session_id, name, args):
             # The same tool call asked again after a restart answers on the card
             # the person already sees (_hold_unanswered_approvals).
             if self._narrow_allows(session_id, name, args):
@@ -591,6 +586,19 @@ class ApprovalsMixin(_HostBase):
             "narrow": narrow,
             "target": match["label"],
         }
+
+    def _saved_rules_may_answer(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
+        """Whether a rule the person saved earlier may answer instead of a card.
+
+        A hard limit (money, credentials, deleting for good, a new recipient)
+        always asks, and so does every request Devin makes.
+        """
+        from dodaios.trust.hooks import before_execute
+
+        if before_execute(name, args).needs_person:
+            return False
+        session = self.store.get_session(session_id)
+        return session is None or session.provider not in ("devin", "devin-cloud")
 
     def _narrow_allows(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
         """Whether a narrow chat rule saved from an earlier card covers this call."""
