@@ -13,7 +13,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
-from dodaios.sessions.continuation import voice_tool_scope
+from dodaios.core.voice_tool_context import voice_tool_scope
 from dodaios.speech import pipeline as _pl
 
 if TYPE_CHECKING:

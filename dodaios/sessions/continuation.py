@@ -15,27 +15,11 @@ records a new session again.
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
 
 #: Prefix of a caption segment id recorded inside a continued row:
 #: ``call:<call id>:<segment id>``. Each call's audio clock restarts at zero,
 #: so the transcript replay orders calls by this before the clock.
 CALL_SEGMENT_PREFIX = "call:"
-
-# Inherited by the tasks handling this call, never by a concurrent typed turn.
-voice_tool_session: ContextVar[str] = ContextVar("voice_tool_session", default="")
-
-
-@contextmanager
-def voice_tool_scope(call_id: str) -> Iterator[None]:
-    token = voice_tool_session.set(call_id)
-    try:
-        yield
-    finally:
-        voice_tool_session.reset(token)
-
 
 _lock = threading.Lock()
 _target: str | None = None

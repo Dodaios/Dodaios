@@ -132,7 +132,7 @@ async def test_a_title_or_id_finds_one_conversation(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_classic_call_tools_address_their_chat_without_borrowing_a_later_call(monkeypatch):
-    from dodaios.sessions.continuation import voice_tool_scope
+    from dodaios.core.voice_tool_context import voice_tool_scope
 
     bus = RecordingBus()
     monkeypatch.setattr(show_on_screen, "_app_bus", lambda: bus)

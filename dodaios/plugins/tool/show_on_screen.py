@@ -74,7 +74,7 @@ class ShowOnScreenTool:
 
             if await show_content(session_id, title=title, markdown=markdown):
                 return ToolResult(success=True, output={"shown": True, "kept_in_call": True})
-        from dodaios.sessions.continuation import voice_tool_session
+        from dodaios.core.voice_tool_context import voice_tool_session
 
         # A classic or duplex voice tool inherits its call. An unrelated typed
         # tool never borrows the microphone owner's conversation.

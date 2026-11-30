@@ -81,7 +81,7 @@ from dodaios.sessions.constants import (
     SPOKEN_KIND_REPLY,
     SPOKEN_KIND_WITHHELD,
 )
-from dodaios.sessions.continuation import voice_tool_scope
+from dodaios.core.voice_tool_context import voice_tool_scope
 from dodaios.speech.echo_guard import SelfEchoGuard
 from dodaios.speech.hangup import (
     END_CALL_SIGNAL,
