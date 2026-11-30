@@ -8135,6 +8135,10 @@
       "image": "{count} Bilder angesehen"
     },
     "call": {
+      "tests": "Tests ausgeführt",
+      "tests_at": "Tests in {target} ausgeführt",
+      "build": "Build ausgeführt",
+      "check_with": "Prüfung mit {target} ausgeführt",
       "read": "{target} gelesen",
       "list": "{target} aufgelistet",
       "search": "Nach {pattern} gesucht",

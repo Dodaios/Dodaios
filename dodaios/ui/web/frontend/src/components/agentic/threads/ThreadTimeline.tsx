@@ -17,6 +17,7 @@ import { ApprovalActionCard, type ApprovalDecide } from "@/components/agentchat/
 import { isReadingAloud, stopReadAloud, toggleReadAloud, useReadAloud } from "@/lib/readAloud";
 import { dismissAside } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
+import { commandPurpose } from "./commandPurpose";
 import { ChatThought } from "./ChatThought";
 import { PetMark } from "@/components/pets/PetMark";
 import { formatTokens, inputTokens, outputTokens } from "@/components/agentchat/toolView";
@@ -238,7 +239,14 @@ export function callPurpose(call: Call): string {
  * is no sentence, so it reads "Ran a command" and shows itself one click away.
  */
 function callWords(call: Call, t: (key: string) => string): string {
-  return callPurpose(call) || (call.kind === "command" || call.kind === "search" ? capitalize(tr(t, `act.${call.kind}_one`)) : call.text);
+  const purpose = callPurpose(call);
+  if (purpose) return purpose;
+  if (call.kind === "command") {
+    const input = call.block.input;
+    const command = input && typeof input === "object" && "command" in input ? input.command : input;
+    return commandPurpose(typeof command === "string" ? command : call.text, t) || capitalize(tr(t, "act.command_one"));
+  }
+  return call.text;
 }
 
 const THOUGHT_PROSE = cn(PROSE, "text-foreground-secondary dark:text-foreground-secondary prose-p:text-foreground-secondary prose-li:text-foreground-secondary");

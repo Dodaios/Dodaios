@@ -73,7 +73,7 @@ describe("thread work log", () => {
     const sentences = screen.getAllByTestId("thread-thought-sentence").map((row) => row.textContent);
     expect(sentences).toEqual(["Checking the workflow.", "The gate never ran.", "Nobody is on it."]);
     // The work between them stays closed lines.
-    expect(screen.getAllByRole("button", { name: /^Ran a command/ })[0].getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getAllByRole("button", { name: /gh run list/ })[0].getAttribute("aria-expanded")).toBe("false");
     // A longer thought opens to its whole text.
     expect(screen.queryByText("I will look at main.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Nobody is on it." }));
@@ -91,6 +91,15 @@ describe("thread work log", () => {
     expect(screen.queryByText("Now the router.")).toBeNull();
     fireEvent.click(line);
     expect(screen.getByText("Now the router.")).toBeTruthy();
+  });
+
+  it("shows the finding and the test target in a live thread", () => {
+    show(turn([
+      thought("r", "**Checking gate results**\n\nThe storage test failed in the full suite."),
+      tool("cmd", '"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Set-Location project\npython -m pytest -q tests/unit/folio"', { name: "RunCommand" }),
+    ], "running"));
+    expect(screen.getByRole("button", { name: "The storage test failed in the full suite." })).toBeTruthy();
+    expect(screen.getByText("Ran tests in tests/unit/folio")).toBeTruthy();
   });
 
   it("names a command by the agent's own words for it", () => {
