@@ -6,8 +6,10 @@ we test with mock update/bot objects and manual instantiation.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -59,6 +61,100 @@ def _make_channel(
     fake_bot = SimpleNamespace(send_message=AsyncMock())
     ch._app = SimpleNamespace(bot=fake_bot)  # noqa: SLF001
     return ch
+
+
+@pytest.mark.parametrize(
+    ("text", "answer", "mission_command"),
+    [
+        ("¿Cuál es la capital de España?", "Madrid es la capital de España.", None),
+        ("Hola Jarvis", "¡Hola!", None),
+        ("Status?", "No mission is running right now.", "status"),
+        ("Abort mission build-foo", "Mission cancelled.", "cancel"),
+    ],
+)
+async def test_owner_telegram_update_reaches_the_brain_or_mission_handler(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    answer: str,
+    mission_command: str | None,
+) -> None:
+    from dodaios.agent_chat import runner_brain
+    from dodaios.agent_chat.service import AgentChatService
+    from dodaios.agent_chat.store import AgentChatStore
+    from dodaios.brain.manager import BrainManager
+    from dodaios.channels.chat_bridge import ChannelChatBridge
+    from dodaios.channels.output_contract import STYLE_BLOCK
+    from dodaios.core.config import BrainProviderConfig, JarvisConfig
+    from tests.fixtures.brain.fake_brain import FakeBrain
+
+    model = "nvidia/nemotron-3.5-super-vl:free"
+    bus = EventBus()
+    cfg = JarvisConfig()
+    cfg.brain.primary = "openrouter"
+    cfg.brain.providers["openrouter"] = BrainProviderConfig(model=model, deep_model=model)
+    brain = BrainManager(config=cfg, bus=bus, tools={})
+    fake = FakeBrain(text_response=answer)
+    brain._registry._loaded = True  # noqa: SLF001
+    brain._brain_cache[("openrouter@agent", model)] = fake  # noqa: SLF001
+    status = AsyncMock(return_value="No mission is running right now.")
+    cancel = AsyncMock(return_value="Mission cancelled.")
+    brain.set_mission_command_handlers(status_fn=status, cancel_fn=cancel)
+    monkeypatch.setattr(runner_brain, "brain_manager", lambda: brain)
+    svc = AgentChatService(AgentChatStore(":memory:"), bus=lambda: bus)
+    session = svc.create_session(
+        surface="jarvis", provider="openrouter", model=model, cwd=str(tmp_path)
+    )
+    svc.store.set_lead_session_id(session.session_id)
+
+    channel = _make_channel(TelegramConfig(enabled=True, allowed_user_ids=[100]))
+    sent = asyncio.Event()
+    send = channel._app.bot.send_message  # noqa: SLF001
+    send.side_effect = lambda **_kwargs: sent.set()
+    bridge = ChannelChatBridge(
+        bus=bus,
+        manager=SimpleNamespace(started=lambda: ["telegram"], get=lambda _name: channel),
+        get_chat_service=lambda: svc,
+        phone_allows=lambda _kind: True,
+    )
+    bridge.start()
+    try:
+        update = _make_update(text=text)
+        update.message.from_user.language_code = "en"
+        await channel._on_telegram_msg(update, None)  # noqa: SLF001
+        await asyncio.wait_for(sent.wait(), timeout=5)
+        await svc.wait_turn(session.session_id)
+    finally:
+        await bridge.stop()
+
+    send.assert_awaited_once()
+    assert send.call_args.kwargs["chat_id"] == 100
+    assert send.call_args.kwargs["text"] == answer
+    assert [
+        event["payload"]["text"]
+        for event in svc.store.list_events(session.session_id)
+        if event["kind"] == "user_message"
+    ] == [text]
+    if mission_command == "status":
+        status.assert_awaited_once_with(None)
+        cancel.assert_not_awaited()
+        assert fake.calls == []
+    elif mission_command == "cancel":
+        cancel.assert_awaited_once_with("build-foo")
+        status.assert_not_awaited()
+        assert fake.calls == []
+    else:
+        status.assert_not_awaited()
+        cancel.assert_not_awaited()
+        assert len(fake.calls) == 1
+        request = fake.calls[0]
+        user_messages = [message.content for message in request.messages if message.role == "user"]
+        assert len(user_messages) == 1
+        assert isinstance(user_messages[0], str)
+        assert user_messages[0].endswith(text)
+        assert STYLE_BLOCK not in user_messages[0]
+        assert STYLE_BLOCK in (request.system or "")
+        assert "Always reply in Spanish." in (request.system or "")
 
 
 @pytest_asyncio.fixture

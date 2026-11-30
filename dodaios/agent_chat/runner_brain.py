@@ -576,6 +576,7 @@ async def run_brain_turn(
     cwd = Path(session.cwd or Path.home())
     stance = handle.stance or "ask"
     kit_tools, system_extra = await kit_payload(session, brain)
+    system_extra = "\n\n".join(filter(None, (system_extra, handle.channel_style)))
     from dodaios.agent_chat.delegation_wait import CONTINUE_TURN, is_continuation_prompt
 
     person_request = ""
