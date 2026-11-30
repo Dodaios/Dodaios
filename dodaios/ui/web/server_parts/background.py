@@ -160,6 +160,10 @@ class BackgroundServicesMixin(_HostBase):
         interrupted = getattr(chat, "turns_a_restart_would_end", None)
         if callable(interrupted) and interrupted():
             return False
+        # A learning round makes model calls the plan pays for, and a restart cuts it.
+        holds = getattr(getattr(app.state, "self_improvement", None), "holds_restart", None)
+        if callable(holds) and holds():
+            return False
         from dodaios.live.runtime import active
 
         if any(getattr(session, "is_active", False) for session in active()):

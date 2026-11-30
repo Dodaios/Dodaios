@@ -507,6 +507,12 @@ class NightService:
 
     #: How often the app looks whether a night is due.
     LOOK_EVERY_S: Final[float] = 10 * 60
+    #: How long after a start it looks first. An app that follows main may restart
+    #: again within minutes, and with the full wait it would never look at all.
+    FIRST_LOOK_S: Final[float] = 2 * 60
+    #: How long a running night holds back a restart the app makes by itself. Longer
+    #: than an honest night takes; a night that hangs must not keep the app on old code.
+    HOLD_RESTART_S: Final[float] = 3 * 3600
 
     def __init__(
         self,
@@ -525,6 +531,8 @@ class NightService:
         #: night's model calls read it: none starts after it, one in flight is cut.
         self._halt = halt if halt is not None else threading.Event()
         self._busy = threading.Event()
+        #: When the running night started (``time.monotonic``).
+        self._since = 0.0
         self.last: NightReport | None = None
 
     # ---------------------------------------------------------------- state
@@ -541,6 +549,15 @@ class NightService:
     def busy(self) -> bool:
         """A night is running right now."""
         return self._busy.is_set()
+
+    def holds_restart(self) -> bool:
+        """Whether the app should put off a restart it would make by itself.
+
+        A restart cuts the night: the replay in flight was paid for and is lost,
+        and the rest waits. The person is away then, and a night stops starting
+        work once they are back, so this hardly ever keeps new code from them.
+        """
+        return self.busy and time.monotonic() - self._since < self.HOLD_RESTART_S
 
     @property
     def halted(self) -> bool:
@@ -579,6 +596,7 @@ class NightService:
         """Run a night when one is due and the person is away. Blocking; call it off the loop."""
         if self.halted or not self.night.due() or not self._idle():
             return None
+        self._since = time.monotonic()
         self._busy.set()
         try:
             self.last = self.night.run()
@@ -591,9 +609,11 @@ class NightService:
     async def _watch(self) -> None:
         import asyncio
 
+        wait = self.FIRST_LOOK_S
         try:
             while True:
-                await asyncio.sleep(self.LOOK_EVERY_S)
+                await asyncio.sleep(wait)
+                wait = self.LOOK_EVERY_S
                 try:
                     await asyncio.to_thread(self.tick)
                 except Exception:  # noqa: BLE001 — a failed night never takes the app down
