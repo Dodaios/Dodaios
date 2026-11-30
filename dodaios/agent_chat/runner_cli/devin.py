@@ -1,20 +1,23 @@
-"""Temporary safe planner boundary for the Devin ACP runners.
-
-The executable registration must expose both picker rows before the ACP task
-adds a turn plan.  This planner deliberately starts no process; it keeps the
-catalog's runner invariant true while the later task wires trust and ACP.
-"""
+"""Plan a Devin ACP turn after the local folder gate passes."""
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 from dodaios.agent_chat.runner_cli.base import CliPlan, CliUnavailable
+from dodaios.agent_runtimes.acp import AcpTurn
 from dodaios.workspace.devin_cli import resolve_devin_binary
 
 
-def plan_devin(**_: Any) -> CliPlan:
-    """Reject turns safely until the ACP plan and folder-trust gate are wired."""
-    if resolve_devin_binary() is None:
+def plan_devin(*, prompt: str, cwd: Path, resume: str | None, turn_id: str, **_: Any) -> CliPlan:
+    """Describe one local ACP turn without starting the CLI while planning."""
+    binary = resolve_devin_binary()
+    if binary is None:
         raise CliUnavailable("Devin CLI is not installed or not available to Dodaios.")
-    raise CliUnavailable("Devin ACP setup is not available yet.")
+    return CliPlan(
+        argv=[binary, "acp"], env=dict(os.environ), stdin_text=None, shape="acp",
+        vendor_session=None, keep_stdin=True,
+        acp=AcpTurn(turn_id=turn_id, cwd=str(cwd), prompt_text=prompt, resume=resume),
+    )

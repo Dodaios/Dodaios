@@ -6,7 +6,7 @@
 | T02 | Connect the shared Devin account | app | Tech Lead | M | T01 | done | COMMIT |
 | T03 | Persist Devin thread and folder state | migration | Tech Lead | M | — | done | COMMIT |
 | T04 | Gate local Devin on folder trust | domain | Tech Lead | M | T03 | done | COMMIT |
-| T05 | Drive a local Devin turn over ACP | app | Tech Lead | M | T01, T04 | todo | — |
+| T05 | Drive a local Devin turn over ACP | app | Tech Lead | M | T01, T04 | done | COMMIT |
 | T06 | Apply Devin models, modes and approval requests | app | Tech Lead | M | T05, T03 | todo | — |
 | T07 | Check git state and local-history consent | domain | Tech Lead | M | T03 | todo | — |
 | T08 | Start or resume one Cloud session per thread | app | Tech Lead | M | T05, T07 | todo | — |

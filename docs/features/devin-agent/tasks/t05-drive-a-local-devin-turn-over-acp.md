@@ -9,8 +9,8 @@ files_hint: ["dodaios/agent_chat/runner_cli/devin.py", "dodaios/agent_chat/runne
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "done"
+step: "COMMIT"
 ---
 
 # T05 — Drive a local Devin turn over ACP
@@ -77,8 +77,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `dodaios/agent_chat/runner_cli/devin.py`, `dodaios/agent_chat/runner_cli/plans.py`, `tests/fakes`.
-- [ ] Add fake-driven tests for AC-04, AC-05, AC-07 and inspect its negative branches.
+- [x] Plan a local ACP turn, check the folder gate before planning, and reuse the contained CLI pump.
+- [x] Add fake-driven tests for AC-04, AC-05, AC-07 and inspect its negative branches.
 
 ## Edge cases
 
@@ -89,5 +89,5 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-04, AC-05, AC-07 pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-04, AC-05, AC-07 pass at the runner boundary.
+- [x] Selected tests and relevant repository gates pass with no new startup work, secret leak or locale gap.

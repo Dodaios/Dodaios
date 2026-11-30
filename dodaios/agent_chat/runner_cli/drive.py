@@ -239,6 +239,28 @@ async def _run_cli_once(
     # The previous turn's CLI may still be shutting down after its answer.
     if not await _await_lingering(session.session_id, getattr(handle, "cancel", None)):
         return _Outcome("cancelled", None, {}, None, None)
+    devin_gate = None
+    devin_store = None
+    if runner == "devin-cli":
+        from dodaios.agent_chat.devin_gates import DevinFolderGateStatus, check_local_devin_folder
+
+        store = getattr(getattr(handle, "control_service", None), "store", None)
+        if store is None:
+            return _Outcome("error", "Devin folder trust is unavailable.", {}, None, None)
+        gate = check_local_devin_folder(store, session.cwd)
+        if gate.status is not DevinFolderGateStatus.READY:
+            reason = {
+                DevinFolderGateStatus.FOLDER_REQUIRED: (
+                    "Choose an existing project folder for Devin."
+                ),
+                DevinFolderGateStatus.SETTINGS_UNREADABLE: "Devin project settings cannot be read.",
+                DevinFolderGateStatus.TRUST_REQUIRED: (
+                    "Review and trust the current Devin project settings before sending."
+                ),
+            }.get(gate.status, "Devin project settings changed; review them again.")
+            return _Outcome("error", reason, {}, None, None)
+        devin_gate = gate
+        devin_store = store
     cwd = _resolved_cwd(session.cwd or Path.home())
     effort = normalize_effort(session.provider, session.effort)
     # The picked model's own levels when the catalog knows them (``None`` =
@@ -351,6 +373,8 @@ async def _run_cli_once(
                     if runner == "custom-cli"
                     else {}
                 )
+                if runner in {"devin-cli", "devin-cloud-cli"}:
+                    custom_kwargs["turn_id"] = handle.turn_id
                 plan = planner(
                     **custom_kwargs,
                     prompt=planned_prompt,
@@ -422,6 +446,14 @@ async def _run_cli_once(
             session.session_id, vendor_session=vendor_session
         )
     log.info("agent chat %s: %s argv=%s", handle.turn_id, runner, plan.argv[:6])
+    if devin_gate is not None:
+        from dodaios.agent_chat.devin_gates import check_local_devin_folder
+
+        if check_local_devin_folder(devin_store, session.cwd) != devin_gate:
+            _release_plan(plan)
+            return _Outcome(
+                "error", "Devin project settings changed; review them again.", {}, None, None
+            )
     started_at = time.time()
     tree = None
     #: Where a remote thread's folder went for this turn (``remote.Placement``).

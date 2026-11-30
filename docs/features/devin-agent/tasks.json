@@ -100,7 +100,7 @@
         "tests/fakes"
       ],
       "file": "docs/features/devin-agent/tasks/t05-drive-a-local-devin-turn-over-acp.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T06",

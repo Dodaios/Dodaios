@@ -103,10 +103,10 @@ def _settings_snapshot(
         path = folder / relative_name
         try:
             contents = path.read_bytes()
-        except FileNotFoundError:
+        except FileNotFoundError:  # An absent optional file is part of the trust digest.
             _digest_part(digest, relative_name, b"absent")
             continue
-        except OSError:
+        except OSError:  # Refuse the turn when settings cannot be presented for trust.
             return None, DevinFolderGateStatus.SETTINGS_UNREADABLE
         has_settings = True
         _digest_part(digest, relative_name, contents)
@@ -126,7 +126,7 @@ def _resolved_folder(cwd: str | Path | None) -> Path | None:
         return None
     try:
         folder = Path(cwd).resolve(strict=True)
-    except (OSError, ValueError):
+    except (OSError, ValueError):  # An invalid folder is reported as required to the caller.
         return None
     return folder if folder.is_dir() else None
 

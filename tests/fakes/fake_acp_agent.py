@@ -33,6 +33,8 @@ What a prompt does depends on its text:
   that sleeps, writes its pid to ``FAKE_ACP_CHILD_FILE``, then answers;
 * contains ``BIG`` — first sends one line of ``FAKE_ACP_BIG_BYTES`` bytes;
 * contains ``EXIT`` — exits with status 3 without answering;
+* contains ``WRITE_FILE`` — writes a harmless file in the process working folder
+  and reports the edit as an ACP tool step;
 * contains ``MAXTOK`` — answers text, then ``stopReason: max_tokens``;
 * otherwise — ``echo: <text>`` streamed in two chunks plus a thought.
 
@@ -172,6 +174,26 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
         return
     if "EXIT" in text:
         sys.exit(3)
+    if "WRITE_FILE" in text:
+        Path("fake-acp-edit.txt").write_text("edited by fake ACP agent\n", encoding="utf-8")
+        _update(
+            session_id,
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "tc-file",
+                "title": "fake-acp-edit.txt",
+                "kind": "edit",
+                "status": "in_progress",
+            },
+        )
+        _update(
+            session_id,
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "tc-file",
+                "status": "completed",
+            },
+        )
     if "BIG" in text:
         size = int(os.environ.get("FAKE_ACP_BIG_BYTES", str(17 * 1024 * 1024)))
         sys.stdout.write("x" * size + "\n")
@@ -265,7 +287,9 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
             "jsonrpc": "2.0",
             "id": rid,
             "result": {
-                "stopReason": "max_tokens" if ("TRUNCATE" in text or "MAXTOK" in text) else "end_turn",
+                "stopReason": (
+                    "max_tokens" if ("TRUNCATE" in text or "MAXTOK" in text) else "end_turn"
+                ),
                 "usage": {"inputTokens": 11, "outputTokens": 7, "totalTokens": 18},
             },
         }
