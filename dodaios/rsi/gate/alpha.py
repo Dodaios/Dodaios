@@ -9,8 +9,9 @@ the end fit those very tasks.
 So the tasks of a split are a budget of :data:`MAX_DECISIONS` decisions. Each
 is made at :data:`ALPHA`. When the budget is used up the gate decides nothing
 more on that split, and candidates wait, until new tasks arrive: when the
-split has grown by a quarter (and by at least five groups) a new epoch starts,
-and decisions rest on tasks the earlier candidates were never tried on.
+split has grown by a quarter (and by at least five groups, :func:`grown`) a new
+epoch starts. The old tasks stay in the split: at least a fifth of it is new
+then, not all of it.
 
 What this guarantees, and what it does not. Each single decision errs with at
 most 5 %. Over a whole epoch that is at most 0.6 wrongly admitted changes on
@@ -27,7 +28,7 @@ from typing import Final
 from dodaios.rsi.bench.model import Domain, Split
 from dodaios.rsi.bench.store import BenchStore
 
-__all__ = ["ALPHA", "MAX_DECISIONS", "AlphaLedger"]
+__all__ = ["ALPHA", "MAX_DECISIONS", "AlphaLedger", "grown"]
 
 #: Level of every single decision.
 ALPHA: Final[float] = 0.05
@@ -36,6 +37,11 @@ MAX_DECISIONS: Final[int] = 12
 #: Growth of a split (in groups) that opens a new epoch.
 _GROWTH: Final[float] = 0.25
 _MIN_NEW_GROUPS: Final[int] = 5
+
+
+def grown(before: int, now: int) -> bool:
+    """Has a split that held ``before`` grown enough to be asked again?"""
+    return now - before >= max(_MIN_NEW_GROUPS, before * _GROWTH)
 
 
 class AlphaLedger:
@@ -59,8 +65,7 @@ class AlphaLedger:
     def _current(self, domain: Domain, split: Split, groups: int) -> dict[str, int]:
         """The state a decision made now would count against (a new epoch after growth)."""
         state = self.state(domain, split)
-        grown = groups - state["groups"]
-        if state["decisions"] and grown >= max(_MIN_NEW_GROUPS, state["groups"] * _GROWTH):
+        if state["decisions"] and grown(state["groups"], groups):
             return {"epoch": state["epoch"] + 1, "decisions": 0, "groups": groups}
         if not state["decisions"]:
             state["groups"] = groups

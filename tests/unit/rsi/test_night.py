@@ -73,6 +73,14 @@ def test_without_a_gain_it_proposes_the_cheapest_move_that_scores_no_worse() -> 
     assert (found.name, found.value, found.gain, found.cost_ratio) == ("x.a", 4, 0.0, 0.8)
 
 
+def test_it_leaves_a_parameter_alone_that_waits_for_more_tasks() -> None:
+    try_values, seen = trials({("x.a", 7): (0.86, 100.0), ("x.b", 0.3): (0.83, 90.0)})
+    found = Tuner(INDEX).propose("recall", CURRENT, try_values, hold={"x.a"})
+    assert found is not None and (found.name, found.value) == ("x.b", 0.3)
+    assert all("x.a" not in values for values in seen)  # not even tried
+    assert Tuner(INDEX).propose("recall", CURRENT, try_values, hold={"x.a", "x.b"}) is None
+
+
 def test_it_proposes_nothing_without_tasks_without_a_move_or_for_what_was_turned_down() -> None:
     try_values, _ = trials({("x.a", 7): (0.86, 100.0)})
     tuner = Tuner(INDEX)
@@ -312,6 +320,27 @@ def test_the_gate_wants_tasks_until_it_can_decide_and_check(quiet_box, tmp_path:
         assert nights.tasks_wanted(bare) == "0 of the 30 select tasks a decision needs"
     finally:
         empty.close()
+
+
+def test_an_unclear_comparison_asks_for_tasks_and_not_for_another_value(
+    quiet_box, monkeypatch
+) -> None:
+    box, name = quiet_box, "recall.recency_days"
+    gate = box.night.gate
+    assert nights.tasks_wanted(gate) == ""
+    change = box.registry.propose(_draft(name, 400, "x"))
+    assert "no clear difference" in gate.consider(change).evidence.reason
+    assert "cannot tell 1 parameter(s) apart" in nights.tasks_wanted(gate)  # so a round builds
+
+    held: list[Any] = []
+
+    def nothing(self: Tuner, *_args: Any, **more: Any) -> None:
+        held.append(more["hold"])
+
+    monkeypatch.setattr(Tuner, "propose", nothing)
+    tuned = nights.Night(box.registry, box.bench, gate._worlds, sources=box.night.sources)
+    assert tuned.run().proposed == []
+    assert held == [frozenset({name})]
 
 
 def test_learning_is_work_to_keep_until_the_person_stops_the_loop(quiet_box) -> None:

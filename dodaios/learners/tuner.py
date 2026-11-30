@@ -98,8 +98,13 @@ class Tuner:
         try_values: TryValues,
         *,
         skip: Collection[tuple[str, Any]] = (),
+        hold: Collection[str] = (),
     ) -> Proposal | None:
-        """The best single move for ``domain``, or ``None`` when nothing is worth proposing."""
+        """The best single move for ``domain``, or ``None`` when nothing is worth proposing.
+
+        ``skip`` leaves out single values, ``hold`` whole parameters (the gate
+        could not tell their last move apart and needs more tasks first).
+        """
         base = try_values({})
         if base.n == 0:
             return None
@@ -107,6 +112,8 @@ class Tuner:
         for param in self._index.params:
             if domain not in param.domains or lines.is_switch(param.name):
                 continue  # a standing line's switch is the line learner's (learners/lines.py)
+            if param.name in hold:
+                continue
             for value in neighbours(param, current[param.name]):
                 if (param.name, value) not in skip:
                     moves.append((param, value, try_values({param.name: value})))
