@@ -9,8 +9,8 @@ files_hint: ["docs/features/devin-agent/_audit", "tests/fakes"]
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "in_progress"
+step: "Preflight recorded; Dev preview and owner-account turns pending"
 ---
 
 # T18 — Run bounded owner-account acceptance
@@ -91,3 +91,5 @@ Internal — no new API surface.
 
 - [ ] The tests for AC-08, AC-12b, AC-18b pass and the relevant screen states or API responses match their manifest.
 - [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+
+Preflight evidence and the bounded procedure: [t18-preflight-2026-11-30.md](../_audit/t18-preflight-2026-11-30.md).
