@@ -1,10 +1,11 @@
-"""What the agent may change about itself, and which of it is never its call alone.
+"""What the agent may change about itself, and what it may never change.
 
 Every self-change touches one *surface* of the assistant's behaviour. Most
 surfaces are ordinary: the change is checked and goes live on trial. Some are
 *core*: they define who the assistant is, what it may do, how it is judged or
-how its history is kept. A core change is only ever applied after the owner
-approved it; no gate result and no agent can stand in for that.
+how its history is kept. A core change is refused: no gate result and no agent
+can let it in, and nobody is asked to. Only the owner changes the core, by
+changing it themselves.
 """
 
 from __future__ import annotations
@@ -30,11 +31,11 @@ class Surface(StrEnum):
 
 
 class State(StrEnum):
-    PROPOSED = "proposed"  # written down, not applied (waits for the owner, or for a gate)
+    PROPOSED = "proposed"  # written down, not applied (a candidate, or nothing can check it)
     TRIAL = "trial"  # applied, passed the gate, on probation
     LIVE = "live"  # applied and confirmed
     REVERTED = "reverted"  # rolled back to the previous version
-    BLOCKED = "blocked"  # the gate failed or the owner refused: never applied
+    BLOCKED = "blocked"  # it failed the gate or touches the core: never applied
 
 
 #: States in which the change is in effect.
@@ -42,7 +43,7 @@ ACTIVE_STATES: Final[frozenset[State]] = frozenset({State.TRIAL, State.LIVE})
 
 #: Files and folders only the owner may change. Anything matching is core, so a
 #: self-change that edits the evaluation, the audit, the registry itself, the
-#: trust rules, the persona, the provider lock or the judges waits for approval.
+#: trust rules, the persona, the provider lock or the judges is refused.
 CORE_PATHS: Final[tuple[str, ...]] = (
     "dodaios/self_change/*",
     "dodaios/trust/*",
@@ -133,7 +134,7 @@ def is_kernel_path(path: str) -> bool:
 def core_reasons(
     surface: Surface, target: str, after: str | None, paths: tuple[str, ...] = ()
 ) -> list[str]:
-    """Why this change needs the owner. An empty list means it is an ordinary change."""
+    """Why this change is core and refused. An empty list: it is an ordinary change."""
     reasons: list[str] = []
     if surface is Surface.PROMPT:
         reasons.append("it rewrites the persona")
@@ -155,7 +156,7 @@ def _policy_text(after: str | None) -> str:
     The miner's lines (``dodaios.rsi.mining.LINES``) are sentences in the code,
     reviewed like it: a policy made of them goes on trial by itself and the
     selector's gate decides whether it stays. Any other text for coding agents
-    is the owner's call.
+    is refused.
     """
     import json
 
