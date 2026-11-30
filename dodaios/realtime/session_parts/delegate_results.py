@@ -45,9 +45,10 @@ class _DelegateResultsMixin(_HostBase):
         re-render, because the 2026-07-21 maintainer verdict rules out claiming
         the turn for the surface TTS (it flipped the voice on every delegated
         turn), and how often a correction would fire is not yet measured. What
-        this buys today is that the failure stops being invisible — it lands in
-        the log and on the bus with both texts side by side, so a recurrence is
-        a search rather than a reconstruction from provider rollout files.
+        this buys today is that the failure stops being invisible — the swapped
+        names land in the log and on the bus, so a recurrence can be searched
+        for. The log adds both lengths but neither text: what is said in a call
+        is private.
 
         Never raises. An observation must not be able to end a live call.
         """
@@ -68,11 +69,11 @@ class _DelegateResultsMixin(_HostBase):
                 return
             _s.log.warning(
                 "realtime[%s] readback named %s, which the trusted result does "
-                "not mention — spoken: %s | result: %s",
+                "not mention (spoken chars=%d, result chars=%d)",
                 self.session_id,
                 ", ".join(swapped),
-                _s.safe_preview(rendering, max_chars=200),
-                _s.safe_preview(trusted, max_chars=200),
+                len(str(rendering)),
+                len(trusted),
             )
             await self._publish_error(
                 "readback_identifier_swap",
