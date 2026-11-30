@@ -13,7 +13,7 @@ from uuid import uuid4
 from dodaios.core.events import BrainTurnCompleted, BrainTurnStarted
 from dodaios.core.model_selection import ModelSelection
 from dodaios.core.turn_language import resolve_output_language
-from dodaios.live.recovery import seed_messages
+from dodaios.live.recovery import REASONING_HISTORY_TOKENS, seed_messages
 from dodaios.live.session import LiveVoiceSession, _identity
 from dodaios.live.state import TranscriptFragment
 from dodaios.live.subscription_auth import SubscriptionAuth
@@ -502,7 +502,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             )
             self._tools.language = self._language
             fragments = await asyncio.to_thread(self._ledger.transcript, self.session_id)
-            items = seed_messages(self._initial_seed, [])
+            items = seed_messages(
+                self._initial_seed, [], max_tokens=REASONING_HISTORY_TOKENS
+            )
             # History eviction is allowed only for completed conversation. Keep
             # every input and receipt of an unfinished steering chain available.
             retained = {id(group) for group in self._backend_groups}

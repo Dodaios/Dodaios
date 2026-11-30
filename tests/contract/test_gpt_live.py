@@ -661,14 +661,15 @@ def test_disabled_computer_use_does_not_expose_its_primitives(monkeypatch):
 
 
 def test_recovery_history_is_bounded_and_keeps_user_text_as_data():
-    from dodaios.live.recovery import seed_messages
+    from dodaios.live.recovery import VOICE_HISTORY_TOKENS, seed_messages
 
     fragments = [
         {"role": "user" if i % 2 else "assistant", "delta": "x" * 1000} for i in range(200)
     ]
     history = seed_messages(fragments, [])
-    assert len(history) <= 32
-    assert sum(len(m["content"][0]["text"].encode()) for m in history) <= 5000
+    # The provider's own limits: 128 messages, 8,192 tokens for everything.
+    assert len(history) <= 128
+    assert sum(len(m["content"][0]["text"].encode()) for m in history) <= 2 * VOICE_HISTORY_TOKENS
     assert all(m["role"] in {"user", "assistant"} for m in history)
 
 

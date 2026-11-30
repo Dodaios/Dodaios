@@ -1154,11 +1154,25 @@ class LiveVoiceSession:
         take = getattr(brain, "take_voice_history_seed", None)
         if not callable(take):
             return []
-        return [
-            {"role": message.role, "delta": str(message.content)}
-            for message in take()
-            if message.role in {"user", "assistant"} and message.content
-        ]
+        from dodaios.agent_chat.lead import VOICE_SUMMARY_HEADER
+
+        seed: list[dict] = []
+        for message in take():
+            if message.role not in {"user", "assistant"} or not message.content:
+                continue
+            text = str(message.content)
+            entry: dict[str, Any] = {"role": message.role, "delta": text}
+            if text.startswith(VOICE_SUMMARY_HEADER):
+                entry["summary"] = True
+            seed.append(entry)
+        # The size only, never the words: whether a call knew the chat could
+        # not be read from the log (2026-11-30).
+        log.info(
+            "Live call starts with %d earlier messages (%d characters).",
+            len(seed),
+            sum(len(entry["delta"]) for entry in seed),
+        )
+        return seed
 
     def _adopt_desktop_session(self) -> None:
         if not self._shares_desktop_voice:

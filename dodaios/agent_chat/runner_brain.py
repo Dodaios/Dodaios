@@ -94,6 +94,7 @@ def brain_history_from_events(
     *,
     max_messages: int | None = _HISTORY_MAX,
     recall_ids: bool = False,
+    result_chars: int | None = None,
 ) -> list[BrainMessage]:
     """The chat's own log as the turn's history: what was said, in prose.
 
@@ -106,7 +107,9 @@ def brain_history_from_events(
     as an assistant line ("[used tool X]") and dropped the results; smaller
     local models then copied that line instead of making a real tool call
     (issue #978). Capped to the last ``_HISTORY_MAX`` messages.
+    ``result_chars`` bounds each recorded result instead of the default.
     """
+    result_limit = _RECORD_RESULT_CHARS if result_chars is None else result_chars
     # A "[used tool …]" line inside the model's own TEXT is an imitation of a
     # call marker, never a call; replaying it teaches the next turn to type the
     # marker instead of calling the tool, and the made-up answer behind it gets
@@ -119,7 +122,7 @@ def brain_history_from_events(
     by_id: dict[str, dict[str, str]] = {}
 
     def flush_turn() -> None:
-        parts = ([_tool_record(calls)] if calls else []) + prose
+        parts = ([_tool_record(calls, result_limit)] if calls else []) + prose
         text = "\n".join(parts)
         if text.strip():
             out.append(BrainMessage(role="assistant", content=text))
@@ -176,7 +179,7 @@ _RECORD_HEADER: Final[str] = (
 )
 
 
-def _tool_record(calls: list[dict[str, str]]) -> str:
+def _tool_record(calls: list[dict[str, str]], result_chars: int) -> str:
     """The labelled data block for one turn's tool calls and their results."""
     lines = [_RECORD_HEADER]
     for entry in calls[:_RECORD_MAX_CALLS]:
@@ -189,8 +192,8 @@ def _tool_record(calls: list[dict[str, str]]) -> str:
         if failed:
             result = result[len("[error]") :]
         result = " ".join(result.split())
-        if len(result) > _RECORD_RESULT_CHARS:
-            result = result[:_RECORD_RESULT_CHARS] + "…"
+        if len(result) > result_chars:
+            result = result[:result_chars] + "…"
         verb = "failed" if failed else "returned"
         lines.append(f"- {target} {verb}: {result}" if result else f"- {target} {verb} nothing")
     if len(calls) > _RECORD_MAX_CALLS:

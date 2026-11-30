@@ -40,6 +40,8 @@ SUBSCRIPTION_VOICES = (
     "spruce",
     "vale",
 )
+# Above the largest history ``live.recovery.seed_messages`` builds for a call.
+MAX_HISTORY_BYTES = 16_000
 _MAX_SDP_BYTES = 256 * 1024
 _MAX_FRAME_BYTES = 1024 * 1024
 _MAX_SEEN_EVENTS = 8192
@@ -239,16 +241,20 @@ def _session_config(session: dict) -> dict:
     }
     history = session.get("initial_items", session.get("input", []))
     initial: list[dict] = []
-    remaining = 8000
-    for item in reversed(history[-16:]):
+    remaining = MAX_HISTORY_BYTES
+    for item in reversed(history[-128:]):
         if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
             continue
         text = "".join(
             str(part.get("text", ""))
             for part in item.get("content", [])
             if isinstance(part, dict) and part.get("type") in {"input_text", "output_text"}
-        )[:800]
-        text = text.encode("utf-8")[:remaining].decode("utf-8", errors="ignore")
+        )
+        # The host sends the whole conversation as one quoted item, oldest
+        # first. Cutting it to its first 800 characters left a call with only
+        # the oldest lines (2026-11-30). ``seed_messages`` keeps within the
+        # limit; an oversized item still loses its oldest text, never its end.
+        text = text.encode("utf-8")[-remaining:].decode("utf-8", errors="ignore")
         if not text:
             continue
         remaining -= len(text.encode("utf-8"))
