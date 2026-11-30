@@ -81,7 +81,7 @@ function ArtifactStage({ artifact, say }: { artifact: OrderArtifact; say: Say })
   if (artifact.kind === "model") {
     return (
       <Suspense fallback={<p className="factory-empty">{say("viewer.loading")}</p>}>
-        <ModelViewer url={artifact.url} name={artifact.name} unavailable={say("viewer.model_unavailable")} hint={say("viewer.model_hint")} />
+        <ModelViewer key={artifact.url} url={artifact.url} name={artifact.name} unavailable={say("viewer.model_unavailable")} hint={say("viewer.model_hint")} />
       </Suspense>
     );
   }

@@ -11,9 +11,11 @@ import { FactoryEngine, type EngineCallbacks, type Quality } from "./world/engin
  * The element the Factory's world is drawn into, and its life cycle.
  *
  * The world is one WebGL scene. It is built when this mounts, rebuilt when
- * the graphics level changes or the browser took the context away, and torn
- * down when the person leaves the section: `useWebglSurface` then hands the
- * context back, so coming and going does not use up the page's contexts.
+ * the browser took the context away, and torn down when the person leaves the
+ * section: `useWebglSurface` then hands the context back, so coming and going
+ * does not use up the page's contexts. A change of the graphics level mounts
+ * this component anew (its key in `FactoryView`); the engine must never be
+ * rebuilt under a live guard, which would read the released context as a loss.
  */
 
 export interface FactoryWorldProps {
@@ -63,7 +65,8 @@ export function FactoryWorld({ orders, quality, say, still, inputEnabled, callba
       if (engineRef.current === engine) engineRef.current = null;
       element.factoryEngine = null;
     };
-  }, [quality, generation, engineRef]);
+    // `quality` is fixed for the life of this component: see above.
+  }, [generation, engineRef]);
 
   useEffect(() => { engineRef.current?.setOrders(orders); }, [orders, engineRef]);
   useEffect(() => { engineRef.current?.setSay(say); }, [say, engineRef]);

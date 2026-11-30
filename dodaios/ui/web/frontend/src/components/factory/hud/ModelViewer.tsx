@@ -9,6 +9,10 @@ import { loadModel } from "../world/models";
  * A produced 3D model on the bench: the delivered file itself, loaded from the
  * thread's folder, turned by dragging. Nothing is added to it and nothing is
  * simplified, so a contour seen here is the model's own.
+ *
+ * One model per mount: the bench gives each model its own instance (`key`),
+ * so the WebGL context is handed back by an unmount and never under the
+ * app's live context guard.
  */
 
 export interface ModelViewerProps {

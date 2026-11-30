@@ -103,16 +103,20 @@ export function beltX(node: Node): number | null {
   return node in NODE_X ? NODE_X[node as keyof typeof NODE_X] : null;
 }
 
-/** Where the operator of a machine stands: on the walkway, facing the belt. */
+/**
+ * Where the operator of a machine stands: on the walkway's inner edge, on the
+ * side the piece comes from. The console is on the other side, so a person
+ * reading it sees the machine and its operator and has neither in the way.
+ */
 export function operatorSpot(node: Node): { x: number; y: number; z: number } {
   switch (node) {
-    case "cast": return { x: NODE_X.cast + 1.4, y: LEVEL_0, z: WALK_Z0 + 0.75 };
+    case "cast": return { x: NODE_X.cast - 2.5, y: LEVEL_0, z: WALK_Z0 + 0.6 };
     case "queue":
-    case "press": return { x: NODE_X.press + 1.9, y: LEVEL_0, z: WALK_Z0 + 0.75 };
-    case "inspect": return { x: NODE_X.inspect + 2.1, y: LEVEL_1, z: WALK_Z0 + 0.75 };
-    case "pick": return { x: NODE_X.pick + 0.4, y: LEVEL_1, z: WALK_Z0 + 1 };
-    case "cradle": return { x: LIFT_X - 1.2, y: LEVEL_1, z: WALK_Z0 + 1.4 };
-    case "top": return { x: LIFT_X - 1.2, y: LEVEL_2, z: WALK_Z0 + 1.4 };
+    case "press": return { x: NODE_X.press - 2.6, y: LEVEL_0, z: WALK_Z0 + 0.6 };
+    case "inspect": return { x: NODE_X.inspect - 2.8, y: LEVEL_1, z: WALK_Z0 + 0.6 };
+    case "pick": return { x: NODE_X.pick - 2.6, y: LEVEL_1, z: WALK_Z0 + 0.6 };
+    case "cradle": return { x: LIFT_X + 1.9, y: LEVEL_1, z: WALK_Z0 + 2.3 };
+    case "top": return { x: LIFT_X + 1.9, y: LEVEL_2, z: WALK_Z0 + 2.3 };
     default: return { x: BENCH_X - 2.6, y: LEVEL_2, z: WALK_Z0 + 0.75 };
   }
 }

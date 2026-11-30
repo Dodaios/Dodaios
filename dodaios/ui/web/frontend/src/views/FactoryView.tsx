@@ -111,7 +111,9 @@ export function FactoryView() {
   return (
     <div className="factory-root" data-testid="factory-view" data-source={source.kind}>
       {supported ? (
-        <FactoryWorld key={epoch} orders={orders} quality={settings.quality} say={say} still={reducedMotion || settings.calm}
+        // A new graphics level is a new world on a new element: the app's WebGL guard then sees an
+        // unmount, not a context that was lost, and keeps trusting this page's 3D graphics.
+        <FactoryWorld key={`${epoch}:${settings.quality}`} orders={orders} quality={settings.quality} say={say} still={reducedMotion || settings.calm}
           inputEnabled={!handheld.open && benchOrder === null} callbacks={callbacks} engineRef={engine} />
       ) : (
         <div className="factory-fallback" data-testid="factory-fallback">

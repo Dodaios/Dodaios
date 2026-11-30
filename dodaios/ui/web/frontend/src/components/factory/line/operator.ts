@@ -75,7 +75,7 @@ export function buildOperator(agent: string, hue: Color): Operator {
   const solid = mascotSolidFor(agent);
   const owned: (MeshStandardMaterial | MeshBasicMaterial | SpriteMaterial)[] = [];
   const paint = spec?.paint ?? "ink";
-  const pictured = new MeshStandardMaterial({ color: "#bdbdbd", roughness: 0.6, metalness: 0, emissive: new Color(0.1, 0.1, 0.1) });
+  const pictured = new MeshStandardMaterial({ color: "#8f8f8f", roughness: 0.7, metalness: 0, emissive: new Color(0.12, 0.12, 0.12) });
   owned.push(pictured);
   if (paint === "picture") {
     const url = agentLogoAsset(agent)?.url;
@@ -87,9 +87,9 @@ export function buildOperator(agent: string, hue: Color): Operator {
     else if (paint === "picture") material = pictured;
     else {
       // A single-colour glyph is drawn pale, the way it reads on the app's dark theme.
-      const colour = paint === "flat" && part.fill ? part.fill : "#d8d2c8";
+      const colour = paint === "flat" && part.fill ? part.fill : "#bdb6aa";
       // A little of its own light, so the mark keeps its colour under the works' orange lamps.
-      material = new MeshStandardMaterial({ color: new Color(colour).multiplyScalar(0.7), roughness: 0.6, metalness: 0, emissive: new Color(colour).multiplyScalar(0.16) });
+      material = new MeshStandardMaterial({ color: new Color(colour).multiplyScalar(0.55), roughness: 0.7, metalness: 0, emissive: new Color(colour).multiplyScalar(0.14) });
     }
     if (material !== pictured) owned.push(material);
     body.add(new Mesh(part.geometry, material));

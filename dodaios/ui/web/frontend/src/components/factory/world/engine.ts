@@ -185,6 +185,8 @@ export class FactoryEngine {
   private discard = false;
   /** How fast the lines run; above 1 only for checks that cannot wait out a full run. */
   rate = 1;
+  /** Frames per second at most. Raised only to measure what one frame really costs. */
+  frameCap = MAX_FPS;
 
   constructor(private readonly host: HTMLElement, options: EngineOptions) {
     this.spec = QUALITY[options.quality];
@@ -396,7 +398,7 @@ export class FactoryEngine {
       return;
     }
     const elapsed = now - this.last;
-    if (elapsed < 1000 / MAX_FPS - 1.5) return;
+    if (elapsed < 1000 / this.frameCap - 1.5) return;
     this.last = now;
     const dt = Math.min(0.05, elapsed / 1000);
     this.time += dt;
