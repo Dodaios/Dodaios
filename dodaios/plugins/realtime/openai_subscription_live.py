@@ -21,6 +21,8 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from dodaios.core.live_limits import BRIEF_TOKENS, START_MESSAGES, clip_middle
+
 log = logging.getLogger(__name__)
 _jitter = random.SystemRandom()
 
@@ -39,6 +41,14 @@ SUBSCRIPTION_VOICES = (
     "sol",
     "spruce",
     "vale",
+)
+# Above the largest history ``live.recovery.seed_messages`` builds for a call.
+MAX_HISTORY_BYTES = 24_000
+# The service's own persona shows through a rule against "model or provider
+# names": one probe call answered "George, or simply ChatGPT in this app".
+_NAME_RULE = (
+    " Your only name is the one given above. ChatGPT is the name of the voice service, "
+    "never yours."
 )
 _MAX_SDP_BYTES = 256 * 1024
 _MAX_FRAME_BYTES = 1024 * 1024
@@ -231,7 +241,7 @@ def _session_config(session: dict) -> dict:
     voice = session.get("audio", {}).get("output", {}).get("voice", "cove")
     if voice not in SUBSCRIPTION_VOICES:
         raise SubscriptionLiveError("invalid_configuration")
-    result = {
+    result: dict[str, Any] = {
         "model": SUBSCRIPTION_MODEL,
         "instructions": str(session.get("instructions", "")),
         "audio": {"output": {"voice": voice}},
@@ -239,16 +249,20 @@ def _session_config(session: dict) -> dict:
     }
     history = session.get("initial_items", session.get("input", []))
     initial: list[dict] = []
-    remaining = 8000
-    for item in reversed(history[-16:]):
+    remaining = MAX_HISTORY_BYTES
+    for item in reversed(history[-START_MESSAGES:]):
         if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
             continue
         text = "".join(
             str(part.get("text", ""))
             for part in item.get("content", [])
             if isinstance(part, dict) and part.get("type") in {"input_text", "output_text"}
-        )[:800]
-        text = text.encode("utf-8")[:remaining].decode("utf-8", errors="ignore")
+        )
+        # The host sends the whole conversation as one quoted item, oldest
+        # first. Cutting it to its first 800 characters left a call with only
+        # the oldest lines (2026-11-30). ``seed_messages`` keeps within the
+        # limit; an oversized item still loses its oldest text, never its end.
+        text = text.encode("utf-8")[-remaining:].decode("utf-8", errors="ignore")
         if not text:
             continue
         remaining -= len(text.encode("utf-8"))
@@ -266,6 +280,21 @@ def _session_config(session: dict) -> dict:
         )
         if remaining <= 0:
             break
+    # This route accepts ``instructions`` and does not follow them: a call
+    # whose instructions said "YOUR NAME IS GEORGE" introduced itself as
+    # ChatGPT, and a test rule given only there had no effect, while the same
+    # text as a developer message was followed (probe calls, 2026-11-30). It
+    # comes before the conversation, inside the same start limit.
+    brief = result["instructions"].strip()
+    if brief:
+        brief = clip_middle(brief + _NAME_RULE, BRIEF_TOKENS)
+        initial.append(
+            {
+                "type": "message",
+                "role": "developer",
+                "content": [{"type": "input_text", "text": brief}],
+            }
+        )
     if initial:
         result["initial_items"] = list(reversed(initial))
     return result

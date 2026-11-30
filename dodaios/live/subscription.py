@@ -11,9 +11,15 @@ from typing import Any
 from uuid import uuid4
 
 from dodaios.core.events import BrainTurnCompleted, BrainTurnStarted
+from dodaios.core.live_limits import (
+    BRIEF_TOKENS,
+    HISTORY_TOKENS,
+    START_TOKENS,
+    estimated_tokens,
+)
 from dodaios.core.model_selection import ModelSelection
 from dodaios.core.turn_language import resolve_output_language
-from dodaios.live.recovery import seed_messages
+from dodaios.live.recovery import REASONING_HISTORY_TOKENS, seed_messages
 from dodaios.live.session import LiveVoiceSession, _identity
 from dodaios.live.state import TranscriptFragment
 from dodaios.live.subscription_auth import SubscriptionAuth
@@ -89,6 +95,16 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         self._user_caption_segments: dict[str, None] = {}
         self._assistant_caption_segments: dict[str, None] = {}
         self._subscription_report_excluded_segments: set[str] = set()
+
+    def _history_tokens(self) -> int:
+        """This route sends its brief beside the history, within one limit."""
+        brief = estimated_tokens(str(self._base_session_config.get("instructions", "")))
+        # The route and a reconnect each add a sentence to the brief.
+        brief = min(brief + 100, BRIEF_TOKENS)
+        return min(HISTORY_TOKENS, START_TOKENS - brief)
+
+    def _start_input(self, fragments: list[dict], receipts: list[dict]) -> list[dict]:
+        return seed_messages(fragments, receipts, max_tokens=self._history_tokens())
 
     def _report_sent(self) -> None:
         self._report_state = "sent"
@@ -502,7 +518,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             )
             self._tools.language = self._language
             fragments = await asyncio.to_thread(self._ledger.transcript, self.session_id)
-            items = seed_messages(self._initial_seed, [])
+            items = seed_messages(
+                self._initial_seed, [], max_tokens=REASONING_HISTORY_TOKENS
+            )
             # History eviction is allowed only for completed conversation. Keep
             # every input and receipt of an unfinished steering chain available.
             retained = {id(group) for group in self._backend_groups}
