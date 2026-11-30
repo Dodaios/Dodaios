@@ -52,7 +52,7 @@ from dodaios.missions.worker_runtime.provider_map import (
 from dodaios.missions.worker_runtime.provider_map import (
     GROK_BUILD_SUBAGENT_SLUGS as _GROK_BUILD_SUBAGENT_SLUGS,
 )
-from dodaios.setup.wizard import SECRETS as WIZARD_SECRETS
+from dodaios.setup.secret_allowlist import ALLOWED_SECRET_KEYS, secret_env_fallback
 
 from .provider_spec import (
     DICTATION_SPEC_ID_BY_FAMILY,
@@ -80,15 +80,6 @@ _KEYLESS_CREDENTIAL_NOTES: dict[str, str] = dict.fromkeys(
 )
 
 router = APIRouter(prefix="/api", tags=["providers"])
-
-
-# Exact allowlist of credential slots declared by the setup wizard.
-ALLOWED_SECRET_KEYS: frozenset[str] = frozenset(s.key for s in WIZARD_SECRETS)
-
-
-def _secret_env_fallback(key: str) -> str | None:
-    """The wizard-declared environment variable for one allowlisted slot."""
-    return next((spec.env_fallback for spec in WIZARD_SECRETS if spec.key == key), None)
 
 
 # The airgapped local-provider allowlist (LOCAL_PROVIDERS) moved to
@@ -4338,7 +4329,7 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
         if not cfg_mod.set_secret(slot, value):
             raise HTTPException(status_code=500, detail="Keyring write failed")
     for slot in plan.deletes:
-        if not cfg_mod.delete_secret(slot, env_fallback=_secret_env_fallback(slot)):
+        if not cfg_mod.delete_secret(slot, env_fallback=secret_env_fallback(slot)):
             # The new key IS saved; a leftover scoped copy only means one
             # surface keeps its old key. Say so instead of failing the save.
             log.warning(
@@ -4368,7 +4359,7 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
 async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
     if key not in ALLOWED_SECRET_KEYS:
         raise HTTPException(status_code=404, detail=f"Unknown secret key: {key}")
-    if not cfg_mod.delete_secret(key, env_fallback=_secret_env_fallback(key)):
+    if not cfg_mod.delete_secret(key, env_fallback=secret_env_fallback(key)):
         raise HTTPException(
             status_code=500,
             detail=(

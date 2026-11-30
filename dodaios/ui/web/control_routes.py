@@ -46,6 +46,7 @@ from dodaios.core.self_mod.errors import (
     TypeMismatchError,
 )
 from dodaios.core.self_mod.pending import PendingMutationStore
+from dodaios.setup.secret_allowlist import ALLOWED_SECRET_KEYS, secret_env_fallback
 from dodaios.ui.web.control_auth import (
     require_control_key,
     require_control_key_or_session,
@@ -55,18 +56,6 @@ from dodaios.ui.web.error_text import internal_error
 log = logging.getLogger("dodaios.control")
 
 router = APIRouter(prefix="/api/control", tags=["control"])
-
-# Secret keys the API may set/rotate — identical whitelist to the desktop UI.
-# Imported from the wizard's declared secret slots (single source of truth).
-from dodaios.setup.wizard import SECRETS as _WIZARD_SECRETS  # noqa: E402
-
-ALLOWED_SECRET_KEYS: frozenset[str] = frozenset(s.key for s in _WIZARD_SECRETS)
-
-
-def _secret_env_fallback(key: str) -> str | None:
-    """The wizard-declared environment variable for one allowlisted slot."""
-    return next((spec.env_fallback for spec in _WIZARD_SECRETS if spec.key == key), None)
-
 
 # ----------------------------------------------------------------------
 # Shared per-app writer + pending store (so confirm() finds a created entry)
@@ -433,7 +422,7 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
 async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
     if key not in ALLOWED_SECRET_KEYS:
         raise HTTPException(status_code=404, detail=f"Unknown secret key: {key}")
-    if not cfg_mod.delete_secret(key, env_fallback=_secret_env_fallback(key)):
+    if not cfg_mod.delete_secret(key, env_fallback=secret_env_fallback(key)):
         raise HTTPException(
             status_code=500,
             detail=(
