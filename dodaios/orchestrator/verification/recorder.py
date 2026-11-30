@@ -611,7 +611,10 @@ class RunRecorder:
                 run.model_resolved = model
         elif kind == "session_updated":
             model = str(payload.get("model") or "")
-            if model and run.turn_id:
+            if model and payload.get("reported"):
+                # The CLI named the model this run was on all along: no switch.
+                run.model_resolved = run.model_resolved or model
+            elif model and run.turn_id:
                 # The thread moved to another model in the middle of this run.
                 self.store.update_run(run.run_id, mixed_model=True)
                 self.store.add_step(

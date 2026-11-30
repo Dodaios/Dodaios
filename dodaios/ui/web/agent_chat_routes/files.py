@@ -202,6 +202,16 @@ async def check_folder(path: str = Query(...)) -> dict[str, Any]:
 # ------------------------------------------------------------------ stream
 
 
+async def _name_model(svc: Any, session_id: str) -> None:
+    """An opened thread without a model asks its CLI's record for it."""
+    from dodaios.agent_chat import thread_model
+
+    try:
+        await thread_model.fill_in(svc, session_id)
+    except Exception:  # noqa: BLE001 - the thread works without the name; logged
+        _r.log.warning("agent chat %s: model not read", session_id, exc_info=True)
+
+
 @router.websocket("/sessions/{session_id}/ws")
 async def session_stream(ws: WebSocket, session_id: str) -> None:
     """Snapshot + live events for one session.
@@ -256,6 +266,7 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
                 _r.log.debug("agent chat ws %s reader ended: %s", session_id, exc)
 
         reader = asyncio.create_task(_reader())
+        naming = asyncio.create_task(_name_model(svc, session_id))
         try:
             while not reader.done():
                 getter = asyncio.ensure_future(q.get())
@@ -285,6 +296,7 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
                 await ws.send_json({"type": "event", "event": ev})
         finally:
             reader.cancel()
+            naming.cancel()
     except WebSocketDisconnect:
         pass
     except Exception as exc:  # noqa: BLE001 — any socket error ends the stream (AP-20)

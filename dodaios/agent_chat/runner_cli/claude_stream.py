@@ -53,6 +53,9 @@ class _ClaudeState:
     #: (``context_window.tokens_in_context``) and the model it named.
     context_used: int = 0
     context_model: str = ""
+    #: The model the CLI's ``init`` line names: what the turn runs on
+    #: (``thread_model``), in the spelling ``--model`` takes.
+    init_model: str = ""
     emitted_tool_ids: set[str] = field(default_factory=set)
     emitted_text: bool = False
     status: str = "done"
@@ -576,6 +579,13 @@ def _claude_compaction_close(
     return [make_event("compaction", payload)]
 
 
+def _claude_note_init(obj: dict[str, Any], st: _ClaudeState) -> None:
+    """Remember the model of the CLI's ``init`` line."""
+    model = obj.get("model") if obj.get("subtype") == "init" else None
+    if isinstance(model, str) and model and not model.startswith("<"):
+        st.init_model = model
+
+
 def _claude_compaction_events(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]] | None:
     """A compaction line as ``compaction`` events; ``None`` for any other system line.
 
@@ -641,6 +651,7 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
         # init / hooks are nothing the timeline shows; a sub-agent's life
         # (started, working, finished) is, a wait on open tasks is, and so is
         # the agent compacting its own conversation.
+        _claude_note_init(obj, st)
         compaction = _claude_compaction_events(obj, st)
         if compaction is not None:
             return compaction

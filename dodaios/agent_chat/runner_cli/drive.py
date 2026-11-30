@@ -90,6 +90,7 @@ from dodaios.agent_chat.runner_cli.kimi import _KimiState, translate_kimi_line
 from dodaios.agent_chat.runner_cli.opencode import _OpenCodeState, translate_opencode_line
 from dodaios.agent_chat.runner_cli.plans import _PLANNERS, _release_plan
 from dodaios.agent_chat.speed import apply_speed
+from dodaios.agent_chat.thread_model import ModelWatch
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _READLINE_LIMIT: Final[int] = 16 * 1024 * 1024
@@ -601,6 +602,20 @@ async def _spawn_child(
     return proc
 
 
+def _remember_cli_commands(handle: TurnHandle, runner: str, obj: dict[str, Any]) -> None:
+    """Hand the commands Claude Code reports to the thread's "/" picker."""
+    if runner not in _CLAUDE_CODE_RUNNERS:
+        return
+    try:
+        from dodaios.agent_chat import typeahead
+
+        reported = claude_reported_commands(obj)
+        if reported:
+            typeahead.remember_cli_commands(runner, handle.session.cwd, reported)
+    except Exception as exc:  # noqa: BLE001 - the picker is a convenience
+        log.debug("agent chat %s: command list not kept: %s", handle.turn_id, exc)
+
+
 async def _drive_cli(
     handle: TurnHandle,
     proc: Any,
@@ -653,6 +668,7 @@ async def _drive_cli(
             state.grok = True
         elif runner == "claude-cli" and isinstance(state, _ClaudeState):
             state.usage_home = plan.env.get("CLAUDE_CONFIG_DIR", "")
+    model_watch = ModelWatch(handle, runner, plan.env, state, local=placement is None)
     # Lines that are not the CLI's JSON — a banner, a warning, the whole
     # answer of a plain-text CLI — shown as they come, and kept as the answer
     # of last resort when the stream said nothing else.
@@ -791,10 +807,10 @@ async def _drive_cli(
                     # The CLI's answer to our handshake (its command list):
                     # kept for the thread's "/" picker, never shown on the
                     # timeline and not a line to translate.
-                    _remember_cli_commands(obj)
+                    _remember_cli_commands(handle, runner, obj)
                     continue
             if obj.get("type") == "system" and obj.get("subtype") in ("init", "commands_changed"):
-                _remember_cli_commands(obj)
+                _remember_cli_commands(handle, runner, obj)
             for ev in translate(obj, state):
                 await handle.emit(ev)
             _keep_conversation()
@@ -820,19 +836,6 @@ async def _drive_cli(
             settled.set()
         else:
             settled.clear()
-
-    def _remember_cli_commands(obj: dict[str, Any]) -> None:
-        """Hand the commands Claude Code reports to the thread's "/" picker."""
-        if runner not in _CLAUDE_CODE_RUNNERS:
-            return
-        try:
-            from dodaios.agent_chat import typeahead
-
-            reported = claude_reported_commands(obj)
-            if reported:
-                typeahead.remember_cli_commands(runner, session.cwd, reported)
-        except Exception as exc:  # noqa: BLE001 - the picker is a convenience
-            log.debug("agent chat %s: command list not kept: %s", handle.turn_id, exc)
 
     def _close_stdin() -> None:
         if proc.stdin is None or proc.stdin.is_closing():
@@ -1301,6 +1304,7 @@ async def _drive_cli(
     stall_watcher = asyncio.create_task(_watch_stall())
     hint_watcher = asyncio.create_task(_watch_grok_idle())
     wake_watcher = asyncio.create_task(_watch_missing_wake())
+    model_watch.start()
     natural: asyncio.Task[None] | None = None
     #: The turn ended on its answer, maybe before the process exited.
     ended_on_answer = False
@@ -1346,6 +1350,7 @@ async def _drive_cli(
         stall_watcher.cancel()
         hint_watcher.cancel()
         wake_watcher.cancel()
+        await model_watch.stop()
         # Nothing the process prints from here on reaches this turn: lines
         # after its answer can no longer change what was translated.
         for task in (natural, pump, drain, feeder):
@@ -1466,6 +1471,7 @@ async def _drive_cli(
             if probed:
                 status, error_text = "error", probed
 
+    await model_watch.finish()
     usage = dict(state.usage)
     cost_usd = getattr(state, "cost_usd", None)
     vendor_session = state.vendor_session or vendor_session
