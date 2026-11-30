@@ -1,0 +1,114 @@
+import { LogOut, RadioTower } from "lucide-react";
+
+import { AgentMark } from "@/components/agentic/AgentMark";
+
+import type { FactoryOrder } from "../data/orders";
+import type { Say } from "../line/plateArt";
+import { hashUnit } from "../world/textures";
+import type { HudState, Prompt } from "../world/engine";
+
+/**
+ * What lies over the world: where the person is, whose order the line in
+ * front of them works on, what a key does right now, and the handheld's
+ * button with the number of agents that wait for an answer.
+ */
+
+export interface HudProps {
+  say: Say;
+  hud: HudState | null;
+  orders: FactoryOrder[];
+  /** Sample orders are shown, not the app's own threads. */
+  fixture: boolean;
+  /** The last reading of the orders failed. */
+  offline: boolean;
+  /** The newest question nobody has looked at yet. */
+  asking: FactoryOrder | null;
+  onHandheld: () => void;
+  onAnswer: (sessionId: string) => void;
+  onExit: () => void;
+}
+
+const LEVEL_KEY = ["hud.level.first", "hud.level.inspection", "hud.level.bench"] as const;
+
+function promptText(prompt: Prompt, say: Say, orders: FactoryOrder[], hud: HudState): string {
+  const order = prompt.sessionId ? orders.find((entry) => entry.session_id === prompt.sessionId) : undefined;
+  switch (prompt.action) {
+    case "alight": return say("prompt.alight", { n: (prompt.stop ?? 0) + 1 });
+    case "rideOn": return say(hud.tram.down ? "prompt.ride_down" : "prompt.ride_up");
+    case "board": return say("prompt.board");
+    case "call": return say("prompt.call");
+    case "open": return say("prompt.open", { code: order?.code ?? "" });
+    case "talk": return say("prompt.talk", { agent: order?.agent_label ?? "" });
+    default: return say("prompt.replay");
+  }
+}
+
+export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, onAnswer, onExit }: HudProps) {
+  const here = hud?.sessionId ? orders.find((order) => order.session_id === hud.sessionId) ?? null : null;
+  const waiting = orders.filter((order) => order.question !== null).length;
+  let place = "";
+  if (hud) {
+    if (hud.aboard) {
+      place = hud.tram.atStop !== null ? say("hud.tram_at", { n: hud.tram.atStop + 1 }) : say("hud.tram_to", { n: hud.tram.next + 1 });
+    } else if (hud.stop !== null) {
+      place = `${say("stop.name", { n: hud.stop + 1 })} · ${say(LEVEL_KEY[hud.level])}`;
+    }
+  }
+  return (
+    <div className="factory-hud" data-testid="factory-hud">
+      <div className="factory-hud-top">
+        <button type="button" className="factory-button" data-testid="factory-exit" onClick={onExit}>
+          <LogOut className="h-3.5 w-3.5" />{say("hud.exit")}
+        </button>
+        <div className="factory-place" data-testid="factory-place">
+          <p className="text-[13px] font-semibold">{place || say("hud.title")}</p>
+          {here && (
+            <p className="flex items-center gap-1.5 text-[12px] opacity-80" style={{ ["--factory-hue" as string]: String(Math.round(hashUnit(here.session_id) * 360)) }}>
+              <span className="factory-dot" aria-hidden />
+              <AgentMark agent={here.agent} label={here.agent_label} variant="plain" size="sm" />
+              <span className="truncate">#{here.code} · {here.title}</span>
+            </p>
+          )}
+        </div>
+        <span className="flex-1" />
+        {fixture && <span className="factory-chip" data-tone="ask" data-testid="factory-fixture-badge">{say("hud.fixture")}</span>}
+        {offline && <span className="factory-chip" data-tone="bad">{say("hud.offline")}</span>}
+      </div>
+
+      <div className="factory-device-dock">
+        <button type="button" className="factory-button is-device" data-testid="factory-handheld-button" onClick={onHandheld}>
+          <RadioTower className="h-3.5 w-3.5" />{say("hud.handheld")}
+          <kbd className="factory-key">Tab</kbd>
+          {waiting > 0 && <span className="factory-tab-count" data-alert="1">{waiting}</span>}
+        </button>
+      </div>
+
+      {hud?.looking && <span className="factory-crosshair" aria-hidden />}
+
+      {asking?.question && (
+        <button type="button" className="factory-toast" data-testid="factory-question-toast" onClick={() => onAnswer(asking.session_id)}>
+          <AgentMark agent={asking.agent} label={asking.agent_label} variant="plain" size="sm" />
+          <span className="min-w-0 flex-1 text-left">
+            <span className="block text-[12px] font-semibold">{say("hud.asks", { agent: asking.agent_label, code: asking.code })}</span>
+            <span className="block truncate text-[12px] opacity-80">{asking.question.prompts[0]?.text || asking.question.summary || say("handheld.plan_ready")}</span>
+          </span>
+          <kbd className="factory-key">Tab</kbd>
+        </button>
+      )}
+
+      <div className="factory-hud-bottom">
+        <div className="factory-prompts" data-testid="factory-prompts">
+          {(hud?.prompts ?? []).map((prompt) => (
+            <span key={prompt.action} className="factory-prompt" data-action={prompt.action}>
+              <kbd className="factory-key">{prompt.key}</kbd>{hud ? promptText(prompt, say, orders, hud) : ""}
+            </span>
+          ))}
+        </div>
+        <p className="factory-hint">
+          {hud?.looking ? say("hud.hint_looking") : say("hud.hint")}
+          {hud ? ` · ${say(hud.view === "first" ? "hud.view_first" : "hud.view_third")}` : ""}
+        </p>
+      </div>
+    </div>
+  );
+}
