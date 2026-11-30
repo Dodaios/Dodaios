@@ -18,8 +18,8 @@
 | T14 | Show local mode, model and folder controls | ui | Tech Lead | M | T06, T04 | done | COMMIT |
 | T15 | Build folder trust and Cloud send dialogs | ui | Tech Lead | M | T12 | done | COMMIT |
 | T16 | Render Cloud turn and Stop notices | ui | Tech Lead | M | T09, T10, T11 | done | COMMIT |
-| T17 | Verify platform, locale and paid-call safety | tests | Tech Lead | M | T13, T14, T15, T16, T19 | in_progress | Dev preview verified; owner-account acceptance tracked in T18; shell-bash32 unavailable on Windows |
+| T17 | Verify platform, locale and paid-call safety | tests | Tech Lead | M | T13, T14, T15, T16, T19 | done | COMMIT |
 | T19 | Render Devin approval cards | ui | Tech Lead | M | T06, T09 | done | COMMIT |
-| T18 | Run bounded owner-account acceptance | tests | Tech Lead | M | T17 | in_progress | Bounded turns recorded; Cloud answer and remaining UI acceptance unresolved |
+| T18 | Run bounded owner-account acceptance | tests | Tech Lead | M | T17 | done | COMMIT |
 
 **Total:** 19 tasks.

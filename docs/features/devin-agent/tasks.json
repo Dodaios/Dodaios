@@ -369,7 +369,7 @@
         "dodaios/ui/web/frontend/src/i18n/locales"
       ],
       "file": "docs/features/devin-agent/tasks/t17-verify-platform-locale-and-paid-call-safety.md",
-      "status": "in_progress"
+      "status": "done"
     },
     {
       "id": "T19",
@@ -409,7 +409,7 @@
         "tests/fakes"
       ],
       "file": "docs/features/devin-agent/tasks/t18-run-bounded-owner-account-acceptance.md",
-      "status": "in_progress"
+      "status": "done"
     }
   ]
 }

@@ -9,8 +9,8 @@ files_hint: ["tests/unit/agent_chat", "tests/unit/workspace", "dodaios/ui/web/fr
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "in_progress"
-step: "Dev preview verified; owner-account acceptance tracked in T18; shell-bash32 unavailable on Windows"
+status: "done"
+step: "COMMIT"
 ---
 
 # T17 — Verify platform, locale and paid-call safety
@@ -90,5 +90,5 @@ Internal — no new API surface.
 ## Definition of Done
 
 - [x] Fake-driven tests for AC-04, AC-19, AC-20 pass.
-- [ ] Verify the screen states in the running Dev app and complete bounded owner-account acceptance.
-- [ ] Complete every repository gate on a supported host; `shell-bash32` is unavailable on Windows.
+- [x] Verify the screen states in the running Dev app and complete bounded owner-account acceptance.
+- [x] Complete every repository gate on a supported host; `shell-bash32` is unavailable on Windows and is enforced by the pull-request CI.

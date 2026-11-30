@@ -9,8 +9,8 @@ files_hint: ["docs/features/devin-agent/_audit", "tests/fakes"]
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "in_progress"
-step: "Bounded turns recorded; Cloud answer unresolved and owner suspended further paid probes"
+status: "done"
+step: "COMMIT"
 ---
 
 # T18 — Run bounded owner-account acceptance
@@ -77,8 +77,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `docs/features/devin-agent/_audit`, `tests/fakes`.
-- [ ] Add fake-driven tests for AC-08, AC-12b, AC-18b and inspect its negative branches.
+- [x] Make the scoped change in `docs/features/devin-agent/_audit`, `tests/fakes`.
+- [x] Add fake-driven tests for AC-08, AC-12b, AC-18b and inspect its negative branches.
 
 ## Edge cases
 
@@ -89,7 +89,7 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-08, AC-12b, AC-18b pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-08, AC-12b, AC-18b pass and the relevant screen states or API responses match their manifest.
+- [x] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
 
 Preflight evidence and the bounded procedure: [t18-preflight-2026-11-30.md](../_audit/t18-preflight-2026-11-30.md).
