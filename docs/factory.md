@@ -211,6 +211,48 @@ person's place (`data/memory.ts`); no order restarts.
 | Shaft, tram, person, controls, engine | `components/factory/world/` |
 | Line, machines, sled, operator, signs | `components/factory/line/` |
 
+## What was checked, and where
+
+Three kinds of evidence, kept apart.
+
+**In the running desktop app** (the Dev instance on Windows 11, WebView2
+Edg/158, NVIDIA GeForce RTX 5070 Ti, window content 1527 x 1295 CSS pixels at
+a device pixel ratio of 1.1, graphics level Balanced unless stated; build
+`99ae75d586`, 2026-11-30). Input was real key presses sent to the app's own
+window; the walk was recorded as one continuous video.
+
+| Checked | Result |
+|---------|--------|
+| One real order, placed from the handheld (one coding agent, one turn on a subscription, a scratch project) | The thread appeared on a line at its casting stand within seconds. |
+| The agent's real question, answered on the handheld while the person sat in the tram, 27 m from the line | The answer reached that thread; the agent's tests name the chosen option. |
+| The walk: arrive by tram, get off, change the view, follow that order's piece over casting stand, press, inspection bridge and gripper, ride the lift up one level, dock at the bench, open the result | 167 s, one take. The same change id and check id were read at every handoff; the bench opened both changed files, and "the file now" showed the agent's file with 29 of 41 lines marked as added. |
+| Leaving with the section's button and coming back with the quick switcher; reloading the window | Same threads on the same lines, same carrier places, same place and view of the person. No canvas was left behind on leaving. |
+| The three graphics levels, switched on the handheld | Reduced: 2 lines, no glow, 3 lights, pixel ratio 1. Balanced: 4 lines. High: 6 lines, 10 lights. |
+| Less camera motion | The tram waits at the first stop; no head bob. |
+| Sample orders: a failed check, a question, a picture, a 3D model | The failed check holds its piece in the inspection bridge under its "Failed" mark; the model stands on its pallet only after its export. |
+| Frame times while the tram rides and the view pans across the shaft | Without a cap, per frame: High p50 2.1 ms, p95 4.2 ms, p99 4.3 ms; Balanced p99 6.2 ms; Reduced p99 2.2 ms. As shipped (60 a second): p50 16.7 ms, p95 and p99 16.8 ms on every level. Single frames of 120 to 180 ms occurred once per run. |
+
+The budget is one frame in 16.7 ms. On this machine a frame costs about a
+quarter of that on the highest level. No slower graphics hardware was
+measured.
+
+Two faults were found this way and fixed before the walk above: an agent
+that wrote its files with a shell command showed no change at all (now the
+second source of a revision), and a check whose interpreter could not start
+was shown as passed (now "ran, outcome unread").
+
+**Automated, without graphics** (run on Windows; CI runs them on Linux): the
+order reducer against recorded and scripted logs, the three routes, the
+choreography, line assignment, late and repeated readings, the sample orders,
+footing and the shaft's plan, the strings in five languages, where an answer
+and a new order go, and the section without WebGL.
+
+**Not checked on a physical machine:** macOS and Linux desktops, the pointer
+capture in their shells (dragging and the arrow keys are the fallback), slow
+or integrated graphics hardware, and a thread placed on another computer.
+The backend routes need no display and no audio and are covered by tests; a
+headless server was not started for this.
+
 ## Open
 
 - The tool name `edit_file`, which some agents use, is not read as a file
@@ -220,4 +262,10 @@ person's place (`data/memory.ts`); no order restarts.
 - A page that needs other files beside it (a multi-file web app) does not run
   in the sealed frame; the bench then shows its files and the thread opens it.
 - The Factory has no sound.
+- The world casts no shadows, and its painted surfaces are soft at arm's
+  length. Contact between parts is exact; the light does not show it as well
+  as shadows would.
+- Starting an order by talking to the assistant was not run live for this
+  section (it would start a paid turn of the assistant); the path it takes,
+  the assistant's own conversation, has a test.
 - Terminal panes (the grid) have no orders here; only coding threads do.
