@@ -65,6 +65,10 @@ export interface AgentChatProvider {
   default_permission_mode: string;
   /** null for the API runner; else whether the vendor binary is on PATH. */
   cli_installed: boolean | null;
+  /** The display-safe identity shared by both Devin entries, when signed in. */
+  account_label?: string;
+  /** null when the Devin CLI could not answer its read-only status question. */
+  auth_signed_in?: boolean | null;
   /**
    * The Agentic IDE's registry key for the CLI this row runs ("claude",
    * "opencode", "glm", …) — "" on an API row, absent on an older backend.

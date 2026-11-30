@@ -651,6 +651,7 @@ export function LoginFlowBox({
   async function submit() {
     const value = code.trim();
     if (!value || sending) return;
+    if (flow.platform === "devin") setCode("");
     setSending(true);
     try {
       onFlow(await submitLoginFlowCode(flow.flow_id, value));
@@ -730,6 +731,7 @@ export function LoginFlowBox({
       {flow.code_expected && !flow.finished && (
         <div className="flex items-center gap-1.5">
           <input
+            type={flow.platform === "devin" ? "password" : "text"}
             value={code}
             onChange={(e) => setCode(e.target.value)}
             onKeyDown={(e) => {

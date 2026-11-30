@@ -37,7 +37,8 @@ beforeEach(() => {
       const url = String(input);
       const method = (init?.method ?? "GET").toUpperCase();
       calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
-      const list = () => ({ platforms: [{ platform: "claude", display_name: "Claude Code", active_account: "claude:two", accounts }] });
+      const platform = accounts[0]?.platform ?? "claude";
+      const list = () => ({ platforms: [{ platform, display_name: platform, active_account: platform === "devin" ? accounts[0]?.id : "claude:two", accounts }] });
       let body: unknown = {};
       if (url.startsWith("/api/agent-accounts/usage")) {
         body = {
@@ -95,5 +96,19 @@ describe("SubscriptionAccounts", () => {
   it("stays away for a CLI with a single login", () => {
     const { container } = render(<SubscriptionAccounts kind="antigravity" />);
     expect(container.innerHTML).toBe("");
+  });
+
+  it("shows Devin's one shared account and asks before signing in", async () => {
+    accounts = [account("devin:default", "Devin", "devin@example.com", { platform: "devin", connected: false })];
+    render(<SubscriptionAccounts kind="devin" />);
+    const row = await screen.findByTestId("subscription-account-row-devin:default");
+    expect(row.textContent).toContain("devin@example.com");
+    expect(screen.queryByTestId("subscription-account-add")).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: /devin@example.com/i }));
+    fireEvent.click(within(row).getByText("agent_accounts.sign_in"));
+    expect(screen.getByText("devin.account_shared")).toBeTruthy();
+    expect(calls.some((call) => call.url.includes("/login-flow"))).toBe(false);
+    fireEvent.click(screen.getByText("devin.account_continue"));
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/agent-accounts/devin%3Adefault/login-flow")).toBe(true));
   });
 });

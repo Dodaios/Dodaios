@@ -12455,6 +12455,9 @@
     "err_store_failed": "无法在这台电脑上保存密钥。"
   },
   "devin": {
+    "account_shared": "此登录由本 Dodaios 中的所有 Devin 和 Devin Cloud 对话共享。它们都将使用此账户及其额度。",
+    "account_continue": "继续登录",
+    "account_change": "更换账户",
     "nothing_sent": "没有向 Devin 发送任何内容。",
     "cancel": "取消",
     "stale": "在你做决定时情况已变化,请重新确认。",

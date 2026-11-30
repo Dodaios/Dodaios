@@ -12455,6 +12455,9 @@
     "err_store_failed": "Die Schlüssel ließen sich auf diesem Computer nicht speichern."
   },
   "devin": {
+    "account_shared": "Diese Anmeldung gilt für alle Devin- und Devin-Cloud-Threads in diesem Dodaios. Alle nutzen dieses Konto und dessen Guthaben.",
+    "account_continue": "Weiter zur Anmeldung",
+    "account_change": "Konto wechseln",
     "nothing_sent": "Nichts wurde an Devin gesendet.",
     "cancel": "Abbrechen",
     "stale": "Während deiner Entscheidung hat sich etwas geändert. Prüfe noch einmal.",

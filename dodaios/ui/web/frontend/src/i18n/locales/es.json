@@ -12455,6 +12455,9 @@
     "err_store_failed": "No se pudieron guardar las claves en este ordenador."
   },
   "devin": {
+    "account_shared": "Este inicio de sesión se comparte entre todas las conversaciones de Devin y Devin Cloud en este Dodaios. Todas usarán esta cuenta y sus créditos.",
+    "account_continue": "Continuar al inicio de sesión",
+    "account_change": "Cambiar cuenta",
     "nothing_sent": "No se envió nada a Devin.",
     "cancel": "Cancelar",
     "stale": "Algo cambió mientras decidías. Revísalo de nuevo.",

@@ -15,7 +15,7 @@ import { fetchAgentChatQueue, type AgentChatSession, type ApprovalDecision, type
 import { joinProviderOptions, planReturnMode, type ComposerDraft, type ProviderOption } from "@/store/agentChat";
 import { cn } from "@/lib/utils";
 import { effortLadder, snapEffort } from "@/lib/effortLadder";
-import { AccessPicker, AgentModelPicker, EffortPicker, modelsOf } from "./ThreadPickers";
+import { AccessPicker, AgentModelPicker, DevinInstallOffer, EffortPicker, canSubmitToProvider, modelsOf } from "./ThreadPickers";
 import { useRecalledMessages } from "./recalledMessages";
 import { MagicWordText } from "./MagicWordText";
 import { QueuedMessages } from "./QueuedMessages";
@@ -434,6 +434,12 @@ export function ThreadComposer({
   const cardRef = useRef<HTMLDivElement | null>(null);
   const t = useT();
 
+  useEffect(() => {
+    const refresh = () => void chat.getState().loadCatalog();
+    window.addEventListener("jarvis:devin-account-changed", refresh);
+    return () => window.removeEventListener("jarvis:devin-account-changed", refresh);
+  }, [chat]);
+
   const providers = useMemo(
     () => threadAgents(catalog ? joinProviderOptions(catalog.providers, connections) : []),
     [catalog, connections],
@@ -638,7 +644,7 @@ export function ThreadComposer({
       setProblem("");
       return;
     }
-    if (!clears && (!provider || !provider.connected)) {
+    if (!clears && !canSubmitToProvider(provider)) {
       setProblem(t("ide_threads.choose_connected_agent"));
       return;
     }
@@ -877,6 +883,7 @@ export function ThreadComposer({
           lockedProvider={agentLocked ? draft.provider : null} subagentModel={subagentModel}
           lockedHint={teamMember ? undefined : t("ide_threads.hint_after_turn")}
           onPick={(nextProvider, model) => void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model })} />
+        <DevinInstallOffer providers={providers} onInstalled={() => void chat.getState().loadCatalog()} />
         <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated
           onPick={(effort) => void pick({ effort })} onPickSpeed={(speed) => void pick({ speed })} />
         <AccessPicker provider={provider} draft={draft} separated

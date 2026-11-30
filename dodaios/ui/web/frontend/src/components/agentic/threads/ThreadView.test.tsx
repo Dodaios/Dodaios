@@ -402,6 +402,14 @@ describe("ThreadView", () => {
     expect(screen.getByText(/What should we build in/)).toBeTruthy();
   });
 
+  it("refreshes the thread picker after the shared Devin sign-in changes", async () => {
+    render(<ThreadView onScreen />);
+    await waitFor(() => expect(api.fetchAgentChatCatalog).toHaveBeenCalled());
+    const before = api.fetchAgentChatCatalog.mock.calls.length;
+    act(() => window.dispatchEvent(new Event("jarvis:devin-account-changed")));
+    await waitFor(() => expect(api.fetchAgentChatCatalog.mock.calls.length).toBeGreaterThan(before));
+  });
+
   it("opens the box while a Claude turn only waits for its background tasks, and sends straight to it", async () => {
     useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
     api.fetchAgentChatSessions.mockResolvedValue([sessionRow()]);

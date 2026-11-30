@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { Pause, Zap } from "lucide-react";
 import { brainValue, splitBrainValue } from "@/components/agentchat/AgentComposer";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
@@ -21,6 +21,29 @@ import { planReturnMode, type ComposerDraft, type ProviderOption } from "@/store
 
 /** One quiet control in the composer's toolbar: 28 px, medium weight, a lift on hover. */
 const TRIGGER = "h-7 w-auto max-w-[240px] gap-1.5 rounded-lg bg-transparent px-2.5 py-0 text-sm font-medium text-foreground-secondary hover:bg-secondary hover:text-foreground";
+const AgentInstallDialog = lazy(() => import("@/components/agentic/AgentInstallDialog").then((module) => ({ default: module.AgentInstallDialog })));
+
+/** Existing Devin threads must reach the account gate even after sign-out. */
+export function canSubmitToProvider(provider: ProviderOption | null): boolean {
+  return Boolean(provider && (provider.connected || (provider.agent === "devin" && provider.cli_installed === true)));
+}
+
+/** Both Devin rows share one binary, so one install action serves the picker. */
+export function DevinInstallOffer({ providers, onInstalled }: {
+  providers: ProviderOption[];
+  onInstalled: () => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  if (!providers.some((row) => row.id === "devin" && row.cli_installed === false)) return null;
+  return <>
+    <button type="button" data-testid="devin-install-offer" onClick={() => setOpen(true)}
+      className="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-secondary">
+      {t("ide_panes.picker.install")} Devin
+    </button>
+    {open && <Suspense fallback={null}><AgentInstallDialog agent="devin" displayName="Devin" onClose={() => { setOpen(false); onInstalled(); }} /></Suspense>}
+  </>;
+}
 
 /** The hairline between two toolbar controls. */
 function Separator() {
@@ -94,7 +117,7 @@ export function AgentModelPicker({
     // Whose model a row is, on a quiet second line under its name.
     const owner = (note?: string) => <span className="inline-flex min-w-0 items-center gap-1.5">
       <span className="inline-flex shrink-0 scale-[0.86]">{icon}</span>
-      <span className="truncate">{note ? `${agentName(provider)} · ${note}` : agentName(provider)}</span>
+      <span className="truncate">{[agentName(provider), provider.account_label, note].filter(Boolean).join(" · ")}</span>
     </span>;
     // Models switched off on the API Keys page stay out; the current pick stays.
     const current = provider.id === draft.provider ? draft.model : "";
@@ -123,7 +146,7 @@ export function AgentModelPicker({
   // The rail on the panel's left: one mark per coding agent, plus favourites.
   const sections = useMemo<BrainSection[]>(() => providers.map((provider) => ({
     id: provider.id,
-    family: provider.family,
+    family: provider.id === "devin-cloud" ? provider.id : provider.family,
     access: provider.keyless ? "local" : isApiRunner(provider.runner) ? "api" : "subscription",
     label: agentName(provider),
     icon: <ProviderMark provider={provider} />,

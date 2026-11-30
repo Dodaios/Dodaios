@@ -257,6 +257,13 @@ describe("agent-chat store surfaces", () => {
     expect(joinProviderOptions([{ ...provider, api_key_set: false }], [])[0].connected).toBe(false);
   });
 
+  it("marks both Devin rows connected only when their shared sign-in is ready", () => {
+    const row = { id: "devin", agent: "devin", runner: "devin-cli", keyless: true, cli_installed: true } as AgentChatProvider;
+    expect(joinProviderOptions([{ ...row, auth_signed_in: true }], [])[0].connected).toBe(true);
+    expect(joinProviderOptions([{ ...row, id: "devin-cloud", auth_signed_in: false }], [])[0].connected).toBe(false);
+    expect(joinProviderOptions([{ ...row, auth_signed_in: null }], [])[0].connected).toBe(false);
+  });
+
   it("counts a coding CLI the Agents tab has no card for as connected once installed", () => {
     // OpenCode, Kimi, GLM Coding Plan and the DeepSeek harness keep their own
     // login; the Agents tab has no card for them, and "no card" must not read

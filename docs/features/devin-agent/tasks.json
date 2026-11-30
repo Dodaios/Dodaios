@@ -272,8 +272,8 @@
         "dodaios/ui/web/frontend/src/components/agentic/AgentPicker.tsx",
         "dodaios/ui/web/frontend/src/views/apikeys/SubscriptionAccounts.tsx"
       ],
-      "file": "docs/features/devin-agent/tasks/t13-show-install-and-account-connection-in-the-ui.md",
-      "status": "todo"
+        "file": "docs/features/devin-agent/tasks/t13-show-install-and-account-connection-in-the-ui.md",
+        "status": "in_progress"
     },
     {
       "id": "T14",

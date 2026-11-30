@@ -9,8 +9,8 @@ files_hint: ["dodaios/ui/web/frontend/src/components/agentic/AgentPicker.tsx", "
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "in_progress"
+step: "UI and fake-driven tests implemented; desktop Dev preview pending"
 ---
 
 # T13 — Show install and account connection in the UI

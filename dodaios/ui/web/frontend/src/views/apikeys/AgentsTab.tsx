@@ -233,6 +233,9 @@ export function AgentsTab({
           }
         />
       </SettingsSection>
+      <SettingsSection title="Devin" plain data-testid="devin-shared-account">
+        <SubscriptionAccounts kind="devin" />
+      </SettingsSection>
       <MissionBilling providerName={providerName} />
     </div>
   );
