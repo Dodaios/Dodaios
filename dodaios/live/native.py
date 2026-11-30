@@ -224,7 +224,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         self._tools.ask_hangup = self._ask_voice_hangup
         try:
             if self._shares_desktop_voice:
-                claim(self.session_id)
+                claim(self)
             # Off the loop, like the GPT-Live start: it reads the whole conversation.
             self._initial_seed = await asyncio.to_thread(self._take_initial_context)
             settings = getattr(self._config.brain, "providers", {}).get(self.active_provider)
@@ -552,7 +552,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 }
             )
         finally:
-            unregister(self.session_id)
+            unregister(self.session_id, owner=self)
             self._notify_ended()
             self._closed.set()
 
@@ -854,7 +854,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         self._task_reports.clear()
         await self._publish_phase("idle")
         self._hangup_reason = reason
-        unregister(self.session_id)
+        unregister(self.session_id, owner=self)
         self._notify_ended()
         if self._tools is not None:
             await self._tools.close()

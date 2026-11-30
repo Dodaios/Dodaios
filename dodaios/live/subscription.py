@@ -219,7 +219,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             }
         )
 
-    async def _event(self, event: dict) -> None:
+    async def _event(self, event: dict, *, caption_epoch: int | None = None) -> None:
         kind = str(event.get("type", ""))
         if kind in {
             "session.input_transcript.delta",
@@ -227,7 +227,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             "session.input_transcript.done",
             "session.output_transcript.done",
         } and event.get("snapshot"):
-            await self._caption(event)
+            await self._caption(event, caption_epoch=caption_epoch)
             return
         if kind == "session.delegation.created":
             delegation = event.get("delegation") or {}
@@ -319,9 +319,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 if not self._closing:
                     await self.end(reason="provider_closed")
             return
-        await super()._event(event)
+        await super()._event(event, caption_epoch=caption_epoch)
 
-    async def _caption(self, event: dict) -> None:
+    async def _caption(self, event: dict, *, caption_epoch: int | None = None) -> None:
         assert self._ledger is not None and self._tools is not None
         role = "user" if event["type"].startswith("session.input_") else "assistant"
         segment = str(
@@ -383,7 +383,8 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 "end_ms": end,
             }
         )
-        if role == "assistant" and event.get("timestamp_source") == "source_audio":
+        if (role == "assistant" and event.get("timestamp_source") == "source_audio"
+                and caption_epoch in (None, self._playback_epoch)):
             await self._speech_timing(
                 caption, str(event.get("delta") or ""),
                 event.get("fragment_start_ms"), event.get("fragment_end_ms"),
