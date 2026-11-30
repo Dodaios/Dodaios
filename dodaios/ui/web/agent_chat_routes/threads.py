@@ -245,9 +245,7 @@ async def patch_session(
         fields["provider"] = picked
         if picked != existing.provider:
             fields["account_id"] = ""
-        # A provider change resets the vendor conversation: the new CLI cannot
-        # resume the old one's id.
-        fields["vendor_session"] = ""
+            fields["vendor_session"] = ""
     if body.model is not None:
         fields["model"] = body.model.strip()
     if body.effort is not None:

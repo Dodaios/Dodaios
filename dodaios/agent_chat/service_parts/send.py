@@ -648,9 +648,7 @@ class SendMixin(_HostBase):
                 on_steer=lambda writer, _sid=session_id, _tid=turn_id: self._set_steerer(
                     _sid, _tid, writer
                 ),
-                on_conversation=lambda vendor, _sid=session_id: self._keep_conversation(
-                    _sid, vendor
-                ),
+                on_conversation=lambda vendor: self._keep_conversation(session, vendor),
             )
         except BaseException as exc:
             try:
@@ -775,7 +773,7 @@ class SendMixin(_HostBase):
                 if control_runner is not None:
                     vendor = await control_runner(active_handle, text)
                     if vendor:
-                        self.store.update_session(session_id, vendor_session=vendor)
+                        self.store.keep_vendor_session(session, vendor)
                 elif runner == "brain":
                     async with self._brain_locks.setdefault(session_id, asyncio.Lock()):
                         await _s.run_brain_turn(
@@ -835,7 +833,7 @@ class SendMixin(_HostBase):
                         always_allowed=self.always_allowed(session_id),
                     )
                     if vendor and vendor != session.vendor_session:
-                        self.store.update_session(session_id, vendor_session=vendor)
+                        self.store.keep_vendor_session(session, vendor)
                 elif runner == "api" and _s.supports_api_runner(session.provider):
                     await _s.run_api_turn(active_handle, run_prompt)
                 else:

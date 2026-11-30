@@ -512,7 +512,7 @@ async def run_cli_turn(
     """
     t0 = time.perf_counter()
     session = handle.session
-    resume = session.vendor_session
+    resume = None if runner == "dsh-cli" else session.vendor_session or None
     if (
         resume
         and identity

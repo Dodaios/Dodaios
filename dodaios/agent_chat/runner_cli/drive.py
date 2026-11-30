@@ -418,9 +418,7 @@ async def _run_cli_once(
         and vendor_session
         and handle.control_service is not None
     ):
-        handle.control_service.store.update_session(
-            session.session_id, vendor_session=vendor_session
-        )
+        handle.control_service.store.keep_vendor_session(session, vendor_session)
     log.info("agent chat %s: %s argv=%s", handle.turn_id, runner, plan.argv[:6])
     started_at = time.time()
     tree = None

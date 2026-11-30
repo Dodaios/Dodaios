@@ -752,6 +752,9 @@ def _brain() -> Any | None:
     return runtime_refs.get_brain_manager()
 
 
+_TRANSCRIPT_HEADING = "## This conversation so far\n\n"
+
+
 async def identity_prompt(
     *,
     user_text: str,
@@ -778,10 +781,10 @@ async def identity_prompt(
         # A society agent's seat: ITS briefing is the identity. Jarvis' own
         # layers stay out so the CLI does not answer as Jarvis.
         parts.append(prompt_override.strip())
-        if resume is None and history:
+        if not resume and history:
             transcript = render_transcript(history)
             if transcript:
-                parts.append("## This conversation so far\n\n" + transcript)
+                parts.append(_TRANSCRIPT_HEADING + transcript)
         parts.append(SOCIETY_PREAMBLE)
         return "\n\n".join(parts)
     brain = _brain()
@@ -799,10 +802,10 @@ async def identity_prompt(
                 parts.append(turn_context.strip())
         except Exception:  # noqa: BLE001 — the addendum alone is still a working chat
             log.warning("agent chat: Dodaios' prompt layers unavailable this turn", exc_info=True)
-    if resume is None and history:
+    if not resume and history:
         transcript = _fresh_history_block(session_id, history)
         if transcript:
-            parts.append("## This conversation so far\n\n" + transcript)
+            parts.append(_TRANSCRIPT_HEADING + transcript)
     parts.append(SYSTEM_PREAMBLE)
     return "\n\n".join(parts)
 
@@ -980,9 +983,19 @@ def compact_identity(text: str, *, max_chars: int = COMPACT_MAX_CHARS) -> str:
     preamble = _preamble_of(text)
     head_room = max(0, max_chars - len(preamble) - 8)
     body = text[: -len(preamble)] if text.endswith(preamble) else text
-    body = body[:head_room].rstrip()
+    layers, heading, history = body.partition(_TRANSCRIPT_HEADING)
+    # Leave space for the latest exchange even when the briefing alone fills argv.
+    tail = ""
+    available = head_room - len(heading) - 2
+    if heading and available >= 4:
+        budget = available - min(len(layers), available // 2)
+        history = history.rstrip()
+        if len(history) > budget:
+            history = "…" + history[-(budget - 1):]
+        tail = "\n\n" + heading + history
+    body = layers[: head_room - len(tail)].rstrip()
     body = re.sub(r"\n[^\n]*$", "", body)  # do not cut a line in half
-    return f"{body}\n\n…\n\n{preamble}"
+    return f"{body}\n\n…{tail}\n\n{preamble}"
 
 
 #: A created agent's chat never ends (MASTERPLAN §2.10), but a vendor CLI's own

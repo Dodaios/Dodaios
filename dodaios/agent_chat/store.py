@@ -776,6 +776,18 @@ class AgentChatStore:
             ).fetchall()
         return [self._row_to_session(row) for row in rows]
 
+    def keep_vendor_session(self, session: AgentChatSession, vendor: str) -> None:
+        """Save a turn's resume id only while its provider still owns the chat."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE agent_chat_sessions SET vendor_session = ?, updated_ms = ? "
+                "WHERE session_id = ? AND provider = ? AND runtime = ? "
+                "AND cwd = ? AND computer_id = ?",
+                (vendor, now_ms(), session.session_id, session.provider, session.runtime,
+                 session.cwd, session.computer_id),
+            )
+            self._conn.commit()
+
     def reseat_session(self, session_id: str, *, provider: str, model: str) -> None:
         """Move a session onto another provider, leaving ``updated_ms`` alone.
 
