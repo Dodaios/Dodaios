@@ -209,3 +209,31 @@ def test_worker_recovery_advances_to_another_compute_mode(monkeypatch):
         for _ in range(3):
             engine._note_failure("timed out")
     assert attempts == [None, "int8_float16", "cpu"]
+
+
+def test_native_stdout_does_not_corrupt_the_worker_handshake():
+    import subprocess
+    import sys
+
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    # Exercise the worker entry point in its own process. A native write
+    # bypasses Python's sys.stdout and used to reach the pipe before ready.
+    script = """
+import os
+from dodaios.dictation import preview_worker
+
+def serve(stdin, replies, model, compute):
+    os.write(1, b'native diagnostic\\n')
+    preview_worker.write_message(replies, {'ready': True})
+    return 0
+
+preview_worker.serve = serve
+raise SystemExit(preview_worker.main())
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, check=True, timeout=10,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+    assert _messages_from(result.stdout) == [{"ready": True}]
+    assert "native diagnostic" in result.stderr.decode("utf-8")

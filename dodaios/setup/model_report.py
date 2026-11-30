@@ -114,10 +114,9 @@ def _whisper_cached(name: str) -> bool:
     network. Any failure (not cached, lib missing, odd cache layout) reads as
     "not present".
     """
-    from faster_whisper.utils import download_model
+    from dodaios.speech.local_models import whisper_model_cached
 
-    download_model(name, local_files_only=True)
-    return True
+    return whisper_model_cached(name)
 
 
 def _whisper_models_needed(cfg: Any) -> list[str]:

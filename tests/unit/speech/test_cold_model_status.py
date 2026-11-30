@@ -87,7 +87,7 @@ async def test_slow_status_disk_check_does_not_block_the_loop(monkeypatch):
     entered, release = threading.Event(), threading.Event()
     loop_thread = threading.get_ident()
 
-    def slow_check(spec):
+    def slow_check(spec, **kwargs):
         assert threading.get_ident() != loop_thread
         entered.set()
         assert release.wait(3)

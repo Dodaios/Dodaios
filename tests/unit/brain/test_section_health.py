@@ -138,7 +138,7 @@ async def test_every_catalog_provider_health_is_bound_to_its_exact_id(
     monkeypatch.setattr(
         provider_routes,
         "_local_runtime_payload",
-        lambda _spec: {"ready": True, "detail": "installed"},
+        lambda _spec, **_kwargs: {"ready": True, "detail": "installed"},
     )
 
     modality = ledger.modality_for_tier(spec.tier)

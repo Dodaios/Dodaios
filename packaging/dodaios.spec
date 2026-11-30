@@ -401,6 +401,9 @@ a = Analysis(
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
+    # The offline Whisper readiness probe reads the installed alias table as
+    # source, without importing the native engine on a settings poll.
+    module_collection_mode={"faster_whisper.utils": "pyz+py"},
     noarchive=False,
 )
 

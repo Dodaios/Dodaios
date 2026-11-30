@@ -310,3 +310,17 @@ def test_a_runtime_that_was_never_installed_leaves_no_note(
 
     assert local_models.runtime_load_failure("sherpa-onnx") is None
     assert local_models.runtime_installed("sherpa-onnx") is False
+
+
+def test_card_checkpoint_follows_the_active_engine_and_explicit_dictation_pin():
+    from dodaios.core.config import JarvisConfig
+
+    cfg = JarvisConfig()
+    assert local_models.whisper_card_model(cfg) == "large-v3"
+    cfg.stt.provider = "faster-whisper"
+    cfg.stt.model = "small"
+    assert local_models.whisper_card_model(cfg) == "small"
+    cfg.dictation.local_model = "large-v3-turbo"
+    assert local_models.whisper_card_model(cfg) == "large-v3-turbo"
+    cfg.dictation.local_engine = False
+    assert local_models.whisper_card_model(cfg) == "small"

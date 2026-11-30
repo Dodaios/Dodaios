@@ -37,6 +37,7 @@ outlive the app.
 from __future__ import annotations
 
 import json
+import os
 import struct
 import sys
 from typing import IO, Any
@@ -136,7 +137,13 @@ def serve(stdin: IO[bytes], stdout: IO[bytes], model_name: str, compute: str | N
 def main() -> int:
     model_name = sys.argv[1] if len(sys.argv) > 1 else "base"
     compute = sys.argv[2] if len(sys.argv) > 2 else None
-    return serve(sys.stdin.buffer, sys.stdout.buffer, model_name, compute)
+    # Native libraries can write directly to fd 1 during model construction.
+    # Keep a private handle to the parent's pipe before redirecting those
+    # diagnostics. Otherwise four bytes of log text become a frame length.
+    sys.stdout.flush()
+    with os.fdopen(os.dup(sys.stdout.fileno()), "wb") as replies:
+        os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+        return serve(sys.stdin.buffer, replies, model_name, compute)
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ import importlib.util
 import logging
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -226,8 +226,8 @@ def accelerator_status(runtime: str, *, requested_device: str) -> AcceleratorSta
         detail=(
             f"Runs on the GPU ({requested}) — verified with a real test run."
             if verified
-            else f"Runs on the GPU ({requested}); the libraries are installed and "
-            "the first load will confirm it."
+            else f"The GPU ({requested}) is requested and its libraries are present. "
+            "The first decode will check whether it works."
         ),
     )
 
@@ -463,8 +463,8 @@ def whisper_status(model: str) -> LocalModelStatus:
         )
     elif cache_issue == _WHISPER_NOT_DOWNLOADED:
         detail = (
-            f"The engine is installed, but the {model} model still has to be "
-            "downloaded (about 3 GB, once)."
+            f"The engine is installed, but the {model} model still has to be downloaded"
+            + (" (about 3 GB, once)." if model == WHISPER_VOICE_MODEL else ".")
         )
     elif cache_issue is not None:
         detail = f"The engine is installed, but the {model} model is not ready: {cache_issue}."
@@ -827,7 +827,25 @@ LOCAL_PROVIDERS: tuple[LocalProvider, ...] = (
 )
 
 
-def get_local_provider(provider_id: str) -> LocalProvider | None:
+def whisper_card_model(cfg: Any, *, dictation: Any = None) -> str:
+    """Respect a pinned worker checkpoint, then the active STT checkpoint."""
+    stt = getattr(cfg, "stt", None)
+    if dictation is None:
+        dictation = getattr(cfg, "dictation", None)
+    if getattr(dictation, "local_engine", True) and "local_model" in getattr(
+        dictation, "model_fields_set", ()
+    ):
+        pinned = str(getattr(dictation, "local_model", "") or "").strip()
+        if pinned:
+            return pinned
+    if getattr(stt, "provider", None) == "faster-whisper":
+        return str(getattr(stt, "model", "") or "").strip() or WHISPER_VOICE_MODEL
+    return WHISPER_VOICE_MODEL
+
+
+def get_local_provider(
+    provider_id: str, *, model_override: str | None = None
+) -> LocalProvider | None:
     """The catalog entry for *provider_id*, or None when it is not a local one.
 
     Callers branch on the RESULT (does this provider need a local runtime?),
@@ -836,6 +854,15 @@ def get_local_provider(provider_id: str) -> LocalProvider | None:
     """
     for entry in LOCAL_PROVIDERS:
         if entry.provider_id == provider_id:
+            if (
+                entry.runtime == "faster-whisper"
+                and model_override
+                and model_override != entry.model_id
+            ):
+                return replace(
+                    entry, model_id=model_override, model_label=f"Whisper {model_override}",
+                    download_size="",
+                )
             return entry
     return None
 
