@@ -76,7 +76,10 @@ lead's conversation, and a phone call starts from its own brief instead.
 messages win, one long message takes at most a quarter, and the summary keeps
 its own share. A transport passes the item on whole. The subscription route once
 kept only its first 800 characters, which left a call with the oldest lines
-only. The reasoning model that carries out actions receives more history. Older
+only. That route also accepts `instructions` without following them, so the same
+text goes out as the first start message with the `developer` role. The brief
+and the history share the limit (`core/live_limits.py`). The reasoning model
+that carries out actions receives more history. Older
 parts are found with `memory-search`. The log line "Live call starts with N
 earlier messages" gives the amount, never the words.
 

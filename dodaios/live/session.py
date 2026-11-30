@@ -848,7 +848,9 @@ class LiveVoiceSession:
             # (live 2026-11-10). Off the loop it costs nothing visible.
             self._initial_seed = await asyncio.to_thread(self._take_initial_context)
             if self._initial_seed:
-                config["input"] = seed_messages(self._initial_seed, [])
+                config["input"] = seed_messages(
+                    self._initial_seed, [], max_tokens=self._history_tokens()
+                )
 
             if self._closing:
                 return
@@ -1142,6 +1144,12 @@ class LiveVoiceSession:
             )
         except Exception:  # noqa: BLE001 — the start failure still propagates
             log.warning("Live start failure notice could not be sent", exc_info=True)
+
+    def _history_tokens(self) -> int:
+        """How much of the earlier conversation the speaking model receives."""
+        from dodaios.core.live_limits import HISTORY_TOKENS
+
+        return HISTORY_TOKENS
 
     def _take_initial_context(self) -> list[dict]:
         if not self._shares_desktop_voice:
@@ -1738,7 +1746,9 @@ class LiveVoiceSession:
             await asyncio.sleep(delay)
             await connection_permit()
             fragments = await asyncio.to_thread(self._ledger.transcript, self.session_id)
-            history = seed_messages(self._initial_seed + fragments, receipts)
+            history = seed_messages(
+                self._initial_seed + fragments, receipts, max_tokens=self._history_tokens()
+            )
             self._timeline_offset = max(self._last_end.values()) + 1
             self._past_voice_seconds = self._voice_seconds
             self._wire_seconds = 0.0

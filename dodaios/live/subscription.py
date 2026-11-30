@@ -11,6 +11,12 @@ from typing import Any
 from uuid import uuid4
 
 from dodaios.core.events import BrainTurnCompleted, BrainTurnStarted
+from dodaios.core.live_limits import (
+    BRIEF_TOKENS,
+    HISTORY_TOKENS,
+    START_TOKENS,
+    estimated_tokens,
+)
 from dodaios.core.model_selection import ModelSelection
 from dodaios.core.turn_language import resolve_output_language
 from dodaios.live.recovery import REASONING_HISTORY_TOKENS, seed_messages
@@ -89,6 +95,13 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         self._user_caption_segments: dict[str, None] = {}
         self._assistant_caption_segments: dict[str, None] = {}
         self._subscription_report_excluded_segments: set[str] = set()
+
+    def _history_tokens(self) -> int:
+        """This route sends its brief beside the history, within one limit."""
+        brief = estimated_tokens(str(self._base_session_config.get("instructions", "")))
+        # The route and a reconnect each add a sentence to the brief.
+        brief = min(brief + 100, BRIEF_TOKENS)
+        return min(HISTORY_TOKENS, START_TOKENS - brief)
 
     def _report_sent(self) -> None:
         self._report_state = "sent"

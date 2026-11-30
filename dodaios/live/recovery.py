@@ -7,6 +7,8 @@ import json
 import threading
 import time
 
+from dodaios.core.live_limits import HISTORY_TOKENS, START_MESSAGES, estimated_tokens
+
 _lock = threading.Lock()
 _next_connection = 0.0
 
@@ -21,26 +23,9 @@ _HISTORY_HEADER = (
     "Older parts are found with memory-search:\n"
 )
 
-# The provider takes at most 128 messages and 8,192 rendered tokens of history
-# (developers.openai.com/api/docs/guides/live-conversations) and refuses the
-# whole call above that, so the estimated budget keeps room below the limit.
-VOICE_HISTORY_TOKENS = 6_500
-# The reasoning model has no such limit. It resolves what "that one" means
+# The reasoning model has no start limit. It resolves what "that one" means
 # before it acts, so it sees far more than the speaking model.
 REASONING_HISTORY_TOKENS = 24_000
-_HISTORY_MESSAGES = 120
-_LETTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ")
-
-
-def _cost(text: str) -> int:
-    """A cautious size of ``text`` in half tokens, without a tokenizer.
-
-    Prose needs well under half a token per letter. Everything else (digits,
-    punctuation, escapes, other scripts) counts one token per UTF-8 byte, the
-    most a byte-level tokenizer can produce.
-    """
-    letters = sum(1 for char in text if char in _LETTERS)
-    return letters + 2 * (len(text.encode("utf-8")) - letters)
 
 
 async def connection_permit() -> None:
@@ -55,7 +40,7 @@ async def connection_permit() -> None:
 
 
 def seed_messages(
-    fragments: list[dict], receipts: list[dict], *, max_tokens: int = VOICE_HISTORY_TOKENS
+    fragments: list[dict], receipts: list[dict], *, max_tokens: int = HISTORY_TOKENS
 ) -> list[dict]:
     """Restore context as quoted data, never as a new unanswered user turn.
 
@@ -86,21 +71,20 @@ def seed_messages(
                 + json.dumps(receipts, ensure_ascii=True),
             }
         )
-    total = 2 * max_tokens
-    budget = total - _cost(_HISTORY_HEADER + "[]")
+    budget = max_tokens - estimated_tokens(_HISTORY_HEADER + "[]")
     opening = None
     if summary:
         opening = _fit_history_entry(
-            {"role": "user", "text": summary}, total // 6, keep_start=True
+            {"role": "user", "text": summary}, max_tokens // 6, keep_start=True
         )
-        budget -= _cost(opening + ",") if opening else 0
+        budget -= estimated_tokens(opening + ",") if opening else 0
     kept: list[str] = []
-    for message in reversed(messages[-_HISTORY_MESSAGES:]):
+    for message in reversed(messages[-START_MESSAGES:]):
         # One long answer must not push the rest of the conversation out.
-        quoted = _fit_history_entry(message, min(budget - _cost(","), total // 4))
+        quoted = _fit_history_entry(message, min(budget - 1, max_tokens // 4))
         if quoted is None:
             break
-        budget -= _cost(quoted + ",")
+        budget -= estimated_tokens(quoted + ",")
         kept.append(quoted)
     if opening:
         kept.append(opening)
@@ -122,8 +106,8 @@ def _fit_history_entry(
     ``keep_start`` keeps the beginning instead: a summary leads with its point.
     """
     text = message["text"]
-    # Every character costs at least one half token.
-    low, high = 1, min(len(text), max(0, budget))
+    # A character counts at least 0.4 tokens.
+    low, high = 1, min(len(text), max(0, budget) * 5 // 2)
     best = None
     while low <= high:
         size = (low + high) // 2
@@ -131,7 +115,7 @@ def _fit_history_entry(
         quoted = json.dumps(
             {"role": message["role"], "text": part}, ensure_ascii=False, separators=(",", ":")
         )
-        if _cost(quoted) <= budget:
+        if estimated_tokens(quoted) <= budget:
             best = quoted
             low = size + 1
         else:

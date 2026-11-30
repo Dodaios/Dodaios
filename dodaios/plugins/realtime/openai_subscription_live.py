@@ -21,6 +21,8 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from dodaios.core.live_limits import BRIEF_TOKENS, START_MESSAGES, clip_middle
+
 log = logging.getLogger(__name__)
 _jitter = random.SystemRandom()
 
@@ -41,7 +43,13 @@ SUBSCRIPTION_VOICES = (
     "vale",
 )
 # Above the largest history ``live.recovery.seed_messages`` builds for a call.
-MAX_HISTORY_BYTES = 16_000
+MAX_HISTORY_BYTES = 24_000
+# The service's own persona shows through a rule against "model or provider
+# names": one probe call answered "George, or simply ChatGPT in this app".
+_NAME_RULE = (
+    " Your only name is the one given above. ChatGPT is the name of the voice service, "
+    "never yours."
+)
 _MAX_SDP_BYTES = 256 * 1024
 _MAX_FRAME_BYTES = 1024 * 1024
 _MAX_SEEN_EVENTS = 8192
@@ -242,7 +250,7 @@ def _session_config(session: dict) -> dict:
     history = session.get("initial_items", session.get("input", []))
     initial: list[dict] = []
     remaining = MAX_HISTORY_BYTES
-    for item in reversed(history[-128:]):
+    for item in reversed(history[-START_MESSAGES:]):
         if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
             continue
         text = "".join(
@@ -272,6 +280,21 @@ def _session_config(session: dict) -> dict:
         )
         if remaining <= 0:
             break
+    # This route accepts ``instructions`` and does not follow them: a call
+    # whose instructions said "YOUR NAME IS GEORGE" introduced itself as
+    # ChatGPT, and a test rule given only there had no effect, while the same
+    # text as a developer message was followed (probe calls, 2026-11-30). It
+    # comes before the conversation, inside the same start limit.
+    brief = result["instructions"].strip()
+    if brief:
+        brief = clip_middle(brief + _NAME_RULE, BRIEF_TOKENS)
+        initial.append(
+            {
+                "type": "message",
+                "role": "developer",
+                "content": [{"type": "input_text", "text": brief}],
+            }
+        )
     if initial:
         result["initial_items"] = list(reversed(initial))
     return result
