@@ -9,8 +9,8 @@ files_hint: ["dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimel
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "in_progress"
+step: "Cloud notices and links tested; desktop Dev preview pending"
 ---
 
 # T16 — Render Cloud turn and Stop notices

@@ -20,7 +20,40 @@ function turn(blocks: TurnBlock[], status: TurnStatus = "done"): TurnItem {
 
 const show = (item: TurnItem) => render(<ThreadTimeline items={[item]} sessionId="s1" bottomInset={0} />);
 
+function devinNotice(kind: string, cloudUrl = "https://app.devin.ai/sessions/one"): NoticeItem {
+  return { type: "notice", id: kind, kind, text: "", agentName: "", agentId: "", status: "",
+    tsMs: Date.now(), data: { kind, cloud_url: cloudUrl }, resolved: "" };
+}
+
 afterEach(cleanup);
+
+describe("Devin Cloud notices", () => {
+  it("keeps the session link and warns that Stop may leave cloud credit running", () => {
+    render(<ThreadTimeline items={[devinNotice("devin_cloud_stop_warning")]} sessionId="s1" bottomInset={0} />);
+    const notice = screen.getByTestId("devin-cloud-notice");
+    expect(notice.textContent).toMatch(/may keep working|credit/i);
+    const link = screen.getByRole("link", { name: /Devin Cloud/i });
+    expect(link.getAttribute("href")).toBe("https://app.devin.ai/sessions/one");
+  });
+
+  it("does not render a dangerous session link", () => {
+    render(<ThreadTimeline items={[devinNotice("devin_cloud_still_working", "javascript:alert(1)")]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByTestId("devin-cloud-notice")).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("distinguishes a confirmed end from a quiet session and shows account limits", () => {
+    render(<ThreadTimeline items={[
+      devinNotice("devin_cloud_still_working"),
+      devinNotice("devin_cloud_end_confirmed"),
+      { ...devinNotice("devin_account_limit", ""), text: "No credit left" },
+    ]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByText(/may still be working/)).toBeTruthy();
+    expect(screen.getByText(/confirmed that this cloud session ended/)).toBeTruthy();
+    expect(screen.getByText(/No credit left/)).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: /Devin Cloud/i })).toHaveLength(2);
+  });
+});
 
 describe("thread work log", () => {
   it("folds a finished turn's work behind one line and opens it to one counted line per stretch", () => {
