@@ -5,7 +5,9 @@ applied, and reads the first move from the stream:
 
 * a task from the person's own lead turns names a row of ``lead_turns.db``;
   the CLI gets that row's system prompt and message exactly as recorded, with
-  the standing lines switched as the run's overlay says (:func:`lines.apply`);
+  the standing lines switched as the run's overlay says (:func:`lines.apply`).
+  Codex has the instructions inside the message (:func:`instructions`), and a
+  turn recorded without them cannot be replayed;
 * a seed task carries a request; the CLI gets it as the lead's message
   (``dodaios_harness.lead_message``, built under the run's overlay) on top of
   the lead's current input (``runner_cli.lead_model_input``).
@@ -65,7 +67,7 @@ class Platform:
     cli: str
     model: str
     effort: str = ""
-    #: The CLI's own version (``claude --version``).
+    #: The CLI's own version (``--version``).
     cli_version: str = ""
     #: A hash of the tool list the replay offers (``tool_list_digest``'s shape).
     tools: str = ""
@@ -86,6 +88,9 @@ class Platform:
         }
 
 
+#: The replayed CLIs that get the lead's instructions inside the message.
+IN_MESSAGE: Final[frozenset[str]] = frozenset({"codex-cli"})
+
 #: Runs one replay and returns the first move. Blocking.
 Driver = Callable[[LeadInput, Platform], Move]
 
@@ -103,6 +108,21 @@ class FirstMoveWorld:
     recorded: Callable[[int], Any] | None = None
     #: What the lead is given for a request today, built under the active overlay.
     seed_input: Callable[[str], LeadInput] | None = None
+
+
+def instructions(system: str, message: str) -> tuple[str, str]:
+    """The lead's instructions of a recorded turn, and its message without them.
+
+    On a CLI in :data:`IN_MESSAGE` they stand in front of the message, and only
+    when the conversation is new. A continued one had them in an earlier turn,
+    which the record does not hold: then there are none (``""``), and a replay
+    in a new conversation would run without them.
+    """
+    if system.strip():
+        return system, message
+    from dodaios.agent_chat.runner_cli import split_identity
+
+    return split_identity(message)
 
 
 def digest(text: str) -> str:
@@ -128,10 +148,13 @@ def _input(task: Task, world: FirstMoveWorld) -> LeadInput | str:
             return "the recorded turn is gone"
         if str(row.cli) != world.platform.cli:
             return f"recorded on {row.cli}; the lead runs on {world.platform.cli}"
-        message = lines.apply(str(row.message), lines.switches())
+        system, recorded = instructions(str(row.system), str(row.message))
+        if row.cli in IN_MESSAGE and not system:
+            return "recorded in a continued conversation, without the lead's instructions"
+        message = lines.apply(recorded, lines.switches())
         if message is None:
             return "the recorded message has no place for a line this arm puts back"
-        return LeadInput(str(row.system), message)
+        return LeadInput(system, message)
     utterance = str(task.payload.get("utterance") or "")
     if not utterance:
         return "the task names neither a recorded turn nor a request"
@@ -155,6 +178,7 @@ def run(task: Task, world: FirstMoveWorld) -> Measured:
     if refused:
         return Measured(0.0, tokens, refused, void=f"budget: {refused}")
     move = world.driver(found, world.platform)
+    world.budget.outcome(move.error)
     seat = f"{world.platform.cli}:{move.model or world.platform.model}"
     if not same_model(world.platform.model, move.model):
         why = f"the model changed: asked {world.platform.model}, answered {move.model}"
