@@ -65,13 +65,10 @@ from . import replay_tools
 from .first_move import LOADING_TOOLS, Move, tool_name
 from .lead_replay import LeadInput, Platform
 
-__all__ = ["MAX_SERVED", "RUNNERS", "ClaudeReplay", "Serve"]
+__all__ = ["MAX_SERVED", "ClaudeReplay", "Replay", "Serve"]
 
 log = logging.getLogger(__name__)
 
-#: The lead CLIs a replay can run. GLM's plan is Claude Code too, but bills its own
-#: key; it waits until its billing can be told apart from a per-token key.
-RUNNERS: Final[frozenset[str]] = frozenset({"claude-cli"})
 #: A replay that has not made its first move by then is a failed run.
 TIMEOUT_S: Final[float] = 180.0
 #: How often a running replay looks whether the night was halted.
@@ -129,8 +126,11 @@ def _lines(stream: IO[bytes], out: queue.Queue[bytes | None]) -> None:
 REPLAY_DENIED: Final[tuple[str, ...]] = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
 
-class ClaudeReplay:
-    """A :data:`~dodaios.rsi.bench.lead_replay.Driver` for Claude Code."""
+class Replay:
+    """What the replays of every lead CLI share: start, read, stop.
+
+    A subclass starts its CLI in :meth:`_replay` and hands the stream to :meth:`_follow`.
+    """
 
     def __init__(
         self,
@@ -160,6 +160,101 @@ class ClaudeReplay:
         #: True once the night is halted: a running replay is stopped at once.
         self.halted = halted
 
+    def __call__(self, lead: LeadInput, platform: Platform, serve: Serve | None = None) -> Move:
+        # One fixed, empty working folder: the CLI keys what it keeps per project by
+        # it, so a new folder per replay would leave a trail of them in its config.
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        self.cwd.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="replay-", dir=self.scratch))
+        try:
+            answers = None
+            if serve is not None:
+                answers = work / "answers"
+                answers.mkdir()
+            return self._replay(lead, platform, work, _Served(serve, answers))
+        except Exception as exc:  # broad-except: a failed replay is a void result, not a crash
+            log.info("replay: the CLI could not run", exc_info=True)
+            return Move(error=f"{type(exc).__name__}: {exc}"[:300])
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def _replay(
+        self, lead: LeadInput, platform: Platform, work: Path, served: _Served
+    ) -> Move:
+        """Run the CLI on ``lead`` and return its first move. ``work`` is removed afterwards."""
+        raise NotImplementedError
+
+    def _server_args(self, answers: Path | None) -> list[str]:
+        """The arguments of the replay's tool server, after its command."""
+        tail = [str(answers)] if answers is not None else []
+        return [*self.server[1:], str(self.tools_file), *tail]
+
+    def _server_path(self) -> str:
+        """The tool server's ``PYTHONPATH``: this replay's own code, not an installed copy."""
+        import dodaios
+
+        code = str(Path(dodaios.__file__).resolve().parent.parent)
+        return os.pathsep.join(p for p in (code, self.env.get("PYTHONPATH", "")) if p)
+
+    def _popen(self, argv: list[str], stdin: Any) -> subprocess.Popen[bytes]:
+        from dodaios.core.process_utils import child_argv, child_creationflags
+
+        # A replay runs while the person is away; it yields the CPU when they need it,
+        # and the CLI's own children (its tool server) inherit the lower priority.
+        flags = child_creationflags(background=True)
+        return subprocess.Popen(  # noqa: S603 - the CLI's own argv, built by the subclass
+            child_argv(argv, background=True),
+            cwd=self.cwd,
+            env=self.env,
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
+
+    def _follow(
+        self,
+        proc: subprocess.Popen[bytes],
+        found: _FirstMove,
+        read: Callable[[dict[str, Any]], None],
+        begin: Callable[[], None] | None = None,
+    ) -> Move:
+        """Give each JSON line of the CLI to ``read`` until ``found`` has its move; then stop it.
+
+        ``begin`` runs once the output is being read (it may write to the CLI).
+        """
+        out: queue.Queue[bytes | None] = queue.Queue()
+        threading.Thread(target=_lines, args=(proc.stdout, out), daemon=True).start()
+        try:
+            if begin is not None:
+                begin()
+            deadline = time.monotonic() + self.timeout_s
+            while found.move is None:
+                if self.halted is not None and self.halted():
+                    return Move(error=HALTED)
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return Move(error=f"no first move within {self.timeout_s:.0f} s")
+                try:
+                    raw = out.get(timeout=min(left, HALT_POLL_S))
+                except queue.Empty:  # nothing new yet: look at the halt and the deadline again
+                    continue
+                if raw is None:
+                    return found.ended(proc.poll())
+                try:
+                    obj = json.loads(raw.decode("utf-8", errors="replace"))
+                except ValueError:  # a line that is not JSON (a warning) says nothing of the move
+                    continue
+                if isinstance(obj, dict):
+                    read(obj)
+            return found.move
+        finally:
+            _stop(proc)
+
+
+class ClaudeReplay(Replay):
+    """A :data:`~dodaios.rsi.bench.lead_replay.Driver` for Claude Code."""
+
     def _flags(self, identity: Any, *, serving: bool = False) -> list[str]:
         """The lead's identity flags with the replay's own denials and permission mode.
 
@@ -186,26 +281,18 @@ class ClaudeReplay:
     def _argv(
         self, platform: Platform, work: Path, system_file: Path, answers: Path | None = None
     ) -> list[str]:
-        import dodaios
         from dodaios.agent_chat import dodaios_harness
         from dodaios.agent_chat.runner_cli import claude_argv_prefix
         from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
 
         prefix = self._prefix if self._prefix is not None else claude_argv_prefix()
-        # The server imports the code this replay runs on, not an installed copy.
-        code = str(Path(dodaios.__file__).resolve().parent.parent)
-        path = os.pathsep.join(p for p in (code, self.env.get("PYTHONPATH", "")) if p)
         config = {
             "mcpServers": {
                 MCP_TOOLS_SERVER_NAME: {
                     "type": "stdio",
                     "command": self.server[0],
-                    "args": [
-                        *self.server[1:],
-                        str(self.tools_file),
-                        *([str(answers)] if answers is not None else []),
-                    ],
-                    "env": {"PYTHONPATH": path},
+                    "args": self._server_args(answers),
+                    "env": {"PYTHONPATH": self._server_path()},
                 }
             }
         }
@@ -237,29 +324,8 @@ class ClaudeReplay:
             argv += ["--effort", effort]
         return [*argv, "--session-id", str(uuid.uuid4())]
 
-    def __call__(self, lead: LeadInput, platform: Platform, serve: Serve | None = None) -> Move:
-        # One fixed, empty working folder: the CLI keys what it keeps per project by
-        # it, so a new folder per replay would leave a trail of them in its config.
-        self.scratch.mkdir(parents=True, exist_ok=True)
-        self.cwd.mkdir(parents=True, exist_ok=True)
-        work = Path(tempfile.mkdtemp(prefix="replay-", dir=self.scratch))
-        try:
-            system_file = work / "system.md"
-            system_file.write_text(lead.system, encoding="utf-8")
-            answers = None
-            if serve is not None:
-                answers = work / "answers"
-                answers.mkdir()
-            argv = self._argv(platform, work, system_file, answers)
-            return self._run(argv, self.cwd, lead.message, _Served(serve, answers))
-        except Exception as exc:  # broad-except: a failed replay is a void result, not a crash
-            log.info("replay: the CLI could not run", exc_info=True)
-            return Move(error=f"{type(exc).__name__}: {exc}"[:300])
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-
-    def _run(
-        self, argv: list[str], work: Path, message: str, served: _Served | None = None
+    def _replay(
+        self, lead: LeadInput, platform: Platform, work: Path, served: _Served
     ) -> Move:
         from dodaios.agent_chat.runner_cli import (
             _ClaudeState,  # noqa: PLC2701 - the live chat's own stream state
@@ -267,58 +333,28 @@ class ClaudeReplay:
             claude_stream_input,
             translate_claude_line,
         )
-        from dodaios.core.process_utils import child_argv, child_creationflags
 
-        # A replay runs while the person is away; it yields the CPU when they need it,
-        # and the CLI's own children (its tool server) inherit the lower priority.
-        flags = child_creationflags(background=True)
-        proc = subprocess.Popen(  # noqa: S603 - the CLI's own argv, built above
-            child_argv(argv, background=True),
-            cwd=work,
-            env=self.env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            creationflags=flags,
-        )
-        out: queue.Queue[bytes | None] = queue.Queue()
-        reader = threading.Thread(target=_lines, args=(proc.stdout, out), daemon=True)
-        reader.start()
+        system_file = work / "system.md"
+        system_file.write_text(lead.system, encoding="utf-8")
+        argv = self._argv(platform, work, system_file, served.answers)
+        proc = self._popen(argv, subprocess.PIPE)
         state = _ClaudeState(turn_id="replay")
-        served = served or _Served(None, None)
         found = _FirstMove(served)
-        try:
+
+        def begin() -> None:
             assert proc.stdin is not None  # noqa: S101 - opened with PIPE above
-            proc.stdin.write((claude_control_init() + claude_stream_input(message)).encode())
+            proc.stdin.write((claude_control_init() + claude_stream_input(lead.message)).encode())
             proc.stdin.flush()
-            deadline = time.monotonic() + self.timeout_s
-            while found.move is None:
-                if self.halted is not None and self.halted():
-                    return Move(error=HALTED)
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    return Move(error=f"no first move within {self.timeout_s:.0f} s")
-                try:
-                    raw = out.get(timeout=min(left, HALT_POLL_S))
-                except queue.Empty:  # nothing new yet: look at the halt and the deadline again
-                    continue
-                if raw is None:
-                    return found.ended(proc.poll())
-                try:
-                    obj = json.loads(raw.decode("utf-8", errors="replace"))
-                except ValueError:  # a line that is not JSON (a warning) says nothing of the move
-                    continue
-                if not isinstance(obj, dict):
-                    continue
-                if obj.get("type") == "control_request":
-                    _answer(proc, obj, served)
-                    continue
-                found.line(obj)
-                for event in translate_claude_line(obj, state):
-                    found.event(event)
-            return found.move
-        finally:
-            _stop(proc)
+
+        def read(obj: dict[str, Any]) -> None:
+            if obj.get("type") == "control_request":
+                _answer(proc, obj, served)
+                return
+            found.line(obj)
+            for event in translate_claude_line(obj, state):
+                found.event(event)
+
+        return self._follow(proc, found, read, begin)
 
 
 class _Served:
@@ -326,7 +362,7 @@ class _Served:
 
     def __init__(self, serve: Serve | None, answers: Path | None) -> None:
         self._serve = serve
-        self._answers = answers
+        self.answers = answers
         self.keys: set[str] = set()
 
     def answer(self, name: str, args: Mapping[str, Any]) -> bool:
@@ -336,7 +372,7 @@ class _Served:
         server can be answered: the CLI runs its own tools itself.
         """
         tool = tool_name(name)
-        if self._serve is None or self._answers is None or tool == name:
+        if self._serve is None or self.answers is None or tool == name:
             return False
         key = replay_tools.call_key(tool, args)
         if key in self.keys:
@@ -347,7 +383,7 @@ class _Served:
         if found is None:
             return False
         text, error = found if isinstance(found, tuple) else (found, False)
-        path = self._answers / f"{key}.json"
+        path = self.answers / f"{key}.json"
         part = path.with_suffix(".part")
         blob = json.dumps({"text": text, "error": bool(error)}, ensure_ascii=False)
         part.write_text(blob, encoding="utf-8")
