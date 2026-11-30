@@ -59,21 +59,21 @@
 We introduce **Dodaios**, to our knowledge the first open-source desktop agent
 that improves itself by measurement on its user's own work, with nobody in
 the loop. Dodaios consists of three key components: 1) a **curriculum of its
-own** that turns the work you repeat, and the gaps in what it can measure,
+own** that turns both the work you repeat and the gaps in what it can measure
 into its next goal; 2) a **working loop** that briefs coding agents side by
 side, checks what they did and corrects it; and 3) an ever-growing **skill
-library** of skills, routines, notes and settings that held up. Around the
+library** of skills, routines, notes and settings that held up. Around these
 three sits a judge the agent cannot change. Every change Dodaios makes to
 itself is tested on tasks built from your own past work, and it stays only
-if it is better, or as good and cheaper. Dodaios talks to its models as black
+when it is better, or as good and cheaper. Dodaios talks to its models as black
 boxes, on the plans and keys you already have, so no model is trained or
 fine-tuned. Empirically, on a benchmark that anyone can rerun with one
 command, Dodaios cuts the memory text it adds to a prompt by 40 % with no
 measured loss of accuracy (0.815 → 0.926 on sealed tasks), wins accuracy
 back after each of three planted faults without help, and turns down 20 of
-the 24 changes its own learner proposed. It is also how Dodaios itself is built: one
-person directing coding agents has merged 1,393 pull requests into this
-repository, up to 488 in a single week.
+the 24 changes its own learner proposed. The same loop is how Dodaios itself
+is built: one person directing coding agents has merged 1,393 pull requests
+into this repository, up to 488 in a single week.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/results-learning.png" alt="Two plots. Left: recall accuracy on sealed tasks over six learning rounds, from four starting points. As shipped it rises from 0.815 to 0.926; from three planted faults it rises from 0.787 to 0.917, from 0.722 to 0.852 and from 0.611 to 0.778. Right: the 24 changes the learner proposed, the gain it saw on its practice tasks against the gain measured on tasks it never saw, each with its range. Four were admitted and twenty declined." width="880" />
@@ -85,7 +85,7 @@ repository, up to 488 in a single week.
 ## 1 Introduction
 
 Coding agents are good at one task. They are not lifelong learners. The
-hundredth task starts where the first one did, somebody has to say what comes
+hundredth task starts where the first one did: somebody has to say what comes
 next, and somebody has to watch the terminal until it is done.
 
 Consider how a good engineer works after joining your team. They (1) pick up
@@ -96,10 +96,10 @@ takes their word for it: their work is reviewed.
 
 Towards these goals we built Dodaios. It is one assistant on your computer
 that you talk or write to. It sets its own goals, directs many coding agents
-at once, and keeps what worked. The part that makes it more than a wrapper is
-the fourth one: a judge that measures whether a change to Dodaios made
-Dodaios better, on tasks from your own work, before the change may stay
-(Fig. 2). The impulse is the open-ended agent of Wang et al.,
+at once, and keeps what worked. What makes it more than a wrapper is a fourth
+part: a judge that measures whether a change to Dodaios made Dodaios better,
+on tasks from your own work, before the change may stay (Fig. 2). The
+inspiration is the open-ended agent of Wang et al.,
 [Voyager](https://arxiv.org/abs/2305.16291) (2023), which explored a game
 with a curriculum, a skill library and a loop that fed errors back. A game
 says at once whether a task is done. Daily work has no scoreboard, so
@@ -124,7 +124,7 @@ three days, the same habit on the same weekday for three weeks, the same
 correction twice. When a need crosses its threshold, Dodaios decides by
 itself what would take that work off you, and builds the smallest thing that
 does: a note, a skill, a routine or an agent. "Build nothing" is a valid
-answer. No card asks for your approval.
+answer. Nothing asks for your approval.
 
 **The gaps in what it can measure.** While you are away, Dodaios runs a
 learning round. It looks at what it cannot yet decide and sets itself the
@@ -147,7 +147,7 @@ threads and terminals in one window, in teams of two to eight, on your
 computer or on your own servers.
 
 Every order Dodaios gives a coding agent gets a verdict: how the run ended,
-whether it weakened a check, whether the change landed, what the
+whether it weakened a check, whether the change landed, and what the
 repository's checks say. Dodaios can wait for those checks and order fixes;
 it turns that on for a kind of work only after it measured that more runs
 pass. This is how your product gets built while you decide what it should
@@ -163,7 +163,8 @@ What held up is kept and used again.
 - **Notes to itself.** When a tool failed and a later call worked, Dodaios
   writes down how, and the note rides along in later prompts.
 - **Settings that passed the judge**: how much of its memory a message brings
-  up, which standing lines its prompt carries, how it steers coding agents.
+  up, which standing lines its prompt carries, and how it steers coding
+  agents.
 - **A memory of you** that you can read and edit, learned from what you said
   and backed by a quote of your own words.
 
@@ -179,12 +180,12 @@ of Dodaios that decides is a kernel that Dodaios cannot edit.
   learner has seen is never a task Dodaios is graded on.
 - **A gate with fixed rules.** A change goes in only when it is better on the
   deciding tasks, or as good and at least 5 % cheaper. Fewer than 30 tasks
-  decide nothing. Each group of tasks pays for twelve decisions, then it
+  decide nothing. Each group of tasks supports twelve decisions, then it
   needs new tasks.
 - **A second look.** Every change that went in is checked again in later
   rounds on other tasks, and taken back when it no longer pays.
 - **A registry.** It keeps the exact text from before each change and the
-  evidence it was let in on.
+  evidence that let the change in.
 
 "Better" has one meaning: Dodaios as it is now against Dodaios as it ships,
 on the same tasks, with the same model. A new model moves both sides alike,
@@ -197,12 +198,12 @@ approval, and no approval can replace a measurement. You keep two controls:
 ### 3.1 Setup
 
 **The reproducible benchmark.** The repository ships a seed suite: the memory
-of one invented person (150 memories) and 330 messages she might send. 60 of
-them need no memory, 40 ask for the newer of two facts, and 62 share more
-words with a wrong memory than with the right one. The score of a message is
-the share of the memories it needs that the model gets to see; a message
-that needs none scores 1 only when nothing is shown. The suite calls no
-model, so every number below is the same on every computer:
+of one invented person (150 memories) and 330 messages she might send. Of
+those, 60 need no memory, 40 ask for the newer of two facts, and 62 share
+more words with a wrong memory than with the right one. The score of a
+message is the share of the memories it needs that the model gets to see; a
+message that needs none scores 1 only when nothing is shown. The suite calls
+no model, so every number below is the same on every computer:
 
 ```bash
 python -m dodaios.rsi.bench                        # Dodaios as it ships
@@ -242,27 +243,26 @@ repair was proven better on 84 tasks: +11.9 points, range +2.0 to +21.0.
 
 **The judge is what makes it safe.** Across the four runs the learner
 proposed 24 changes, each of which looked like a gain or a saving on its
-practice tasks.
-The gate let in 4 and turned down 20 (Fig. 1b). When we remove the judge and
-apply every proposal of the first run, sealed accuracy is 0.889 instead of
-0.926 (a difference that is itself within the range of a suite this small).
-Taking everything the learner likes was not better than taking what was
-measured, and it is what lets a fault in. A proposal that is turned down is
-not asked again for 30 days.
+practice tasks. The gate let in 4 and turned down 20 (Fig. 1b). When we
+remove the judge and apply every proposal of the first run, sealed accuracy
+is 0.889 instead of 0.926 (a difference that is itself within the range of a
+suite this small). Taking everything the learner likes was not better than
+taking what was measured, and it is how a fault gets in. A proposal that is
+turned down is not asked again for 30 days.
 
 **It holds on real data.** On the maintainer's installation Dodaios built 476
 tasks by itself (199 for recall, 142 for briefs, 126 for coding, 9 for the
-first move); nobody wrote one by hand. One change passed the gate and
-stayed: as good on 54 tasks and 31 % cheaper, and it held again on 21 new
-tasks. On 35 sealed tasks the memory text per message fell from 143 to 122
-tokens, and accuracy stood at 0.500 against 0.357 as shipped (range -5.5 to
-+32.0 points, so not proven yet). Five further proposals were turned down.
+first move); nobody wrote one by hand. One change passed the gate and stayed:
+as good on 54 tasks and 31 % cheaper, and it held again on 21 new tasks. On
+35 sealed tasks the memory text per message fell from 143 to 122 tokens, and
+accuracy stood at 0.500 against 0.357 as shipped (range -5.5 to +32.0 points,
+so not proven yet). Five further proposals were turned down.
 
 **It serves the person it works for.** Dodaios scores every turn of its lead
 conversation from what happened next: did the turn finish, did a tool fail,
 did the person correct it, ask again or undo it. Over 303 real turns in 12
 rated weeks the lifetime score is 89.3 %. When Dodaios states how sure it is,
-it is right about as often as it says: 29 scored predictions, Brier score
+it is right about as often as it claims: 29 scored predictions, Brier score
 0.065.
 
 **It ships.** Dodaios is built with coding agents that one person directs.
@@ -283,7 +283,7 @@ merge queue.
 **Small benchmarks prove only large effects.** On 54 sealed tasks a gain of
 11 points still has a range that includes zero. A real installation needs
 about 120 deciding tasks before "as good and cheaper" can be shown at a true
-difference of zero, and one person's use makes tasks slowly.
+difference of zero, and one person's use builds tasks slowly.
 
 **One area has decided so far.** The first move on a request and the brief
 for a coding agent have a check and tasks, but too few tasks from real use
