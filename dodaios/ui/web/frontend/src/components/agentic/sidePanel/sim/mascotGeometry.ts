@@ -11,7 +11,7 @@ import type { MascotSpec } from "./mascotSpecs";
  * glyph stays where it sits on its tile.
  */
 
-/** The side of every shipped mark's view box. */
+/** Default side of the older square marks' view boxes. */
 const VIEW = 24;
 /** How thick a figure is, in the file's units, and how far a relief stands out. */
 const DEPTH = 5;
@@ -36,12 +36,12 @@ export interface MascotSolid {
 }
 
 /** Lay the file over the solid: one flat projection, so the sides take the colour of the edge. */
-function projectPicture(geometry: BufferGeometry): void {
+function projectPicture(geometry: BufferGeometry, width: number, height: number): void {
   const position = geometry.getAttribute("position");
   const uv = new Float32Array(position.count * 2);
   for (let index = 0; index < position.count; index += 1) {
-    uv[index * 2] = position.getX(index) / VIEW;
-    uv[index * 2 + 1] = 1 - position.getY(index) / VIEW;
+    uv[index * 2] = position.getX(index) / width;
+    uv[index * 2 + 1] = 1 - position.getY(index) / height;
   }
   geometry.setAttribute("uv", new BufferAttribute(uv, 2));
 }
@@ -53,39 +53,42 @@ function solidColour(fill: unknown): string | null {
 /** Build the solid for one mark. The caller keeps it: the result is not cached here. */
 export function buildMascot(spec: MascotSpec): MascotSolid {
   const { paths } = new SVGLoader().parse(spec.svg);
+  const width = spec.view?.width ?? VIEW;
+  const height = spec.view?.height ?? VIEW;
+  const unitScale = height / VIEW;
   const parts: MascotPart[] = [];
   const relief = new Set(spec.relief ?? []);
   for (const index of [...spec.body, ...relief]) {
     const path = paths[index];
     if (!path) continue;
     const raised = relief.has(index);
-    const depth = DEPTH + (raised ? 2 * RELIEF : 0);
+    const depth = (DEPTH + (raised ? 2 * RELIEF : 0)) * unitScale;
     const geometry = new ExtrudeGeometry(SVGLoader.createShapes(path), {
       depth,
       bevelEnabled: true,
-      bevelThickness: BEVEL,
-      bevelSize: BEVEL * 0.8,
+      bevelThickness: BEVEL * unitScale,
+      bevelSize: BEVEL * 0.8 * unitScale,
       // The bevel grows the outline; taking it back keeps the mark's own size.
-      bevelOffset: -BEVEL * 0.8,
+      bevelOffset: -BEVEL * 0.8 * unitScale,
       bevelSegments: 2,
       curveSegments: 14,
     });
     geometry.translate(0, 0, -depth / 2);
-    projectPicture(geometry);
+    projectPicture(geometry, width, height);
     parts.push({ geometry, fill: solidColour((path.userData as { style?: { fill?: unknown } } | undefined)?.style?.fill), eye: false });
   }
   for (const eye of spec.eyes ?? []) {
-    const geometry = new BoxGeometry(eye.width, eye.height, DEPTH * 0.55);
+    const geometry = new BoxGeometry(eye.width, eye.height, DEPTH * 0.55 * unitScale);
     geometry.translate(eye.x + eye.width / 2, eye.y + eye.height / 2, 0);
     parts.push({ geometry, fill: null, eye: true });
   }
 
   // The file's y runs down and its origin is a corner: turn it upright,
   // centre it and stand it on the floor.
-  const scale = MASCOT_HEIGHT_M / VIEW;
+  const scale = MASCOT_HEIGHT_M / height;
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxZ = 0;
   for (const part of parts) {
-    part.geometry.translate(-VIEW / 2, -VIEW / 2, 0);
+    part.geometry.translate(-width / 2, -height / 2, 0);
     part.geometry.rotateX(Math.PI);
     part.geometry.scale(scale, scale, scale);
     part.geometry.computeBoundingBox();

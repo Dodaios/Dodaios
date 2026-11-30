@@ -3,6 +3,7 @@ import deepseekSvg from "@/assets/providers/deepseek.svg?raw";
 import claudeCodeSvg from "@/assets/agents/claude-code.svg?raw";
 import codexSvg from "@/assets/agents/codex.svg?raw";
 import cursorSvg from "@/assets/agents/cursor.svg?raw";
+import devinSvg from "@/assets/agents/devin.svg?raw";
 import grokBuildSvg from "@/assets/agents/grok-build.svg?raw";
 import kimiSvg from "@/assets/agents/kimi.svg?raw";
 import opencodeSvg from "@/assets/agents/opencode.svg?raw";
@@ -29,7 +30,7 @@ import zaiSvg from "@/assets/agents/zai.svg?raw";
  */
 export type MascotPaint = "ink" | "flat" | "picture";
 
-/** A rectangle in the file's own units (its 24-unit view box). */
+/** A rectangle in the file's own units. */
 export interface MascotRect {
   x: number;
   y: number;
@@ -40,6 +41,8 @@ export interface MascotRect {
 export interface MascotSpec {
   /** The file's text, as shipped. */
   svg: string;
+  /** Source view box dimensions; omitted for the usual 24-unit square. */
+  view?: { width: number; height: number };
   paint: MascotPaint;
   /** Which paths of the file are the figure's body, by their order in it. */
   body: readonly number[];
@@ -72,6 +75,7 @@ export const MASCOT_SPECS: Record<string, MascotSpec> = {
   // A white tile with the gradient glyph standing out of it.
   codex: { svg: codexSvg, paint: "picture", body: WHOLE, relief: [1] },
   cursor: { svg: cursorSvg, paint: "ink", body: WHOLE },
+  devin: { svg: devinSvg, paint: "ink", body: WHOLE, view: { width: 71, height: 80 } },
   "deepseek-harness": { svg: deepseekSvg, paint: "flat", body: WHOLE },
   glm: { svg: zaiSvg, paint: "ink", body: WHOLE },
   "grok-build": { svg: grokBuildSvg, paint: "ink", body: WHOLE },

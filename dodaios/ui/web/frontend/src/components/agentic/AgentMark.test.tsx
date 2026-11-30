@@ -10,6 +10,7 @@ import antigravityLogo from "@/assets/providers/antigravity.svg?url";
 import claudeLogo from "@/assets/agents/claude-code.svg?url";
 import deepseekLogo from "@/assets/providers/deepseek.svg?url";
 import codexLogo from "@/assets/agents/codex.svg?url";
+import devinLogo from "@/assets/agents/devin.svg?url";
 import grokBuildLogo from "@/assets/agents/grok-build.svg?url";
 
 afterEach(cleanup);
@@ -39,6 +40,7 @@ describe("AgentMark", () => {
     ["kimi", kimiLogo],
     ["opencode", opencodeLogo],
     ["glm", zaiLogo],
+    ["devin", devinLogo],
   ])("draws the single-colour %s glyph in the theme's own ink", (agent, file) => {
     // A mono glyph is a mask over the text ink: neutral monochrome that follows
     // light/dark by itself, never a palette colour of ours.
