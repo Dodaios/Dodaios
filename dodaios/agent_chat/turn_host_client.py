@@ -476,6 +476,10 @@ class TurnHostClient:
             raise ConnectionError("The turn host is not connected.")
         try:
             await self._writer.drain()
+            # The host handles requests in order. Replaying another long turn
+            # can hold up this reply even while both CLIs keep working.
+            if frame["op"] == "attach":
+                return await future
             return await asyncio.wait_for(future, timeout=REQUEST_TIMEOUT_S)
         except TimeoutError as exc:
             raise ConnectionError("The turn host did not answer in time.") from exc
@@ -584,6 +588,9 @@ class TurnHostClient:
         with contextlib.suppress(Exception):
             self._writer.close()
         self._reader_task.cancel()
+        for future in self._futures.values():
+            if not future.done():
+                future.set_exception(ConnectionError("The client detached from the turn host."))
 
 
 # --------------------------------------------------------------- discovery
