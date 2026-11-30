@@ -9,8 +9,8 @@ files_hint: ["dodaios/agent_chat/devin_watch.py", "dodaios/agent_chat/parked_wor
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "done"
+step: "COMMIT"
 ---
 
 # T09 — Watch a quiet Cloud relay
@@ -79,8 +79,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `dodaios/agent_chat/devin_watch.py`, `dodaios/agent_chat/parked_work.py`.
-- [ ] Add fake-driven tests for AC-11b, AC-12c, AC-16b and inspect its negative branches.
+- [x] Make the scoped change in `dodaios/agent_chat/devin_watch.py`, `dodaios/agent_chat/parked_work.py`.
+- [x] Add fake-driven tests for AC-11b, AC-12c, AC-16b and inspect its negative branches.
 
 ## Edge cases
 
@@ -91,5 +91,12 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-11b, AC-12c, AC-16b pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-11b, AC-12c, AC-16b pass and the relevant screen states or API responses match their manifest.
+- [x] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+
+## Deviation from ADR-0006, for the owner
+
+A message sent while a relay is watched closes that relay without cancelling
+anything and reloads the same cloud session, instead of sending the prompt into
+the open relay mid-turn. AC-11b holds (same session, never a second one), and
+answers the thread has not shown are filled in from the reload.

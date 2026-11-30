@@ -342,8 +342,8 @@ class AcpTurn:
                 await self._on_agent_request(obj, method, io)
             elif method == "session/update":
                 params = obj.get("params") if isinstance(obj.get("params"), dict) else {}
-                if not self._replaying:
-                    await self._on_update(params, io)
+                handle = self.on_replayed if self._replaying else self._on_update
+                await handle(params, io)
             return
         if "id" in obj:
             rid = obj.get("id")
@@ -429,6 +429,9 @@ class AcpTurn:
     ) -> list[tuple[str, dict[str, Any]]]:
         """Settings to apply, in order, between opening the session and the prompt."""
         return []
+
+    async def on_replayed(self, params: dict[str, Any], io: AcpIO) -> None:
+        """One update of the history ``session/load`` replays; not shown by default."""
 
     async def sync(self, io: AcpIO) -> None:
         """Called on every watch tick while the turn runs."""

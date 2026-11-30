@@ -232,6 +232,19 @@ async def _acp_tick(acp: Any, io: Any) -> None:
     await acp.sync(io)
 
 
+async def _follow_relay(handle: TurnHandle, plan: CliPlan, driving: Any) -> _Outcome:
+    """Run the CLI to its end, or hand a quiet cloud relay to its watcher."""
+    from dodaios.agent_chat import devin_watch
+
+    return await devin_watch.follow(
+        handle,
+        plan.acp,
+        driving,
+        keep=_linger,
+        still_working=lambda vendor: _Outcome("done", None, {}, None, vendor),
+    )
+
+
 async def _codex_model_ladder(handle: TurnHandle) -> list[str] | None:
     """The picked Codex model's effort levels; None when its catalog lacks it."""
     wanted = handle.session.model
@@ -532,7 +545,7 @@ async def _run_cli_once(
             proc = await _rc._spawn_child(plan, cwd, tree, runner)
             if isinstance(proc, _Outcome):
                 return proc
-    outcome = await _rc._drive_cli(
+    driving = _rc._drive_cli(
         handle,
         proc,
         plan,
@@ -543,6 +556,7 @@ async def _run_cli_once(
         tree=tree,
         bridge=bridge,
     )
+    outcome = await _follow_relay(handle, plan, driving)
     if moved is not None:
         from dodaios.agent_chat import remote_thread_sync
 

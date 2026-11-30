@@ -8,6 +8,9 @@ Environment:
 
 * ``FAKE_ACP_PROMPT_ERROR`` — refuse every prompt with this message.
 
+A prompt containing ``QUIET`` streams ``starting``, says nothing for
+``FAKE_ACP_QUIET_S`` seconds, then streams ``finished later`` and ends.
+
 * ``FAKE_ACP_STORE`` — JSON file holding known session ids and their prompt
   history, so ``session/load`` works across processes like a real runtime.
 * ``FAKE_ACP_LOG`` — optional file every received frame is appended to.
@@ -131,6 +134,13 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
     _save_store(store)
     if refusal := os.environ.get("FAKE_ACP_PROMPT_ERROR"):
         _send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": refusal}})
+        return
+    if "QUIET" in text:
+        _text(session_id, "starting")
+        _update(session_id, {"sessionUpdate": "usage_update", "used": 1, "size": 1000})
+        time.sleep(float(os.environ.get("FAKE_ACP_QUIET_S", "1")))
+        _text(session_id, "finished later")
+        _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     if "EOF_PARTIAL" in text:
         _text(session_id, "partial only")

@@ -7,6 +7,8 @@ cannot be guaranteed, nothing is sent.
 
 from __future__ import annotations
 
+import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Final
 from urllib.parse import urlsplit
@@ -59,6 +61,21 @@ class DevinThreadSettings:
 
     def folder(self) -> str:
         return str(getattr(self._handle.session, "cwd", "") or "")
+
+    def stop_requested(self) -> bool:
+        return bool(self._handle.cancel.is_set())
+
+    def shown_answers(self) -> list[str]:
+        """Every answer the thread has stored, cleared ones included."""
+        store = getattr(self._handle.control_service, "store", None)
+        if store is None:
+            return []
+        events = store.list_events(self._handle.session.session_id, include_cleared=True)
+        return [
+            str(event["payload"].get("text") or "")
+            for event in events
+            if event["kind"] == "assistant_text"
+        ]
 
     def cloud_session_opened(self, cloud_session_id: str, url: str) -> None:
         """Keep the thread's cloud session; a new one has no confirmed end yet."""
@@ -205,14 +222,72 @@ class DevinAcpTurn(AcpTurn):
     _link: str = field(default="", init=False)
     #: ``(cloud session, link)`` as last saved on the thread.
     _recorded: tuple[str, str] = field(default=("", ""), init=False)
+    #: When the last message was handled, and how many are being handled.
+    _last_news: float = field(default_factory=time.monotonic, init=False)
+    _handling: int = field(default=0, init=False)
+    #: Answers a reloaded cloud session replays, one string per message.
+    _replayed: list[str] = field(default_factory=lambda: [""], init=False)
+
+    @property
+    def link(self) -> str:
+        return self._link
+
+    def quiet_for(self) -> float:
+        """Seconds without news since the task went out; 0 while handling one."""
+        if not self._prompted or self._handling or self.saw_result:
+            return 0.0
+        return time.monotonic() - self._last_news
+
+    def tool_running(self) -> bool:
+        # A cloud session sets its own pace: silence is never a stall.
+        if self.cloud and self.acp_session:
+            return True
+        return AcpTurn.tool_running(self)
+
+    def cancel_frame(self) -> dict[str, Any] | None:
+        # Closing the relay must leave the cloud reply running: only Stop cancels it.
+        if self.cloud and not (self.thread and self.thread.stop_requested()):
+            return None
+        return AcpTurn.cancel_frame(self)
 
     async def on_message(self, obj: dict[str, Any], io: AcpIO) -> None:
-        if self.cloud:
-            self._link = _session_link(obj) or self._link
-        await AcpTurn.on_message(self, obj, io)
-        if self.cloud:
+        if not self.cloud:
+            await AcpTurn.on_message(self, obj, io)
+            return
+        self._link = _session_link(obj) or self._link
+        self._handling += 1
+        try:
+            await AcpTurn.on_message(self, obj, io)
             await self._record_cloud(io)
             await self._show_account_limit(io)
+        finally:
+            self._handling -= 1
+            self._last_news = time.monotonic()
+
+    async def on_replayed(self, params: dict[str, Any], io: AcpIO) -> None:
+        if not self.cloud:
+            return
+        update = _object(params.get("update"))
+        if update.get("sessionUpdate") != "agent_message_chunk":
+            self._replayed.append("")
+            return
+        self._replayed[-1] += str(_object(update.get("content")).get("text") or "")
+
+    async def _show_missed(self, io: AcpIO) -> None:
+        """Answers the session gave while no relay was reading it."""
+        replayed, self._replayed = self._replayed, [""]
+        if self.thread is None or not any(text.strip() for text in replayed):
+            return
+        shown = self.thread.shown_answers()
+        for text in replayed:
+            if not text.strip() or any(text.strip() in old for old in shown):
+                continue
+            payload = {
+                "turn_id": self.turn_id,
+                "message_id": f"acp-{self.turn_id}-{uuid.uuid4().hex[:8]}",
+                "text": text,
+            }
+            await io.emit(make_event("assistant_text", payload))
 
     async def session_setup(self, result: dict[str, Any], io: AcpIO) -> list[_Request]:
         thread = self.thread
@@ -221,6 +296,7 @@ class DevinAcpTurn(AcpTurn):
         if self.cloud:
             # Saved before the task goes out: a crash must not lose the session.
             await self._record_cloud(io)
+            await self._show_missed(io)
             return await self._cloud_setup(thread, result, io)
         self._control = _mode_control(result)
         mode = await self._usable_mode(thread, thread.mode(), io)
