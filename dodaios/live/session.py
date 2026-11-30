@@ -241,10 +241,10 @@ class LiveVoiceSession:
         """
         return self._surface != PHONE_SURFACE
 
-    def _claim_voice_slot(self, step: Any, *args: Any) -> None:
+    def _claim_voice_slot(self, step: Any) -> None:
         """Claim or register the one desk voice slot; a phone call takes none."""
         if self._shares_desktop_voice:
-            step(*(args or (self.session_id,)))
+            step(self)
 
     @property
     def active_provider(self) -> str:
@@ -904,7 +904,7 @@ class LiveVoiceSession:
             )
             from dodaios.live.runtime import register
 
-            self._claim_voice_slot(register, self)
+            self._claim_voice_slot(register)
             # The started session is the Realtime tab's evidence; its status
             # dot never opens a (billed) session of its own.
             health_ledger.record_success(
@@ -1062,6 +1062,9 @@ class LiveVoiceSession:
             **({"epoch": epoch} if self._output_transport() == "timed_pcm" else {}),
         })
         return epoch
+
+    def _is_current_output_caption(self, role: str, epoch: int | None) -> bool:
+        return role == "assistant" and epoch in (None, self._playback_epoch)
 
     async def _speech_timing(self, caption: Any, delta: str, start: object, end: object) -> None:
         from dodaios.live.playback import (
@@ -1275,20 +1278,10 @@ class LiveVoiceSession:
                 await self._connection.close()
 
     async def _pump(self) -> None:
+        from dodaios.live.receive import receive_events
+
         try:
-            while not self._closed.is_set():
-                try:
-                    event = await self._connection.receive()
-                except Exception:
-                    # Shutdown is quiet; active failures enter reporting recovery.
-                    if self._closing:
-                        return
-                    self._had_unconfirmed_wire = True
-                    if await self._wait_for_connection():
-                        continue
-                    return
-                self._note_startup_event(event)
-                await self._event(event)
+            await receive_events(self)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -1306,7 +1299,7 @@ class LiveVoiceSession:
         finally:
             from dodaios.live.runtime import unregister
 
-            unregister(self.session_id)
+            unregister(self.session_id, owner=self)
             self._notify_ended()
             self._closed.set()
 
@@ -1321,7 +1314,7 @@ class LiveVoiceSession:
             elif kind in {"session.output_transcript.delta", "session.output_transcript.done"}:
                 self._startup_timing.mark("first_output_transcript")
 
-    async def _event(self, event: dict) -> None:
+    async def _event(self, event: dict, *, caption_epoch: int | None = None) -> None:
         assert self._ledger is not None and self._tools is not None
         kind = event.get("type", "")
         self._note_startup_event(event)
@@ -1372,7 +1365,7 @@ class LiveVoiceSession:
                     "end_ms": fragment.end_ms,
                 }
             )
-            if role == "assistant" and current:
+            if current and self._is_current_output_caption(role, caption_epoch):
                 await self._speech_timing(
                     caption, delta, event.get("start_ms"), event.get("end_ms")
                 )
@@ -2134,7 +2127,7 @@ class LiveVoiceSession:
         self._clear_media_levels()
         from dodaios.live.runtime import unregister
 
-        unregister(self.session_id)
+        unregister(self.session_id, owner=self)
         self._closing = True
         self._notify_ended()
         opening = self._opening_task
