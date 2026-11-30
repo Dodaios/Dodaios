@@ -129,6 +129,7 @@ async def cancel_turn(session_id: str, request: Request) -> dict[str, Any]:
         # One Stop for the conversation: the answers being written beside the
         # main thread stop with it (the chat shows no control of their own).
         sides = await side_threads.stop_all(svc, session_id)
+    cancelled = await svc.stop_cloud_relay(session_id) or cancelled
     if not cancelled and not sides and svc.parked_work.stop(session_id):
         # Nothing is answering, so the stop means the requests still waiting
         # for their agents: their results no longer continue here. The agents'

@@ -440,6 +440,9 @@ async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
     await svc.controls.pause(session_id, "Session deleted")
     # No request of a deleted chat may come back as a turn.
     svc.parked_work.stop(session_id)
+    from dodaios.agent_chat import devin_watch
+
+    devin_watch.close(session_id)
     await svc.controls._clear_saved_native(session_id)
     await svc.discard_credential_requests(session_id)
     if not svc.store.delete_session(session_id):

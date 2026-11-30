@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import normalize_permission
-from dodaios.agent_runtimes.acp import AcpIO, AcpTurn
+from dodaios.agent_runtimes.acp import SESSION_REQUEST_ID, AcpIO, AcpTurn
 
 _SAFEST_MODE: Final[str] = "ask"
 _NO_SAFE_MODE: Final[str] = "Devin offered no mode Dodaios can apply, so nothing was sent."
@@ -34,6 +34,19 @@ _ACCOUNT_LIMIT: Final[tuple[str, ...]] = (
     "subscription",
     "cloud access",
     "upgrade your plan",
+)
+
+#: Words in a refused reload that mean Devin no longer has the session.
+_SESSION_GONE: Final[tuple[str, ...]] = (
+    "not found",
+    "no longer exists",
+    "does not exist",
+    "has ended",
+    "terminated",
+    "archived",
+)
+_ENDED: Final[str] = (
+    "Devin reports this cloud session ended. Send your message again to start a new one."
 )
 
 _Request = tuple[str, dict[str, Any]]
@@ -76,6 +89,16 @@ class DevinThreadSettings:
             for event in events
             if event["kind"] == "assistant_text"
         ]
+
+    def cloud_session_ended(self) -> tuple[str, str]:
+        """Record Devin's own report of the end; returns the session and its page."""
+        store = getattr(self._handle.control_service, "store", None)
+        if store is None:
+            return "", ""
+        session_id = self._handle.session.session_id
+        store.confirm_devin_cloud_end(session_id)
+        state = store.devin_thread_state(session_id)
+        return state.cloud_session_id, state.cloud_url
 
     def cloud_session_opened(self, cloud_session_id: str, url: str) -> None:
         """Keep the thread's cloud session; a new one has no confirmed end yet."""
@@ -257,12 +280,39 @@ class DevinAcpTurn(AcpTurn):
         self._link = _session_link(obj) or self._link
         self._handling += 1
         try:
+            gone = self._says_session_is_gone(obj)
             await AcpTurn.on_message(self, obj, io)
+            if gone:
+                await self._confirm_end(io)
             await self._record_cloud(io)
             await self._show_account_limit(io)
         finally:
             self._handling -= 1
             self._last_news = time.monotonic()
+
+    def _says_session_is_gone(self, obj: dict[str, Any]) -> bool:
+        """Only an explicit answer counts: a network or sign-in failure does not."""
+        if not self.resume or obj.get("id") != SESSION_REQUEST_ID or "method" in obj:
+            return False
+        error = obj.get("error")
+        if not isinstance(error, dict):
+            return False
+        said = f"{error.get('message')} {error.get('data')}".lower()
+        return any(words in said for words in _SESSION_GONE)
+
+    async def _confirm_end(self, io: AcpIO) -> None:
+        if self.thread is None:
+            return
+        # Saved before it is told, so a repeat or a crash cannot lose the end.
+        cloud_session_id, url = self.thread.cloud_session_ended()
+        await self._notice(
+            io,
+            "devin_cloud_end_confirmed",
+            "Devin reports this cloud session ended.",
+            cloud_session_id=cloud_session_id,
+            cloud_url=url,
+        )
+        self.error = _ENDED
 
     async def on_replayed(self, params: dict[str, Any], io: AcpIO) -> None:
         if not self.cloud:

@@ -9,8 +9,8 @@ files_hint: ["dodaios/agent_chat/runner_cli/drive.py", "dodaios/ui/web/agent_cha
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "done"
+step: "COMMIT"
 ---
 
 # T10 — Stop local work and cancel a Cloud reply
@@ -77,8 +77,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `dodaios/agent_chat/runner_cli/drive.py`, `dodaios/ui/web/agent_chat_routes/turns.py`.
-- [ ] Add fake-driven tests for AC-14, AC-15, AC-16 and inspect its negative branches.
+- [x] Make the scoped change in `dodaios/agent_chat/runner_cli/drive.py`, `dodaios/ui/web/agent_chat_routes/turns.py`.
+- [x] Add fake-driven tests for AC-14, AC-15, AC-16 and inspect its negative branches.
 
 ## Edge cases
 
@@ -89,5 +89,12 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-14, AC-15, AC-16 pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-14, AC-15, AC-16 pass and the relevant screen states or API responses match their manifest.
+- [x] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+
+## Verification limits
+
+Proven against the ACP fake only. The one end Dodaios records is Devin refusing
+to reload the session as gone (not found, ended, terminated, archived); a
+network, sign-in or empty answer is never read as an end. T18 must confirm what
+the real relay says, and whether it reports an end in any other way.

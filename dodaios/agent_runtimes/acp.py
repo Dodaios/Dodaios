@@ -49,6 +49,8 @@ PROTOCOL_VERSION: Final[int] = 1
 _INITIALIZE_ID: Final[int] = 1
 _SESSION_ID: Final[int] = 2
 _PROMPT_ID: Final[int] = 3
+#: The id the ``session/new`` / ``session/load`` answer comes back with.
+SESSION_REQUEST_ID: Final[int] = _SESSION_ID
 #: Ids from here on are session settings (mode, model) sent around the prompt.
 _SETTING_ID: Final[int] = 100
 

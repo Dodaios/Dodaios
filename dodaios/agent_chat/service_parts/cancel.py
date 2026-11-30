@@ -37,12 +37,24 @@ class CancelMixin(_HostBase):
         )
         if run.task is None and run.setup_task is not None:
             run.setup_task.cancel()
+        self._refuse_waiting_cards(session_id)
+        return True
+
+    def _refuse_waiting_cards(self, session_id: str) -> None:
         for aid in self.pending_approvals(session_id):
             fut = self._approvals.get(aid)
             if fut is not None and not fut.done():
                 fut.set_result("cancel")
         self._cancel_questions(session_id)
-        return True
+
+    async def stop_cloud_relay(self, session_id: str) -> bool:
+        """Stop on a Devin Cloud reply still watched after its turn ended."""
+        from dodaios.agent_chat import devin_watch
+
+        if not devin_watch.is_watched(session_id):
+            return False
+        self._refuse_waiting_cards(session_id)
+        return await devin_watch.stop(session_id)
 
     async def cancel(self, session_id: str, *, expected_turn_id: str | None = None) -> bool:
         run = self._running.get(session_id) or self._preparing.get(session_id)

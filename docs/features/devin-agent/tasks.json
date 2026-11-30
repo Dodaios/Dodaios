@@ -206,7 +206,7 @@
         "dodaios/ui/web/agent_chat_routes/turns.py"
       ],
       "file": "docs/features/devin-agent/tasks/t10-stop-local-work-and-cancel-a-cloud-reply.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T11",

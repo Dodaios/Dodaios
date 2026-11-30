@@ -7,6 +7,7 @@ the CLI runner's ACP path, the way Hermes and OpenClaw do, without a model.
 Environment:
 
 * ``FAKE_ACP_PROMPT_ERROR`` — refuse every prompt with this message.
+``FAKE_ACP_LOAD_ERROR`` — refuse every ``session/load`` with this message.
 
 A prompt containing ``QUIET`` streams ``starting``, says nothing for
 ``FAKE_ACP_QUIET_S`` seconds, then streams ``finished later`` and ends.
@@ -233,6 +234,19 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
         size = int(os.environ.get("FAKE_ACP_BIG_BYTES", str(17 * 1024 * 1024)))
         sys.stdout.write("x" * size + "\n")
         sys.stdout.flush()
+    if "SETSID" in text:
+        import subprocess
+
+        child = subprocess.Popen(  # noqa: S603 — a sleeping copy of this interpreter
+            [sys.executable, "-c", "import time; time.sleep(600)"],
+            start_new_session=os.name != "nt",
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        child_file = os.environ.get("FAKE_ACP_CHILD_FILE")
+        if child_file:
+            Path(child_file).write_text(str(child.pid), encoding="utf-8")
     if "SLOW" in text or "TOOLWAIT" in text:
         if "TOOLWAIT" in text:
             _update(
@@ -263,19 +277,6 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
             ):
                 _send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
                 return
-    if "SETSID" in text:
-        import subprocess
-
-        child = subprocess.Popen(  # noqa: S603 — a sleeping copy of this interpreter
-            [sys.executable, "-c", "import time; time.sleep(600)"],
-            start_new_session=os.name != "nt",
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        child_file = os.environ.get("FAKE_ACP_CHILD_FILE")
-        if child_file:
-            Path(child_file).write_text(str(child.pid), encoding="utf-8")
     if "ASK" in text:
         _send(
             {
@@ -371,6 +372,9 @@ def main() -> int:
             _save_store(store)
             result = {"sessionId": session_id, **_session_extras()}
             _send({"jsonrpc": "2.0", "id": rid, "result": result})
+        elif method == "session/load" and os.environ.get("FAKE_ACP_LOAD_ERROR"):
+            error = {"code": -32000, "message": os.environ["FAKE_ACP_LOAD_ERROR"]}
+            _send({"jsonrpc": "2.0", "id": rid, "error": error})
         elif method == "session/load":
             session_id = str(params.get("sessionId"))
             if session_id not in store:
