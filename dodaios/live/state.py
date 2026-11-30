@@ -102,6 +102,19 @@ class LiveLedger:
             "reason": "Creation or delivery is still unconfirmed. Do not recreate or reassign.",
         }
 
+    def operations(self, session: str) -> list[tuple[str, str, dict, dict | None]]:
+        """Every claim of a session, oldest first: call ID, tool, arguments, receipt."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT call_id, tool, arguments, result FROM live_operations "
+                "WHERE session_id=? ORDER BY rowid",
+                (session,),
+            ).fetchall()
+        return [
+            (call, tool, json.loads(arguments), json.loads(result) if result else None)
+            for call, tool, arguments, result in rows
+        ]
+
     def finish(self, session: str, call: str, result: dict) -> None:
         with self._lock, self._db:
             self._db.execute(
