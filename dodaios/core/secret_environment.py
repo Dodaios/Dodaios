@@ -21,8 +21,8 @@ def delete_secret_environment(key: str, path: Path, env_fallback: str | None) ->
         _remove_dotenv_credentials(path, names)
         for name in names:
             os.environ.pop(name, None)
-    except (OSError, UnicodeError) as exc:
-        log.warning("Could not clear environment credentials for %s (%s)", key, type(exc).__name__)
+    except (OSError, UnicodeError):
+        log.warning("Could not clear the credential environment fallback.")
         return False
     return True
 
