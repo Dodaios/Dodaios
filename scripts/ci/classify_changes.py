@@ -43,7 +43,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.ci import _route_sources, agent_runtime_suite  # noqa: E402
+from scripts.ci import _route_sources, _split_origins, agent_runtime_suite  # noqa: E402
 
 # Trees the Python suite never reads (verified by grepping tests/ for each).
 # Everything NOT listed keeps the python lane on — unknown means relevant.
@@ -282,7 +282,8 @@ def classify(paths: Iterable[str], *, full: bool = False, proven: bool = False) 
     """Return ``{lane: bool}`` plus ``full`` for a change set."""
     if proven:
         return {**{lane: False for lane in LANES}, "full": False}
-    changed = _normalize(paths)
+    # A file split out of another is judged as that other file too (``_split_origins``).
+    changed = _split_origins.with_origins(_normalize(paths))
     force = full or not changed or _any(changed, _PIPELINE_PREFIXES)
     if force:
         result = {lane: True for lane in LANES}

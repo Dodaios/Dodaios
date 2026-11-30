@@ -21,6 +21,7 @@ Static analysis only — never boots the app. Run from pre-push and CI.
 
 from __future__ import annotations
 
+import itertools
 import re
 import sys
 from pathlib import Path
@@ -70,7 +71,12 @@ def _decorator_blocks(src: str) -> list[tuple[str, str]]:
 
 
 def _matches_marker(path: str, prefixes: list[str]) -> bool:
-    candidates = [path] + [prefix + path for prefix in prefixes]
+    # A route can sit under several prefixes at once (an APIRouter's own, an include_router
+    # prefix on the facade or on the server), so try every ordered join of up to three of them.
+    unique = list(dict.fromkeys(prefixes))
+    candidates = [path]
+    for size in range(1, min(3, len(unique)) + 1):
+        candidates += ["".join(combo) + path for combo in itertools.permutations(unique, size)]
     low = [c.lower() for c in candidates]
     return any(marker in c for c in low for marker in DANGEROUS_MARKERS)
 
@@ -129,7 +135,7 @@ def main() -> int:
         for off in offenders:
             print(f"  - {off}")
         print(
-            '\nAdd openapi_extra={"x-jarvis-dangerous": True} to the route '
+            "\nAdd openapi_extra={\"x-jarvis-dangerous\": True} to the route "
             "decorator so the CLI safety gate and the Command Registry treat "
             "it as destructive (explicit --yes / confirmation required)."
         )

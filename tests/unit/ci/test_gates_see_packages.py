@@ -94,9 +94,22 @@ def test_async_gate_on_the_real_tree_scans_the_agent_chat_package() -> None:
     assert "dodaios/ui/web/agent_chat_routes/lead.py" in scanned
 
 
-def test_changed_file_check_treats_a_package_module_as_a_route_file() -> None:
+_BLOCKING = "@router.get('/x')\nasync def blocking():\n    return 1\n"
+
+
+def test_changed_file_check_reports_a_new_blocking_route_in_a_package_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     gate = _load("check_changed_baseline_gates")
-    assert gate._route_sources.is_route_source("dodaios/ui/web/agent_chat_routes/turns.py")
+    rel = "dodaios/ui/web/area_routes/sub.py"
+    _write(tmp_path / rel, _BLOCKING)
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    monkeypatch.setattr(gate, "source_at_base", lambda base, path: "")
+    assert gate.added_findings("base", {rel}, "async") == [f"{rel}: 1 new async finding(s)"]
+    # the same route in a file that is not route code is not this gate's business
+    other = "dodaios/ui/web/area_parts/sub.py"
+    _write(tmp_path / other, _BLOCKING)
+    assert gate.added_findings("base", {other}, "async") == []
 
 
 # ------------------------------------------------------------------ danger metadata
@@ -160,6 +173,40 @@ def test_danger_gate_sees_a_marker_carried_by_the_servers_include_router(
         "from ..one_routes import router as one\napp.include_router(one, prefix='/api/secret')\n",
     )
     assert gate.unflagged_dangerous_routes() == ["one_routes.py: POST /now"]
+
+
+_POST_X = "router = APIRouter()\n@router.post('/x')\ndef go():\n    pass\n"
+
+
+def test_danger_gate_joins_an_include_router_prefix_with_the_router_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The marker '/config/set' exists only once two prefixes (and the path) are joined."""
+    gate = _danger(tmp_path, monkeypatch)
+    web = gate._WEB
+    _write(
+        web / "area_routes" / "__init__.py",
+        "router = APIRouter(prefix='/api/config', tags=['a'])\n"
+        "router.include_router(sub.router, prefix='/set')\n",
+    )
+    _write(web / "area_routes" / "sub.py", _POST_X)
+    assert gate.unflagged_dangerous_routes() == ["area_routes/sub.py: POST /x"]
+
+
+def test_danger_gate_joins_the_servers_include_prefix_with_the_router_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = _danger(tmp_path, monkeypatch)
+    web = gate._WEB
+    _write(
+        web / "one_routes.py",
+        "router = APIRouter(prefix='/set', tags=['a'])\n@router.put('/x')\ndef go():\n    pass\n",
+    )
+    _write(
+        web / "server_parts" / "mount.py",
+        "from ..one_routes import router as one\napp.include_router(one, prefix='/config')\n",
+    )
+    assert gate.unflagged_dangerous_routes() == ["one_routes.py: PUT /x"]
 
 
 def test_danger_gate_accepts_a_flagged_route_in_a_package(
@@ -232,9 +279,47 @@ def test_cli_gate_sees_an_unmounted_and_an_untagged_package(
     assert gate.unmounted_modules() == ["area_routes"]
     assert gate.untagged_modules() == ["area_routes"]
     _write(web / "server.py", "from .area_routes import router\n")
-    _write(web / "area_routes" / "__init__.py", "router = APIRouter(prefix='/api/a', tags=['a'])\n")
+    _write(
+        web / "area_routes" / "__init__.py",
+        "router = APIRouter(prefix='/api/a', tags=['a'])\nrouter.include_router(sub.router)\n",
+    )
     assert gate.unmounted_modules() == []
     assert gate.untagged_modules() == []
+
+
+def test_cli_gate_reports_a_package_whose_facade_defines_no_router(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate, web = _cli(tmp_path, monkeypatch)
+    _write(web / "area_routes" / "__init__.py", "from .sub import router\n")
+    _write(web / "area_routes" / "sub.py", "router = APIRouter(prefix='/api/a')\n")
+    assert gate.untagged_modules() == ["area_routes"]
+    assert "has no tagged facade router" in gate.untagged_details()[0]
+    # a tagged router of its own makes the same layout acceptable
+    _write(web / "area_routes" / "sub.py", "router = APIRouter(prefix='/api/a', tags=['a'])\n")
+    assert gate.untagged_modules() == []
+
+
+def test_cli_gate_reports_an_untagged_sub_router_that_the_facade_does_not_include(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate, web = _cli(tmp_path, monkeypatch)
+    _write(
+        web / "area_routes" / "__init__.py",
+        "router = APIRouter(prefix='/api/a', tags=['a'])\nrouter.include_router(inc.router)\n",
+    )
+    _write(web / "area_routes" / "inc.py", "router = APIRouter()\n")
+    _write(web / "area_routes" / "stray.py", "router = APIRouter()\n")
+    assert gate.untagged_details() == [
+        "area_routes/stray.py: an untagged APIRouter(...) is not included in a tagged facade router"
+    ]
+    _write(web / "area_routes" / "stray.py", "router = APIRouter(tags=['own'])\n")
+    assert gate.untagged_details() == []
+
+
+def test_cli_gate_accepts_the_real_route_packages() -> None:
+    gate = _load("check_cli_coverage")
+    assert gate.untagged_details() == []
 
 
 # ------------------------------------------------------------------ listed paths

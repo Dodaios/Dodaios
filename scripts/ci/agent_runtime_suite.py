@@ -41,6 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _route_sources  # noqa: E402
+import _split_origins  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "dodaios" / "agent_runtimes" / "runtime-versions.json"
@@ -104,7 +105,10 @@ HEADLESS: tuple[str, ...] = ("tests/unit/agent_runtimes",)
 def touches(path: str) -> bool:
     """Whether a changed repo-relative path reaches the runtime lane."""
     path = path.strip().replace("\\", "/")
-    return path.startswith(PREFIXES) or any(_route_sources.covers(f, path) for f in FILES)
+    return any(
+        p.startswith(PREFIXES) or any(_route_sources.covers(f, p) for f in FILES)
+        for p in _split_origins.with_origins([path])
+    )
 
 
 def _existing(paths: tuple[str, ...]) -> list[str]:
@@ -246,9 +250,7 @@ def point_at_latest(runtime: str, path: Path = MANIFEST) -> dict[str, str]:
         npm = shutil.which("npm") or shutil.which("npm.cmd")
         latest = subprocess.run(  # noqa: S603 — fixed registry query
             [npm or "npm", "view", "openclaw", "version"],
-            capture_output=True,
-            text=True,
-            check=False,
+            capture_output=True, text=True, check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).stdout.strip()
         if not _VERSION.fullmatch(latest):

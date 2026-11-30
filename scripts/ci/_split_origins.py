@@ -1,0 +1,79 @@
+"""Which file a split-out file was taken from, for the lane classifier and the test selector.
+
+When code moves out of ``a.py`` into ``a_parts/x.py`` (or any new module), the lanes and the
+tests that watched ``a.py`` must watch ``x.py`` too. Some moves show in the name (``x.py`` ->
+``x/``, ``x_parts/``, ``<area>_routes/``); the rest are listed here, once, and read by
+``classify_changes``, ``agent_runtime_suite.touches`` and ``select_tests``.
+
+A split-out file gets at least every lane and every test of its origin. Add a split here in
+the commit that makes it; ``tests/unit/ci/test_split_origins.py`` fails when a path listed
+here, or its origin, no longer exists.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+
+#: split-out file, or folder (ending in ``/``), -> the file or package facade it came from.
+ORIGINS: dict[str, str] = {
+    "dodaios/ui/desktop_boot.py": "dodaios/ui/desktop_app.py",
+    "dodaios/speech/realtime_session_runner.py": "dodaios/speech/pipeline.py",
+    "dodaios/speech/pipeline_parts/": "dodaios/speech/pipeline.py",
+    "dodaios/realtime/session_parts/": "dodaios/realtime/session.py",
+    "dodaios/brain/manager_parts/": "dodaios/brain/manager.py",
+    "dodaios/agent_chat/service_parts/": "dodaios/agent_chat/service.py",
+    "dodaios/agent_chat/runner_cli/": "dodaios/agent_chat/runner_cli/__init__.py",
+    "dodaios/ui/web/server_parts/": "dodaios/ui/web/server.py",
+    "dodaios/commands/defs/": "dodaios/commands/registry.py",
+    "dodaios/cu/loop_steps.py": "dodaios/cu/engine.py",
+}
+
+#: Listed paths that may be absent because the pull request that adds them is not merged yet.
+#: Remove an entry once its pull request is in; never add one for any other reason.
+NOT_MERGED_YET: frozenset[str] = frozenset({"dodaios/cu/loop_steps.py"})  # #2108
+
+
+def _norm(path: str) -> str:
+    return path.strip().replace("\\", "/")
+
+
+def origins_of(path: str, repo: Path = REPO) -> list[str]:
+    """Every file ``path`` was split out of (empty for a file that is its own origin)."""
+    path = _norm(path)
+    found: list[str] = []
+    for key, origin in ORIGINS.items():
+        if (path == key or (key.endswith("/") and path.startswith(key))) and origin != path:
+            found.append(origin)
+    parts = path.split("/")
+    if parts[:3] == ["dodaios", "ui", "web"] and len(parts) > 4 and parts[3].endswith("_routes"):
+        area = "/".join(parts[:4])
+        module = area + ".py"
+        origin = module if (repo / module).is_file() else area + "/__init__.py"
+        if origin != path:
+            found.append(origin)
+    return list(dict.fromkeys(found))
+
+
+def with_origins(paths: Iterable[str], repo: Path = REPO) -> list[str]:
+    """``paths`` plus the origin of each, so a caller judges a split-out file as its origin."""
+    out: list[str] = []
+    for raw in paths:
+        out.append(raw)
+        out += origins_of(raw, repo)
+    return list(dict.fromkeys(out))
+
+
+def missing_entries(repo: Path = REPO) -> list[str]:
+    """Mapped paths or origins that do not exist (apart from a not-yet-merged pull request)."""
+    gone: list[str] = []
+    for key, origin in ORIGINS.items():
+        target = repo / key
+        exists = target.is_dir() if key.endswith("/") else target.is_file()
+        if not exists and key not in NOT_MERGED_YET:
+            gone.append(key)
+        if not (repo / origin).is_file():
+            gone.append(origin)
+    return gone
