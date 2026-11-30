@@ -43,7 +43,7 @@ def _handoff_options(
         or bool(browser and receipt_capable and (agent_reply or report))
     )
     extra: dict[str, Any] = {"report": report} if report else {}
-    if browser and getattr(event, "voice_call_id", "") and receipt_capable:
+    if browser and receipt_capable and bool(getattr(event, "voice_call_id", None)):
         extra["call_report"] = event
     return extra, tracked_reply
 

@@ -493,7 +493,10 @@ def test_coding_reports_switch_to_the_original_chat_only_after_hangup(tmp_path):
         heard = result("heard", "First change.")
         queue = ResultInbox()
         queue.add(heard)
-        call_reports.spoken(queue.take())
+        from dodaios.speech.pipeline import SpeechPipeline
+
+        voice = SimpleNamespace(_agent_reply_inflight=queue.take())
+        SpeechPipeline._settle_agent_reply(voice, completed=True)
         waiting = result("waiting", "Second change.")
         assert call_reports.owed(waiting)
         assert not svc.store.list_events(chat)

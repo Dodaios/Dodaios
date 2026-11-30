@@ -242,7 +242,7 @@ async def publish_result(
             evidence = "explicit interruption in the current CLI session"
         elif kind in {"failed", "exited"}:
             report = f"Process state: {kind}; exit code: {getattr(term, 'exit_code', None)}"
-        event = result_announcement(
+        announcement = result_announcement(
             source="agentic_ide.readback", request_id=pending.request_id,
             name=str(term.name), request=pending.request, status=kind,
             report=report, language=pending.language, evidence=evidence,
@@ -250,7 +250,7 @@ async def publish_result(
         from dodaios.core.call_reports import coding_result
 
         event = coding_result(
-            event, chat_id=pending.reply_session_id, call_id=pending.voice_call_id,
+            announcement, chat_id=pending.reply_session_id, call_id=pending.voice_call_id,
             after_call_chat=pending.after_call_chat, request_id=pending.request_id,
             source="agentic_ide.followthrough", agent_name=str(term.name), status=kind,
         )
