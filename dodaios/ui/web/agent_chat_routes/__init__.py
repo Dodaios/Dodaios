@@ -12,6 +12,9 @@ Prefix ``/api/agent-chat``:
     DELETE /sessions/{id}
     POST   /sessions/{id}/messages           {text, attachments} -> starts a turn
     POST   /sessions/{id}/cancel
+    GET    /sessions/{id}/devin              gates and cloud state of a Devin thread
+    PUT    /sessions/{id}/devin/folder-trust   trust the folder settings shown
+    PUT    /sessions/{id}/devin/cloud-consent  what a Devin Cloud send may include
     POST   /sessions/{id}/approvals/{aid}    {decision: allow | allow_always | deny,
                                              scope?: agent | chat, breadth?: action | app}
     POST   /sessions/{id}/approvals/{aid}/rule  {kind: always_allow | require_approval,
@@ -47,6 +50,7 @@ router = APIRouter(prefix="/api/agent-chat", tags=["agent-chat"])
 from dodaios.agent_chat.service import resolve_runner  # noqa: E402,F401
 from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     catalog,
+    devin,
     files,
     lead,
     prompts,
@@ -241,3 +245,4 @@ router.include_router(turns.router)
 router.include_router(queue.router)
 router.include_router(prompts.router)
 router.include_router(files.router)
+router.include_router(devin.router)

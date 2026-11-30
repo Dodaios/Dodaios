@@ -144,7 +144,7 @@ components:
           type: array
           items:
             type: string
-            enum: [no_folder, no_remote, uncommitted_changes, untracked_files, unpushed_commits, branch_not_on_remote]
+            enum: [no_folder, no_remote, uncommitted_changes, untracked_files, unpushed_commits, branch_not_on_remote, check_unavailable]
         repository_check_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
     FolderTrustAnswer:
       type: object

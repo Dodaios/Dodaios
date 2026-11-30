@@ -89,6 +89,9 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("GET", "/api/agent-chat/attachments/file"),
     ("POST", "/api/agent-chat/pick-folder"),
     ("GET", "/api/agent-chat/check-folder"),
+    ("GET", "/api/agent-chat/sessions/{session_id}/devin"),
+    ("PUT", "/api/agent-chat/sessions/{session_id}/devin/folder-trust"),
+    ("PUT", "/api/agent-chat/sessions/{session_id}/devin/cloud-consent"),
 ]
 
 EXPECTED_WEBSOCKET = "/api/agent-chat/sessions/{session_id}/ws"

@@ -249,7 +249,7 @@
         "dodaios/ui/web/agent_chat_routes/models.py"
       ],
       "file": "docs/features/devin-agent/tasks/t12-expose-devin-state-and-gate-answers.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T13",
