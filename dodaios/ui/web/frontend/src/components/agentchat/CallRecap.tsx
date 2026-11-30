@@ -56,7 +56,7 @@ export function CallRecap({ item }: { item: NoticeItem }) {
         </span>
       </a>
       {fallback && <Dialog.Root open onOpenChange={setFallback}><Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim/50" />
         <Dialog.Content aria-describedby={undefined} className="fixed inset-[5%] z-50 mx-auto max-w-4xl overflow-hidden rounded-xl bg-background"><Dialog.Title className="sr-only">{t("transcription.transcript")}</Dialog.Title>
           <Dialog.Close className="absolute right-4 top-4 text-sm">{t("common.close")}</Dialog.Close>
           <Suspense fallback={null}><CallTranscriptWindow callId={id} /></Suspense>
