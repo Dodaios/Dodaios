@@ -93,6 +93,7 @@ def _read_recap(raw: str | None) -> str:
     try:
         result = json.loads(body)
     except ValueError:
+        log.debug("Call recap writer returned no structured summary; using a transcript excerpt")
         return ""
     recap = result.get("recap") if isinstance(result, dict) else None
     return " ".join(recap.split()) if isinstance(recap, str) else ""
