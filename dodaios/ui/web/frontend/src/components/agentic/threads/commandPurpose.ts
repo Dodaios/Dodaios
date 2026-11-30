@@ -1,7 +1,7 @@
-import { tr } from "@/components/agentchat/traceEntries";
+import { capitalize, tr, type Call } from "@/components/agentchat/traceEntries";
 
 /** Recognize common inspection commands without executing or exposing arbitrary arguments. */
-export function commandPurpose(raw: string, t: (key: string) => string): string {
+function commandPurpose(raw: string, t: (key: string) => string): string {
   const wrapper = /^(?:"[^"]*[\\/](?:powershell|pwsh)\.exe"|(?:powershell|pwsh)(?:\.exe)?|(?:[\w./-]*\/)?(?:ba)?sh)\s+(?:-\w+\s+)*?(?:-command|-lc|-c)\s+(["'])([\s\S]*)\1$/i.exec(raw.trim());
   // A shell wrapper may change its working directory on a separate first line.
   const cmd = (wrapper?.[2] ?? raw).trim().replace(/^(?:Set-Location|cd)\s+[^\r\n;&|]+\r?\n/i, "").trim();
@@ -21,4 +21,31 @@ export function commandPurpose(raw: string, t: (key: string) => string): string 
   if (read && (read[1] || !read[2].includes(" ")) && !read[2].startsWith("-")) return tr(t, "call.read", { target: read[2] });
   const inspect = /^(git\s+(?:status|diff|log|show)|gh\s+(?:run|pr)\s+(?:view|list|checks))\b/i.exec(cmd);
   return inspect ? tr(t, "call.check_with", { target: inspect[1] }) : "";
+}
+
+/**
+ * What the agent itself said a call is for ("Show the lines with relative
+ * links"): the short description some runtimes send along with a command.
+ */
+export function callPurpose(call: Call): string {
+  const input = call.block.input;
+  const said = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>).description : null;
+  const text = typeof said === "string" ? said.replace(/\s+/g, " ").trim() : "";
+  return text.length > 160 ? `${text.slice(0, 159).trimEnd()}…` : text;
+}
+
+/**
+ * A lone call as its line says it: the agent's own words for it, else what it
+ * did and to what ("Read src/app.ts"). A bare command line or search pattern
+ * is no sentence, so it reads "Ran a command" and shows itself one click away.
+ */
+export function callWords(call: Call, t: (key: string) => string): string {
+  const purpose = callPurpose(call);
+  if (purpose) return purpose;
+  if (call.kind === "command") {
+    const input = call.block.input;
+    const command = input && typeof input === "object" && "command" in input ? input.command : input;
+    return commandPurpose(typeof command === "string" ? command : call.text, t) || capitalize(tr(t, "act.command_one"));
+  }
+  return call.text;
 }

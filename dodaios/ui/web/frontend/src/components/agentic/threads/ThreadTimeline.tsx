@@ -10,14 +10,14 @@ import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, STEER_PREFIX, waitsOnCard, type NoticeItem, type SetupStep, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
 import { isModelFallback, MODEL_FALLBACK_EXHAUSTED_KIND, modelFallbackText } from "@/components/agentchat/modelFallback";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
-import { capitalize, plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
+import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
 import { localeForUiLanguage, useRunLocale } from "@/components/runs/format";
 import { ApprovalActionCard, type ApprovalDecide } from "@/components/agentchat/actionCard/ApprovalActionCard";
 import { isReadingAloud, stopReadAloud, toggleReadAloud, useReadAloud } from "@/lib/readAloud";
 import { dismissAside } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
-import { commandPurpose } from "./commandPurpose";
+import { callPurpose, callWords } from "./commandPurpose";
 import { ChatThought } from "./ChatThought";
 import { PetMark } from "@/components/pets/PetMark";
 import { formatTokens, inputTokens, outputTokens } from "@/components/agentchat/toolView";
@@ -220,33 +220,6 @@ function CallDetails({ call, className = "mb-1.5 mt-0.5" }: { call: Call; classN
 /** What a call's line says after its words: why it failed, or that it was cut off. */
 function callTail(call: Call, t: (key: string) => string): string {
   return isFailed(call) && call.reason ? call.reason : call.status === "interrupted" ? t("thread_turn.interrupted") : "";
-}
-
-/**
- * What the agent itself said a call is for ("Show the lines with relative
- * links"): the short description some runtimes send along with a command.
- */
-export function callPurpose(call: Call): string {
-  const input = call.block.input;
-  const said = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>).description : null;
-  const text = typeof said === "string" ? said.replace(/\s+/g, " ").trim() : "";
-  return text.length > 160 ? `${text.slice(0, 159).trimEnd()}…` : text;
-}
-
-/**
- * A lone call as its line says it: the agent's own words for it, else what it
- * did and to what ("Read src/app.ts"). A bare command line or search pattern
- * is no sentence, so it reads "Ran a command" and shows itself one click away.
- */
-function callWords(call: Call, t: (key: string) => string): string {
-  const purpose = callPurpose(call);
-  if (purpose) return purpose;
-  if (call.kind === "command") {
-    const input = call.block.input;
-    const command = input && typeof input === "object" && "command" in input ? input.command : input;
-    return commandPurpose(typeof command === "string" ? command : call.text, t) || capitalize(tr(t, "act.command_one"));
-  }
-  return call.text;
 }
 
 const THOUGHT_PROSE = cn(PROSE, "text-foreground-secondary dark:text-foreground-secondary prose-p:text-foreground-secondary prose-li:text-foreground-secondary");
