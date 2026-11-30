@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import subprocess
+from typing import Any
+
 import pytest
 
+from dodaios.core import process_utils
 from dodaios.rsi import night as nights
 
 
@@ -17,3 +21,24 @@ def no_real_coding_records(monkeypatch: pytest.MonkeyPatch, request: pytest.Fixt
     """A night under test never reads this machine's own coding records."""
     if "real_past_work" not in request.fixturenames:
         monkeypatch.setattr(nights, "_past_work", lambda bench, homes=None, folders=None: {})
+
+
+@pytest.fixture(autouse=True)
+def children_run_at_normal_priority(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A child under test gets CPU time, whatever priority the kernel asked for.
+
+    A round starts its children below normal priority on Windows. On a machine
+    at 100 % CPU such a child may get no time at all: a Python that only imports
+    two modules took 1.3 s at normal priority and was not done after 90 s below
+    it (2026-11-30). Every time limit in these tests would then measure the
+    machine. The flag is dropped only when the process really starts, so a test
+    that records what the kernel asked for still sees it (``test_round_light``).
+    """
+    real = subprocess.Popen.__init__
+
+    def start(self: Any, *args: Any, **kwargs: Any) -> None:
+        if kwargs.get("creationflags"):
+            kwargs["creationflags"] &= ~process_utils._BELOW_NORMAL_PRIORITY_CLASS  # noqa: SLF001
+        real(self, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", start)
