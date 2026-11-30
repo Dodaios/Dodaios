@@ -71,6 +71,19 @@ manual installs do not show the in-app update button.
 4. Keep PowerShell open until the installer reports that the app is ready.
    The app opens and becomes available through Windows Search.
 
+The PowerShell installer sets up a managed Python environment. The separate
+`Dodaios-Setup-x64.exe` download contains a packaged desktop app. Windows
+Application Control applies to the programs launched by either installation.
+
+If Windows names **Smart App Control** or **VerifiedAndReputableDesktop** in
+a block, note the exact file it blocked. In that file’s **Properties**,
+look for **Digital Signatures** and inspect the signer and signature status.
+A matching SHA-256 checksum confirms you have the published bytes. Windows
+checks publisher trust and reputation separately. The [v5.7.0 setup](https://github.com/Dodaios/Dodaios/releases/tag/v5.7.0)
+has no embedded publisher signature. If Windows blocks the setup or an
+installed executable, keep the protection enabled and report the release,
+filename and block message to the maintainers.
+
 ### macOS or Linux
 
 1. Open **Terminal**.
@@ -198,7 +211,8 @@ guide loads. Do not expose that administration address directly to the internet.
 | The summary appears but no window opens | Launch was blocked, or Linux is headless | Try the registered launcher; on headless Linux, open the printed address. |
 | **Update available** never appears | The install is manual, offline, or already current | Use the package or Git workflow for an unmanaged copy. |
 | Repair cannot copy data | A file is locked or unwritable | Keep the dated backup and follow [Troubleshooting](troubleshooting) before copying manually. |
-| Windows: the antivirus blocks or quarantines Dodaios files | Behavior-based protection flags a new app that starts helper processes | Check the installer's checksum against the release, restore the quarantined files, allow the Dodaios install folder, then run the installer again. Current versions create the login shortcut without PowerShell. |
+| Windows antivirus quarantines a file | The antivirus recorded a detection | Leave the file in quarantine. Record the detection name, affected filename and release version for the antivirus vendor and Dodaios maintainers. |
+| PowerShell reports **Desktop app registration failed** and mentions a stable launcher identity | The managed installer stopped while registering the app with Windows | Read the warnings below the message. The installer prints the full log path when it can save it (`data/logs/install-desktop-integration.log` in the install folder). Include the relevant warning when reporting the failure. |
 | Windows: a download or **Dependencies** step fails once | A dropped connection, or a file the antivirus still holds open | The installer retries on its own. If it still fails, run it again; finished parts are kept. |
 | The window stays on **Updating…** | The installed interface build is missing | The page says so after a short wait, and the log names the missing folder. Run the installer again to restore it. |
 

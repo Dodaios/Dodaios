@@ -247,12 +247,18 @@ approval in SignPath, then refuses the signed file unless
 SignPath Foundation. When both SignPath and Azure are configured, SignPath
 is used.
 
-On Windows the workflow signs the **setup executable**. That is the file the
-browser marks with Mark-of-the-Web, so it is the signature SmartScreen weighs;
-files the installer then writes carry no MOTW of their own. Signing the inner
-binaries as well (run PyInstaller, sign `dist/Jarvis`, then
-`build.ps1 -SkipPyInstaller`) mainly helps against antivirus false positives on
-PyInstaller bootloaders, and can be added the same way.
+Both Windows signing paths cover the **setup executable**. Windows 11 Smart
+App Control can also block an installed executable such as `dodaios.exe` or
+`DodaiosApp.exe` when it starts. The setup signature covers the installer file.
+Each executable Windows loads has its own trust decision.
+
+For a release intended to run under that policy, the release team needs to
+sign the project’s launchers with a trusted publisher certificate before Inno
+Setup packages them, verify the bundled dependencies’ signatures, and sign the
+finished setup. Check the signatures on the installed files and exercise both
+the Start menu launcher and `dodaios --version` on Windows 11 with Smart App
+Control enabled. The current release smoke checks the downloaded setup file.
+See [Microsoft’s Smart App Control signing guidance](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/smart-app-control).
 
 ---
 
