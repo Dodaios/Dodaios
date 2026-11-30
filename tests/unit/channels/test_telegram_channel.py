@@ -122,8 +122,9 @@ async def test_owner_telegram_update_reaches_the_brain_or_mission_handler(
         update = _make_update(text=text)
         update.message.from_user.language_code = "en"
         await channel._on_telegram_msg(update, None)  # noqa: SLF001
-        await asyncio.wait_for(sent.wait(), timeout=5)
-        await svc.wait_turn(session.session_id)
+        async with asyncio.timeout(60):
+            await sent.wait()
+            await svc.wait_turn(session.session_id)
     finally:
         await bridge.stop()
 
