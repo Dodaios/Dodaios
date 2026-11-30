@@ -11,6 +11,7 @@ from dodaios.live.coordination import (
     ON_SCREEN_RULE,
     TEAM_TALK_RULE,
     WORK_STATUS_RULE,
+    WORKSPACE_INSPECTION_RULE,
     conversation_rules,
 )
 from dodaios.live.product import PRODUCT_BRIEF
@@ -65,15 +66,16 @@ def build_session_config(
             "of the Agentic IDE unless the user clearly means a team agent. Team agents: "
             "delegate_to_agent, message_agent; "
             "coding panes are separate, so check both before saying a name does not exist. "
-            "Coding: workspace-orchestrate (resolve, then send to the returned stable IDs; "
-            "explicit references win; never switch the UI; reuse request_id on retry; a new "
-            "agent is action create, never spawn_worker; it opens as a chat thread, mode "
-            "grid only when the user asked for a terminal or the grid; an older coding chat "
-            "or one named by its code is action find). Appshots: call "
+            "Use workspace-orchestrate for coding agents. To assign work to an existing "
+            "agent, resolve, then send to the returned stable IDs. Explicit references win; "
+            "never switch the UI; reuse request_id on retry. For a requested new coding "
+            "agent use action create, never spawn_worker. It opens as a chat thread, mode "
+            "grid only when the user asked for a terminal or the grid. Appshots: call "
             "take_appshot for a "
             "fresh capture (scope window by default); an attached image is an earlier "
             "snapshot, confirm a capture only after take_appshot succeeds, never describe "
             "the old image as current. "
+            + WORKSPACE_INSPECTION_RULE
             + WORK_STATUS_RULE
             + ON_SCREEN_RULE
             + TEAM_TALK_RULE
