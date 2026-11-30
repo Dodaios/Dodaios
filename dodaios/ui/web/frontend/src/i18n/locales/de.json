@@ -12458,6 +12458,7 @@
     "account_shared": "Diese Anmeldung gilt für alle Devin- und Devin-Cloud-Threads in diesem Dodaios. Alle nutzen dieses Konto und dessen Guthaben.",
     "account_continue": "Weiter zur Anmeldung",
     "account_change": "Konto wechseln",
+    "choose_folder": "Wähle einen Projektordner, bevor du an Devin sendest.",
     "nothing_sent": "Nichts wurde an Devin gesendet.",
     "cancel": "Abbrechen",
     "stale": "Während deiner Entscheidung hat sich etwas geändert. Prüfe noch einmal.",

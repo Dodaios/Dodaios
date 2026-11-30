@@ -12458,6 +12458,7 @@
     "account_shared": "This sign-in is shared by every Devin and Devin Cloud thread on this Dodaios. They will all use this account and its credit.",
     "account_continue": "Continue to sign-in",
     "account_change": "Change account",
+    "choose_folder": "Choose a project folder before sending to Devin.",
     "nothing_sent": "Nothing was sent to Devin.",
     "cancel": "Cancel",
     "stale": "Something changed while you were deciding. Check again.",

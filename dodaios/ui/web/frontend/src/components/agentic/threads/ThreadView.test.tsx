@@ -115,6 +115,22 @@ afterEach(() => {
 });
 
 describe("ThreadView", () => {
+  it("keeps a Devin message when no project folder is selected", async () => {
+    const devin = { ...CATALOG.providers[0], id: "devin", label: "Devin", family: "devin", agent: "devin", runner: "devin-cli", keyless: true, auth_signed_in: true };
+    api.fetchAgentChatCatalog.mockResolvedValue({ ...CATALOG, providers: [devin] });
+    useIdeProjectsStore.setState({ projects: [{ ...project, path: "" }] });
+    useThreadChatStore.getState().newChat();
+    render(<ThreadView onScreen />);
+    await waitFor(() => expect(useThreadChatStore.getState().draft.provider).toBe("devin"));
+    expect(useThreadChatStore.getState().draft.cwd).toBe("");
+    const box = screen.getByTestId("thread-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Fix the build" } });
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+    expect(screen.getByRole("alert").textContent).toContain("Choose a project folder");
+    expect(box.value).toBe("Fix the build");
+    expect(api.createAgentChatSession).not.toHaveBeenCalled();
+  });
+
   it("starts a new thread in the project's folder with its first message", async () => {
     render(<ThreadView onScreen />);
     expect(screen.getByText(/What should we build in/)).toBeTruthy();

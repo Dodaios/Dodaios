@@ -648,6 +648,10 @@ export function ThreadComposer({
       setProblem(t("ide_threads.choose_connected_agent"));
       return;
     }
+    if (!clears && draft.provider === "devin" && !draft.cwd.trim()) {
+      setProblem(t("devin.choose_folder"));
+      return;
+    }
     const key = threadKey;
     const held = files.take();
     const attachments = held.attachments;

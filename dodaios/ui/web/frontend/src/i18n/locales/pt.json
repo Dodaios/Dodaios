@@ -12458,6 +12458,7 @@
     "account_shared": "Este login é compartilhado por todas as conversas Devin e Devin Cloud neste Dodaios. Todas usarão esta conta e seus créditos.",
     "account_continue": "Continuar para o login",
     "account_change": "Trocar conta",
+    "choose_folder": "Escolha uma pasta de projeto antes de enviar ao Devin.",
     "nothing_sent": "Nada foi enviado ao Devin.",
     "cancel": "Cancelar",
     "stale": "Algo mudou enquanto você decidia. Confira de novo.",

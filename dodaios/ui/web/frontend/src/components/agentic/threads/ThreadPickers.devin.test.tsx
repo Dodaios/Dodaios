@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
-import { AgentModelPicker, DevinInstallOffer, canSubmitToProvider } from "./ThreadPickers";
+import { AccessPicker, AgentModelPicker, DevinInstallOffer, canSubmitToProvider, modelsOf } from "./ThreadPickers";
 
 vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
 vi.mock("@/components/agentic/AgentInstallDialog", () => ({
@@ -46,5 +46,23 @@ describe("DevinInstallOffer", () => {
     expect(screen.getByText(/Ada/)).toBeTruthy();
     fireEvent.click(screen.getByTestId("composer-model-rail-devin-cloud"));
     expect(screen.getByText(/Ada/)).toBeTruthy();
+  });
+});
+
+describe("Devin choices", () => {
+  it("shows the offered modes with their explanations", () => {
+    const provider = { ...row("devin", true), permission_modes: [
+      { id: "ask", label: "Ask", description: "Ask before acting." },
+      { id: "smart", label: "Smart", description: "Choose actions automatically." },
+    ] } as ProviderOption;
+    render(<AccessPicker provider={provider} draft={{ permissionMode: "ask" } as ComposerDraft} onPick={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("thread-access-picker"));
+    expect(screen.getByText("Ask before acting.")).toBeTruthy();
+    expect(screen.getByText("Choose actions automatically.")).toBeTruthy();
+  });
+
+  it("uses the live account model list", () => {
+    const provider = { ...row("devin", true), models_source: "live", curated_models: [{ id: "old", label: "Old" }] } as ProviderOption;
+    expect(modelsOf(provider, { devin: [{ id: "current", label: "Current" }] }).map((model) => model.id)).toEqual(["current"]);
   });
 });

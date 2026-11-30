@@ -294,8 +294,8 @@
         "dodaios/ui/web/frontend/src/components/agentic/threads/ThreadComposer.tsx",
         "dodaios/ui/web/frontend/src/components/agentic/threads/ThreadPickers.tsx"
       ],
-      "file": "docs/features/devin-agent/tasks/t14-show-local-mode-model-and-folder-controls.md",
-      "status": "todo"
+        "file": "docs/features/devin-agent/tasks/t14-show-local-mode-model-and-folder-controls.md",
+        "status": "in_progress"
     },
     {
       "id": "T15",

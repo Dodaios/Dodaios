@@ -9,8 +9,8 @@ files_hint: ["dodaios/ui/web/frontend/src/components/agentic/threads/ThreadCompo
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "in_progress"
+step: "Folder guard and picker tests pass; desktop Dev preview pending"
 ---
 
 # T14 — Show local mode, model and folder controls
