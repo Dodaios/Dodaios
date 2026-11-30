@@ -83,7 +83,8 @@ router = APIRouter(prefix="/api", tags=["providers"])
 
 
 # Exact allowlist of credential slots declared by the setup wizard.
-ALLOWED_SECRET_KEYS: frozenset[str] = frozenset(s.key for s in WIZARD_SECRETS)
+_SECRET_ENV_FALLBACKS = {spec.key: spec.env_fallback for spec in WIZARD_SECRETS}
+ALLOWED_SECRET_KEYS: frozenset[str] = frozenset(_SECRET_ENV_FALLBACKS)
 
 # The airgapped local-provider allowlist (LOCAL_PROVIDERS) moved to
 # dodaios.brain.app_control: the lock is enforced inside apply_provider_switch
@@ -4332,7 +4333,7 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
         if not cfg_mod.set_secret(slot, value):
             raise HTTPException(status_code=500, detail="Keyring write failed")
     for slot in plan.deletes:
-        if not cfg_mod.delete_secret(slot):
+        if not cfg_mod.delete_secret(slot, env_fallback=_SECRET_ENV_FALLBACKS.get(slot)):
             # The new key IS saved; a leftover scoped copy only means one
             # surface keeps its old key. Say so instead of failing the save.
             log.warning(
@@ -4362,13 +4363,10 @@ async def set_secret_value(key: str, body: SecretBody, request: Request) -> dict
 async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
     if key not in ALLOWED_SECRET_KEYS:
         raise HTTPException(status_code=404, detail=f"Unknown secret key: {key}")
-    if not cfg_mod.delete_secret(key):
+    if not cfg_mod.delete_secret(key, env_fallback=_SECRET_ENV_FALLBACKS[key]):
         raise HTTPException(
             status_code=500,
-            detail=(
-                "Credential deletion could not be verified. The platform "
-                "credential store may be locked or unavailable."
-            ),
+            detail="Credential deletion could not be verified.",
         )
     await _emit(request, SecretConfigured(key=key, action="delete"))
     _invalidate_section_health_state(request)

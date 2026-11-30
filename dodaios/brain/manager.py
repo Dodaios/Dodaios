@@ -3785,17 +3785,9 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         self._rate_tracker.clear()
 
     def reactivate_provider(self, provider: str) -> None:
-        """Lifts the session-level deactivation of a provider.
+        """Reset one provider's cached instances, deactivations and rate limits.
 
-        Called by the ``SecretConfigured`` event handler when the user sets a
-        key via Sidebar → API Keys. Effects:
-          1. Provider leaves ``_dead_providers`` → returns to the chain.
-          2. Its brain cache entry is discarded so the next ``_get_brain``
-             call instantiates a fresh instance with the new key.
-          3. Any active rate-limit cooldown is also cleared — the user reset
-             clearly signals "I want to use this now".
-
-        Idempotent: calling twice is allowed and is a no-op with a clean cache.
+        Credential changes use this to resolve the current key on the next turn.
         """
         was_dead = provider in self._dead_providers
         self._dead_providers.discard(provider)
@@ -5781,6 +5773,13 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         target_bus.subscribe(AnnouncementRequested, self._on_cu_tool_completion)
 
         async def _on_secret_configured(ev: SecretConfigured) -> None:
+            if ev.action == "delete":
+                from dodaios.core.config import PROVIDER_SECRET_CANDIDATES
+
+                for provider, candidates in PROVIDER_SECRET_CANDIDATES.items():
+                    if any(slot == ev.key for slot, _env in candidates):
+                        self.reactivate_provider(provider)
+                return
             if ev.action != "set":
                 return
             provider = _SECRET_KEY_TO_BRAIN.get(ev.key)
