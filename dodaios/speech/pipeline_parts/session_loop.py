@@ -13,6 +13,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
+from dodaios.core.voice_tool_context import voice_tool_scope
 from dodaios.speech import pipeline as _pl
 
 if TYPE_CHECKING:
@@ -152,9 +153,8 @@ class SessionLoopMixin(_HostBase):
                         # The selected engine confirms readiness with a brief
                         # non-speech cue. Never play the legacy spoken ACK or
                         # pause capture: the opening words are already buffered.
-                        hangup_reason = await self._active_session(
-                            input_buffer=input_buffer
-                        )
+                        with voice_tool_scope(session_id):
+                            hangup_reason = await self._active_session(input_buffer=input_buffer)
             except asyncio.CancelledError:
                 hangup_reason = _pl.HANGUP_SHUTDOWN
                 self._termination_producer = "speech.pipeline._state_loop.cancelled"

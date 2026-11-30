@@ -2,8 +2,8 @@
 
     python fake_claude.py <mode> <out-dir> [claude's own arguments...]
 
-It writes its arguments to ``argv.json``, reads the control handshake and the
-user message from stdin (``stdin.jsonl``), then plays a turn:
+It writes its arguments to ``argv.json`` and its folder to ``cwd.txt``, reads the
+control handshake and the user message from stdin (``stdin.jsonl``), then plays a turn:
 
 * ``tool``: a line of text, a schema load (``ToolSearch``), a permission prompt
   whose answer it writes to ``answer.json``, then a call of the app's
@@ -39,6 +39,7 @@ def main() -> int:
     mode, out = sys.argv[1], Path(sys.argv[2])
     args = sys.argv[3:]
     (out / "argv.json").write_text(json.dumps(args), encoding="utf-8")
+    (out / "cwd.txt").write_text(str(Path.cwd()), encoding="utf-8")
     lines = [sys.stdin.readline(), sys.stdin.readline()]
     (out / "stdin.jsonl").write_text("".join(lines), encoding="utf-8")
     asked = args[args.index("--model") + 1] if "--model" in args else ""
@@ -122,7 +123,7 @@ def main() -> int:
             },
         }
     )
-    time.sleep(20)
+    time.sleep(60)
     (out / "ran-on.txt").write_text("the turn went on past its first move", encoding="utf-8")
     return 0
 
@@ -186,7 +187,7 @@ def brief(args: list[str], out: Path, model: str, *, look: bool = False) -> int:
             }
         ],
     )
-    time.sleep(20)
+    time.sleep(60)
     (out / "ran-on.txt").write_text("the turn went on past the brief", encoding="utf-8")
     return 0
 

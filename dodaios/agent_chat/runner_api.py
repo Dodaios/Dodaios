@@ -201,6 +201,14 @@ async def _plain_images(handle: TurnHandle, brain: Any) -> tuple[Any, ...]:
 # ------------------------------------------------------------ history
 
 
+def _separate_reply(payload: dict[str, Any]) -> str:
+    from dodaios.agent_chat.side_threads import replay
+
+    if payload.get("kind") == "call_message":
+        return str(payload.get("text") or "")
+    return replay(payload)
+
+
 def messages_from_events(
     events: list[dict[str, Any]],
     *,
@@ -258,9 +266,9 @@ def messages_from_events(
             if text:
                 out.append(BrainMessage(role="assistant", content=text))
             continue
-        if kind == "notice" and payload.get("kind") == _side_threads.FINISHED:
-            # What the person asked, and was answered, beside a running request.
-            text = _side_threads.replay(payload)
+        if kind == "notice" and payload.get("kind") in (_side_threads.FINISHED, "call_message"):
+            # An independent answer beside a running request or spoken conversation.
+            text = _separate_reply(payload)
             if text:
                 flush()
                 out.append(BrainMessage(role="assistant", content=text))

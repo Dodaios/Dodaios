@@ -81,13 +81,17 @@ export const GIST_MAX = 140;
 
 /**
  * A thought as one short line a reader takes in at a glance: its heading
- * when it opens with one ("**Checking the build**"), else its first
+ * only when it has no accompanying body, otherwise its first
  * sentence, without Markdown marks and cut at a word past GIST_MAX.
  */
 export function thoughtGist(text: string): string {
   const source = text.trim();
   const heading = /^(?:#{1,6}\s+(.+)|\*\*([^*\n]+)\*\*\s*(?:\n|$))/.exec(source);
-  const raw = heading ? (heading[1] ?? heading[2]) : source.split(/\n\s*\n/)[0];
+  const lines = source.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const titlesOnly = heading && lines.length > 1 && lines.every((line) => /^(?:#{1,6}\s+.+|\*\*[^*]+\*\*)$/.test(line));
+  const body = titlesOnly ? lines.map((line) => line.replace(/^#{1,6}\s+/, "")).join(" · ")
+    : heading ? source.slice(heading[0].length).trim() : source;
+  const raw = body.split(/\n\s*\n/)[0] || heading?.[1] || heading?.[2] || "";
   const plain = raw
     .replace(/```[^\n]*\n?/g, " ")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")

@@ -57,8 +57,9 @@ evening of 16 November 2026. On 25 November 2026 he put the one-liner above
 it. "Manages them all" names the role Dodaios takes: like a chief of staff,
 it takes the request, writes the brief for each coding agent, keeps watch
 while they work and reports back, so the person decides and does not
-babysit. "Self-improving" names where it is going; the section "The vision
-the README leads with" says what that word may claim.
+babysit. "Self-improving" names what it does to itself while it is used; the
+section "What the README says about self-improvement" says what that word
+may claim.
 A few places in the definition were
 adjusted so that each sentence is true in the code on main: phone calls are a
 preview, the coding agents (not the assistant) reach servers over SSH, life
@@ -70,10 +71,11 @@ say that Dodaios is an operating system, and do not name another product as
 the comparison.
 
 The README is built on it: the one-liner and the vision line, a two-paragraph
-intro, the idea in three pillars, two diagrams, a table of what exists
-today, then one recording that shows the assistant at work, the install
-commands, and a few lines on plans and keys, data, approvals and what is not
-finished. Everything else is in `docs/`.
+intro, one recording that shows the assistant at work, what it does today in
+two tables, two figures on how it learns and how the parts fit, the first
+measured results, where the idea comes from, a short list of what is not
+built, then the install commands and a few lines on plans and keys, data
+and approvals. Everything else is in `docs/`.
 
 Earlier promises:
 
@@ -121,32 +123,41 @@ maker's own app does not offer:
 3. **One assistant, and you can talk to it.** It can look up what every agent
    did.
 
-## The vision the README leads with
+## What the README says about self-improvement
 
-Asked for by the maintainer on 30 November 2026. The README puts the vision
-first: Dodaios as a system that learns to learn and sets its own goals. The
-impulse is the paper "Voyager: An Open-Ended Embodied Agent with Large
-Language Models" (2023): a curriculum that proposes the next task, a library
-of skills that worked, and a loop that feeds errors back. Name the paper as
-the impulse, never as a comparison of results.
+Asked for by the maintainer on 30 November 2026. The README leads with
+Dodaios as a system that sets its own goals and learns to learn, and it says
+what exists, in the present tense. Nobody installs an idea: a reader must be
+able to tell from the page what the release does today. So every sentence
+about self-improvement names something the code on main does, and says it
+exactly: what it counts, when it runs, what decides, what the person can
+undo.
 
 Three pillars carry it, in this order:
 
-1. **Its own goals.** The next step comes from the assistant's state, its
-   progress and the gaps it sees.
-2. **Learning to learn.** It improves its strategies, prompts, procedures
-   and checks, not only its results.
-3. **Skills it keeps, mistakes it corrects.** What held up is kept and used
-   again; a failure goes back into the next attempt.
+1. **It sets its own goals.** What it works on next comes from what it sees:
+   the work a person repeats, and what its benchmark still lacks.
+2. **It learns to learn.** It changes how it works (settings, prompt lines,
+   the steering of coding agents), and a measurement decides.
+3. **It keeps what worked and corrects its mistakes.** Skills, routines and
+   notes that held up stay; a change that stops paying is taken back.
 
-The system is in research and under construction, and the README says so.
-Every part carries one of three marks: **today** (in the code on main and
-running), **partly** (some of it runs, and the text says which part), or
-**vision** (research or planned). The source for a mark is the table "What
-exists today" in [self-improvement.md](self-improvement.md), together with
+What is not built has one short section near the end of the README, as a
+plain list. Do not write the page as a plan, and do not mark sentences with
+"today", "partly" or "vision".
+
+The impulse is the paper "Voyager: An Open-Ended Embodied Agent with Large
+Language Models" (2023): a curriculum that proposes the next task, a library
+of skills that worked, and a loop that feeds errors back. Name the paper as
+the impulse, after the page has said what Dodaios does, and never as a
+comparison of results.
+
+The sources are the table "What exists today" in
+[self-improvement.md](self-improvement.md), together with
 [self-change.md](self-change.md), [self-build.md](self-build.md) and
-[coding-run-verification.md](coding-run-verification.md). A number in the
-README names its measure, its count of tasks and its date.
+[coding-run-verification.md](coding-run-verification.md). A number names its
+measure, its count of tasks, its range and its date; a gain whose range
+includes zero is called not proven.
 
 ## Updating the README
 
@@ -157,18 +168,17 @@ is the contributors block, which its workflow rewrites.
 
 When an update is asked for:
 
-1. Read the sources of the marks named above and what has landed since the
-   last update. Move a part from **vision** to **partly** or **today** only
-   when the code on main does it.
-2. Bring in the new concepts or decisions the maintainer names, each with
-   its mark.
-3. Update the two diagrams in `assets/readme/` when a part or a mark changed:
-   `learning-loop` and `system-overview`, each as `-dark.svg` and
-   `-light.svg`. The two files of a diagram differ only in the `:root` line
-   of their style block, so edit one and copy it. Render both and look at
-   them: no text cut off, nothing overlapping, at 880 pixels wide.
-4. Keep the status table, the list of what comes next and the numbers in
-   step with the diagrams.
+1. Read the sources named above and what has landed since the last update.
+   A part moves out of "Not built yet" only when the code on main does it.
+2. Bring in the new concepts or decisions the maintainer names. What exists
+   goes into the tables; what does not goes into "Not built yet".
+3. Make the two figures in `assets/readme/` again when a part or a mark changed:
+   `learning-loop.png` and `system-overview.png`. An image model makes them from
+   the prompts in [readme-figures.md](readme-figures.md), in the look of a figure
+   in a research paper. Never draw them by hand as boxes. Read every label in
+   the result against the prompt, and look at the figure at 880 pixels wide.
+4. Keep the two tables, the list of what is not built and the numbers in
+   step with the figures.
 5. Run `python scripts/ci/check_readme_absolute_urls.py`.
 
 The translations in `docs/i18n/` follow only when the maintainer asks for

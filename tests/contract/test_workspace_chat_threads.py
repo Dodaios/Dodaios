@@ -430,6 +430,24 @@ async def test_a_retried_creation_reads_its_receipt_and_opens_no_second_thread(r
     assert len(rig.threads()) == 1
 
 
+async def test_one_request_opens_a_thread_for_each_of_its_tasks(rig: Rig):
+    tasks = [("Telegram", "Fix the routing"), ("Updater", "Fix the updater")]
+    first = await asyncio.gather(*(
+        create(rig, name=name, prompt=prompt, _dispatch_scope="turn-1") for name, prompt in tasks
+    ))
+    assert [result["status"] for result in first] == ["created", "created"], first
+    assert len(rig.threads()) == 2
+
+    again = [
+        await create(rig, name=name, prompt=prompt, _dispatch_scope="turn-1")
+        for name, prompt in tasks
+    ]
+    assert [r["agents"] for r in again] == [r["agents"] for r in first]
+    await rig.settle()
+    assert len(rig.threads()) == 2
+    assert len(rig.service.prompts) == 2
+
+
 async def test_a_finished_thread_reports_to_the_spoken_conversation(rig: Rig):
     rig.service.hold = asyncio.Event()
     result = await create(rig)

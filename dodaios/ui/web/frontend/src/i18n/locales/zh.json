@@ -8136,6 +8136,10 @@
       "image": "查看了 {count} 张图片"
     },
     "call": {
+      "tests": "运行了测试",
+      "tests_at": "运行了 {target} 中的测试",
+      "build": "运行了构建",
+      "check_with": "使用 {target} 进行了检查",
       "read": "读取了 {target}",
       "list": "列出了 {target}",
       "search": "搜索了 {pattern}",

@@ -21,7 +21,9 @@ changes and the safeguards a replay needs:
 * every other permission prompt answered "deny" on the control protocol, one
   empty folder as the working folder of every replay, no session written to
   disk (the CLI still names one empty project folder after that working
-  folder, once);
+  folder, once). In a round it is ``paths.replay_workspace_dir``, outside the
+  app's checkout: the CLI reads the rules of the folders above it, and the
+  lead's own turns do not get the checkout's;
 * the replay's tool server started from the same code as the replay itself
   (``PYTHONPATH``), not from whatever copy of the app is installed.
 
@@ -141,10 +143,13 @@ class ClaudeReplay:
         timeout_s: float = TIMEOUT_S,
         session_id: str = "",
         halted: Callable[[], bool] | None = None,
+        cwd: Path | None = None,
     ) -> None:
         #: The lead's tool list as :mod:`replay_tools` reads it.
         self.tools_file = Path(tools_file)
         self.scratch = Path(scratch)
+        #: The empty folder every replay works in.
+        self.cwd = Path(cwd) if cwd is not None else self.scratch / "cwd"
         self.env = dict(env)
         self._prefix = list(argv_prefix) if argv_prefix is not None else None
         #: How the replay's tool server is started (a test may start a stand-in).
@@ -235,8 +240,8 @@ class ClaudeReplay:
     def __call__(self, lead: LeadInput, platform: Platform, serve: Serve | None = None) -> Move:
         # One fixed, empty working folder: the CLI keys what it keeps per project by
         # it, so a new folder per replay would leave a trail of them in its config.
-        home = self.scratch / "cwd"
-        home.mkdir(parents=True, exist_ok=True)
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        self.cwd.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix="replay-", dir=self.scratch))
         try:
             system_file = work / "system.md"
@@ -246,7 +251,7 @@ class ClaudeReplay:
                 answers = work / "answers"
                 answers.mkdir()
             argv = self._argv(platform, work, system_file, answers)
-            return self._run(argv, home, lead.message, _Served(serve, answers))
+            return self._run(argv, self.cwd, lead.message, _Served(serve, answers))
         except Exception as exc:  # broad-except: a failed replay is a void result, not a crash
             log.info("replay: the CLI could not run", exc_info=True)
             return Move(error=f"{type(exc).__name__}: {exc}"[:300])

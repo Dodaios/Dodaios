@@ -26,6 +26,12 @@ describe("pullRequestsOf", () => {
     ]);
   });
 
+  it("keeps two pull requests with the same number in different repositories", () => {
+    const site = branch(12, "merged", { repo: "acme/site", url: "https://github.com/acme/site/pull/12" });
+    const requests = pullRequestsOf(branch(12, "open", { others: [site] }));
+    expect(requests.map(({ repo, number }) => `${repo}#${number}`)).toEqual(["acme/app#12", "acme/site#12"]);
+  });
+
   it("leaves out plain branches, unpublished work and someone else's branch", () => {
     const status = branch(null, "branch", {
       others: [branch(5, "open", { published: false }), branch(6, "open", { owned: false }), branch(7, "draft")],
@@ -44,15 +50,20 @@ describe("cardPosition", () => {
   const mark = { left: 450, right: 478, top: 692, bottom: 710 };
 
   it("hangs the card under the symbol, right edges together, clear of the row's own end", () => {
-    expect(cardPosition(mark, 3, 2560, 1392)).toEqual({ left: 118, top: 716 });
+    expect(cardPosition(mark, 3, 2560, 1392)).toEqual({ left: 118, top: 716, maxHeight: 668 });
   });
 
   it("stays inside the window beside a narrow list", () => {
-    expect(cardPosition({ ...mark, left: 180, right: 208 }, 3, 2560, 1392)).toEqual({ left: 8, top: 716 });
+    expect(cardPosition({ ...mark, left: 180, right: 208 }, 3, 2560, 1392)).toEqual({ left: 8, top: 716, maxHeight: 668 });
   });
 
   it("stands on the symbol where it would run out of the window below", () => {
-    expect(cardPosition({ ...mark, top: 1340, bottom: 1358 }, 3, 2560, 1392)).toEqual({ left: 118, bottom: 58 });
+    expect(cardPosition({ ...mark, top: 1340, bottom: 1358 }, 3, 2560, 1392)).toEqual({ left: 118, bottom: 58, maxHeight: 1326 });
+  });
+
+  it("keeps a list longer than the window on the side with more room, inside the window", () => {
+    expect(cardPosition({ ...mark, top: 300, bottom: 318 }, 28, 2560, 1392)).toEqual({ left: 118, top: 324, maxHeight: 1060 });
+    expect(cardPosition({ ...mark, top: 900, bottom: 918 }, 28, 2560, 1392)).toEqual({ left: 118, bottom: 498, maxHeight: 886 });
   });
 });
 
@@ -84,6 +95,20 @@ describe("the pull request card", () => {
     fireEvent.click(screen.getByTestId("thread-pr-card-row-1248"));
     expect(opened).toHaveBeenCalledExactlyOnceWith("https://github.com/acme/app/pull/1248");
     expect(rowClick).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("thread-pr-card-s1")).toBeNull();
+  });
+
+  it("stays open while its own list scrolls and closes when the thread list does", () => {
+    github.status = branch(28, "open", { others: Array.from({ length: 27 }, (_, index) => branch(index + 1, "merged")) });
+    render(<div data-testid="thread-list"><ThreadPullRequests sessionId="s1" /></div>);
+    fireEvent.mouseEnter(screen.getByTestId("thread-prs-s1"));
+    const card = screen.getByTestId("thread-pr-card-s1");
+    expect(card.style.maxHeight).not.toBe("");
+
+    fireEvent.scroll(card);
+    expect(screen.queryByTestId("thread-pr-card-s1")).not.toBeNull();
+
+    fireEvent.scroll(screen.getByTestId("thread-list"));
     expect(screen.queryByTestId("thread-pr-card-s1")).toBeNull();
   });
 });

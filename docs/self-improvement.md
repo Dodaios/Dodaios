@@ -457,7 +457,11 @@ CLI what a turn gave it, with the change under test applied:
 
 The CLI starts with the lead's own flags (only the app's tool server; the
 vendor's web, sub-agent and shell tools removed), the lead's model and effort,
-one empty working folder for every replay and no session kept on disk. The app's tool server is
+one empty working folder for every replay and no session kept on disk. That
+folder (`paths.replay_workspace_dir`) is next to the one the lead's own turns
+start in, not in the data directory. A source install keeps its data inside the
+app's checkout, and the CLI reads the rules (`AGENTS.md`, `CLAUDE.md`) of the
+folders above it, which the lead never gets. The app's tool server is
 replaced by `replay_tools.py`, which lists exactly the tools the lead's chat is
 offered and answers every call with "not run". Every permission prompt is
 denied. The stream is read with the live chat's own parser; at the first tool
@@ -778,11 +782,38 @@ propose, until new tasks arrive: when the split grew by a quarter, a new
 budget opens. The old tasks stay in the split, so at least a fifth of its tasks
 are ones the earlier candidates never met, not all of them.
 
-This bounds each single decision, and it means at most 0.6 wrongly admitted
-changes per budget on average. It does not promise that none slips in. That is
-what the second measurement is for: every admitted change has to hold again on
-the guard tasks, which no candidate was ever decided on, and it is checked
-there again in later rounds.
+What this bounds. A change is let in wrongly when it goes in as better and is
+not, or as "as good" and is more than 5 points worse. Under two conditions,
+the interval a rule rests on allows that with at most 5 %:
+
+- the candidate was picked without any result of the select tasks;
+- the tasks are independent of each other.
+
+| Decisions | Wrongly let in on average, at most | With two intervals |
+|---|---|---|
+| one budget (12) | 0.6 | 1.2 |
+| a split grows from 30 to 100 groups: 6 budgets (72) | 3.6 | 7.2 |
+| from 30 to 1000 groups: 16 budgets (192) | 9.6 | 19.2 |
+
+The right column is for a domain with tasks the person only accepted: there
+"better" rests on one interval and "as good" on another. The numbers are the
+worst case, in which no candidate is any good and every budget opens as early
+as it can. They are averages, not a promise that none slips in, and they add
+up: there is no limit over all budgets.
+
+Neither condition holds strictly:
+
+- Learners read practice tasks only. But earlier verdicts on the same select
+  tasks decide which values are left out next and what a candidate is compared
+  with, and old tasks stay in the split when a new budget opens. How much that
+  adds is not worked out.
+- A comparison counts each task by itself, also two tasks of one group (a
+  corrected request and its correction, for example). On 2026-11-30 every
+  group on the maintainer's installation held one task.
+
+Every admitted change also has to hold on the guard tasks, which no candidate
+was decided on, and it is checked there again in later rounds. That can take a
+wrong one back. How often it does is not worked out.
 
 The order in which a comparison walks its tasks follows the question alone
 (the target and the version of the change), never the results. So the same
@@ -919,10 +950,15 @@ proves large effects only.
 The app is updated often, and nothing learned may be lost by an update.
 
 - Everything learned is in the data directory, never in the program folder.
-- Every kernel file carries a schema version that only moves forward
-  (`dodaios/rsi/storage.py`). A newer app migrates an older file step by step,
-  each step in one transaction, after putting a copy of the file aside. An
-  older app that meets a newer file opens it read-only and pauses its writing.
+- `params.db`, `bench.db` and `lead_turns.db` carry a schema version that only
+  moves forward (`dodaios/rsi/storage.py`). A newer app migrates an older file
+  step by step, each step in one transaction, after putting a copy of the file
+  aside. An older app that meets a newer file opens it read-only and pauses its
+  writing.
+- `self_changes.db`, `rsi.db` and `verification.db` carry no such version, so
+  an older app does not notice a newer file. `self_changes.db` and
+  `verification.db` grow by adding tables and columns; `rsi.db` has one table
+  that has not changed.
 - A learned parameter value remembers the shipped default it was learned
   against. When an update changes that default, the value stays in effect and
   is measured again first. When a parameter is renamed, the value moves along
@@ -935,15 +971,26 @@ The app is updated often, and nothing learned may be lost by an update.
   ships is measured again, and the curve marks the update. The first round
   after an update checks everything that was learned, not only the newest.
 
-This is tested against frozen states. `tests/fixtures/rsi/upgrade/v1/` is what
-an installation had learned under the version that introduced the kernel: its
-three files as SQL text and a manifest. `tests/unit/rsi/test_upgrade.py` opens
-every such folder with today's code and requires that what was learned still
-applies, that every change and its evidence are readable, that no task moved
-to another split, and that a round carries on from there and can still take a
-change back to the exact earlier value. A release that changes a kernel schema
-adds a new folder (`python -m tests.unit.rsi.upgrade_fixture v2`); an old one
-is never regenerated.
+This is tested against frozen states: the files of a small made-up
+installation as SQL text, and a manifest of what it had learned.
+
+- `tests/fixtures/rsi/upgrade/v1/` is from the version that introduced the
+  kernel: `params.db`, `self_changes.db` and `bench.db` (schema step 2).
+- `v2/` has the parts of an area in `bench.db` (schema step 3), and `rsi.db`
+  with a coding policy. The policy is written directly, not learned in a round.
+
+`tests/unit/rsi/test_upgrade.py` opens every such folder with today's code and
+requires that what was learned still applies, that every change and its
+evidence are readable, that no task moved to another split, that a coding
+policy keeps its text and its id, and that a round carries on from there and
+can still take a change back to the exact earlier value. The frozen states do
+not cover the memory with its how-to notes, `lead_turns.db` or
+`verification.db`.
+
+A change to the tables, columns or schema version of one of the four files
+needs a new folder (`python -m tests.unit.rsi.upgrade_fixture v3` is the next
+one). The same test fails until the newest folder matches what today's code
+creates. A folder on main is never regenerated.
 
 ## What the app shows
 

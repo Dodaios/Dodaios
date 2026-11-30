@@ -100,6 +100,44 @@ def test_voice_history_is_the_conversation_tail(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
+def test_voice_history_keeps_tool_results_short(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        svc = _service(tmp_path)
+        svc.store.save_chat_selection(ChatSelection("openai", "m", "low"))
+        sid = svc.lead_session().session_id
+        await svc.import_voice_turn(
+            sid,
+            "Send the mail.",
+            "The mail is sent.",
+            tool_calls=({"name": "gmail", "output": "sent " + "x" * 250},),
+        )
+        (_, reply) = lead.voice_history(sid, svc.store.list_events(sid))
+        # The call knows the mail went out, without the long result body.
+        assert "gmail returned: sent" in reply.content
+        assert "x" * 100 not in reply.content
+        assert reply.content.endswith("The mail is sent.")
+
+    asyncio.run(scenario())
+
+
+def test_a_live_call_marks_the_conversations_summary() -> None:
+    from types import SimpleNamespace
+
+    from dodaios.core.protocols import BrainMessage
+    from dodaios.live.session import LiveVoiceSession
+
+    history = (
+        BrainMessage(role="user", content=f"{lead.VOICE_SUMMARY_HEADER}\nWe plan a trip."),
+        BrainMessage(role="assistant", content="Lisbon it is."),
+    )
+    call = SimpleNamespace(
+        _shares_desktop_voice=True,
+        _brain=SimpleNamespace(take_voice_history_seed=lambda: history),
+    )
+    seed = LiveVoiceSession._take_initial_context(call)  # type: ignore[arg-type]
+    assert [bool(entry.get("summary")) for entry in seed] == [True, False]
+
+
 def test_routes_return_the_one_conversation_and_keep_it(tmp_path: Path, monkeypatch) -> None:
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

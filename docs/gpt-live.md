@@ -64,6 +64,25 @@ limit alone allowed large imported schemas to overflow a 64 KiB RTC data-channel
 message before `session.started`. Discovery returns pages with `next_offset`;
 the full catalog remains reachable through discovery and `call_tool`.
 
+## What a call knows at its start
+
+A call continues the lead's one conversation. It starts with the conversation
+summary and the newest messages, typed and spoken, however the call was started:
+button, wake word, hotkey or bar. A chat the page has opened comes before the
+lead's conversation, and a phone call starts from its own brief instead.
+
+`live/recovery.py` quotes this history as one item. The provider accepts at most
+128 messages and 8,192 tokens, so the budget stays below that. The newest
+messages win, one long message takes at most a quarter, and the summary keeps
+its own share. A transport passes the item on whole. The subscription route once
+kept only its first 800 characters, which left a call with the oldest lines
+only. That route also accepts `instructions` without following them, so the same
+text goes out as the first start message with the `developer` role. The brief
+and the history share the limit (`core/live_limits.py`). The reasoning model
+that carries out actions receives more history. Older
+parts are found with `memory-search`. The log line "Live call starts with N
+earlier messages" gives the amount, never the words.
+
 ## Start failures
 
 A call that cannot start names its cause. The classifier is
