@@ -89,11 +89,11 @@ class AudioArrivalTiming:
             self.last_arrival = 0.0
         if kind != "session.output_audio.delta":
             return
-        start, end = event.get("start_ms"), event.get("end_ms")
-        if not source_interval(start, end):
+        if not source_interval(event.get("start_ms"), event.get("end_ms")):
             self.last_arrival = 0.0
             self.read_wait = 0.0
             return
+        start, end = event["start_ms"], event["end_ms"]
         gap = arrived - self.last_arrival
         if (self.last_arrival and abs(start - self.last_end) <= 1
                 and gap * 1000 - self.last_duration >= 750):
