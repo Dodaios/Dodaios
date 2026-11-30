@@ -29,7 +29,11 @@ function commandPurpose(raw: string, t: (key: string) => string): string {
  */
 export function callPurpose(call: Call): string {
   const input = call.block.input;
-  const said = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>).description : null;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return "";
+  const args = input as Record<string, unknown>;
+  // Code execution tools carry a user-facing activity title alongside their source.
+  const activity = typeof args.code === "string" && /(?:^|__)js$/i.test(call.block.name) ? args.title : null;
+  const said = typeof args.description === "string" && args.description.trim() ? args.description : activity;
   const text = typeof said === "string" ? said.replace(/\s+/g, " ").trim() : "";
   return text.length > 160 ? `${text.slice(0, 159).trimEnd()}…` : text;
 }
@@ -48,4 +52,10 @@ export function callWords(call: Call, t: (key: string) => string): string {
     return commandPurpose(typeof command === "string" ? command : call.text, t) || capitalize(tr(t, "act.command_one"));
   }
   return call.text;
+}
+
+/** Keep each action visible when a runtime describes individual calls but not their group. */
+export function groupPurpose(calls: readonly Call[], t: (key: string) => string): string {
+  if (calls.length < 2 || !calls.some(callPurpose)) return "";
+  return [...new Set(calls.map((call) => callWords(call, t)))].join(" · ");
 }

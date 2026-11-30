@@ -138,7 +138,7 @@ def test_open_detached_creates_titled_solo_window(monkeypatch, platform, view) -
     assert result == {"ok": True, "already_open": False, "view": owner}
     assert len(created) == 1
     window = created[0]
-    assert window.frameless is (platform != "darwin")
+    assert window.frameless is (platform != "darwin" and view != "call-transcript")
     assert window.resizable is True
     # Distinct title: FindWindowW-exact focus and the icon setter key on it.
     assert window.title == app._detached_title(owner)

@@ -282,7 +282,6 @@ from dodaios.agent_chat.runner_cli.drive import (
     _SHAPES,
     _TURN_TIMEOUT_S,
     _TextState,
-    _UNRESOLVED_TOOLS,
     _WAKE_GRACE_S,
     _answer_settled,
     _await_lingering,

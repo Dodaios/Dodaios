@@ -22,7 +22,7 @@ class VoiceChatMirror:
         self._get_service = get_service
         self._attached = False
 
-    def attach(self, bus: Any) -> None:
+    def attach(self, bus: Any, *, record_turns: bool = True) -> None:
         """Subscribe to completed voice turns. Idempotent."""
         if self._attached:
             return
@@ -34,11 +34,11 @@ class VoiceChatMirror:
                 VoiceTurnCompleted,
             )
 
-            bus.subscribe(VoiceTurnCompleted, self._on_turn)
-            if self._sessions is not None:
-                bus.subscribe(VoiceContentShown, self._on_written_message)
-                bus.subscribe(VoiceSessionStarted, self._on_start)
-                bus.subscribe(VoiceSessionEnded, self._on_end)
+            if record_turns:
+                bus.subscribe(VoiceTurnCompleted, self._on_turn)
+            bus.subscribe(VoiceContentShown, self._on_written_message)
+            bus.subscribe(VoiceSessionStarted, self._on_start)
+            bus.subscribe(VoiceSessionEnded, self._on_end)
         except Exception as exc:  # noqa: BLE001 — mirroring must never break boot
             log.warning("voice chat mirror could not attach: %s", exc)
             return
@@ -98,10 +98,15 @@ class VoiceChatMirror:
 
     async def _on_start(self, event: Any) -> None:
         svc = self._get_service()
-        if not svc or not event.session_id or svc.voice_session_continued:
+        if not svc or not event.session_id:
             return
         target = self._target_session(svc, event.session_id, event)
         if target:
+            from dodaios.core.call_reports import open_call
+
+            open_call(event.session_id, target.session_id)
+            if svc.voice_session_continued:
+                return
             svc.pin_voice_call(event.session_id, target.session_id)
 
     async def _on_end(self, event: Any) -> None:
@@ -109,11 +114,19 @@ class VoiceChatMirror:
 
         if event.hangup_reason in (HANGUP_DESKTOP_FALLBACK, HANGUP_REALTIME_FALLBACK):
             return
+        from dodaios.core.call_reports import end_call
+
+        remaining = end_call(event.session_id)
         svc = self._get_service()
         if svc is None:
             return
+        if remaining:
+            from dodaios.agent_chat.call_report_message import post_call_report
+
+            for report in remaining:
+                await post_call_report(svc, report)
         chat_id = svc.voice_call_chat(event.session_id)
-        if not chat_id:
+        if not chat_id or self._sessions is None:
             return
         if not svc.store.claim_voice_turn(f"call-recap:{event.session_id}", chat_id):
             return

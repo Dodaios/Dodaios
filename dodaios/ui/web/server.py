@@ -243,6 +243,11 @@ class WebServer(
         session = service.store.get_session(event.session_id)
         if session is None or session.surface != "jarvis":
             return
+        if getattr(event, "voice_delivery_id", ""):
+            from dodaios.agent_chat.call_report_message import post_call_report
+
+            await post_call_report(service, event)
+            return
         await service.post_notice(event.session_id, {
             "kind": "coding_result", "agent_name": event.agent_name,
             "assignment_id": event.request_id, "status": event.status,
