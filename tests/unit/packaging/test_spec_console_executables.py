@@ -146,3 +146,9 @@ def test_the_macos_bundle_still_launches_the_windowed_executable(
     # The last collected executable is a console one; the bundle must say it
     # is a windowed app all the same.
     assert bundle["info_plist"]["LSBackgroundOnly"] is False
+
+
+def test_frozen_cache_probe_can_read_the_whisper_alias_table(monkeypatch, spec_root):
+    calls = _exec_spec(monkeypatch, spec_root, "win32")
+    analysis = next(kwargs for name, _args, kwargs in calls if name == "Analysis")
+    assert analysis["module_collection_mode"]["faster_whisper.utils"] == "pyz+py"

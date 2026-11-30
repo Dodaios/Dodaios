@@ -235,7 +235,7 @@ def masked_secret_preview(provider_id: str) -> dict[str, Any]:
 # ----------------------------------------------------------------------
 
 
-def local_readiness_error(spec: ProviderSpec) -> str | None:
+def local_readiness_error(spec: ProviderSpec, *, model_override: str | None = None) -> str | None:
     """Why an on-device provider cannot run yet — or ``None`` when it can.
 
     Returns ``None`` for every cloud provider too, so a caller can apply it
@@ -252,7 +252,7 @@ def local_readiness_error(spec: ProviderSpec) -> str | None:
     try:
         from dodaios.speech.local_models import local_status
 
-        state = local_status(getattr(spec, "id", "") or "")
+        state = local_status(getattr(spec, "id", "") or "", model_override=model_override)
     except Exception as exc:  # noqa: BLE001 — an unavailable probe blocks nothing
         log.debug("Local readiness probe failed (%s); treating as not local.", exc)
         return None
@@ -588,7 +588,12 @@ async def apply_provider_switch(
     # through here and only fail later, silently, on the first utterance.
     # Enforced at this one lock so the voice gate, the CLI and the brain tool
     # are covered, not just the REST route.
-    not_installed = local_readiness_error(spec)
+    local_model = None
+    if provider == "faster-whisper":
+        from dodaios.speech.local_models import whisper_card_model
+
+        local_model = whisper_card_model(cfg)
+    not_installed = local_readiness_error(spec, model_override=local_model)
     if not_installed:
         return {
             "ok": False,
@@ -602,7 +607,7 @@ async def apply_provider_switch(
         )
     if tier == "tts":
         return _switch_tts(provider, cfg=cfg, persist=persist, old=old_provider)
-    return _switch_stt(provider, cfg=cfg, persist=persist, old=old_provider)
+    return _switch_stt(provider, cfg=cfg, persist=persist, old=old_provider, model=local_model)
 
 
 async def _switch_brain(
@@ -725,9 +730,19 @@ def _switch_tts(provider: str, *, cfg: Any, persist: bool, old: str | None) -> d
     }
 
 
-def _switch_stt(provider: str, *, cfg: Any, persist: bool, old: str | None) -> dict[str, Any]:
-    persisted = _persist(lambda: _import_writer().set_stt_provider(provider)) if persist else False
+def _switch_stt(
+    provider: str, *, cfg: Any, persist: bool, old: str | None, model: str | None = None
+) -> dict[str, Any]:
+    def save() -> None:
+        writer = _import_writer()
+        if model is not None:
+            writer.set_stt_model(model)
+        writer.set_stt_provider(provider)
+
+    persisted = _persist(save) if persist else False
     _set_in_memory(cfg, ["stt", "provider"], provider)
+    if model is not None:
+        _set_in_memory(cfg, ["stt", "model"], model)
     return {
         "ok": True,
         "tier": "stt",

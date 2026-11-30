@@ -230,7 +230,7 @@ class LocalFinalSTT:
         self._last_refusal = ""
         #: True once a worker came up on the CPU on a host where no accelerator
         #: answers at all: the next start can only end the same way, so it is
-        #: not tried again while the CPU is not allowed (see ``_spawn_refusal``).
+        #: not tried again while the CPU is not allowed (see ``_spawn_plan``).
         self._cpu_only_host = False
         #: Releases the worker after ``idle_release_s`` without a dictation.
         self._idle = IdleRelease(
@@ -631,7 +631,7 @@ class LocalFinalSTT:
         if now < self._next_attempt_at:
             return None
         self._next_attempt_at = now + _RETRY_AFTER_S
-        refusal = self._spawn_refusal()
+        compute, refusal = self._spawn_plan()
         if refusal:
             self._resting = False  # declined, which the status card must say
             self._last_refusal = refusal
@@ -642,7 +642,7 @@ class LocalFinalSTT:
         started = time.perf_counter()
         self._spawn_in_flight = True
         try:
-            worker = _spawn_worker_model(self._model_name, compute=self._compute)
+            worker = _spawn_worker_model(self._model_name, compute=compute)
         finally:
             self._spawn_in_flight = False
         if worker is None:
@@ -687,38 +687,41 @@ class LocalFinalSTT:
         )
         return worker
 
-    def _spawn_refusal(self) -> str:
-        """Why the worker must not be started right now, or ``""``."""
+    def _spawn_plan(self) -> tuple[str, str]:
+        """The compute mode for the worker and a reason if it cannot start."""
         if self._cpu_only_host and not self._allow_cpu:
             # Starting it again costs a cold load of the whole checkpoint (12 to
             # 26 s measured on an Apple M4, 2026-11-12) that ends in the same
             # decline. Every minute one dictation paid for it: the call that
             # found the retry due started the worker itself and waited for the
             # decline before its audio went to the provider behind.
-            return _CPU_ONLY_REFUSAL
+            return "", _CPU_ONLY_REFUSAL
         try:
             from dodaios.dictation.local_preview import faster_whisper_available
 
             if not faster_whisper_available():
-                return "the local speech engine (faster-whisper) is not installed here"
+                return "", "the local speech engine (faster-whisper) is not installed here"
         except Exception as exc:  # noqa: BLE001 — a broken probe reads as "absent"
-            return f"the local engine probe failed ({type(exc).__name__}: {exc})"
-        if self._allow_cpu or self._min_free_gb <= 0.0:
-            return ""
+            return "", f"the local engine probe failed ({type(exc).__name__}: {exc})"
+        if self._min_free_gb <= 0.0:
+            return self._compute, ""
         try:
             from dodaios.hardware.detection import free_accelerator_gb
 
             free_gb, source = free_accelerator_gb()
         except Exception:  # noqa: BLE001 — an unreadable card must not veto the spawn
             log.debug("local dictation: free-memory probe failed", exc_info=True)
-            return ""
+            return self._compute, ""
         if source == "none" or free_gb <= 0.0:
             # Unknown is not "full": Apple unified memory and ROCm have no cheap
             # reading here, and the worker's own device ladder still decides.
-            return ""
+            return self._compute, ""
         if free_gb >= self._min_free_gb:
-            return ""
-        return (
+            return self._compute, ""
+        if self._allow_cpu:
+            # Do not allocate on a full accelerator just to reach the CPU floor.
+            return "cpu", ""
+        return "", (
             f"only {free_gb:.1f} GB of accelerator memory is free ({source}) and "
             f"{self._model_name} needs ~{self._min_free_gb:.1f} GB; the configured "
             "provider takes this dictation"
