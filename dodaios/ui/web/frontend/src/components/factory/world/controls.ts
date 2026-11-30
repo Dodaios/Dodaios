@@ -48,6 +48,8 @@ export class Controls {
     window.addEventListener("mousemove", this.onMouseMove);
     document.addEventListener("pointerlockchange", this.onLockChange);
     canvas.addEventListener("contextmenu", this.onContextMenu);
+    // The world has the keys from the moment it opens: E gets off the tram without a click first.
+    host.focus({ preventScroll: true });
   }
 
   setEnabled(enabled: boolean): void {
