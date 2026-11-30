@@ -910,7 +910,7 @@ async def media_socket(ws: WebSocket) -> None:
         # failed: it is recorded completed (no_audio when silent). Re-raise.
         log.info("telephony: media socket cancelled for %s", call_sid)
         raise
-    except Exception:
+    except Exception:  # noqa: BLE001  # broad-except: re-raised below, the call is recorded failed first
         # A crash must not look like a good call: log, record failed, re-raise.
         log.exception("telephony[%s] media socket crashed", call_sid)
         crashed = True
@@ -918,46 +918,63 @@ async def media_socket(ws: WebSocket) -> None:
     finally:
         # Shielded: a cancelled handler must still settle and record the call.
         with anyio.CancelScope(shield=True):
-            if call is not None and not call.ended:
-                # The socket went away (or the handler crashed) before any final
-                # status: settle it. A crash is failed; a hang-up is completed
-                # (end() turns a silent one into no_audio). A status already set
-                # by an earlier end() is never overwritten (end() is idempotent).
-                await call.end(
-                    reason="handler_crashed" if crashed else "socket_closed",
-                    status=CALL_FAILED if crashed else CALL_COMPLETED,
+            await _settle_media_call(
+                ws, mgr, call, call_sid=call_sid, started_at=started_at,
+                record_status=record_status, crashed=crashed,
+            )
+
+
+async def _settle_media_call(
+    ws: WebSocket,
+    mgr: TelephonyManager,
+    call: PhoneCall | None,
+    *,
+    call_sid: str,
+    started_at: float,
+    record_status: str,
+    crashed: bool,
+) -> None:
+    """Settle, unregister and record the call a media socket carried."""
+    if call is not None and not call.ended:
+        # The socket went away (or the handler crashed) before any final
+        # status: settle it. A crash is failed; a hang-up is completed
+        # (end() turns a silent one into no_audio). A status already set
+        # by an earlier end() is never overwritten (end() is idempotent).
+        await call.end(
+            reason="handler_crashed" if crashed else "socket_closed",
+            status=CALL_FAILED if crashed else CALL_COMPLETED,
+        )
+    if call is not None:
+        record_status = call.status
+    elif crashed:
+        record_status = CALL_FAILED
+    if call_sid:
+        # Only remove the call this socket registered, never a replacement.
+        if call is not None and mgr.active_session(call_sid) is call:
+            mgr.unregister_active(call_sid)
+        try:
+            mgr.record_call(
+                CallRecord(
+                    call_sid=call_sid,
+                    from_number=call.from_number if call is not None else "",
+                    to_number=call.to_number if call is not None else "",
+                    started_at=started_at,
+                    ended_at=time.time(),
+                    duration_s=(
+                        call.duration_s if call is not None else time.time() - started_at
+                    ),
+                    # CallRecord runtime-asserts membership in CALL_STATUSES;
+                    # the cast only satisfies the static Literal annotation.
+                    status=cast(CallStatusLiteral, record_status),
+                    turns=call.turns if call is not None else 0,
                 )
-            if call is not None:
-                record_status = call.status
-            elif crashed:
-                record_status = CALL_FAILED
-            if call_sid:
-                # Only remove the call this socket registered, never a replacement.
-                if call is not None and mgr.active_session(call_sid) is call:
-                    mgr.unregister_active(call_sid)
-                try:
-                    mgr.record_call(
-                        CallRecord(
-                            call_sid=call_sid,
-                            from_number=call.from_number if call is not None else "",
-                            to_number=call.to_number if call is not None else "",
-                            started_at=started_at,
-                            ended_at=time.time(),
-                            duration_s=(
-                                call.duration_s if call is not None else time.time() - started_at
-                            ),
-                            # CallRecord runtime-asserts membership in CALL_STATUSES;
-                            # the cast only satisfies the static Literal annotation.
-                            status=cast(CallStatusLiteral, record_status),
-                            turns=call.turns if call is not None else 0,
-                        )
-                    )
-                except Exception:  # noqa: BLE001 - the recent-calls list is best-effort
-                    log.warning("telephony: call record for %s failed", call_sid, exc_info=True)
-            try:
-                await ws.close()
-            except Exception:  # noqa: BLE001, S110 - socket may already be closed
-                pass
+            )
+        except Exception:  # noqa: BLE001 - the recent-calls list is best-effort
+            log.warning("telephony: call record for %s failed", call_sid, exc_info=True)
+    try:
+        await ws.close()
+    except Exception:  # noqa: BLE001, S110 - socket may already be closed
+        pass
 
 
 def _build_call(
