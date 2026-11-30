@@ -196,3 +196,19 @@ def test_call_is_refused_when_no_realtime_session_can_hold_it(app, sessions):
     assert calls[0]["status"] == "failed"
     assert app.state.telephony_manager.active_calls == 0
 
+
+
+def test_socket_dropped_without_stop_still_records_a_finished_call(app, sessions):
+    """Twilio can drop the socket with no ``stop`` frame (network loss, a race
+    with the close). The call is over then, never left ``in_progress``."""
+    with TestClient(app) as client:
+        with client.websocket_connect("/api/telephony/media") as ws:
+            ws.send_json(_start("CA88"))
+            ws.send_json({"event": "media", "media": {"payload": _ulaw_frame_b64()}})
+            _await_media(ws)
+            # No stop frame: leaving the block closes the socket.
+    (session,) = sessions.built
+    assert session.ended_with == "client_stop"
+    calls = app.state.telephony_manager.recent_calls()
+    assert [c["call_sid"] for c in calls] == ["CA88"]
+    assert calls[0]["status"] == "completed"

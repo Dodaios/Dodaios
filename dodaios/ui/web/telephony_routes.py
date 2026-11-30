@@ -900,7 +900,9 @@ async def media_socket(ws: WebSocket) -> None:
                 break
     finally:
         if call is not None and not call.ended:
-            await call.end(reason="socket_closed", status=record_status)
+            # The socket went away with no stop frame: the call is over, never
+            # left in_progress (end() turns a silent one into no_audio).
+            await call.end(reason="socket_closed", status=CALL_COMPLETED)
         if call is not None:
             record_status = call.status
         if call_sid:
