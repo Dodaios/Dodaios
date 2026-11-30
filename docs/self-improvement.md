@@ -494,8 +494,12 @@ server as above. Codex asks nobody before a call, so the safeguards differ:
 - **No command and no change.** Eight of Codex's features are off
   (`REPLAY_OFF`). Without `shell_tool` the model has no tool that runs a
   command. Its `apply_patch` tool stays, and the read-only sandbox with the
-  approval policy `never` refuses every patch. No session is kept, and without
-  one a sub-agent does not start.
+  approval policy `never` refuses every patch.
+- **No sub-agent**, which would make model calls of its own. Switching
+  `multi_agent` off was not enough: on `gpt-5.6-luna` one still started, and
+  more model requests followed. `agents.max_depth=0` takes that tool away there.
+  On the other nine models the tool stays and a start fails, because no session
+  is kept.
 - **The switches are checked, not trusted.** Codex stops before its first model
   request on a feature it does not know, and with `--strict-config` on a setting
   it does not know. But it can accept a switch and leave the feature on:
@@ -514,8 +518,9 @@ server as above. Codex asks nobody before a call, so the safeguards differ:
   model request with the hold and two without, and a brief after the kit two
   instead of three. A model that looks through its tools in a script first, or
   tries a patch, still makes more than one request in a replay. The budget
-  counts the replay as one call; what bounds all requests is the share of the
-  plan's windows.
+  counts the replay as one call. While the plan's windows can be read, their
+  20 % share stops the round before the next replay. While they cannot, only the
+  40 replays a round and the 180 seconds a replay do.
 - **The instructions are in the message.** Codex gets them only when a
   conversation is new. A turn recorded in a continued one does not hold them, so
   it is not replayed and gives no brief template. On 2026-11-30 that was two of
@@ -523,10 +528,14 @@ server as above. Codex asks nobody before a call, so the safeguards differ:
 
 This was measured on 2026-11-30 with codex-cli 0.172.0 on Windows, against a
 stand-in for the model API on 127.0.0.1, with an empty `CODEX_HOME` and no
-account, on `gpt-6-luna` and `gpt-6.2-astra`. A planted shell command, patch and
-sub-agent call each failed. The replay itself found a first move, a text answer
-and a brief after the kit. Other versions, models and systems were not measured;
-there, the checks above are what holds.
+account. Planted shell commands (four ways), patches (two ways) and sub-agent
+starts (two ways) all failed on the ten models the maintainer's account offers
+and on one Codex does not know, and no start made a model request of its own. On
+`gpt-6-luna` and `gpt-6.2-astra` the replay itself found a first move, a text
+answer and a brief after the kit. Other versions, models and systems were not
+measured. There the checks above hold, and they ask about the switches only:
+`--strict-config` refuses `agents.max_depth` when a version no longer knows it,
+but nothing notices if it comes to mean something else.
 
 What differs from the lead's own turn: the lead may have a shell, depending on
 the chat's permission mode, and the model is told about the read-only sandbox.

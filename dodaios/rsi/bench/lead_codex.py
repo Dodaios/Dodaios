@@ -10,8 +10,12 @@ and effort, and the same isolation from the person's own CLI setup
 * **nothing can be run or changed.** The features in :data:`REPLAY_OFF` are off,
   above all ``shell_tool``: without it the model has no tool that runs a command.
   Codex's own ``apply_patch`` stays in its tool list; the read-only sandbox and
-  the approval policy ``never`` refuse every patch. ``--ephemeral`` keeps no
-  session, and without one a sub-agent does not start either;
+  the approval policy ``never`` refuse every patch;
+* **no sub-agent starts**, which would make model calls of its own. Switching
+  ``multi_agent`` off is not enough: on ``gpt-5.6-luna`` one still started.
+  ``agents.max_depth=0`` takes that tool away there. On the other nine models
+  measured the tool stays and a start fails, because ``--ephemeral`` keeps no
+  session;
 * **a switch that is gone stops the replay.** Codex ends before its first model
   request on a feature it does not know, and with ``--strict-config`` on a
   setting it does not know. It can also accept a switch and leave the feature on
@@ -20,11 +24,12 @@ and effort, and the same isolation from the person's own CLI setup
 * ``project_root_markers=[]``: no rules of a folder above the working folder.
 
 These were measured with codex-cli 0.172.0 against a stand-in for the model API
-on 127.0.0.1, with an empty ``CODEX_HOME`` and no account: a planted shell
-command, patch and sub-agent call each failed, on the models ``gpt-6-luna`` and
-``gpt-6.2-astra``.
+on 127.0.0.1, with an empty ``CODEX_HOME`` and no account, on the ten models the
+maintainer's account offers and one Codex does not know. Planted shell commands
+(four ways), patches (two ways) and sub-agent starts (two ways) all failed on
+every one, and no start made a model request of its own.
 
-**The first move.** On these models the model calls every tool from a script
+**The first move.** On those ten models every tool is called from a script
 (Codex's code mode), and the stream shows the calls, not the script. A call
 shows as ``item.started`` before its answer. With ``never``, Codex itself refuses
 a call of the replay's server unless the server's calls are approved up front,
@@ -32,10 +37,12 @@ and then asks the model again at once, before the replay can stop it. So they
 are approved, because that server runs nothing: it waits for the answer the
 driver writes (a replay with ``serve``), and it holds every other call until the
 CLI is stopped (``replay_tools.HOLD``). Against the stand-in, a first move took
-one model request that way and two without the hold. A model that looks through
-its tools in a script first, or tries a patch, still makes more than one request
-in a replay, and the round's budget counts the replay as one call. What bounds
-them all is the share of the plan's windows a round may use.
+one model request that way and two without the hold (``gpt-6-luna`` and
+``gpt-6.2-astra``). A model that looks through its tools in a script first, or
+tries a patch, still makes more than one request in a replay, and the round's
+budget counts the replay as one call. While the plan's windows can be read, the
+share of them a round may use stops it before the next replay. While they
+cannot, only the fixed number of replays and the time limit of each one do.
 
 **What differs from the lead's own turn.** The lead may have a shell, depending
 on the chat's permission mode, and the model is told about the read-only
@@ -141,6 +148,7 @@ class CodexReplay(Replay):
         settings = [
             'sandbox_mode="read-only"',
             'approval_policy="never"',
+            "agents.max_depth=0",
             "project_root_markers=[]",
             "model_reasoning_summary=auto",
             f"{server}.command={json.dumps(self.server[0])}",

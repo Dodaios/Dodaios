@@ -91,7 +91,7 @@ def test_a_replay_can_run_and_change_nothing(tmp_path: Path) -> None:
     off = {argv[i + 1] for i, arg in enumerate(argv) if arg == "--disable"}
     assert set(REPLAY_OFF) <= off and "shell_tool" in REPLAY_OFF
     assert {'sandbox_mode="read-only"', 'approval_policy="never"'} <= set(settings)
-    assert "project_root_markers=[]" in settings
+    assert {"agents.max_depth=0", "project_root_markers=[]"} <= set(settings)
     assert {"--ephemeral", "--strict-config", "--ignore-user-config", "--ignore-rules"} <= set(argv)
     assert not any("bypass" in arg or "workspace-write" in arg for arg in argv)
     assert "--enable" not in argv and "resume" not in argv
