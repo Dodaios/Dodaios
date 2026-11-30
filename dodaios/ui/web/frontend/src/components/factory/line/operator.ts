@@ -4,7 +4,7 @@ import {
 } from "three";
 
 import { agentLogoAsset } from "@/components/agentic/AgentMark";
-import { buildMascot, buildPlainMascot, type MascotSolid } from "@/components/agentic/sidePanel/sim/mascotGeometry";
+import { mascotSolidFor } from "@/components/agentic/sidePanel/sim/mascotGeometry";
 import { mascotSpecFor } from "@/components/agentic/sidePanel/sim/mascotSpecs";
 
 import type { OrderState } from "../data/orders";
@@ -24,24 +24,7 @@ const HOP_M_PER_S = 3.4;
 const TAG_PX = { width: 512, height: 140 } as const;
 const EYE = "#1b1a19";
 
-const solids = new Map<string, MascotSolid>();
 const pictures = new Map<string, CanvasTexture>();
-
-function solidFor(agent: string): MascotSolid {
-  const known = solids.get(agent);
-  if (known) return known;
-  const spec = mascotSpecFor(agent);
-  let solid: MascotSolid;
-  try {
-    solid = spec ? buildMascot(spec) : buildPlainMascot();
-  } catch {
-    // A mark that cannot be turned into a solid still gets a figure: the plain block.
-    solid = buildPlainMascot();
-  }
-  if (solid.parts.length === 0) solid = buildPlainMascot();
-  solids.set(agent, solid);
-  return solid;
-}
 
 /** A mark's file as a texture, for marks whose colour is a gradient. */
 function pictureFor(url: string, ready: (texture: Texture) => void): void {
@@ -88,7 +71,7 @@ export function buildOperator(agent: string, hue: Color): Operator {
   const body = new Group();
   group.add(body);
   const spec = mascotSpecFor(agent);
-  const solid = solidFor(agent);
+  const solid = mascotSolidFor(agent);
   const owned: (MeshStandardMaterial | MeshBasicMaterial | SpriteMaterial)[] = [];
   const paint = spec?.paint ?? "ink";
   const pictured = new MeshStandardMaterial({ color: "#bdbdbd", roughness: 0.6, metalness: 0, emissive: new Color(0.1, 0.1, 0.1) });
