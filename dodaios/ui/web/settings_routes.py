@@ -2144,8 +2144,7 @@ def put_keybind(body: KeybindBody, request: Request) -> dict[str, object]:
 def get_assistant_name(request: Request) -> dict[str, object]:
     """The assistant's resolved name. Read-only: the name derives from the wake
     phrase (set via PUT /api/settings/wake-word), there is no separate control."""
-    from dodaios.brain.assistant_name import resolve_assistant_name
-    from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
+    from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME, resolve_assistant_name
 
     cfg = _config(request)
     if cfg is None:
