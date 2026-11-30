@@ -724,9 +724,8 @@ def _read_pending_manifest(root: Path) -> dict[str, Any] | None:
 def _read_update_result(root: Path) -> dict[str, Any] | None:
     """The relauncher's verdict on the LAST finalized update, if any.
 
-    ``ok: false`` means the target install failed after the restart and the
-    checkout was reset back — without surfacing this, a rolled-back update is
-    indistinguishable from "the button silently did nothing".
+    A failed target install and a verified rollback are separate outcomes.
+    Older relaunchers recorded both booleans but no failure stage.
     """
     try:
         payload = json.loads((root / _UPDATE_RESULT_NAME).read_text(encoding="utf-8"))
@@ -736,11 +735,15 @@ def _read_update_result(root: Path) -> dict[str, Any] | None:
         return None
     if not isinstance(payload, dict) or not isinstance(payload.get("ok"), bool):
         return None
-    return {
+    result = {
         "ok": payload["ok"],
-        "rolled_back": bool(payload.get("rolled_back", False)),
+        "rolled_back": payload.get("rolled_back") is True,
         "completed_at": payload.get("completed_at"),
     }
+    stage = payload.get("failure_stage")
+    if not result["ok"] and stage in ("checkout", "installer", "bundle"):
+        result["failure_stage"] = stage
+    return result
 
 
 async def _fresh_staged_manifest(root: Path) -> tuple[dict[str, Any], str] | None:

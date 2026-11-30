@@ -289,29 +289,37 @@ describe("TopBar update button", () => {
     expect(panel.textContent).toContain("v1.0.12");
   });
 
-  it("announces a rolled-back update instead of failing silently", async () => {
-    mockUpdateStatus({
-      managed: true,
-      current: "1.0.11",
-      latest: "1.0.12",
-      update_available: true,
-      notes: null,
-      published_at: null,
-      last_result: { ok: false, rolled_back: true, completed_at: 123 },
-    });
-    render(<UpdateButton placement="sidebar" />);
-    await waitFor(() => {
-      expect(
-        useEventStore
-          .getState()
-          .toasts.some(
-            (toast) =>
-              toast.kind === "warning" &&
-              toast.message.includes("rolled back"),
-          ),
-      ).toBe(true);
-    });
-  });
+  it.each([
+    [true, "installer", true, "rolled back", "release installer failed"],
+    [false, "checkout", true, "could not be restored", "check out the new release"],
+    [false, "bundle", false, "could not be restored", "desktop interface"],
+    [false, undefined, true, "could not be restored", undefined],
+    [true, undefined, false, "rolled back", undefined],
+  ] as const)(
+    "shows the recorded rollback and failure in the update panel (%s, %s, offer %s)",
+    async (rolledBack, stage, offer, outcome, reason) => {
+      window.localStorage.removeItem("jarvis.update.notified");
+      mockUpdateStatus({
+        managed: true,
+        current: "4.0.1",
+        latest: offer ? "5.7.0" : null,
+        update_available: offer,
+        notes: null,
+        published_at: null,
+        last_result: { ok: false, rolled_back: rolledBack, failure_stage: stage, completed_at: 123 },
+      });
+      render(<UpdateButton placement="sidebar" />);
+      await waitFor(() => {
+        const toast = useEventStore.getState().toasts.find((item) => item.kind === "warning");
+        expect(toast?.message).toContain(outcome);
+      });
+      fireEvent.click(screen.getByTestId("update-button"));
+      const panel = await screen.findByRole("dialog");
+      expect(panel.textContent).toContain(outcome);
+      if (reason) expect(panel.textContent).toContain(reason);
+      if (!rolledBack) expect(panel.textContent).not.toContain("was rolled back");
+    },
+  );
 
   it("warns when the update cannot fully repair desktop registration", async () => {
     vi.stubGlobal(
