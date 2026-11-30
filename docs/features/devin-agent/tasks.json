@@ -227,7 +227,7 @@
         "dodaios/agent_chat/runner_cli/turn.py"
       ],
       "file": "docs/features/devin-agent/tasks/t11-resume-conversations-and-guard-handoff.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T12",

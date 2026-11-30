@@ -15,7 +15,12 @@ from urllib.parse import urlsplit
 
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import normalize_permission
-from dodaios.agent_runtimes.acp import SESSION_REQUEST_ID, AcpIO, AcpTurn
+from dodaios.agent_runtimes.acp import (
+    RESUME_LOST_ERROR,
+    SESSION_REQUEST_ID,
+    AcpIO,
+    AcpTurn,
+)
 
 _SAFEST_MODE: Final[str] = "ask"
 _NO_SAFE_MODE: Final[str] = "Devin offered no mode Dodaios can apply, so nothing was sent."
@@ -276,6 +281,14 @@ class DevinAcpTurn(AcpTurn):
     async def on_message(self, obj: dict[str, Any], io: AcpIO) -> None:
         if not self.cloud:
             await AcpTurn.on_message(self, obj, io)
+            if (self.error or "").startswith(RESUME_LOST_ERROR):
+                # The runner starts a fresh conversation with the history in front.
+                await self._notice(
+                    io,
+                    "devin_conversation_lost",
+                    "Devin no longer has this conversation, so a new one starts "
+                    "with the conversation so far.",
+                )
             return
         self._link = _session_link(obj) or self._link
         self._handling += 1

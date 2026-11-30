@@ -110,6 +110,13 @@ def plan_devin(
     **_: Any,
 ) -> CliPlan:
     """Describe one local ACP turn without starting the CLI while planning."""
+    if prompt.lstrip().split(maxsplit=1)[:1] == ["/handoff"]:
+        # It would move local work to the cloud before anyone saw what leaves,
+        # and what it transfers has not been verified.
+        raise CliUnavailable(
+            "Devin's own handoff is not verified yet. Switch this thread to Devin Cloud "
+            "to continue there with the conversation so far."
+        )
     acp = DevinAcpTurn(
         turn_id=turn_id, cwd=str(cwd), prompt_text=prompt, resume=resume, thread=thread
     )

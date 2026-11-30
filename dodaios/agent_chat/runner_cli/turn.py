@@ -50,7 +50,7 @@ def _resume_was_lost(error: str | None, runner: str = "") -> bool:
 
     if runner == "devin-cloud-cli":
         return False  # a cloud message is never sent a second time on its own
-    if supports_runner(runner):
+    if supports_runner(runner) or runner == "devin-cli":
         # An ACP runtime says so explicitly; "model does not exist" from the
         # prompt itself must not buy a second, fresh (and paid) turn.
         from dodaios.agent_runtimes.acp import RESUME_LOST_ERROR

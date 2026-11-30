@@ -9,8 +9,8 @@ files_hint: ["dodaios/agent_chat/thread_handoff.py", "dodaios/agent_chat/runner_
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "done"
+step: "COMMIT"
 ---
 
 # T11 — Resume conversations and guard handoff
@@ -77,8 +77,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `dodaios/agent_chat/thread_handoff.py`, `dodaios/agent_chat/runner_cli/turn.py`.
-- [ ] Add fake-driven tests for AC-17, AC-18, AC-18b and inspect its negative branches.
+- [x] Make the scoped change in `dodaios/agent_chat/thread_handoff.py`, `dodaios/agent_chat/runner_cli/turn.py`.
+- [x] Add fake-driven tests for AC-17, AC-18, AC-18b and inspect its negative branches.
 
 ## Edge cases
 
@@ -89,5 +89,11 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-17, AC-18, AC-18b pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-17, AC-18, AC-18b pass and the relevant screen states or API responses match their manifest.
+- [x] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+
+## Notes
+
+- No handoff direction is verified, so the transcript is the only path and a
+  typed `/handoff` is refused on the local entry.
+- The visible confirmation of AC-18b is the Cloud send dialog (T15).

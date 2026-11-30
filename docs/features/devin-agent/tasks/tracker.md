@@ -12,7 +12,7 @@
 | T08 | Start or resume one Cloud session per thread | app | Tech Lead | M | T05, T07 | done | COMMIT |
 | T09 | Watch a quiet Cloud relay | app | Tech Lead | M | T08, T03 | done | COMMIT |
 | T10 | Stop local work and cancel a Cloud reply | app | Tech Lead | M | T05, T08, T09 | done | COMMIT |
-| T11 | Resume conversations and guard handoff | app | Tech Lead | M | T08, T06 | todo | — |
+| T11 | Resume conversations and guard handoff | app | Tech Lead | M | T08, T06 | done | COMMIT |
 | T12 | Expose Devin state and gate answers | ports | Tech Lead | M | T04, T07, T08 | todo | — |
 | T13 | Show install and account connection in the UI | ui | Tech Lead | M | T01, T02 | todo | — |
 | T14 | Show local mode, model and folder controls | ui | Tech Lead | M | T06, T04 | todo | — |
