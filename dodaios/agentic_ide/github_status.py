@@ -517,6 +517,33 @@ def _branch_statuses(
     return listed
 
 
+def _add_pull_requests(
+    by_pane: list[list[BranchStatus]],
+    opened_by_pane: list[list[OpenedPullRequest]],
+    token: str,
+    live_ttl: float,
+) -> list[int]:
+    """List, for each pane, the pull requests none of its branches led to.
+
+    Returns how many of each pane's were left unread.
+    """
+    missing = []
+    for listed, opened in zip(by_pane, opened_by_pane, strict=True):
+        known = {status.url for status in listed}
+        missing.append([pull for pull in opened if pull.url not in known])
+    first = [pulls[:_MAX_PULL_REQUESTS] for pulls in missing]
+    wanted = list(dict.fromkeys(pull for pulls in first for pull in pulls))
+    read = _tolerant(
+        lambda pull: _pull_request_status(pull, token, live_ttl), None, "reading a pull request"
+    )
+    found = dict(zip(wanted, _each(read, wanted), strict=True))
+    for listed, pulls in zip(by_pane, first, strict=True):
+        # Two panes may share a pull request: each gets a status of its own,
+        # since the one in front carries the others.
+        listed.extend(replace(status) for pull in pulls if (status := found[pull]) is not None)
+    return [len(pulls) - len(shown) for pulls, shown in zip(missing, first, strict=True)]
+
+
 def statuses(
     records: list[PaneBranchRecord] | dict[str, str], *, live_ttl: float = _LIVE_TTL
 ) -> dict[str, dict[str, Any] | None]:
@@ -567,30 +594,14 @@ def statuses(
         _branch_statuses(owned_branches, targets, snapshots)
         for owned_branches in _first_few(ranked)
     ]
-    # The branches usually lead to every pull request already. What is left is
-    # asked by number.
-    missing = [
-        [pull for pull in opened if pull.url not in {status.url for status in listed}]
-        for opened, listed in zip(opened_by_pane, by_pane, strict=True)
-    ]
-    pulls = list(dict.fromkeys(pull for few in missing for pull in few[:_MAX_PULL_REQUESTS]))
-    read = _tolerant(
-        lambda pull: _pull_request_status(pull, token, live_ttl), None, "reading a pull request"
-    )
-    found = dict(zip(pulls, _each(read, pulls), strict=True))
-    for record, every, listed, few in zip(records, ranked, by_pane, missing, strict=True):
-        more = max(0, len(every) - MAX_PANE_BRANCHES) + max(0, len(few) - _MAX_PULL_REQUESTS)
-        # Two panes may have opened and named the same pull request: each gets
-        # a status of its own, since the one in front carries the others.
-        listed += [
-            replace(status) for pull in few[:_MAX_PULL_REQUESTS] if (status := found[pull])
-        ]
+    unread = _add_pull_requests(by_pane, opened_by_pane, token, live_ttl)
+    for record, every, listed, left in zip(records, ranked, by_pane, unread, strict=True):
         if not listed:
             result[record.pane] = None
             continue
         shown = _foreground(listed)
         shown.others = [status for status in listed if status is not shown]
-        shown.more = more
+        shown.more = max(0, len(every) - MAX_PANE_BRANCHES) + left
         result[record.pane] = shown.to_dict()
     return result
 
