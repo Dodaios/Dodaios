@@ -1,25 +1,31 @@
-"""Plan a Devin ACP turn after the local folder gate passes."""
+"""Plan Devin ACP turns, local and Cloud, behind the gates each one needs."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
+from urllib.parse import urlsplit, urlunsplit
 
 from dodaios.agent_chat.devin_acp import DevinAcpTurn, DevinThreadSettings
 from dodaios.agent_chat.devin_gates import (
     DevinFolderGate,
     DevinFolderGateStatus,
+    check_devin_cloud_git,
+    check_devin_cloud_history,
     check_local_devin_folder,
 )
 from dodaios.agent_chat.runner_cli.base import CliPlan, CliUnavailable
+from dodaios.agentic_ide import git_local
 from dodaios.workspace.devin_cli import resolve_devin_binary
 
+_LOCAL: Final[str] = "devin-cli"
+_CLOUD: Final[str] = "devin-cloud-cli"
 _FOLDER_CHANGED = "Devin project settings changed; review them again."
 
 
-class LocalFolderGuard:
-    """Refuse a local Devin turn unless its folder gate holds until the spawn.
+class DevinTurnGuard:
+    """Refuse a Devin turn unless its gates hold until the spawn.
 
     Ask once before planning and once right before the process starts. Any
     other runner is never refused.
@@ -27,16 +33,37 @@ class LocalFolderGuard:
 
     def __init__(self, handle: Any, runner: str) -> None:
         self._handle = handle
-        self._applies = runner == "devin-cli"
+        self._runner = runner
         self._passed: DevinFolderGate | None = None
+
+    def _store(self) -> Any:
+        return getattr(getattr(self._handle, "control_service", None), "store", None)
+
+    def conversation(self, resume: str | None) -> str | None:
+        """The conversation this turn takes up.
+
+        A thread has at most one cloud session: while it may still exist, every
+        message goes to it, and once its end is confirmed none is taken up.
+        """
+        store = self._store()
+        if self._runner != _CLOUD or store is None:
+            return resume
+        return _live_cloud_session(store, self._handle.session.session_id) or None
 
     def refusal(self) -> str:
         """Why the turn may not go on, or an empty string."""
-        if not self._applies:
+        if self._runner not in (_LOCAL, _CLOUD):
             return ""
-        store = getattr(getattr(self._handle, "control_service", None), "store", None)
+        if getattr(self._handle.session, "surface", "agent") != "agent":
+            return "Devin works in coding threads only."
+        store = self._store()
         if store is None:
-            return "Devin folder trust is unavailable."
+            return "Devin's saved decisions are unavailable, so nothing was sent."
+        if self._runner == _CLOUD:
+            return self._cloud_refusal(store)
+        return self._local_refusal(store)
+
+    def _local_refusal(self, store: Any) -> str:
         gate = check_local_devin_folder(store, self._handle.session.cwd)
         if self._passed is not None and gate != self._passed:
             return _FOLDER_CHANGED
@@ -51,10 +78,26 @@ class LocalFolderGuard:
         self._passed = gate
         return ""
 
+    def _cloud_refusal(self, store: Any) -> str:
+        session_id = self._handle.session.session_id
+        if check_devin_cloud_history(store, session_id).needs_choice:
+            return "Choose whether this conversation goes to Devin Cloud before sending."
+        if _live_cloud_session(store, session_id):
+            return ""
+        check = check_devin_cloud_git(self._handle.session.cwd)
+        accepted = store.devin_thread_state(session_id).cloud_git_consent_digest
+        if check.requires_consent and accepted != check.digest:
+            return (
+                "Devin Cloud works only on what its repository holds. "
+                "Confirm before a new cloud session starts."
+            )
+        return ""
 
-def plan_devin_cloud(**_: Any) -> CliPlan:
-    """Refuse Cloud turns until their own planner and send gates exist."""
-    raise CliUnavailable("Devin Cloud turns are not available yet.")
+
+def _live_cloud_session(store: Any, session_id: str) -> str:
+    """The thread's cloud session, unless Devin confirmed that it ended."""
+    state = store.devin_thread_state(session_id)
+    return "" if state.cloud_end_confirmed_ms else state.cloud_session_id
 
 
 def plan_devin(
@@ -67,17 +110,73 @@ def plan_devin(
     **_: Any,
 ) -> CliPlan:
     """Describe one local ACP turn without starting the CLI while planning."""
+    acp = DevinAcpTurn(
+        turn_id=turn_id, cwd=str(cwd), prompt_text=prompt, resume=resume, thread=thread
+    )
+    return _plan(["acp"], acp)
+
+
+def plan_devin_cloud(
+    *,
+    prompt: str,
+    cwd: Path,
+    resume: str | None,
+    turn_id: str,
+    thread: DevinThreadSettings,
+    **_: Any,
+) -> CliPlan:
+    """Describe one turn relayed to a cloud session."""
+    folder = getattr(thread, "folder", lambda: "")()
+    if resume is None and folder and not prompt.startswith("/"):
+        prompt = _repository_note(Path(folder)) + prompt
+    acp = DevinAcpTurn(
+        turn_id=turn_id,
+        cwd=str(cwd),
+        prompt_text=prompt,
+        resume=resume,
+        thread=thread,
+        cloud=True,
+    )
+    return _plan(["acp", "--cloud"], acp)
+
+
+def _plan(arguments: list[str], acp: DevinAcpTurn) -> CliPlan:
     binary = resolve_devin_binary()
     if binary is None:
         raise CliUnavailable("Devin CLI is not installed or not available to Dodaios.")
     return CliPlan(
-        argv=[binary, "acp"],
+        argv=[binary, *arguments],
         env=dict(os.environ),
         stdin_text=None,
         shape="acp",
         vendor_session=None,
         keep_stdin=True,
-        acp=DevinAcpTurn(
-            turn_id=turn_id, cwd=str(cwd), prompt_text=prompt, resume=resume, thread=thread
-        ),
+        acp=acp,
     )
+
+
+def _repository_note(folder: Path) -> str:
+    """Which repository and branch a new cloud session is asked to work on."""
+    remotes = (git_local.git_out(["remote"], folder) or "").split()
+    if not remotes:
+        return ""
+    remote = "origin" if "origin" in remotes else remotes[0]
+    url = (git_local.git_out(["remote", "get-url", remote], folder) or "").strip()
+    if not url:
+        return ""
+    branch = (git_local.git_out(["symbolic-ref", "--short", "-q", "HEAD"], folder) or "").strip()
+    lines = [f"Repository: {_without_credentials(url)}"]
+    if branch:
+        lines.append(f"Branch: {branch}")
+    lines.append("Edits made on the person's computer are in this repository only once pushed.")
+    body = "\n".join(lines)
+    return f"<repository>\n{body}\n</repository>\n\n"
+
+
+def _without_credentials(url: str) -> str:
+    """A remote URL with any user name, password, token or query removed."""
+    parts = urlsplit(url)
+    if not parts.scheme or not parts.netloc:
+        return url  # an scp-style address or a path carries no secret
+    host = parts.netloc.rsplit("@", 1)[-1]
+    return urlunsplit((parts.scheme, host, parts.path, "", ""))

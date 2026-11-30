@@ -9,8 +9,8 @@ files_hint: ["dodaios/agent_chat/runner_cli/devin.py", "dodaios/agent_chat/runne
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "done"
+step: "COMMIT"
 ---
 
 # T08 — Start or resume one Cloud session per thread
@@ -77,8 +77,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `dodaios/agent_chat/runner_cli/devin.py`, `dodaios/agent_chat/runner_cli/plans.py`.
-- [ ] Add fake-driven tests for AC-08, AC-10, AC-11 and inspect its negative branches.
+- [x] Make the scoped change in `dodaios/agent_chat/runner_cli/devin.py`, `dodaios/agent_chat/runner_cli/plans.py`.
+- [x] Add fake-driven tests for AC-08, AC-10, AC-11 and inspect its negative branches.
 
 ## Edge cases
 
@@ -89,5 +89,13 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-08, AC-10, AC-11 pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-08, AC-10, AC-11 pass and the relevant screen states or API responses match their manifest.
+- [x] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+
+## Verification limits
+
+Proven against the ACP fake only. T18 must confirm on the real relay:
+
+- where it names the session page (only protocol metadata is read, never message text);
+- the wording of its account refusals, which are recognised by keywords;
+- how it takes the repository named in the opening context.

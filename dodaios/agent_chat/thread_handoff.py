@@ -62,6 +62,8 @@ def _with_history(handle: Any, runner: str, prompt: str, resume: str | None) -> 
     """
     if runner == "custom-cli" or getattr(handle.session, "surface", "") != "agent":
         return prompt
+    if runner == "devin-cloud-cli" and not _cloud_may_read_history(handle):
+        return prompt
     limit = TRANSCRIPT_MAX_CHARS
     if runner in _ARGV_RUNNERS:
         limit = min(_ARGV_HISTORY_CHARS, _ARGV_PROMPT_CHARS - len(prompt))
@@ -75,6 +77,17 @@ def _with_history(handle: Any, runner: str, prompt: str, resume: str | None) -> 
     # Recorded text must not end the block early and read as the person's words.
     transcript = transcript.replace(_CLOSE, "</ conversation_so_far>")
     return f"{_OPEN}\n{_NOTE}\n\n{transcript}\n{_CLOSE}\n\n{prompt}"
+
+
+def _cloud_may_read_history(handle: Any) -> bool:
+    """Whether the person let this thread's earlier turns leave the computer."""
+    from dodaios.agent_chat.devin_gates import check_devin_cloud_history
+
+    store = getattr(handle.control_service, "store", None)
+    if store is None:
+        return False
+    check = check_devin_cloud_history(store, handle.session.session_id)
+    return not check.needs_choice and check.choice != "omit"
 
 
 def _with_missed(handle: Any, prompt: str, limit: int) -> str:

@@ -190,7 +190,8 @@ def test_the_cloud_entry_never_plans_the_local_agent(
         "dodaios.agent_chat.runner_cli.devin.resolve_devin_binary", lambda: "devin"
     )
 
-    with pytest.raises(rc.CliUnavailable):
-        _PLANNERS["devin-cloud-cli"](
-            prompt="inspect", cwd=tmp_path, resume=None, turn_id="turn-1"
-        )
+    plan = _PLANNERS["devin-cloud-cli"](
+        prompt="inspect", cwd=tmp_path, resume=None, turn_id="turn-1", thread=SimpleNamespace()
+    )
+
+    assert plan.argv == ["devin", "acp", "--cloud"]

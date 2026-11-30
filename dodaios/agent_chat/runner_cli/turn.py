@@ -48,6 +48,8 @@ _RESUME_LOST_MARKERS: Final[tuple[str, ...]] = (
 def _resume_was_lost(error: str | None, runner: str = "") -> bool:
     from dodaios.agent_chat.runner_acp import supports_runner
 
+    if runner == "devin-cloud-cli":
+        return False  # a cloud message is never sent a second time on its own
     if supports_runner(runner):
         # An ACP runtime says so explicitly; "model does not exist" from the
         # prompt itself must not buy a second, fresh (and paid) turn.
@@ -146,7 +148,9 @@ _TOOL_ABORT_MARKERS: Final[tuple[str, ...]] = (
 )
 
 
-def _tool_abort_is_recoverable(error: str | None) -> bool:
+def _tool_abort_is_recoverable(error: str | None, runner: str = "") -> bool:
+    if runner == "devin-cloud-cli":
+        return False  # sending again would spend the account's credit
     low = (error or "").lower()
     return any(m in low for m in _TOOL_ABORT_MARKERS)
 
@@ -695,7 +699,7 @@ async def run_cli_turn(
         receipt_hint = recovery.hint() if identity else None
         if (
             (
-                (outcome.status == "error" and _tool_abort_is_recoverable(outcome.error))
+                (outcome.status == "error" and _tool_abort_is_recoverable(outcome.error, runner))
                 or (outcome.status in {"done", "error"} and receipt_hint is not None)
             )
             and not recovery.declined

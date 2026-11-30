@@ -274,11 +274,12 @@ async def _run_cli_once(
     # The previous turn's CLI may still be shutting down after its answer.
     if not await _await_lingering(session.session_id, getattr(handle, "cancel", None)):
         return _Outcome("cancelled", None, {}, None, None)
-    from dodaios.agent_chat.runner_cli.devin import LocalFolderGuard
+    from dodaios.agent_chat.runner_cli.devin import DevinTurnGuard
 
-    devin = LocalFolderGuard(handle, runner)
+    devin = DevinTurnGuard(handle, runner)
     if reason := devin.refusal():
         return _Outcome("error", reason, {}, None, None)
+    resume = devin.conversation(resume)
     cwd = _resolved_cwd(session.cwd or Path.home())
     effort = normalize_effort(session.provider, session.effort)
     # The picked model's own levels when the catalog knows them (``None`` =

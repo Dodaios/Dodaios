@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, Final
+from urllib.parse import urlsplit
 
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import normalize_permission
@@ -16,6 +17,22 @@ from dodaios.agent_runtimes.acp import AcpIO, AcpTurn
 
 _SAFEST_MODE: Final[str] = "ask"
 _NO_SAFE_MODE: Final[str] = "Devin offered no mode Dodaios can apply, so nothing was sent."
+
+#: Where a cloud session's page may live. Anything else is never opened.
+_LINK_HOSTS: Final[tuple[str, ...]] = ("app.devin.ai",)
+_LINK_SUFFIXES: Final[tuple[str, ...]] = (".devin.ai", ".devinenterprise.com")
+#: Words in Devin's refusal that mean the account cannot start or go on.
+_ACCOUNT_LIMIT: Final[tuple[str, ...]] = (
+    "credit",
+    "payment",
+    "billing",
+    "quota",
+    "usage limit",
+    "rate limit",
+    "subscription",
+    "cloud access",
+    "upgrade your plan",
+)
 
 _Request = tuple[str, dict[str, Any]]
 
@@ -39,6 +56,27 @@ class DevinThreadSettings:
 
     def model(self) -> str:
         return str(self._session().model or "")
+
+    def folder(self) -> str:
+        return str(getattr(self._handle.session, "cwd", "") or "")
+
+    def cloud_session_opened(self, cloud_session_id: str, url: str) -> None:
+        """Keep the thread's cloud session; a new one has no confirmed end yet."""
+        store = getattr(self._handle.control_service, "store", None)
+        if store is None:
+            return
+        session_id = self._handle.session.session_id
+        if store.devin_thread_state(session_id).cloud_session_id != cloud_session_id:
+            # The Git answer was for starting this session, not the next one.
+            store.save_devin_thread_state(
+                session_id,
+                cloud_session_id=cloud_session_id,
+                cloud_url=url,
+                cloud_end_confirmed_ms=0,
+                cloud_git_consent_digest="",
+            )
+        elif url:
+            store.save_devin_thread_state(session_id, cloud_url=url)
 
     def remember_mode(self, mode: str) -> None:
         store = getattr(self._handle.control_service, "store", None)
@@ -72,6 +110,43 @@ class _ModeControl:
         if self.config_id:
             return "session/set_config_option", {"configId": self.config_id, "value": mode}
         return "session/set_mode", {"modeId": mode}
+
+
+def _safe_link(value: str) -> bool:
+    """An HTTPS page on Devin's own origin that carries no credential."""
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname or ""
+    except ValueError:  # not a URL at all: nothing to open
+        return False
+    if parts.scheme != "https" or "@" in parts.netloc or parts.query or parts.fragment:
+        return False
+    return host in _LINK_HOSTS or host.endswith(_LINK_SUFFIXES)
+
+
+def _find_link(value: Any) -> str:
+    if isinstance(value, str):
+        return value if _safe_link(value) else ""
+    if isinstance(value, dict):
+        value = list(value.values())
+    if not isinstance(value, list):
+        return ""
+    return next((found for item in value if (found := _find_link(item))), "")
+
+
+def _object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _session_link(message: dict[str, Any]) -> str:
+    """The session page Devin names in a message's metadata, never in its text."""
+    result = _object(message.get("result"))
+    params = _object(message.get("params"))
+    update = _object(params.get("update"))
+    sources = [result.get("_meta"), params.get("_meta"), update.get("_meta")]
+    if update.get("sessionUpdate") == "session_info_update":
+        sources.append(update)
+    return _find_link(sources)
 
 
 def _config_option(result: dict[str, Any], category: str) -> dict[str, Any] | None:
@@ -127,11 +202,26 @@ class DevinAcpTurn(AcpTurn):
     _control: _ModeControl | None = field(default=None, init=False)
     #: The last mode sent because the person picked it.
     _applied_mode: str = field(default="", init=False)
+    _link: str = field(default="", init=False)
+    #: ``(cloud session, link)`` as last saved on the thread.
+    _recorded: tuple[str, str] = field(default=("", ""), init=False)
+
+    async def on_message(self, obj: dict[str, Any], io: AcpIO) -> None:
+        if self.cloud:
+            self._link = _session_link(obj) or self._link
+        await AcpTurn.on_message(self, obj, io)
+        if self.cloud:
+            await self._record_cloud(io)
+            await self._show_account_limit(io)
 
     async def session_setup(self, result: dict[str, Any], io: AcpIO) -> list[_Request]:
         thread = self.thread
         if thread is None:
             return []
+        if self.cloud:
+            # Saved before the task goes out: a crash must not lose the session.
+            await self._record_cloud(io)
+            return await self._cloud_setup(thread, result, io)
         self._control = _mode_control(result)
         mode = await self._usable_mode(thread, thread.mode(), io)
         if self._control is None or not mode:
@@ -144,6 +234,57 @@ class DevinAcpTurn(AcpTurn):
         thread.remember_mode(mode)
         requests.extend(await self._model_requests(thread, result, io))
         return requests
+
+    async def _cloud_setup(
+        self, thread: DevinThreadSettings, result: dict[str, Any], io: AcpIO
+    ) -> list[_Request]:
+        """The mode, when the cloud takes one; else its own account settings apply."""
+        self._control = _mode_control(result)
+        mode = await self._usable_mode(thread, thread.mode(), io)
+        if self._control is None or not mode:
+            await self._account_approvals(io)
+            return []
+        self._applied_mode = mode
+        thread.remember_mode(mode)
+        return [] if mode == self._control.current else [self._control.request(mode)]
+
+    async def _account_approvals(self, io: AcpIO) -> None:
+        self._control = None
+        await self._notice(
+            io,
+            "devin_cloud_account_approvals",
+            "Devin Cloud took no mode: its approvals follow your account's cloud settings.",
+        )
+
+    async def _on_setting_response(self, obj: dict[str, Any], io: AcpIO) -> None:
+        if not self.cloud or not isinstance(obj.get("error"), dict):
+            await AcpTurn._on_setting_response(self, obj, io)
+            return
+        await self._account_approvals(io)
+        if not self._prompted:
+            await self._send_next(io)
+
+    async def _record_cloud(self, io: AcpIO) -> None:
+        opened = (self.acp_session, self._link)
+        if self.thread is None or not self.acp_session or opened == self._recorded:
+            return
+        self.thread.cloud_session_opened(*opened)
+        if self._link and self._link != self._recorded[1]:
+            await self._notice(
+                io,
+                "devin_cloud_session",
+                "This task runs in a Devin Cloud session.",
+                cloud_url=self._link,
+            )
+        self._recorded = opened
+
+    async def _show_account_limit(self, io: AcpIO) -> None:
+        """An account that cannot go on is a limit to read, not a failed turn."""
+        reason = self.error or ""
+        if self.status != "error" or not any(word in reason.lower() for word in _ACCOUNT_LIMIT):
+            return
+        self.status, self.error = "done", None
+        await self._notice(io, "devin_account_limit", reason)
 
     async def sync(self, io: AcpIO) -> None:
         """Send a mode the person picked while Devin works."""

@@ -163,7 +163,7 @@
         "dodaios/agent_chat/runner_cli/plans.py"
       ],
       "file": "docs/features/devin-agent/tasks/t08-start-or-resume-one-cloud-session-per-thread.md",
-      "status": "todo"
+      "status": "done"
     },
     {
       "id": "T09",
