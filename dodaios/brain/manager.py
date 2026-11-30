@@ -5776,9 +5776,9 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             if ev.action == "delete":
                 from dodaios.core.config import PROVIDER_SECRET_CANDIDATES
 
-                for provider, candidates in PROVIDER_SECRET_CANDIDATES.items():
+                for affected_provider, candidates in PROVIDER_SECRET_CANDIDATES.items():
                     if any(slot == ev.key for slot, _env in candidates):
-                        self.reactivate_provider(provider)
+                        self.reactivate_provider(affected_provider)
                 return
             if ev.action != "set":
                 return
