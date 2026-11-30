@@ -104,6 +104,29 @@ async def delegate_input(session, identifier, prompt, *, delegation_prompt=None)
     })
 
 
+async def test_subscription_reasoning_gets_turn_recall(make_session, monkeypatch):
+    from dodaios.memory.vault import runtime as vault_runtime
+    from dodaios.memory.vault.store import MemoryVault
+
+    monkeypatch.setattr("dodaios.live.identity._RECALL_BUDGET_S", 5.0)
+    vault = MemoryVault(":memory:")
+    vault_runtime.set_active(vault)
+    fact = "The violet atlas is stored on the mezzanine."
+    vault.remember(fact, "episode")
+    session, reasoning, _, _, _, _ = make_session([
+        completed_response("result", [spoken_result("On the mezzanine.")]),
+    ])
+    try:
+        assert fact not in vault_runtime.prompt_block()
+        await delegate_input(session, "lookup", "Where is the violet atlas?")
+        await wait_for_jobs(session)
+        request = reasoning.requests[0]
+        assert "Possibly relevant memories" in request["instructions"]
+        assert fact in request["instructions"]
+    finally:
+        vault_runtime.set_active(None)
+
+
 async def test_followup_preempts_only_reasoning_and_retains_every_request(make_session):
     session, _, gateway, _, _, _ = make_session([])
     reasoning = PausingSubscriptionReasoning([

@@ -1344,7 +1344,7 @@ class LiveVoiceSession:
             current = fragment.end_ms >= self._last_end[role]
             self._last_end[role] = max(self._last_end[role], fragment.end_ms)
             if role == "user" and current:
-                self._tools.user_text = self._captions[role]
+                self._tools.note_user_caption(self._captions[role], caption.segment_id)
                 # "Mhm" while Jarvis works is not a new request; counting it
                 # discarded running actions as superseded (live 2026-10-01).
                 if _says_something(delta):
@@ -2168,31 +2168,10 @@ class LiveVoiceSession:
             await asyncio.gather(self._pump_task, return_exceptions=True)
         if self._ledger is not None:
             if self._bus is not None:
-                from dodaios.core.events import (
-                    BrainTurnCompleted,
-                    VoiceSessionEnded,
-                    VoiceTurnCompleted,
-                )
+                from dodaios.core.events import BrainTurnCompleted, VoiceSessionEnded
+                from dodaios.live.recording import archive_turn
 
-                fragments = await asyncio.to_thread(self._ledger.transcript, self.session_id)
-                text = {
-                    role: "".join(f["delta"] for f in fragments if f["role"] == role)
-                    for role in ("user", "assistant")
-                }
-                if text["user"] or text["assistant"]:
-                    await self._bus.publish(
-                        VoiceTurnCompleted(
-                            session_id=self.session_id,
-                            turn_id=self._archive_turn_id,
-                            user_text=text["user"],
-                            jarvis_text=text["assistant"],
-                            user_lang=self._language,
-                            jarvis_lang=self._language,
-                            provider=self.active_provider,
-                            model=self._active_model,
-                            tier="realtime",
-                        )
-                    )
+                await archive_turn(self)
                 await self._bus.publish(
                     BrainTurnCompleted(
                         provider=self.active_provider,

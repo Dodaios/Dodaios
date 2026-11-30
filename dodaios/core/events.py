@@ -1331,6 +1331,9 @@ class VoiceTurnCompleted(Event):
     tool_calls: tuple[str, ...] = ()
     voice: str | None = None
     voice_provider: str | None = None
+    # Continuous calls archive as one row. Preserve their utterance boundaries
+    # for learning: (user, assistant, successful remember receipt).
+    learning_turns: tuple[tuple[str, str, bool], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
