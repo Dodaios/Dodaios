@@ -22,6 +22,24 @@ else:
     _HostBase = object
 
 
+def _with_phone_style(
+    runner: str, prompt: str, text: str, display_text: str | None
+) -> tuple[str, str | None, str]:
+    """Return the prompt, display text and brain system context for this turn."""
+    from dodaios.agent_chat.screen_reference import is_away
+
+    if not is_away():
+        return prompt, display_text, ""
+
+    from dodaios.channels.output_contract import STYLE_BLOCK
+
+    if runner == "brain":
+        # Routing and language detection read the message before the model
+        # sees its system prompt.
+        return prompt, display_text, STYLE_BLOCK
+    return prompt + "\n\n" + STYLE_BLOCK, text if display_text is None else display_text, ""
+
+
 class SendMixin(_HostBase):
     """Receiving a message and dispatching it as a turn."""
 
@@ -390,16 +408,6 @@ class SendMixin(_HostBase):
                     prompt += "\n\n" + screen_block
                     if display_text is None:
                         display_text = text
-            if session.surface == "jarvis" and direct_user and incoming is None and text:
-                # A message from the owner's phone chat: the reply is read on a
-                # small screen (channels.output_contract).
-                from dodaios.agent_chat.screen_reference import is_away
-                from dodaios.channels.output_contract import STYLE_BLOCK
-
-                if is_away():
-                    prompt = f"{prompt}{chr(10)}{chr(10)}{STYLE_BLOCK}"
-                    if display_text is None:
-                        display_text = text
             # Agent cards serialize Add selections as capability pins. Translate the
             # browser pin to the same validated receipt used by the root composer.
             if session.surface == "jarvis" and any(
@@ -501,6 +509,12 @@ class SendMixin(_HostBase):
                 start_seq=history_start,
                 spill=session.surface == "jarvis",
             )
+            runner = selected_runner or _s.session_runner(session)
+            channel_style = ""
+            if session.surface == "jarvis" and direct_user and incoming is None and text:
+                prompt, display_text, channel_style = _with_phone_style(
+                    runner, prompt, text, display_text
+                )
             if incoming is not None:
                 await self.message_status(
                     session_id, incoming.message_id, "delivered", turn_id=turn_id
@@ -547,7 +561,6 @@ class SendMixin(_HostBase):
                         },
                     ),
                 )
-            runner = selected_runner or _s.session_runner(session)
             turn_started_emitted = True
             await self._emit(
                 session_id,
@@ -642,6 +655,7 @@ class SendMixin(_HostBase):
                 surface=session.surface,
                 stance=session.permission_mode if kit.uses_stance else "",
                 output_language=output_language,
+                channel_style=channel_style,
                 goal_turn=native_goal,
                 opened_by=_s._opened_by(session, author, history),
                 control_service=self,
