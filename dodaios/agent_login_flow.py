@@ -76,7 +76,8 @@ _URL_RE = re.compile(r"https://[^\s\"'<>\\`]+")
 _AUTH_URL_HINT = re.compile(r"oauth|authorize|auth\.|login|device", re.IGNORECASE)
 #: The CLI is asking for the code from the browser.
 _CODE_PROMPT_RE = re.compile(
-    r"paste\s+(?:the\s+)?code|code\s+here|authorization\s+code|enter\s+(?:the\s+)?code",
+    r"paste\s+(?:the\s+)?code|code\s+here|authorization\s+code|enter\s+(?:the\s+)?code"
+    r"|(?:paste|enter)[^\n]{0,40}token",
     re.IGNORECASE,
 )
 
@@ -102,6 +103,8 @@ class _Flow:
     code_expected: bool = False
     message: str = ""
     tail: str = ""
+    #: A pasted long-lived token was handed over: no more output is shown.
+    hide_output: bool = False
     created_at: float = field(default_factory=time.monotonic)
     handle: Any = None
     tree: Any = None
@@ -259,7 +262,7 @@ def _ingest(flow: _Flow, data: str) -> None:
             flow.code_expected = True
         if flow.status == "starting" and (flow.url or flow.code_expected):
             flow.status = "awaiting_input"
-        flow.tail = _visible_tail(cleaned)
+        flow.tail = "" if flow.hide_output else _visible_tail(cleaned)
 
 
 def _reader(flow: _Flow) -> None:
@@ -369,6 +372,8 @@ def start_flow(account: AgentAccount) -> dict[str, Any]:
     flow = _Flow(flow_id=uuid4().hex, account=account)
     flow.handle = handle
     flow.message = "Starting the sign-in…"
+    # The manual token flow always ends with a paste, however the CLI words it.
+    flow.code_expected = "--force-manual-token-flow" in argv
     flow.tree = make_process_tree(f"login:{account.id}")
     try:
         flow.tree.assign(int(getattr(handle, "pid", 0) or 0))
@@ -413,6 +418,10 @@ def submit_code(flow_id: str, code: str) -> dict[str, Any] | None:
         if flow.status in _FINISHED:
             return flow.to_dict()
         handle = flow.handle
+        if flow.account.platform == "devin":
+            # The terminal may echo it, in pieces no replacement would catch.
+            flow.hide_output = True
+            flow.tail = ""
     try:
         handle.write(value + "\r")
     except Exception as exc:  # noqa: BLE001 — the child died under the write

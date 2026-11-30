@@ -7,6 +7,7 @@ cannot be guaranteed, nothing is sent.
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ from dodaios.agent_runtimes.acp import (
     AcpIO,
     AcpTurn,
 )
+from dodaios.workspace import devin_cli
 
 _SAFEST_MODE: Final[str] = "ask"
 _NO_SAFE_MODE: Final[str] = "Devin offered no mode Dodaios can apply, so nothing was sent."
@@ -477,7 +479,13 @@ class DevinAcpTurn(AcpTurn):
         if not wanted:
             return []
         option = _config_option(result, "model")
-        if option is None or wanted not in _option_values(option):
+        # The picker offers a family; a session may list its variants instead.
+        names = await asyncio.to_thread(devin_cli.model_family_names, wanted)
+        values = _option_values(option) if option else ()
+        current = str(option.get("currentValue") or "") if option else ""
+        matches = [value for value in (current, wanted, *values) if value in names]
+        chosen = next((value for value in matches if value in values), "")
+        if option is None or not chosen:
             await thread.forget_model()
             await self._notice(
                 io,
@@ -486,9 +494,9 @@ class DevinAcpTurn(AcpTurn):
                 model=wanted,
             )
             return []
-        if wanted == option.get("currentValue"):
+        if chosen == current:
             return []
-        params = {"configId": str(option.get("id") or ""), "value": wanted}
+        params = {"configId": str(option.get("id") or ""), "value": chosen}
         return [("session/set_config_option", params)]
 
     async def _notice(self, io: AcpIO, kind: str, text: str, **detail: str) -> None:

@@ -354,3 +354,38 @@ async def test_a_cloud_request_tells_the_thread_it_is_waiting_for_the_person() -
     assert not pending.done()
     release.set()
     await pending
+
+
+@pytest.mark.parametrize(
+    ("offered", "chosen"),
+    [
+        (("default-model", "swe-2-high", "swe-2-max"), "swe-2-high"),
+        (("default-model", "swe-2", "swe-2-max"), "swe-2"),
+        (("swe-2-max", "default-model"), None),
+    ],
+    ids=["a-variant", "the-family-itself", "already-on-a-variant"],
+)
+async def test_a_picked_model_family_matches_what_the_session_lists(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    offered: tuple[str, ...],
+    chosen: str | None,
+) -> None:
+    from dodaios.workspace import devin_cli
+
+    family = {
+        "slug": "swe-2",
+        "variants": [{"model_uid": "swe-2-high"}, {"model_uid": "swe-2-max"}],
+    }
+    listing = json.dumps({"families": [family]})
+    monkeypatch.setattr(devin_cli, "_run", lambda *a: listing if a[0] == "models" else None)
+    turn = _Turn(tmp_path, monkeypatch, offers=_config_options(*offered), model="swe-2")
+
+    outcome = await turn.run()
+
+    assert outcome.status == "done"
+    assert [p["value"] for p in turn.params("session/set_config_option")] == (
+        [chosen] if chosen else []
+    )
+    assert "devin_model_fallback" not in turn.notices()
+    assert turn.store.get_session("thread").model == "swe-2"

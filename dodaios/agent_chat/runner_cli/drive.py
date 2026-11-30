@@ -290,7 +290,7 @@ async def _run_cli_once(
     from dodaios.agent_chat.runner_cli.devin import DevinTurnGuard
 
     devin = DevinTurnGuard(handle, runner)
-    if reason := devin.refusal():
+    if reason := await devin.sign_in_refusal() or devin.refusal():
         return _Outcome("error", reason, {}, None, None)
     resume = devin.conversation(resume)
     cwd = _resolved_cwd(session.cwd or Path.home())

@@ -9,8 +9,8 @@ files_hint: ["dodaios/agent_accounts.py", "dodaios/agent_login_flow.py", "dodaio
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "in_progress"
-step: "REVIEW"
+status: "done"
+step: "COMMIT"
 ---
 
 # T02 — Connect the shared Devin account
@@ -84,8 +84,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `dodaios/agent_accounts.py`, `dodaios/agent_login_flow.py`, `dodaios/ui/web/agent_accounts_routes.py`.
-- [ ] Add fake-driven tests for AC-01, AC-03, AC-19, AC-19b and inspect its negative branches.
+- [x] Make the scoped change in `dodaios/agent_accounts.py`, `dodaios/agent_login_flow.py`, `dodaios/ui/web/agent_accounts_routes.py`.
+- [x] Add fake-driven tests for AC-01, AC-03, AC-19, AC-19b and inspect its negative branches.
 
 ## Edge cases
 
@@ -96,17 +96,12 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-01, AC-03, AC-19, AC-19b pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-01, AC-03, AC-19, AC-19b pass and the relevant screen states or API responses match their manifest.
+- [x] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
 
-## Still open
+## Verification limits
 
-Reopened on review: the first commit does not meet AC-01, AC-03 or AC-19.
-
-- The sign-in command is `devin setup`; ADR-0011 names `devin auth login`, with
-  `--force-manual-token-flow` on a computer with no screen.
-- The account declares no login markers, so Dodaios reads it as not signed in and
-  the guided sign-in can never report success.
-- Nothing checks the sign-in before a send, and no account name is read.
-
-All three depend on what `devin auth status` prints, which has not been captured.
+Commands, the signed-in `auth status` output and the data directory were read
+from CLI 3000.15.14 on Windows. Not observed, to confirm in T18: what a
+signed-out `auth status` prints (only "not logged in" counts as signed out),
+the prompt of the manual token flow, and the data directory on macOS and Linux.

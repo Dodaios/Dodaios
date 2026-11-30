@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Any, Final
@@ -15,8 +16,10 @@ from dodaios.agent_chat.devin_gates import (
     check_devin_cloud_history,
     check_local_devin_folder,
 )
+from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_cli.base import CliPlan, CliUnavailable
 from dodaios.agentic_ide import git_local
+from dodaios.workspace import devin_cli
 from dodaios.workspace.devin_cli import resolve_devin_binary
 
 _LOCAL: Final[str] = "devin-cli"
@@ -58,6 +61,26 @@ class DevinTurnGuard:
         if self._runner != _CLOUD or store is None:
             return resume
         return _live_cloud_session(store, self._handle.session.session_id) or None
+
+    async def sign_in_refusal(self) -> str:
+        """Why the turn may not go on when Devin says nobody is signed in."""
+        if self._runner not in (_LOCAL, _CLOUD):
+            return ""
+        account = await asyncio.to_thread(devin_cli.auth_status)
+        if account is None or account.signed_in:
+            return ""  # unknown is not signed out: the CLI itself will say
+        message = "Devin needs signing in. Connect Devin, then send your message again."
+        await self._handle.emit(
+            make_event(
+                "notice",
+                {
+                    "kind": "devin_sign_in_required",
+                    "turn_id": self._handle.turn_id,
+                    "text": message,
+                },
+            )
+        )
+        return message
 
     def refusal(self) -> str:
         """Why the turn may not go on, or an empty string."""

@@ -935,13 +935,15 @@ def describe(account: AgentAccount) -> AccountSnapshot:
     account's healthy login here, and the switcher would show a green row for an
     account that cannot run a single pane.
 
-    Never raises, never returns a token, and never spawns the CLI — a handful of
-    small file reads, so the switcher can refresh freely.
+    Never raises and never returns a token. It reads a handful of small files and
+    spawns no CLI, except for Devin, whose store Dodaios does not read.
     """
     if account.platform == "claude":
         return _describe_claude(account)
     if account.platform == "codex":
         return _describe_codex(account)
+    if account.platform == "devin":
+        return _describe_devin(account)
     if account.platform == "grok-build":
         from dodaios.grok_build_auth import grok_build_login_in
 
@@ -959,6 +961,28 @@ def describe(account: AgentAccount) -> AccountSnapshot:
             ),
         )
     return _describe_generic(account)
+
+
+def _describe_devin(account: AgentAccount) -> AccountSnapshot:
+    """The one shared Devin sign-in, as ``devin auth status`` reports it."""
+    from dodaios.workspace import devin_cli
+
+    signed_in = devin_cli.auth_status()
+    if signed_in is None or not signed_in.signed_in:
+        return AccountSnapshot(
+            account=account,
+            connected=False,
+            mode="unknown",
+            message=_not_signed_in_message(account),
+        )
+    named = ", ".join(part for part in (signed_in.name, signed_in.tier) if part)
+    return AccountSnapshot(
+        account=account,
+        connected=True,
+        mode="subscription",
+        message=f"Signed in to Devin ({named})." if named else "Signed in to Devin.",
+        email=signed_in.email,
+    )
 
 
 def _describe_generic(account: AgentAccount) -> AccountSnapshot:
@@ -1227,7 +1251,15 @@ def _generic_login_argv(account: AgentAccount) -> list[str]:
             "started from here — open a pane and sign in inside it."
         )
     ensure_cli_paths()
-    binary = shutil.which(entry.executable)
+    from dodaios.workspace.official_cli import official_resolver
+
+    resolve = official_resolver(entry.name)
+    binary = resolve() if resolve else shutil.which(entry.executable)
+    if entry.name == "devin":
+        from dodaios.workspace.devin_cli import has_no_screen
+
+        # No browser here: the CLI prints the address and takes a pasted token.
+        login_argv += ("--force-manual-token-flow",) if has_no_screen() else ()
     if binary is None:
         hint = workspace_agents.install_command(entry.name)
         raise FileNotFoundError(

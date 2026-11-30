@@ -582,7 +582,7 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         account=AccountSpec(
             env=(),
             native_dir=native_devin_data_dir,
-            login_argv=("setup",),
+            login_argv=("auth", "login", "--process-model", "in-process"),
         ),
         needs_trust=False,
         extra_path_dirs=("~/.local/bin",),

@@ -212,3 +212,31 @@ def test_the_persons_shell_settings_do_not_choose_devins_mode_or_model(
     )
 
     assert not {"DEVIN_PERMISSION_MODE", "DEVIN_MODEL", "DEVIN_REFUSAL_FALLBACK"} & set(plan.env)
+
+
+async def test_a_signed_out_account_starts_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.workspace import devin_cli
+
+    monkeypatch.setattr(devin_cli, "_run", lambda *_a: "Not logged in.")
+    calls: list[str] = []
+    monkeypatch.setitem(rc._PLANNERS, "devin-cli", lambda **_: calls.append("plan"))
+    events: list[dict[str, object]] = []
+
+    async def emit(event: dict[str, object]) -> None:
+        events.append(event)
+
+    handle = SimpleNamespace(
+        session=_session(str(tmp_path)),
+        turn_id="turn-1",
+        control_service=SimpleNamespace(store=AgentChatStore(":memory:")),
+        cancel=SimpleNamespace(is_set=lambda: False),
+        emit=emit,
+    )
+
+    result = await rc._run_cli_once(handle, "inspect", "devin-cli", None)
+
+    assert result.status == "error" and "sign" in result.error.lower()
+    assert calls == []
+    assert [e["payload"]["kind"] for e in events] == ["devin_sign_in_required"]

@@ -788,3 +788,16 @@ def prefixed_environment_restored():
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def _the_real_devin_cli_is_never_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A developer's own sign-in must stay out of every test.
+
+    The Devin module has one subprocess seam; a test that wants an answer
+    replaces it with its own.
+    """
+    from dodaios.workspace import devin_cli
+
+    monkeypatch.setattr(devin_cli, "_run", lambda *_arguments: None, raising=False)
+    monkeypatch.setattr(devin_cli, "_ANSWERS", {}, raising=False)

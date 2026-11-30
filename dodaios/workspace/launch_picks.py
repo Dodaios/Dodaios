@@ -248,6 +248,7 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
         read_grok_models,
         read_opencode_models,
     )
+    from dodaios.workspace.devin_cli import read_devin_models
 
     out: dict[str, list[dict[str, Any]]] = {}
     readers = {
@@ -255,6 +256,7 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
         "codex-cli": read_codex_models,
         "grok-cli": read_grok_models,
         "opencode-cli": read_opencode_models,
+        "devin-cli": read_devin_models,
     }
     # One trip off the loop for every installed-check: each is a PATH walk.
     found = await _off_loop(lambda: [r for r in ("claude-cli", *readers) if _installed(r)])

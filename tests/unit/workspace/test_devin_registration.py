@@ -48,14 +48,17 @@ def test_devin_uses_one_shared_native_login_and_the_vendor_setup_command(
     assert agent is not None
     assert agent.account is not None
     assert agent.account.env == ()
-    assert agent.account.login_argv == ("setup",)
+    assert agent.account.login_argv == ("auth", "login", "--process-model", "in-process")
 
-    monkeypatch.setattr("shutil.which", lambda name: "/fake/devin" if name == "devin" else None)
+    monkeypatch.setattr(
+        "dodaios.workspace.devin_cli.resolve_devin_binary", lambda: "/fake/devin"
+    )
+    monkeypatch.setattr("dodaios.workspace.devin_cli.has_no_screen", lambda: False)
     account = agent_accounts.active_account("devin")
     argv, _title = agent_accounts.login_command(account)
 
     assert account.builtin is True
-    assert argv == ["/fake/devin", "setup"]
+    assert argv == ["/fake/devin", "auth", "login", "--process-model", "in-process"]
 
     with pytest.raises(AccountError, match="one shared login"):
         agent_accounts.create_account("devin", "Another account")
