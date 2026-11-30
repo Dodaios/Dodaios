@@ -1,5 +1,6 @@
 """Session badges must describe the exact GitHub branch and pushed commit."""
 
+import itertools
 import time
 from types import SimpleNamespace
 
@@ -255,7 +256,12 @@ def test_multiple_panes_share_requests_and_errors_are_unknown(monkeypatch):
     )
     monkeypatch.setattr(github_link, "graphql", graphql)
     records = [status.PaneBranchRecord(pane, pane, "worktree") for pane in ("t1", "t2")]
-    panes = status.statuses(records)
+    # A clock that moves on with every look: a coarse one would hide that the
+    # panes were stamped one after the other.
+    ticks = itertools.count(time.time())
+    with monkeypatch.context() as clock:
+        clock.setattr(status.time, "time", lambda: next(ticks))
+        panes = status.statuses(records)
     assert len(reads) == len(requests) == 1
     assert panes["t1"] == panes["t2"]
     cached = status._snapshot(TARGET, "test-token")

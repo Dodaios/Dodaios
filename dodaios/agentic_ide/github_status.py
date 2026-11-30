@@ -489,9 +489,13 @@ def _branch_statuses(
     owned_branches: list[PaneBranch],
     targets: dict[tuple[str, str, float], Checkout | None],
     snapshots: dict[Checkout, _Snapshot],
+    now: float,
 ) -> list[BranchStatus]:
-    """One pane's branches as GitHub knows them; no snapshots without a credential."""
-    now = time.time()
+    """One pane's branches as GitHub knows them; no snapshots without a credential.
+
+    ``now`` is the same for every pane of a read, so panes that share a branch
+    get the same answer.
+    """
     listed: list[BranchStatus] = []
     for owned in owned_branches:
         target = targets[(owned.folder, owned.branch, owned.created_at)]
@@ -590,8 +594,9 @@ def statuses(
         _without_stand_in(every, opened)
         for every, opened in zip(ranked, opened_by_pane, strict=True)
     ]
+    now = time.time()
     by_pane = [
-        _branch_statuses(owned_branches, targets, snapshots)
+        _branch_statuses(owned_branches, targets, snapshots, now)
         for owned_branches in _first_few(ranked)
     ]
     unread = _add_pull_requests(by_pane, opened_by_pane, token, live_ttl)
