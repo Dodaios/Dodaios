@@ -111,7 +111,9 @@ class VoiceChatMirror:
         if event.hangup_reason in (HANGUP_DESKTOP_FALLBACK, HANGUP_REALTIME_FALLBACK):
             return
         svc = self._get_service()
-        chat_id = svc.voice_call_chat(event.session_id) if svc else None
+        if svc is None:
+            return
+        chat_id = svc.voice_call_chat(event.session_id)
         if not chat_id:
             return
         if not svc.store.claim_voice_turn(f"call-recap:{event.session_id}", chat_id):
