@@ -35,6 +35,7 @@ from .instance import current_instance, data_dir_source, resolve_data_dir
 from .live_config import LiveConfig
 from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
+from .secret_env import delete_secret_env as _delete_secret_env
 
 # Pure stdlib: the wake-engine enum + the default phrase (single source of truth).
 from .wake_constants import DEFAULT_WAKE_PHRASE, WAKE_ENGINES
@@ -4409,77 +4410,13 @@ def _delete_secret_in(service: str, key: str) -> tuple[bool, bool]:
     return keyring_ok and file_ok, keyring_ok or file_ok
 
 
-def _secret_env_names(key: str, env_fallback: str | None = None) -> tuple[str, ...]:
-    """Every environment spelling through which ``key`` can still be read."""
-    if env_fallback == "":
-        return ()
-    names: dict[str, None] = {}
-    for candidate in (env_fallback, key.upper()):
-        if not candidate:
-            continue
-        for name in accepted_names(candidate):
-            names.setdefault(name)
-    return tuple(names)
-
-
-def _delete_secret_env(key: str, env_fallback: str | None = None) -> tuple[bool, bool]:
-    """Remove ``key`` from the process environment and ``.env``: ``(none left, changed)``."""
-    names = set(_secret_env_names(key, env_fallback))
-    if not names:
-        return True, False
-
-    changed = False
-    for name in names:
-        if name in os.environ:
-            os.environ.pop(name, None)
-            changed = True
-
-    env_file = PROJECT_ROOT / ".env"
-    try:
-        if not env_file.exists():
-            return True, changed
-        lines = env_file.read_text(encoding="utf-8").splitlines(keepends=True)
-        kept: list[str] = []
-        removed = False
-        for line in lines:
-            stripped = line.strip()
-            if stripped and not stripped.startswith("#") and "=" in line:
-                name, _sep, _value = line.partition("=")
-                if name.strip() in names:
-                    removed = True
-                    continue
-            kept.append(line)
-        if not removed:
-            return True, changed
-
-        mode = env_file.stat().st_mode & 0o777
-        tmp = env_file.with_name(f".{env_file.name}.tmp.{os.getpid()}")
-        try:
-            tmp.unlink(missing_ok=True)
-            descriptor = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode or 0o600)
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                stream.write("".join(kept))
-            os.replace(tmp, env_file)
-        except Exception:
-            tmp.unlink(missing_ok=True)
-            raise
-        return True, True
-    except Exception:  # noqa: BLE001 -- deletion is verified by the caller reporting failure
-        return False, changed
-
-
 def delete_secret(key: str, env_fallback: str | None = None) -> bool:
-    """Remove a secret everywhere :func:`get_secret` can read it back from.
-
-    That means the OS keyring, the 0600 file fallback, every legacy keyring
-    service, the process environment and the development ``.env`` file. True
-    only when no copy remains; a failed OS delete does not swap the backend.
-    """
+    """Delete a secret everywhere get_secret reads it; True only when no copy remains."""
     _ensure_keyring_backend()
     results = [
         _delete_secret_in(service, key) for service in (KEYRING_SERVICE, *LEGACY_KEYRING_SERVICES)
     ]
-    env_gone, env_changed = _delete_secret_env(key, env_fallback)
+    env_gone, env_changed = _delete_secret_env(key, env_fallback, PROJECT_ROOT)
     if env_changed or any(changed for _gone, changed in results):
         _mark_secret_changed(key)
     return env_gone and all(gone for gone, _changed in results)
