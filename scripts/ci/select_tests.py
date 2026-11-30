@@ -79,6 +79,31 @@ SMOKE = (
 _MIN_STEM = 5
 
 
+def _facade_paths(path: str) -> list[str]:
+    """The module or package that fronts ``path`` once its code was split out of it.
+
+    Tests import the facade (``agent_chat_routes``, ``pipeline``), never the part, so a change to
+    ``x_parts/y.py`` or to a module of a re-exporting package has to select the tests of the
+    facade too. A package counts as a facade when its ``__init__`` re-exports with ``F401``.
+    """
+    if (
+        not path.startswith("dodaios/")
+        or not path.endswith(".py")
+        or Path(path).name == "__init__.py"
+    ):
+        return []
+    parent = Path(path).parent
+    found: list[str] = []
+    if parent.name.endswith("_parts"):
+        sibling = parent.with_name(parent.name[: -len("_parts")] + ".py")
+        if (REPO_ROOT / sibling).is_file():
+            found.append(sibling.as_posix())
+    init = REPO_ROOT / parent / "__init__.py"
+    if init.is_file() and "F401" in init.read_text(encoding="utf-8", errors="ignore"):
+        found.append((parent / "__init__.py").as_posix())
+    return found
+
+
 def _needles(path: str) -> list[str]:
     stem = Path(path).stem
     if path.startswith("dodaios/") and path.endswith(".py"):
@@ -116,6 +141,8 @@ def select(changed: list[str], tests: list[str], texts: dict[str, str]) -> tuple
             pattern = re.compile(rf"(^|/)test_{re.escape(stem)}(_[^/]*)?\.py$")
             chosen.update(t for t in tests if pattern.search(t))
         needles = _needles(path)
+        for facade in _facade_paths(path):
+            needles += _needles(facade)
         for test, text in texts.items():
             if any(needle in text for needle in needles):
                 chosen.add(test)

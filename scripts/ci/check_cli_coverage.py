@@ -14,11 +14,15 @@ pre-push hook and in CI; also covered by ``tests/unit/cli_ctl/test_cli_coverage.
 
 Static analysis only — it never boots the app, so it is cheap and dependency-free.
 """
+
 from __future__ import annotations
 
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _route_sources  # noqa: E402
 
 _REPO = Path(__file__).resolve().parents[2]
 _WEB = _REPO / "dodaios" / "ui" / "web"
@@ -36,12 +40,16 @@ _ROUTER_DEF = re.compile(r"^\s*\w+\s*=\s*APIRouter\(", re.MULTILINE)
 
 
 def route_modules() -> list[str]:
-    """Stems of every *_routes.py under dodaios/ui/web that defines an APIRouter."""
+    """Stems of every route module or package under dodaios/ui/web that defines an APIRouter.
+
+    A package counts when any of its modules does: the facade in ``__init__.py`` holds the
+    router the server mounts, the sub-routers are included into it.
+    """
     out: list[str] = []
-    for path in sorted(_WEB.glob("*_routes.py")):
-        if _ROUTER_DEF.search(path.read_text(encoding="utf-8")):
-            out.append(path.stem)
-    return out
+    for stem, files in _route_sources.route_units(_WEB).items():
+        if _route_sources.router_defs(files):
+            out.append(stem)
+    return sorted(out)
 
 
 def unmounted_modules() -> list[str]:
@@ -83,6 +91,15 @@ def _apirouter_arg_blocks(src: str) -> list[str]:
     return blocks
 
 
+def _mounted_source(stem: str) -> str:
+    """The source whose ``APIRouter(...)`` calls need tags: the module, or the package facade.
+
+    The sub-routers of a package are included into the facade router and inherit its tags.
+    """
+    module = _WEB / f"{stem}.py"
+    return (module if module.is_file() else _WEB / stem / "__init__.py").read_text(encoding="utf-8")
+
+
 def untagged_modules() -> list[str]:
     """Route module stems with >=1 ``APIRouter(...)`` that lacks ``tags=``.
 
@@ -95,8 +112,7 @@ def untagged_modules() -> list[str]:
     for stem in route_modules():
         if stem in _ALLOWLIST:
             continue
-        src = (_WEB / f"{stem}.py").read_text(encoding="utf-8")
-        if any("tags=" not in block for block in _apirouter_arg_blocks(src)):
+        if any("tags=" not in block for block in _apirouter_arg_blocks(_mounted_source(stem))):
             out.append(stem)
     return out
 
