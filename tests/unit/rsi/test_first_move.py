@@ -26,7 +26,16 @@ from dodaios.rsi.bench import first_move, lead_replay, run, seedsuite
 from dodaios.rsi.bench.first_move import Expect, Move
 from dodaios.rsi.bench.lead_cli import ClaudeReplay
 from dodaios.rsi.bench.lead_replay import FirstMoveWorld, LeadInput, Platform
-from dodaios.rsi.bench.model import Domain, Result, Role, Source, Split, Task, task_id
+from dodaios.rsi.bench.model import (
+    Domain,
+    Measured,
+    Result,
+    Role,
+    Source,
+    Split,
+    Task,
+    task_id,
+)
 from dodaios.rsi.bench.own import lead as own_lead
 from dodaios.rsi.bench.store import BenchStore
 from dodaios.rsi.budget import BUDGET_SHARE, CEILING_CALLS, FIRST_MOVE_CALLS, Budget
@@ -506,6 +515,43 @@ def seed_box(tmp_path: Path):
     yield build
     for box in made:
         box.close()
+
+
+def test_a_result_that_was_paid_for_is_kept_when_the_backend_ends_in_the_middle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class BackendEnds(BaseException):
+        """What no handler of a run catches, like the end of the process."""
+
+    asked: list[str] = []
+
+    def runner(task: Task, worlds: Any) -> Measured:
+        if len(asked) == 2:
+            raise BackendEnds
+        asked.append(task.id)
+        return Measured(1.0, 10, seat="claude-cli:opus", calls=1)
+
+    monkeypatch.setitem(run._RUNNERS, Domain.FIRST_MOVE, runner)
+    tasks = [
+        Task(f"t{n}", Domain.FIRST_MOVE, Source.MINED, f"g{n}", {"turn": {"seq": n}}, _check(()))
+        for n in range(4)
+    ]
+    path = tmp_path / "bench.db"
+    bench = BenchStore(path)
+    arm = run.arm_of(overlays.Overlay())
+    with pytest.raises(BackendEnds):
+        run.measure(tasks, overlays.Overlay(), {}, arm=arm, store=bench)
+    bench.close()
+
+    again = BenchStore(path)  # the next start reads them and asks only for the rest
+    monkeypatch.setitem(
+        run._RUNNERS,
+        Domain.FIRST_MOVE,
+        lambda task, worlds: asked.append(task.id) or Measured(1.0, 10, seat="claude-cli:opus"),
+    )
+    found = run.measure(tasks, overlays.Overlay(), {}, arm=arm, store=again)
+    again.close()
+    assert [r.task_id for r in found] == [t.id for t in tasks] == asked
 
 
 def test_an_unchanged_arm_is_never_paid_for_twice(seed_box) -> None:

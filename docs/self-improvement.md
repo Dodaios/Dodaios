@@ -917,9 +917,18 @@ Before all of this a round copies the memory and builds new tasks from the
 person's own memory and messages (see above), and erases tasks about memories
 that are gone.
 
-Nothing is announced: no notice, no sound, no voice. The backend looks every
-ten minutes whether a round is due: the person must have been away for 15
-minutes, and there is at most one round in 20 hours, at any time of day.
+Nothing is announced: no notice, no sound, no voice. The backend looks two
+minutes after it starts and then every ten minutes whether a round is due: the
+person must have been away for 15 minutes, and there is at most one round in 20
+hours, at any time of day.
+
+**A restart waits for a round.** An app that follows main restarts by itself
+when new code is there. While a round runs it puts that restart off, for at
+most three hours (`NightService.holds_restart`), so a round that hangs does not
+keep the app on old code. A restart the person asks for does not wait. The
+result of each task that asks a model is stored at once, not at the end of the
+comparison, so a backend that ends during a round loses at most the replay in
+flight.
 
 **A round stays light.** Every process a round starts (git, the replayed CLI
 and its tool server) runs at low priority: below normal on Windows, under
