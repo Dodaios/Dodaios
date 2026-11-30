@@ -152,3 +152,46 @@ def test_frozen_cache_probe_can_read_the_whisper_alias_table(monkeypatch, spec_r
     calls = _exec_spec(monkeypatch, spec_root, "win32")
     analysis = next(kwargs for name, _args, kwargs in calls if name == "Analysis")
     assert analysis["module_collection_mode"]["faster_whisper.utils"] == "pyz+py"
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
+def test_the_paths_the_analysis_names_are_absolute_and_exist(
+    monkeypatch: pytest.MonkeyPatch, spec_root: Path, platform: str
+) -> None:
+    """The spec moved to packaging/ and its entry script did not follow (#2034).
+
+    PyInstaller resolves a relative script or data file against the folder of
+    the spec, but a relative hook or import path against the working directory.
+    Absolute paths read the same in both, so the spec uses nothing else. The
+    installers are built once a day, not on a pull request; this is the check a
+    pull request gets.
+
+    It covers what the spec names one by one. The folders it sweeps for files
+    (assets, profiles, conductor) are empty in the minimal checkout.
+    """
+    calls = _exec_spec(monkeypatch, spec_root, platform)
+    args, kwargs = next((a, k) for name, a, k in calls if name == "Analysis")
+    scripts = args[0]
+    assert isinstance(scripts, list)
+
+    sources = [
+        Path(str(source))
+        for source in (
+            *scripts,
+            *kwargs["pathex"],
+            *kwargs["hookspath"],
+            *kwargs["runtime_hooks"],
+            *(source for source, _target in kwargs["datas"]),
+        )
+    ]
+    assert [source.as_posix() for source in sources if not source.is_absolute()] == []
+
+    named = [source.relative_to(spec_root) for source in sources]
+    assert named[: len(scripts)] == [Path("dodaios/__main__.py")]
+
+    # The build scripts seed jarvis.toml from this example right before the freeze.
+    seeded = {Path("jarvis.toml"): Path("docs/examples/dodaios.toml.example")}
+    missing = [
+        path.as_posix() for path in named if not (REPO_ROOT / seeded.get(path, path)).exists()
+    ]
+    assert missing == []

@@ -71,3 +71,37 @@ def source_interval(start: object, end: object) -> bool:
         and math.isfinite(end)
         and 0 <= start < end
     )
+
+
+class AudioArrivalTiming:
+    """Measure contiguous PCM arrivals at the application, never their contents."""
+
+    def __init__(self) -> None:
+        self.last_arrival = 0.0
+        self.last_end = 0.0
+        self.last_duration = 0.0
+        self.read_wait = 0.0
+
+    def observe(self, event: dict, before_read: float, arrived: float) -> None:
+        self.read_wait += arrived - before_read
+        kind = event.get("type")
+        if kind in {"session.closed", "output_audio_buffer.cleared"}:
+            self.last_arrival = 0.0
+        if kind != "session.output_audio.delta":
+            return
+        if not source_interval(event.get("start_ms"), event.get("end_ms")):
+            self.last_arrival = 0.0
+            self.read_wait = 0.0
+            return
+        start, end = event["start_ms"], event["end_ms"]
+        gap = arrived - self.last_arrival
+        if (self.last_arrival and abs(start - self.last_end) <= 1
+                and gap * 1000 - self.last_duration >= 750):
+            logging.getLogger(__name__).info(
+                "Live audio arrival gap %.0f ms on contiguous source frames "
+                "(awaiting transport %.0f ms, local handling %.0f ms)",
+                gap * 1000, self.read_wait * 1000, (gap - self.read_wait) * 1000,
+            )
+        self.last_arrival, self.last_end = arrived, end
+        self.last_duration = end - start
+        self.read_wait = 0.0

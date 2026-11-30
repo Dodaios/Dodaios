@@ -72,6 +72,16 @@ ASK_PROTOCOL: Final[str] = (
     "where several options may be picked. Then stop; the answers arrive as your next message.\n\n"
 )
 
+#: The thread renders ordinary progress messages as soon as the runner emits them.
+PROGRESS_GUIDE: Final[str] = (
+    "For multi-step work, send brief progress messages while you work, in the person's "
+    "language. Before the first group of tools, say what you will check and why. When a "
+    "result changes or confirms the next step, report what you found and what you will "
+    "do with it before starting that step. Use an ordinary interim assistant message "
+    "with a concrete sentence that names the relevant file, check, or result. Keep simple "
+    "answers direct and respect requests for silence or an exact output format.\n\n"
+)
+
 #: What the agent is told when the person approved its plan.
 PLAN_GO_AHEAD: Final[str] = "The plan is approved. Implement it now."
 

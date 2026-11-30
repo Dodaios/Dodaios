@@ -22,18 +22,27 @@ current_delegation_origin: ContextVar[dict[str, str] | None] = ContextVar(
 )
 
 
-def origin_metadata(*, language: str = "") -> dict[str, str]:
+def origin_metadata(*, language: str = "", voice_call_id: str = "") -> dict[str, str]:
     """Capture the actual caller before a background task outlives its turn.
 
     An internal/scheduled chat cannot promote itself into a spoken user task.
     The metadata is supplied by the application, never a tool argument.
     """
+    from dodaios.core.call_reports import call_destination
+    from dodaios.core.voice_tool_context import voice_tool_session
+
     turn = current_chat_turn.get()
     return {
+        **(call_destination(voice_call_id or voice_tool_session.get()) if turn is None else {}),
         "reply_surface": "voice" if turn is None else ("chat" if turn.direct_user else "none"),
         "reply_session_id": turn.session_id if turn is not None else "",
         "lang": language or DEFAULT_LOCALE,
     }
+
+
+def submission_origin() -> dict[str, str]:
+    """A grid submission keeps the dispatcher's origin when it crossed a tool boundary."""
+    return current_delegation_origin.get() or origin_metadata()
 
 
 def bounded(text: str, limit: int = 4000) -> str:
@@ -113,10 +122,15 @@ class ResultInbox:
     def take(self) -> AnnouncementRequested | None:
         if not self.pending:
             return None
-        events = [
-            self.pending.popitem(last=False)[1]
-            for _ in range(min(MAX_BATCH, len(self.pending)))
-        ]
+        first = self.pending.popitem(last=False)[1]
+        if first.voice_call_id:
+            # Its playback receipt settles exactly this call and report.
+            return replace(first, source_layer=BATCH_SOURCE)
+        events = [first]
+        while self.pending and len(events) < MAX_BATCH:
+            if next(iter(self.pending.values())).voice_call_id:
+                break
+            events.append(self.pending.popitem(last=False)[1])
         # Allocate each report its own budget so clipping cannot erase a middle task.
         report = "\n\n".join(
             f"Result {i + 1}:\n{bounded(event.report or event.text, 5500 // len(events))}"

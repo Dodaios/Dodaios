@@ -17,6 +17,14 @@ WORK_STATUS_RULE: Final[str] = (
     "Correct a running mission with mission-amend; never restart it. "
 )
 
+WORKSPACE_INSPECTION_RULE: Final[str] = (
+    "Inspecting an existing coding agent is a read. For a named thread use "
+    "workspace-orchestrate with action find (title words or short code), then observe "
+    "the returned terminal_id. If the target is unclear, ask which existing agent. "
+    "Use create only when the user requests a new agent. A correction to inspect "
+    "an existing agent supersedes any request to create one. "
+)
+
 
 #: For the model that executes tools: what goes on screen instead of into speech.
 ON_SCREEN_RULE: Final[str] = (
@@ -49,6 +57,11 @@ NAMED_TOOLS: Final[tuple[str, ...]] = (
 def conversation_rules(executor: str) -> str:
     """The speaking model's rules; ``executor`` is what carries out work for it."""
     return (
+        "Checking an existing coding agent is a lookup. Preserve the referenced agent "
+        "and the latest correction when passing the request on. If you acknowledge a "
+        "lookup, say you are checking the existing agent. Never promise to send or start "
+        "another agent for a lookup. For explicit requests to start one, announce an "
+        "agent start only after a start receipt. "
         "Talk it through: ideas, plans and decisions stay in the conversation; while the "
         "user plans, start no implementation until they approve. A clear request to do "
         "something now is not planning. Take a quick look: one short check is one request "
@@ -64,5 +77,6 @@ __all__ = [
     "ON_SCREEN_RULE",
     "TEAM_TALK_RULE",
     "WORK_STATUS_RULE",
+    "WORKSPACE_INSPECTION_RULE",
     "conversation_rules",
 ]

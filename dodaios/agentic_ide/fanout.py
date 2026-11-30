@@ -660,9 +660,9 @@ async def deliver(
             {"typed": utterance, "attachments": pending_attachments} if send is None else {}
         )
         if send is None and cancel_on_hangup:
-            from dodaios.core.delegation import origin_metadata
+            from dodaios.core.delegation import submission_origin
 
-            receipt["followup"] = origin_metadata()
+            receipt["followup"] = submission_origin()
         try:
             sent = await send_fn(term.name, text, **receipt)
         except asyncio.CancelledError:
