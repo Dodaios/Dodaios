@@ -1149,21 +1149,12 @@ def set_ui_theme(theme: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
 
 
 def set_preferred_opener(opener: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist the remembered "open with" choice in ``[ui] preferred_opener``.
-
-    ``opener`` is an opener id (``default`` | ``browser`` | an editor key like
-    ``code``) validated by the caller. Used by the Outputs view so a file opens
-    straight in the chosen app without re-prompting. Desktop-only setting.
-    """
+    """Persist a validated desktop opener in ``[ui] preferred_opener``."""
     _patch_table(path, "ui", "preferred_opener", opener)
 
 
 def set_ui_html_link_open(mode: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist how HTML links in answers open in ``[ui] html_link_open``.
-
-    ``mode`` is one of ``ask`` | ``browser`` | ``source`` (validated by the
-    caller).
-    """
+    """Persist the validated ``[ui] html_link_open`` choice."""
     _patch_table(path, "ui", "html_link_open", mode)
 
 

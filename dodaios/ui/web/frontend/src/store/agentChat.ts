@@ -403,10 +403,8 @@ export function joinProviderOptions(
     // GLM Coding Plan, the DeepSeek harness — keeps its own login where
     // this app has no verified reader; installed is all it can know,
     // and the live sweep says the rest.
-    const credentialed = p.agent === "devin"
-      ? p.auth_signed_in === true
-      : p.keyless
-      ? true
+    const credentialed = p.agent === "devin" ? p.auth_signed_in === true
+      : p.keyless ? true
       : isApiRunner(p.runner)
         ? Boolean(row?.api_key_set ?? row?.key_set ?? p.api_key_set)
         : row

@@ -9,8 +9,8 @@ files_hint: ["tests/unit/agent_chat", "tests/unit/workspace", "dodaios/ui/web/fr
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "in_progress"
+step: "Dev preview and owner-account acceptance pending"
 ---
 
 # T17 — Verify platform, locale and paid-call safety
@@ -77,8 +77,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `tests/unit/agent_chat`, `tests/unit/workspace`, `dodaios/ui/web/frontend/src/i18n/locales`.
-- [ ] Add fake-driven tests for AC-04, AC-19, AC-20 and inspect its negative branches.
+- [x] Make the scoped change in `tests/unit/agent_chat`, `tests/unit/workspace`, `dodaios/ui/web/frontend/src/i18n/locales`.
+- [x] Add fake-driven tests for AC-04, AC-19, AC-20 and inspect its negative branches.
 
 ## Edge cases
 
@@ -89,5 +89,6 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-04, AC-19, AC-20 pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] Fake-driven tests for AC-04, AC-19, AC-20 pass.
+- [ ] Verify the screen states in the running Dev app and complete bounded owner-account acceptance.
+- [ ] Complete every repository gate on a supported host; `shell-bash32` is unavailable on Windows.

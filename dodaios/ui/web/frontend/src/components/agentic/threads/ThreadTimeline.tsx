@@ -8,11 +8,11 @@ import { isHtmlPath, ChatFileIcon, ChatPathOpener } from "@/components/agentchat
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, STEER_PREFIX, waitsOnCard, type NoticeItem, type SetupStep, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
-import { isModelFallback, MODEL_FALLBACK_EXHAUSTED_KIND, modelFallbackText } from "@/components/agentchat/modelFallback";
+import { isModelFallback } from "@/components/agentchat/modelFallback";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { capitalize, plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
-import { localeForUiLanguage, useRunLocale } from "@/components/runs/format";
+import { localeForUiLanguage } from "@/components/runs/format";
 import { ApprovalActionCard, type ApprovalDecide } from "@/components/agentchat/actionCard/ApprovalActionCard";
 import { isReadingAloud, stopReadAloud, toggleReadAloud, useReadAloud } from "@/lib/readAloud";
 import { dismissAside } from "@/lib/agentChatApi";
@@ -36,6 +36,7 @@ import { PlanCard, PlanList, planParts, planText } from "./ThreadPlan";
 import { compactionInfo, isCompaction } from "@/components/agentchat/compaction";
 import "./threadCompaction.css";
 import { CopyButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
+import { DevinNoticeLine, ModelFallbackLine, isDevinNotice } from "./ThreadNoticeLines";
 
 /**
  * A thread's conversation: the person's messages on the right, the agent's
@@ -1182,58 +1183,10 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   </div></CallMedia.Provider>;
 });
 
-/** The thread moved to another model at a limit, or every model is limited: one quiet line. */
-function ModelFallbackLine({ item }: { item: NoticeItem }) {
-  const t = useT();
-  const locale = useRunLocale();
-  const stopped = item.kind === MODEL_FALLBACK_EXHAUSTED_KIND;
-  return (
-    <p
-      data-testid="model-fallback-notice"
-      role={stopped ? "alert" : "note"}
-      className={cn("text-center text-xs", stopped ? "text-destructive" : "text-muted-foreground")}
-    >
-      {modelFallbackText(item, t, locale)}
-    </p>
-  );
-}
-
 /** Where `/clear` started the conversation over: the agent knows nothing from before this line. */
 function ClearedLine() {
   const t = useT();
   return <p role="note" data-testid="thread-cleared" className="text-center text-xs text-muted-foreground">{t("thread_turn.cleared")}</p>;
-}
-
-const DEVIN_NOTICE_KEYS: Record<string, string> = {
-  devin_cloud_session: "devin.notice.cloud_session",
-  devin_cloud_still_working: "devin.notice.still_working",
-  devin_cloud_stop_warning: "devin.notice.stop_warning",
-  devin_cloud_end_confirmed: "devin.notice.end_confirmed",
-  devin_cloud_account_approvals: "devin.notice.account_approvals",
-  devin_cloud_approval_waiting: "devin.notice.approval_waiting",
-  devin_mode_fallback: "devin.notice.mode_fallback",
-  devin_model_fallback: "devin.notice.model_fallback",
-  devin_conversation_lost: "devin.notice.conversation_lost",
-  devin_account_limit: "devin.notice.account_limit",
-};
-
-function DevinNoticeLine({ item }: { item: NoticeItem }) {
-  const t = useT();
-  const rawUrl = typeof item.data.cloud_url === "string" ? item.data.cloud_url : "";
-  let cloudUrl = "";
-  try {
-    const url = new URL(rawUrl);
-    if (url.protocol === "https:" && !url.username && !url.password) cloudUrl = url.href;
-  } catch {
-    // A missing or malformed link leaves the notice readable without a link.
-  }
-  const warning = item.kind === "devin_cloud_stop_warning" || item.kind === "devin_account_limit";
-  return <div data-testid="devin-cloud-notice" role={warning ? "alert" : "note"}
-    className={cn("mx-auto w-fit max-w-full rounded-lg border px-3 py-2 text-xs", warning ? "border-warning/40 text-foreground" : "border-border text-muted-foreground") }>
-    <span>{t(DEVIN_NOTICE_KEYS[item.kind])}</span>
-    {item.kind === "devin_account_limit" && item.text && <span> {item.text}</span>}
-    {cloudUrl && <a href={cloudUrl} target="_blank" rel="noopener noreferrer" className="ml-2 text-accent underline">{t("devin.notice.open_cloud")}</a>}
-  </div>;
 }
 
 function ErrorLine({ text }: { text: string }) {
@@ -1288,7 +1241,7 @@ function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTur
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
     if (isModelFallback(item)) return <ModelFallbackLine item={item} />;
-    if (item.kind in DEVIN_NOTICE_KEYS) return <DevinNoticeLine item={item} />;
+    if (isDevinNotice(item.kind)) return <DevinNoticeLine item={item} />;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;
     if (item.kind === CONVERSATION_CLEARED) return <ClearedLine />;
     return <p className="text-center text-xs text-muted-foreground">{item.agentName ? `${item.agentName}: ` : ""}{item.text}</p>;

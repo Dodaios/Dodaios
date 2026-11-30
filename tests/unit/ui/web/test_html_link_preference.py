@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from dodaios.core.config import load_config
-from dodaios.ui.web import settings_routes
+from dodaios.ui.web import settings_html_link_routes
 
 
 @pytest.fixture
@@ -18,7 +18,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     config.write_text("[ui]\n", encoding="utf-8")
     monkeypatch.setenv("JARVIS_CONFIG", str(config))
     app = FastAPI()
-    app.include_router(settings_routes.router)
+    app.include_router(settings_html_link_routes.router)
     return TestClient(app)
 
 

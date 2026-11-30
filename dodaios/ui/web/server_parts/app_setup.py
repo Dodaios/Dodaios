@@ -142,6 +142,7 @@ class AppSetupMixin(_HostBase):
         from ..self_mod_routes import router as self_mod_router
         from ..server_pairing_routes import router as server_pairing_router
         from ..sessions_routes import router as sessions_router
+        from ..settings_html_link_routes import router as settings_html_link_router
         from ..settings_routes import router as settings_router
         from ..setup_report_routes import router as setup_report_router
         from ..skills_routes import router as skills_router
@@ -215,14 +216,14 @@ class AppSetupMixin(_HostBase):
         # Several subscriptions per coding CLI, switchable without a logout.
         app.include_router(agent_accounts_router)
         app.include_router(control_router)
-        # Native window chrome and the editor tool windows; headless hosts
-        # answer honestly with a fallback URL.
+        # Native chrome and editor windows; headless hosts return a fallback URL.
         app.include_router(desktop_router)
         # The picture behind the tiled section layout.
         app.include_router(wallpaper_router)
         app.include_router(ide_browser_router)
         app.include_router(profile_router)
         app.include_router(settings_router)
+        app.include_router(settings_html_link_router)
         app.include_router(soul_router)
         app.include_router(permissions_router)
         # In-app updater (GET status / POST apply). Managed-install only — see
@@ -285,11 +286,8 @@ class AppSetupMixin(_HostBase):
         # for in-app Claude Code / Codex terminals (xterm panes, not OS windows).
         app.include_router(workspace_router)
         app.include_router(workspace_clis_router)
-        # Agentic IDE (/api/agentic-ide/*) — a chosen folder plus named terminals
-        # running Claude Code / Codex, addressable by voice ("what is Mika
-        # doing?") and promptable from Jarvis. Reuses the same PTY stack as the
-        # workspace above; adds the folder picker, call-signs, transcripts, and
-        # the focused coding mode.
+        # Agentic IDE: chosen folders, named terminals and voice-addressable agents
+        # on the workspace PTY stack, with transcripts and focused coding mode.
         # Before the IDE router, so its /{…} paths never shadow /git/….
         app.include_router(agentic_ide_scm_router)
         app.include_router(agentic_ide_git_router)

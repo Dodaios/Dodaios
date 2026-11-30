@@ -101,6 +101,19 @@ async def get_catalog(
     }
 
 
+def _devin_identity(row_id: str, installed: bool | None) -> dict[str, Any]:
+    """Read the display-safe identity of Devin's one shared account."""
+    if row_id not in ("devin", "devin-cloud") or not installed:
+        return {}
+    from dodaios.workspace import devin_cli
+
+    account = devin_cli.auth_status()
+    result: dict[str, Any] = {"auth_signed_in": account.signed_in if account else None}
+    if account and account.signed_in:
+        result["account_label"] = account.name or account.email
+    return result
+
+
 def _catalog_rows(
     surface: str, live_models: dict[str, list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
@@ -121,13 +134,7 @@ def _catalog_rows(
         runner = _r.resolve_runner(row.id, surface=surface)
         d["runner"] = runner
         d["cli_installed"] = _r._cli_installed(runner) if runner not in ("api", "brain") else None
-        if row.id in ("devin", "devin-cloud") and d["cli_installed"]:
-            from dodaios.workspace import devin_cli
-
-            account = devin_cli.auth_status()
-            d["auth_signed_in"] = account.signed_in if account is not None else None
-            if account is not None and account.signed_in:
-                d["account_label"] = account.name or account.email
+        d.update(_devin_identity(row.id, d["cli_installed"]))
         if runner in ("api", "brain") and not row.keyless and row.id not in JARVIS_TO_WORKER_SLUG:
             d["api_key_set"] = bool(get_provider_secret(row.id))
         # A CLI that publishes its own model list (agy, Codex) overrides the

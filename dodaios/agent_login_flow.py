@@ -110,6 +110,7 @@ class _Flow:
     tree: Any = None
     stop: threading.Event = field(default_factory=threading.Event)
     _raw: str = ""
+    initial_devin_identity: tuple[str, str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         with self.lock:
@@ -174,6 +175,20 @@ def _connected(account: AgentAccount) -> bool:
         return False
 
 
+def _connected_for_flow(flow: _Flow) -> bool:
+    """A Devin account change must not pass on the previous login's status."""
+    if flow.account.platform != "devin":
+        return _connected(flow.account)
+    from dodaios.workspace import devin_cli
+
+    devin_cli.forget_cached_answers()
+    current = devin_cli.auth_status()
+    if current is None or not current.signed_in:
+        return False
+    identity = (current.name, current.email)
+    return flow.initial_devin_identity is None or identity != flow.initial_devin_identity
+
+
 def _mark_onboarded(account: AgentAccount) -> None:
     """Record in the account's own config that first-run setup is behind it.
 
@@ -217,6 +232,10 @@ def _finish(flow: _Flow, status: str, message: str) -> None:
     # next poll, a pane respawn — must already find the marker on disk.
     if status == "success":
         _mark_onboarded(flow.account)
+        if flow.account.platform == "devin":
+            from dodaios.workspace import devin_cli
+
+            devin_cli.forget_cached_answers()
     with flow.lock:
         if flow.status in _FINISHED:
             return
@@ -299,13 +318,13 @@ def _reader(flow: _Flow) -> None:
         # directory, not the process, is what says "done".
         if now - last_verify >= _VERIFY_EVERY_S:
             last_verify = now
-            if _connected(flow.account):
+            if _connected_for_flow(flow):
                 _finish(flow, "success", "Signed in.")
                 return
     if flow.stop.is_set():
         return
     # The child exited by itself — the directory has the last word.
-    if _connected(flow.account):
+    if _connected_for_flow(flow):
         _finish(flow, "success", "Signed in.")
         return
     with flow.lock:
@@ -355,6 +374,15 @@ def start_flow(account: AgentAccount) -> dict[str, Any]:
     for flow in running:
         cancel_flow(flow.flow_id)
 
+    initial_devin_identity: tuple[str, str] | None = None
+    if account.platform == "devin":
+        from dodaios.workspace import devin_cli
+
+        devin_cli.forget_cached_answers()
+        current = devin_cli.auth_status()
+        if current and current.signed_in:
+            initial_devin_identity = (current.name, current.email)
+
     try:
         handle = make_pty_backend().spawn(
             argv=tuple(argv),
@@ -369,7 +397,11 @@ def start_flow(account: AgentAccount) -> dict[str, Any]:
             "use the terminal-window sign-in instead."
         ) from exc
 
-    flow = _Flow(flow_id=uuid4().hex, account=account)
+    flow = _Flow(
+        flow_id=uuid4().hex,
+        account=account,
+        initial_devin_identity=initial_devin_identity,
+    )
     flow.handle = handle
     flow.message = "Starting the sign-in…"
     # The manual token flow always ends with a paste, however the CLI words it.

@@ -195,3 +195,24 @@ def test_the_windows_data_directory_is_the_one_the_cli_writes(
     monkeypatch.setenv("APPDATA", str(tmp_path))
 
     assert devin_cli.native_devin_data_dir() == tmp_path / "devin"
+
+
+def test_changing_a_shared_login_cannot_succeed_on_the_old_cached_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    flow = agent_login_flow._Flow(
+        flow_id="flow-1",
+        account=agent_accounts.active_account("devin"),
+        initial_devin_identity=("Old", "old@example.test"),
+    )
+    answers = iter([
+        devin_cli.DevinAccount(True, name="Old", email="old@example.test"),
+        devin_cli.DevinAccount(True, name="New", email="new@example.test"),
+    ])
+    cleared: list[bool] = []
+    monkeypatch.setattr(devin_cli, "forget_cached_answers", lambda: cleared.append(True))
+    monkeypatch.setattr(devin_cli, "auth_status", lambda: next(answers))
+
+    assert agent_login_flow._connected_for_flow(flow) is False
+    assert agent_login_flow._connected_for_flow(flow) is True
+    assert len(cleared) == 2

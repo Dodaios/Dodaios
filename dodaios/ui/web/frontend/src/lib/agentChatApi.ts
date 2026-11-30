@@ -65,16 +65,10 @@ export interface AgentChatProvider {
   default_permission_mode: string;
   /** null for the API runner; else whether the vendor binary is on PATH. */
   cli_installed: boolean | null;
-  /** The display-safe identity shared by both Devin entries, when signed in. */
+  /** Display-safe identity and sign-in state shared by both Devin entries. */
   account_label?: string;
-  /** null when the Devin CLI could not answer its read-only status question. */
   auth_signed_in?: boolean | null;
-  /**
-   * The Agentic IDE's registry key for the CLI this row runs ("claude",
-   * "opencode", "glm", …) — "" on an API row, absent on an older backend.
-   * The mark the row wears is that entry's (`AgentMark`), so the chat's
-   * picker and the IDE's pane picker draw one CLI the same way.
-   */
+  /** Agentic IDE registry key for this CLI, absent on an API row or older backend. */
   agent?: string;
   /**
    * The characters that open the composer's typeahead on this seat — a

@@ -101,3 +101,21 @@ def test_devin_resolves_the_cli_bundled_inside_the_desktop_app(
     monkeypatch.setattr(devin_cli.shutil, "which", lambda _: None)
 
     assert devin_cli.resolve_devin_binary() == str(binary)
+
+
+def test_devin_resolves_linux_bundle_without_a_gui_path(monkeypatch, tmp_path) -> None:
+    from dodaios.workspace import devin_cli
+
+    binary = tmp_path.joinpath(
+        "resources", "app", "extensions", "windsurf", "devin", "bin", "devin"
+    )
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    monkeypatch.setattr(devin_cli.sys, "platform", "linux")
+    monkeypatch.setattr(devin_cli, "_LINUX_DESKTOP", tmp_path)
+    monkeypatch.setattr(devin_cli.shutil, "which", lambda _: None)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+
+    assert devin_cli.resolve_devin_binary() == str(binary)
+    assert devin_cli.has_no_screen() is True
