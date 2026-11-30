@@ -19,8 +19,9 @@ from dodaios.core.live_limits import (
 )
 from dodaios.core.model_selection import ModelSelection
 from dodaios.core.turn_language import resolve_output_language
+from dodaios.live.identity import _identity, recall_memory
 from dodaios.live.recovery import REASONING_HISTORY_TOKENS, seed_messages
-from dodaios.live.session import LiveVoiceSession, _identity
+from dodaios.live.session import LiveVoiceSession
 from dodaios.live.state import TranscriptFragment
 from dodaios.live.subscription_auth import SubscriptionAuth
 from dodaios.live.subscription_reasoning import SubscriptionReasoning, SubscriptionReasoningBrain
@@ -364,7 +365,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         if self._bus is not None:
             await self._bus.publish(caption)
         if role == "user":
-            self._tools.user_text = text
+            self._tools.note_user_caption(text, caption.segment_id)
         elif (
             self._subscription_report_submitted and text.strip()
             and segment not in self._subscription_report_excluded_segments
@@ -575,11 +576,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             # Put the actual request after retained image context. A previous
             # appshot's framing must not override a request for a fresh capture.
             items.extend(request_items)
-            backend = self._config.live.backend_config(
-                language=self._language,
-                tools=self._tools.declarations(defer_catalog=True),
-                identity=_identity(self._config),
-            )
+            backend = await self._backend_config(latest, application_event=application_event)
             # Search runs through Jarvis's tools; never imply a hosted API tool
             # is authorized by this different Codex subscription credential.
             tools = [tool for tool in backend["tools"] if tool.get("type") == "function"]
@@ -766,6 +763,19 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                     "Subscription Live delegation finished in %.0f ms",
                     (time.monotonic() - started) * 1000,
                 )
+
+    async def _backend_config(self, query: str, *, application_event: bool) -> dict:
+        assert self._tools is not None
+        backend = self._config.live.backend_config(
+            language=self._language,
+            tools=self._tools.declarations(defer_catalog=True),
+            identity=_identity(self._config),
+        )
+        if not application_event:
+            recalled = await recall_memory(query)
+            if recalled:
+                backend["instructions"] += "\n\n" + recalled
+        return backend
 
     async def _steerable_reasoning_round(
         self, identifier: str, items: list[dict], backend: dict, tools: list[dict], revision: int,

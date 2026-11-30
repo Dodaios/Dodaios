@@ -81,6 +81,19 @@ _TRACE_NOTE_CHARS: Final[int] = 100
 _TRACE_MAX_CHARS: Final[int] = 400
 
 
+def _completed_chat_tools(events: list[dict[str, Any]]) -> tuple[str, ...]:
+    """Count a remember call only when its result confirms the write."""
+    successful = {
+        (e.get("payload") or {}).get("call_id") for e in events
+        if e.get("kind") == "tool_result" and not (e.get("payload") or {}).get("is_error")
+    } - {None, ""}
+    calls = [e.get("payload") or {} for e in events if e.get("kind") == "tool_call"]
+    return tuple(
+        str(call["name"]) for call in calls if call.get("name")
+        and (call["name"] != "remember" or call.get("call_id") in successful)
+    )
+
+
 def tool_trace(events: list[dict[str, Any]]) -> str:
     """A factual line about a turn that is worth a lesson, else ``""``.
 
@@ -283,14 +296,27 @@ class JarvisLearningLoop:
         return "voice:" + (session or "unknown")
 
     async def _on_voice_turn(self, event: Any) -> None:
+        key = self._voice_key(event)
+        session_id = str(getattr(event, "session_id", "") or "")
+        turn_id = str(getattr(event, "turn_id", "") or "")
+        turns = getattr(event, "learning_turns", None)
+        if turns is not None:
+            for user, assistant, remembered in turns:
+                self.record(key, Turn(
+                    user=user, assistant=assistant, channel="voice", session_id=session_id,
+                    turn_id=turn_id, tools=("remember",) if remembered else (),
+                ))
+            return
         tools = tuple(str(t) for t in (getattr(event, "tool_calls", ()) or ()))
         self.record(
-            self._voice_key(event),
+            key,
             Turn(
                 user=str(getattr(event, "user_text", "") or "").strip(),
                 assistant=str(getattr(event, "jarvis_text", "") or "").strip(),
                 channel="voice",
                 tools=tools,
+                session_id=session_id,
+                turn_id=turn_id,
             ),
         )
 
@@ -327,11 +353,6 @@ class JarvisLearningLoop:
             for e in events
             if e.get("kind") == "assistant_text"
         ).strip()
-        tools = tuple(
-            str((e.get("payload") or {}).get("name") or "")
-            for e in events
-            if e.get("kind") == "tool_call"
-        )
         session_id = str(getattr(session, "session_id", "") or "")
         trace = tool_trace(events)
         self.record(
@@ -340,7 +361,7 @@ class JarvisLearningLoop:
                 user=user,
                 assistant=answer,
                 channel="chat",
-                tools=tuple(t for t in tools if t),
+                tools=_completed_chat_tools(events),
                 session_id=session_id,
                 turn_id=str(getattr(turn, "turn_id", "") or ""),
                 seq=seq,
@@ -360,12 +381,13 @@ class JarvisLearningLoop:
             conversation = self._conversations[key] = _Conversation()
         conversation.last_seen = time.monotonic()
         request = requested_memory(turn.user)
+        signal = request == "" or (request is None and (has_signal(turn.user) or bool(turn.trace)))
         if request is not None and "remember" in turn.tools:
             # The conversation model already saved it through the remember tool.
             request = None
+            signal = bool(turn.trace)
         # A self-contained request is saved right here; only a bare "remember
         # that" still needs the model to see what "that" was.
-        signal = request == "" or (request is None and (has_signal(turn.user) or bool(turn.trace)))
         if is_correction(turn.user):
             self._spawn(self._count_repeat(turn.user), name="jarvis-learning-repeat")
         conversation.turns.append(turn)
