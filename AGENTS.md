@@ -58,6 +58,8 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
   install boots without optional extras (docs/os-parity.md). A failure the person
   can hit is fixable inside the app, never "drop to a shell".
 - **No product or competitor brand names** of other coding agents in prose, code or docs.
+- **`README.md` changes only when the maintainer asks for it.** A feature pull
+  request leaves it alone (docs/positioning.md, "Updating the README").
 - **Never "clean up" `openclaw` strings.** The external binary name and read-time
   aliases are load-bearing.
 

@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 830" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">How the parts of Dodaios fit, and what is still research</title>
+<desc id="d">Works today: you ask the assistant, it hands work to coding agents and tools, every turn and run is recorded, a benchmark is built from your own past work, learners propose changes, a gate measures them, a registry applies them on trial with an undo, and the assistant runs on what it learned. Benchmark, gate and registry are a kernel the assistant cannot change. Vision, in research: its own goals, lessons and measured skills, learning to learn, and a wider reach.</desc>
+<style>
+:root{--bg:#FFFFFF;--card:#FAFAFA;--line:#DBDBDB;--rim:#BDBDBD;--fg:#171717;--fg2:#424242;--muted:#545454;--accent:#096CDC;--ok:#15803D;--warn:#A95C04}
+.bg{fill:var(--bg);stroke:var(--line)}
+.card{fill:var(--card);stroke:var(--rim)}
+.vcard{fill:none;stroke:var(--muted);stroke-width:1.3;stroke-dasharray:5 5}
+.zone{fill:none;stroke:var(--line);stroke-width:1.2}
+.vzone{fill:none;stroke:var(--rim);stroke-width:1.2;stroke-dasharray:7 6}
+.kern{fill:none;stroke:var(--accent);stroke-width:1.4;stroke-dasharray:2 5;stroke-linecap:round}
+.title{fill:var(--fg);font-size:22px;font-weight:700}
+.sub{fill:var(--muted);font-size:13.5px}
+.h{fill:var(--fg);font-size:16px;font-weight:600}
+.vh{fill:var(--fg);font-size:15px;font-weight:600}
+.p{fill:var(--fg2);font-size:13px}
+.vp{fill:var(--fg2);font-size:12.5px}
+.s{fill:var(--muted);font-size:12px}
+.lab{fill:var(--muted);font-size:12px}
+.z{fill:var(--fg);font-size:11.5px;font-weight:700;letter-spacing:1.3px}
+.cap{fill:var(--accent);font-size:11px;font-weight:700;letter-spacing:1.2px}
+.ar{fill:none;stroke:var(--muted);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.mk{fill:none;stroke:var(--muted);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ok{fill:var(--ok)}
+.vs{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:2 2.2}
+</style>
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1 8 5 1 9" class="mk"/></marker>
+<g id="today"><circle r="4.5" class="ok"/></g>
+<g id="vis"><circle r="4.5" class="vs"/></g>
+</defs>
+<rect class="bg" x="0.5" y="0.5" width="879" height="829" rx="16"/>
+
+<text class="title" x="28" y="46">How the parts fit</text>
+<text class="sub" x="28" y="70">One loop runs today, on your computer. The parts below it are the vision and still research.</text>
+
+<!-- zone: works today -->
+<rect class="zone" x="20" y="92" width="840" height="530" rx="14"/>
+<use href="#today" x="49" y="116"/><text class="z" x="60" y="120">WORKS TODAY</text>
+
+<!-- row 1 -->
+<rect class="card" x="44" y="138" width="248" height="108" rx="12"/>
+<text class="h" x="60" y="166">You</text>
+<text class="p" x="60" y="190">Ask by voice, chat or phone.</text>
+<text class="p" x="60" y="208">Two controls stay with you:</text>
+<text class="p" x="60" y="226">stop and undo.</text>
+
+<rect class="card" x="316" y="138" width="248" height="108" rx="12"/>
+<text class="h" x="332" y="166">The assistant</text>
+<text class="p" x="332" y="190">Takes the request, briefs the</text>
+<text class="p" x="332" y="208">coding agents, follows their</text>
+<text class="p" x="332" y="226">work and reports back.</text>
+
+<rect class="card" x="588" y="138" width="248" height="108" rx="12"/>
+<text class="h" x="604" y="166">Work</text>
+<text class="p" x="604" y="190">Coding agents, tools, plugins</text>
+<text class="p" x="604" y="208">and skills, on your computer</text>
+<text class="p" x="604" y="226">or your own servers.</text>
+
+<!-- row 2 -->
+<rect class="card" x="44" y="298" width="248" height="108" rx="12"/>
+<text class="h" x="60" y="326">What it has learned</text>
+<text class="p" x="60" y="350">Settings, prompt lines, coding</text>
+<text class="p" x="60" y="368">policies, skills, routines</text>
+<text class="p" x="60" y="386">and notes.</text>
+
+<rect class="card" x="316" y="298" width="248" height="108" rx="12"/>
+<text class="h" x="332" y="326">Learners</text>
+<text class="p" x="332" y="350">Tuner, line learner, policy</text>
+<text class="p" x="332" y="368">trainer, self-build loop.</text>
+<text class="p" x="332" y="386">They propose, never decide.</text>
+
+<rect class="card" x="588" y="298" width="248" height="108" rx="12"/>
+<text class="h" x="604" y="326">Record</text>
+<text class="p" x="604" y="350">Every turn and coding run is</text>
+<text class="p" x="604" y="368">kept and judged, in SQLite</text>
+<text class="p" x="604" y="386">files on your computer.</text>
+
+<!-- kernel -->
+<rect class="kern" x="32" y="444" width="816" height="164" rx="14"/>
+<rect class="card" x="44" y="458" width="248" height="108" rx="12"/>
+<text class="h" x="60" y="486">Registry</text>
+<text class="p" x="60" y="510">candidate → trial → live.</text>
+<text class="p" x="60" y="528">Every change keeps its</text>
+<text class="p" x="60" y="546">evidence and an exact undo.</text>
+
+<rect class="card" x="316" y="458" width="248" height="108" rx="12"/>
+<text class="h" x="332" y="486">Gate</text>
+<text class="p" x="332" y="510">Is the change better on tasks</text>
+<text class="p" x="332" y="528">no learner has seen? It needs</text>
+<text class="p" x="332" y="546">evidence, not an opinion.</text>
+
+<rect class="card" x="588" y="458" width="248" height="108" rx="12"/>
+<text class="h" x="604" y="486">Benchmark</text>
+<text class="p" x="604" y="510">Tasks with a known answer,</text>
+<text class="p" x="604" y="528">built from your own past work.</text>
+<text class="p" x="604" y="546">Four fixed splits.</text>
+<text class="cap" x="60" y="594">KERNEL · THE ASSISTANT CANNOT CHANGE HOW IT IS JUDGED</text>
+
+<!-- arrows -->
+<path class="ar" d="M294 192H312" marker-end="url(#a)"/>
+<path class="ar" d="M566 192H584" marker-end="url(#a)"/>
+<path class="ar" d="M712 248V294" marker-end="url(#a)"/>
+<path class="ar" d="M712 408V454" marker-end="url(#a)"/>
+<path class="ar" d="M586 512H568" marker-end="url(#a)"/>
+<path class="ar" d="M314 512H296" marker-end="url(#a)"/>
+<path class="ar" d="M168 456V410" marker-end="url(#a)"/>
+<path class="ar" d="M240 296V272H400V250" marker-end="url(#a)"/>
+<text class="lab" x="320" y="266" text-anchor="middle">runs on what it learned</text>
+<path class="ar" d="M586 352H568" marker-end="url(#a)"/>
+<path class="ar" d="M440 408V454" marker-end="url(#a)"/>
+<text class="lab" x="430" y="436" text-anchor="end">propose</text>
+<path class="ar" d="M620 456V432H520V410" marker-end="url(#a)"/>
+<text class="lab" x="570" y="426" text-anchor="middle">practice tasks</text>
+
+<!-- zone: vision -->
+<rect class="vzone" x="20" y="646" width="840" height="164" rx="14"/>
+<use href="#vis" x="49" y="670"/><text class="z" x="60" y="674">VISION · IN RESEARCH</text>
+<text class="s" x="836" y="674" text-anchor="end">Each new part has to pass the same gate.</text>
+
+<rect class="vcard" x="44" y="690" width="189" height="100" rx="12"/>
+<text class="vh" x="58" y="716">Its own goals</text>
+<text class="vp" x="58" y="738">An open-ended curriculum:</text>
+<text class="vp" x="58" y="755">it proposes its next goal</text>
+<text class="vp" x="58" y="772">from the gaps it finds.</text>
+
+<rect class="vcard" x="245" y="690" width="189" height="100" rx="12"/>
+<text class="vh" x="259" y="716">Lessons and skills</text>
+<text class="vp" x="259" y="738">Failures become lessons,</text>
+<text class="vp" x="259" y="755">wins become skills. Each</text>
+<text class="vp" x="259" y="772">one must prove it helps.</text>
+
+<rect class="vcard" x="446" y="690" width="189" height="100" rx="12"/>
+<text class="vh" x="460" y="716">Learning to learn</text>
+<text class="vp" x="460" y="738">A meta level improves the</text>
+<text class="vp" x="460" y="755">learners themselves, not</text>
+<text class="vp" x="460" y="772">only their results.</text>
+
+<rect class="vcard" x="647" y="690" width="189" height="100" rx="12"/>
+<text class="vh" x="661" y="716">Wider reach</text>
+<text class="vp" x="661" y="738">Whole turns, answers and</text>
+<text class="vp" x="661" y="755">coding runs get a check.</text>
+<text class="vp" x="661" y="772">Later: its own code.</text>
+</svg>

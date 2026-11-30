@@ -1,7 +1,7 @@
 # Positioning: what Dodaios stands for
 
 Decided by the maintainer on 15 November 2026; the promise was last changed on
-19 November 2026. The README, the website and
+25 November 2026. The README, the website and
 every launch text follow this page. What a public text may and may not say is
 in [positioning-claims.md](positioning-claims.md).
 
@@ -17,11 +17,13 @@ three places, and none knows what happened in the others.
 
 ## The promise
 
-> **All your coding agents in one chat.**
+> **One self-improving AI agent that manages them all.**
 
-Use it word for word, and never alone: a short intro or the definition
-always follows. The README uses the short intro (two paragraphs, about 100
-words); longer texts such as a launch post can use the definition.
+Use it word for word, and never alone: the vision line and a short intro, or
+the definition, always follow. The vision line is "It sets its own goals,
+and it learns how to learn." The README uses the vision line and the short
+intro (two paragraphs, about 100 words); longer texts such as a launch post
+can use the definition.
 
 > Dodaios is a locally installed, open-source Python program that runs as a
 > desktop app or as a headless server with a browser UI on Windows, macOS and
@@ -51,11 +53,12 @@ words); longer texts such as a launch post can use the definition.
 > computer.
 
 The maintainer wrote the definition himself and settled on it late in the
-evening of 16 November 2026. On 18 November 2026 he chose the one-liner above
-it: it names the role Dodaios takes. Like a chief of staff, it takes the
-request, writes the brief for each coding agent, keeps watch while they work
-and reports back, so the person decides and does not babysit. The text that
-follows shows how.
+evening of 16 November 2026. On 25 November 2026 he put the one-liner above
+it. "Manages them all" names the role Dodaios takes: like a chief of staff,
+it takes the request, writes the brief for each coding agent, keeps watch
+while they work and reports back, so the person decides and does not
+babysit. "Self-improving" names where it is going; the section "The vision
+the README leads with" says what that word may claim.
 A few places in the definition were
 adjusted so that each sentence is true in the code on main: phone calls are a
 preview, the coding agents (not the assistant) reach servers over SSH, life
@@ -66,14 +69,16 @@ agents" is a figure of speech for what the app coordinates. Do not use it to
 say that Dodaios is an operating system, and do not name another product as
 the comparison.
 
-The README is built on it and kept short: the one-liner, a two-paragraph
-intro on the reader's problem and the plans it works with, one recording that
-shows the assistant at work, the install commands, and a few
-lines on plans and keys, data, approvals and what is not finished. Everything
-else is in `docs/`.
+The README is built on it: the one-liner and the vision line, a two-paragraph
+intro, the idea in three pillars, two diagrams, a table of what exists
+today, then one recording that shows the assistant at work, the install
+commands, and a few lines on plans and keys, data, approvals and what is not
+finished. Everything else is in `docs/`.
 
 Earlier promises:
 
+- From 19 to 25 November 2026: "All your coding agents in one chat." The
+  maintainer replaced it in the README with the self-improving line.
 - On 19 November 2026: "Your chief of staff for coding agents."
   The maintainer replaced it the same day with the one-chat line and wrote
   a new first paragraph for the README to go with it.
@@ -115,6 +120,59 @@ maker's own app does not offer:
    and keys you already have.
 3. **One assistant, and you can talk to it.** It can look up what every agent
    did.
+
+## The vision the README leads with
+
+Asked for by the maintainer on 30 November 2026. The README puts the vision
+first: Dodaios as a system that learns to learn and sets its own goals. The
+impulse is the paper "Voyager: An Open-Ended Embodied Agent with Large
+Language Models" (2023): a curriculum that proposes the next task, a library
+of skills that worked, and a loop that feeds errors back. Name the paper as
+the impulse, never as a comparison of results.
+
+Three pillars carry it, in this order:
+
+1. **Its own goals.** The next step comes from the assistant's state, its
+   progress and the gaps it sees.
+2. **Learning to learn.** It improves its strategies, prompts, procedures
+   and checks, not only its results.
+3. **Skills it keeps, mistakes it corrects.** What held up is kept and used
+   again; a failure goes back into the next attempt.
+
+The system is in research and under construction, and the README says so.
+Every part carries one of three marks: **today** (in the code on main and
+running), **partly** (some of it runs, and the text says which part), or
+**vision** (research or planned). The source for a mark is the table "What
+exists today" in [self-improvement.md](self-improvement.md), together with
+[self-change.md](self-change.md), [self-build.md](self-build.md) and
+[coding-run-verification.md](coding-run-verification.md). A number in the
+README names its measure, its count of tasks and its date.
+
+## Updating the README
+
+The README is a living document, and it changes only when the maintainer
+asks for an update, for example after new research or an architecture
+decision. A pull request for a feature does not touch it. The one exception
+is the contributors block, which its workflow rewrites.
+
+When an update is asked for:
+
+1. Read the sources of the marks named above and what has landed since the
+   last update. Move a part from **vision** to **partly** or **today** only
+   when the code on main does it.
+2. Bring in the new concepts or decisions the maintainer names, each with
+   its mark.
+3. Update the two diagrams in `assets/readme/` when a part or a mark changed:
+   `learning-loop` and `system-overview`, each as `-dark.svg` and
+   `-light.svg`. The two files of a diagram differ only in the `:root` line
+   of their style block, so edit one and copy it. Render both and look at
+   them: no text cut off, nothing overlapping, at 880 pixels wide.
+4. Keep the status table, the list of what comes next and the numbers in
+   step with the diagrams.
+5. Run `python scripts/ci/check_readme_absolute_urls.py`.
+
+The translations in `docs/i18n/` follow only when the maintainer asks for
+them.
 
 ## The five pillars
 
