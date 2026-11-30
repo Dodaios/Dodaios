@@ -178,6 +178,7 @@ def run(task: Task, world: FirstMoveWorld) -> Measured:
     if refused:
         return Measured(0.0, tokens, refused, void=f"budget: {refused}")
     move = world.driver(found, world.platform)
+    world.budget.outcome(move.error)
     seat = f"{world.platform.cli}:{move.model or world.platform.model}"
     if not same_model(world.platform.model, move.model):
         why = f"the model changed: asked {world.platform.model}, answered {move.model}"

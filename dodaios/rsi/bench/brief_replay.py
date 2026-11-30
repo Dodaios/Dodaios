@@ -340,6 +340,7 @@ def run(task: Task, world: BriefWorld) -> Measured:
             return Measured(0.0, 0, refused, void=f"budget: {refused}")
         reads = _Reads(task, world, ready.files)
         move = world.driver(ready.lead, world.platform, reads)
+        world.budget.outcome(move.error)
         return _scored(task, world, ready, move, reads)
     finally:
         ready.files.close()

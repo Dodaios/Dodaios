@@ -196,6 +196,46 @@ def test_the_budget_stops_when_the_person_comes_back() -> None:
     assert budget.take() == "the person is back"
 
 
+def test_the_budget_stops_after_three_failed_replays_in_a_row() -> None:
+    budget = Budget(40)
+    for error in ("no first move", "no first move", "", "no first move", "no first move"):
+        assert budget.take() == ""
+        budget.outcome(error)  # one that works starts the count again
+    assert budget.take() == "" and budget.stopped == ""
+    budget.outcome("no first move within 180 s")
+    assert "3 replays in a row failed" in budget.take() and "180 s" in budget.stopped
+    assert budget.held() == budget.stopped == budget.public()["stopped"]
+    assert budget.calls == 6  # the refused one is not counted
+    budget.outcome("")  # it stays stopped for the rest of the round
+    assert budget.take() == budget.stopped
+
+
+def test_failing_replays_of_a_comparison_end_after_three_and_the_rest_waits() -> None:
+    asked: list[str] = []
+
+    def failing(lead: LeadInput, platform: Platform) -> Move:
+        asked.append(lead.message)
+        return Move(error="no first move within 180 s")
+
+    said = dodaios_harness.lead_message(
+        "Ask Scout", continuation=False, brief=lambda: dodaios_harness.BRIEF_LINE
+    )
+    world = FirstMoveWorld(
+        platform=Platform("claude-cli", "opus"),
+        driver=failing,
+        budget=Budget(40),
+        recorded={n: _row(n, f"t{n}", kind="text", message=said) for n in range(10)}.get,
+    )
+    tasks = [
+        Task(f"t{n}", Domain.FIRST_MOVE, Source.MINED, f"g{n}", {"turn": {"seq": n}}, _check(()))
+        for n in range(10)
+    ]
+    found = [lead_replay.run(task, world) for task in tasks]
+    assert len(asked) == world.budget.calls == 3
+    assert [r.void for r in found[:3]] == ["could not run"] * 3
+    assert all(r.void.startswith("budget: 3 replays in a row failed") for r in found[3:])
+
+
 def test_the_budget_starts_no_call_once_the_backend_lets_go() -> None:
     gone = {"now": False}
     budget = Budget(40, halted=lambda: gone["now"])

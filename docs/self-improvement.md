@@ -568,6 +568,13 @@ first_move and brief replays):
   the window stood at the round's first call);
 - while they cannot be read: the fixed caps of before, 8 calls to build tasks
   (24 while too few tasks exist to decide on) and **40 replays**;
+- after **three failed replays in a row** (`budget.MAX_FAILED`, both kinds
+  counted together) no replay starts in that round. The tasks that are left
+  wait for the next one, and the report says why. A failed replay says
+  nothing, may have been paid for, and can take up to 180 seconds. On
+  2026-11-30, with the CPU at 100 %, a Python that imports two modules took
+  1.3 seconds at normal priority and was not done after 90 seconds at the
+  lower priority a replay runs at;
 - and never more than **200 calls of one kind** in a round
   (`budget.CEILING_CALLS`), whatever the plan says. This is a guard against a
   fault, not the limit in practice: the first decision on the person's own
