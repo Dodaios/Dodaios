@@ -13,22 +13,29 @@ split has grown by a quarter (and by at least five groups, :func:`grown`) a new
 epoch starts. The old tasks stay in the split: at least a fifth of it is new
 then, not all of it.
 
-What this guarantees, and what it does not. Each single decision errs with at
-most 5 %. Over a whole epoch that is at most 0.6 wrongly admitted changes on
-average. It is not a guarantee that none slips in. That is what the second
-measurement is for: every admitted change has to hold again on the guard
-tasks, which no candidate was ever decided on, and is checked there again
-night after night (:mod:`dodaios.rsi.gate.rules`).
+What this bounds, and what it does not. An interval errs on the side that lets
+a change in with at most 5 %, if the change was picked without any result of
+these tasks and the tasks are independent. Then an epoch lets in at most 0.6
+changes wrongly on average, or 1.2 where "better" and "as good" rest on two
+intervals (a domain with ``Role.GUARD`` tasks). Epochs add up, with no limit
+over all of them. Neither condition holds strictly: earlier verdicts on the
+same tasks decide what is proposed next and what it is compared with, and a
+comparison counts each task by itself, also two of one group.
+
+An admitted change has to hold again on the guard tasks, which no candidate
+was decided on (:mod:`dodaios.rsi.gate.rules`). That can take a wrong one
+back; how often it does is not worked out.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Final
 
 from dodaios.rsi.bench.model import Domain, Split
 from dodaios.rsi.bench.store import BenchStore
 
-__all__ = ["ALPHA", "MAX_DECISIONS", "AlphaLedger", "grown"]
+__all__ = ["ALPHA", "MAX_DECISIONS", "AlphaLedger", "grown", "needed"]
 
 #: Level of every single decision.
 ALPHA: Final[float] = 0.05
@@ -42,6 +49,11 @@ _MIN_NEW_GROUPS: Final[int] = 5
 def grown(before: int, now: int) -> bool:
     """Has a split that held ``before`` grown enough to be asked again?"""
     return now - before >= max(_MIN_NEW_GROUPS, before * _GROWTH)
+
+
+def needed(before: int) -> int:
+    """The size from which a split that held ``before`` has :func:`grown` enough."""
+    return before + max(_MIN_NEW_GROUPS, math.ceil(before * _GROWTH))
 
 
 class AlphaLedger:

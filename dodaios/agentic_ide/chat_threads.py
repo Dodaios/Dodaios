@@ -34,7 +34,7 @@ from uuid import uuid4
 
 from loguru import logger
 
-from .workspace_view import VIEW_CHAT, VIEW_GRID
+from dodaios.core.workspace_view import VIEW_CHAT, VIEW_GRID
 
 THREAD_PREFIX: Final[str] = "thread:"
 THREAD_SURFACE: Final[str] = "agent"

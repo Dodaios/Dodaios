@@ -11,8 +11,9 @@ from datetime import datetime
 import pytest
 
 from dodaios.agent_chat.lead import lead_session
-from dodaios.agent_chat.proactive_checks import NOTHING, quiet_routine
+from dodaios.agent_chat.proactive_checks import quiet_routine
 from dodaios.core.bus import EventBus
+from dodaios.core.proactive_markers import NOTHING
 from dodaios.rituals import prepare, service
 from dodaios.rituals.store import RitualStore, get_store, set_store
 from dodaios.society.roster import LEAD_AGENT_ID

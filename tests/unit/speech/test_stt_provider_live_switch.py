@@ -120,7 +120,9 @@ def test_switch_route_applies_to_running_pipeline_without_restart(
     web_server.app.state.speech_pipeline = pipeline
     writes: list[str] = []
     monkeypatch.setattr(provider_routes, "_is_credential_present", lambda _spec: True)
-    monkeypatch.setattr("dodaios.brain.app_control.local_readiness_error", lambda _spec: None)
+    monkeypatch.setattr(
+        "dodaios.brain.app_control.local_readiness_error", lambda _spec, **_kwargs: None
+    )
     monkeypatch.setattr("dodaios.core.config_writer.set_stt_provider", writes.append)
 
     with TestClient(web_server.app) as client:
@@ -147,7 +149,9 @@ def test_switch_route_never_requests_restart_when_voice_is_not_running(
     web_server: WebServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(provider_routes, "_is_credential_present", lambda _spec: True)
-    monkeypatch.setattr("dodaios.brain.app_control.local_readiness_error", lambda _spec: None)
+    monkeypatch.setattr(
+        "dodaios.brain.app_control.local_readiness_error", lambda _spec, **_kwargs: None
+    )
 
     with TestClient(web_server.app) as client:
         response = client.post(

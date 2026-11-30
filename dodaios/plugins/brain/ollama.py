@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 import time
 from collections.abc import AsyncIterator
@@ -49,13 +48,16 @@ import httpx
 from dodaios.brain import local_context
 from dodaios.core import config as cfg
 from dodaios.core.config import OllamaModelOptions
+from dodaios.core.ollama_endpoint import (
+    CLIENT_TIMEOUT,
+    default_server_root,
+    normalize_server_root,
+)
 from dodaios.core.protocols import BrainDelta, BrainRequest
 
 from ._openai_base import stream_complete
 
 log = logging.getLogger(__name__)
-
-DEFAULT_SERVER_ROOT = "http://localhost:11434"
 
 # A tools-capable local model line that streams tool calls reliably through
 # the OpenAI-compat layer (Gemma-family models have known streaming-tool-call
@@ -65,11 +67,6 @@ RECOMMENDED_PULL = "qwen3.5"
 # The multimodal counterpart, named only in help text for a turn that carries
 # images and finds no ``vision``-capable download. Never silently pulled.
 RECOMMENDED_VISION_PULL = "qwen3-vl"
-
-# Local server: an unreachable endpoint must fail fast (2 s) so the fallback
-# chain moves on, while a slow CPU-bound generation may legitimately stream
-# for minutes — hence the wide read timeout.
-CLIENT_TIMEOUT = httpx.Timeout(connect=2.0, read=120.0, write=30.0, pool=30.0)
 
 # The automatic window per (server root, model): sized once per process, since
 # a changed ``num_ctx`` makes Ollama reload the weights.
@@ -127,27 +124,6 @@ def _declared_num_ctx(parameters: Any) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def normalize_server_root(url: str) -> str:
-    """Normalize a user/env-supplied Ollama address to a bare server root.
-
-    Accepts ``host:port``, a full URL, a trailing slash, or a pasted ``…/v1``
-    / ``…/api`` suffix and always returns ``scheme://host[:port]`` so callers
-    append ``/v1`` (chat) or ``/api/...`` (native) themselves. ``0.0.0.0`` is
-    a server BIND address, not a client target (connecting to it fails on
-    Windows), so it maps to localhost.
-    """
-    root = (url or "").strip().rstrip("/")
-    if not root:
-        return DEFAULT_SERVER_ROOT
-    if "://" not in root:
-        root = f"http://{root}"
-    for suffix in ("/v1", "/api"):
-        if root.endswith(suffix):
-            root = root[: -len(suffix)]
-    root = root.replace("://0.0.0.0", "://localhost")
-    return root.rstrip("/")
-
-
 def _request_has_images(req: BrainRequest) -> bool:
     """True when any user message of ``req`` carries an image block.
 
@@ -194,15 +170,6 @@ def _declared_vision_support(model: str) -> bool:
     except Exception:  # broad-except: a probe must never break construction
         log.debug("ollama: vision capability probe failed — assuming capable")
         return True
-
-
-def default_server_root() -> str:
-    """Vendor-default server root: ``OLLAMA_HOST`` if set, else localhost.
-
-    Ollama's own CLI honors ``OLLAMA_HOST`` for both serving and connecting,
-    so a user who moved their server declares it exactly once.
-    """
-    return normalize_server_root(os.environ.get("OLLAMA_HOST") or DEFAULT_SERVER_ROOT)
 
 
 class OllamaBrain:

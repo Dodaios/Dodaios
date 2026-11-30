@@ -35,7 +35,7 @@ from typing import Any, Literal
 
 import httpx
 
-from dodaios.plugins.brain.ollama import CLIENT_TIMEOUT, default_server_root, normalize_server_root
+from dodaios.core.ollama_endpoint import CLIENT_TIMEOUT, default_server_root, normalize_server_root
 
 log = logging.getLogger(__name__)
 

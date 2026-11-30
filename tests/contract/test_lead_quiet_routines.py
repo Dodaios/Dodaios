@@ -7,7 +7,8 @@ from __future__ import annotations
 import pytest
 
 from dodaios.agent_chat.lead import lead_session
-from dodaios.agent_chat.proactive_checks import ADAPTIVE_TAG, NOTHING, QUIET_TAG
+from dodaios.agent_chat.proactive_checks import ADAPTIVE_TAG
+from dodaios.core.proactive_markers import NOTHING, QUIET_TAG
 from dodaios.society.roster import LEAD_AGENT_ID
 from dodaios.society.routine_runner import run_owned_routine
 from dodaios.society.routines import build_task_spec

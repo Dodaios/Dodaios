@@ -27,6 +27,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel
 
 from dodaios.core.page_cursor import decode_cursor, encode_cursor
+from dodaios.core.paths import resolve_outputs_root
 from dodaios.missions.diff_summary import read_mission_changes
 from dodaios.missions.events import (
     EventEnvelope,
@@ -38,7 +39,6 @@ from dodaios.missions.events import (
     coerce_mission_language,
     now_ms,
 )
-from dodaios.missions.isolation.worktree import resolve_outputs_root
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.result_reader import read_mission_artifacts
 from dodaios.missions.state_machine import (

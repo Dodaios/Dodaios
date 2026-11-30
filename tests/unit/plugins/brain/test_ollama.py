@@ -15,14 +15,12 @@ import httpx
 import pytest
 
 from dodaios.core.config import BrainConfig, BrainProviderConfig, JarvisConfig
-from dodaios.plugins.brain.ollama import (
+from dodaios.core.ollama_endpoint import (
     DEFAULT_SERVER_ROOT,
-    RECOMMENDED_PULL,
-    RECOMMENDED_VISION_PULL,
-    OllamaBrain,
     default_server_root,
     normalize_server_root,
 )
+from dodaios.plugins.brain.ollama import RECOMMENDED_PULL, RECOMMENDED_VISION_PULL, OllamaBrain
 from tests.fakes.provider_config import install_provider_config
 
 

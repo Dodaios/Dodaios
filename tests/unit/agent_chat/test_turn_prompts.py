@@ -593,6 +593,19 @@ def _npm_layout(tmp_path: Path, shim: str, *target: str) -> Path:
     return cmd
 
 
+@pytest.mark.parametrize("with_legacy", [False, True])
+def test_opencode_prefers_scoped_npm_binary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, with_legacy: bool,
+) -> None:
+    if with_legacy:
+        _npm_layout(tmp_path, "opencode", "opencode-ai", "bin", "opencode.exe")
+    cmd = _npm_layout(tmp_path, "opencode", "@opencode", "cli", "bin", "opencode.exe")
+    monkeypatch.setattr(rc, "_which", lambda *names: str(cmd))
+    assert rc.opencode_argv_prefix() == [
+        str(tmp_path / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe")
+    ]
+
+
 def test_a_multi_line_prompt_skips_the_batch_shim(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

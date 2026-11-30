@@ -539,9 +539,9 @@ def test_a_record_that_has_not_grown_is_not_read_again(tmp_path, monkeypatch):
         for entry in branches._cache.values():
             entry.read_at -= 60
 
-    assert [found.branch for found in branches._evidence(record)[0]] == ["owned"]
+    assert [found.branch for found in branches._evidence(record).candidates] == ["owned"]
     later()
-    assert [found.branch for found in branches._evidence(record)[0]] == ["owned"]
+    assert [found.branch for found in branches._evidence(record).candidates] == ["owned"]
     assert len(reads) == 1
     stamps.append((180, 2))
     later()
@@ -574,11 +574,11 @@ def test_a_record_that_could_not_be_read_is_not_kept_as_empty(tmp_path, monkeypa
     monkeypatch.setattr(agent_transcript, "stamp", lambda *_, **__: (100, 1))
     record = branches.PaneBranchRecord("t1", "history", str(tmp_path), "claude", "session")
 
-    assert branches._evidence(record) == ([], [])
+    assert branches._evidence(record) == branches._Found()
     for entry in branches._cache.values():
         entry.read_at -= 60
     # The record itself did not change; the failed read is still not its answer.
-    assert [found.branch for found in branches._evidence(record)[0]] == ["owned"]
+    assert [found.branch for found in branches._evidence(record).candidates] == ["owned"]
 
 
 def test_stamp_follows_the_record_file(tmp_path, monkeypatch):
@@ -767,7 +767,7 @@ def test_a_new_subagent_record_is_noticed_without_the_lead_growing(repository, t
     record = branches.PaneBranchRecord(
         "t1", "history", str(repository), "claude", "session", home=home
     )
-    assert branches._evidence(record) == ([], [])
+    assert branches._evidence(record) == branches._Found()
     _write_rows(
         project / "session" / "subagents" / "agent-a1.jsonl",
         _claude_rows(("sub1", "git switch -c later", "Switched to a new branch 'later'")),
@@ -776,7 +776,7 @@ def test_a_new_subagent_record_is_noticed_without_the_lead_growing(repository, t
     for entry in branches._cache.values():
         entry.read_at -= 60
 
-    assert [found.branch for found in branches._evidence(record)[0]] == ["later"]
+    assert [found.branch for found in branches._evidence(record).candidates] == ["later"]
 
 
 @pytest.mark.parametrize(
@@ -813,7 +813,7 @@ def test_a_record_that_has_not_grown_is_not_reparsed(repository, tmp_path, monke
     )
     for entry in branches._cache.values():
         entry.read_at -= 60
-    assert [found.branch for found in branches._evidence(record)[0]] == ["once"]
+    assert [found.branch for found in branches._evidence(record).candidates] == ["once"]
     assert parsed == []
 
 

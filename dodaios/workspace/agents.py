@@ -91,6 +91,7 @@ class WinShim:
 
     relative_path: tuple[str, ...]
     kind: Literal["node", "exe"] = "node"
+    fallback_relative_paths: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -572,8 +573,9 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         ),
         needs_trust=False,
         win_shim=WinShim(
-            relative_path=("node_modules", "opencode-ai", "bin", "opencode.exe"),
+            relative_path=("node_modules", "@opencode", "cli", "bin", "opencode.exe"),
             kind="exe",
+            fallback_relative_paths=(("node_modules", "opencode-ai", "bin", "opencode.exe"),),
         ),
         spawn_env=(("OPENCODE_DISABLE_AUTOUPDATE", "1"),),
         file_reference="at",
@@ -854,17 +856,21 @@ def behind_win_shim(spec: WorkspaceAgent, shim: str) -> tuple[str, ...] | None:
     ``cmd.exe`` re-parses arguments (a line break cuts a multi-line prompt).
     ``None`` when the declared path is missing: other layouts must fall back.
     """
-    if spec.win_shim is None:
+    layout = spec.win_shim
+    if layout is None:
         return None
-    target = Path(shim).resolve().parent.joinpath(*spec.win_shim.relative_path)
-    if not target.is_file():
-        return None
-    if spec.win_shim.kind == "exe":
-        return (str(target),)
-    from dodaios.core.path_augment import resolve_node_executable
+    prefix = Path(shim).resolve().parent
+    for relative_path in (layout.relative_path, *layout.fallback_relative_paths):
+        target = prefix.joinpath(*relative_path)
+        if not target.is_file():
+            continue
+        if layout.kind == "exe":
+            return (str(target),)
+        from dodaios.core.path_augment import resolve_node_executable
 
-    node = resolve_node_executable()
-    return (node, str(target)) if node else None
+        node = resolve_node_executable()
+        return (node, str(target)) if node else None
+    return None
 
 
 def agent_names() -> tuple[str, ...]:

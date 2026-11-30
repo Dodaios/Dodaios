@@ -63,6 +63,7 @@ import asyncio
 import json
 import logging
 from dataclasses import replace
+from functools import partial
 from typing import Any, Final
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -85,8 +86,10 @@ from dodaios.nodes.store import (
 from dodaios.nodes.types import MAX_SPEC_BYTES, MAX_TITLE_CHARS, NODE_TYPES, NodeError, node_type
 from dodaios.ui.web import living_pages_routes
 from dodaios.ui.web.artifact_view import ARTIFACT_PAGE_CSP
+from dodaios.ui.web.outputs_routes import list_output_artifacts, list_outputs
 
 log = logging.getLogger(__name__)
+
 
 async def _bind_live_loop() -> None:
     """The person's writes made here are announced on this loop (``nodes.live``)."""
@@ -285,15 +288,20 @@ def _known_types() -> list[dict[str, str]]:
     return types
 
 
+async def list_runs(request: Request) -> list[dict[str, Any]]:
+    """The runs of the archive, newest first, exactly as ``/api/outputs`` lists them."""
+    return [session.model_dump() for session in (await list_outputs(request)).sessions]
+
+
 @router.get("")
 async def list_nodes(request: Request, scan: int = library.DEFAULT_SCAN_LIMIT) -> dict[str, Any]:
     """The library: typed nodes and everything adopted from older runs."""
     store = get_store()
-    runs = await library.list_runs(request)
+    runs = await list_runs(request)
     nodes = [await _checked(node) for node in await asyncio.to_thread(store.list_nodes)]
     return await asyncio.to_thread(
         library.build_library,
-        request,
+        partial(list_output_artifacts, request=request),
         runs=runs,
         nodes=nodes,
         store=store,

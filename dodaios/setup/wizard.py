@@ -818,7 +818,7 @@ def _ollama_reachable(timeout_s: float = 1.0) -> bool:
     try:
         import httpx
 
-        from dodaios.plugins.brain.ollama import default_server_root
+        from dodaios.core.ollama_endpoint import default_server_root
 
         resp = httpx.get(f"{default_server_root()}/api/version", timeout=timeout_s)
         return resp.status_code == 200

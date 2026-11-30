@@ -7,8 +7,8 @@ only when a decision is needed, a result is ready or it cannot finish.
 
 Two halves keep that promise:
 
-* :data:`STYLE_BLOCK` goes into the turn prompt of a message that came from
-  such a chat (the model is asked to write short and plain);
+* :data:`STYLE_BLOCK` tells the model to write short and plain. The brain
+  runner carries it in the system prompt for the turn.
 * :func:`enforce` is deterministic and runs on what is *sent*: a reply over the
   word cap becomes a short summary plus a pointer to the app, a reply with
   several questions keeps the first. The full answer stays in the lead
@@ -31,7 +31,7 @@ WORD_CAP: Final[int] = 100
 #: The channels this contract covers (instant-message chats).
 IM_CHANNELS: Final[frozenset[str]] = frozenset({"telegram", "discord", "whatsapp"})
 
-#: Added to the turn prompt of a message written away from the desk.
+#: Model instructions for a message written away from the desk.
 STYLE_BLOCK: Final[str] = (
     "[Channel style: this message came from the owner's phone chat. Write the "
     f"reply for a small screen: at most {WORD_CAP} words, the conclusion first, "

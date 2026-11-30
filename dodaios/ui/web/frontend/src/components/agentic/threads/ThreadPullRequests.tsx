@@ -35,13 +35,14 @@ const CARD_ROW_PX = 48;
 const CARD_FRAME_PX = 10;
 
 /** Where the card sits: hung under its symbol, or standing on it near the window's lower edge. */
-export type CardPosition = { left: number; top: number } | { left: number; bottom: number };
+export type CardPosition = { left: number; maxHeight: number } & ({ top: number } | { bottom: number });
 
 /**
  * The card hangs under the symbol with its right edge on the symbol's, so it
  * lies over the list and not over the row's own actions, the pointer or the
  * conversation beside the list. Where it would run out of the window below,
- * it stands on the symbol instead.
+ * it stands on the symbol instead, if there is more room above. It never
+ * grows past the window's edge: a longer list scrolls.
  */
 export function cardPosition(
   mark: { left: number; right: number; top: number; bottom: number }, count: number, windowWidth: number, windowHeight: number,
@@ -49,8 +50,10 @@ export function cardPosition(
   const left = Math.max(EDGE, Math.min(mark.right - CARD_WIDTH, windowWidth - CARD_WIDTH - EDGE));
   const top = mark.bottom + CARD_GAP;
   const height = count * CARD_ROW_PX + CARD_FRAME_PX;
-  if (top + height <= windowHeight - EDGE || mark.top - CARD_GAP - height < EDGE) return { left, top };
-  return { left, bottom: windowHeight - mark.top + CARD_GAP };
+  const below = windowHeight - EDGE - top;
+  const above = mark.top - CARD_GAP - EDGE;
+  if (height <= below || above <= below) return { left, top, maxHeight: below };
+  return { left, bottom: windowHeight - mark.top + CARD_GAP, maxHeight: above };
 }
 
 export interface ThreadPullRequest {
@@ -66,12 +69,14 @@ export interface ThreadPullRequest {
 /** The pull requests a thread's coding agent opened, most pressing first. */
 export function pullRequestsOf(status: SessionGitHubStatus | null): ThreadPullRequest[] {
   if (!status) return [];
-  const seen = new Set<number>();
+  const seen = new Set<string>();
   const out: ThreadPullRequest[] = [];
   for (const row of [status, ...(status.others ?? [])]) {
     if (!row.owned || !row.published || row.number === null || row.state === "branch" || !(row.state in PULL_REQUEST_LOOK)) continue;
-    if (seen.has(row.number)) continue;
-    seen.add(row.number);
+    // A thread may open pull requests in several repositories, with the same number in each.
+    const key = `${row.repo}#${row.number}`.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
     out.push({
       number: row.number, state: row.state, repo: row.repo,
       url: PULL_URL.test(row.url) ? row.url : "",
@@ -116,6 +121,7 @@ export function ThreadPullRequests({ sessionId }: { sessionId: string }) {
   const requests = pullRequestsOf(status);
   const more = (status?.more ?? 0) > 0;
   const anchor = useRef<HTMLSpanElement>(null);
+  const card = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [position, setPosition] = useState<CardPosition | null>(null);
 
@@ -123,11 +129,15 @@ export function ThreadPullRequests({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     if (!position) return;
     const close = () => setPosition(null);
-    window.addEventListener("scroll", close, true);
+    // The card hangs on a row that scrolls away; its own list may scroll.
+    const scrolled = (event: Event) => {
+      if (!(event.target instanceof Node && card.current?.contains(event.target))) close();
+    };
+    window.addEventListener("scroll", scrolled, true);
     window.addEventListener("resize", close);
     window.addEventListener("blur", close);
     return () => {
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", scrolled, true);
       window.removeEventListener("resize", close);
       window.removeEventListener("blur", close);
     };
@@ -159,14 +169,14 @@ export function ThreadPullRequests({ sessionId }: { sessionId: string }) {
       <GitHubIcon name={lead.icon} width={16} height={16} className="shrink-0" />
       {(requests.length > 1 || more) && <span>{requests.length}{more ? "+" : ""}</span>}
     </span>
-    {position && createPortal(<div role="menu" aria-label={t("ide_threads.pull_requests")}
+    {position && createPortal(<div ref={card} role="menu" aria-label={t("ide_threads.pull_requests")}
       data-testid={`thread-pr-card-${sessionId}`}
       onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={hide}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
       style={{ ...position, width: CARD_WIDTH }}
-      className="fixed z-[90] max-w-[calc(100vw-16px)] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
-      {requests.map((request) => <PullRequestRow key={request.number} request={request} onOpen={open} />)}
+      className="fixed z-[90] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
+      {requests.map((request) => <PullRequestRow key={`${request.repo}#${request.number}`} request={request} onOpen={open} />)}
     </div>, document.body)}
   </>;
 }

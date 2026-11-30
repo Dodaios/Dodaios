@@ -665,7 +665,7 @@ class DictationControlMixin(_HostBase):
         from dodaios.dictation.take import Recognizer
 
         config = getattr(self, "_config", None)
-        stt_cfg = getattr(config, "stt", None) if config is not None else None
+        stt_cfg = getattr(config, "stt", None)
         if stt_cfg is None:
             # A pipeline without a configuration reads with its voice provider.
             voice = getattr(self, "_utterance_stt", None)
@@ -759,9 +759,6 @@ class DictationControlMixin(_HostBase):
             from dodaios.dictation.local_final import _no_accelerator_answers
 
             has_accelerator = not _no_accelerator_answers()
-            # Without a graphics card the worker reads on the CPU: slow, but
-            # the only Whisper there is on such a host.
-            worker._allow_cpu = not has_accelerator
 
         try:
             faster_whisper_here = "faster-whisper" in available_stt_provider_names()
@@ -783,6 +780,9 @@ class DictationControlMixin(_HostBase):
         )
         if worker is not None:
             worker.cloud_behind = any(not r.on_device for r in resolution.recognizers[1:])
+            # A visible card may still fail its first CUDA decode. Keep the
+            # worker's tested CPU engine when there is no cloud to take over.
+            worker._allow_cpu = not has_accelerator or not worker.cloud_behind
         self._dictation_resolution_cache = (signature, resolution)
         _pl.log.info(
             "Dictation recognizers: %s%s",
@@ -942,6 +942,11 @@ class DictationControlMixin(_HostBase):
             if not faster_whisper_available():
                 return None
             model = str(getattr(dictation_cfg, "local_model", "") or "").strip()
+            cfg = getattr(self, "_config", None)
+            if getattr(getattr(cfg, "stt", None), "provider", None) == "faster-whisper":
+                from dodaios.speech.local_models import whisper_card_model
+
+                model = whisper_card_model(cfg, dictation=dictation_cfg)
             min_free = getattr(dictation_cfg, "local_min_free_gb", DEFAULT_MIN_FREE_GB)
             key = (
                 model or DEFAULT_FINAL_MODEL,

@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from dodaios.agent_chat import typeahead
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
-from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME
+from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 from dodaios.mcp.agents import tools as mcp_tools
 from dodaios.mcp.agents.context import EcosystemUnavailable, resolve_agent
 from dodaios.society.agent_names import lookup_agent, lookup_in, resolve_shown

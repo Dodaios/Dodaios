@@ -440,3 +440,53 @@ def test_a_pipeline_without_a_configuration_reads_with_its_voice_provider() -> N
     recognizers = pipe._dictation_resolution().recognizers
 
     assert recognizers == (Recognizer(id="groq-api", provider=voice, on_device=False),)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "free_gb,device,expected_compute",
+    [(6.0, "cuda", "int8_float16"), (6.0, "cpu", "int8_float16"), (0.5, "cpu", "cpu")],
+)
+async def test_offline_dictation_reuses_the_worker_that_can_decode(
+    monkeypatch, free_gb, device, expected_compute
+):
+    """A card can answer the memory probe even when CUDA DLLs cannot load."""
+    from dodaios.dictation import local_preview
+    from dodaios.hardware import detection
+
+    pipe, built = _pipeline(monkeypatch, {"groq_api_key": "saved"})
+    pipe._config.stt.provider = WHISPER_ID
+    pipe._config.stt.model = "large-v3"
+    pipe._dictation_cfg.local_engine = True
+    calls = []
+    builds = []
+
+    def transcribe(samples, **kwargs):
+        calls.append(kwargs["language"])
+        segment = SimpleNamespace(start=0, end=1, text="Hello.")
+        info = SimpleNamespace(language="en", language_probability=1.0)
+        return [segment], info
+
+    def spawn(model, *, compute):
+        builds.append((model, compute))
+        return SimpleNamespace(
+            device=device, compute=compute, transcribe=transcribe, close=lambda: None
+        )
+
+    monkeypatch.setattr(recognizers_mod, "parakeet_ready", lambda: False)
+    monkeypatch.setattr(local_preview, "faster_whisper_available", lambda: True)
+    monkeypatch.setattr(local_preview, "_spawn_worker_model", spawn)
+    monkeypatch.setattr(detection, "free_accelerator_gb", lambda: (free_gb, "nvml"))
+    (recognizer,) = pipe._dictation_resolution().recognizers
+    assert recognizer.on_device
+    worker = recognizer.provider
+    try:
+        for _ in range(6):
+            result = await worker.transcribe_pcm(bytes(32000), language="en")
+            assert result.text == "Hello."
+        assert calls == ["en"] * 6
+        assert builds == [("large-v3", expected_compute)]
+        assert worker.device == device
+        assert built == []
+    finally:
+        worker.close()

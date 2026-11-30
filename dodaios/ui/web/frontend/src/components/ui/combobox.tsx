@@ -125,6 +125,10 @@ export interface ComboboxProps {
   browseGroups?: ComboboxGroup[];
   /** A column drawn left of the search and the list (a rail of sections). */
   aside?: ReactNode;
+  /** When provided, restricts search while retaining all groups for the trigger label. */
+  searchGroups?: ComboboxGroup[];
+  /** Lets Tab reach interactive controls in the panel. */
+  tabWithinPanel?: boolean;
   /** Controls above the browsed rows; hidden while searching across all groups. */
   browseHeader?: ReactNode;
   /** Told whenever the panel opens or closes. */
@@ -275,9 +279,11 @@ export function Combobox({
   triggerPrefix,
   isChecked,
   browseGroups,
+  searchGroups,
   aside,
   browseHeader,
   onOpenChange,
+  tabWithinPanel = false,
   panelMinWidth = MIN_PANEL_WIDTH,
 }: ComboboxProps) {
   const [open, setOpen] = useState(false);
@@ -322,7 +328,7 @@ export function Combobox({
     // First occurrence wins, so the shortlist still decides what ranks first.
     const seen = new Set<string>();
     const hits: ComboboxOption[] = [];
-    for (const group of groups) {
+    for (const group of searchGroups ?? groups) {
       for (const option of allOptions(group)) {
         if (seen.has(option.value)) continue;
         if (!matches(option, query)) continue;
@@ -331,7 +337,7 @@ export function Combobox({
       }
     }
     return hits.length ? [{ id: "results", options: hits }] : [];
-  }, [groups, browseGroups, matches, query, unfolded]);
+  }, [groups, browseGroups, searchGroups, matches, query, unfolded]);
 
   // Flat order of concrete rendered occurrences — arrow keys walk this, not
   // merely option values. A shortlist may repeat the same logical value in the
@@ -556,9 +562,10 @@ export function Combobox({
       return;
     }
     if (event.key === "Tab") {
-      close(false);
+      if (!tabWithinPanel) close(false);
       return;
     }
+    if (tabWithinPanel && (event.target as HTMLElement).closest("button")) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!enabled.length) return;
@@ -663,6 +670,9 @@ export function Combobox({
               maxHeight: position.maxHeight,
             }}
             onKeyDown={onKeyDown}
+            onBlur={tabWithinPanel ? (event) => {
+              if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== triggerRef.current) close(false);
+            } : undefined}
             // The one place a real shadow is allowed: this layer leaves the
             // plane. Opaque --popover rather than a blurred translucent wash,
             // so the list has a predictable ground whatever it covers.

@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME, resolve_assistant_name
+from dodaios.brain.assistant_name import resolve_assistant_name
+from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
 
 def _cfg(*, persona_name: str = "", wake_phrase: str | None = None) -> SimpleNamespace:

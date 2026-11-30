@@ -51,8 +51,7 @@ def _redact(value: Any, key: str | None) -> Any:
 def _save_artifact(
     root: Path | None, action: ApiAction, title: str, raw: bytes, extension: str
 ) -> tuple[Path, str]:
-    from dodaios.core.paths import repo_root
-    from dodaios.missions.isolation.worktree import resolve_outputs_root
+    from dodaios.core.paths import repo_root, resolve_outputs_root
     from dodaios.missions.standalone_run import write_marker
 
     if root is None:

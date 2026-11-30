@@ -87,9 +87,11 @@ describe("thread work groups", () => {
 });
 
 describe("thought gist", () => {
-  it("reads a thought's heading as its gist", () => {
-    expect(thoughtGist("**Checking the build**\n\nI will run the tests first and then look at the logs.")).toBe("Checking the build");
-    expect(thoughtGist("## Planning the fix\nMore text.")).toBe("Planning the fix");
+  it("prefers the explanation below a heading and preserves a standalone heading", () => {
+    expect(thoughtGist("**Checking the build**\n\nI will run the tests first and then look at the logs.")).toBe("I will run the tests first and then look at the logs.");
+    expect(thoughtGist("## Planning the fix\nMore text.")).toBe("More text.");
+    expect(thoughtGist("**Planning the fix**")).toBe("Planning the fix");
+    expect(thoughtGist("**Checking the gate**\n**Reading the result**")).toBe("Checking the gate · Reading the result");
   });
 
   it("falls back to the first sentence without Markdown marks", () => {

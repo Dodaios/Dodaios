@@ -1892,10 +1892,7 @@ class ModelCatalog:
         """
         if provider in ("ollama", "local-openai"):
             # Lazy plugin import (pure helpers) — keeps module import light.
-            from dodaios.plugins.brain.ollama import (
-                default_server_root,
-                normalize_server_root,
-            )
+            from dodaios.core.ollama_endpoint import default_server_root, normalize_server_root
 
             vendor_default = default_server_root() if provider == "ollama" else None
             resolved = cfg.resolve_provider_endpoint(

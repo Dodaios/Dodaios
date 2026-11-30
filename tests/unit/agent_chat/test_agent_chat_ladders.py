@@ -315,7 +315,7 @@ def test_codex_planner_maps_the_presets(monkeypatch, tmp_path: Path):
     # Never the flags codex exec rejects with exit 2.
     for argv in (argv_for("auto"), argv_for("full-access")):
         assert "--full-auto" not in argv and "-a" not in argv
-    assert "model_reasoning_summary=auto" in argv_for("auto")
+    assert "model_reasoning_summary=detailed" in argv_for("auto")
     # Effort is snapped to the model's own ladder when the catalog knows it.
     monkeypatch.setattr(
         runner_cli,

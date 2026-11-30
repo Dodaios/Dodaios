@@ -24,13 +24,13 @@ export interface UpdateStatus {
    */
   pending_update?: { version: string | null; target_revision: string } | null;
   /**
-   * The relauncher's verdict on the last finalized update. ``ok: false`` means
-   * the install failed after the restart and the app was rolled back — the UI
-   * must say so, or the failure is indistinguishable from "nothing happened".
+   * The relauncher reports the target install and restoration separately.
+   * Older verdicts have no failure stage.
    */
   last_result?: {
     ok: boolean;
     rolled_back: boolean;
+    failure_stage?: "checkout" | "installer" | "bundle";
     completed_at?: number | null;
   } | null;
   /**

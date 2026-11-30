@@ -17,7 +17,7 @@ from typing import Any
 import httpx
 
 from dodaios.brain.stream_markup import StreamMarkupFilter
-from dodaios.brain.tools_rejection import tools_rejection_hint
+from dodaios.core.tools_rejection import tools_rejection_hint
 from dodaios.core.protocols import BrainDelta, BrainMessage, BrainRequest
 
 from . import _agent_profile

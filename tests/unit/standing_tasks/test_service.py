@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 
-from dodaios.agent_chat.proactive_checks import QUIET_TAG
+from dodaios.core.proactive_markers import QUIET_TAG
 from dodaios.standing_tasks import service
 from dodaios.standing_tasks.models import (
     DEFAULT_INTERVAL_MIN,

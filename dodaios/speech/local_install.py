@@ -114,17 +114,11 @@ def _download_model(
         download_sherpa_model(model_id, progress=progress)
 
 
-def _run_install(provider_id: str) -> None:
+def _run_install(entry: LocalProvider) -> None:
     """Engine, then model, then publish a terminal state. Never raises."""
-    run = _run_for(provider_id)
-    entry = get_local_provider(provider_id)
-    if entry is None:
-        with run.lock:
-            run.state = "error"
-            run.message = f"'{provider_id}' is not a local provider."
-        return
-
-    status = local_status(provider_id)
+    provider_id = entry.provider_id
+    run = _run_for(f"{provider_id}/{entry.model_id}")
+    status = local_status(provider_id, model_override=entry.model_id)
     ok = True
     message = ""
     if status is not None and not status.engine_installed:
@@ -166,7 +160,7 @@ def _run_install(provider_id: str) -> None:
     # report success and still leave an unreadable cache, and a card that says
     # "ready" over a broken model is the failure this whole area is about.
     if ok:
-        verify = local_status(provider_id)
+        verify = local_status(provider_id, model_override=entry.model_id)
         if verify is not None and not verify.ready:
             ok = False
             message = verify.detail
@@ -212,8 +206,8 @@ def _run_gpu_libraries_install() -> None:
     if ok:
         if cuda_runtime_libraries_present():
             message = (
-                "The GPU libraries are installed. The local recognizer uses the "
-                "GPU from its next load on."
+                "The GPU libraries are installed. The local recognizer will test "
+                "the GPU when it next loads."
             )
             try:
                 from dodaios.plugins.stt import forget_gpu_probe_results
@@ -267,20 +261,20 @@ def gpu_libraries_install_status() -> dict[str, Any]:
         }
 
 
-def start_install(provider_id: str) -> dict[str, Any]:
+def start_install(provider_id: str, *, model_override: str | None = None) -> dict[str, Any]:
     """Begin (or join) an install for *provider_id*; returns the current state.
 
     Idempotent: a second call while a run is in flight reports the running state
     instead of starting a duplicate download.
     """
-    entry = get_local_provider(provider_id)
+    entry = get_local_provider(provider_id, model_override=model_override)
     if entry is None:
         return {
             "state": "error",
             "ready": False,
             "message": f"'{provider_id}' is not a local provider.",
         }
-    status = local_status(provider_id)
+    status = local_status(provider_id, model_override=entry.model_id)
     if status is not None and status.ready:
         return {
             "state": "done",
@@ -288,7 +282,7 @@ def start_install(provider_id: str) -> dict[str, Any]:
             "already": True,
             "message": status.detail,
         }
-    run = _run_for(provider_id)
+    run = _run_for(f"{provider_id}/{entry.model_id}")
     with run.lock:
         if run.state == "running":
             return {"state": "running", "ready": False, "message": run.message}
@@ -296,14 +290,14 @@ def start_install(provider_id: str) -> dict[str, Any]:
         run.message = f"Installing {entry.model_label}…"
     threading.Thread(
         target=_run_install,
-        args=(provider_id,),
+        args=(entry,),
         name=f"local-install-{provider_id}",
         daemon=True,
     ).start()
     return {"state": "running", "ready": False, "message": "Install started."}
 
 
-def install_status(provider_id: str) -> dict[str, Any]:
+def install_status(provider_id: str, *, model_override: str | None = None) -> dict[str, Any]:
     """Current install state plus the independent readiness probe.
 
     The two can disagree, and when they do the PROBE wins: a user who installed
@@ -312,16 +306,16 @@ def install_status(provider_id: str) -> dict[str, Any]:
     "idle" at them would be false. Likewise a "done" run whose model cannot be
     read afterwards is reported as an error, because it is one.
     """
-    entry = get_local_provider(provider_id)
+    entry = get_local_provider(provider_id, model_override=model_override)
     if entry is None:
         return {
             "state": "error",
             "ready": False,
             "message": f"'{provider_id}' is not a local provider.",
         }
-    status = local_status(provider_id)
+    status = local_status(provider_id, model_override=entry.model_id)
     ready = bool(status and status.ready)
-    run = _run_for(provider_id)
+    run = _run_for(f"{provider_id}/{entry.model_id}")
     with run.lock:
         state: InstallState = run.state
         message = run.message

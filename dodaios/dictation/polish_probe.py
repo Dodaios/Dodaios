@@ -100,7 +100,7 @@ async def _default_ollama_state(family: Any) -> dict[str, Any]:
     """
     import httpx
 
-    from dodaios.plugins.brain.ollama import normalize_server_root
+    from dodaios.core.ollama_endpoint import normalize_server_root
 
     root = normalize_server_root(str(getattr(family, "effective_base_url", "") or ""))
     state: dict[str, Any] = {"root": root, "reachable": False, "installed": (), "loaded": None}

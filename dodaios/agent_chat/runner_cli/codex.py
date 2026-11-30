@@ -164,7 +164,7 @@ def plan_codex(
     if effort:
         argv += ["-c", f"model_reasoning_effort={effort}"]
     # Without a summary setting no ``reasoning`` items appear at all.
-    argv += ["-c", "model_reasoning_summary=auto"]
+    argv += ["-c", "model_reasoning_summary=detailed"]
     if model:
         argv += ["--model", model]
     argv += ["-"]  # prompt on stdin
@@ -534,8 +534,7 @@ async def _deliver_codex_images(
 ) -> bool:
     """Recover native visual results omitted by the CLI's text event stream."""
     from dodaios.agent_chat.generated_images import collect_generated_images
-    from dodaios.core.paths import repo_root
-    from dodaios.missions.isolation.worktree import resolve_outputs_root
+    from dodaios.core.paths import repo_root, resolve_outputs_root
 
     raw_home = env.get("CODEX_HOME", "")
     home = Path(raw_home) if raw_home else Path.home() / ".codex"

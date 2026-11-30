@@ -3,6 +3,9 @@
 Unlike the repository overview, this queries the exact remote branch, including
 its historical PR when GitHub has deleted the branch after merging. No local
 ancestry, terminal output or CI success is treated as proof of a GitHub merge.
+
+A pull request the session opened is listed even when none of its branches
+leads there: one in another repository, or from a branch no command names.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -21,13 +24,16 @@ from urllib.parse import quote, urlsplit
 
 from loguru import logger
 
-from dodaios.agentic_ide import git_overview, github_link
+from dodaios.agentic_ide import git_overview, github_link, session_pull_requests
 from dodaios.agentic_ide.github_checks import CheckStatus, checks
 from dodaios.agentic_ide.session_branches import (
     MAX_PANE_BRANCHES,
+    PaneBranch,
     PaneBranchRecord,
+    named_pull_requests,
     ranked_branches,
 )
+from dodaios.agentic_ide.session_pull_requests import OpenedPullRequest
 
 _QUERY = """
 query($owner: String!, $name: String!, $branch: String!, $ref: String!, $prIds: [ID!]!) {
@@ -45,6 +51,13 @@ query($owner: String!, $name: String!, $branch: String!, $ref: String!, $prIds: 
                  orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { ...PR } }
   }
 }
+"""
+_PULL_REQUEST_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { ...PR } }
+}
+"""
+_FRAGMENTS = """
 fragment PR on PullRequest {
   id number url title state isDraft isInMergeQueue headRefName headRefOid createdAt
   additions deletions
@@ -236,7 +249,7 @@ def _snapshot(target: Checkout, token: str, live_ttl: float = _LIVE_TTL) -> _Sna
         try:
             payload = github_link.graphql(
                 token,
-                _QUERY,
+                _QUERY + _FRAGMENTS,
                 {
                     "owner": owner,
                     "name": name,
@@ -292,6 +305,25 @@ def _same_branch(pr: dict[str, Any], target: Checkout) -> bool:
     return True
 
 
+def _describe(status: BranchStatus, pr: dict[str, Any]) -> None:
+    """Put what GitHub says about a pull request on ``status``."""
+    status.published = True  # Survives GitHub's delete-branch-after-merge.
+    status.state = git_overview._pr_state(pr)
+    status.number = int(pr["number"])
+    status.url = str(pr["url"])
+    status.merge_status = str(pr.get("mergeStateStatus") or "UNKNOWN").lower()
+    status.review = str(pr.get("reviewDecision") or "").lower()
+    status.locked = bool(pr.get("locked"))
+    status.title = str(pr.get("title") or "")
+    status.additions = int(pr.get("additions") or 0)
+    status.deletions = int(pr.get("deletions") or 0)
+
+
+def _last_commit(pr: dict[str, Any]) -> dict[str, Any]:
+    commits = (pr.get("commits") or {}).get("nodes") or []
+    return (commits[-1].get("commit") or {}) if commits else {}
+
+
 def parse_status(target: Checkout, payload: dict[str, Any], fetched_at: float) -> BranchStatus:
     status = BranchStatus(
         repo=target.repo,
@@ -317,18 +349,8 @@ def parse_status(target: Checkout, payload: dict[str, Any], fetched_at: float) -
     pr = relevant[0] if relevant else None
     rollup = tip.get("statusCheckRollup")
     if pr:
-        status.published = True  # Survives GitHub's delete-branch-after-merge.
-        status.state = git_overview._pr_state(pr)
-        status.number = int(pr["number"])
-        status.url = str(pr["url"])
-        status.merge_status = str(pr.get("mergeStateStatus") or "UNKNOWN").lower()
-        status.review = str(pr.get("reviewDecision") or "").lower()
-        status.locked = bool(pr.get("locked"))
-        status.title = str(pr.get("title") or "")
-        status.additions = int(pr.get("additions") or 0)
-        status.deletions = int(pr.get("deletions") or 0)
-        commits = (pr.get("commits") or {}).get("nodes") or []
-        commit = (commits[-1].get("commit") or {}) if commits else {}
+        _describe(status, pr)
+        commit = _last_commit(pr)
         # PR checks are usable only for the current remote tip (or a deleted
         # branch). A stale PR must never override a newer pushed commit's CI.
         if not oid or commit.get("oid") == oid:
@@ -342,6 +364,66 @@ def parse_status(target: Checkout, payload: dict[str, Any], fetched_at: float) -
             if pr
             else f"https://github.com/{target.repo}/commit/{oid}/checks"
         )
+    return status
+
+
+@lru_cache(maxsize=512)
+def _pull_slot(url: str, credential_id: str) -> _Snapshot:
+    return _Snapshot()
+
+
+#: A merged pull request stays merged; only its title can still change.
+_MERGED_TTL = 3600
+
+
+def _pull_request_status(
+    pull: OpenedPullRequest, token: str, live_ttl: float = _LIVE_TTL
+) -> BranchStatus | None:
+    """GitHub's state of one pull request; None while it has never been read."""
+    with _slot_lock:
+        cached = _pull_slot(pull.url, hashlib.sha256(token.encode()).hexdigest())
+    with cached.lock:
+        state = git_overview._pr_state(cached.payload) if cached.payload else ""
+        settled = state in SETTLED_STATES and not cached.reason
+        ttl = live_ttl
+        if settled:
+            ttl = _MERGED_TTL if state == "merged" else _SETTLED_TTL
+        if time.time() - cached.fetched_at >= ttl:
+            owner, name = pull.repo.split("/", 1)
+            try:
+                answer = github_link.graphql(
+                    token,
+                    _PULL_REQUEST_QUERY + _FRAGMENTS,
+                    {"owner": owner, "name": name, "number": pull.number},
+                )
+                found = ((answer.get("data") or {}).get("repository") or {}).get("pullRequest")
+                if not isinstance(found, dict):
+                    raise github_link.GitHubError("GitHub did not return this pull request.")
+                cached.payload, cached.reason = found, ""
+            except github_link.GitHubError as exc:
+                # As for a branch: only the identity of the last answer is
+                # kept, and the UI shows no state while it is unavailable.
+                cached.reason = str(exc)
+            cached.fetched_at = time.time()
+            settled = not cached.reason and (
+                git_overview._pr_state(cached.payload) in SETTLED_STATES
+            )
+        if not cached.payload:
+            return None
+        pr, reason, fetched_at = cached.payload, cached.reason, cached.fetched_at
+    status = BranchStatus(
+        repo=pull.repo,
+        branch=str(pr.get("headRefName") or ""),
+        url=pull.url,
+        available=not reason,
+        reason=reason,
+        fetched_at=time.time() if settled else fetched_at,
+    )
+    _describe(status, pr)
+    commit = _last_commit(pr)
+    status.ci = checks(commit.get("statusCheckRollup"), str(commit.get("oid") or ""))
+    if status.ci.state != "none" and not status.ci.url:
+        status.ci.url = f"{status.url}/checks"
     return status
 
 
@@ -391,6 +473,81 @@ def _first_few(ranked: list[list[Any]]) -> list[list[Any]]:
     return [listed[:MAX_PANE_BRANCHES] for listed in ranked]
 
 
+#: Pull requests listed for one session beyond those its branches lead to.
+#: Most are merged, and a merged one is read once an hour.
+_MAX_PULL_REQUESTS = 20
+
+
+def _without_stand_in(
+    owned: list[PaneBranch], opened: list[OpenedPullRequest]
+) -> list[PaneBranch]:
+    """A session that opened pull requests is not filed under its folder's branch."""
+    return [] if opened and owned and owned[0].checked_out else owned
+
+
+def _branch_statuses(
+    owned_branches: list[PaneBranch],
+    targets: dict[tuple[str, str, float], Checkout | None],
+    snapshots: dict[Checkout, _Snapshot],
+    now: float,
+) -> list[BranchStatus]:
+    """One pane's branches as GitHub knows them; no snapshots without a credential.
+
+    ``now`` is the same for every pane of a read, so panes that share a branch
+    get the same answer.
+    """
+    listed: list[BranchStatus] = []
+    for owned in owned_branches:
+        target = targets[(owned.folder, owned.branch, owned.created_at)]
+        if target is None:
+            continue
+        snapshot = snapshots.get(target)
+        if snapshot is None:
+            status = parse_status(target, {}, 0)
+            status.available = False
+            status.reason = "GitHub is not connected."
+        else:
+            # A settled verdict is served from a longer cache and does not
+            # go stale the way a running check does.
+            read_at = now if snapshot.settled else snapshot.fetched_at
+            status = parse_status(target, snapshot.payload, read_at)
+            status.available = not snapshot.reason
+            status.reason = snapshot.reason
+        # A branch that is gone locally belongs to this pane only if GitHub
+        # shows a pull request opened from it after the pane created it.
+        if owned.unproven and (status.number is None or not status.available):
+            continue
+        listed.append(status)
+    return listed
+
+
+def _add_pull_requests(
+    by_pane: list[list[BranchStatus]],
+    opened_by_pane: list[list[OpenedPullRequest]],
+    token: str,
+    live_ttl: float,
+) -> list[int]:
+    """List, for each pane, the pull requests none of its branches led to.
+
+    Returns how many of each pane's were left unread.
+    """
+    missing = []
+    for listed, opened in zip(by_pane, opened_by_pane, strict=True):
+        known = {status.url for status in listed}
+        missing.append([pull for pull in opened if pull.url not in known])
+    first = [pulls[:_MAX_PULL_REQUESTS] for pulls in missing]
+    wanted = list(dict.fromkeys(pull for pulls in first for pull in pulls))
+    read = _tolerant(
+        lambda pull: _pull_request_status(pull, token, live_ttl), None, "reading a pull request"
+    )
+    found = dict(zip(wanted, _each(read, wanted), strict=True))
+    for listed, pulls in zip(by_pane, first, strict=True):
+        # Two panes may share a pull request: each gets a status of its own,
+        # since the one in front carries the others.
+        listed.extend(replace(status) for pull in pulls if (status := found[pull]) is not None)
+    return [len(pulls) - len(shown) for pulls, shown in zip(missing, first, strict=True)]
+
+
 def statuses(
     records: list[PaneBranchRecord] | dict[str, str], *, live_ttl: float = _LIVE_TTL
 ) -> dict[str, dict[str, Any] | None]:
@@ -408,19 +565,21 @@ def statuses(
     # answer. Asked one after another, a workspace with eight branches took
     # ten seconds; side by side it takes about as long as the slowest answer.
     ranked = _each(_tolerant(ranked_branches, [], "reading a pane's branches"), records)
-    owned_by_pane = _first_few(ranked)
+    named = _each(_tolerant(named_pull_requests, [], "reading a pane's pull requests"), records)
     keys = list(
         dict.fromkeys(
             (owned.folder, owned.branch, owned.created_at)
-            for owned_branches in owned_by_pane
+            for owned_branches in _first_few(ranked)
             for owned in owned_branches
         )
     )
     resolve = _tolerant(lambda key: checkout(*key), None, "resolving a branch's remote")
     targets = dict(zip(keys, _each(resolve, keys), strict=True))
     wanted = list(dict.fromkeys(target for target in targets.values() if target is not None))
-    credential = github_link.credential() if wanted else None
+    credential = github_link.credential() if wanted or any(named) else None
     snapshots: dict[Checkout, _Snapshot] = {}
+    opened_by_pane: list[list[OpenedPullRequest]] = [[] for _ in records]
+    token = ""
     if credential is not None:
         token = credential.token
         snapshots = dict(
@@ -430,36 +589,24 @@ def statuses(
                 strict=True,
             )
         )
+        opened_by_pane = session_pull_requests.opened(token, named)
+    ranked = [
+        _without_stand_in(every, opened)
+        for every, opened in zip(ranked, opened_by_pane, strict=True)
+    ]
     now = time.time()
-    for record, owned_branches, every in zip(records, owned_by_pane, ranked, strict=True):
-        listed: list[BranchStatus] = []
-        for owned in owned_branches:
-            target = targets[(owned.folder, owned.branch, owned.created_at)]
-            if target is None:
-                continue
-            if credential is None:
-                status = parse_status(target, {}, 0)
-                status.available = False
-                status.reason = "GitHub is not connected."
-            else:
-                snapshot = snapshots[target]
-                # A settled verdict is served from a longer cache and does not
-                # go stale the way a running check does.
-                read_at = now if snapshot.settled else snapshot.fetched_at
-                status = parse_status(target, snapshot.payload, read_at)
-                status.available = not snapshot.reason
-                status.reason = snapshot.reason
-            # A branch that is gone locally belongs to this pane only if GitHub
-            # shows a pull request opened from it after the pane created it.
-            if owned.unproven and (status.number is None or not status.available):
-                continue
-            listed.append(status)
+    by_pane = [
+        _branch_statuses(owned_branches, targets, snapshots, now)
+        for owned_branches in _first_few(ranked)
+    ]
+    unread = _add_pull_requests(by_pane, opened_by_pane, token, live_ttl)
+    for record, every, listed, left in zip(records, ranked, by_pane, unread, strict=True):
         if not listed:
             result[record.pane] = None
             continue
         shown = _foreground(listed)
         shown.others = [status for status in listed if status is not shown]
-        shown.more = max(0, len(every) - len(owned_branches))
+        shown.more = max(0, len(every) - MAX_PANE_BRANCHES) + left
         result[record.pane] = shown.to_dict()
     return result
 

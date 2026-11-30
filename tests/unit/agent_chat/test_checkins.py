@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from dodaios.agent_chat import checkins
-from dodaios.agent_chat.proactive_checks import QUIET_TAG
+from dodaios.core.proactive_markers import QUIET_TAG
 from dodaios.tasks.schema import TaskSpec
 
 

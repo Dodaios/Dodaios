@@ -1412,6 +1412,19 @@ class AgentChatStore:
             )
         return out
 
+    def last_seq(self, session_id: str) -> int:
+        """The number of the newest event; 0 for a conversation without one.
+
+        Whoever keeps something worked out from :meth:`list_events` asks this
+        first: while it stays the same, the events are the same too.
+        """
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MAX(seq) AS seq FROM agent_chat_events WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return int(row["seq"] or 0) if row else 0
+
     # ------------------------------------------------------------- helpers
 
     @staticmethod

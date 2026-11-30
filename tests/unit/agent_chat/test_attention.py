@@ -11,7 +11,6 @@ import pytest
 
 from dodaios.agent_chat.attention import (
     THROTTLE_S,
-    AgentAttentionChanged,
     AttentionBoard,
     AttentionGate,
     attention_of,
@@ -21,6 +20,7 @@ from dodaios.agent_chat.attention import (
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatStore
+from dodaios.core.events import AgentAttentionChanged
 
 _QUESTION = {
     "question": "Which database should the project use?",

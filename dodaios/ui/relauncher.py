@@ -965,6 +965,7 @@ def _write_update_result(
     rolled_back: bool,
     previous_revision: str,
     target_revision: str,
+    failure_stage: str | None = None,
 ) -> None:
     """Persist a non-sensitive result for diagnostics after the new launch."""
 
@@ -978,6 +979,8 @@ def _write_update_result(
         "target_revision": target_revision,
         "completed_at": int(time.time()),
     }
+    if failure_stage is not None:
+        payload["failure_stage"] = failure_stage
     try:
         temp.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(temp, path)
@@ -1125,7 +1128,7 @@ def _finalize_pending_update(root: Path, payload: dict[str, object]) -> bool:
     target_reset_ok = (
         _run_update_command(["git", "reset", "--hard", target], root=root, timeout=120.0) == 0
     )
-    target_install_ok = False
+    failure_stage = None
     rollback_hook: str | None = None
     if target_reset_ok:
         # Read before the installer runs: a failed install may leave the file
@@ -1135,15 +1138,16 @@ def _finalize_pending_update(root: Path, payload: dict[str, object]) -> bool:
             _run_update_command(_installer_command(root, profile), root=root, timeout=3600.0)
             == 0
         )
-        bundle_ok = installer_ok and _ui_bundle_ready(root)
         if not installer_ok:
+            failure_stage = "installer"
             _note_update_log("the new release's installer failed")
-        elif not bundle_ok:
+        elif not _ui_bundle_ready(root):
+            failure_stage = "bundle"
             _note_update_log("the new release has no complete UI bundle")
-        target_install_ok = bundle_ok
     else:
+        failure_stage = "checkout"
         _note_update_log("could not check out the new release")
-    if target_install_ok:
+    if failure_stage is None:
         pending_path.unlink(missing_ok=True)
         _write_update_result(
             root,
@@ -1172,6 +1176,7 @@ def _finalize_pending_update(root: Path, payload: dict[str, object]) -> bool:
         root,
         ok=False,
         rolled_back=rolled_back,
+        failure_stage=failure_stage,
         previous_revision=previous,
         target_revision=target,
     )

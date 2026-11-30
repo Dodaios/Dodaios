@@ -27,10 +27,11 @@ from typing import Any, Final
 from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.delegation import origin_metadata
 from dodaios.core.protocols import ExecutionContext, ToolResult
+from dodaios.core.reply_policy import REPLY_POLICY_SCHEMA
 from dodaios.i18n import catalog as i18n_catalog
 from dodaios.orchestrator.traces import trace_prefix
 from dodaios.society.agent_names import AgentLookup, coding_pane_hint, lookup_agent
-from dodaios.society.communication import REPLY_POLICY_SCHEMA, select_reply_policy
+from dodaios.society.communication import select_reply_policy
 from dodaios.society.display_name import display_name
 
 log = logging.getLogger(__name__)

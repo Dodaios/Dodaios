@@ -21,6 +21,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from dodaios.core.protocols import CodingSessionGateway
+from dodaios.core.workspace_view import VIEW_CHAT, VIEW_GRID
 from dodaios.live.state import LiveLedger
 
 from .awareness import snapshot
@@ -32,6 +33,7 @@ from .chat_threads import (
     session_of,
     spawn_mode,
 )
+from .creation_claims import UNCLAIMED, Claim, CreationClaims
 from .session import (
     MAX_PANES_PER_REQUEST,
     AgentBusyError,
@@ -42,7 +44,6 @@ from .session import (
     terminals_added_event,
 )
 from .workspace_catalog import project_graph
-from .workspace_view import VIEW_CHAT, VIEW_GRID
 
 
 def _matches(reference: str, *values: str) -> bool:
@@ -257,6 +258,10 @@ def _assignment(args: dict) -> str:
     return json.dumps([str(args.get("prompt") or "").strip(), args.get("image_refs", [])])
 
 
+def _agents_of(creations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [agent for creation in creations for agent in creation.get("agents") or []]
+
+
 def _pane_picks(cli: str | None, entry: dict[str, Any], args: dict[str, Any]) -> dict[str, str]:
     """The model and effort a new pane starts on, as this CLI spells them.
 
@@ -318,11 +323,12 @@ class WorkspaceOrchestrator:
             inspect.signature(ledger.claim).bind(
                 "", "", "", {}, 0, deduplicate_unconfirmed=True,
             )
-            self._ledger_compatible = callable(getattr(ledger, "operation", None))
+            self._ledger_compatible = callable(getattr(ledger, "operations", None))
         except (AttributeError, TypeError, ValueError):
             # No ledger (resolve-only use) or an old one: surface a restart
             # requirement below instead of a partial dispatch.
             self._ledger_compatible = False
+        self.creations = CreationClaims(ledger)
         # request_id -> (target IDs, issued at, prompt sent under it or "")
         self._issued: dict[str, tuple[dict[str, str], float, str]] = {}
         # request_ids minted for a pane the caller NAMED (call-sign, custom
@@ -792,25 +798,22 @@ class WorkspaceOrchestrator:
 
     async def create(self, args: dict[str, Any], *, trace_id: str = "") -> dict[str, Any]:
         """Claim creation before allocating panes; a retry only reads its receipt."""
-        request_id = str(
-            args.get("_dispatch_scope") or args.get("request_id") or trace_id or uuid4().hex
-        )
-        arguments = {k: v for k, v in args.items() if not k.startswith("_") and k != "request_id"}
-        # Scope is part of image authorization, even though it is host-owned.
-        if args.get("image_refs"):
-            arguments["image_scope"] = args.get("_image_scope", "")
-        previous = await asyncio.to_thread(
-            self.ledger.claim, "workspace-create", request_id, "create", arguments, 0,
+        claim, previous = await asyncio.to_thread(
+            self.creations.claim, args, self._send_tokens(), trace_id=trace_id,
         )
         if previous is not None:
             return previous
-        result = await self._create(args, trace_id=trace_id, creation_id=request_id)
-        result["request_id"] = request_id
-        await asyncio.to_thread(self.ledger.finish, "workspace-create", request_id, result)
+        result = await self._create(args, trace_id=trace_id, claim=claim)
+        result["request_id"] = claim.call_id
+        await asyncio.to_thread(self.ledger.finish, *claim, result)
         return result
 
+    def _send_tokens(self) -> frozenset[str]:
+        with self._issued_lock:
+            return frozenset(self._issued)
+
     async def _create(
-        self, args: dict[str, Any], *, trace_id: str, creation_id: str,
+        self, args: dict[str, Any], *, trace_id: str, claim: Claim,
     ) -> dict[str, Any]:
         """Open new coding agents in one workspace, then optionally brief them.
 
@@ -828,7 +831,7 @@ class WorkspaceOrchestrator:
         """
         fallback = ""
         if spawn_mode(args.get("mode")) == VIEW_CHAT:
-            opened = await self._create_threads(args, trace_id=trace_id, creation_id=creation_id)
+            opened = await self._create_threads(args, trace_id=trace_id, claim=claim)
             if isinstance(opened, dict):
                 return opened
             fallback = opened
@@ -950,8 +953,8 @@ class WorkspaceOrchestrator:
         # Persist identity before slow CLI startup. Cancellation or a late result
         # must never turn "pane allocated" into permission to allocate another.
         await asyncio.to_thread(
-            self.ledger.finish, "workspace-create", creation_id,
-            {**result, "status": "uncertain", "success": False, "request_id": creation_id,
+            self.ledger.finish, *claim,
+            {**result, "status": "uncertain", "success": False, "request_id": claim.call_id,
              "reason": "New panes exist; startup/delivery is pending. Observe only these IDs. "
                        "Do not recreate, reassign or send correction prompts."},
         )
@@ -991,14 +994,14 @@ class WorkspaceOrchestrator:
         return result
 
     async def _create_threads(
-        self, args: dict[str, Any], *, trace_id: str, creation_id: str,
+        self, args: dict[str, Any], *, trace_id: str, claim: Claim,
     ) -> dict[str, Any] | str:
         """Open the new coding agents as chat threads, the IDE's Chat mode.
 
         Returns the creation receipt, or the sentence saying why these agents
         can only be terminal panes; the caller then opens them in the grid.
-        One creation is allowed per request, so that fallback happens here and
-        is never left to a second call.
+        The call owns one claim, so that fallback happens here and is never
+        left to a second call.
         """
         from dodaios.core.delegation import current_delegation_origin
         from dodaios.core.image_references import get_store
@@ -1118,8 +1121,8 @@ class WorkspaceOrchestrator:
         # Persist identity before the first turn starts, as the grid does: a
         # cancelled or late result must never become permission to open more.
         await asyncio.to_thread(
-            self.ledger.finish, "workspace-create", creation_id,
-            {**result, "status": "uncertain", "success": False, "request_id": creation_id,
+            self.ledger.finish, *claim,
+            {**result, "status": "uncertain", "success": False, "request_id": claim.call_id,
              "reason": "New chat threads exist; delivery is pending. Observe only these IDs. "
                        "Do not recreate, reassign or send correction prompts."},
         )
@@ -1712,26 +1715,20 @@ class WorkspaceOrchestrator:
                 "workspace": session.name,
                 "agents": [t.name for t in session.terminals],
             }
-        scope = str(args.get("_dispatch_scope") or "")
-        if not scope:
-            return await self._open_workspace(args, graph, trace_id=trace_id, creation_id="")
+        if not args.get("_dispatch_scope"):
+            return await self._open_workspace(args, graph, trace_id=trace_id, claim=UNCLAIMED)
         # One request scope opens at most one workspace: a retry, or a second
         # call in the same turn, reads the receipt instead of opening another.
-        arguments = {k: v for k, v in args.items() if not k.startswith("_") and k != "request_id"}
-        if args.get("image_refs"):
-            arguments["image_scope"] = args.get("_image_scope", "")
-        previous = await asyncio.to_thread(
-            self.ledger.claim, "workspace-create", scope, "open_workspace", arguments, 0,
-        )
+        claim, previous = await asyncio.to_thread(self.creations.claim, args, self._send_tokens())
         if previous is not None:
             return previous
-        result = await self._open_workspace(args, graph, trace_id=trace_id, creation_id=scope)
-        result["request_id"] = scope
-        await asyncio.to_thread(self.ledger.finish, "workspace-create", scope, result)
+        result = await self._open_workspace(args, graph, trace_id=trace_id, claim=claim)
+        result["request_id"] = claim.call_id
+        await asyncio.to_thread(self.ledger.finish, *claim, result)
         return result
 
     async def _open_workspace(
-        self, args: dict[str, Any], graph: dict[str, Any], *, trace_id: str, creation_id: str,
+        self, args: dict[str, Any], graph: dict[str, Any], *, trace_id: str, claim: Claim,
     ) -> dict[str, Any]:
         """Open a folder by path, or a known project by name or ID, for new agents.
 
@@ -1750,7 +1747,7 @@ class WorkspaceOrchestrator:
             # The tab name of a workspace is not a thread's title.
             opened = await self._create_threads(
                 {**args, "name": "", "workspace": "", "workspace_id": ""},
-                trace_id=trace_id, creation_id=creation_id,
+                trace_id=trace_id, claim=claim,
             )
             if isinstance(opened, dict):
                 return opened
@@ -1823,12 +1820,12 @@ class WorkspaceOrchestrator:
                 )
             ],
         }
-        if creation_id:
+        if claim.call_id:
             # Persist identity before the brief, as create does: a cancelled or
             # late result must never become permission to open another workspace.
             await asyncio.to_thread(
-                self.ledger.finish, "workspace-create", creation_id,
-                {**result, "status": "uncertain", "success": False, "request_id": creation_id,
+                self.ledger.finish, *claim,
+                {**result, "status": "uncertain", "success": False, "request_id": claim.call_id,
                  "reason": "The new workspace exists; startup/delivery is pending. Observe "
                            "only these IDs. Do not reopen, reassign or send correction prompts."},
             )
@@ -2143,7 +2140,7 @@ class WorkspaceOrchestrator:
                 self._issued[request_id] = (target, time.monotonic(), prompt)
 
     async def _gate_existing(
-        self, action: str, args: dict[str, Any], creation: dict[str, Any] | None,
+        self, action: str, args: dict[str, Any], creations: list[dict[str, Any]],
     ) -> dict[str, Any] | None:
         """Existing-pane work inside a request that asks for NEW panes.
 
@@ -2159,7 +2156,8 @@ class WorkspaceOrchestrator:
                       "new workspace). An existing agent is addressed only by its name "
                       "(resolve with agent=<its call-sign or name>); never an idle pick, a CLI "
                       "kind, this request's new task, or a correction to other agents.",
-            "creation": creation,
+            "creation": next(reversed(creations), None),
+            "creations": creations,
         }
         agent_ref = str(args.get("agent") or "").strip()
         if action == "resolve":
@@ -2194,7 +2192,7 @@ class WorkspaceOrchestrator:
             with self._issued_lock:
                 briefs = {
                     self._issued[a["request_id"]][2]
-                    for a in (creation or {}).get("agents", [])
+                    for a in _agents_of(creations)
                     if a.get("request_id") in self._issued
                 }
             if assignment in briefs:
@@ -2221,7 +2219,7 @@ class WorkspaceOrchestrator:
         if action == "brief_kit":
             # What a brief writer should know before it writes. A read: it
             # creates nothing and sends nothing, so none of the gates below
-            # (new panes only, one creation per request) apply to it.
+            # (new panes only, claimed creations) apply to it.
             self.threads.service()
             return await self._brief_kit(args)
         # Built here, on the loop, when this is its first use: the reads below
@@ -2229,17 +2227,16 @@ class WorkspaceOrchestrator:
         self.threads.service()
         refs = args.get("image_refs", [])
         image_scope = str(args.get("_image_scope") or "")
-        dispatch_scope = str(args.get("_dispatch_scope") or "")
-        creation = (
-            await asyncio.to_thread(self.ledger.operation, "workspace-create", dispatch_scope)
-            if dispatch_scope else None
+        creations = await asyncio.to_thread(
+            self.creations.receipts, str(args.get("_dispatch_scope") or "")
         )
         # open_workspace always starts a NEW workspace with NEW panes, so it is
         # a creation like create (live 2026-10-07: a new-agent workspace request
         # was refused as pane reuse and nothing opened).
-        created = {a["terminal_id"] for a in (creation or {}).get("agents", [])}
-        to_created = action == "send" and str(args.get("terminal_id") or "") in created
-        if (args.get("_requires_new") or creation) and not to_created and action not in {
+        owned = {a["terminal_id"]: c for c in creations for a in _agents_of([c])}
+        creation = owned.get(str(args.get("terminal_id") or ""))
+        to_created = action == "send" and creation is not None
+        if (args.get("_requires_new") or creations) and not to_created and action not in {
             "inspect", "create", "open_workspace", "context", "observe", "status", "watch",
             "git", "find",
         }:
@@ -2247,12 +2244,12 @@ class WorkspaceOrchestrator:
             # may also carry independent work for an agent the user NAMED
             # (live 2026-10-07: "first update the PR #430 session, then start a
             # new bug-fix session" refused the update as pane reuse).
-            gated = await self._gate_existing(action, args, creation)
+            gated = await self._gate_existing(action, args, creations)
             if gated is not None:
                 return gated
         if creation and to_created:
             # create(prompt=...) already owns delivery, including uncertainty.
-            if creation and (creation.get("deliveries") or creation.get("status") == "uncertain"):
+            if creation.get("deliveries") or creation.get("status") == "uncertain":
                 return {
                     "status": "delivery_already_owned", "success": False,
                     "reason": "Creation already owns this delivery. Observe its returned IDs; "
@@ -2283,8 +2280,10 @@ class WorkspaceOrchestrator:
             action in {"create", "open_workspace", "send"}
             and str(args.get("prompt") or "").strip()
             and "_brief" not in args
-            # A creation this request already made answers with its receipt.
-            and not (creation and action != "send")
+            # A creation that is already answered needs no check of its brief.
+            and (action == "send" or not await asyncio.to_thread(
+                self.creations.answered, args, self._send_tokens()
+            ))
         ):
             args, sent_back = await self._brief_gate(args, str(action))
             if sent_back is not None:

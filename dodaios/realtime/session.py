@@ -83,6 +83,7 @@ from dodaios.sessions.constants import (
     SPOKEN_KIND_REPLY,  # noqa: F401
     SPOKEN_KIND_WITHHELD,  # noqa: F401
 )
+from dodaios.core.voice_tool_context import voice_tool_scope
 from dodaios.speech.echo_guard import SelfEchoGuard
 from dodaios.speech.hangup import (
     END_CALL_SIGNAL,
@@ -3141,9 +3142,8 @@ class RealtimeVoiceSession(
     def _start_pump(self) -> None:
         if self._pump_task is None or self._pump_task.done():
             self._loop_lag.start()
-            self._pump_task = asyncio.create_task(
-                self._pump(), name=f"rt-pump-{self.session_id}"
-            )
+            with voice_tool_scope(self.session_id):
+                self._pump_task = asyncio.create_task(self._pump(), name=f"rt-pump-{self.session_id}")
 
 
     async def handle_audio_frame(self, pcm_native: bytes) -> None:

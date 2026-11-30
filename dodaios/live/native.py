@@ -225,7 +225,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         try:
             if self._shares_desktop_voice:
                 claim(self.session_id)
-            self._initial_seed = self._take_initial_context()
+            # Off the loop, like the GPT-Live start: it reads the whole conversation.
+            self._initial_seed = await asyncio.to_thread(self._take_initial_context)
             settings = getattr(self._config.brain, "providers", {}).get(self.active_provider)
             # The active provider's own model only. ``[brain.realtime].model``
             # belongs to whichever card last wrote it (the OpenAI Live card)

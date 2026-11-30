@@ -47,7 +47,7 @@ from typing import Any
 import httpx
 
 from dodaios.core.http_pool import HttpClientPool, default_limits
-from dodaios.plugins.brain.ollama import CLIENT_TIMEOUT, normalize_server_root
+from dodaios.core.ollama_endpoint import CLIENT_TIMEOUT, normalize_server_root
 
 log = logging.getLogger(__name__)
 

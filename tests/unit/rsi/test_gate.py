@@ -258,3 +258,24 @@ def test_an_installation_without_tasks_of_its_own_measures_nothing_and_applies_n
         assert not home.gate.can_decide(Domain.RECALL)
     finally:
         box.close()
+
+
+@pytest.mark.parametrize(("top", "budgets"), [(100, 6), (1000, 16)])
+def test_a_growing_split_opens_as_many_budgets_as_the_docs_say(
+    tmp_path: Path, top: int, budgets: int
+) -> None:
+    """The table under "The error budget" in docs/self-improvement.md, spent for real."""
+    bench = BenchStore(tmp_path / "bench.db")
+    ledger, decisions = AlphaLedger(bench), 0
+    try:
+        for groups in range(30, top + 1):  # every size, each used up at once: the worst case
+            while ledger.spend(Domain.RECALL, Split.SELECT, groups):
+                decisions += 1
+        assert ledger.state(Domain.RECALL, Split.SELECT)["epoch"] == budgets
+    finally:
+        bench.close()
+    assert decisions == budgets * MAX_DECISIONS
+    docs = Path(__file__).resolve().parents[3] / "docs" / "self-improvement.md"
+    wrong = decisions * ALPHA
+    row = f"{budgets} budgets ({decisions}) | {wrong:.1f} | {2 * wrong:.1f} |"
+    assert row in docs.read_text(encoding="utf-8")

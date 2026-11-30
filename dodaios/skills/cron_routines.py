@@ -31,7 +31,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any, Final
 
-from dodaios.agent_chat.proactive_checks import NOTHING, QUIET_TAG
+from dodaios.core.proactive_markers import NOTHING, QUIET_TAG
 
 log = logging.getLogger(__name__)
 

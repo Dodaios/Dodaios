@@ -430,3 +430,33 @@ def test_an_account_notice_is_not_a_call_summary(monkeypatch):
     assert outcome["status"] == "excerpt"
     assert "Thursday?" in outcome["text"] and "Yes." in outcome["text"]
     assert "Account" not in outcome["text"]
+
+
+def test_only_deliberately_written_call_messages_are_visible(tmp_path: Path) -> None:
+    from dodaios.core.events import VoiceContentShown, VoiceSessionStarted
+
+    async def scenario() -> None:
+        svc = _service(tmp_path)
+        sid = _open_session(svc).session_id
+        svc.bind_voice_chat(sid)
+        bus = EventBus()
+        VoiceChatMirror(lambda: svc, object()).attach(bus)
+        await bus.publish(VoiceSessionStarted(session_id="call"))
+        await bus.publish(_turn("call", "spoken", "Which link?", "I sent it."))
+        other = _open_session(svc)
+        svc.bind_voice_chat(other.session_id)
+        shown = VoiceContentShown(session_id="call", markdown="[Schedule](https://example.org)")
+        await bus.publish(shown)
+        await bus.publish(shown)
+        await bus.publish(VoiceContentShown(session_id="", markdown="Other screen"))
+        events = svc.store.list_events(sid)
+        visible = [e for e in events if not e["payload"].get("voice_transcript")]
+        assert [e["kind"] for e in visible] == ["notice"]
+        assert visible[0]["payload"] == {"kind": "call_message", "text": shown.markdown}
+        from dodaios.agent_chat.runner_api import messages_from_events
+
+        assert messages_from_events(visible)[0].content == shown.markdown
+        assert svc.store.list_events(other.session_id) == []
+        assert [e["payload"]["voice_transcript"] for e in events[:4]] == ["call"] * 4
+
+    asyncio.run(scenario())

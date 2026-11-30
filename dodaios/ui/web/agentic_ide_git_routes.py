@@ -314,8 +314,8 @@ def pane_done_gate(workspace_id: str = Query(..., min_length=1)) -> dict:
 THREAD_KEY = "thread"
 
 
-def _thread_folder_and_agent(request: Request, session_id: str) -> tuple[Any, str, str] | None:
-    """An IDE thread's session, its folder and its CLI agent; None when it has no local folder."""
+def _thread_and_agent(request: Request, session_id: str) -> tuple[Any, str, str]:
+    """An IDE thread's session, its folder on this computer ("" for none) and its CLI agent."""
     from dodaios.agent_chat.catalog import provider_row
     from dodaios.ui.web.agent_chat_routes import _service
 
@@ -323,10 +323,8 @@ def _thread_folder_and_agent(request: Request, session_id: str) -> tuple[Any, st
     if session is None or session.surface != "agent":
         raise HTTPException(status_code=404, detail="Thread not found.")
     folder = allowed_thread_folder(session.cwd) if session.cwd else None
-    if folder is None:
-        return None
     row = provider_row(session.provider)
-    return session, str(folder), row.agent if row is not None else ""
+    return session, str(folder or ""), row.agent if row is not None else ""
 
 
 @router.get("/thread-status", summary="GitHub branch, pull request and CI status of a thread")
@@ -347,24 +345,24 @@ def thread_github_status(
     """
     if not instant:
         wait = _LEGACY_WAIT_S
-    found = _thread_folder_and_agent(request, session_id)
-    if found is None:
-        return {"panes": {THREAD_KEY: None}}
+    session, folder, agent = _thread_and_agent(request, session_id)
     from dodaios.ui.web.agent_chat_routes import _service
 
-    session, folder, agent = found
     store = _service(request).store
     record = PaneBranchRecord(
         pane=THREAD_KEY,
         history_id=session.session_id,
+        # Empty for a thread on another computer, or one whose worktree is gone
+        # by now. Its branches cannot be read then; its pull requests can.
         folder=folder,
         agent=agent,
         session_id=session.vendor_session or "",
         home=account_home(agent, session.account_id),
         started_at=(session.created_ms or 0) / 1000,
-        # A thread that lost its CLI session id, or runs on a CLI whose
-        # transcript is not read, still names its branches in its own record.
+        # A thread that changed its CLI, lost its session there, or runs on a
+        # CLI whose transcript is not read still has its work in its own record.
         events=lambda: store.list_events(session.session_id),
+        events_stamp=lambda: store.last_seq(session.session_id),
     )
     return github_status.board(f"thread:{session.session_id}", [record], wait=wait)
 
@@ -372,10 +370,9 @@ def thread_github_status(
 @router.get("/thread-done-gate", summary="The agent done gate's last verdict for a thread")
 def thread_done_gate(request: Request, session_id: str = Query(..., min_length=1)) -> dict:
     """What ``/done-gate`` says about a pane, for an IDE thread, under ``thread``."""
-    found = _thread_folder_and_agent(request, session_id)
-    if found is None:
+    session, folder, _agent = _thread_and_agent(request, session_id)
+    if not folder:
         return {"panes": {THREAD_KEY: None}}
-    session, folder, _agent = found
     record = done_gate_status.PaneGateRecord(
         pane=THREAD_KEY, folder=folder, session_id=session.vendor_session or ""
     )

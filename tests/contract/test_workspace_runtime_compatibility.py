@@ -15,7 +15,7 @@ rig = support.rig
 runnable = support.runnable
 
 
-@pytest.mark.parametrize("legacy_api", ["claim", "operation"])
+@pytest.mark.parametrize("legacy_api", ["claim", "operations"])
 @pytest.mark.parametrize("action", ["send", "create", "open_workspace"])
 async def test_mixed_runtime_refuses_before_any_side_effect(
     rig, runnable, monkeypatch, legacy_api, action,
@@ -24,7 +24,7 @@ async def test_mixed_runtime_refuses_before_any_side_effect(
     resolved = await support.target(rig, workspace="Personal Jarvis")
     ledger = original.ledger
     claim = ledger.claim
-    operation = ledger.operation
+    operation, operations = ledger.operation, ledger.operations
     claims = []
 
     def legacy_claim(session, call, tool, arguments, revision):
@@ -34,7 +34,7 @@ async def test_mixed_runtime_refuses_before_any_side_effect(
     if legacy_api == "claim":
         monkeypatch.setattr(ledger, "claim", legacy_claim)
     else:
-        monkeypatch.setattr(ledger, "operation", None)
+        monkeypatch.setattr(ledger, "operations", None)
     orchestrator = WorkspaceOrchestrator(registry, sessions, ledger)
     tool = WorkspaceOrchestrationTool(orchestrator)
     before = [(w.id, [t.history_id for t in w.terminals]) for w in registry.sessions]
@@ -61,5 +61,5 @@ async def test_mixed_runtime_refuses_before_any_side_effect(
     assert not sessions.calls
     assert not claims
     assert not orchestrator._issued
-    assert operation("workspace-create", request_id) is None
+    assert not operations(f"workspace-create:{request_id}")
     assert operation("workspace-orchestration", request_id) is None

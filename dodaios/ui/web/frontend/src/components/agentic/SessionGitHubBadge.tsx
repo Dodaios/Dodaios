@@ -103,7 +103,7 @@ function BranchList({ rows, appearance, pending }: {
   pending: boolean;
 }) {
   const t = useT();
-  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  const [position, setPosition] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -133,14 +133,16 @@ function BranchList({ rows, appearance, pending }: {
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) return;
     const left = Math.max(8, Math.min(rect.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8));
-    setPosition((current) => current ? null : { left, top: rect.bottom + 4 });
+    const top = rect.bottom + 4;
+    // A session may have more branches and pull requests than fit: the list scrolls.
+    setPosition((current) => current ? null : { left, top, maxHeight: window.innerHeight - top - 8 });
   };
   const close = () => { setPosition(null); buttonRef.current?.focus(); };
 
   const menu = createPortal(<div ref={menuRef} id={menuId} role="menu" hidden={!open}
     data-testid="session-github-branches" aria-label={t("ide_panes.github.branches_title")}
-    className="fixed z-[90] max-w-[calc(100vw-16px)] rounded-lg border p-1 shadow-lg"
-    style={{ ...(position ?? { left: 0, top: 0 }), width: MENU_WIDTH, borderColor: chrome.border,
+    className="fixed z-[90] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg border p-1 shadow-lg"
+    style={{ ...(position ?? { left: 0, top: 0, maxHeight: 0 }), width: MENU_WIDTH, borderColor: chrome.border,
       background: chrome.float, color: brand.ink, "--pane-chip": brand.chip } as CSSProperties}
     onPointerDown={(event) => event.stopPropagation()}
     onMouseDown={(event) => event.stopPropagation()}
@@ -156,6 +158,8 @@ function BranchList({ rows, appearance, pending }: {
     }}>
     <div className="px-2.5 pb-1 pt-1.5 text-[11px]" style={{ color: brand.inkFaint }}>{t("ide_panes.github.branches_title")}</div>
     {rows.map((row) => {
+      // One branch can have several pull requests, one after the other.
+      const key = `${row.identity} ${row.url ?? ""}`;
       const line = <>
         <GitHubIcon name={row.icon} width={16} height={16} className={`block shrink-0 ${row.tone}`} aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate font-mono text-xs">{row.branch}</span>
@@ -165,11 +169,11 @@ function BranchList({ rows, appearance, pending }: {
       </>;
       const layout = `flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left ${row.settled ? "opacity-60" : ""}`;
       if (!row.url) {
-        return <div key={row.identity} role="menuitem" aria-disabled="true" title={`${row.identity}\n${row.label}`}
+        return <div key={key} role="menuitem" aria-disabled="true" title={`${row.identity}\n${row.label}`}
           className={layout}>{line}</div>;
       }
       const url = row.url;
-      return <a key={row.identity} role="menuitem" href={url} target="_blank" rel="noopener noreferrer"
+      return <a key={key} role="menuitem" href={url} target="_blank" rel="noopener noreferrer"
         aria-label={fill(t("ide_panes.github.open_aria"), { destination: row.destination, identity: row.identity })}
         title={`${row.identity}\n${row.label}\n${fill(t("ide_panes.github.open_title"), { destination: row.destination })}`}
         className={`${layout} hover:bg-[color:var(--pane-chip)] hover:opacity-100 focus:bg-[color:var(--pane-chip)] focus:opacity-100 focus:outline-none`}
