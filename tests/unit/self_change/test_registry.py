@@ -192,7 +192,8 @@ def test_nothing_can_approve_a_change_not_even_one_an_earlier_version_left(world
     assert world.registry.candidates() == [] and world.registry.learned() == []
     assert world.registry.summary()["not_applied"] == 1
     assert world.registry.detail(old.id)["after"] == "B\n"  # the record stays readable
-    assert world.path(Surface.PROMPT, "persona").read_text() == "A\n"
+    live = world.registry._handler(Surface.PROMPT, "persona").read("persona")  # noqa: SLF001
+    assert live == "A\n"
 
 
 @pytest.mark.parametrize(
