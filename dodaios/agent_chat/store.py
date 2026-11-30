@@ -790,6 +790,25 @@ class AgentChatStore:
             )
             self._conn.commit()
 
+    def adopt_model(self, session_id: str, provider: str, model: str) -> bool:
+        """Keep the model the CLI said it runs on; True when the thread is on it.
+
+        Only for a thread without one: a pick made meanwhile stays. Leaves
+        ``updated_ms`` alone, so no thread moves in the list.
+        """
+        with self._lock:
+            self._conn.execute(
+                "UPDATE agent_chat_sessions SET model = ? "
+                "WHERE session_id = ? AND provider = ? AND model = ''",
+                (model, session_id, provider),
+            )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT provider, model FROM agent_chat_sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return row is not None and (row["provider"], row["model"]) == (provider, model)
+
     def reseat_session(self, session_id: str, *, provider: str, model: str) -> None:
         """Move a session onto another provider, leaving ``updated_ms`` alone.
 
