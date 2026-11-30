@@ -4,15 +4,13 @@ Endpoints (all under ``/api/self-change``)::
 
     GET  ""                   Every recorded self-change, newest first, plus the counts
     GET  /{id}                One change with its diff, history and regression results
-    POST /{id}/approve        The owner lets a waiting change go live
-    POST /{id}/reject         The owner refuses a waiting change
     POST /{id}/keep           Keep a change that is on trial
     POST /{id}/rollback       Restore the exact text from before the change
     POST /rollback-since      ``{"since_ms": n}`` reverts every change still in effect since n
 
 There is no route that records a change, writes a regression result or edits the
-audit: the agent proposes through the skill and self-build paths, the owner
-decides here.
+audit, and none that approves one: the agent proposes through the skill and
+self-build paths, and the owner can keep or undo what is in effect here.
 """
 
 from __future__ import annotations
@@ -68,16 +66,6 @@ async def rollback_since(body: SinceBody, request: Request) -> dict[str, Any]:
 @router.get("/{change_id}")
 async def get_change(change_id: str, request: Request) -> dict[str, Any]:
     return await _run(_registry(request).detail, change_id)
-
-
-@router.post("/{change_id}/approve")
-async def approve(change_id: str, request: Request) -> dict[str, Any]:
-    return {"ok": True, "change": (await _run(_registry(request).approve, change_id)).public()}
-
-
-@router.post("/{change_id}/reject")
-async def reject(change_id: str, request: Request) -> dict[str, Any]:
-    return {"ok": True, "change": (await _run(_registry(request).reject, change_id)).public()}
 
 
 @router.post("/{change_id}/keep")

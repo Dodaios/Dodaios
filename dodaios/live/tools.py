@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES
 from dodaios.control.cancel import CancelToken
-from dodaios.core.protocols import SupervisorToolGateway, SupervisorToolRequest
+from dodaios.core.protocols import SupervisorToolGateway, SupervisorToolRequest, ToolResult
 from dodaios.core.work_board import BOARD_SOURCES, board_section
 from dodaios.live.coordination import NAMED_TOOLS
 from dodaios.live.state import LiveLedger
@@ -66,12 +66,12 @@ _REQUEST_TEXT_CHARS = 1200
 # is not given a tool it was told to use says it does not exist (live
 # 2026-10-14, a busy catalog sorted show_on_screen past the budget).
 _PRIORITY_TOOLS = frozenset({"find-app-action", "run-app-action", *NAMED_TOOLS})
-# Declared under its canonical name in every mode (see ``declarations``).
-_DIRECT_TOOLS = frozenset({"computer", "take_appshot"})
+# Declared even when the rest of the catalog is discovered on demand.
+_DIRECT_TOOLS = frozenset({"computer", "take_appshot", "remember", "memory-search"})
 # One screen, one mouse: these never run side by side, and a result that
 # arrives after the user asked for something else describes a screen that has
 # moved on. ``computer_use`` is the delegated vehicle for the same screen.
-_SCREEN_TOOLS = _DIRECT_TOOLS | CU_VEHICLE_TOOL_NAMES
+_SCREEN_TOOLS = frozenset({"computer", "take_appshot"}) | CU_VEHICLE_TOOL_NAMES
 # The hang-up question is asked once: its state changes across an await.
 # ``confirm_action`` takes its pending approval in one step and then runs the
 # approved effect, which must not hold anything else up.
@@ -193,6 +193,8 @@ class LiveTools:
         self.backend_model = backend_model
         # Recent user caption segments, newest last (see ``user_text``).
         self._recent_user: list[str] = []
+        self._caption_segment_id = ""
+        self._remembered_segments: set[str] = set()
         self._hangup_confirmation = HangupConfirmation()
         self.ask_hangup: Any = None
         self.model_selection = model_selection
@@ -332,18 +334,21 @@ class LiveTools:
                 [],
             ),
         ]
-        # The screen is operated in many short rounds (ADR-0039): declare the
-        # computer tool under its own name instead of behind discover/call_tool.
-        # Keep capture available even with a deferred catalog. Otherwise a live
-        # model may reuse an old image or choose computer instead of the appshot
-        # path that owns privacy filtering, the shutter effect and the receipt.
+        # Screen rounds and memory requests need their own declarations even
+        # when the rest of the catalog is deferred.
         for descriptor in self.catalog():
             if descriptor.name not in _DIRECT_TOOLS:
                 continue
+            alias = (
+                self._alias(descriptor.name) if descriptor.name == "memory-search"
+                else descriptor.name
+            )
+            if alias != descriptor.name:
+                self._names[alias] = descriptor.name
             definitions.append(
                 {
                     "type": "function",
-                    "name": descriptor.name,
+                    "name": alias,
                     "description": descriptor.description,
                     "parameters": descriptor.input_schema,
                 }
@@ -856,6 +861,7 @@ class LiveTools:
                     "retryable": True,
                     "error": "arguments_json must be a JSON object. Correct it and call again.",
                 }
+            canonical = self._names.get(canonical, canonical)
         descriptor = next((d for d in self.catalog() if d.name == canonical), None)
         if descriptor is None:
             return {
@@ -882,27 +888,32 @@ class LiveTools:
                     "Correct it and call again."
                 ),
             }
-        trace = uuid4()
-        from dodaios.core.model_selection import ModelSelection, use_operation_model
+        return await self._execute_catalog_tool(canonical, args, revision, call_id, operation_token)
 
-        if self.backend_model:
-            with use_operation_model(
-                self.model_selection or ModelSelection("openai", self.backend_model)
-            ):
-                result = await self.gateway.execute(canonical, args, self._request(trace))
-        else:
-            if canonical in {
-                "computer_use",
-                "computer-use",
-                "dispatch_to_harness",
-                "dispatch-to-harness",
-            }:
+    async def _execute_catalog_tool(
+        self, canonical: str, args: dict, revision: int, call_id: str, operation_token: CancelToken,
+    ) -> dict:
+        if (
+            canonical in {"spawn_worker", "spawn-worker", "delegate", "delegate_to_agent",
+                          "delegate-to-agent"}
+            or (
+                canonical == "workspace-orchestrate"
+                and args.get("action") in {"create", "open_workspace", "send", "restart", "fork"}
+            )
+        ):
+            from dodaios.agentic_ide.dispatch_intent import is_coding_agent_inspection
+
+            if is_coding_agent_inspection(self.user_text):
                 return {
                     "success": False,
-                    "error": "Use screen_snapshot and desktop tools directly; "
-                    "this voice model owns the action loop.",
+                    "executed": False,
+                    "status": "inspection_only",
+                    "error": "The user's latest request is to inspect an existing agent. "
+                    "Use workspace-orchestrate find and observe. No agent was started "
+                    "or assigned work by this call.",
                 }
-            result = await self.gateway.execute(canonical, args, self._request(trace))
+        trace = uuid4()
+        result = await self._execute_gateway_tool(canonical, args, trace)
         if result.error == VOICE_CONFIRM_SENTINEL:
             # An action the session still follows is the user's order even
             # after they said more: its approval question is kept. Only a call
@@ -931,6 +942,27 @@ class LiveTools:
             }
         return self._result(result)
 
+    async def _execute_gateway_tool(self, name: str, args: dict, trace: UUID) -> ToolResult:
+        from dodaios.core.model_selection import ModelSelection, use_operation_model
+
+        segment_id = self._caption_segment_id
+        if self.backend_model:
+            with use_operation_model(
+                self.model_selection or ModelSelection("openai", self.backend_model)
+            ):
+                result = await self.gateway.execute(name, args, self._request(trace))
+        elif name in {"computer_use", "computer-use", "dispatch_to_harness", "dispatch-to-harness"}:
+            return ToolResult(
+                success=False, output=None,
+                error="Use screen_snapshot and desktop tools directly; "
+                "this voice model owns the action loop.",
+            )
+        else:
+            result = await self.gateway.execute(name, args, self._request(trace))
+        if name == "remember" and result.success and segment_id:
+            self._remembered_segments.add(segment_id)
+        return result
+
     @property
     def user_text(self) -> str:
         """The user's latest caption segment: what answers a question just asked."""
@@ -938,6 +970,7 @@ class LiveTools:
 
     @user_text.setter
     def user_text(self, text: str) -> None:
+        self._caption_segment_id = ""
         text = text or ""
         if (self._hangup_confirmation.pending_turn is not None
                 and text.strip() and not confirms_hangup(text)
@@ -950,6 +983,14 @@ class LiveTools:
             self._recent_user = [*self._recent_user[-(_RECENT_SEGMENTS - 1) :], text]
         elif last is None:
             self._recent_user = [text]
+
+    def note_user_caption(self, text: str, segment_id: str) -> None:
+        self.user_text = text
+        self._caption_segment_id = segment_id
+
+    def remembered(self, segment_id: str) -> bool:
+        """Whether this caption already has a successful remember receipt."""
+        return segment_id in self._remembered_segments
 
     @property
     def request_text(self) -> str:
@@ -1017,6 +1058,14 @@ class LiveTools:
         if name in _BUILTIN_TOOLS or self._reads_only(name, args):
             return None
         return json.dumps([name, args], sort_keys=True, ensure_ascii=False)
+
+    def workspace_inspection_read(self, name: str, args: dict) -> bool:
+        """Identify the workspace read from the actual call, including wrappers."""
+        call = self._replay_call(name, args)
+        return bool(
+            call and call[0] == "workspace-orchestrate"
+            and call[1].get("action") in {"find", "observe"}
+        )
 
     def approval_effect_key(self, name: str, args: dict) -> str | None:
         """The pending effect's identity; the confirmation itself is never replayed."""

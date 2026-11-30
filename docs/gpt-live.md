@@ -53,6 +53,23 @@ stores one compatibility group at close, not a fabricated provider turn boundary
 Voice duration updates are cumulative snapshots. Backend completion, generated
 speech and actual playback are separate states.
 
+### Diagnosing gaps during speech
+
+Subscription and API-key calls play source-timed PCM through the WebView.
+A blocked assistant caption write used to hold up the next audio packet.
+The receive loop now forwards PCM and playback clears while the caption
+worker persists and publishes earlier text. The worker keeps up to 32
+captions queued before applying backpressure. Each desktop call also owns
+its playback slot even when two windows share a conversation ID.
+
+For consecutive packets with adjacent source timestamps, the backend logs
+`Live audio arrival gap` when the arrival interval exceeds the previous
+packet's duration by at least 750 ms. The durations show time spent awaiting
+transport reads and time spent handling events locally. A long read can
+include provider, network and event-loop scheduling delays. These timings
+measure delivery to the application. Confirming a pause at the speaker
+requires a playout measurement. The diagnostic records only durations.
+
 ## WebRTC wire limits
 
 SDP offers and answers retain their terminal CRLF through browser and server

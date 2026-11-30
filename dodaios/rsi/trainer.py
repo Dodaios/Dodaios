@@ -227,7 +227,7 @@ class Trainer:
 
         The trainer claims what it puts on trial at once; this covers a
         candidate that reached the slot another way (one the owner approved by
-        hand before candidates went on trial by themselves).
+        hand in an earlier version, which still asked).
         """
         candidate = self._policies.policy(cell, CANDIDATE)
         if candidate is None:
@@ -243,18 +243,18 @@ class Trainer:
         return self._claim(cell, candidate, "", now, branch, target)
 
     def _already_proposed(self, cell: str, candidate: Policy) -> bool:
-        """True when this very candidate was proposed and is still not applied.
+        """True when this very candidate was proposed before and not applied.
 
-        Nothing the trainer proposes waits for a person; a change stays
-        ``proposed`` only when a check of the registry could not run. It is not
-        proposed again at every verdict meanwhile.
+        Nothing waits for a person. A change stays ``proposed`` when a check of
+        the registry could not run, and one that touches the core is refused for
+        good. Neither is proposed again at every verdict.
         """
         target = target_for(cell, CANDIDATE)
         text = candidate.to_text()
         return any(
             c.surface.value == "coding_policy"
             and c.target == target
-            and c.state.value == "proposed"
+            and (c.state.value == "proposed" or (c.state.value == "blocked" and c.core))
             and c.after == text
             for c in self._registry().store.list(limit=200)
         )

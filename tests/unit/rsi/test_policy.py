@@ -194,15 +194,12 @@ def test_a_steering_change_goes_on_trial_by_itself(registry, store):
     assert [c["status"] for c in change.gate["checks"]] == ["pass", "pass"]
 
 
-def test_a_change_of_what_agents_are_told_waits_for_the_owner(registry, store):
+def test_a_change_of_what_agents_are_told_is_refused(registry, store):
     block = "Run `make check` before you commit."
     change = registry.propose(_draft(target_for(CELL, CANDIDATE), Policy(domain_block=block)))
-    assert change.state.value == "proposed"
+    assert change.state.value == "blocked"
     assert "it changes what coding agents are told" in change.core_reasons
     assert store.policy(CELL, CANDIDATE) is None
-    approved = registry.approve(change.id)
-    assert approved.state.value == "live"
-    assert store.policy(CELL, CANDIDATE).domain_block == block
 
 
 def test_a_line_the_miner_can_add_goes_on_trial_without_the_owner(registry, store):
@@ -212,10 +209,10 @@ def test_a_line_the_miner_can_add_goes_on_trial_without_the_owner(registry, stor
     change = registry.propose(_draft(target_for(CELL, CANDIDATE), Policy(domain_block=lines)))
     assert (change.state.value, change.core, change.core_reasons) == ("trial", False, [])
     assert store.policy(CELL, CANDIDATE).domain_block == lines
-    # One word of other text beside the fixed lines makes it the owner's call again.
+    # Other text beside the fixed lines, and the whole policy is refused.
     mixed = f"{PATTERNS[0].line}\nAlso run `make check`."
     held = registry.propose(_draft(target_for(CELL, ACTIVE), Policy(domain_block=mixed)))
-    assert held.state.value == "proposed"
+    assert held.state.value == "blocked" and held.core
     assert "it changes what coding agents are told" in held.core_reasons
 
 

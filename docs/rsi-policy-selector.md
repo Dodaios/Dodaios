@@ -61,8 +61,8 @@ id. Policies are self-changes of the surface `coding_policy` (Trust → Self-cha
 the active policy, one for a candidate on trial, each with versions, a diff and
 a byte-exact rollback. Nothing the trainer proposes waits for the owner: every
 candidate goes on trial by itself and the gate decides. Text for the agents
-other than the miner's fixed lines (below) is the one exception, and the
-trainer never writes such text. A policy beyond the limits is blocked. The
+other than the miner's fixed lines (below) is refused, and the trainer never
+writes such text. A policy beyond the limits is blocked. The
 person keeps stop and undo: a policy the trainer put in place is listed on the
 Self-improvement page with the measurement that let it in, and Take back
 restores the exact previous policy.
@@ -168,7 +168,7 @@ can accept it. Most decisions will take weeks in a quiet cell.
 `tests/unit/rsi/test_selector.py`: the exact sign-flip case (3 wins, 0 losses
 in 30 tasks is p = 1/8), calibration under equal arms, blocking, and each part
 of the rule. `tests/unit/rsi/test_policy.py`: limits, storage, the canary
-split, the registry (trial, owner approval for text, blocking, rollback) and
+split, the registry (trial, refusal of other text, blocking, rollback) and
 binding in a recorded run, and a mined line that goes on trial without the
 owner. `tests/unit/rsi/test_replay_and_trainer.py`: replay cuts and coverage,
 the bound on a hold, and the whole loop with a real registry: a cell that does

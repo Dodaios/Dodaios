@@ -22,11 +22,13 @@ from dodaios.live import runtime
 from dodaios.live.native import NativeLiveVoiceSession
 from dodaios.live.session import LiveVoiceSession
 from dodaios.live.state import LiveLedger, TranscriptFragment
+from dodaios.live.tools import LiveTools
 from dodaios.live.transcript import LiveTranscript, read_legacy_transcript
 from dodaios.sessions.recorder import SessionRecorder
 from dodaios.sessions.store import SessionStore
 from dodaios.speech.pipeline import PipelineState, SpeechPipeline
 from dodaios.ui.web.chats_routes import ChatTurn, _live_voice_messages
+from tests.fakes.fake_native_voice import FakeToolGateway
 
 
 def feed(projector, role, text, start, end, *, snapshot=False):
@@ -131,7 +133,9 @@ async def test_both_live_adapters_publish_every_speaker_to_the_bus(tmp_path):
         )
         ledger = LiveLedger(tmp_path / f"{cls.__name__}.db")
         session._ledger = ledger
-        session._tools = SimpleNamespace(user_text="", revision=0, accept_new_input=lambda: None)
+        session._tools = LiveTools(
+            FakeToolGateway(), ledger, session.session_id, language="en", backend_model="",
+        )
         try:
             if cls is LiveVoiceSession:
                 for i, (role, text) in enumerate(

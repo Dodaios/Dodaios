@@ -380,6 +380,55 @@ def test_a_halt_ends_the_running_night_with_its_report_and_starts_no_other(quiet
     assert quiet_box.night.due() and service.tick() is None  # a halted backend starts none
 
 
+def test_a_running_night_holds_back_a_restart_but_not_forever(
+    quiet_box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    service = nights.NightService(quiet_box.night, lambda: True)
+    assert not service.holds_restart()  # nothing runs
+    started, go_on = threading.Event(), threading.Event()
+
+    def prepare() -> dict[str, Any]:
+        started.set()
+        go_on.wait(60)
+        return {}
+
+    quiet_box.night._prepare = prepare
+    worker = threading.Thread(target=service.tick, daemon=True)
+    worker.start()
+    try:
+        assert started.wait(30) and service.holds_restart()
+        monkeypatch.setattr(nights.NightService, "HOLD_RESTART_S", 0.0)
+        assert service.busy and not service.holds_restart()  # it has run for too long
+        monkeypatch.undo()
+        assert service.holds_restart()
+    finally:
+        go_on.set()
+        worker.join(60)
+    assert not service.busy and not service.holds_restart()
+
+
+def test_the_first_look_comes_soon_after_a_start(
+    quiet_box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    service = nights.NightService(quiet_box.night, lambda: False)
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) == 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(service._watch())
+    assert waits == [service.FIRST_LOOK_S, service.LOOK_EVERY_S, service.LOOK_EVERY_S]
+    assert service.FIRST_LOOK_S < service.LOOK_EVERY_S
+
+
 def test_the_backend_loop_ending_halts_the_nights(quiet_box) -> None:
     import asyncio
 

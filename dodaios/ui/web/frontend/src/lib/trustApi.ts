@@ -168,7 +168,10 @@ export type SelfChangeSurface =
   | "code"
   | "config"
   | "routine"
-  | "agent";
+  | "agent"
+  | "coding_policy"
+  | "parameter"
+  | "lesson";
 
 export interface SelfChange {
   id: string;
@@ -180,6 +183,8 @@ export interface SelfChange {
   turn: string;
   reason: string;
   state: SelfChangeState;
+  /** What a proposed change waits for: a measurement, or a check nothing here can make. */
+  waits: "" | "measurement" | "check";
   core: boolean;
   core_reasons: string[];
   gate: { status?: string; checks?: { name: string; status: string; detail: string }[] };
@@ -190,7 +195,8 @@ export interface SelfChange {
 
 export interface SelfChangeSummary {
   total: number;
-  waiting: number;
+  candidates: number;
+  not_applied: number;
   on_trial: number;
   live: number;
   reverted: number;
@@ -208,7 +214,7 @@ const post = (url: string, body?: unknown) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
-export const decideSelfChange = (id: string, action: "approve" | "reject" | "keep" | "rollback") =>
+export const decideSelfChange = (id: string, action: "keep" | "rollback") =>
   post(`/api/self-change/${encodeURIComponent(id)}/${action}`);
 
 export const rollbackSelfChangesSince = (sinceMs: number) =>

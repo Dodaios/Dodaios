@@ -475,6 +475,7 @@ class BootStacksMixin(_HostBase):
 
         if not enabled:
             logger.info("Voice-session recorder disabled via [sessions].enabled=false")
+            self._attach_voice_chat_mirror(None)
             return
 
         db_path = self._resolve_sessions_db_path()
@@ -489,10 +490,10 @@ class BootStacksMixin(_HostBase):
         self.app.state.session_store = result["store"]
         self._session_recorder = result["recorder"]
         logger.info("Session recorder online (db={}, retention={}d)", db_path, retention_days)
-        # Spoken turns also appear in the Jarvis agent chat (Voice | Chat):
-        # the mirror files each completed voice turn into the newest
-        # jarvis-surface session without answering it. Best-effort — the
-        # voice path stays untouched when the chat is unavailable.
+        self._attach_voice_chat_mirror(result["store"])
+
+    def _attach_voice_chat_mirror(self, session_store: Any) -> None:
+        """Route coding reports even when the person disabled transcript recording."""
         try:
             from dodaios.agent_chat.voice_mirror import VoiceChatMirror
 
@@ -506,8 +507,8 @@ class BootStacksMixin(_HostBase):
                 except Exception:  # noqa: BLE001 — mirroring stays best-effort
                     return None
 
-            self._voice_chat_mirror = VoiceChatMirror(_mirror_service, state.session_store)
-            self._voice_chat_mirror.attach(self.bus)
+            self._voice_chat_mirror = VoiceChatMirror(_mirror_service, session_store)
+            self._voice_chat_mirror.attach(self.bus, record_turns=session_store is not None)
         except Exception as exc:  # noqa: BLE001 — never break boot for the mirror
             logger.debug("Voice chat mirror init failed: {}", exc)
 

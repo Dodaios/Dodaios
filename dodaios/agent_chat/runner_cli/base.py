@@ -538,6 +538,24 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+_IDENTITY_OPEN: Final = "<jarvis_identity>\n"
+_IDENTITY_CLOSE: Final = "\n</jarvis_identity>\n\n"
+
+
+def identity_block(text: str) -> str:
+    """The identity as it stands in front of the message on a fresh conversation."""
+    return f"{_IDENTITY_OPEN}{text}{_IDENTITY_CLOSE}"
+
+
+def split_identity(message: str) -> tuple[str, str]:
+    """The identity a recorded message opens with, and the rest; ``("", message)`` without."""
+    if message.startswith(_IDENTITY_OPEN):
+        text, close, rest = message[len(_IDENTITY_OPEN) :].partition(_IDENTITY_CLOSE)
+        if close:
+            return text, rest
+    return "", message
+
+
 def _with_identity(
     prompt: str,
     identity: dodaios_harness.Identity | None,
@@ -561,7 +579,7 @@ def _with_identity(
             refresh = dodaios_harness.society_memory_refresh(identity.text, compact=compact)
             _REFRESH_SENT[identity.session_id] = (_digest(refresh), 0)
         text = identity.compact if compact else identity.text
-        return f"<jarvis_identity>\n{text}\n</jarvis_identity>\n\n{prompt}"
+        return identity_block(text) + prompt
     if not society:
         return identity.catchup + prompt if identity.catchup else prompt
     refresh = dodaios_harness.society_memory_refresh(identity.text, compact=compact)
