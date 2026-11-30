@@ -164,7 +164,7 @@ def plan_codex(
     if effort:
         argv += ["-c", f"model_reasoning_effort={effort}"]
     # Without a summary setting no ``reasoning`` items appear at all.
-    argv += ["-c", "model_reasoning_summary=auto"]
+    argv += ["-c", "model_reasoning_summary=detailed"]
     if model:
         argv += ["--model", model]
     argv += ["-"]  # prompt on stdin

@@ -840,15 +840,13 @@ class LiveVoiceSession:
             self._watch_input_mute()
             await self._send_json({"type": "input_mute", "muted": self._input_muted})
             await self._publish_phase("connecting")
-            from dodaios.live.recovery import seed_messages
-
             # The seed reads the lead's whole endless conversation out of
             # SQLite. On the voice loop — which also serves the web routes —
             # that read froze the app window for ~10 s at every call start
             # (live 2026-11-10). Off the loop it costs nothing visible.
             self._initial_seed = await asyncio.to_thread(self._take_initial_context)
             if self._initial_seed:
-                config["input"] = seed_messages(self._initial_seed, [])
+                config["input"] = self._start_input(self._initial_seed, [])
 
             if self._closing:
                 return
@@ -1143,22 +1141,21 @@ class LiveVoiceSession:
         except Exception:  # noqa: BLE001 — the start failure still propagates
             log.warning("Live start failure notice could not be sent", exc_info=True)
 
+    def _start_input(self, fragments: list[dict], receipts: list[dict]) -> list[dict]:
+        """The earlier conversation, as far as this route may start with it."""
+        from dodaios.live.recovery import seed_messages
+
+        return seed_messages(fragments, receipts)
+
     def _take_initial_context(self) -> list[dict]:
         if not self._shares_desktop_voice:
             # A phone call starts from its brief, never from the desk
             # conversation (and never consumes the desk's pending seed).
             return []
         from dodaios.core.runtime_refs import get_brain_manager
+        from dodaios.live.history import call_history
 
-        brain = self._brain or get_brain_manager()
-        take = getattr(brain, "take_voice_history_seed", None)
-        if not callable(take):
-            return []
-        return [
-            {"role": message.role, "delta": str(message.content)}
-            for message in take()
-            if message.role in {"user", "assistant"} and message.content
-        ]
+        return call_history(self._brain or get_brain_manager())
 
     def _adopt_desktop_session(self) -> None:
         if not self._shares_desktop_voice:
@@ -1694,7 +1691,7 @@ class LiveVoiceSession:
             log.exception("Live tool-result delivery failed; receipt retained")
 
     async def _recover(self) -> bool:
-        from dodaios.live.recovery import connection_permit, seed_messages
+        from dodaios.live.recovery import connection_permit
 
         if (
             self._closing
@@ -1724,7 +1721,7 @@ class LiveVoiceSession:
             await asyncio.sleep(delay)
             await connection_permit()
             fragments = await asyncio.to_thread(self._ledger.transcript, self.session_id)
-            history = seed_messages(self._initial_seed + fragments, receipts)
+            history = self._start_input(self._initial_seed + fragments, receipts)
             self._timeline_offset = max(self._last_end.values()) + 1
             self._past_voice_seconds = self._voice_seconds
             self._wire_seconds = 0.0

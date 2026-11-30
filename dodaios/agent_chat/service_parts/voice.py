@@ -158,18 +158,14 @@ class VoiceMixin(_HostBase):
         provider: str = "",
         model: str = "",
         voice_turn_id: str = "",
+        voice_call_id: str = "",
         tool_calls: Sequence[str | dict[str, Any]] = (),
     ) -> str | None:
-        """File one SPOKEN turn into a session's timeline, without answering it.
+        """Keep one spoken turn in the model history, without answering it.
 
-        The voice paths (desktop pipeline, realtime, browser microphone) talk
-        to the same assistant as this typed chat but keep their own history —
-        so a spoken question and its spoken answer never appeared here, and
-        reopening the chat after talking showed nothing of it. This writes the
-        turn's two texts as ordinary timeline events (``user_message`` plus a
-        finished voice turn), so the chat reads the same whether a turn was
-        spoken or typed, and the next typed turn sees the spoken words in its
-        history.
+        The chat renders a recorded call through its recap. Its imported events
+        carry the call ID so neither speaker's transcript becomes a chat bubble.
+        A ritual importing a phrase without a call ID keeps its normal message.
 
         Deliberately NOT a turn: no runner starts, nothing streams, and a
         session that is busy typing keeps running — the imported turn simply
@@ -195,8 +191,15 @@ class VoiceMixin(_HostBase):
         if voice_turn_id:
             if not self._claim_voice_turn(voice_turn_id, session_id):
                 return None
+
+        def event(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+            # The raw event log still feeds the next typed turn's context.
+            if voice_call_id:
+                payload["voice_transcript"] = voice_call_id
+            return _s.make_event(kind, payload)
+
         if user:
-            await self._emit(session_id, _s.make_event("user_message", {"text": user}))
+            await self._emit(session_id, event("user_message", {"text": user}))
             if session.surface == "jarvis":
                 await self._read_voice_cues(session_id, user, tool_calls)
         if not reply:
@@ -208,7 +211,7 @@ class VoiceMixin(_HostBase):
             pick = session.provider
         await self._emit(
             session_id,
-            _s.make_event(
+            event(
                 "turn_started",
                 {
                     "turn_id": turn_id,
@@ -224,14 +227,14 @@ class VoiceMixin(_HostBase):
             call_id = f"voice_{uuid.uuid4().hex[:12]}"
             await self._emit(
                 session_id,
-                _s.make_event(
+                event(
                     "tool_call",
                     {"turn_id": turn_id, "call_id": call_id, "name": name, "input": {}},
                 ),
             )
             await self._emit(
                 session_id,
-                _s.make_event(
+                event(
                     "tool_result",
                     {
                         "turn_id": turn_id,
@@ -245,14 +248,14 @@ class VoiceMixin(_HostBase):
             )
         await self._emit(
             session_id,
-            _s.make_event(
+            event(
                 "assistant_text",
                 {"turn_id": turn_id, "message_id": message_id, "text": reply},
             ),
         )
         await self._emit(
             session_id,
-            _s.make_event(
+            event(
                 "turn_finished",
                 {
                     "turn_id": turn_id,

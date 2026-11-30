@@ -5583,7 +5583,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         The front page's chat binds the chat a call continues
         (``AgentChatService.bind_voice_chat``); the source answers with that
         chat's turns at call start, so a second call in the same chat still
-        knows the first one. ``None`` returns to fresh calls.
+        knows the first one. ``None``: the app's one conversation answers.
         """
         if source is None:
             self.__dict__.pop("_voice_history_source", None)
@@ -5606,10 +5606,10 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         if "_voice_history_seed" in self.__dict__:
             history: tuple[BrainMessage, ...] = self.__dict__.pop("_voice_history_seed", ())
             return history
-        source = self.__dict__.get("_voice_history_source")
-        if source is None:
-            return ()
         try:
+            from dodaios.agent_chat.app_service import current_voice_history
+
+            source = self.__dict__.get("_voice_history_source") or current_voice_history
             return tuple(self._seedable(source()))
         except Exception:  # noqa: BLE001 — a call without history beats no call
             log.warning("voice history source failed; the call starts fresh", exc_info=True)

@@ -34,11 +34,9 @@ class ShowOnScreenTool:
     name: str = "show_on_screen"
     risk_tier: str = "safe"
     description: str = (
-        "Show exact content on the user's screen instead of reading it out: a table, a "
-        "code block, a diff, a list of links or steps, as Markdown. Use it whenever the "
-        "answer has more structure than a sentence carries, then say only the takeaway "
-        "and that the details are on screen. Never use it for the spoken answer itself "
-        "or for something the user did not ask to see."
+        "Send a written message to the user in this call's chat. You may send a useful link, "
+        "address or checklist on your own initiative. Send exact content as Markdown, "
+        "then speak the takeaway. Keep ordinary spoken dialogue in the transcript."
     )
     schema: dict[str, Any] = {
         "type": "object",
@@ -76,7 +74,11 @@ class ShowOnScreenTool:
 
             if await show_content(session_id, title=title, markdown=markdown):
                 return ToolResult(success=True, output={"shown": True, "kept_in_call": True})
-        # No live call owns this turn: show it, without a call record to keep it in.
+        from dodaios.core.voice_tool_context import voice_tool_session
+
+        # A classic or duplex voice tool inherits its call. An unrelated typed
+        # tool never borrows the microphone owner's conversation.
+        call_id = voice_tool_session.get()
         bus = _app_bus()
         if bus is None:
             return ToolResult(
@@ -85,7 +87,7 @@ class ShowOnScreenTool:
         await bus.publish(
             VoiceContentShown(
                 trace_id=ctx.trace_id, source_layer="brain.tool.show_on_screen",
-                session_id="", title=title, markdown=markdown,
+                session_id=call_id, title=title, markdown=markdown,
             )
         )
         return ToolResult(success=True, output={"shown": True, "kept_in_call": False})

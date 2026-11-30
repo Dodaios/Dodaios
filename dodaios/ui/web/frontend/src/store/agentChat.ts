@@ -1555,6 +1555,10 @@ export function createAgentChatStore(
       ingest: (event) => {
         const st = get();
         const tl = reduceEvent(st.timeline, event);
+        if (event.payload?.voice_transcript) {
+          if (tl !== st.timeline) set({ timeline: tl });
+          return;
+        }
         const patch: Partial<AgentChatStore> = {};
         if (tl !== st.timeline) patch.timeline = tl;
         let session = st.activeSession;
@@ -1566,10 +1570,6 @@ export function createAgentChatStore(
         }
         const sid = st.activeSessionId;
         if (sid && event.kind === "turn_started") sentAt.delete(sid);
-        // The stop control reads this flag. The turn's own end is in the
-        // timeline now; leave the flag on and the arrow never comes back.
-        // The row is patched here and now too, not left to the list read
-        // below, which can still meet the backend before the turn left it.
         if (sid) {
           if (session && session.session_id === sid) {
             const next = aligned(session, tl);

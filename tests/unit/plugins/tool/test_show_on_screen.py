@@ -128,3 +128,16 @@ async def test_a_title_or_id_finds_one_conversation(monkeypatch) -> None:
     assert unknown["status"] == "unknown" and "Trip to Lisbon" in unknown["available"]
     monkeypatch.setattr(runtime_refs, "get_web_app", lambda: None)
     assert (await navigate._find_chat("anything"))["status"] == "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_classic_call_tools_address_their_chat_without_borrowing_a_later_call(monkeypatch):
+    from dodaios.core.voice_tool_context import voice_tool_scope
+
+    bus = RecordingBus()
+    monkeypatch.setattr(show_on_screen, "_app_bus", lambda: bus)
+    tool = ShowOnScreenTool()
+    with voice_tool_scope("classic"):
+        await tool.execute({"markdown": _TABLE}, _ctx())
+    await tool.execute({"markdown": _TABLE}, _ctx())
+    assert [e.session_id for e in bus.events if isinstance(e, VoiceContentShown)] == ["classic", ""]

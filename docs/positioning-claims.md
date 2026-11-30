@@ -24,13 +24,17 @@ Answer them before they are asked:
 ## Do not claim
 
 - That Dodaios is better than a named product, or modelled on one.
-- That the assistant already sets open-ended goals of its own, or already
-  improves the way it learns. Both are the vision. Say what is measured
-  today (memory recall, the first move, the brief for a coding agent) and
-  mark the rest as partly built or as research
-  ([positioning.md](positioning.md), "The vision the README leads with").
-- A gain from self-improvement without its measure, its count of tasks and
-  its date.
+- Goals the assistant sets for its own abilities, lessons from failed runs,
+  learners that improve themselves, or changes to its own code. None of
+  them is built. Say what it does today: it builds for the work a person
+  repeats, and it tunes its settings, its prompt lines and its steering of
+  coding agents by measurement
+  ([positioning.md](positioning.md), "What the README says about
+  self-improvement").
+- That every coding run is judged. Only an order the assistant gives a
+  coding agent gets a verdict.
+- A gain from self-improvement without its measure, its count of tasks, its
+  range and its date.
 - Slack as a chat channel that anybody in a workspace can use. Only the
   owner of the Slack app gets answers, and the person creates that app
   themselves (one click from a manifest, then two keys). Until the first

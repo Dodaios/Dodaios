@@ -19,7 +19,7 @@ import type { NoticeItem } from "./reduce";
 
 /** Notice kinds drawn here. */
 export const PROACTIVE_KINDS: ReadonlySet<string> = new Set([
-  "memory_tidy", "event_trigger", "agents_retired",
+  "memory_tidy", "event_trigger", "agents_retired", "call_message",
 ]);
 
 const TIDY_PARTS = ["merged", "resolved", "retired", "reworded"] as const;
