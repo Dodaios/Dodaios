@@ -665,7 +665,7 @@ class DictationControlMixin(_HostBase):
         from dodaios.dictation.take import Recognizer
 
         config = getattr(self, "_config", None)
-        stt_cfg = getattr(config, "stt", None) if config is not None else None
+        stt_cfg = getattr(config, "stt", None)
         if stt_cfg is None:
             # A pipeline without a configuration reads with its voice provider.
             voice = getattr(self, "_utterance_stt", None)

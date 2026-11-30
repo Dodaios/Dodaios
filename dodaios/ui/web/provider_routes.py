@@ -23,6 +23,7 @@ import inspect
 import logging
 import threading
 import time
+from collections.abc import Callable
 from typing import Any, Final, Literal, get_args
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -2900,28 +2901,24 @@ async def set_provider_base_url(
     )
 
 
-@router.post("/providers/{provider_id}/local-install")
-async def start_local_install(provider_id: str, request: Request) -> dict[str, Any]:
-    """Install an on-device provider's engine and download its model.
-
-    This is the §3 "recoverable in-app" contract for the local providers: the
-    engine is an optional pip package and the weights are a multi-gigabyte
-    download, and neither may require a terminal. Returns immediately with a
-    ``state`` the UI polls — a synchronous route would hold the request open
-    for minutes — and a second call while a run is in flight joins it instead
-    of starting a duplicate download.
-    """
-    spec = get_spec(provider_id)
-    if spec is None:
+async def _local_install_response(
+    provider_id: str, request: Request, operation: Callable[..., dict[str, Any]]
+) -> dict[str, Any]:
+    if get_spec(provider_id) is None:
         raise HTTPException(status_code=404, detail=f"Unknown provider: {provider_id}")
-    from dodaios.speech.local_install import start_install
-
-    cfg = _resolve_cfg(request)
-    model = whisper_card_model(cfg)
-    result = await asyncio.to_thread(start_install, provider_id, model_override=model)
+    model = whisper_card_model(_resolve_cfg(request))
+    result = await asyncio.to_thread(operation, provider_id, model_override=model)
     if result.get("state") == "error" and "not a local provider" in result.get("message", ""):
         raise HTTPException(status_code=400, detail=result["message"])
     return result
+
+
+@router.post("/providers/{provider_id}/local-install")
+async def start_local_install(provider_id: str, request: Request) -> dict[str, Any]:
+    """Start or join the engine and model download. Poll the status route for progress."""
+    from dodaios.speech.local_install import start_install
+
+    return await _local_install_response(provider_id, request, start_install)
 
 
 @router.post("/local-gpu/libraries")
@@ -2949,24 +2946,10 @@ async def get_gpu_libraries_install_status() -> dict[str, Any]:
 
 @router.get("/providers/{provider_id}/local-install/status")
 async def get_local_install_status(provider_id: str, request: Request) -> dict[str, Any]:
-    """Report install progress AND the independent on-disk readiness probe.
-
-    The probe is the authority: a provider installed by some other route (a
-    previous app run, the ``[full]`` extra, a manual pip) reads as ready even
-    though this process never installed anything, and a finished install whose
-    model turns out unreadable reads as an error rather than a false success.
-    """
-    spec = get_spec(provider_id)
-    if spec is None:
-        raise HTTPException(status_code=404, detail=f"Unknown provider: {provider_id}")
+    """Report install progress and current readiness from the files on disk."""
     from dodaios.speech.local_install import install_status
 
-    cfg = _resolve_cfg(request)
-    model = whisper_card_model(cfg)
-    result = await asyncio.to_thread(install_status, provider_id, model_override=model)
-    if result.get("state") == "error" and "not a local provider" in result.get("message", ""):
-        raise HTTPException(status_code=400, detail=result["message"])
-    return result
+    return await _local_install_response(provider_id, request, install_status)
 
 
 @router.get("/providers/local-realtime/managed-server/preflight")
