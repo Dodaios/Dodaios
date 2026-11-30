@@ -241,7 +241,7 @@ def _session_config(session: dict) -> dict:
     voice = session.get("audio", {}).get("output", {}).get("voice", "cove")
     if voice not in SUBSCRIPTION_VOICES:
         raise SubscriptionLiveError("invalid_configuration")
-    result = {
+    result: dict[str, Any] = {
         "model": SUBSCRIPTION_MODEL,
         "instructions": str(session.get("instructions", "")),
         "audio": {"output": {"voice": voice}},
