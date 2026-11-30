@@ -172,3 +172,19 @@ async def test_settings_changed_during_planning_prevent_acp_spawn(
     assert outcome.status == "error"
     assert "changed" in (outcome.error or "")
     assert not frames.exists()
+
+
+def test_the_cloud_entry_never_plans_the_local_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Picking Devin Cloud must not let the local agent loose on this computer's files."""
+    from dodaios.agent_chat.runner_cli.plans import _PLANNERS
+
+    monkeypatch.setattr(
+        "dodaios.agent_chat.runner_cli.devin.resolve_devin_binary", lambda: "devin"
+    )
+
+    with pytest.raises(rc.CliUnavailable):
+        _PLANNERS["devin-cloud-cli"](
+            prompt="inspect", cwd=tmp_path, resume=None, turn_id="turn-1"
+        )

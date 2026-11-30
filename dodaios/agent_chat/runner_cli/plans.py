@@ -10,7 +10,7 @@ from dodaios.agent_chat.runner_cli.claude import plan_claude, plan_glm
 from dodaios.agent_chat.runner_cli.codex import plan_codex
 from dodaios.agent_chat.runner_cli.cursor import plan_cursor
 from dodaios.agent_chat.runner_cli.custom import plan_custom_cli, plan_dsh
-from dodaios.agent_chat.runner_cli.devin import plan_devin
+from dodaios.agent_chat.runner_cli.devin import plan_devin, plan_devin_cloud
 from dodaios.agent_chat.runner_cli.grok import plan_grok
 from dodaios.agent_chat.runner_cli.kimi import plan_kimi
 from dodaios.agent_chat.runner_cli.opencode import plan_opencode
@@ -21,7 +21,7 @@ _PLANNERS: Final[dict[str, Any]] = {
     "agy-cli": plan_agy,
     "codex-cli": plan_codex,
     "devin-cli": plan_devin,
-    "devin-cloud-cli": plan_devin,
+    "devin-cloud-cli": plan_devin_cloud,
     "opencode-cli": plan_opencode,
     "kimi-cli": plan_kimi,
     "glm-cli": plan_glm,

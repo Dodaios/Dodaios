@@ -10,6 +10,12 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+#: Where Devin Desktop keeps the CLI inside its own bundle. Measured on Windows;
+#: the macOS and Linux paths follow the same bundle layout and are unverified.
+_BUNDLE_BIN = ("resources", "app", "extensions", "windsurf", "devin", "bin")
+_MAC_APPLICATIONS: tuple[Path, ...] = (Path("/Applications"),)
+_LINUX_DESKTOP = Path("/usr/share/devin")
+
 
 def _augment_path() -> None:
     """Refresh GUI-launched PATH entries when the platform helper can do so."""
@@ -28,13 +34,27 @@ def _official_locations() -> tuple[Path, ...]:
         local_app_data = os.environ.get("LOCALAPPDATA")
         if not local_app_data:
             return ()
-        return (Path(local_app_data) / "devin" / "cli" / "bin" / "devin.exe",)
+        return (
+            Path(local_app_data) / "devin" / "cli" / "bin" / "devin.exe",
+            Path(local_app_data).joinpath("Programs", "Devin", *_BUNDLE_BIN, "devin.exe"),
+        )
 
     xdg_data_home = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share"))
     return (
         home / ".local" / "bin" / "devin",
         xdg_data_home / "devin" / "cli" / "_versions" / "current" / "bin" / "devin",
+        *_desktop_bundles(home),
     )
+
+
+def _desktop_bundles(home: Path) -> tuple[Path, ...]:
+    """The CLI inside an installed Devin Desktop on macOS or Linux."""
+    if sys.platform == "darwin":
+        return tuple(
+            root.joinpath("Devin.app", "Contents", "Resources", *_BUNDLE_BIN[1:], "devin")
+            for root in (*_MAC_APPLICATIONS, home / "Applications")
+        )
+    return (_LINUX_DESKTOP.joinpath(*_BUNDLE_BIN, "devin"),)
 
 
 def native_devin_data_dir() -> Path:

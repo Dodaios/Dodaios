@@ -73,3 +73,28 @@ def test_devin_resolves_the_windows_official_install_location(monkeypatch, tmp_p
     monkeypatch.setattr(devin_cli.shutil, "which", lambda _: None)
 
     assert devin_cli.resolve_devin_binary() == str(binary)
+
+
+@pytest.mark.parametrize(
+    ("platform", "relative"),
+    [
+        ("win32", "Programs/Devin/resources/app/extensions/windsurf/devin/bin/devin.exe"),
+        ("darwin", "Devin.app/Contents/Resources/app/extensions/windsurf/devin/bin/devin"),
+    ],
+)
+def test_devin_resolves_the_cli_bundled_inside_the_desktop_app(
+    monkeypatch, tmp_path, platform: str, relative: str
+) -> None:
+    """The editor ships the CLI inside its own bundle and does not add it to PATH."""
+    from dodaios.workspace import devin_cli
+
+    binary = tmp_path / relative
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    monkeypatch.setattr(devin_cli.sys, "platform", platform)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(devin_cli, "_MAC_APPLICATIONS", (tmp_path,))
+    monkeypatch.setattr(devin_cli.Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    monkeypatch.setattr(devin_cli.shutil, "which", lambda _: None)
+
+    assert devin_cli.resolve_devin_binary() == str(binary)

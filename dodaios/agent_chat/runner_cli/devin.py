@@ -52,6 +52,11 @@ class LocalFolderGuard:
         return ""
 
 
+def plan_devin_cloud(**_: Any) -> CliPlan:
+    """Refuse Cloud turns until their own planner and send gates exist."""
+    raise CliUnavailable("Devin Cloud turns are not available yet.")
+
+
 def plan_devin(*, prompt: str, cwd: Path, resume: str | None, turn_id: str, **_: Any) -> CliPlan:
     """Describe one local ACP turn without starting the CLI while planning."""
     binary = resolve_devin_binary()
