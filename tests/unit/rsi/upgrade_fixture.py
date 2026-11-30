@@ -1,14 +1,18 @@
 """Freeze what an installation has learned, so every later version can be tested against it.
 
-``python -m tests.unit.rsi.upgrade_fixture v2`` builds a small installation on
+``python -m tests.unit.rsi.upgrade_fixture v3`` builds a small installation on
 the made-up world (:mod:`fakeworld`), lets it run three nights from a plainly
-bad value, and writes its three files as SQL text plus a manifest of what it
-had learned into ``tests/fixtures/rsi/upgrade/v2/``.
+bad value, stores a coding policy, and writes its files as SQL text plus a
+manifest of what it had learned into ``tests/fixtures/rsi/upgrade/v3/``.
 
-Run it ONCE per release that changes a kernel schema, with a new folder name,
-and never regenerate an old folder: the point of a frozen state is that it was
-written by the code of its time. ``test_upgrade.py`` opens every frozen state
-with today's code.
+Run it ONCE for a change of a kernel schema, with the next folder name, and
+never regenerate a folder that is on main: the point of a frozen state is that
+it was written by the code of its time. ``test_upgrade.py`` opens every frozen
+state with today's code, and fails when the newest one lacks today's schema.
+
+``lead_turns.db`` and ``verification.db`` are not part of it. They hold what a
+learner works from, not what was learned, and a recorded lead turn is dropped
+after 90 days, so a frozen one would be gone when the test opens it.
 """
 
 from __future__ import annotations
@@ -25,11 +29,15 @@ from dodaios.rsi import night as nights
 from dodaios.rsi import params
 from dodaios.rsi.bench import run
 from dodaios.rsi.bench.model import Domain, Source
+from dodaios.rsi.policy import ACTIVE, Policy, PolicyStore, target_for
 
 from . import fakeworld
 
 ROOT = Path(__file__).resolve().parents[2] / "fixtures" / "rsi" / "upgrade"
-FILES = ("params.db", "self_changes.db", "bench.db")
+FILES = ("params.db", "self_changes.db", "bench.db", "rsi.db")
+#: A coding policy with every field except the text away from its default.
+POLICY_TARGET = target_for("fake-cell", ACTIVE)
+POLICY = Policy(p_max=1, evidence_wait_s=600, hold=True)
 #: Enough tasks for the gate to decide (60 select, 36 guard), few enough for a small fixture.
 TASKS = 240
 
@@ -46,9 +54,11 @@ def dump(path: Path) -> str:
 
 
 def restore(folder: Path, target: Path) -> None:
-    """Rebuild the frozen files of ``folder`` in ``target``."""
+    """Rebuild the frozen files of ``folder`` in ``target`` (``v1`` has no ``rsi.db``)."""
     target.mkdir(parents=True, exist_ok=True)
     for name in FILES:
+        if not (folder / f"{name}.sql").exists():
+            continue
         conn = sqlite3.connect(target / name)
         try:
             conn.executescript((folder / f"{name}.sql").read_text(encoding="utf-8"))
@@ -71,6 +81,11 @@ def build(home: Path) -> dict[str, Any]:
     try:
         for _ in range(3):
             box.night.run()
+        policies = PolicyStore(home / "rsi.db")
+        try:
+            policies.write(POLICY_TARGET, POLICY.to_text())
+        finally:
+            policies.close()
         manifest = {
             "app": dodaios.__version__,
             "learned": params.learned(),
@@ -81,6 +96,8 @@ def build(home: Path) -> dict[str, Any]:
             "changes": len(box.registry.store.list(limit=1000)),
             "tasks": box.bench.counts(),
             "series": len(box.bench.series()),
+            "parts": [point["parts"] for point in box.bench.series()],
+            "policies": {POLICY_TARGET: {"id": POLICY.id, "text": POLICY.to_text()}},
             "nights": len(box.bench.nights()),
         }
     finally:

@@ -946,10 +946,15 @@ proves large effects only.
 The app is updated often, and nothing learned may be lost by an update.
 
 - Everything learned is in the data directory, never in the program folder.
-- Every kernel file carries a schema version that only moves forward
-  (`dodaios/rsi/storage.py`). A newer app migrates an older file step by step,
-  each step in one transaction, after putting a copy of the file aside. An
-  older app that meets a newer file opens it read-only and pauses its writing.
+- `params.db`, `bench.db` and `lead_turns.db` carry a schema version that only
+  moves forward (`dodaios/rsi/storage.py`). A newer app migrates an older file
+  step by step, each step in one transaction, after putting a copy of the file
+  aside. An older app that meets a newer file opens it read-only and pauses its
+  writing.
+- `self_changes.db`, `rsi.db` and `verification.db` carry no such version, so
+  an older app does not notice a newer file. `self_changes.db` and
+  `verification.db` grow by adding tables and columns; `rsi.db` has one table
+  that has not changed.
 - A learned parameter value remembers the shipped default it was learned
   against. When an update changes that default, the value stays in effect and
   is measured again first. When a parameter is renamed, the value moves along
@@ -962,15 +967,26 @@ The app is updated often, and nothing learned may be lost by an update.
   ships is measured again, and the curve marks the update. The first round
   after an update checks everything that was learned, not only the newest.
 
-This is tested against frozen states. `tests/fixtures/rsi/upgrade/v1/` is what
-an installation had learned under the version that introduced the kernel: its
-three files as SQL text and a manifest. `tests/unit/rsi/test_upgrade.py` opens
-every such folder with today's code and requires that what was learned still
-applies, that every change and its evidence are readable, that no task moved
-to another split, and that a round carries on from there and can still take a
-change back to the exact earlier value. A release that changes a kernel schema
-adds a new folder (`python -m tests.unit.rsi.upgrade_fixture v2`); an old one
-is never regenerated.
+This is tested against frozen states: the files of a small made-up
+installation as SQL text, and a manifest of what it had learned.
+
+- `tests/fixtures/rsi/upgrade/v1/` is from the version that introduced the
+  kernel: `params.db`, `self_changes.db` and `bench.db` (schema step 2).
+- `v2/` has the parts of an area in `bench.db` (schema step 3), and `rsi.db`
+  with a coding policy. The policy is written directly, not learned in a round.
+
+`tests/unit/rsi/test_upgrade.py` opens every such folder with today's code and
+requires that what was learned still applies, that every change and its
+evidence are readable, that no task moved to another split, that a coding
+policy keeps its text and its id, and that a round carries on from there and
+can still take a change back to the exact earlier value. The frozen states do
+not cover the memory with its how-to notes, `lead_turns.db` or
+`verification.db`.
+
+A change to the tables, columns or schema version of one of the four files
+needs a new folder (`python -m tests.unit.rsi.upgrade_fixture v3` is the next
+one). The same test fails until the newest folder matches what today's code
+creates. A folder on main is never regenerated.
 
 ## What the app shows
 
