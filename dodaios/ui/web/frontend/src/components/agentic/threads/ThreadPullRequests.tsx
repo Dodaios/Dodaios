@@ -66,12 +66,14 @@ export interface ThreadPullRequest {
 /** The pull requests a thread's coding agent opened, most pressing first. */
 export function pullRequestsOf(status: SessionGitHubStatus | null): ThreadPullRequest[] {
   if (!status) return [];
-  const seen = new Set<number>();
+  const seen = new Set<string>();
   const out: ThreadPullRequest[] = [];
   for (const row of [status, ...(status.others ?? [])]) {
     if (!row.owned || !row.published || row.number === null || row.state === "branch" || !(row.state in PULL_REQUEST_LOOK)) continue;
-    if (seen.has(row.number)) continue;
-    seen.add(row.number);
+    // A thread may open pull requests in several repositories, with the same number in each.
+    const key = `${row.repo}#${row.number}`.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
     out.push({
       number: row.number, state: row.state, repo: row.repo,
       url: PULL_URL.test(row.url) ? row.url : "",
@@ -166,7 +168,7 @@ export function ThreadPullRequests({ sessionId }: { sessionId: string }) {
       onClick={(event) => event.stopPropagation()}
       style={{ ...position, width: CARD_WIDTH }}
       className="fixed z-[90] max-w-[calc(100vw-16px)] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
-      {requests.map((request) => <PullRequestRow key={request.number} request={request} onOpen={open} />)}
+      {requests.map((request) => <PullRequestRow key={`${request.repo}#${request.number}`} request={request} onOpen={open} />)}
     </div>, document.body)}
   </>;
 }
