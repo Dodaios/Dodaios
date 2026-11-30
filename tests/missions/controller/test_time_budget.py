@@ -23,14 +23,14 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.missions.kontrollierer import orchestrator as orch_mod
+from dodaios.missions.controller import orchestrator as orch_mod
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
-from tests.missions.kontrollierer.test_loop import (
+from tests.missions.controller.test_loop import (
     FakeCriticRunner,
     FakeWorker,
     _make_approve_verdict,
-    _make_kontrollierer,
+    _make_controller,
     _make_revise_verdict,
 )
 
@@ -58,7 +58,7 @@ async def test_iter0_gets_main_budget_corrections_get_short_budget(
     """Worker spawns carry degressive timeouts: 720 s, then 360 s."""
     worker = FakeWorker()
     critic = FakeCriticRunner(_make_revise_verdict(), _make_approve_verdict())
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
@@ -81,7 +81,7 @@ async def test_no_new_iteration_when_time_budget_exhausted(
     monkeypatch.setattr(orch_mod, "_TASK_TIME_BUDGET_S", 0.0)
     worker = FakeWorker()
     critic = FakeCriticRunner(_make_revise_verdict())
-    k = _make_kontrollierer(
+    k = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,

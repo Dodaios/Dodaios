@@ -1,4 +1,4 @@
-"""Kontrollierer.Orchestrator — THE HEART of Phase 6.
+"""Controller.Orchestrator — THE HEART of Phase 6.
 
 Wires together:
 - MissionDecomposer -> MissionPlan (1..5 Steps)
@@ -839,7 +839,7 @@ class TaskOutcome:
     WAITING_CAPACITY = "waiting_capacity"
 
 
-class Kontrollierer:
+class Controller:
     """Orchestrator class that drives a mission end-to-end."""
 
     #: Worktree create/remove run git in a worker thread (off the shared event
@@ -1193,7 +1193,7 @@ class Kontrollierer:
         try:
             plan = await self._decomposer.decompose(view.prompt)
         except Exception as exc:  # noqa: BLE001
-            logger.exception("Kontrollierer: decompose failed")
+            logger.exception("Controller: decompose failed")
             await self._fail_mission(mission_id, f"decompose_failed: {exc}")
             return MissionState.FAILED
 
@@ -2378,7 +2378,7 @@ class Kontrollierer:
         step: Step,
         iteration: int,
         resume_session_id: str | None,
-    ) -> Kontrollierer._SpawnResult:
+    ) -> Controller._SpawnResult:
         """Spawns the worker, drains the stream, and aggregates cost/tokens/session.
 
         ``mission_dir`` is the mission root (parent of the per-task ``log_dir``).
@@ -2565,7 +2565,7 @@ class Kontrollierer:
 
         broker_summary = broker_binding.execution_summary
 
-        return Kontrollierer._SpawnResult(
+        return Controller._SpawnResult(
             worker_id=worker_id,
             cost_usd=cost,
             tokens_used=tokens,
@@ -4660,7 +4660,7 @@ __all__ = [
     "MAX_WORKERS_PER_MISSION",
     "EnvBuilderFn",
     "JobFactoryFn",
-    "Kontrollierer",
+    "Controller",
     "TaskOutcome",
     "WorkerFactoryFn",
 ]

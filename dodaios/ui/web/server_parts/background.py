@@ -148,8 +148,8 @@ class BackgroundServicesMixin(_HostBase):
     def _nothing_a_restart_would_end(self) -> bool:
         """Whether the app may restart by itself right now without costing anybody work."""
         app = self.app
-        kontrollierer = getattr(app.state, "kontrollierer", None)
-        running = getattr(kontrollierer, "running_mission_ids", None)
+        controller = getattr(app.state, "kontrollierer", None)
+        running = getattr(controller, "running_mission_ids", None)
         if callable(running) and running():
             return False
         # A chat that answers in this process (the front page's, a created

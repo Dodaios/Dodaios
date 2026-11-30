@@ -17,7 +17,7 @@
     "dodaios/cu/engine.py": 2021,
     "dodaios/live/session.py": 2227,
     "dodaios/missions/critic/runner.py": 2870,
-    "dodaios/missions/kontrollierer/orchestrator.py": 4666,
+    "dodaios/missions/controller/orchestrator.py": 4666,
     "dodaios/nodes/kinds/sheets.py": 2210,
     "dodaios/platform/permission_service.py": 2772,
     "dodaios/platform/window_state.py": 2063,

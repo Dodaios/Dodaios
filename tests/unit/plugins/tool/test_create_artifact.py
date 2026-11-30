@@ -2,7 +2,7 @@
 
 The tool is a dispatcher: validate, brief, hand to the mission stack, promise
 aloud. What is worth pinning is each seam — the brief reaches the manager
-verbatim, the Kontrollierer actually runs the mission (BUG-016's lesson), the
+verbatim, the Controller actually runs the mission (BUG-016's lesson), the
 UI is moved to the Artifacts section, the call returns at once with a
 background marker, and every dead end becomes a spoken failure rather than a
 log line (AU-11). Fakes, not mocks (project convention).
@@ -59,7 +59,7 @@ class _FakeManager:
         return f"mission-{len(self.dispatched)}"
 
 
-class _FakeKontrollierer:
+class _FakeController:
     def __init__(self, *, fail: bool = False) -> None:
         self.ran: list[str] = []
         self._fail = fail
@@ -90,8 +90,8 @@ async def _settle() -> None:
 
 @pytest.mark.asyncio
 async def test_dispatches_the_brief_and_runs_the_mission() -> None:
-    bus, manager, kontrollierer = _FakeBus(), _FakeManager(), _FakeKontrollierer()
-    tool = CreateArtifactTool(bus, manager=manager, kontrollierer=kontrollierer)
+    bus, manager, controller = _FakeBus(), _FakeManager(), _FakeController()
+    tool = CreateArtifactTool(bus, manager=manager, controller=controller)
 
     result = await tool.execute(
         {"title": "Umsatz-Dashboard", "request": "Umsatz pro Monat 2026 als Balken."},  # i18n-allow
@@ -110,7 +110,7 @@ async def test_dispatches_the_brief_and_runs_the_mission() -> None:
     assert "Exactly ONE self-contained HTML file named `umsatz-dashboard.html`" in prompt
     assert "Umsatz pro Monat 2026 als Balken." in prompt  # i18n-allow
     assert manager.dispatched[0]["language"] == "de"
-    assert kontrollierer.ran == ["mission-1"]
+    assert controller.ran == ["mission-1"]
 
     kinds = [type(e) for e in bus.published]
     assert JarvisAgentAnnouncement in kinds
@@ -163,13 +163,13 @@ async def test_a_page_about_the_users_mail_and_calendar_is_built_from_fetched_fa
     """Forensic 2026-08-27: the briefing was invented because the worker had
     no data. Now the tool reads the plugins through the executor first and
     the brief carries the items — and the rule that nothing else may appear."""
-    bus, manager, kontrollierer = _FakeBus(), _FakeManager(), _FakeKontrollierer()
+    bus, manager, controller = _FakeBus(), _FakeManager(), _FakeController()
     executor = _FakeExecutor()
     tools = {"gmail": _Tool("gmail"), "google_calendar": _Tool("google_calendar")}
     tool = CreateArtifactTool(
         bus,
         manager=manager,
-        kontrollierer=kontrollierer,
+        controller=controller,
         executor=executor,
         tools_resolver=lambda: tools,
     )
@@ -200,13 +200,13 @@ async def test_a_page_about_the_users_mail_and_calendar_is_built_from_fetched_fa
         "list_messages",
         "get_message",
     ]
-    assert kontrollierer.ran == ["mission-1"]
+    assert controller.ran == ["mission-1"]
 
 
 @pytest.mark.asyncio
 async def test_without_data_access_the_brief_names_every_source_unavailable() -> None:
     manager = _FakeManager()
-    tool = CreateArtifactTool(_FakeBus(), manager=manager, kontrollierer=_FakeKontrollierer())
+    tool = CreateArtifactTool(_FakeBus(), manager=manager, controller=_FakeController())
     await tool.execute(
         {"title": "Inbox", "request": "Show my inbox as a page."}, _ctx(language="en")
     )
@@ -224,7 +224,7 @@ async def test_a_request_without_personal_data_fetches_nothing() -> None:
     tool = CreateArtifactTool(
         _FakeBus(),
         manager=manager,
-        kontrollierer=_FakeKontrollierer(),
+        controller=_FakeController(),
         executor=executor,
         tools_resolver=lambda: {"gmail": _Tool("gmail")},
     )
@@ -244,7 +244,7 @@ async def test_a_sample_request_fetches_nothing_either() -> None:
     tool = CreateArtifactTool(
         _FakeBus(),
         manager=manager,
-        kontrollierer=_FakeKontrollierer(),
+        controller=_FakeController(),
         executor=executor,
         tools_resolver=lambda: {"gmail": _Tool("gmail")},
     )
@@ -260,7 +260,7 @@ async def test_a_sample_request_fetches_nothing_either() -> None:
 @pytest.mark.asyncio
 async def test_a_brain_supplied_ack_is_spoken_verbatim() -> None:
     tool = CreateArtifactTool(
-        _FakeBus(), manager=_FakeManager(), kontrollierer=_FakeKontrollierer()
+        _FakeBus(), manager=_FakeManager(), controller=_FakeController()
     )
     result = await tool.execute(
         {"title": "T", "request": "R", "spoken_ack": "Kommt sofort."},  # i18n-allow
@@ -288,9 +288,9 @@ async def test_no_mission_stack_is_an_honest_error_not_a_promise() -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_kontrollierer_becomes_a_spoken_failure() -> None:
+async def test_no_controller_becomes_a_spoken_failure() -> None:
     bus, manager = _FakeBus(), _FakeManager()
-    tool = CreateArtifactTool(bus, manager=manager, kontrollierer_resolver=lambda: None)
+    tool = CreateArtifactTool(bus, manager=manager, controller_resolver=lambda: None)
     result = await tool.execute({"title": "T", "request": "R"}, _ctx())
     await _settle()
     assert result.success is True  # the promise was made...
@@ -302,7 +302,7 @@ async def test_no_kontrollierer_becomes_a_spoken_failure() -> None:
 async def test_a_crashing_worker_becomes_a_spoken_failure() -> None:
     bus = _FakeBus()
     tool = CreateArtifactTool(
-        bus, manager=_FakeManager(), kontrollierer=_FakeKontrollierer(fail=True)
+        bus, manager=_FakeManager(), controller=_FakeController(fail=True)
     )
     await tool.execute({"title": "T", "request": "R"}, _ctx())
     await _settle()
@@ -324,7 +324,7 @@ async def test_revise_starts_from_the_existing_page(
         encoding="utf-8",
     )
     manager = _FakeManager()
-    tool = CreateArtifactTool(_FakeBus(), manager=manager, kontrollierer=_FakeKontrollierer())
+    tool = CreateArtifactTool(_FakeBus(), manager=manager, controller=_FakeController())
 
     result = await tool.execute(
         {"title": "whatever", "request": "Make the bars red.", "revise": "plan comparison"},
@@ -378,8 +378,8 @@ async def test_an_agent_or_routine_builds_quietly(config: dict[str, Any]) -> Non
     """An agent's chat or a routine at 08:00 builds the page without moving the
     screen and without a spoken readback (mandate 2026-09-28: Jarvis never
     speaks uncalled) — the mission is a ``system`` one the voice listener skips."""
-    bus, manager, kontrollierer = _FakeBus(), _FakeManager(), _FakeKontrollierer()
-    tool = CreateArtifactTool(bus, manager=manager, kontrollierer=kontrollierer)
+    bus, manager, controller = _FakeBus(), _FakeManager(), _FakeController()
+    tool = CreateArtifactTool(bus, manager=manager, controller=controller)
 
     args = {"title": "Morning brief", "request": "Today."}
     result = await tool.execute(args, _background_ctx(config))
@@ -387,7 +387,7 @@ async def test_an_agent_or_routine_builds_quietly(config: dict[str, Any]) -> Non
 
     assert result.success is True
     assert manager.dispatched[0]["source_actor"] == "system"
-    assert kontrollierer.ran == ["mission-1"]
+    assert controller.ran == ["mission-1"]
     assert not any(isinstance(e, NavigateSidebar) for e in bus.published)
 
 
@@ -395,7 +395,7 @@ async def test_an_agent_or_routine_builds_quietly(config: dict[str, Any]) -> Non
 async def test_a_background_failure_is_logged_not_spoken() -> None:
     bus = _FakeBus()
     tool = CreateArtifactTool(
-        bus, manager=_FakeManager(), kontrollierer=_FakeKontrollierer(fail=True)
+        bus, manager=_FakeManager(), controller=_FakeController(fail=True)
     )
     await tool.execute({"title": "T", "request": "R"}, _background_ctx({"unattended": True}))
     await _settle()
@@ -405,7 +405,7 @@ async def test_a_background_failure_is_logged_not_spoken() -> None:
 @pytest.mark.asyncio
 async def test_the_jarvis_chat_still_asks_in_the_foreground() -> None:
     bus, manager = _FakeBus(), _FakeManager()
-    tool = CreateArtifactTool(bus, manager=manager, kontrollierer=_FakeKontrollierer())
+    tool = CreateArtifactTool(bus, manager=manager, controller=_FakeController())
     ctx = _background_ctx({"approval_ref": "agent-chat:jarvis:main"})
     await tool.execute({"title": "T", "request": "R"}, ctx)
     await _settle()
@@ -426,13 +426,13 @@ async def test_the_finished_page_shows_as_a_card_in_the_conversation_that_asked(
 ) -> None:
     monkeypatch.setenv("JARVIS_ISOLATION_ROOT", str(tmp_path))
 
-    class _WritingKontrollierer(_FakeKontrollierer):
+    class _WritingController(_FakeController):
         async def run_mission(self, mission_id: str) -> None:
             await super().run_mission(mission_id)
             _archive_page(tmp_path, "plan-comparison.html", "Plan comparison")
 
     tool = CreateArtifactTool(
-        _FakeBus(), manager=_FakeManager(), kontrollierer=_WritingKontrollierer()
+        _FakeBus(), manager=_FakeManager(), controller=_WritingController()
     )
     ctx = _ctx(language="en")
     ctx.config["approval_ref"] = "agent-chat:lead-7"
@@ -468,7 +468,7 @@ async def test_no_card_for_a_build_that_left_no_new_page(
     assert posted_cards == []
 
     tool = CreateArtifactTool(
-        _FakeBus(), manager=_FakeManager(), kontrollierer=_FakeKontrollierer()
+        _FakeBus(), manager=_FakeManager(), controller=_FakeController()
     )
     ctx = _ctx(language="en")
     ctx.config["approval_ref"] = "society:agent-3"

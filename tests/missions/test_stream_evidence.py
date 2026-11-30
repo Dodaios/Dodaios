@@ -722,7 +722,7 @@ def test_informational_file_answer_none_when_code_mixed_in() -> None:
 # is worktree-scoped → empty diff → the Critic's GROUND-TRUTH-RULE failed it 3×
 # even though the file existed and was correct. `extract_write_targets` is the
 # stream-side half of the fix: surface the paths the worker actually wrote with
-# a real, non-errored Write/Edit tool_use so the Kontrollierer can verify them
+# a real, non-errored Write/Edit tool_use so the Controller can verify them
 # on disk and present them to the Critic as ground truth.
 from dodaios.missions.stream_evidence import extract_write_targets  # noqa: E402
 

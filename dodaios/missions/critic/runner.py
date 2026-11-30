@@ -524,7 +524,7 @@ def enforce_capability_honesty(
         verdict: CriticVerdict returned by the LLM critic.
         worker_output: Raw worker log / stream.jsonl content used for
             evidence extraction.
-        worker_diff: The worker's git diff (in-worktree hunks + Kontrollierer
+        worker_diff: The worker's git diff (in-worktree hunks + Controller
             augmentations). A real diff is ground-truth evidence of an executed
             action for CLI subscription workers (Antigravity ``agy``, Gemini
             ``--yolo``) that DO the work but emit only prose / plain text and so
@@ -788,7 +788,7 @@ class CriticRunner:
         # None keeps the pre-fix behaviour exactly (graceful no-op) for
         # callers/tests that construct CriticRunner without one — the
         # bootstrap path (dodaios.missions.init.bootstrap_missions) passes the
-        # SAME factory the orchestrator's Kontrollierer uses for workers.
+        # SAME factory the orchestrator's Controller uses for workers.
         self._job_factory = job_factory
 
     @staticmethod

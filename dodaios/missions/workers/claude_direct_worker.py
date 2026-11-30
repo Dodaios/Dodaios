@@ -20,7 +20,7 @@ vs the identical request through ``openclaw agent``:
     -> single text block, no tool_use, no file
 
 This worker spawns ``claude`` directly with the right argv and the prompt
-on stdin, preserving the WorkerProtocol contract so the Kontrollierer
+on stdin, preserving the WorkerProtocol contract so the Controller
 sees the same ClaudeSystemInit / ClaudeResult events as it does for the
 ``openclaw``-backed SubJarvisWorker. The provider chain is read from
 ``[brain.sub_jarvis]`` for parity with SubJarvisWorker — we only act
@@ -271,7 +271,7 @@ class ClaudeDirectWorker:
     Conforms to ``WorkerProtocol`` structurally (no inheritance — see
     ``dodaios/missions/workers/base.py``). Yields the same Pydantic
     Claude-stream events as ``SubJarvisWorker`` so the existing
-    Kontrollierer / Critic loop works unchanged.
+    Controller / Critic loop works unchanged.
     """
 
     cli: ClassVar[Literal["claude", "codex", "python", "browser"]] = "claude"

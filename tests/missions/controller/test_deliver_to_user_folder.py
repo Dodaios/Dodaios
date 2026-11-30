@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.missions.kontrollierer.deliverable import (
+from dodaios.missions.controller.deliverable import (
     build_delivered_summary,
     deliver_to_user_folder,
     resolve_deliverables_dir,
