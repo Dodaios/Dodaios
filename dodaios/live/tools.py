@@ -343,7 +343,8 @@ class LiveTools:
                 self._alias(descriptor.name) if descriptor.name == "memory-search"
                 else descriptor.name
             )
-            self._names[alias] = descriptor.name
+            if alias != descriptor.name:
+                self._names[alias] = descriptor.name
             definitions.append(
                 {
                     "type": "function",
