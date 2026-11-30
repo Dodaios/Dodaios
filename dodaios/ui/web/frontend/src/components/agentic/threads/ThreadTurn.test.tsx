@@ -24,7 +24,7 @@ describe("a thread turn in an agent chat", () => {
     const blocks = [thought("r1", "**Checking the inbox**\n\nThree new mails."), tool("c1", "gh pr list"), tool("c2", "gh pr view 3", { output: null, durationMs: null })];
     const { rerender } = render(<ThreadTurn turn={turn(blocks, "running")} prompts="inline" />);
     // The thought reads as one short sentence; the running stretch after it stays closed.
-    expect(screen.getByTestId("thread-thought-sentence").textContent).toBe("Checking the inbox");
+    expect(screen.getByTestId("thread-thought-sentence").textContent).toBe("Three new mails.");
     const line = screen.getByRole("button", { name: /steps so far/ });
     expect(line.getAttribute("aria-expanded")).toBe("false");
     expect(line.textContent).toContain("Ran 2 commands");
@@ -37,7 +37,7 @@ describe("a thread turn in an agent chat", () => {
     expect(screen.getByTestId("thread-worked-for").textContent).toContain("Worked for 5.0s");
     expect(screen.getByTestId("thread-turn-closing").textContent).toContain("1.2k tokens");
     fireEvent.click(screen.getByTestId("thread-worked-for"));
-    expect(screen.getByTestId("thread-thought-sentence").textContent).toBe("Checking the inbox");
+    expect(screen.getByTestId("thread-thought-sentence").textContent).toBe("Three new mails.");
   });
 
   it("never draws a thought the model did not put into words", () => {
