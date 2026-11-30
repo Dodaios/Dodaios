@@ -28,7 +28,8 @@
         "stamped": "Alteração {n} estampada",
         "files": "{n} arquivos alterados neste pedido",
         "waiting": "Aguardando o primeiro resultado",
-        "no_change": "Nenhuma alteração registrada ainda"
+        "no_change": "Nenhuma alteração registrada ainda",
+        "from_command": "Escrito por um comando · linhas do Git"
       },
       "inspection": {
         "none": "Nenhuma verificação registrada",
@@ -36,7 +37,9 @@
         "stale": "A verificação é anterior ao trabalho",
         "stale_line": "Ela rodou na alteração {n}; o pedido está na alteração {now}.",
         "passed": "Verificação aprovada",
-        "failed": "Verificação reprovada"
+        "failed": "Verificação reprovada",
+        "unread": "A verificação rodou, resultado ilegível",
+        "unread_line": "A execução não imprimiu nenhuma linha de resultado."
       },
       "check_kind": {
         "test": "Execução de testes",
@@ -66,7 +69,8 @@
       "more_lines": "Mais {n} linhas alteradas",
       "awaiting_output": "Ainda sem resultado",
       "check_passed": "Aprovada",
-      "check_failed": "Reprovada"
+      "check_failed": "Reprovada",
+      "check_unread": "Executada, resultado ilegível"
     },
     "bench": {
       "title": "Bancada de testes",
@@ -159,6 +163,7 @@
         "agents": "Quem trabalha nisso",
         "no_agents": "Nenhum agente de programação está configurado.",
         "folder": "Pasta",
+        "other_folder": "Outra pasta",
         "request": "O que se quer",
         "placeholder": "Descreva o resultado que você quer.",
         "place": "Fazer {n} pedidos",
@@ -209,7 +214,8 @@
       "mode": {
         "change": "A alteração",
         "file": "O arquivo agora"
-      }
+      },
+      "recorded_disk": "Alteração {n} · escrita por um comando de {tool} · {time}"
     },
     "fallback": {
       "title": "A Fábrica precisa de gráficos 3D",

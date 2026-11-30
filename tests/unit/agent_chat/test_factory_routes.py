@@ -8,6 +8,8 @@ service knows (a turn runs, a card waits) is set on the service.
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -117,7 +119,7 @@ def test_an_order_row_has_the_thread_and_its_order(app: Factory) -> None:
     assert [r["path"] for r in row["changed"]] == ["tests/test_uploader.py", "src/uploader.py"]
     assert [entry["number"] for entry in row["lineage"]] == [1, 2, 3]
     assert set(row["check"]) == {
-        "id", "command", "kind", "passed", "summary", "at_ms", "revision",
+        "id", "command", "kind", "passed", "summary", "at_ms", "revision", "current",
     }  # fmt: skip
     assert (row["check"]["passed"], row["check"]["summary"]) == (True, "3 passed")
     assert row["finished"] == {"status": "done", "at_ms": events[-1]["ts_ms"], "error": ""}
@@ -651,3 +653,116 @@ def test_a_long_file_is_cut_and_bytes_that_are_no_text_do_not_fail(
     target.write_bytes(b"ok\xff\xfe")
     body = app.client.get(f"{ORDERS}/{sid}/file", params={"path": "src/uploader.py"}).json()
     assert (body["text"], body["truncated"]) == ("ok��", False)
+
+
+# ------------------------------------------------- files changed by a command
+
+
+def _git(folder: Path, *args: str) -> None:
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+        cwd=str(folder),
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+
+
+@pytest.fixture()
+def repo(app: Factory) -> Path:
+    """The thread's folder as a Git repository with one committed file."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    (app.folder / "textutil.py").write_bytes(b"def shout(text):\n    return text.upper()\n")
+    (app.folder / "other.py").write_bytes(b"X = 1\n")
+    _git(app.folder, "init", "-q")
+    _git(app.folder, "add", "-A")
+    _git(app.folder, "commit", "-q", "-m", "start")
+    return app.folder
+
+
+def _shell_turn(command: str, output: str, *, finish: bool = True) -> list[dict[str, Any]]:
+    from tests.fakes.factory_orders import OrderLog
+
+    log = OrderLog()
+    log.say("Add slugify")
+    log.start_turn("turn-1")
+    log.run("c1", command, output)
+    if finish:
+        log.finish()
+    return log.events
+
+
+def test_a_file_written_by_a_command_is_a_change_with_gits_lines(app: Factory, repo: Path) -> None:
+    command = (
+        "cat > textutil.py <<'EOF'\n...\nEOF\n"
+        "cat > test_textutil.py <<'EOF'\n...\nEOF\npython -m pytest -q"
+    )
+    events = _shell_turn(command, "2 passed in 0.10s")
+    sid = app.thread(events)
+    # What the command did, as the folder shows it: one file changed, one new, one untouched.
+    (repo / "textutil.py").write_bytes(b"def shout(text):\n    return text.upper() + '!'\n")
+    (repo / "test_textutil.py").write_bytes(b"def test_it():\n    assert True\n")
+    # The scenario has a clock of its own: the files are written while its command runs.
+    written_s = (events[2]["ts_ms"] + 200) / 1000
+    for name in ("textutil.py", "test_textutil.py"):
+        os.utime(repo / name, (written_s, written_s))
+
+    row = app.order(sid)
+    assert (row["revisions"], row["files"]) == (2, 2)
+    by_path = {revision["path"]: revision for revision in row["changed"]}
+    assert set(by_path) == {"textutil.py", "test_textutil.py"}
+    changed = by_path["textutil.py"]
+    assert (changed["source"], changed["tool"], changed["call_id"]) == ("disk", "Bash", "c1")
+    assert (changed["added"], changed["removed"], changed["created"]) == (1, 1, False)
+    assert {"kind": "add", "text": "    return text.upper() + '!'"} in changed["lines"]
+    assert {"kind": "del", "text": "    return text.upper()"} in changed["lines"]
+    assert by_path["test_textutil.py"]["created"] is True
+    assert sorted(revision["number"] for revision in row["changed"]) == [1, 2]
+    assert row["revision"]["path"] in by_path
+    assert len(row["lineage"]) == 2
+    # The file route reads such a file too, and still nothing the order did not change.
+    assert app.client.get(f"{ORDERS}/{sid}/file", params={"path": "textutil.py"}).json()["exists"]
+    assert app.client.get(f"{ORDERS}/{sid}/file", params={"path": "other.py"}).status_code == 404
+
+
+def test_a_named_file_that_did_not_change_or_is_older_than_the_order_is_no_change(
+    app: Factory, repo: Path
+) -> None:
+    # ``other.py`` is named and unchanged; ``old.py`` changed long before the order.
+    old = repo / "old.py"
+    old.write_bytes(b"OLD = 1\n")
+    os.utime(old, (1_000_000_000, 1_000_000_000))
+    sid = app.thread(_shell_turn("cat other.py old.py textutil.py", "X = 1"))
+    row = app.order(sid)
+    assert (row["revisions"], row["changed"], row["revision"]) == (0, [], None)
+
+
+def test_a_folder_that_is_no_repository_shows_no_such_changes(app: Factory) -> None:
+    events = _shell_turn("echo x > notes.txt", "")
+    sid = app.thread(events)
+    (app.folder / "notes.txt").write_bytes(b"x\n")
+    written_s = (events[2]["ts_ms"] + 200) / 1000
+    os.utime(app.folder / "notes.txt", (written_s, written_s))
+    assert app.order(sid)["revisions"] == 0
+
+
+def test_a_check_is_current_until_a_change_is_newer_than_it(app: Factory, repo: Path) -> None:
+    command = "cat > textutil.py <<'EOF'\nEOF\npython -m pytest -q"
+    sid = app.thread(_shell_turn(command, "1 passed in 0.1s"))
+    target = repo / "textutil.py"
+    target.write_bytes(b"def shout(text):\n    return text\n")
+    # Written before the check's result came back: the check speaks for it.
+    check_ms = app.order(sid)["check"]["at_ms"]
+    os.utime(target, ((check_ms - 500) / 1000, (check_ms - 500) / 1000))
+    app.store.append_event(sid, make_event("notice", {"kind": "tick"}))
+    assert app.order(sid)["check"]["current"] is True
+    # Written again after it: the check is older than the work.
+    os.utime(target, ((check_ms + 5_000) / 1000, (check_ms + 5_000) / 1000))
+    app.store.append_event(sid, make_event("notice", {"kind": "tick"}))
+    row = app.order(sid)
+    assert (row["check"]["current"], row["revisions"]) == (False, 1)

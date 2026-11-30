@@ -37,7 +37,7 @@ A line has six machines on three levels. The piece travels upwards.
 |---------|--------------------|-------------------|
 | Casting stand | The order was placed. The slab carries the order's own words. | A turn started in the thread. |
 | Press | The output so far. For code: the changed file's name and its changed lines. | A recorded file change, or a produced file that exists. |
-| Inspection bridge | A check ran, and how it ended. | A recorded test, type, lint, build or gate command with its result, run after the latest change. |
+| Inspection bridge | A check ran, and how it ended. | A recorded test, type, lint, build or gate command with its result, with no change newer than it. |
 | Transfer gripper | The order is released. | The turn ended well. |
 | Freight lift | The change of level. | The same. |
 | Test bench | The delivery. The person opens the real result here. | The same. |
@@ -127,11 +127,21 @@ threads, each with its latest turn as one order. The reducer is
 the event log:
 
 - An **order** is one turn. A new `turn_started` starts a new order.
-- A **revision** is a file-changing tool call whose result came back without
-  an error. The order carries the agent's own call, so the frontend draws the
-  same lines the thread draws (`agentchat/toolDiff.ts`).
+- A **revision** is a recorded file change. It has two sources. The first is
+  a file-changing tool call whose result came back without an error; the
+  order carries the agent's own call, so the frontend draws the same lines
+  the thread draws (`agentchat/toolDiff.ts`). The second covers an agent that
+  writes a file with a shell command (a here-document, a redirect) and no
+  editing tool: the file counts when a command of the order names it, it was
+  written since the order began, and Git reports it as changed in the
+  thread's folder. Its lines are then Git's diff (`factory_disk.py`). A
+  folder that is no Git repository has no changes of this second kind.
 - A **check** is a recorded command of a known kind with its result. It
-  counts for a line only while no change came after it.
+  passed only when its output carries a result line that counts no failure
+  ("13 passed"). It failed on an error or a counted failure. A run that ended
+  without an error and printed no result line is shown as "ran, outcome
+  unread", never as passed. A check counts for a line only while no change
+  is newer than it (`current`).
 - A **question** is an open question, approval or plan card. For a card the
   running service holds, the service is asked whether it still waits.
 - An **artifact** is a picture, 3D model or page the order named that exists

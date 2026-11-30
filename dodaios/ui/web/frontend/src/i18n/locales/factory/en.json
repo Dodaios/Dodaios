@@ -28,7 +28,8 @@
         "stamped": "Change {n} stamped",
         "files": "{n} files changed in this order",
         "waiting": "Waiting for the first output",
-        "no_change": "No change recorded yet"
+        "no_change": "No change recorded yet",
+        "from_command": "Written by a command · lines from Git"
       },
       "inspection": {
         "none": "No recorded check",
@@ -36,7 +37,9 @@
         "stale": "Check is older than the work",
         "stale_line": "It ran at change {n}; the order is at change {now}.",
         "passed": "Check passed",
-        "failed": "Check failed"
+        "failed": "Check failed",
+        "unread": "Check ran, outcome unread",
+        "unread_line": "The run printed no result line."
       },
       "check_kind": {
         "test": "Test run",
@@ -66,7 +69,8 @@
       "more_lines": "{n} more changed lines",
       "awaiting_output": "No output yet",
       "check_passed": "Passed",
-      "check_failed": "Failed"
+      "check_failed": "Failed",
+      "check_unread": "Ran, outcome unread"
     },
     "bench": {
       "title": "Test bench",
@@ -159,6 +163,7 @@
         "agents": "Who works on it",
         "no_agents": "No coding agent is set up.",
         "folder": "Folder",
+        "other_folder": "Other folder",
         "request": "What is wanted",
         "placeholder": "Describe the result you want.",
         "place": "Place {n} orders",
@@ -209,7 +214,8 @@
       "mode": {
         "change": "The change",
         "file": "The file now"
-      }
+      },
+      "recorded_disk": "Change {n} · written by a {tool} command · {time}"
     },
     "fallback": {
       "title": "The Factory needs 3D graphics",

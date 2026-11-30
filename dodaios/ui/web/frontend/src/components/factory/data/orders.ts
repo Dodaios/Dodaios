@@ -21,6 +21,16 @@ export interface OrderRevision {
   path: string;
   at_ms: number;
   by_subagent: boolean;
+  /**
+   * `disk`: the file was written by a command, not by an editing tool. The
+   * order's command names it, it changed since the order began, and Git
+   * reports the change; `lines` are then Git's diff of the file.
+   */
+  source?: "call" | "disk";
+  lines?: DiffLine[];
+  added?: number;
+  removed?: number;
+  created?: boolean;
 }
 
 export interface OrderQuestionPrompt {
@@ -44,11 +54,14 @@ export interface OrderCheck {
   id: string;
   command: string;
   kind: "test" | "types" | "lint" | "build" | "gate";
-  passed: boolean;
+  /** True or false when the run's result line says so; null when it ran and the outcome could not be read. */
+  passed: boolean | null;
   summary: string;
   at_ms: number;
   /** How many changes the order had when the check ran. */
   revision: number;
+  /** No change is newer than the check. Absent on an older backend. */
+  current?: boolean;
 }
 
 export type ArtifactKind = "image" | "model" | "page";
@@ -140,7 +153,7 @@ export function evidenceOf(order: FactoryOrder): Evidence | null {
     orderId: `${order.session_id}:${order.order.turn_id}`,
     stampId,
     check: order.check
-      ? { id: order.check.id, passed: order.check.passed, current: order.check.revision >= order.revisions }
+      ? { id: order.check.id, passed: order.check.passed === true, current: order.check.current ?? order.check.revision >= order.revisions }
       : null,
     delivered: order.state === "delivered",
   };
@@ -171,6 +184,14 @@ const diffs = new Map<string, RevisionDiff>();
 export function revisionDiff(revision: OrderRevision): RevisionDiff {
   const known = diffs.get(revision.id);
   if (known) return known;
+  if (revision.source === "disk") {
+    const disk: RevisionDiff = {
+      path: revision.path, ...splitPath(revision.path), lines: revision.lines ?? [],
+      added: revision.added ?? 0, removed: revision.removed ?? 0, created: revision.created ?? false,
+    };
+    diffs.set(revision.id, disk);
+    return disk;
+  }
   const files = toolDiff(revision.tool, revision.input) ?? [];
   const file = files.find((entry) => entry.path === revision.path) ?? files[0] ?? null;
   const path = file?.path || revision.path;
@@ -185,6 +206,13 @@ export function revisionDiff(revision: OrderRevision): RevisionDiff {
   if (diffs.size > 400) diffs.clear();
   diffs.set(revision.id, diff);
   return diff;
+}
+
+/** A check's outcome in one word: its result line says passed or failed, or it could not be read. */
+export type CheckVerdict = "passed" | "failed" | "unread";
+
+export function verdictOf(check: OrderCheck): CheckVerdict {
+  return check.passed === true ? "passed" : check.passed === false ? "failed" : "unread";
 }
 
 /** A clock time for a recorded moment. */

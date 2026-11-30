@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { assignLines, rankOrders, tourOrder } from "./assign";
 import { FixtureOrders } from "./fixture";
-import { evidenceOf, leadArtifact, pieceKind, revisionDiff, runnablePage, type FactoryOrder } from "./orders";
+import { evidenceOf, leadArtifact, pieceKind, revisionDiff, runnablePage, verdictOf, type FactoryOrder } from "./orders";
 import { mergeReadings } from "./useFactoryOrders";
 
 function order(id: string, over: Partial<FactoryOrder> = {}): FactoryOrder {
@@ -33,6 +33,31 @@ describe("what the line may show of an order", () => {
     const check = { id: "c1", command: "pytest", kind: "test" as const, passed: true, summary: "3 passed", at_ms: 5, revision: 1 };
     expect(evidenceOf(order("a", { revisions: 1, revision: edit("r1", 1), check }))?.check?.current).toBe(true);
     expect(evidenceOf(order("a", { revisions: 2, revision: edit("r2", 2), check }))?.check?.current).toBe(false);
+  });
+
+  it("takes the backend's word on whether a check is current, when it gives one", () => {
+    const check = { id: "c1", command: "pytest", kind: "test" as const, passed: true, summary: "3 passed", at_ms: 5, revision: 0 };
+    // Two files written by a command after which the check ran: no counted change, still current.
+    expect(evidenceOf(order("a", { revisions: 2, revision: edit("r2", 2), check: { ...check, current: true } }))?.check?.current).toBe(true);
+    expect(evidenceOf(order("a", { revisions: 0, check: { ...check, current: false } }))?.check?.current).toBe(false);
+  });
+
+  it("never counts a check as passed whose outcome could not be read", () => {
+    const unread = { id: "c1", command: "python -m pytest", kind: "test" as const, passed: null, summary: "", at_ms: 5, revision: 0 };
+    expect(verdictOf(unread)).toBe("unread");
+    expect(evidenceOf(order("a", { check: unread }))?.check?.passed).toBe(false);
+    expect(verdictOf({ ...unread, passed: true })).toBe("passed");
+    expect(verdictOf({ ...unread, passed: false })).toBe("failed");
+  });
+
+  it("shows a file written by a command with the lines Git reports", () => {
+    const disk = {
+      ...edit("r-disk", 1, "textutil.py"), tool: "Bash", input: {}, source: "disk" as const, added: 1, removed: 1, created: false,
+      lines: [{ kind: "del" as const, text: "return text" }, { kind: "add" as const, text: "return text.upper()" }],
+    };
+    const diff = revisionDiff(disk);
+    expect([diff.name, diff.added, diff.removed]).toEqual(["textutil.py", 1, 1]);
+    expect(diff.lines.map((line) => line.kind)).toEqual(["del", "add"]);
   });
 
   it("is delivered only in the delivered state", () => {

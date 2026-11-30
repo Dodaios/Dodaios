@@ -590,8 +590,53 @@ def test_a_check_fails_on_an_error_or_on_a_failure_count() -> None:
     log.run("c2", "pytest | tail -3", "2 failed, 1 passed in 0.3s")
     assert _fold(log.events)["check"]["passed"] is False
 
+    # No error and no result line: it ran, and nothing more is known.
     log.run("c3", "pytest", "no result line")
-    assert _fold(log.events)["check"]["passed"] is True
+    assert _fold(log.events)["check"]["passed"] is None
+
+
+def test_a_check_passed_only_when_a_result_line_says_so() -> None:
+    # A real case: the interpreter could not start, the shell still ended without an error.
+    log = _open_turn()
+    log.run("c1", "python -m pytest -q", "python.exe: access denied")
+    unread = _fold(log.events)["check"]
+    assert (unread["kind"], unread["passed"], unread["summary"]) == ("test", None, "")
+
+    log.run("c2", "python -m pytest -q", ".............\n13 passed in 0.21s")
+    read = _fold(log.events)["check"]
+    assert (read["passed"], read["summary"]) == (True, "13 passed")
+
+
+def test_the_files_a_command_names_are_kept_as_names_only() -> None:
+    log = _open_turn()
+    command = (
+        "cat > textutil.py <<'EOF'\nimport re\nEOF\n"
+        "cat > tests\\unit\\test_textutil.py <<'EOF'\nx = 1\nEOF\n"
+        "sed -i 's/a/b/' ./src/app.ts && curl https://example.org/logo.png"
+    )
+    log.run("c1", command, "done")
+    tracker = OrderTracker(SID)
+    tracker.feed(log.events)
+    named = tracker.named()
+    assert [entry["name"] for entry in named] == [
+        "textutil.py", "tests/unit/test_textutil.py", "src/app.ts",
+    ]  # fmt: skip
+    assert {entry["call_id"] for entry in named} == {"c1"}
+    # A command is no editing tool: naming a file is not yet a change.
+    snap = tracker.snapshot()
+    assert (snap["revisions"], snap["files"], snap["revision"]) == (0, 0, None)
+    assert tracker.last_change_ms() == 0
+
+
+def test_a_new_order_forgets_the_names_of_the_one_before() -> None:
+    log = _open_turn()
+    log.run("c1", "echo x > notes.txt", "")
+    log.finish()
+    log.say("Next")
+    log.start_turn("turn-2")
+    tracker = OrderTracker(SID)
+    tracker.feed(log.events)
+    assert tracker.named() == []
 
 
 def test_the_command_of_a_check_is_cut() -> None:

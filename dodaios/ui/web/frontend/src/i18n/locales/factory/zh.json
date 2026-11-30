@@ -28,7 +28,8 @@
         "stamped": "已压印第 {n} 次修改",
         "files": "此订单修改了 {n} 个文件",
         "waiting": "正在等待第一个产出",
-        "no_change": "尚未记录任何修改"
+        "no_change": "尚未记录任何修改",
+        "from_command": "由命令写入 · 行来自 Git"
       },
       "inspection": {
         "none": "没有已记录的检查",
@@ -36,7 +37,9 @@
         "stale": "检查早于当前工作",
         "stale_line": "它在第 {n} 次修改时运行；订单现在处于第 {now} 次修改。",
         "passed": "检查通过",
-        "failed": "检查失败"
+        "failed": "检查失败",
+        "unread": "检查已运行，结果不可读",
+        "unread_line": "这次运行没有输出结果行。"
       },
       "check_kind": {
         "test": "测试运行",
@@ -66,7 +69,8 @@
       "more_lines": "还有 {n} 行修改",
       "awaiting_output": "尚无产出",
       "check_passed": "通过",
-      "check_failed": "失败"
+      "check_failed": "失败",
+      "check_unread": "已运行，结果不可读"
     },
     "bench": {
       "title": "测试台",
@@ -159,6 +163,7 @@
         "agents": "由谁来做",
         "no_agents": "尚未设置任何编程代理。",
         "folder": "文件夹",
+        "other_folder": "其他文件夹",
         "request": "想要什么",
         "placeholder": "描述你想要的结果。",
         "place": "下 {n} 个订单",
@@ -209,7 +214,8 @@
       "mode": {
         "change": "本次修改",
         "file": "文件现状"
-      }
+      },
+      "recorded_disk": "第 {n} 次修改 · 由 {tool} 命令写入 · {time}"
     },
     "fallback": {
       "title": "工厂需要 3D 图形",

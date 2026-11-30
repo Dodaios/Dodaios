@@ -5,7 +5,7 @@ import type { DiffLine } from "@/components/agentchat/toolDiff";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { cn } from "@/lib/utils";
 
-import { clock, fetchOrderFile, revisionDiff, type FactoryOrder, type OrderArtifact, type OrderFile, type OrderRevision } from "../data/orders";
+import { clock, fetchOrderFile, revisionDiff, verdictOf, type FactoryOrder, type OrderArtifact, type OrderFile, type OrderRevision } from "../data/orders";
 import type { Say } from "../line/plateArt";
 
 /**
@@ -126,8 +126,8 @@ export function BenchViewer({ order, say, canOpenThread, onOpenThread, onClose }
             {order.finished ? ` · ${say("bench.finished_at", { time: clock(order.finished.at_ms) })}` : ""}
           </p>
         </div>
-        <span className="factory-chip" data-tone={order.check ? (order.check.passed ? "good" : "bad") : "idle"}>
-          {order.check ? `${say(order.check.passed ? "plate.check_passed" : "plate.check_failed")} · ${order.check.summary || order.check.kind}` : say("bench.no_check")}
+        <span className="factory-chip" data-testid="factory-bench-check" data-tone={order.check ? { passed: "good", failed: "bad", unread: "idle" }[verdictOf(order.check)] : "idle"}>
+          {order.check ? `${say(`plate.check_${verdictOf(order.check)}`)} · ${order.check.summary || say(`console.check_kind.${order.check.kind}`)}` : say("bench.no_check")}
         </span>
         {canOpenThread && (
           <button type="button" className="factory-button" onClick={() => onOpenThread(order.session_id)}>
@@ -161,7 +161,9 @@ export function BenchViewer({ order, say, canOpenThread, onOpenThread, onClose }
             <>
               <div className="mb-2 flex items-center gap-2">
                 <p className="min-w-0 flex-1 truncate font-mono text-[13px]">{diff.path}</p>
-                <span className="text-[11px] opacity-60">{say("viewer.recorded", { n: entry.revision.number, tool: entry.revision.tool, time: clock(entry.revision.at_ms) })}</span>
+                <span className="text-[11px] opacity-60" data-testid="factory-bench-source">
+                  {say(entry.revision.source === "disk" ? "viewer.recorded_disk" : "viewer.recorded", { n: entry.revision.number, tool: entry.revision.tool, time: clock(entry.revision.at_ms) })}
+                </span>
                 <button type="button" className={cn("factory-tab", mode === "change" && "is-on")} onClick={() => setMode("change")}>{say("viewer.mode.change")}</button>
                 <button type="button" data-testid="factory-bench-file-tab" className={cn("factory-tab", mode === "file" && "is-on")} onClick={() => setMode("file")}>{say("viewer.mode.file")}</button>
               </div>

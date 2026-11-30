@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { ArrowUpRight, Check, CornerDownLeft, Crosshair, History, MessageCircleQuestion, Plus, Send, Settings2, TramFront, X } from "lucide-react";
 
 import { AgentMark } from "@/components/agentic/AgentMark";
-import { fetchAgentChatCatalog, type AgentChatProvider } from "@/lib/agentChatApi";
+import { fetchAgentChatCatalog, pickAgentChatFolder, type AgentChatProvider } from "@/lib/agentChatApi";
 import { fetchIdeProjects } from "@/lib/agenticIdeApi";
 import { cn } from "@/lib/utils";
 
-import { clock, revisionDiff, type FactoryOrder } from "../data/orders";
+import { clock, revisionDiff, verdictOf, type FactoryOrder } from "../data/orders";
 import type { NewOrder, OrderSource, QuestionAnswer } from "../data/source";
 import type { Say } from "../line/plateArt";
 import type { Quality } from "../world/engine";
@@ -206,7 +206,7 @@ function OrderDetail({ order, props }: { order: FactoryOrder; props: HandheldPro
         <dt>{say("handheld.fact.output")}</dt>
         <dd>{diff ? `${diff.name} · +${diff.added} −${diff.removed} · ${say("plate.revision", { n: order.revisions, files: order.files })}` : say("console.press.no_change")}</dd>
         <dt>{say("handheld.fact.check")}</dt>
-        <dd>{order.check ? `${say(order.check.passed ? "plate.check_passed" : "plate.check_failed")} · ${order.check.summary || order.check.command}` : say("bench.no_check")}</dd>
+        <dd>{order.check ? `${say(`plate.check_${verdictOf(order.check)}`)} · ${order.check.summary || order.check.command}` : say("bench.no_check")}</dd>
         <dt>{say("handheld.fact.where")}</dt>
         <dd>{stop === null ? say("handheld.no_line") : say("stop.name", { n: stop + 1 })}</dd>
       </dl>
@@ -323,10 +323,18 @@ function NewOrderForm({ say, source, onPlaced }: { say: Say; source: OrderSource
         {agents.length === 0 && <span className="text-[11px] opacity-60">{say("handheld.new.no_agents")}</span>}
       </div>
       <label className="mt-2 block text-[12px] font-semibold" htmlFor="factory-folder">{say("handheld.new.folder")}</label>
-      <select id="factory-folder" value={cwd} onChange={(event) => setCwd(event.target.value)} className="factory-input mt-1">
-        {cwd && !folders.some((folder) => folder.path === cwd) && <option value={cwd}>{cwd}</option>}
-        {folders.map((folder) => <option key={folder.id} value={folder.path}>{folder.name}</option>)}
-      </select>
+      <div className="mt-1 flex gap-1.5">
+        <select id="factory-folder" value={cwd} onChange={(event) => setCwd(event.target.value)} className="factory-input">
+          {cwd && !folders.some((folder) => folder.path === cwd) && <option value={cwd}>{cwd}</option>}
+          {folders.map((folder) => <option key={folder.id} value={folder.path}>{folder.name}</option>)}
+        </select>
+        {source.kind === "live" && (
+          <button type="button" className="factory-button shrink-0" data-testid="factory-pick-folder"
+            onClick={() => { void pickAgentChatFolder(cwd || undefined).then((picked) => { if (picked) setCwd(picked); }, () => undefined); }}>
+            {say("handheld.new.other_folder")}
+          </button>
+        )}
+      </div>
       <label className="mt-2 block text-[12px] font-semibold" htmlFor="factory-request">{say("handheld.new.request")}</label>
       <textarea id="factory-request" value={text} onChange={(event) => { setText(event.target.value); setState(""); }} rows={4}
         data-testid="factory-new-text" className="factory-input mt-1 resize-none" placeholder={say("handheld.new.placeholder")} />

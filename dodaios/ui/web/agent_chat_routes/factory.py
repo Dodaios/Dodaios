@@ -7,8 +7,9 @@
 An order is a thread's latest turn. The digest is folded from the thread's
 stored events by :class:`~dodaios.agent_chat.factory_orders.OrderTracker`;
 this module adds what only the running app knows: whether the thread runs,
-whether a card still waits for the person, and which of the files the order
-named really exist.
+whether a card still waits for the person, which of the files the order
+named really exist, and which files the order changed with a command and no
+editing tool (``factory_disk``).
 
 One tracker per thread is kept between requests (:class:`_Trackers`), so a
 request reads only the events that are new. A new tracker starts at the
@@ -36,11 +37,12 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from dodaios.agent_chat.events import now_ms
-from dodaios.agent_chat.factory_orders import ARTIFACT_KINDS, OrderTracker
+from dodaios.agent_chat.factory_orders import ARTIFACT_KINDS, MAX_CHANGED, OrderTracker
 from dodaios.agent_chat.media import MAX_PAGE_BYTES, MEDIA_TYPES, temp_roots
 from dodaios.agent_chat.store import AgentChatSession, AgentChatStore
 from dodaios.agentic_ide import thread_finder
 from dodaios.ui.web import agent_chat_routes as _r
+from dodaios.ui.web.agent_chat_routes.factory_disk import DiskChanges
 from dodaios.ui.web.artifact_view import ARTIFACT_PAGE_CSP, VIEW_HEADER_CSP
 
 router = APIRouter()
@@ -94,6 +96,10 @@ class _Reading:
     cards: list[dict[str, Any]]
     changed_paths: list[str]
     started_ms: int
+    #: File names the order's commands spelled out, newest last.
+    named: list[dict[str, Any]]
+    #: When the newest change made with an editing tool came back, 0 without one.
+    last_change_ms: int
 
 
 class _Trackers:
@@ -142,10 +148,13 @@ class _Trackers:
                 tracker.open_cards(),
                 tracker.changed_paths(),
                 tracker.started_ms(),
+                tracker.named(),
+                tracker.last_change_ms(),
             )
 
 
 _TRACKERS = _Trackers()
+_DISK = DiskChanges()
 
 
 # ---------------------------------------------------------------- artifacts
@@ -260,6 +269,60 @@ def _artifacts(session: AgentChatSession, reading: _Reading) -> list[_Artifact]:
     return newest[:MAX_ARTIFACTS]
 
 
+# ------------------------------------------------------- changes on the disk
+
+
+def _disk_revisions(session: AgentChatSession, reading: _Reading) -> list[dict[str, Any]]:
+    """The files the order changed with a command, oldest first (see ``factory_disk``)."""
+    folder = _folder_of(session) if reading.named else None
+    if folder is None:
+        return []
+    known: set[str] = set()
+    for written in reading.changed_paths:
+        try:
+            file = _target(written, folder)
+        except (OSError, RuntimeError, ValueError) as exc:
+            _r.log.debug("factory: changed path %r is unreadable: %s", written, exc)
+            continue
+        if file is not None:
+            known.add(str(file).lower())
+    return _DISK.revisions(
+        session.session_id,
+        folder,
+        reading.named,
+        started_ms=reading.started_ms,
+        seq=int(reading.snapshot.get("seq") or 0),
+        known_paths=known,
+    )
+
+
+def _with_disk(snapshot: dict[str, Any], disk: list[dict[str, Any]], last_tool_ms: int) -> None:
+    """Add the command-written files to an order, and say whether its check is current.
+
+    A check is ``current`` when no change, by tool or by command, is newer
+    than it: only then does it speak for the work as it stands.
+    """
+    newest = last_tool_ms
+    if disk:
+        base = int(snapshot["revisions"])
+        for index, revision in enumerate(disk, start=1):
+            revision["number"] = base + index
+        changed = sorted([*snapshot["changed"], *disk], key=lambda r: r["at_ms"], reverse=True)
+        lineage = [
+            *snapshot["lineage"],
+            *({key: r[key] for key in ("number", "id", "path", "at_ms")} for r in disk),
+        ]
+        snapshot["changed"] = changed[:MAX_CHANGED]
+        snapshot["revision"] = changed[0]
+        snapshot["revisions"] = base + len(disk)
+        snapshot["files"] = int(snapshot["files"]) + len(disk)
+        snapshot["lineage"] = sorted(lineage, key=lambda entry: entry["at_ms"])[-6:]
+        newest = max(newest, max(int(r["at_ms"]) for r in disk))
+    check = snapshot["check"]
+    if check is not None:
+        check["current"] = int(check["at_ms"]) >= newest
+
+
 # ------------------------------------------------------------------- digest
 
 
@@ -304,6 +367,7 @@ def _digest(svc: Any, session: AgentChatSession) -> dict[str, Any]:
     reading = _TRACKERS.read(svc.store, session)
     snapshot = dict(reading.snapshot)
     snapshot.pop("mentions", None)
+    _with_disk(snapshot, _disk_revisions(session, reading), reading.last_change_ms)
     running = _r._reported_running(svc, session_id)
     question = _waiting_card(svc, session_id, reading.cards)
     row = provider_row(session.provider)
@@ -412,7 +476,9 @@ def get_factory_file(
     """
     svc = _r._service(request)
     session = _thread(svc, session_id)
-    if path not in _TRACKERS.read(svc.store, session).changed_paths:
+    reading = _TRACKERS.read(svc.store, session)
+    on_disk = {revision["path"] for revision in _disk_revisions(session, reading)}
+    if path not in reading.changed_paths and path not in on_disk:
         raise HTTPException(status_code=404, detail="not a file this order changed")
     missing = {"path": path, "exists": False, "text": "", "truncated": False, "modified_ms": 0}
     folder = _folder_of(session)

@@ -94,6 +94,7 @@ describe("the Factory's strings", () => {
       ...["image", "model", "page"].map((kind) => `factory.viewer.kind.${kind}`),
       ...["first", "inspection", "bench"].map((level) => `factory.hud.level.${level}`),
       ...["orders", "ask", "new", "settings"].map((tab) => `factory.handheld.tab.${tab}`),
+      ...["passed", "failed", "unread"].flatMap((verdict) => [`factory.plate.check_${verdict}`, `factory.console.inspection.${verdict}`]),
     ];
     for (const key of built) expect([key, english.has(key)]).toEqual([key, true]);
   });

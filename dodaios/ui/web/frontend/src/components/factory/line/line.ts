@@ -311,7 +311,8 @@ export class ProductionLine {
     if (!order || !carrier) return "none";
     if (carrier.operation === "inspect" && shownCheck(carrier) === null) return "running";
     if (!order.check || carrier.inspected !== order.check.id) return "none";
-    return order.check.passed ? "passed" : "failed";
+    // A check whose outcome could not be read lights no lamp: nothing is known.
+    return order.check.passed === true ? "passed" : order.check.passed === false ? "failed" : "none";
   }
 
   private runLift(dt: number, lifting: number | null, carrier: Carrier | null, evidence: Evidence | null, onLift: boolean, person: LineEnv["person"]): void {

@@ -1,4 +1,4 @@
-import { clock, leadArtifact, pieceKind, revisionDiff, type FactoryOrder } from "../data/orders";
+import { clock, leadArtifact, pieceKind, revisionDiff, verdictOf, type FactoryOrder } from "../data/orders";
 import type { Carrier } from "./choreo";
 import type { ConsoleFace, Say } from "./plateArt";
 
@@ -50,7 +50,10 @@ export function consoleFace(station: Station, order: FactoryOrder | null, carrie
         const diff = revisionDiff(order.revision);
         face.headline = say("console.press.stamped", { n: order.revision.number });
         face.tone = carrier.operation === "press" ? "work" : "good";
-        face.lines = [diff.name || order.revision.path, `+${diff.added} −${diff.removed} · ${order.revision.tool}`, when(order.revision.at_ms, now, say), say("console.press.files", { n: order.files })];
+        face.lines = [
+          diff.name || order.revision.path, `+${diff.added} −${diff.removed} · ${order.revision.tool}`, when(order.revision.at_ms, now, say),
+          say(order.revision.source === "disk" ? "console.press.from_command" : "console.press.files", { n: order.files }),
+        ];
       } else {
         face.headline = say("console.press.waiting");
         face.lines = [say("console.press.no_change")];
@@ -62,14 +65,15 @@ export function consoleFace(station: Station, order: FactoryOrder | null, carrie
       if (!check) {
         face.headline = say("console.inspection.none");
         face.lines = [say("console.inspection.none_line")];
-      } else if (check.revision < order.revisions) {
+      } else if (!(check.current ?? check.revision >= order.revisions)) {
         face.headline = say("console.inspection.stale");
         face.tone = "ask";
         face.lines = [check.command, say("console.inspection.stale_line", { n: check.revision, now: order.revisions }), when(check.at_ms, now, say)];
       } else {
-        face.headline = say(check.passed ? "console.inspection.passed" : "console.inspection.failed");
-        face.tone = check.passed ? "good" : "bad";
-        face.lines = [check.command, check.summary || say(`console.check_kind.${check.kind}`), when(check.at_ms, now, say)];
+        const verdict = verdictOf(check);
+        face.headline = say(`console.inspection.${verdict}`);
+        face.tone = verdict === "passed" ? "good" : verdict === "failed" ? "bad" : "idle";
+        face.lines = [check.command, check.summary || say(verdict === "unread" ? "console.inspection.unread_line" : `console.check_kind.${check.kind}`), when(check.at_ms, now, say)];
       }
       break;
     }

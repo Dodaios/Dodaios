@@ -28,7 +28,8 @@
         "stamped": "Änderung {n} geprägt",
         "files": "{n} Dateien in diesem Auftrag geändert",
         "waiting": "Wartet auf die erste Ausgabe",
-        "no_change": "Noch keine Änderung aufgezeichnet"
+        "no_change": "Noch keine Änderung aufgezeichnet",
+        "from_command": "Per Kommando geschrieben · Zeilen aus Git"
       },
       "inspection": {
         "none": "Keine aufgezeichnete Prüfung",
@@ -36,7 +37,9 @@
         "stale": "Prüfung ist älter als die Arbeit",
         "stale_line": "Sie lief bei Änderung {n}; der Auftrag steht bei Änderung {now}.",
         "passed": "Prüfung bestanden",
-        "failed": "Prüfung fehlgeschlagen"
+        "failed": "Prüfung fehlgeschlagen",
+        "unread": "Prüfung lief, Ergebnis unlesbar",
+        "unread_line": "Der Lauf hat keine Ergebniszeile ausgegeben."
       },
       "check_kind": {
         "test": "Testlauf",
@@ -66,7 +69,8 @@
       "more_lines": "{n} weitere geänderte Zeilen",
       "awaiting_output": "Noch keine Ausgabe",
       "check_passed": "Bestanden",
-      "check_failed": "Fehlgeschlagen"
+      "check_failed": "Fehlgeschlagen",
+      "check_unread": "Gelaufen, Ergebnis unlesbar"
     },
     "bench": {
       "title": "Prüfstand",
@@ -159,6 +163,7 @@
         "agents": "Wer daran arbeitet",
         "no_agents": "Kein Coding-Agent ist eingerichtet.",
         "folder": "Ordner",
+        "other_folder": "Anderer Ordner",
         "request": "Was gewünscht ist",
         "placeholder": "Beschreibe das Ergebnis, das du haben möchtest.",
         "place": "{n} Aufträge erteilen",
@@ -209,7 +214,8 @@
       "mode": {
         "change": "Die Änderung",
         "file": "Die Datei jetzt"
-      }
+      },
+      "recorded_disk": "Änderung {n} · per {tool}-Kommando geschrieben · {time}"
     },
     "fallback": {
       "title": "Die Fabrik braucht 3D-Grafik",

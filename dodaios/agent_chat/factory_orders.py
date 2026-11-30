@@ -436,12 +436,56 @@ def check_summary(output: Any) -> str:
     return " ".join(best[1].split())[:MAX_SUMMARY] if best else ""
 
 
+def check_verdict(failed: bool, summary: str) -> bool | None:
+    """Whether a recorded check passed: ``True``, ``False``, or ``None`` when unread.
+
+    A check passed only when its output carries a result line and that line
+    counts no failure. A command that ended in an error failed, and so did
+    one whose result line counts a failure. A command that ended without an
+    error and printed no result line (the interpreter was missing, the runner
+    printed nothing known) ran, and nothing more is known: ``None``.
+    """
+    if failed or summary_reports_failure(summary):
+        return False
+    return True if summary else None
+
+
 def summary_reports_failure(summary: str) -> bool:
     """Whether a result line counts at least one failure or error."""
     for found in _FAILURE_COUNT.finditer(summary):
         if int(found.group(1) or found.group(2) or 0) > 0:
             return True
     return "FAILED" in summary
+
+
+# ---------------------------------------------------------- named in commands
+
+#: A word of a command that reads like a file name: a path with a short extension.
+_NAMED_FILE: Final = re.compile(
+    r"(?<![\w./\\~:-])((?:[A-Za-z]:)?[\w.~/\\-]{1,200}\.[A-Za-z0-9]{1,8})(?![\w/\\-])"
+)
+MAX_NAMED: Final[int] = 200
+_NAMED_PER_COMMAND: Final[int] = 80
+
+
+def named_files(command: str) -> list[str]:
+    """The file names a shell command writes out, in the order they occur.
+
+    A coding agent often changes a file with a command (a here-document, a
+    redirect, ``sed -i``) and no editing tool. Such a command at least names
+    the file. These are names only: whether a named file changed is decided
+    where the folder can be read.
+    """
+    out: list[str] = []
+    for found in _NAMED_FILE.finditer(command):
+        name = found.group(1).replace("\\", "/")
+        while name.startswith("./"):
+            name = name[2:]
+        if name and name not in out and not _WEB_ADDRESS.match(name):
+            out.append(name)
+            if len(out) >= _NAMED_PER_COMMAND:
+                break
+    return out
 
 
 # ----------------------------------------------------------------- mentions
@@ -634,6 +678,7 @@ class OrderTracker:
         self._waiting_on: list[str] = []
         self._finished: dict[str, Any] | None = None
         self._mentions: OrderedDict[str, int] = OrderedDict()
+        self._named: OrderedDict[str, dict[str, Any]] = OrderedDict()
 
     def _in_order(self, payload: dict[str, Any]) -> bool:
         """Whether an event is the current order's (a late one of an older turn is not)."""
@@ -672,14 +717,16 @@ class OrderTracker:
         # The text editor tool has a ``command`` of its own (``str_replace``): an edit.
         command = "" if edits else command_of(tool_input)
         kind = check_kind(command) if command else ""
-        if not call_id or not (kind or edits):
+        if not call_id or not (kind or edits or command):
             return
         self._calls[call_id] = {
             "name": name,
-            "input": cap_input(tool_input),
+            "input": cap_input(tool_input) if edits else None,
             "command": command[:MAX_COMMAND],
             "kind": kind,
             "by_subagent": bool(payload.get("agent_id")),
+            # A command may have written files: the names it spells out are kept.
+            "named": named_files(command) if command else [],
         }
         self._calls.move_to_end(call_id)
         while len(self._calls) > _MAX_PENDING_CALLS:
@@ -693,9 +740,14 @@ class OrderTracker:
         if call is None:
             return
         failed = bool(payload.get("is_error"))
+        for name in call["named"]:
+            self._named[name] = {"call_id": call_id, "tool": call["name"], "at_ms": ts_ms}
+            self._named.move_to_end(name)
+        while len(self._named) > MAX_NAMED:
+            self._named.popitem(last=False)
         if call["kind"]:
             self._add_check(call_id, call, payload.get("output"), failed, ts_ms)
-        elif not failed:
+        elif not failed and call["input"] is not None:
             self._add_revision(call_id, call, payload.get("output"), ts_ms)
 
     def _add_revision(self, call_id: str, call: dict[str, Any], output: Any, ts_ms: int) -> None:
@@ -731,7 +783,7 @@ class OrderTracker:
             "id": short_id("c", self.session_id, call_id),
             "command": call["command"],
             "kind": call["kind"],
-            "passed": not failed and not summary_reports_failure(summary),
+            "passed": check_verdict(failed, summary),
             "summary": summary,
             "at_ms": ts_ms,
             "revision": self._revisions,
@@ -844,6 +896,18 @@ class OrderTracker:
     def changed_paths(self) -> list[str]:
         """The paths of the files this order changed, newest change first."""
         return [revision["path"] for revision in reversed(self._by_path.values())]
+
+    def named(self) -> list[dict[str, Any]]:
+        """The file names the order's commands spelled out, newest last.
+
+        ``[{"name", "call_id", "tool", "at_ms"}]``: the command that named the
+        file last, and when its result came back.
+        """
+        return [{"name": name, **entry} for name, entry in self._named.items()]
+
+    def last_change_ms(self) -> int:
+        """When the order's newest recorded file change came back, 0 without one."""
+        return int(self._latest["at_ms"]) if self._latest is not None else 0
 
     def mentions(self) -> list[dict[str, Any]]:
         """The files the order named, newest last: ``[{"path", "at_ms"}]``."""

@@ -193,6 +193,8 @@ export class FactoryEngine {
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.3;
+    // Counted per frame by hand: the glow passes would otherwise leave only their own last draw.
+    this.renderer.info.autoReset = false;
     this.renderer.domElement.style.display = "block";
     this.renderer.domElement.style.width = "100%";
     this.renderer.domElement.style.height = "100%";
@@ -398,6 +400,7 @@ export class FactoryEngine {
     this.frameTimes.push(elapsed);
     if (this.frameTimes.length > 1800) this.frameTimes.shift();
     this.update(dt, now);
+    this.renderer.info.reset();
     if (this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
   };

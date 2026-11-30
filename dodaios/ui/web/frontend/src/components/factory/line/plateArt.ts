@@ -1,6 +1,6 @@
 import type { DiffLine } from "@/components/agentchat/toolDiff";
 
-import { clock, type FactoryOrder, type OrderCheck, type RevisionDiff } from "../data/orders";
+import { clock, verdictOf, type FactoryOrder, type OrderCheck, type RevisionDiff } from "../data/orders";
 
 /**
  * Everything the Factory writes onto a surface: the plate a sled carries, a
@@ -205,7 +205,8 @@ export function paintPlate(canvas: HTMLCanvasElement, face: PlateFace, say: Say)
 
 /** A check's mark: struck at an angle into the plate's corner, pass or fail. */
 function stamp(context: CanvasRenderingContext2D, width: number, height: number, check: OrderCheck, say: Say): void {
-  const colour = check.passed ? GOOD : BAD;
+  const verdict = verdictOf(check);
+  const colour = verdict === "passed" ? GOOD : verdict === "failed" ? BAD : INK_DIM;
   context.save();
   context.translate(width - 250, height - 120);
   context.rotate(-0.12);
@@ -218,7 +219,7 @@ function stamp(context: CanvasRenderingContext2D, width: number, height: number,
   context.fillStyle = colour;
   context.textAlign = "center";
   context.font = `800 38px ${SANS}`;
-  context.fillText(say(check.passed ? "plate.check_passed" : "plate.check_failed"), 0, -8);
+  context.fillText(say(`plate.check_${verdict}`), 0, -8);
   context.font = `500 19px ${MONO}`;
   context.fillText(clip(context, check.summary || check.command, 380), 0, 20);
   context.font = `500 17px ${MONO}`;
@@ -325,9 +326,10 @@ export function paintBench(canvas: HTMLCanvasElement, face: BenchFace, say: Say)
   ].filter(Boolean);
   context.fillText(clip(context, facts.join("  ·  "), width - 88), 44, 510);
   const check = order.check;
-  context.fillStyle = check ? (check.passed ? GOOD : BAD) : INK_DIM;
+  const verdict = check ? verdictOf(check) : "unread";
+  context.fillStyle = verdict === "passed" ? GOOD : verdict === "failed" ? BAD : INK_DIM;
   const checkLine = check
-    ? `${say(check.passed ? "plate.check_passed" : "plate.check_failed")} · ${check.summary || check.command.slice(0, 40)} · ${clock(check.at_ms)}`
+    ? `${say(`plate.check_${verdict}`)} · ${check.summary || check.command.slice(0, 40)} · ${clock(check.at_ms)}`
     : say("bench.no_check");
   context.fillText(clip(context, checkLine, width - 88), 44, 566);
   if (face.docked) {
