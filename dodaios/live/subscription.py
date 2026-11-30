@@ -383,8 +383,8 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 "end_ms": end,
             }
         )
-        if (role == "assistant" and event.get("timestamp_source") == "source_audio"
-                and caption_epoch in (None, self._playback_epoch)):
+        if (self._is_current_output_caption(role, caption_epoch)
+                and event.get("timestamp_source") == "source_audio"):
             await self._speech_timing(
                 caption, str(event.get("delta") or ""),
                 event.get("fragment_start_ms"), event.get("fragment_end_ms"),

@@ -1063,6 +1063,9 @@ class LiveVoiceSession:
         })
         return epoch
 
+    def _is_current_output_caption(self, role: str, epoch: int | None) -> bool:
+        return role == "assistant" and epoch in (None, self._playback_epoch)
+
     async def _speech_timing(self, caption: Any, delta: str, start: object, end: object) -> None:
         from dodaios.live.playback import (
             SpeechTimingFrame,
@@ -1362,8 +1365,7 @@ class LiveVoiceSession:
                     "end_ms": fragment.end_ms,
                 }
             )
-            if (role == "assistant" and current
-                    and caption_epoch in (None, self._playback_epoch)):
+            if current and self._is_current_output_caption(role, caption_epoch):
                 await self._speech_timing(
                     caption, delta, event.get("start_ms"), event.get("end_ms")
                 )

@@ -36,7 +36,7 @@ async def receive_events(session: LiveVoiceSession) -> None:
                 before_read = time.monotonic()
                 try:
                     event = await session._connection.receive()
-                except Exception:
+                except Exception:  # broad-except: each wire adapter raises its own read errors
                     # Preserve completed caption writes before recovery reads the ledger.
                     await captions.join()
                     if session._closing:
