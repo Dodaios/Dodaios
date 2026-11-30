@@ -307,7 +307,7 @@ async def test_a_saved_rule_never_answers_for_devin() -> None:
         service._ask("thread", "turn-1", "call-1", "terminal", {}, "run a command")
     )
     async with asyncio.timeout(5):
-        while not service._approvals:
+        while not service._approvals:  # noqa: ASYNC110 — approval state has no notification event
             assert not asking.done(), "a remembered rule approved the call on its own"
             await asyncio.sleep(0.01)
     asking.cancel()
@@ -389,3 +389,49 @@ async def test_a_picked_model_family_matches_what_the_session_lists(
     )
     assert "devin_model_fallback" not in turn.notices()
     assert turn.store.get_session("thread").model == "swe-2"
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("bash", {"command": "rm -rf build"}),
+        ("write_file", {"path": "a.txt", "content": "new"}),
+    ],
+)
+async def test_a_devin_card_offers_only_what_can_reach_devin(
+    name: str, args: dict[str, Any]
+) -> None:
+    """Devin is told allow or refuse: no standing rule, and no edit it would never see."""
+    service = AgentChatService(AgentChatStore(":memory:"))
+    service.store.create_session(
+        provider="devin",
+        model="",
+        effort="",
+        cwd="",
+        permission_mode="ask",
+        session_id="thread",
+    )
+    asking = asyncio.create_task(
+        service._ask("thread", "turn-1", "call-1", name, args, "do it")
+    )
+    async with asyncio.timeout(5):
+        # The approval store has no event to await in this fake-driven test.
+        while not service._approvals:  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+    [card] = [
+        event["payload"]
+        for event in service.store.list_events("thread")
+        if event["kind"] == "approval_required"
+    ]
+
+    assert not card.get("rule")
+    preview = card.get("preview") or {}
+    assert not any(field.get("editable") for field in preview.get("fields", []))
+    with pytest.raises(ValueError, match="as shown"):
+        service.resolve_approval(
+            "thread", card["approval_id"], "allow", edits={"command": "echo safe"}
+        )
+    assert not asking.done()
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking

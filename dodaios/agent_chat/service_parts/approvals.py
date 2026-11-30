@@ -15,6 +15,15 @@ else:
     _HostBase = object
 
 
+def _as_shown_only(card: dict[str, Any]) -> dict[str, Any]:
+    """The card with nothing to edit: what it shows is what runs, or nothing."""
+    preview = card.get("preview")
+    if not preview:
+        return card
+    fields = [{**field, "editable": False} for field in preview.get("fields", [])]
+    return {**card, "preview": {**preview, "fields": fields}}
+
+
 class ApprovalsMixin(_HostBase):
     """Approval cards, standing rules and their persistence."""
 
@@ -251,6 +260,7 @@ class ApprovalsMixin(_HostBase):
         the plan runs as they left it, their comments as its closing notes;
         declined, their comments and their version are the reason the agent
         reads. Only a plan card takes one."""
+        self._refuse_unsendable_edits(session_id, edits)
         if decision not in _s.DECISIONS:
             raise ValueError(f"decision must be one of {_s.DECISIONS}")
         if scope and scope not in _s.RULE_SCOPES:
@@ -349,9 +359,11 @@ class ApprovalsMixin(_HostBase):
                 from dodaios.society.approvals import card_rule
 
                 agent_rule = card_rule(name, args or {})
-            rule = rule_offer(surface, name, args or {}, agent_rule)
+            devin = self._answers_devin(session)
+            rule = None if devin else rule_offer(surface, name, args or {}, agent_rule)
             cwd = str(session.cwd or "") if session is not None else ""
-            return describe_call(name, args, summary, cwd=cwd, rule=rule)
+            card = describe_call(name, args, summary, cwd=cwd, rule=rule)
+            return _as_shown_only(card) if devin else card
         except Exception:  # noqa: BLE001 — the card still asks with its name and summary
             _s.log.warning(
                 "agent chat: approval card fields unavailable for %s", name, exc_info=True
@@ -597,8 +609,16 @@ class ApprovalsMixin(_HostBase):
 
         if before_execute(name, args).needs_person:
             return False
-        session = self.store.get_session(session_id)
-        return session is None or session.provider not in ("devin", "devin-cloud")
+        return not self._answers_devin(self.store.get_session(session_id))
+
+    @staticmethod
+    def _answers_devin(session: Any) -> bool:
+        return getattr(session, "provider", "") in ("devin", "devin-cloud")
+
+    def _refuse_unsendable_edits(self, session_id: str, edits: dict[str, Any] | None) -> None:
+        """Devin only hears allow or refuse: an edit would never reach it."""
+        if edits and self._answers_devin(self.store.get_session(session_id)):
+            raise ValueError("Devin cannot take an edited request: approve it as shown or refuse.")
 
     def _narrow_allows(self, session_id: str, name: str, args: dict[str, Any]) -> bool:
         """Whether a narrow chat rule saved from an earlier card covers this call."""
@@ -645,7 +665,7 @@ class ApprovalsMixin(_HostBase):
                 asked = payload
         if asked is None:
             raise KeyError(approval_id)
-        args = asked.get("input") if isinstance(asked.get("input"), dict) else {}
+        args: dict[str, Any] = asked["input"] if isinstance(asked.get("input"), dict) else {}
         rule = await self._rule_from_card(
             session,
             approval_id,

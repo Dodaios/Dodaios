@@ -388,8 +388,8 @@
         "dodaios/ui/web/frontend/src/components/agentchat/actionCard/ApprovalActionCard.tsx",
         "dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx"
       ],
-      "file": "docs/features/devin-agent/tasks/t19-render-devin-approval-cards.md",
-      "status": "todo"
+        "file": "docs/features/devin-agent/tasks/t19-render-devin-approval-cards.md",
+        "status": "in_progress"
     },
     {
       "id": "T18",

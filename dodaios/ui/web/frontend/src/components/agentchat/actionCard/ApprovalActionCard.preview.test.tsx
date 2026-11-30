@@ -58,6 +58,17 @@ function draw(block: ToolBlock, onDecide = vi.fn()) {
 }
 
 describe("the exact-action preview on the approval card", () => {
+  it("keeps a Devin request unanswered and offers only the exact action", async () => {
+    const preview = { ...MAIL_PREVIEW, fields: MAIL_PREVIEW.fields.map((field) => ({ ...field, editable: false })) };
+    const onDecide = draw(opened({ rule: null, preview }));
+    expect(screen.getByTestId("approval-preview-subject").textContent).toContain("Quarterly numbers");
+    expect(screen.queryByTestId("approval-preview-edit-subject")).toBeNull();
+    expect(screen.queryByTestId("action-card-always")).toBeNull();
+    expect(onDecide).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("action-card-deny"));
+    await waitFor(() => expect(onDecide).toHaveBeenCalledWith("a1", "deny"));
+  });
+
   it("names the action in plain words and says each warning once", () => {
     draw(opened({ hard_limit: "new_recipient", checks: [{ code: "unknown_recipient", severity: "ask", detail: "new@stranger.example" }] }));
     // "Send this email?", never the tool's own id "send_message".

@@ -9,8 +9,8 @@ files_hint: ["dodaios/ui/web/frontend/src/components/agentchat/actionCard/Approv
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "todo"
-step: ""
+status: "in_progress"
+step: "Exact approval and Cloud waiting state tested; desktop Dev preview pending"
 ---
 
 # T19 — Render Devin approval cards

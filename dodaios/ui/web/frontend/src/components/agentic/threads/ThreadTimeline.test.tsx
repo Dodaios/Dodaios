@@ -28,6 +28,10 @@ function devinNotice(kind: string, cloudUrl = "https://app.devin.ai/sessions/one
 afterEach(cleanup);
 
 describe("Devin Cloud notices", () => {
+  it("shows a cloud approval waiting for the person", () => {
+    render(<ThreadTimeline items={[devinNotice("devin_cloud_approval_waiting", "")]} sessionId="s1" bottomInset={0} />);
+    expect(screen.getByTestId("devin-cloud-notice").textContent).toContain("waiting for your approval");
+  });
   it("keeps the session link and warns that Stop may leave cloud credit running", () => {
     render(<ThreadTimeline items={[devinNotice("devin_cloud_stop_warning")]} sessionId="s1" bottomInset={0} />);
     const notice = screen.getByTestId("devin-cloud-notice");

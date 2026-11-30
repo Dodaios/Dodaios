@@ -19,7 +19,7 @@
 | T15 | Build folder trust and Cloud send dialogs | ui | Tech Lead | M | T12 | done | COMMIT |
 | T16 | Render Cloud turn and Stop notices | ui | Tech Lead | M | T09, T10, T11 | in_progress | Dev preview pending |
 | T17 | Verify platform, locale and paid-call safety | tests | Tech Lead | M | T13, T14, T15, T16, T19 | todo | — |
-| T19 | Render Devin approval cards | ui | Tech Lead | M | T06, T09 | todo | — |
+| T19 | Render Devin approval cards | ui | Tech Lead | M | T06, T09 | in_progress | Dev preview pending |
 | T18 | Run bounded owner-account acceptance | tests | Tech Lead | M | T17 | todo | — |
 
 **Total:** 19 tasks.
