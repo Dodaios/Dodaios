@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { Archive, ArchiveRestore, Check, ChevronDown, ChevronRight, Columns2, Folder, FolderOpen, FolderPlus, GitBranch, Hash, Loader2, MessageCircleQuestion, MoreHorizontal, Pencil, Plus, ShieldQuestion, SquarePen, SquarePlus, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Columns2, Folder, FolderOpen, FolderPlus, GitBranch, Hash, History, Loader2, MessageCircleQuestion, MoreHorizontal, Pencil, Plus, ShieldQuestion, SquarePen, SquarePlus, Trash2, X } from "lucide-react";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { patchAgentChatSession, type AgentChatSession } from "@/lib/agentChatApi";
 import { removeWorkspace, renameWorkspace, type IdeProject } from "@/lib/agenticIdeApi";
@@ -10,7 +10,7 @@ import { useEventStore } from "@/store/events";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { ChatLibraryError, deleteProject, openProject, openProjectIn, patchProject, reorderProjects, revealProject } from "@/lib/chatLibraryApi";
 import { robustCopy } from "@/lib/clipboard";
-import { PROJECT_DRAG_MIME, projectNeighbour, projectOrderAfterMove, reorderErrorMessage, sortByIds } from "../projectOrder";
+import { PROJECT_DRAG_MIME, orderAfterMove, projectNeighbour, projectOrderAfterMove, reorderErrorMessage, sortByIds } from "../projectOrder";
 import { cachedLaunchers, loadLaunchers, revealErrorMessage } from "../projectLaunchers";
 import { MAX_THREAD_COLUMNS, TEAM_DRAFT, useIdeThreadsStore } from "@/store/ideThreads";
 import { useTeamThreads, type TeamThreadRow } from "@/lib/teamThreadsApi";
@@ -150,6 +150,11 @@ function DayLine({ label }: { label: string }) {
   </div>;
 }
 
+function dropAbove(event: DragEvent<HTMLElement>): boolean {
+  const rect = event.currentTarget.getBoundingClientRect();
+  return event.clientY - rect.top < rect.height / 2;
+}
+
 /**
  * The sidebar while the IDE shows threads: every project with its threads,
  * newest activity first, each named by the title its coding CLI gave the
@@ -182,6 +187,8 @@ export function ThreadTree() {
   const teams = useTeamThreads().data;
   const forgetThread = useIdeThreadsStore((state) => state.forgetThread);
   const archived = useIdeThreadsStore((state) => state.archived);
+  const threadOrder = useIdeThreadsStore((state) => state.threadOrder);
+  const setThreadOrder = useIdeThreadsStore((state) => state.setThreadOrder);
   const archiveThread = useIdeThreadsStore((state) => state.archiveThread);
   const restoreThread = useIdeThreadsStore((state) => state.restoreThread);
   const split = useIdeThreadsStore((state) => state.split);
@@ -191,7 +198,8 @@ export function ThreadTree() {
   const [renaming, setRenaming] = useState<{ sessionId: string; title: string } | null>(null);
   const [menu, setMenu] = useState<{ sessionId: string; projectId: string } | null>(null);
   const [archiveOpen, setArchiveOpen] = useState<Record<string, boolean>>({});
-  const [dragged, setDragged] = useState<string | null>(null);
+  const [dragged, setDragged] = useState<{ sessionId: string; projectId: string } | null>(null);
+  const [threadDrop, setThreadDrop] = useState<{ id: string; before: boolean } | null>(null);
   // A project folder being dragged to a new place, and where it would land.
   const [draggedProject, setDraggedProject] = useState<string | null>(null);
   const [projectDrop, setProjectDrop] = useState<{ id: string; before: boolean } | null>(null);
@@ -223,8 +231,8 @@ export function ThreadTree() {
   const visible = useMemo(() => projects.filter((project) => !project.archived && !project.scratch), [projects]);
   // A team thread's members are read inside their team, not as threads of their own.
   const grouped = useMemo(
-    () => threadsByProject(sessions.filter((session) => !session.team_id), visible, projectOf),
-    [sessions, visible, projectOf],
+    () => threadsByProject(sessions.filter((session) => !session.team_id), visible, projectOf, threadOrder),
+    [sessions, visible, projectOf, threadOrder],
   );
   const teamsOf = useMemo(() => {
     const map = new Map<string, TeamThreadRow[]>();
@@ -276,8 +284,18 @@ export function ThreadTree() {
     }
   };
 
-  const clearDrag = () => { setDragged(null); setDraggedThread(null); };
+  const clearDrag = () => { setDragged(null); setThreadDrop(null); setDraggedThread(null); };
   const clearProjectDrag = () => { setDraggedProject(null); setProjectDrop(null); };
+
+  const moveThread = (projectId: string, sourceId: string, targetId: string, before: boolean) => {
+    const ids = (grouped.get(projectId) ?? []).map((thread) => thread.session_id);
+    if (!orderAfterMove(ids.filter((id) => !(id in archived)), sourceId, targetId, before)) return;
+    // Keep ranks for archived rows and older sessions outside the current list limit.
+    const saved = threadOrder[projectId] ?? [];
+    const ranked = new Set(saved);
+    const next = orderAfterMove([...ids.filter((id) => !ranked.has(id)), ...saved], sourceId, targetId, before);
+    if (next) setThreadOrder(projectId, next);
+  };
 
   /** Moves a folder before or after another one of its section: shown at once, then stored. */
   const moveProject = async (sourceId: string, targetId: string, before: boolean) => {
@@ -398,8 +416,8 @@ export function ThreadTree() {
 
   const projectRow = (project: IdeProject) => {
     const all = grouped.get(project.id) ?? [];
-    // Newest activity first, as threadsByProject sorts them.
     const threads = all.filter((thread) => !(thread.session_id in archived));
+    const manualOrder = Boolean(threadOrder[project.id]);
     const stored = all.filter((thread) => thread.session_id in archived)
       .sort((a, b) => (archived[b.session_id] ?? 0) - (archived[a.session_id] ?? 0));
     const archiveShown = archiveOpen[project.id] ?? false;
@@ -411,10 +429,6 @@ export function ThreadTree() {
     const running = threads.filter((thread) => thread.running).length;
     const dropBefore = projectDrop?.id === project.id && projectDrop.before;
     const dropAfter = projectDrop?.id === project.id && !projectDrop.before;
-    const dropAbove = (event: DragEvent<HTMLElement>) => {
-      const rect = event.currentTarget.getBoundingClientRect();
-      return event.clientY - rect.top < rect.height / 2;
-    };
     const menuOpenHere = projectMenu?.projectId === project.id;
     const renamingHere = renamingProject?.id === project.id;
     return <div key={project.id} className="mb-px" data-testid={`thread-project-${project.id}`}>
@@ -549,8 +563,7 @@ export function ThreadTree() {
         </div>}
         {shown.map((session, index) => {
           const selected = session.session_id === openSessionId && selection.sessionId !== null;
-          // A hairline with the day's name wherever the list crosses into an earlier day.
-          const day = threadDayBreak(threadOrderMs(session), index > 0 ? threadOrderMs(shown[index - 1]) : null, locale);
+          const day = manualOrder ? null : threadDayBreak(threadOrderMs(session), index > 0 ? threadOrderMs(shown[index - 1]) : null, locale);
           const dayLine = day && <DayLine label={day} />;
           const status = threadStatus(session, seen, openSessionId);
           const mark = agentOf.get(session.provider);
@@ -573,24 +586,47 @@ export function ThreadTree() {
           const subRows = selected && subagentsOwner === session.session_id ? subagentRows : [];
           const subOpen = subRows.length > 0 && !subagentsFolded[session.session_id];
           const onSubagent = selected && openSubagent !== null && subRows.some((row) => row.id === openSubagent);
+          const canDrop = dragged?.projectId === project.id && dragged.sessionId !== session.session_id;
+          const dropHere = threadDrop?.id === session.session_id ? threadDrop : null;
           return <Fragment key={session.session_id}>{dayLine}<div data-testid={`thread-row-${session.session_id}`}
             draggable
             onDragStart={(event) => {
-              // The list keeps its date order; dropped on the thread view it opens
-              // side by side, dropped into a composer's text it is named in the message.
+              readAhead.stop();
               event.dataTransfer.setData(THREAD_DRAG_MIME, session.session_id);
               event.dataTransfer.setData(THREAD_PROJECT_DRAG_MIME, project.id);
               event.dataTransfer.effectAllowed = "copyMove";
               setDraggedThread(session.session_id);
-              setDragged(session.session_id);
+              setDragged({ sessionId: session.session_id, projectId: project.id });
             }}
             onDragEnd={clearDrag}
-            onPointerEnter={() => readAhead.start(session.session_id)}
+            onDragOver={(event) => {
+              if (!canDrop || !event.dataTransfer.types.includes(THREAD_DRAG_MIME)) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+              const before = dropAbove(event);
+              setThreadDrop((current) => current?.id === session.session_id && current.before === before
+                ? current : { id: session.session_id, before });
+            }}
+            onDragLeave={(event) => {
+              const next = event.relatedTarget;
+              if (next instanceof Node && event.currentTarget.contains(next)) return;
+              setThreadDrop((current) => current?.id === session.session_id ? null : current);
+            }}
+            onDrop={(event) => {
+              if (!canDrop || event.dataTransfer.getData(THREAD_DRAG_MIME) !== dragged.sessionId
+                || event.dataTransfer.getData(THREAD_PROJECT_DRAG_MIME) !== project.id) return;
+              event.preventDefault();
+              moveThread(project.id, dragged.sessionId, session.session_id, dropAbove(event));
+              clearDrag();
+            }}
+            onPointerEnter={() => { if (!dragged) readAhead.start(session.session_id); }}
             onPointerLeave={readAhead.stop}
             className={cn(
               "group/thread relative flex min-h-8 items-center rounded-md transition-colors hover:bg-muted",
               ((selected && !onSubagent) || menuOpen) && "bg-muted",
-              dragged === session.session_id && "opacity-40",
+              dragged?.sessionId === session.session_id && "opacity-40",
+              dropHere?.before && "before:pointer-events-none before:absolute before:inset-x-2 before:-top-0.5 before:z-10 before:h-0.5 before:rounded-full before:bg-primary",
+              dropHere?.before === false && "after:pointer-events-none after:absolute after:inset-x-2 after:-bottom-0.5 after:z-10 after:h-0.5 after:rounded-full after:bg-primary",
             )}
             onContextMenu={(event) => {
               event.preventDefault();
@@ -602,14 +638,22 @@ export function ThreadTree() {
             {subRows.length > 0 && <SubagentFoldToggle open={subOpen} count={subRows.length} title={threadTitle(session)}
               onToggle={() => setSubagentsFolded((current) => ({ ...current, [session.session_id]: subOpen }))} />}
             <button type="button" aria-current={selected ? (onSubagent ? "true" : "page") : undefined}
+              aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
               onClick={() => {
                 // The thread's own row leads back from a sub-agent to the main conversation.
                 useThreadSubagentsStore.getState().openAgent(session.session_id, null);
                 openThread(session.session_id, project.id);
               }}
+              onKeyDown={(event) => {
+                if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+                event.preventDefault();
+                const before = event.key === "ArrowUp";
+                const target = shown[index + (before ? -1 : 1)];
+                if (target) moveThread(project.id, session.session_id, target.session_id, before);
+              }}
               onDoubleClick={() => setRenaming({ sessionId: session.session_id, title: threadTitle(session) })}
               className={cn(
-                ROW, "flex-1 py-1", FOCUS_RING,
+                ROW, "flex-1 cursor-grab py-1 active:cursor-grabbing", FOCUS_RING,
                 selected ? "text-foreground-strong" : "text-foreground-secondary group-hover/thread:text-foreground",
               )}>
               {/* The coding agent's own logo leads the row, where a plain list keeps a bullet;
@@ -712,6 +756,10 @@ export function ThreadTree() {
 
   const menuSession = menu ? sessions.find((session) => session.session_id === menu.sessionId) ?? null : null;
   const menuArchived = menuSession !== null && menuSession.session_id in archived;
+  const menuThreads = menu ? (grouped.get(menu.projectId) ?? []).filter((thread) => !(thread.session_id in archived)) : [];
+  const menuIndex = menuThreads.findIndex((thread) => thread.session_id === menu?.sessionId);
+  const menuAbove = menuThreads[menuIndex - 1];
+  const menuBelow = menuIndex >= 0 ? menuThreads[menuIndex + 1] : undefined;
   // A thread that is working or waiting for an answer stays in view: archived, nobody would see it ask.
   const menuBusy = Boolean(menuSession?.running) || Boolean(menuSession?.pending_approvals?.length);
   // "Open side by side": not for the thread the main column shows, nor when every column is taken.
@@ -779,6 +827,20 @@ export function ThreadTree() {
           <ThreadMenuItem icon={<Columns2 className="h-3.5 w-3.5" />} label={t("ide_threads.open_side_by_side")}
             disabled={menuInMain || menuInSide || columnsFull}
             onSelect={() => { placeColumn({ sessionId: menuSession.session_id, projectId: menu.projectId }, split.length + 1); setMenu(null); }} />
+          {!menuArchived && <>
+            <ThreadMenuItem icon={<ArrowUp className="h-3.5 w-3.5" />} label={t("ide_threads.move_up")} disabled={!menuAbove}
+              onSelect={() => {
+                if (menuAbove) moveThread(menu.projectId, menu.sessionId, menuAbove.session_id, true);
+                setMenu(null);
+              }} />
+            <ThreadMenuItem icon={<ArrowDown className="h-3.5 w-3.5" />} label={t("ide_threads.move_down")} disabled={!menuBelow}
+              onSelect={() => {
+                if (menuBelow) moveThread(menu.projectId, menu.sessionId, menuBelow.session_id, false);
+                setMenu(null);
+              }} />
+            {threadOrder[menu.projectId] && <ThreadMenuItem icon={<History className="h-3.5 w-3.5" />} label={t("ide_threads.sort_by_activity")}
+              onSelect={() => { setThreadOrder(menu.projectId, null); setMenu(null); }} />}
+          </>}
           <ThreadMenuItem icon={<SquarePlus className="h-3.5 w-3.5" />} label={t("ide_threads.new_thread_here")}
             onSelect={() => { newThread(menu.projectId); setMenu(null); }} />
           {shownThreadCode(menuSession) && <ThreadMenuItem icon={<Hash className="h-3.5 w-3.5" />} label={t("ide_threads.code.copy")}
