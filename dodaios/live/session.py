@@ -12,6 +12,7 @@ import time
 from typing import Any, Literal
 from uuid import uuid4
 
+from dodaios.live.announcements import settle_call_playback
 from dodaios.core.live_config import LiveConfig
 from dodaios.core.paths import user_data_dir
 from dodaios.core.protocols import ContinuousVoiceStart, VoiceStartError
@@ -348,6 +349,7 @@ class LiveVoiceSession:
         The outcome is consumed here, so the speech pipeline never reads it as
         the outcome of an agent reply it handed over.
         """
+        settle_call_playback(self, delivered)
         task, self._task_report_told = self._task_report_told, None
         if task is None:
             return
@@ -1972,7 +1974,7 @@ class LiveVoiceSession:
         ``kwargs["task_report"]`` marks a background task's own receipt: the
         model may then finish what the user had waiting on it.
         """
-        del kwargs  # the backend of this wire always holds its tools
+        self._call_report = kwargs.get("call_report")
         # Marked before the wire: the model's answer can arrive while the
         # send is still being awaited, and must count as this report's.
         self._report_sent()

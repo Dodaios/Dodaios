@@ -996,6 +996,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         return output, text, response_id, usage
 
     async def _submit_report(self, prompt: str, kwargs: dict[str, Any]) -> bool:
+        self._call_report = kwargs.get("call_report")
         identifier = str(uuid4())
         self._local_delegations.add(identifier)
         self._subscription_report_id = identifier
