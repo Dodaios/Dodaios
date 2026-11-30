@@ -44,7 +44,8 @@
         "cost_label": "Mensaje y encargo por tarea",
         "effect_shorter": "mensaje y encargo {tokens} tokens más cortos",
         "effect_longer": "mensaje y encargo {tokens} tokens más largos",
-        "range_unclear_cheaper": "Hasta donde se ha medido, es tan bueno como se entregó: la diferencia de calidad está entre {low} y {high} puntos, y eso incluye el cero. Su mensaje y su encargo son un {pct} más cortos."
+        "range_unclear_cheaper": "Hasta donde se ha medido, es tan bueno como se entregó: la diferencia de calidad está entre {low} y {high} puntos, y eso incluye el cero. Su mensaje y su encargo son un {pct} más cortos.",
+        "range_open_cheaper": "Aún no es seguro si resuelve más o menos tareas: la diferencia real está entre {low} y {high} puntos, y eso incluye el cero. Su mensaje y su encargo son un {pct} más cortos."
       }
     },
     "area": {
@@ -58,6 +59,7 @@
       "range_worse": "La diferencia real está entre {low} y {high} puntos: tal como es ahora, rinde peor que como se entregó.",
       "range_unclear": "La diferencia aún no es segura: el valor real está entre {low} y {high} puntos, y eso incluye el cero.",
       "held": "En {names}, la última comparación no mostró una diferencia clara. La siguiente llega cuando haya {need} tareas para decidir; ahora hay {have}. Hasta entonces, las rondas crean tareas con lo nuevo de tus mensajes y recuerdos.",
+      "quoted": "«{title}»",
       "scores_label": "Resueltas",
       "scores": "ahora {now}, como se entregó {shipped}, en {n} tareas de las que nunca aprendió",
       "part_needs_memory": "Hace falta un recuerdo",
@@ -71,6 +73,7 @@
       "quality_label": "Tareas resueltas",
       "shorter": "más corto",
       "range_unclear_cheaper": "Hasta donde se ha medido, es tan bueno como se entregó: la diferencia de calidad está entre {low} y {high} puntos, y eso incluye el cero. Su prompt es un {pct} más corto.",
+      "range_open_cheaper": "Aún no es seguro si resuelve más o menos tareas: la diferencia real está entre {low} y {high} puntos, y eso incluye el cero. Su prompt es un {pct} más corto.",
       "building": "Por ahora hay {n} tareas de prueba de tu memoria y tus mensajes. La medición empieza cuando haya suficientes para decidir: {need} en la parte con la que decide, que ahora tiene {have}."
     },
     "curve": {

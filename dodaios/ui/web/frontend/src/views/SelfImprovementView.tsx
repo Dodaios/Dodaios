@@ -95,6 +95,9 @@ export function isEmpty(data: SelfImprovementOverview): boolean {
   );
 }
 
+/** The loss "as good" may hide: `NOT_WORSE` of the gate (dodaios/rsi/gate/rules.py). */
+const NOT_WORSE = 0.05;
+
 /** Parts of an area the page has words for (``run.parts`` in dodaios/rsi/bench/run.py). */
 const PARTS = ["needs_memory", "needs_none"];
 
@@ -360,7 +363,9 @@ function Area({ domain, points, locale }: { domain: DomainSummary; points: Advan
       {domain.held && domain.held.params.length > 0 && (
         <p className="mt-3 px-1 text-sm leading-relaxed text-muted-foreground" data-testid="si-held">
           {fill(t("self_improvement.area.held"), {
-            names: new Intl.ListFormat(locale).format(domain.held.params.map((name) => paramTitle(t, name))),
+            names: new Intl.ListFormat(locale).format(
+              domain.held.params.map((name) => fill(t("self_improvement.area.quoted"), { title: paramTitle(t, name) })),
+            ),
             have: domain.held.have,
             need: domain.held.need,
           })}
@@ -377,10 +382,11 @@ function Headline({ point, locale }: { point: AdvantagePoint; locale: string }) 
   const costChanged = Math.round(point.now_tokens) !== Math.round(point.factory_tokens);
   const tokens = { before: fmtTokens(point.factory_tokens, locale), after: fmtTokens(point.now_tokens, locale) };
   const saving = promptSaving(point.now_tokens, point.factory_tokens);
-  // A shorter prompt at a quality no worse than shipped is a result of its own,
-  // so it stands beside the points in the same weight.
+  // A shorter prompt is a result of its own, so it stands beside the points in
+  // the same weight. "As good as shipped" needs more: no loss beyond the gate's margin.
   const savingHeadline = saving >= SAVING_HEADLINE_SHARE;
-  const rangeKey = where === "unclear" && savingHeadline ? "range_unclear_cheaper" : `range_${where}`;
+  const cheaperKey = point.low > -NOT_WORSE ? "range_unclear_cheaper" : "range_open_cheaper";
+  const rangeKey = where === "unclear" && savingHeadline ? cheaperKey : `range_${where}`;
   return (
     <div className="rounded-md border border-border bg-card px-5 py-4" data-testid="si-headline" data-certainty={where}>
       <div className="grid gap-x-10 gap-y-4 sm:grid-cols-[auto_auto] sm:justify-start">
