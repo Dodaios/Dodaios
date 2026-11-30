@@ -764,7 +764,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         )
 
     async def _submit_report(self, prompt: str, kwargs: dict[str, Any]) -> bool:
-        del kwargs  # a native model always holds its functions
+        self._call_report = kwargs.get("call_report")
         self._report_sent()
         try:
             await self._connection.send_text(prompt)

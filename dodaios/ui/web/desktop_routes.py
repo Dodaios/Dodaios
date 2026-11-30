@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any, Literal
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
@@ -41,6 +42,10 @@ router = APIRouter(prefix="/api/window", tags=["window"])
 
 class DetachBody(BaseModel):
     view: str = Field(min_length=1, max_length=64)
+
+
+class OpenDetachedBody(DetachBody):
+    call_id: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class BackgroundBody(BaseModel):
@@ -81,7 +86,7 @@ def _solo_url_path(view: str) -> str:
 # marker — opening/listing/closing local UI windows mutates no data — so the
 # normal mutating-confirmation tier applies (see dodaios/cli_ctl/safety.py).
 @router.post("/detach", operation_id="detach")
-async def window_detach(body: DetachBody, request: Request) -> dict[str, Any]:
+async def window_detach(body: OpenDetachedBody, request: Request) -> dict[str, Any]:
     """Open ``view`` in its own detached desktop window (or focus it).
 
     Idempotent: a second detach of the same view focuses the existing window
@@ -100,6 +105,8 @@ async def window_detach(body: DetachBody, request: Request) -> dict[str, Any]:
             "fallback_url": _solo_url_path(body.view),
         }
     try:
+        if body.view == "call-transcript" and body.call_id:
+            return await asyncio.to_thread(fn, body.view, query=urlencode({"call": body.call_id}))
         return await asyncio.to_thread(fn, body.view)
     except Exception as exc:  # noqa: BLE001
         # Not swallowed: the traceback goes to the log and a machine-readable

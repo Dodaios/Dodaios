@@ -655,6 +655,7 @@ class AnnouncementRequested(Event):
     # Raw material for a live model to phrase itself; classic TTS speaks ``text``. Never spoken
     # verbatim.
     report: str | None = None
+    voice_call_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -668,6 +669,7 @@ class DelegationResultReady(Event):
     text: str = ""
     report: str = ""
     thread_id: str = ""
+    voice_delivery_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)

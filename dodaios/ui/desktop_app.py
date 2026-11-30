@@ -102,6 +102,7 @@ TEXT_SELECTABLE: dict[str, Any] = {"text_select": True}
 # ``dodaios/core/branding.py``).
 DETACHABLE_VIEWS: dict[str, str] = {
     "appshot-editor": "Appshot Editor",
+    "call-transcript": "Call Transcript",
     # The Jarvis X annotation editor. Never a section of the main window: it
     # opens from a capture's thumbnail card or the library, always on one
     # item (``&item=<id>``), and ONE editor window is reused — opening another
@@ -4131,8 +4132,7 @@ class DesktopApp:
                 height=height,
                 min_size=(800, 520),
                 resizable=True,
-                # Cocoa owns the traffic lights and their native zoom/fullscreen behavior.
-                frameless=sys.platform != "darwin",
+                frameless=sys.platform != "darwin" and view != "call-transcript",
                 easy_drag=False,
                 confirm_close=False,
                 background_color=self._window_background(),

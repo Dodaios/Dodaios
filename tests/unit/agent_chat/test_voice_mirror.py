@@ -460,3 +460,55 @@ def test_only_deliberately_written_call_messages_are_visible(tmp_path: Path) -> 
         assert [e["payload"]["voice_transcript"] for e in events[:4]] == ["call"] * 4
 
     asyncio.run(scenario())
+
+
+def test_coding_reports_switch_to_the_original_chat_only_after_hangup(tmp_path):
+    from types import SimpleNamespace
+
+    from dodaios.core import call_reports
+    from dodaios.core.delegation import ResultInbox, origin_metadata, result_announcement
+    from dodaios.core.events import DelegationResultReady, VoiceSessionEnded, VoiceSessionStarted
+    from dodaios.ui.web.server import WebServer
+
+    async def scenario():
+        svc = _service(tmp_path)
+        chat = _open_session(svc).session_id
+        other = _open_session(svc).session_id
+        bus = EventBus()
+        mirror = VoiceChatMirror(lambda: svc)
+        mirror.attach(bus, record_turns=False)
+        server = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent_chat=svc)))
+        svc.bind_voice_chat(chat)
+        await bus.publish(VoiceSessionStarted(session_id="origin"))
+        origin = origin_metadata(language="en", voice_call_id="origin")
+        assert origin["after_call_chat"] == chat
+
+        def result(request, outcome):
+            notice = result_announcement(source="agentic_ide.readback", request_id=request,
+                name="Worker", request="Build", status="completed", report=outcome)
+            return call_reports.coding_result(notice, chat_id="", call_id=origin["voice_call_id"],
+                after_call_chat=origin["after_call_chat"], source="agentic_ide.chat_threads",
+                request_id=request, agent_name="Worker", status="completed", thread_id="thread")
+
+        heard = result("heard", "First change.")
+        queue = ResultInbox()
+        queue.add(heard)
+        call_reports.spoken(queue.take())
+        waiting = result("waiting", "Second change.")
+        assert call_reports.owed(waiting)
+        assert not svc.store.list_events(chat)
+        svc.bind_voice_chat(other)
+        await bus.publish(VoiceSessionEnded(session_id="origin", hangup_reason="client_stop"))
+        assert not call_reports.owed(waiting)
+        await bus.publish(VoiceSessionStarted(session_id="next"))
+        late = result("late", "Third change.")
+        assert isinstance(late, DelegationResultReady)
+        await WebServer._forward_delegation_to_chat(server, late)
+        await WebServer._forward_delegation_to_chat(server, late)
+        written = [row["payload"] for row in svc.store.list_events(chat)]
+        assert [row["kind"] for row in written] == ["call_message", "call_message"]
+        assert [row["text"] for row in written] == ["**Worker**\n\nSecond change.", "**Worker**\n\nThird change."]
+        assert not svc.store.list_events(other)
+        await bus.publish(VoiceSessionEnded(session_id="next"))
+
+    asyncio.run(scenario())

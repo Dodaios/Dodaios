@@ -11,6 +11,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING
 
+from dodaios.core import call_reports
 from dodaios.speech import pipeline as _pl
 
 if TYPE_CHECKING:
@@ -25,8 +26,52 @@ else:
     _HostBase = object
 
 
+def _handoff_options(
+    session: Any, event: AnnouncementRequested, text: str, *, browser: bool, agent_reply: bool,
+) -> tuple[dict[str, Any], bool]:
+    report = str(getattr(event, "report", None) or "").strip()
+    if browser and agent_reply and not report:
+        report = text
+    receipt_capable = callable(getattr(session, "take_report_outcome", None)) and hasattr(
+        session, "report_pending"
+    )
+    # Native handles settle on their existing audio/turn callbacks. Legacy
+    # API browser handles only promise boolean acceptance, so waiting for a
+    # subscription-only report receipt would strand every later handoff.
+    tracked_reply = (
+        (agent_reply and not browser)
+        or bool(browser and receipt_capable and (agent_reply or report))
+    )
+    extra: dict[str, Any] = {"report": report} if report else {}
+    if browser and getattr(event, "voice_call_id", "") and receipt_capable:
+        extra["call_report"] = event
+    return extra, tracked_reply
+
+
 class AnnouncementsMixin(_HostBase):
     """Spoken announcements and delegation results."""
+
+    def _remember_readback(self, event: AnnouncementRequested, event_kind: str | None) -> None:
+        # Muting controls audio, not conversational memory. A mission that
+        # finishes while muted must still be available to the next follow-up.
+        session = getattr(self, "_active_realtime_handle", None)
+        remember = getattr(session, "remember_announcement_context", None)
+        if callable(remember):
+            try:
+                # The full report too, so "what exactly did it change?"
+                # can be answered on the next turn.
+                report = str(getattr(event, "report", None) or "").strip()
+                remember(
+                    text=event.text,
+                    spoken_kind=event_kind,
+                    detail=getattr(event, "detail", None),
+                    **({"report": report} if report else {}),
+                )
+            except Exception:  # noqa: BLE001 -- memory mirror is best-effort
+                _pl.log.debug(
+                    "Realtime announcement context mirror failed",
+                    exc_info=True,
+                )
 
     async def _on_announcement(
         self, event: AnnouncementRequested, *, cancel_heartbeats: bool = True
@@ -43,27 +88,10 @@ class AnnouncementsMixin(_HostBase):
         event_kind = getattr(event, "kind", None)
         is_readback = event_kind in _pl._READBACK_KINDS
         is_agent_reply = self._is_agent_reply(event)
+        if not call_reports.owed(event):
+            return
         if is_readback:
-            # Muting controls audio, not conversational memory. A mission that
-            # finishes while muted must still be available to the next follow-up.
-            session = getattr(self, "_active_realtime_handle", None)
-            remember = getattr(session, "remember_announcement_context", None)
-            if callable(remember):
-                try:
-                    # The full report too, so "what exactly did it change?"
-                    # can be answered on the next turn.
-                    report = str(getattr(event, "report", None) or "").strip()
-                    remember(
-                        text=event.text,
-                        spoken_kind=event_kind,
-                        detail=getattr(event, "detail", None),
-                        **({"report": report} if report else {}),
-                    )
-                except Exception:  # noqa: BLE001 -- memory mirror is best-effort
-                    _pl.log.debug(
-                        "Realtime announcement context mirror failed",
-                        exc_info=True,
-                    )
+            self._remember_readback(event, event_kind)
         from dodaios.core.delegation import RESULT_SOURCES, ResultInbox
 
         if event.source_layer in RESULT_SOURCES:
@@ -490,7 +518,7 @@ class AnnouncementsMixin(_HostBase):
                     playback_result = await self._player.play_chunks(
                         chunks,
                         should_play=lambda: (
-                            not self._agent_reply_needs_session()
+                            call_reports.owed(event) and not self._agent_reply_needs_session()
                             and (event.source_layer != "delegation.batch"
                                  or self._turn_state is _pl.TurnTakingState.LISTENING)
                             if is_agent_reply
@@ -506,6 +534,7 @@ class AnnouncementsMixin(_HostBase):
                 not is_agent_reply or not self._agent_reply_needs_session()
             )
             if agent_reply_completed:
+                call_reports.spoken(event)
                 self._emit_spoken(
                     scrubbed.cleaned,
                     ann_lang,
@@ -610,19 +639,7 @@ class AnnouncementsMixin(_HostBase):
             return False
         agent_reply = self._is_agent_reply(event)
         browser = session is self._live_call()
-        report = str(getattr(event, "report", None) or "").strip()
-        if browser and agent_reply and not report:
-            report = text
-        receipt_capable = callable(getattr(session, "take_report_outcome", None)) and hasattr(
-            session, "report_pending"
-        )
-        # Native handles settle on their existing audio/turn callbacks. Legacy
-        # API browser handles only promise boolean acceptance, so waiting for a
-        # subscription-only report receipt would strand every later handoff.
-        tracked_reply = (
-            (agent_reply and not browser)
-            or bool(browser and receipt_capable and (agent_reply or report))
-        )
+        extra, tracked_reply = _handoff_options(session, event, text, browser=browser, agent_reply=agent_reply)
         if tracked_reply:
             if getattr(self, "_agent_reply_inflight", None) is not None:
                 return False
@@ -633,7 +650,6 @@ class AnnouncementsMixin(_HostBase):
         accepted = False
         # The raw report goes to the live model as data to reason over; only
         # sessions that understand it are handed the keyword.
-        extra: dict[str, Any] = {"report": report} if report else {}
         try:
             async def handoff() -> bool:
                 return bool(await deliver(
@@ -661,6 +677,8 @@ class AnnouncementsMixin(_HostBase):
                 self._agent_reply_inflight_text = ""
                 self._agent_reply_inflight_session = None
         if accepted:
+            if not tracked_reply:
+                call_reports.spoken(event)
             _pl.log.info(
                 "Announcement handed to active realtime provider %s: %r",
                 getattr(self, "_active_realtime_provider", "") or "unknown",
