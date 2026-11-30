@@ -9,8 +9,8 @@ files_hint: ["dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimel
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "in_progress"
-step: "Cloud notices and links tested; desktop Dev preview pending"
+status: "done"
+step: "COMMIT"
 ---
 
 # T16 — Render Cloud turn and Stop notices
@@ -130,8 +130,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx`.
-- [ ] Add fake-driven tests for AC-07, AC-08, AC-10, AC-11b, AC-14, AC-15, AC-16, AC-16b, AC-17, AC-18 and inspect its negative branches.
+- [x] Make the scoped change in `dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx`.
+- [x] Add fake-driven tests for AC-07, AC-08, AC-10, AC-11b, AC-14, AC-15, AC-16, AC-16b, AC-17, AC-18 and inspect its negative branches.
 
 ## Edge cases
 
@@ -142,5 +142,5 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-07, AC-08, AC-10, AC-11b, AC-14, AC-15, AC-16, AC-16b, AC-17, AC-18 pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-07, AC-08, AC-10, AC-11b, AC-14, AC-15, AC-16, AC-16b, AC-17, AC-18 pass and the relevant screen states or API responses match their manifest.
+- [x] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.

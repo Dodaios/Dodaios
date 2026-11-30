@@ -9,8 +9,8 @@ files_hint: ["dodaios/ui/web/frontend/src/components/agentic/AgentPicker.tsx", "
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "in_progress"
-step: "UI and fake-driven tests implemented; desktop Dev preview pending"
+status: "done"
+step: "COMMIT"
 ---
 
 # T13 — Show install and account connection in the UI
@@ -102,8 +102,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `dodaios/ui/web/frontend/src/components/agentic/AgentPicker.tsx`, `dodaios/ui/web/frontend/src/views/apikeys/SubscriptionAccounts.tsx`.
-- [ ] Add fake-driven tests for AC-01, AC-02, AC-03, AC-19, AC-19b, AC-20 and inspect its negative branches.
+- [x] Make the scoped change in `dodaios/ui/web/frontend/src/components/agentic/AgentPicker.tsx`, `dodaios/ui/web/frontend/src/views/apikeys/SubscriptionAccounts.tsx`.
+- [x] Add fake-driven tests for AC-01, AC-02, AC-03, AC-19, AC-19b, AC-20 and inspect its negative branches.
 
 ## Edge cases
 
@@ -114,5 +114,5 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-01, AC-02, AC-03, AC-19, AC-19b, AC-20 pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-01, AC-02, AC-03, AC-19, AC-19b, AC-20 pass and the relevant screen states or API responses match their manifest.
+- [x] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.

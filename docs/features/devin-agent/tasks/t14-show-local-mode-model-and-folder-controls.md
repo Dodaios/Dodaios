@@ -9,8 +9,8 @@ files_hint: ["dodaios/ui/web/frontend/src/components/agentic/threads/ThreadCompo
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "in_progress"
-step: "Folder guard and picker tests pass; desktop Dev preview pending"
+status: "done"
+step: "COMMIT"
 ---
 
 # T14 — Show local mode, model and folder controls
@@ -88,8 +88,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `dodaios/ui/web/frontend/src/components/agentic/threads/ThreadComposer.tsx`, `dodaios/ui/web/frontend/src/components/agentic/threads/ThreadPickers.tsx`.
-- [ ] Add fake-driven tests for AC-05, AC-06, AC-12b, AC-13 and inspect its negative branches.
+- [x] Make the scoped change in `dodaios/ui/web/frontend/src/components/agentic/threads/ThreadComposer.tsx`, `dodaios/ui/web/frontend/src/components/agentic/threads/ThreadPickers.tsx`.
+- [x] Add fake-driven tests for AC-05, AC-06, AC-12b, AC-13 and inspect its negative branches.
 
 ## Edge cases
 
@@ -100,5 +100,5 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-05, AC-06, AC-12b, AC-13 pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-05, AC-06, AC-12b, AC-13 pass and the relevant screen states or API responses match their manifest.
+- [x] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.

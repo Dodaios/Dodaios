@@ -14,12 +14,12 @@
 | T10 | Stop local work and cancel a Cloud reply | app | Tech Lead | M | T05, T08, T09 | done | COMMIT |
 | T11 | Resume conversations and guard handoff | app | Tech Lead | M | T08, T06 | done | COMMIT |
 | T12 | Expose Devin state and gate answers | ports | Tech Lead | M | T04, T07, T08 | done | COMMIT |
-| T13 | Show install and account connection in the UI | ui | Tech Lead | M | T01, T02 | in_progress | Dev preview pending |
-| T14 | Show local mode, model and folder controls | ui | Tech Lead | M | T06, T04 | in_progress | Dev preview pending |
+| T13 | Show install and account connection in the UI | ui | Tech Lead | M | T01, T02 | done | COMMIT |
+| T14 | Show local mode, model and folder controls | ui | Tech Lead | M | T06, T04 | done | COMMIT |
 | T15 | Build folder trust and Cloud send dialogs | ui | Tech Lead | M | T12 | done | COMMIT |
-| T16 | Render Cloud turn and Stop notices | ui | Tech Lead | M | T09, T10, T11 | in_progress | Dev preview pending |
-| T17 | Verify platform, locale and paid-call safety | tests | Tech Lead | M | T13, T14, T15, T16, T19 | in_progress | Dev preview and owner-account acceptance pending |
-| T19 | Render Devin approval cards | ui | Tech Lead | M | T06, T09 | in_progress | Dev preview pending |
+| T16 | Render Cloud turn and Stop notices | ui | Tech Lead | M | T09, T10, T11 | done | COMMIT |
+| T17 | Verify platform, locale and paid-call safety | tests | Tech Lead | M | T13, T14, T15, T16, T19 | in_progress | Dev preview verified; owner-account acceptance tracked in T18; shell-bash32 unavailable on Windows |
+| T19 | Render Devin approval cards | ui | Tech Lead | M | T06, T09 | done | COMMIT |
 | T18 | Run bounded owner-account acceptance | tests | Tech Lead | M | T17 | in_progress | Bounded turns recorded; Cloud answer and remaining UI acceptance unresolved |
 
 **Total:** 19 tasks.

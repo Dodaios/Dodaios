@@ -10,7 +10,7 @@ owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
 status: "in_progress"
-step: "Bounded turns recorded; Cloud answer and remaining UI acceptance unresolved"
+step: "Bounded turns recorded; Cloud answer unresolved and owner suspended further paid probes"
 ---
 
 # T18 — Run bounded owner-account acceptance

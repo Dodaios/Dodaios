@@ -273,7 +273,7 @@
         "dodaios/ui/web/frontend/src/views/apikeys/SubscriptionAccounts.tsx"
       ],
         "file": "docs/features/devin-agent/tasks/t13-show-install-and-account-connection-in-the-ui.md",
-        "status": "in_progress"
+        "status": "done"
     },
     {
       "id": "T14",
@@ -295,7 +295,7 @@
         "dodaios/ui/web/frontend/src/components/agentic/threads/ThreadPickers.tsx"
       ],
         "file": "docs/features/devin-agent/tasks/t14-show-local-mode-model-and-folder-controls.md",
-        "status": "in_progress"
+        "status": "done"
     },
     {
       "id": "T15",
@@ -344,7 +344,7 @@
         "dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx"
       ],
         "file": "docs/features/devin-agent/tasks/t16-render-cloud-turn-and-stop-notices.md",
-        "status": "in_progress"
+        "status": "done"
     },
     {
       "id": "T17",
@@ -389,7 +389,7 @@
         "dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx"
       ],
         "file": "docs/features/devin-agent/tasks/t19-render-devin-approval-cards.md",
-        "status": "in_progress"
+        "status": "done"
     },
     {
       "id": "T18",

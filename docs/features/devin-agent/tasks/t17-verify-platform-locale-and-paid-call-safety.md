@@ -10,7 +10,7 @@ owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
 status: "in_progress"
-step: "Dev preview and owner-account acceptance pending"
+step: "Dev preview verified; owner-account acceptance tracked in T18; shell-bash32 unavailable on Windows"
 ---
 
 # T17 — Verify platform, locale and paid-call safety

@@ -9,8 +9,8 @@ files_hint: ["dodaios/ui/web/frontend/src/components/agentchat/actionCard/Approv
 owner: "Tech Lead"
 estimate: "M"
 context_budget: "M"
-status: "in_progress"
-step: "Exact approval and Cloud waiting state tested; desktop Dev preview pending"
+status: "done"
+step: "COMMIT"
 ---
 
 # T19 — Render Devin approval cards
@@ -74,8 +74,8 @@ Internal — no new API surface.
 
 ## Checklist
 
-- [ ] Make the scoped change in `dodaios/ui/web/frontend/src/components/agentchat/actionCard/ApprovalActionCard.tsx`, `dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx`.
-- [ ] Add fake-driven tests for AC-12, AC-12c and inspect its negative branches.
+- [x] Make the scoped change in `dodaios/ui/web/frontend/src/components/agentchat/actionCard/ApprovalActionCard.tsx`, `dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx`.
+- [x] Add fake-driven tests for AC-12, AC-12c and inspect its negative branches.
 
 ## Edge cases
 
@@ -86,5 +86,5 @@ Internal — no new API surface.
 
 ## Definition of Done
 
-- [ ] The tests for AC-12, AC-12c pass and the relevant screen states or API responses match their manifest.
-- [ ] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
+- [x] The tests for AC-12, AC-12c pass and the relevant screen states or API responses match their manifest.
+- [x] Selected tests and repository gates pass with no new startup work, secret leak or locale gap.
