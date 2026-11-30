@@ -389,7 +389,7 @@ def test_ended_call_recap_uses_only_that_calls_words_and_original_chat(tmp_path,
             assert "Plan Thursday" in prompt and "Thursday works." in prompt
             started.set()
             await release.wait()
-            return "You agreed on Thursday."
+            return '{"recap": "You agreed on Thursday."}'
 
         monkeypatch.setattr("dodaios.agent_chat.call_recap.seat_write", writer)
         svc.bind_voice_chat(chat)
@@ -414,3 +414,19 @@ def test_ended_call_recap_uses_only_that_calls_words_and_original_chat(tmp_path,
         store.close()
 
     asyncio.run(scenario())
+
+
+def test_an_account_notice_is_not_a_call_summary(monkeypatch):
+    from types import SimpleNamespace
+
+    from dodaios.agent_chat.call_recap import _summarize
+
+    async def limited(prompt: str) -> str:
+        return "Account limit reached. Try again tomorrow."
+
+    monkeypatch.setattr("dodaios.agent_chat.call_recap.seat_write", limited)
+    turn = SimpleNamespace(user_lang="en", user_text="Thursday?", jarvis_text="Yes.")
+    outcome = asyncio.run(_summarize([turn]))
+    assert outcome["status"] == "excerpt"
+    assert "Thursday?" in outcome["text"] and "Yes." in outcome["text"]
+    assert "Account" not in outcome["text"]
