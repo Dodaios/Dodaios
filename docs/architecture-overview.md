@@ -4,7 +4,7 @@ This file holds the **reference detail** that used to live inline in `AGENTS.md`
 the phase status table, the full layer model, the deep architecture subsections,
 the optimistic-execution decisions, the cross-platform desktop ports, and the
 platform/brand/wake specifics. `AGENTS.md` keeps only the binding rules an agent
-must respect on every change and links here for the depth.
+must respect on every change. See [AGENTS.md](../AGENTS.md) for the routing map.
 
 Status drift moves fast. The filesystem + `git log -- <module>` is the source of
 truth; verify against it rather than trusting any table below.
@@ -19,9 +19,7 @@ through the Mission Manager to capability-selected Dodaios-Agent workers. MCP
 servers and marketplace integrations contribute gated tools to that same path;
 they are not alternate worker harnesses. The voice layer is just the interface.
 
-**Master plan:** `~/.claude/plans/also-er-muss-auch-lexical-pond.md` — binding for  <!-- i18n-allow -->
-all design decisions. On conflict between plan and code, the plan wins; code
-deviations must be documented back in the plan.
+Architecture decisions are recorded in [the ADRs](adr/).
 
 **Binding architecture contracts:**
 - Realtime, chat, and voice delegate heavy work through the same
@@ -37,9 +35,9 @@ deviations must be documented back in the plan.
 
 | Phase | Live? | Pointers |
 |---|---|---|
-| **0–4 — Foundations** | ✅ | Plugin system + protocols, FastAPI/React desktop app, speech pipeline, skill system, tool-use loop, risk-tier executor, core memory, harness dispatch. Detail in `docs/phase{0,1,1a,1c,2,4}-*.md`. |
+| **0–4 — Foundations** | ✅ | Plugin system + protocols, FastAPI/React desktop app, speech pipeline, skill system, tool-use loop, risk-tier executor, core memory, harness dispatch. See [the plugin SDK](../sdk/README.md) and the layer map below. |
 | **5 — Vision/Action/Admin/Async/Control + Tiered Routing** | ✅ | `dodaios/{vision,admin,tasks,control,telemetry}/`. Computer-Use enabled. Tiered routing via `ROUTER_TOOLS` frozenset. ADR-0001..0011. |
-| **6 — Self-Healing Worker-Critic** | ✅ | `dodaios/missions/` (event store, manager, recovery, state machine, budget, cleanup, workers, critic, kontrollierer, safety, voice, isolation). ADR-0009, `docs/phase6-*.md`. Wired into REST + voice path via `bootstrap_missions`. **Live progress (2026-06-15):** both the Codex worker and `ClaudeDirectWorker` stream stdout line-by-line; the orchestrator drain loop emits throttled `WorkerProgress` (`dodaios/missions/events.py`) → WS → `ReasoningPanel`. **Re-run (2026-06-15):** `POST /api/missions/{id}/rerun` re-dispatches a terminal mission's stored prompt as a NEW mission linked via `parent_mission_id` ("Continue" cancelled / "Restart" failed) — the source card is untouched audit; **no state-machine or idempotency change** (deliberate, avoids AP-14). |
+| **6 — Self-Healing Worker-Critic** | ✅ | `dodaios/missions/` (event store, manager, recovery, state machine, budget, cleanup, workers, critic, kontrollierer, safety, voice, isolation). [ADR-0009](adr/0009-self-healing-worker-critic.md). Wired into REST + voice path via `bootstrap_missions`. **Live progress (2026-06-15):** both the Codex worker and `ClaudeDirectWorker` stream stdout line-by-line; the orchestrator drain loop emits throttled `WorkerProgress` (`dodaios/missions/events.py`) → WS → `ReasoningPanel`. **Re-run (2026-06-15):** `POST /api/missions/{id}/rerun` re-dispatches a terminal mission's stored prompt as a NEW mission linked via `parent_mission_id` ("Continue" cancelled / "Restart" failed) — the source card is untouched audit; **no state-machine or idempotency change** (deliberate, avoids AP-14). |
 | **7 — Self-Mod (foundation + writer + tools)** | ✅ | `dodaios/core/self_mod/` (audit, errors, pending, registry, schema, writer). Three router-tier tools: `list_mutable_settings`, `get_config_value`, `set_config_value`. ADR + writeup in `docs/self_mod.md`. **7.5 skill authoring by voice/chat is the `create-skill` router tool** (2026-08-18; `pyproject.toml` → `dodaios.plugins.tool.create_skill:CreateSkillTool`, router-tier, `monitor`; one bounded brain call through `SkillCreatorService`, the same service behind `POST /api/skills/creator/*` and `dodaios skills create`). The older `spawn-skill-author` class is NOT wired. Generated skills land as `state="draft"` and are never auto-activated (AP-15). |
 | **Awareness A0–A5** | removed 2026-09-30 | The window watcher, episode summaries and the `awareness-snapshot` / `awareness-recall` tools were deleted: they spent tokens every turn for a recall feature the product no longer wants. ADR-0009/0010/0012 are superseded; see the ADR-0011 amendment "Awareness tools retired". |
 | **Wiki B0–B9** | removed 2026-11-09 | Replaced by the personal memory vault (ADR-0044): `dodaios/memory/vault/` (one SQLite file, atomic memories with history, export/import), router tools `memory-search` and `memory-forget`, the Memory section and `/api/memory/vault/*`. ADR-0013/0015 are superseded. |
@@ -49,7 +47,7 @@ deviations must be documented back in the plan.
 | **Board / Profile ("Knows-you" dashboard)** | ✅ | `dodaios/board/` (aggregator, store, achievements, evaluator, bio prompts, scheduler, `schema.sql`) → `data/board/personal.db`. Parses FlightRecorder JSONL into daily stats / personal records / 10 achievements + an anti-cliché AI-bio. Routes `board_routes.py` (`/api/board/*`) + `profile_routes.py`; views `BoardView.tsx`, `ProfileView.tsx`, `frontend/src/views/profile/`. Deterministic profile writes via the `update-profile` tool. Separate standalone service stub in `board-backend/` (FastAPI + Docker). CHANGELOG `v1.0.0-board`. |
 | **Channels (Web / Telegram / Discord)** | ✅ | `dodaios/channels/` (`base.py` ChannelAdapter, `manager.py`, `bootstrap.py` `bootstrap_channels`, `chat_bridge.py`, `web.py`/`telegram.py`/`discord.py`). Bridges a DM/guild message into the normal Dodaios chat path. Entry points `web` (base), `telegram` (base dep `python-telegram-bot`), `discord` (optional `[channels]` extra, lazy-imported, graceful `ChannelStartError` when absent). Tokens via the OS credential store. |
 | **Friends + Socials** | ✅ | `dodaios/friends/` (`registry.py` `FriendRegistry` on `aiosqlite`, `status_publisher.py`, `status_filter.py`, `messages.py`, `schemas.py`). Routes `friends_routes.py` + `socials_routes.py`; view `frontend/src/views/socials/`. Telegram channel is the live transport (F-FRIENDS F0/F1). |
-| **Contacts + Telephony** | ✅ | `dodaios/contacts/` (`store.py`, `schema.py`, `notify.py`) — contacts mirror to guaranteed Wiki person pages `people/<slug>.md` on `ContactChanged` (PII stays out of the page). Tools `contact-lookup` (safe), `contact-upsert` (monitor, write), `call-contact` (ask, echo-confirm). `dodaios/telephony/` (`outbound.py`, `twiml.py`, `provisioning.py`, `security.py`, `session.py`) places real outbound calls via Twilio. **Twilio is the optional `[telephony]` extra** — routes (`telephony_routes.py`) + `TelephonyManager` degrade gracefully when absent (AD-T8). Views `TelephonyView.tsx`, `frontend/src/views/contacts/`. |
+| **Contacts + Telephony** | ✅ | `dodaios/contacts/` (`store.py`, `schema.py`, `notify.py`). Tools `contact-lookup` (safe), `contact-upsert` (monitor, write), `call-contact` (ask, echo-confirm). `dodaios/telephony/` (`outbound.py`, `twiml.py`, `provisioning.py`, `security.py`, `call.py`) places real outbound calls via Twilio. **Twilio is the optional `[telephony]` extra** — routes (`telephony_routes.py`) + `TelephonyManager` degrade gracefully when absent (AD-T8). Views `TelephonyView.tsx`, `frontend/src/views/contacts/`. |
 | **Marketplace plugins** | ✅ | `dodaios/marketplace/` (catalog + `auth/` OAuth + `oauth_callback_server.py` + `plugin_loader.py`/`plugin_registry.py`/`plugin_relevance.py` + `mcp_bridge.py`). The `plugin-tools` entry-point loader expands connected marketplace plugins into live brain tools. Native REST tools where a catalog transport was insufficient: `gmail` (`gmail_rest`, ask — send is consequential) + `vercel` (`vercel_rest`, monitor — read-only). Router-tier, never a spawn (AP-5/AP-14). Route `marketplace_routes.py`; views `MarketplaceView.tsx` (the storefront section: the community index for plugins and skills under one search), `PluginsView.tsx`, `PluginsDialog.tsx`. |
 | **Workflows** | ✅ | `dodaios/workflows/` (`runner.py`, `scheduler.py`, `store.py`, `schema.sql`, `seed.py`). Imperative cron/manual-triggered multi-step pipelines (brain-prompt / harness-dispatch / shell / tool-call / speak steps) — distinct from Phase-6 *missions* (single persistent self-healing action). Route `workflows_routes.py` (CRUD); `bootstrap_workflows` on `app.state`. View `WorkflowsView.tsx`. |
 | **Conductor** | ✅ | **Separate root package `conductor/`** (`api/`, `core/`, `jobs/`, `seed/`, `cli.py`) with its own SQLite store — a YAML-first agentic-workflow canvas (shell/http/agent jobs, cron/webhook/manual triggers, timeline view). Dodaios mounts the Conductor router inside its own FastAPI server (no desktop view at present). Do not confuse with **Workflows** (imperative, in-`dodaios/`) — Conductor is YAML-first and standalone-capable. |
@@ -234,7 +232,7 @@ When a vocabulary spans Python ↔ SQL ↔ Pydantic ↔ TypeScript ↔ UI label 
 
 ## Optimistic Execution & the "Oops" Protocol (binding)
 
-The core UX contract is **one uninterrupted spoken conversation**. The Talker (router-brain + ack-brain) acknowledges optimistically and never blocks on an MCP round-trip; the Heavy-Duty Worker (Mission-Manager + `claude-cli` Sonnet) executes in the background off the chat transcript. Reality-aligned plan + KPIs (M1–M5) + 4-wave execution: [`docs/plans/optimistic-execution-v1/README.md`](plans/optimistic-execution-v1/README.md).
+The core UX contract is **one uninterrupted spoken conversation**. The Talker (router-brain + ack-brain) acknowledges optimistically and never blocks on an MCP round-trip; the Heavy-Duty Worker (Mission-Manager + `claude-cli` Sonnet) executes in the background off the chat transcript.
 
 ### Architecture Decisions
 - **AD-OE1** The optimistic ACK ("Geht klar") is emitted **before** the worker dispatch returns — never after. Audit every `_handle_utterance` return path (BUG-007/BUG-020 territory).
@@ -320,29 +318,12 @@ This project has an auto-memory at `~/.claude/projects/<your-claude-project-dir>
 
 The personal memory vault is the long-term memory tier (ADR-0044, `dodaios/memory/vault/`): one SQLite file, written through the `remember` tool and read by recall. The Knowledge Wiki and its Obsidian vault are retired; the old folder (`[wiki_integration].vault_root`, default `wiki/obsidian-vault/`) is only read once, by the vault's legacy import.
 
-Realtime and chat memory use a durable two-stage path. A recall-biased extractor
-reviews a turn only when the user explicitly asked to keep it (the brain
-acknowledged the save) or when the user starts a backfill; the automatic review
-of every turn, the end-of-call sweep and the periodic auto-backfill were removed
-on 2026-09-30 because they billed paid keys around the clock. Every model call
-the wiki makes on its own bills only what background work may bill
-(`dodaios/brain/background_policy.py`) and passes the runaway guard in
-`dodaios/memory/wiki/background_guard.py` (backoff plus a daily cap on the number
-of calls, default 200). Candidates carry an exact user-turn
-ID plus a bounded, secret-redacted user-only evidence excerpt in
-`data/jarvis.db`; assistant text can resolve a reference but is never evidence.
-The body-aware consolidator is the binding cleanliness gate: it compares that
-evidence with complete related pages, then chooses ADD, UPDATE, NOOP, or
-INVALIDATE through the guarded AtomicWriter. Same-target candidates are
-serialized, token-capped batches are bisected, transient edit conflicts remain
-pending, and successful pages receive deterministic session/turn provenance.
-Topic questions cannot become user-interest claims without an explicit
-self-disclosure, even when a provider proposes one. Stage 2 also rejects new
-numeric values absent from the candidate, exact evidence, or existing page.
-An explicit remember/note/add-to-wiki request makes its supported fact binding:
-a NOOP is valid only for an unchanged duplicate or unsupported evidence; the
-control command itself is never stored as knowledge.
-`POST /api/wiki/backfill` safely re-reviews recent persisted Realtime sessions
-under policy-v3 review keys without draining unrelated journal rows.
+Chat and realtime share the vault. An explicit remember request stores a memory
+directly. Background learning compares new candidates against existing entries.
+The store preserves the history of superseded facts, and the Memory section can
+export and re-import the vault. The [vault ADR](adr/0044-personal-memory-vault.md)
+describes the storage and reconciliation contracts. The implementation and
+the `/api/memory/vault` routes live in `dodaios/memory/vault/` and
+`dodaios/ui/web/personal_memory_routes.py`.
 
 The legacy Curator-Merger is soft-disabled since 2026-05-17 (`[memory.legacy_curator] enabled = false`, gated in `dodaios/brain/factory.py`). The `data/workspace/` snapshot stays on disk and ~35 reader sites keep rendering it — but no new writes land there. The hard cut (refactor the readers, delete `dodaios/memory/curator/`) remains open.

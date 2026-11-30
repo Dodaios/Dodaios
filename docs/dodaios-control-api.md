@@ -19,11 +19,12 @@ is **not** baked into the package — this is an open-source project, so each us
 gets a unique key.
 
 - **Storage (cross-platform):** OS keyring first (Windows Credential Manager /
-  macOS Keychain / Linux Secret Service, service `personal-jarvis`, slot
+  macOS Keychain / Linux Secret Service, service `dodaios` with legacy lookup
+  under `personal-jarvis`, slot
   `jarvis_control_api_key`). On a headless Linux VPS without a Secret Service
-  daemon the keyring silently fails, so the key falls back to a `0600` file at
-  `data/.control_api_key` (or `$DODAIOS_DATA_DIR`). Read order:
-  keyring → file → `DODAIOS_CONTROL_API_KEY` env seed.
+  daemon the app uses protected file storage. Lookup uses the shared secret
+  store first (keyring with a protected-file fallback), then `.control_api_key`
+  in the runtime data directory, then the `DODAIOS_CONTROL_API_KEY` environment seed.
 - **Runtime reads:** a successful lookup is serialized and cached for the life
   of the Dodaios process, then invalidated by an in-process key replacement.
   Forked children drop the cache. This keeps per-request Bearer checks from
@@ -49,8 +50,8 @@ compared. The key — **not** the localhost binding — is the security boundary
 (cloud-first): desktop binds `127.0.0.1`; a VPS may bind `0.0.0.0` only when a
 key exists (`assert_bind_safe`, fail-closed). The existing same-origin UI routes
 (`/api/settings/*`, `/api/provider/*`) are unchanged and stay key-free. The
-key-reveal/rotate endpoints additionally accept a loopback request so the
-Settings panel can bootstrap the key before the user has it.
+key-management endpoints also accept an authenticated UI session. When local
+open access is enabled, the Settings panel can bootstrap the key over loopback.
 
 ## Endpoints
 
@@ -66,8 +67,8 @@ Settings panel can bootstrap the key before the user has it.
 | GET | `/api/control/providers` | provider + settings snapshot |
 | PUT | `/api/control/providers/{tier}` | switch brain/tts/stt/subagent |
 | GET | `/api/control/secrets` | list secret slots (masked) |
-| PUT/DELETE | `/api/control/secrets/{key}` | set / delete a provider key |
-| GET | `/api/control/api-key` | reveal the key (loopback or Bearer) |
+| PUT/DELETE | `/api/control/secrets/{key}` | set / delete a provider key (deletion returns 500 if it cannot be verified) |
+| GET | `/api/control/api-key` | reveal the key (Bearer, authenticated UI session, or local open access) |
 | POST | `/api/control/api-key/rotate` | regenerate randomly (`{confirm:true}`) |
 | PUT | `/api/control/api-key` | set a user-chosen key (`{value, confirm:true}`; 422 on weak/invalid values, response is masked-only) |
 
@@ -76,7 +77,7 @@ Settings panel can bootstrap the key before the user has it.
 Dodaios has **two** language settings, both now backend-backed and in the
 allowlist:
 
-- **`ui.language`** (en/de/es) — the INTERFACE the user sees: every label,
+- **`ui.language`** (en/de/es/pt/zh) — the INTERFACE the user sees: every label,
   button and message. Formerly frontend-only localStorage; now a config key so
   voice/the Control API can change it. SAFE. When it changes, a
   `UiLanguageChanged` event (and the `ConfigReloaded` from the writer) is

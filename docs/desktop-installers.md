@@ -382,9 +382,14 @@ the helper reads the contract of whichever tree is checked out at that moment -
 the target after the reset, the previous one after a rollback. A tree without
 the file, or with one that fails validation (unknown schema, a path that leaves
 the checkout), is treated as using the default locations, so a wrong contract
-fails the bundle check and rolls back. A contract may name a `rollback_hook`: a
-tracked script of the new release that runs when its install failed, before
-the checkout returns to the previous revision.
+can fail the bundle check and trigger a rollback attempt. A contract may name a
+`rollback_hook`, a tracked script that runs before the helper tries to restore
+the previous revision.
+
+If a managed update fails, its result records the failed step (checkout,
+installer, or UI bundle verification). The app reports whether rollback
+completed. Rollback counts as complete only after the previous revision
+checks out, reinstalls, and passes the UI bundle check.
 
 Re-running the one-line installer over an existing install downloads first
 (a fetch only writes inside `.git`), then stops every app running out of that

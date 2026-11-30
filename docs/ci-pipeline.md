@@ -98,7 +98,7 @@ request, merge queue, and again on the push of the same commit).
 
 | Stage | What it does | Script |
 | --- | --- | --- |
-| `detect` | Picks the tier and the matrices, then classifies the diff into lanes. Fails open: an empty diff, a pipeline change, the nightly run and a manual run turn every lane on. A merge-queue group is classified against the queue base. Only a push the merge queue already proved turns every lane off. | `scripts/ci/plan_run.py`, `scripts/ci/classify_changes.py` |
+| `detect` | Picks the tier and the matrices, then classifies the diff into lanes. Fails open: an empty diff, a pipeline change, the nightly run and a full manual run turn every lane on. A merge-queue group is classified against the queue base. Only a push the merge queue already proved turns every lane off. | `scripts/ci/plan_run.py`, `scripts/ci/classify_changes.py` |
 | `static gates` | ~20 repository gates (keys, bundle, AGENTS.md, privacy, docs, CLI coverage, ratchets, bash 3.2, no new German) in one job. Every gate reports. | `scripts/ci/run_gates.py` |
 | `zizmor` / `dependency review` | Workflow security audit on every event (merge queue included, exceptions in `.github/zizmor.yml`); dependency review on pull requests only, failing on an added dependency with a high or critical advisory. `security.yml` keeps the Security-tab uploads. | — |
 | `live third-party sites` | Nightly only and non-blocking: the opt-in live checks of pages the app parses (`DODAIOS_LIVE_NETWORK_TESTS=1`, ollama.com's library). A site redesign shows as a failed step and a run warning, never as a red gate. | — |
@@ -288,8 +288,8 @@ and manual runs have their own slots.
 squash, `CI gate` required). A pull request's own CI is its admission ticket;
 the queue then builds each entry on top of the newest main plus every entry
 ahead of it, runs `ci.yml` on that exact tree (`merge_group` event: the
-`queue` tier, whole Linux + Windows suite plus one short macOS leg per
-affected lane), and squash-merges only when `CI gate` is green there.
+`queue` tier, whole Linux + Windows suite plus the macOS impact tests and,
+when affected, the Apple Silicon desktop bundle), and squash-merges only when `CI gate` is green there.
 Changes that pass alone and break together stop in the queue instead of on
 main. A failed entry leaves the queue; the entries behind it are rebuilt
 without it.

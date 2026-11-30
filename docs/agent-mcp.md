@@ -15,7 +15,7 @@ there is a client somewhere breaking silently.
 
 | URL | What it offers | For whom |
 |---|---|---|
-| `/api/control/mcp` | Dodaios' **tools** — `open-app`, `google-calendar`, `wiki-recall`, every registered tool plugin | a session Dodaios itself spawned, reaching back in |
+| `/api/control/mcp` | Dodaios' **tools** — `open-app`, `google-calendar`, `memory-search` and other registered tools | a session Dodaios itself spawned, reaching back in |
 | `/api/control/mcp/agents` | the **ecosystem** — roster, board, rooms, assignments, approvals | any client holding the control key |
 
 Both are Streamable HTTP, both authenticate with the Control API's bearer key,
@@ -45,7 +45,7 @@ python -m dodaios.mcp.agents.bridge
 
 It needs no URL in the config, survives Dodaios changing port, works from
 clients that cannot send an `Authorization` header, and finds the control key
-the way the app does (keyring → env → file). When Dodaios is not running the
+through the same [key lookup as the app](dodaios-control-api.md#the-per-user-api-key). When Dodaios is not running the
 client still connects and is told what to start, rather than showing a red
 "server failed" — which matters, because a desktop client launches the bridge
 at *its* startup, long before anyone opens Dodaios.
