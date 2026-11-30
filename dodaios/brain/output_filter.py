@@ -32,8 +32,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from dodaios.core.hangup_signal import END_CALL_SIGNAL
 from dodaios.i18n import catalog as i18n_catalog
-from dodaios.speech.hangup import END_CALL_SIGNAL
 
 # Mandate: user-concept words are sacred — NEVER scrubbed as jargon.
 # Not referenced directly in a regex because they are not in ``JARGON_WORDS``

@@ -14,13 +14,9 @@ import pytest
 
 from dodaios.core.bus import EventBus
 from dodaios.core.events import ProfileUpdated
+from dodaios.core.profile_vocabulary import BOOL_FIELDS, CANONICAL_FIELDS, LIST_FIELDS
 from dodaios.memory.user_profile import UserProfile
-from dodaios.plugins.tool.profile_update import (
-    _BOOL_FIELDS,
-    _CANONICAL_FIELDS,
-    _LIST_FIELDS,
-    UpdateProfileTool,
-)
+from dodaios.plugins.tool.profile_update import UpdateProfileTool
 
 
 def test_canonical_fields_match_matrix_ui():
@@ -42,9 +38,9 @@ def test_canonical_fields_match_matrix_ui():
         "values": {"top_values", "pet_peeves", "motivations"},
         "relationship": {"feedback_pref"},
     }
-    actual = {cluster: set(fields) for cluster, fields in _CANONICAL_FIELDS.items()}
+    actual = {cluster: set(fields) for cluster, fields in CANONICAL_FIELDS.items()}
     assert actual == matrix_fields, (
-        "update_profile _CANONICAL_FIELDS drifted from ProfileView.tsx "
+        "update_profile CANONICAL_FIELDS drifted from ProfileView.tsx "
         "CLUSTER_FIELD_KEYS — a writable-but-invisible field is silent enum drift."
     )
 
@@ -57,15 +53,15 @@ def test_list_and_bool_field_shapes_match_ui_editor():
     with 400 (e.g. a "set" on a field the UI thinks is scalar). Keep this in sync
     with dodaios/ui/web/frontend/src/views/profile/ledger.ts.
     """
-    list_field_names = {field for _cluster, field in _LIST_FIELDS}
+    list_field_names = {field for _cluster, field in LIST_FIELDS}
     assert list_field_names == {
         "languages", "devices", "humor_types", "top_values", "pet_peeves", "motivations",
     }
-    bool_field_names = {field for _cluster, field in _BOOL_FIELDS}
+    bool_field_names = {field for _cluster, field in BOOL_FIELDS}
     assert bool_field_names == {"emoji_ok"}
     # Every list/bool field must be a real, writable field.
-    for cluster, field in _LIST_FIELDS | _BOOL_FIELDS:
-        assert field in _CANONICAL_FIELDS[cluster]
+    for cluster, field in LIST_FIELDS | BOOL_FIELDS:
+        assert field in CANONICAL_FIELDS[cluster]
 
 _SEED = """---
 schema_version: 1

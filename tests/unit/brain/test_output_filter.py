@@ -19,7 +19,6 @@ import pytest
 
 from dodaios.brain.output_filter import ScrubResult, scrub_for_voice
 
-
 # ---------------------------------------------------------------------------
 # 5 positive cases — clean text must pass through UNCHANGED.
 # ---------------------------------------------------------------------------
@@ -799,7 +798,7 @@ def test_openclaw_subagenten_plural_also_scrubbed() -> None:
 
 
 def test_scrub_strips_end_call_sentinel() -> None:
-    from dodaios.speech.hangup import END_CALL_SIGNAL
+    from dodaios.core.hangup_signal import END_CALL_SIGNAL
 
     result = scrub_for_voice(f"Bis später, Ruben. {END_CALL_SIGNAL}", language="de")  # i18n-allow
     assert END_CALL_SIGNAL not in result.cleaned
@@ -857,7 +856,7 @@ def test_clean_answer_without_sources_is_untouched() -> None:
 
 
 def test_scrub_sentinel_only_yields_empty() -> None:
-    from dodaios.speech.hangup import END_CALL_SIGNAL
+    from dodaios.core.hangup_signal import END_CALL_SIGNAL
 
     result = scrub_for_voice(END_CALL_SIGNAL, language="de")
     assert result.cleaned == ""

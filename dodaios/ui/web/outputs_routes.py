@@ -132,7 +132,7 @@ def _outputs_root(request: Request) -> Path:
     cached = getattr(request.app.state, "outputs_root", None)
     if cached is not None:
         return Path(cached)
-    from dodaios.missions.isolation.worktree import resolve_outputs_root
+    from dodaios.core.paths import resolve_outputs_root
 
     here = Path(__file__).resolve()
     repo_root = here.parent.parent.parent.parent

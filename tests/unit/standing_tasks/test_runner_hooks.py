@@ -11,9 +11,9 @@ import asyncio
 import pytest
 
 from dodaios.agent_chat.lead import lead_session
-from dodaios.agent_chat.proactive_checks import NOTHING
 from dodaios.brain.background_policy import BackgroundDeferred
 from dodaios.core.bus import EventBus
+from dodaios.core.proactive_markers import NOTHING
 from dodaios.society import routine_runner
 from dodaios.society.roster import LEAD_AGENT_ID
 from dodaios.society.routine_runner import run_owned_routine

@@ -58,7 +58,7 @@ def _one_line(value: str) -> str:
 
 def comments_prompt(node: Node, comments: list[NodeComment]) -> str:
     """The run's instruction (English, model-facing): every comment, numbered."""
-    from dodaios.agent_chat.proactive_checks import NOTHING
+    from dodaios.core.proactive_markers import NOTHING
 
     lines = []
     for number, comment in enumerate(comments, start=1):
@@ -110,7 +110,7 @@ async def send_comments(store: Any, node_id: str, comments: list[NodeComment]) -
     no comment, ``RuntimeError`` when the society or its scheduler is not
     running.
     """
-    from dodaios.agent_chat.proactive_checks import QUIET_TAG
+    from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.nodes.refresh import _lead, _services
     from dodaios.society.routines import build_task_spec, create_routine
 

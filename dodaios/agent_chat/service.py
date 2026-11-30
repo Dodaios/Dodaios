@@ -105,7 +105,7 @@ from dodaios.agent_chat.store import (
 )
 from dodaios.agent_chat.surface_kits import kit_for
 from dodaios.agent_chat.turn_host_client import TurnHandedOver
-from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME
+from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 from dodaios.core.protocols import ChatCompletion, ChatTurn, current_chat_turn
 from dodaios.society.delivery import IncomingMessage
 

@@ -37,57 +37,15 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+from dodaios.core.profile_vocabulary import (
+    BOOL_FIELDS,
+    CANONICAL_FIELDS,
+    DO_NOT_RECORD,
+    LIST_FIELDS,
+)
 from dodaios.core.protocols import ToolResult
 
 log = logging.getLogger(__name__)
-
-# Canonical field allow-list per cluster. The tool refuses fields outside this
-# map so the brain cannot write fields the Knowledge matrix never renders (that
-# would be silent multi-layer enum drift — BUG-008 class
-# bugs #2). It must stay BYTE-FOR-BYTE in sync with ProfileView.tsx's
-# CLUSTER_FIELD_KEYS (the UI is the authority for what is visible). The parity is
-# pinned by test_profile_update.py::test_canonical_fields_match_matrix_ui.
-# NOTE: when adding a *list* field here, also add it to _LIST_FIELDS below.
-_CANONICAL_FIELDS: dict[str, frozenset[str]] = {
-    "identity": frozenset({
-        "name", "preferred_address", "pronouns", "primary_language",
-        "languages", "timezone", "devices", "about",
-    }),
-    "communication": frozenset({
-        "directness", "formality", "verbosity", "humor_types", "emoji_ok",
-    }),
-    "work_style": frozenset({"focus_mode", "planning_horizon"}),
-    "values": frozenset({"top_values", "pet_peeves", "motivations"}),
-    "relationship": frozenset({"feedback_pref"}),
-}
-
-# Fields that hold a list — an append (deduped) rather than a scalar set. The
-# field type is authoritative: a list field is ALWAYS appended, even if the
-# model passes operation="set" (so it can never clobber a list into a scalar).
-_LIST_FIELDS: frozenset[tuple[str, str]] = frozenset({
-    ("identity", "languages"),
-    ("identity", "devices"),
-    ("communication", "humor_types"),
-    ("values", "top_values"),
-    ("values", "pet_peeves"),
-    ("values", "motivations"),
-})
-
-# Boolean fields — coerce the truthy/falsey spellings the model may emit.
-_BOOL_FIELDS: frozenset[tuple[str, str]] = frozenset({
-    ("communication", "emoji_ok"),
-})
-
-# Privacy contract (USER.md "Do Not Record" + the legacy curator validator):
-# never persist these categories, however the model phrases them. Matched
-# case-insensitively as substrings of value + evidence.
-_DO_NOT_RECORD: tuple[str, ...] = (
-    "politik", "politisch", "political", "partei", "wahl",
-    "religion", "religiös", "religioes", "religious", "kirche", "glaube an gott",  # i18n-allow (DE match vocabulary for a privacy-category filter)
-    "diagnose", "diagnos", "depression", "angststörung", "anxiety",  # i18n-allow (DE match vocabulary for a privacy-category filter)
-    "therapie", "therapy", "medikament", "krankheit", "mental health",
-    "suizid", "suicide", "mbti", "myers-briggs", "enneagram",
-)
 
 _TRUE_WORDS: frozenset[str] = frozenset({"true", "ja", "yes", "1", "on", "erlaubt", "ok", "okay"})  # i18n-allow (DE boolean tokens a bilingual model may emit)
 _FALSE_WORDS: frozenset[str] = frozenset({"false", "nein", "no", "0", "off", "keine", "verboten"})  # i18n-allow (DE boolean tokens a bilingual model may emit)
@@ -190,17 +148,17 @@ class UpdateProfileTool:
         value = args.get("value")
         evidence = str(args.get("evidence") or "").strip()
 
-        if cluster not in _CANONICAL_FIELDS:
+        if cluster not in CANONICAL_FIELDS:
             return ToolResult(
                 success=False, output="",
                 error=f"unknown cluster {cluster!r}; expected one of "
-                      f"{sorted(_CANONICAL_FIELDS)}",
+                      f"{sorted(CANONICAL_FIELDS)}",
             )
-        if field not in _CANONICAL_FIELDS[cluster]:
+        if field not in CANONICAL_FIELDS[cluster]:
             return ToolResult(
                 success=False, output="",
                 error=f"unknown field {field!r} for cluster {cluster!r}; expected "
-                      f"one of {sorted(_CANONICAL_FIELDS[cluster])}",
+                      f"one of {sorted(CANONICAL_FIELDS[cluster])}",
             )
         if value is None or (isinstance(value, str) and not value.strip()):
             return ToolResult(success=False, output="", error="missing 'value'")
@@ -208,7 +166,7 @@ class UpdateProfileTool:
         # Privacy gate — never persist do-not-record categories. Return success
         # (not an error) so the brain does not retry or claim a failure.
         haystack = f"{value} {evidence}".lower()
-        if any(p in haystack for p in _DO_NOT_RECORD):
+        if any(p in haystack for p in DO_NOT_RECORD):
             log.info("update_profile: declined (privacy category) for %s.%s", cluster, field)
             return ToolResult(
                 success=True,
@@ -222,7 +180,7 @@ class UpdateProfileTool:
         if profile is None:
             return ToolResult(success=False, output="", error="user profile not available")
 
-        if (cluster, field) in _BOOL_FIELDS:
+        if (cluster, field) in BOOL_FIELDS:
             coerced = _coerce_bool(value)
             if coerced is None:
                 return ToolResult(
@@ -231,7 +189,7 @@ class UpdateProfileTool:
                 )
             value = coerced
 
-        is_list = (cluster, field) in _LIST_FIELDS
+        is_list = (cluster, field) in LIST_FIELDS
         try:
             if is_list:
                 op = "append"

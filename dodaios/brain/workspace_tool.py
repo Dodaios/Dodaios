@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dodaios.agentic_ide.workspace_view import VIEW_CHAT, VIEW_GRID
 from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.protocols import ExecutionContext, ToolResult, WorkspaceOrchestrationGateway
+from dodaios.core.workspace_view import VIEW_CHAT, VIEW_GRID
 
 
 def _point_at_jarvis_agent(args: dict, result: dict) -> dict:

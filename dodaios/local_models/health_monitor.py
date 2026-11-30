@@ -196,7 +196,7 @@ def _server_root(cfg: Any) -> str:
     ollama = providers.get("ollama") if isinstance(providers, dict) else None
     override = str(getattr(ollama, "base_url", "") or "")
     if override:
-        from dodaios.plugins.brain.ollama import normalize_server_root
+        from dodaios.core.ollama_endpoint import normalize_server_root
 
         return normalize_server_root(override)
     from dodaios.brain.ollama_pull import server_root
@@ -333,7 +333,7 @@ _PROBE_TOOL = {
 async def _chat_probe(root: str, body: dict[str, Any]) -> dict[str, Any]:
     """One ``/api/chat`` round trip; raises with Ollama's own sentence on refusal."""
     from dodaios.brain import ollama_inventory
-    from dodaios.plugins.brain.ollama import normalize_server_root
+    from dodaios.core.ollama_endpoint import normalize_server_root
 
     root = normalize_server_root(root)
     # The inventory's client factory, so tests drive this through the same

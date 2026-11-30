@@ -6,7 +6,7 @@ German), :func:`schedule_checkin` turns it into one one-shot lead routine
 (``after_delay``) whose only job is a short, warm check-in posted into the
 conversation when the time is up. It is a lead routine like the brief, so
 it runs unattended on the subscription or local seat and never bills a key;
-it is quiet (:data:`~proactive_checks.QUIET_TAG`), so no start card appears,
+it is quiet (:data:`~dodaios.core.proactive_markers.QUIET_TAG`), so no start card appears,
 only the check-in itself.
 
 The post-turn hook (``surface_kits``) calls :func:`note_user_text` with the
@@ -138,7 +138,7 @@ async def schedule_checkin(request: CheckinRequest) -> dict[str, Any]:
     span outside :data:`MIN_MINUTES`..:data:`MAX_MINUTES` and
     ``RuntimeError`` when the society or its scheduler is not running.
     """
-    from dodaios.agent_chat.proactive_checks import QUIET_TAG
+    from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.society.roster import LEAD_AGENT_ID
     from dodaios.society.routines import build_task_spec, create_routine
 

@@ -296,11 +296,11 @@ def _default_model(config: Any, provider: str) -> str:
 
 def _local_root(provider: str, configured: str | None) -> str | None:
     if provider == "ollama":
-        from dodaios.plugins.brain.ollama import default_server_root, normalize_server_root
+        from dodaios.core.ollama_endpoint import default_server_root, normalize_server_root
 
         return normalize_server_root(configured or default_server_root())
     if configured:
-        from dodaios.plugins.brain.ollama import normalize_server_root
+        from dodaios.core.ollama_endpoint import normalize_server_root
 
         return normalize_server_root(configured)
     return None

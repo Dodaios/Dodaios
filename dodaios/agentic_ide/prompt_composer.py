@@ -96,7 +96,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME
+from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
 from .file_index import cached_index
 from .session import MAX_PROMPT_CHARS, sanitize_prompt

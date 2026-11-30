@@ -124,15 +124,13 @@ def _file_name(title: str) -> str:
 
 def outputs_root() -> Path:
     """The archive root new nodes are written to."""
-    from dodaios.core.paths import repo_root
-    from dodaios.missions.isolation.worktree import resolve_outputs_root
+    from dodaios.core.paths import repo_root, resolve_outputs_root
 
     return resolve_outputs_root(repo_root())
 
 
 def _readable_roots() -> tuple[Path, ...]:
-    from dodaios.core.paths import repo_root
-    from dodaios.missions.isolation.worktree import resolve_readable_outputs_roots
+    from dodaios.core.paths import repo_root, resolve_readable_outputs_roots
 
     return resolve_readable_outputs_roots(repo_root())
 

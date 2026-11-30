@@ -536,7 +536,7 @@ def test_the_assistants_lines_carry_the_name_the_user_gave_it() -> None:
 
 
 def test_a_blank_name_falls_back_to_the_neutral_label() -> None:
-    from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME
+    from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 
     out = format_session_plain(_session(), _example_turns(), assistant_name="   ")
     assert f"{DEFAULT_ASSISTANT_NAME}: Einen Augenblick." in out

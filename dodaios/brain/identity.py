@@ -25,8 +25,8 @@ import time
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.brain.assistant_name import DEFAULT_ASSISTANT_NAME, resolve_assistant_name
-from dodaios.core.branding import PRODUCT_NAME
+from dodaios.brain.assistant_name import resolve_assistant_name
+from dodaios.core.branding import DEFAULT_ASSISTANT_NAME, PRODUCT_NAME
 
 log = logging.getLogger(__name__)
 
