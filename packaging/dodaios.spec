@@ -385,7 +385,9 @@ excludes = [
 block_cipher = None
 
 a = Analysis(
-    ["dodaios/__main__.py"],
+    # Absolute like every other path here: PyInstaller resolves a relative
+    # script against this file's folder (packaging/), not the checkout root.
+    [str(PROJECT_ROOT / "dodaios" / "__main__.py")],
     pathex=[str(PROJECT_ROOT)],
     binaries=[],
     datas=datas,
