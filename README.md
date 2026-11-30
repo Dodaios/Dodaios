@@ -28,9 +28,9 @@
 </p>
 
 <p>
-  <a href="#the-idea">The idea</a> ·
-  <a href="#the-loop-at-a-glance">The loop</a> ·
-  <a href="#where-it-stands">Where it stands</a> ·
+  <a href="#what-it-does-today">What it does</a> ·
+  <a href="#how-it-learns">How it learns</a> ·
+  <a href="#what-it-has-learned-so-far">Results</a> ·
   <a href="#install">Install</a> ·
   <a href="#your-plans-and-keys">Your plans</a> ·
   <a href="#documentation">Documentation</a> ·
@@ -53,81 +53,76 @@
 
 </div>
 
-Dodaios is an open-source desktop app built around one assistant. Today it
-briefs your coding agents, follows their work and reports back, on your
-computer and on the plans and keys you already have.
+Dodaios is an open-source desktop app built around one assistant. You talk or
+write to it. It briefs your coding agents, follows their work and reports
+back, on your computer and on the plans and keys you already have.
 
-This page is about where it is going: an assistant that picks its own next
-goals, keeps what worked as skills it can use again, corrects its own
-mistakes, and gets better at getting better. No model is trained for this.
-What improves is everything around the model.
+And it improves itself while you use it. It notices the work you repeat and
+builds a skill for it. It measures on your own past work whether a change
+made it better. It takes back what did not. No model is trained for this:
+what improves is everything around the model.
 
-> **Where this stands.** This is research and building in progress, not a
-> finished system. The part that measures whether a change made the assistant
-> better runs today. Open-ended goals and the level that improves the learning
-> itself are still research. Every part below is marked **today**, **partly**
-> or **vision**.
-
-## The idea
-
-| Pillar | What it means | State |
-| --- | --- | --- |
-| **Its own goals** | The assistant decides what to work on next, from its state, its progress and the gaps it sees. Nobody has to ask. | partly |
-| **Learning to learn** | It does not only collect results. It improves how it works: its strategies, its prompts, its procedures and its checks. | partly |
-| **Skills it keeps, mistakes it corrects** | A solution that held up becomes a skill it can use again. A failure goes back into the next attempt. | partly |
-
-The impulse is the paper
-[Voyager: An Open-Ended Embodied Agent with Large Language Models](https://arxiv.org/abs/2305.16291)
-(2023). Its agent explored a game world with no fixed end, and no model was
-trained for it. It had three parts:
-
-- a **curriculum** that proposed the next task from what the agent could already do;
-- a **skill library** that kept every solution that worked, as code to call again;
-- a **loop** that fed errors and a self-check back into the next attempt.
-
-Dodaios takes these three ideas out of the game and into daily work on a
-computer. Two things change on the way.
-
-1. **Daily work has no scoreboard.** A game says at once whether a task is
-   done. An assistant that judges its own work can talk itself into anything.
-   So Dodaios got the judge first: a benchmark built from your own past work,
-   and a gate that the assistant cannot change.
-2. **The loop itself can improve.** This is the meta level. The assistant
-   should get better at setting goals, at briefing and at checking, and not
-   only at single tasks.
-
-## The loop at a glance
+https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/learning-loop.png" alt="The goal and learning loop: set a goal, act, check, correct, keep what worked. An outer loop, learn to learn, improves the loop itself. A kernel the assistant cannot change judges every change." width="880" />
+  <sub>A real recording at 60 frames a second, played at the speed it was filmed; the waits for the models are cut out. It was recorded with Claude Fable 5.2 and Claude Opus 5.5 through Claude Code. The code change, test runs and commit are real. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>Watch the video</b></a> (MP4, 42 s, 2.5 MB)</sub>
 </p>
 
-- **1 Set a goal** (partly). Today the assistant counts what you do again and
-  again, and decides by itself what would take that work off you: a note, a
-  skill, a routine or an agent. A learning round also decides by itself what
-  to measure and what to try. It does not yet set goals for its own abilities.
-- **2 Act** (today). It works with tools, plugins and skills, and it hands
-  longer work to coding agents.
-- **3 Check** (today, in three areas). Memory recall, the first move on a
-  request and the brief for a coding agent are measured on tasks with a known
-  answer. Every coding run gets a verdict.
-- **4 Correct** (today). Where it has proved to pay, the assistant waits for a
-  coding agent's checks and orders fixes. A learned change that stops paying
-  is taken back by itself. You can undo any change with one click.
-- **5 Keep what worked** (partly). Skills, routines and agents go live on
-  trial and stay only when you use them. After a tool failed and a later call
-  worked, the assistant writes itself a note. Settings that passed the gate
-  stay. Skills and notes are kept today, but not measured yet.
-- **The outer loop: learn to learn** (partly, the rest is vision). Today the
-  gate lets in measured changes to 13 settings of the memory recall, to the
-  standing lines of the prompt, and to how coding agents are steered. The
-  learners that propose these changes are fixed code. An assistant that
-  improves its own learners is the vision.
+## What it does today
+
+Everything in this section is in the release you install.
+
+**It works for you**
+
+| What | How it works today |
+| --- | --- |
+| **Runs your coding agents** | Claude Code, Codex, Cursor CLI and six more, as chat threads and terminals in one window. Four threads side by side, teams of two to eight, on your computer or on your own servers. The assistant writes the brief, follows the work and reports back. |
+| **Talks and listens** | A wake word you choose, spoken conversation, and dictation into any app. |
+| **Uses your computer** | Its own browser, a terminal, computer use, 48 plugins and any MCP server. |
+| **Makes documents** | Docs, slides, sheets, analytics, whiteboards and clips, made from a sentence and edited by hand. |
+| **Remembers** | A memory of you, your people and your projects that you can read and edit. |
+| **Goes with you** | The same conversation in the phone app, in Telegram and in Slack. |
+
+**It improves itself**
+
+| What | How it works today |
+| --- | --- |
+| **It sets its own goals** | It counts what you ask for again and again, for example the same request on three days. Then it decides by itself what would take that work off you, and builds it: a note, a skill, a routine or an agent. Nobody has to ask, and no card waits for your approval. |
+| **It tries what it built** | A build goes live on trial, marked as built by Dodaios. It stays only when you use it. One click takes it back. |
+| **It learns to learn** | While you are away, a learning round runs, also with the window closed. It makes tasks with a known answer from your merged pull requests, your memory and your messages. Then it tries changes to itself: 13 settings of its memory recall, the standing lines of its prompt, and the way it steers coding agents. |
+| **It measures before it changes** | A change goes in only when it is better, or as good and cheaper, on tasks that no learner has seen. Later rounds check it again on other tasks and take it back when it no longer pays. |
+| **It corrects its mistakes** | When a tool failed and a later call worked, it writes itself a note for the next time. Every order it gives a coding agent gets a verdict: how the run ended, whether it weakened a check, whether the change landed. |
+| **It shows its work** | The **Self-improvement** page lists every change it made to itself, with the measurement that let it in. You have two controls: **Stop** and **Take back**. |
+
+## How it learns
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/learning-loop.png" alt="The goal and learning loop of Dodaios. Five steps in a circle: set a goal, act, check, correct, keep what worked. In the middle the outer loop, learn to learn, reaches every step. Below it the judge, a kernel the assistant cannot change." width="880" />
+</p>
+
+1. **Set a goal.** The assistant picks its next piece of work from what it
+   sees: a request you keep repeating, an area with too few tasks to decide
+   on, a setting that has not been tried.
+2. **Act.** It works with tools, plugins and skills, and it hands longer work
+   to coding agents.
+3. **Check.** Tests, a judge and its own benchmark say whether it worked. The
+   benchmark has a check for memory recall, for the first move on a request,
+   and for the brief a coding agent gets.
+4. **Correct.** It can wait for a coding agent's checks and order fixes. It
+   turns that on for a kind of work only after it measured that more runs
+   pass. A learned change that stops paying is taken back by itself.
+5. **Keep what worked.** A solution that held up stays as a skill, a routine,
+   a note or a setting, and the next goal builds on it.
+
+**Learn to learn** is the loop around these steps. It does not solve a task.
+It changes how the assistant works on every later task: how much of its
+memory it brings up, which lines its prompt carries, how long it waits for a
+coding agent's checks.
 
 ## How the parts fit
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/system-overview.png" alt="How the parts fit. Works today: you, the assistant, the work, the record, the benchmark, the gate, the registry, what it has learned, and the learners. Benchmark, gate and registry are a kernel the assistant cannot change. Vision, in research: its own goals, lessons and skills, learning to learn, and a wider reach." width="880" />
+  <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/system-overview.png" alt="How the parts of Dodaios fit. You ask the assistant, it hands work to coding agents and tools, every turn and run is recorded, a benchmark is built from your own past work, learners propose changes, a gate measures them, a registry applies them on trial with an undo, and the assistant runs on what it learned. Benchmark, gate and registry are a kernel the assistant cannot change." width="880" />
 </p>
 
 - **Learners propose, the kernel decides.** The assistant cannot edit the
@@ -137,78 +132,81 @@ computer. Two things change on the way.
   assistant as it ships, on the same tasks, with the same model. The
   difference is the *learned advantage*. A new model moves both sides alike,
   so it cannot pass as learning.
-- **The tasks come from your own work**: your merged pull requests, your
-  memory and your messages. A task that a learner has seen is never a task
-  the assistant is graded on.
+- **The tasks come from your own work.** Each task falls into one of four
+  fixed groups: one to practise on, one to decide on, one to check again, and
+  one that is only reported. A task a learner has seen is never a task the
+  assistant is graded on.
 - **A measurement, not an approval.** A change that can be measured needs
   nobody's yes, and no yes can replace a measurement. A change that cannot be
   measured is not applied. Changes to who the assistant is, or to how it is
-  judged, wait for you. You can always stop and undo.
+  judged, wait for you.
+- **Every change can be undone.** The registry keeps the exact text from
+  before each change, and the evidence it was let in on.
 - **On your computer, and it survives updates.** What it learned is in SQLite
   files in the data directory. Tasks from your memory are made with the model
   your assistant already answers on, on its subscription or a local model,
   never on a key that bills per token.
 
-## Where it stands
+The details are in
+[Self-improvement](https://github.com/Dodaios/Dodaios/blob/main/docs/self-improvement.md),
+[Self-building loop](https://github.com/Dodaios/Dodaios/blob/main/docs/self-build.md),
+[Safe self-improvement](https://github.com/Dodaios/Dodaios/blob/main/docs/self-change.md)
+and
+[Coding run verification](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md).
 
-| Part | State | What exists |
-| --- | --- | --- |
-| The judge: benchmark, gate, registry, learning rounds | today | Runs while you are away, also with the window closed. A page in the app shows every change with its numbers. [How it works](https://github.com/Dodaios/Dodaios/blob/main/docs/self-improvement.md) |
-| A verdict for every coding run | today | Which model and tool, how it ended, whether it weakened a check, whether it landed. [Coding run verification](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md) |
-| Measured learning | today, narrow | Three areas: memory recall, the first move, the brief for a coding agent. |
-| Self-built skills, routines, agents and notes | today, not measured | They go live on trial and stay by use. [Self-building loop](https://github.com/Dodaios/Dodaios/blob/main/docs/self-build.md) |
-| Every self-change recorded, with an exact undo | today | [Safe self-improvement](https://github.com/Dodaios/Dodaios/blob/main/docs/self-change.md) |
-| Lessons from failed runs, measured skills | next | Planned as learners. Not in the app yet. |
-| Changes to its own code | paused | The loop only watches until a code change can be measured. |
-| Open-ended goals of its own | vision | Research. The open question: how does an assistant propose a goal whose success it can check? |
-| The meta level: improving the learners | vision | Research. |
+## What it has learned so far
 
-First numbers, small on purpose: in five learning rounds on a copy of the
-maintainer's own data (24 November 2026) the gate let in two changes and
-turned one down. The learned advantage on 36 sealed tasks went from 0 to
-+11.1 points, and the memory text added to a message fell from 112 to 43
-tokens on average. That is one computer and one area. It shows that the loop
-closes. It does not show how far it carries.
+The numbers are from the maintainer's own installation, five learning rounds
+from 25 to 29 November 2026:
 
-**What comes next**
+- The rounds built the tasks themselves, from the maintainer's memory,
+  messages and merged pull requests.
+- One change passed the gate and stayed: the memory recall now needs a
+  minimum match before it shows a memory. It was as good on 54 tasks and
+  31 % cheaper.
+- On 35 tasks that are only reported, the assistant as it is now scored
+  14.3 points above the assistant as it ships. The range is -5.5 to +32.0, so
+  a gain in quality is not proven yet. The saving is: on the same tasks the
+  memory text added to a message fell from 143 to 122 tokens.
+- The first move and the brief have a check, but too few tasks from real use
+  to decide on yet.
 
-1. Lessons from failed runs, each one measured before it stays.
-2. A check for coding tasks. The tasks from past pull requests are stored;
-   nothing measures them yet.
-3. Checks for whole turns and for answers, the second by a blind jury of
-   other model families.
-4. Skills that are revised by a measurement, not only kept by use.
-5. The meta level, and goals the assistant sets for its own abilities.
+You can run the loop yourself, without the app, from a source checkout:
 
-**Try it and follow along**
+```bash
+python -m dodaios.rsi.bench                        # the seed benchmark, the same numbers on every computer
+python -m dodaios.rsi.night --sandbox --nights 3   # three learning rounds in a throwaway installation
+```
 
-- In the app, open **Self-improvement** in the workspace: the state, the
-  learned advantage per area, every change with its measurement, and
-  **Take back**.
-- From a source checkout, the loop runs without the app:
+## Where the idea comes from
 
-  ```bash
-  python -m dodaios.rsi.bench                        # the seed benchmark, the same numbers on every computer
-  python -m dodaios.rsi.night --sandbox --nights 3   # three learning rounds in a throwaway installation
-  ```
+The impulse is the paper
+[Voyager: An Open-Ended Embodied Agent with Large Language Models](https://arxiv.org/abs/2305.16291)
+(2023). Its agent explored a game world with no fixed end, and no model was
+trained for it. It had a curriculum that proposed the next task, a library
+that kept every solution that worked, and a loop that fed errors back into
+the next attempt.
 
-- The work is tracked in
-  [issue #1921](https://github.com/Dodaios/Dodaios/issues/1921). Questions
-  and ideas go to [Discord](https://discord.gg/x7USduHxbc).
+Dodaios takes these three ideas out of the game and into daily work on a
+computer, and adds two things. A game says at once whether a task is done;
+daily work has no scoreboard. So Dodaios has a judge: a benchmark built from
+your own past work, and a gate the assistant cannot change. And the loop
+itself is something to improve, which is what "learning to learn" means here.
 
-## What you can use today
+## Not built yet
 
-https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
+- Goals for its own abilities. Today its goals come from your repeated work
+  and from what its benchmark lacks.
+- Lessons from failed runs, each one measured before it stays.
+- A measurement for coding tasks. The tasks from your past pull requests are
+  stored; nothing runs them yet.
+- Skills that are revised by a measurement. Today a skill stays by use.
+- Learners that improve themselves. Today the learners are fixed code.
+- Changes to its own code. That part only watches until a code change can be
+  measured.
 
-<p align="center">
-  <sub>A real recording at 60 frames a second, played at the speed it was filmed; the waits for the models are cut out. It was recorded with Claude Fable 5.2 and Claude Opus 5.5 through Claude Code. The code change, test runs and commit are real. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>Watch the video</b></a> (MP4, 42 s, 2.5 MB)</sub>
-</p>
-
-One assistant that you name and talk to by voice or chat. It runs your coding
-agents side by side, makes docs, decks, sheets and whiteboards, and keeps a
-memory you can read. The
-[feature tour](https://github.com/Dodaios/Dodaios/blob/main/docs/feature-tour.md)
-shows every part on one page.
+The work is tracked in
+[issue #1921](https://github.com/Dodaios/Dodaios/issues/1921).
 
 ## Install
 
@@ -293,9 +291,10 @@ Claude plan. Your use of each service follows that service's own terms.
   asks. In an asking mode, moving money, handling credentials, permanent
   deletion and first contact with someone new always wait for your yes.
   [Safety and approvals](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md)
-- **Not finished.** Besides the research above: phone calls need your own
-  Twilio number and are an early preview, most plugins still carry a Preview
-  badge, and the phone app is a web app that your computer serves.
+- **Previews.** Phone calls need your own Twilio number and are an early
+  preview. Most plugins still carry a Preview badge. The phone app is a web
+  app that your computer serves. In Slack only the owner of the Slack app
+  gets answers.
 
 ## Documentation
 
