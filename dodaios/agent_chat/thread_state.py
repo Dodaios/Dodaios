@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
@@ -45,24 +46,6 @@ _MAX_ENTRIES: Final[int] = 1000
 
 _MAX_LABEL: Final[int] = 160
 _MAX_TASKS: Final[int] = 8
-
-#: The events the state is read from.
-STATE_KINDS: Final[tuple[str, ...]] = (
-    "turn_started",
-    "turn_finished",
-    "background_wait",
-    "tool_call",
-    "tool_result",
-    "assistant_text",
-    "reasoning",
-    "question_required",
-    "question_resolved",
-    "plan_ready",
-    "plan_resolved",
-    "credential_required",
-    "credential_resolved",
-    CLEARED_KIND,
-)
 
 #: A shell that only carries the real command, as in ``bash -lc '...'``.
 _SHELL_WRAPPER = re.compile(
@@ -173,53 +156,68 @@ class _Fold:
 
     def feed(self, event: dict[str, Any]) -> None:
         self.seq = int(event["seq"])
-        kind = event["kind"]
         payload = event["payload"]
-        at_ms = int(event["ts_ms"])
         if payload.get("agent_id"):
             return  # a sub-agent's own events say nothing about the main agent
-        if kind in ("turn_started", CLEARED_KIND):
-            self._reset()
-            self.whole = True
-        elif kind == "tool_call":
-            self._commands.started(
-                str(payload.get("call_id") or ""),
-                str(payload.get("name") or ""),
-                payload.get("input"),
-                at_ms,
-            )
-        elif kind == "tool_result":
-            self._commands.ended(str(payload.get("call_id") or ""), at_ms)
-        elif kind == "reasoning":
-            self._commands.spoke()
-        elif kind == "assistant_text":
-            self._commands.spoke()
-            self._said = str(payload.get("text") or "") or self._said
-        elif kind == "background_wait":
-            tasks = payload.get("tasks")
-            names = [_label(task) for task in tasks] if isinstance(tasks, list) else []
-            self._background = [name for name in names if name][:_MAX_TASKS]
-        elif kind == "question_required":
-            # A live card is the service's to tell; this one outlives its turn.
-            if payload.get("deferred"):
-                self._question = str(payload.get("question_id") or "")
-        elif kind == "question_resolved":
-            if str(payload.get("question_id") or "") == self._question:
-                self._question = ""
-        elif kind == "plan_ready":
-            self._plan = True
-        elif kind == "plan_resolved":
-            self._plan = False
-        elif kind == "credential_required":
-            expires = payload.get("expires_ms")
-            self._credentials[str(payload.get("request_id") or "")] = int(expires or 0)
-        elif kind == "credential_resolved":
-            self._credentials.pop(str(payload.get("request_id") or ""), None)
-        elif kind == "turn_finished" and not self._outcome:
-            # The first end of a turn stands (``AgentChatStore.turn_terminal``).
-            self._outcome = str(payload.get("status") or "")
-            self._background = []
-            self._commands = OpenCommands()
+        step = _STEPS.get(event["kind"])
+        if step is not None:
+            step(self, payload, int(event["ts_ms"]))
+
+    def _starts_over(self, _payload: dict[str, Any], _at_ms: int) -> None:
+        self._reset()
+        self.whole = True
+
+    def _call(self, payload: dict[str, Any], at_ms: int) -> None:
+        self._commands.started(
+            str(payload.get("call_id") or ""),
+            str(payload.get("name") or ""),
+            payload.get("input"),
+            at_ms,
+        )
+
+    def _result(self, payload: dict[str, Any], at_ms: int) -> None:
+        self._commands.ended(str(payload.get("call_id") or ""), at_ms)
+
+    def _thinks(self, _payload: dict[str, Any], _at_ms: int) -> None:
+        self._commands.spoke()
+
+    def _writes(self, payload: dict[str, Any], _at_ms: int) -> None:
+        self._commands.spoke()
+        self._said = str(payload.get("text") or "") or self._said
+
+    def _waits(self, payload: dict[str, Any], _at_ms: int) -> None:
+        tasks = payload.get("tasks")
+        names = [_label(task) for task in tasks] if isinstance(tasks, list) else []
+        self._background = [name for name in names if name][:_MAX_TASKS]
+
+    def _asks(self, payload: dict[str, Any], _at_ms: int) -> None:
+        # A live card is the service's to tell; this one outlives its turn.
+        if payload.get("deferred"):
+            self._question = str(payload.get("question_id") or "")
+
+    def _answered(self, payload: dict[str, Any], _at_ms: int) -> None:
+        if str(payload.get("question_id") or "") == self._question:
+            self._question = ""
+
+    def _plans(self, _payload: dict[str, Any], _at_ms: int) -> None:
+        self._plan = True
+
+    def _decided(self, _payload: dict[str, Any], _at_ms: int) -> None:
+        self._plan = False
+
+    def _needs_secret(self, payload: dict[str, Any], _at_ms: int) -> None:
+        expires = payload.get("expires_ms")
+        self._credentials[str(payload.get("request_id") or "")] = int(expires or 0)
+
+    def _got_secret(self, payload: dict[str, Any], _at_ms: int) -> None:
+        self._credentials.pop(str(payload.get("request_id") or ""), None)
+
+    def _ends(self, payload: dict[str, Any], _at_ms: int) -> None:
+        if self._outcome:
+            return  # The first end of a turn stands (``AgentChatStore.turn_terminal``).
+        self._outcome = str(payload.get("status") or "")
+        self._background = []
+        self._commands = OpenCommands()
 
     def state(self, *, running: bool, now: int) -> ThreadState:
         if running:
@@ -238,6 +236,27 @@ class _Fold:
         if self._outcome == "done" and asks_in_words(self._said):
             return "reply"
         return ""
+
+
+_STEPS: Final[dict[str, Callable[[_Fold, dict[str, Any], int], None]]] = {
+    "turn_started": _Fold._starts_over,
+    CLEARED_KIND: _Fold._starts_over,
+    "turn_finished": _Fold._ends,
+    "background_wait": _Fold._waits,
+    "tool_call": _Fold._call,
+    "tool_result": _Fold._result,
+    "assistant_text": _Fold._writes,
+    "reasoning": _Fold._thinks,
+    "question_required": _Fold._asks,
+    "question_resolved": _Fold._answered,
+    "plan_ready": _Fold._plans,
+    "plan_resolved": _Fold._decided,
+    "credential_required": _Fold._needs_secret,
+    "credential_resolved": _Fold._got_secret,
+}
+
+#: The events the state is read from.
+STATE_KINDS: Final[tuple[str, ...]] = tuple(_STEPS)
 
 
 @dataclass(slots=True)
