@@ -116,9 +116,9 @@ function useSimColours(hostRef: RefObject<HTMLElement | null>): SimColours {
     plate: tokens.plate,
     fields: {
       building: tokens.accent,
-      // The board's own colours for its two middle columns.
-      checks: dark ? "#f778ba" : "#bf3989",
-      review: dark ? "#f0883e" : "#bc4c00",
+      // The board's own colour for Waiting.
+      waiting: dark ? "#f778ba" : "#bf3989",
+      needs: tokens.warning,
       ready: tokens.success,
       // GitHub's colour for merged work.
       finished: dark ? "#a371f7" : "#8250df",
@@ -200,6 +200,7 @@ interface FigureProps {
 /** The ring under a figure says what its agent is doing, in the colours of the name tag's dot. */
 function ringColourFor(activity: BoardActivity, colours: SimColours): string | null {
   if (activity === "working") return colours.fields.building;
+  if (activity === "waiting") return colours.fields.waiting;
   if (activity === "attention") return colours.attention;
   if (activity === "failed") return colours.danger;
   return null;
@@ -207,6 +208,7 @@ function ringColourFor(activity: BoardActivity, colours: SimColours): string | n
 
 const DOT_CLASS: Record<BoardActivity, string> = {
   working: "bg-accent",
+  waiting: "bg-[#bf3989] dark:bg-[#f778ba]",
   attention: "bg-warning",
   failed: "bg-destructive",
   idle: "bg-muted-foreground/50",

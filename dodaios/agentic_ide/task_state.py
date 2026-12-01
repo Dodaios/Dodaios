@@ -10,16 +10,22 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
 from . import agent_transcript
 
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from .claude_waits import ClaudeWaits
+
 MAX_TAIL_BYTES = 512_000
 FRESH_S = 6.0
+#: States a turn's timing record does not overrule.
+_UNSETTLED = frozenset({"stopped", "failed", "asking"})
 
 
 @dataclass(frozen=True)
@@ -32,6 +38,8 @@ class Evidence:
     # no turn (an empty Enter, a slash command) after a finished one apart
     # from a pane with no history at all.
     before: str = ""
+    # What the agent has open, for a CLI whose record tells (Claude Code).
+    waits: ClaudeWaits | None = None
 
 
 _readings: dict[tuple, Evidence] = {}
@@ -54,6 +62,38 @@ def evidence(term: Any, *, now: float | None = None) -> Evidence | None:
         return None
     moment = time.time() if now is None else now
     return item if 0 <= moment - item.checked_at <= FRESH_S else Evidence(checked_at=moment)
+
+
+def waiting_on(term: Any, activity: str, *, now: float | None = None) -> list[str]:
+    """What the pane's agent waits for while it neither works nor is done.
+
+    ``activity`` is the pane's reading. A pane at rest can have background
+    tasks that wake its agent again; a pane at work can sit out one long
+    command. Empty for a CLI whose record tells neither.
+    """
+    moment = time.time() if now is None else now
+    item = evidence(term, now=moment)
+    if item is None or item.waits is None:
+        return []
+    now_ms = int(moment * 1000)
+    if activity == "waiting" and item.state == "completed":
+        return item.waits.background(now_ms)
+    if activity == "working" and item.state == "working":
+        return item.waits.commands(now_ms)
+    return []
+
+
+def row_activity(term: Any) -> dict[str, Any]:
+    """The part of a pane's list row that says what its agent does."""
+    from .activity import has_work_behind_it
+
+    reading = term.reading()
+    return {
+        "activity": reading.activity,
+        "activity_since": reading.since,
+        "worked": has_work_behind_it(term),
+        "waiting_on": waiting_on(term, reading.activity),
+    }
 
 
 def transition(agent: str, row: dict) -> tuple[str, float] | None:
@@ -113,6 +153,59 @@ def transition(agent: str, row: dict) -> tuple[str, float] | None:
     return None
 
 
+def _tail_rows(path: Path, size: int) -> Iterator[dict | None]:
+    """The records at the end of a transcript; None for a line that is no JSON.
+
+    A bounded tail is enough: tool progress keeps a task working even when its
+    start marker lies outside the window. No marker -> unknown.
+    """
+    with path.open("rb") as handle:
+        if size > MAX_TAIL_BYTES:
+            handle.seek(size - MAX_TAIL_BYTES)
+            handle.readline()
+        for raw in handle:
+            try:
+                row = json.loads(raw)
+            except (ValueError, UnicodeDecodeError):
+                # a half-written last line is expected while the writer runs
+                yield None
+                continue
+            if isinstance(row, dict):
+                yield row
+
+
+def _fold(
+    agent: str, rows: Iterable[dict | None], submitted_at: float, now: float
+) -> Evidence:
+    """The lifecycle evidence a transcript's records add up to."""
+    result = Evidence(checked_at=now)
+    before = ""
+    waits: ClaudeWaits | None = None
+    if agent == "claude":
+        from .claude_waits import ClaudeWaits as Waits
+
+        waits = Waits()
+    for row in rows:
+        if row is None:
+            result, before = Evidence(checked_at=now), ""
+            continue  # The writer may not have completed its last JSON line.
+        if waits is not None:
+            waits.feed(row)
+        # Timing bookkeeping must not turn a cancellation or an unanswered
+        # question into a successful turn boundary.
+        timing = agent == "claude" and row.get("subtype") == "turn_duration"
+        if timing and row.get("type") == "system" and result.state in _UNSETTLED:
+            continue
+        change = transition(agent, row)
+        if not change or not 0 < change[1] <= time.time():
+            continue
+        if change[1] >= submitted_at:
+            result = Evidence(*change, checked_at=now)
+        elif not (timing and before in _UNSETTLED):
+            before = change[0]
+    return replace(result, before=before, waits=waits)
+
+
 def _read(key: tuple, now: float) -> Evidence:
     from .session import account_home
 
@@ -131,42 +224,7 @@ def _read(key: tuple, now: float) -> Evidence:
         signature = (str(path), stat.st_mtime_ns, stat.st_size)
         if cached and cached[0] == signature:
             return replace(cached[1], checked_at=now)
-        result = Evidence(checked_at=now)
-        before = ""
-        # A bounded tail is enough: tool progress keeps a task working even
-        # when its start marker lies outside the window. No marker -> unknown.
-        with path.open("rb") as handle:
-            if stat.st_size > MAX_TAIL_BYTES:
-                handle.seek(stat.st_size - MAX_TAIL_BYTES)
-                handle.readline()
-            for raw in handle:
-                try:
-                    row = json.loads(raw)
-                except (ValueError, UnicodeDecodeError):
-                    # a half-written last line is expected while the writer runs
-                    result, before = Evidence(checked_at=now), ""
-                    continue  # The writer may not have completed its last JSON line.
-                if not isinstance(row, dict):
-                    continue
-                if (
-                    agent == "claude" and row.get("type") == "system"
-                    and row.get("subtype") == "turn_duration"
-                    and result.state in {"stopped", "failed", "asking"}
-                ):
-                    # Timing bookkeeping must not turn a cancellation or an
-                    # unanswered question into a successful turn boundary.
-                    continue
-                change = transition(agent, row)
-                if not change or not 0 < change[1] <= time.time():
-                    continue
-                if change[1] >= float(submitted_at or 0):
-                    result = Evidence(*change, checked_at=now)
-                elif not (
-                    agent == "claude" and row.get("subtype") == "turn_duration"
-                    and before in {"stopped", "failed", "asking"}
-                ):
-                    before = change[0]
-        result = replace(result, before=before)
+        result = _fold(agent, _tail_rows(path, stat.st_size), float(submitted_at or 0), now)
         _files[key] = (signature, result)
         return result
     except (OSError, ValueError, TypeError):

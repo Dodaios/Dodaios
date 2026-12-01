@@ -9365,12 +9365,10 @@
       },
       "columns": {
         "building": "In Arbeit",
-        "checks": "Prüfungen",
-        "review": "Im Review",
-        "ready": "Bereit"
+        "waiting": "Wartet",
+        "needs": "Braucht dich",
+        "ready": "Fertig"
       },
-      "active_count": "{count} arbeiten",
-      "resting": "Ruhend · {count}",
       "view": {
         "aria": "Agenten anzeigen als",
         "board": "Board",
@@ -9383,9 +9381,9 @@
       },
       "column_empty": {
         "building": "Kein Agent arbeitet gerade.",
-        "checks": "Es laufen keine Prüfungen.",
-        "review": "Nichts wartet auf ein Review.",
-        "ready": "Nichts ist bereit zum Mergen."
+        "waiting": "Kein Agent wartet gerade.",
+        "needs": "Nichts braucht dich.",
+        "ready": "Noch kein Agent ist fertig."
       },
       "status": {
         "working": "Arbeitet",
@@ -9402,7 +9400,14 @@
         "mergeable": "Bereit zum Mergen",
         "queued": "In der Merge-Warteschlange",
         "merged": "Gemergt",
-        "closed": "Geschlossen"
+        "closed": "Geschlossen",
+        "waiting": "Wartet",
+        "waiting_for": "Wartet: {task}",
+        "waiting_for_many": "Wartet auf {count} Aufgaben",
+        "needs_plan": "Plan zum Prüfen",
+        "needs_access": "Braucht Zugang",
+        "auto_merge": "Wird automatisch gemergt",
+        "open": "Pull Request offen"
       },
       "finished": "Abgeschlossen",
       "show_older": "{count} ältere anzeigen",

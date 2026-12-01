@@ -208,6 +208,15 @@ scan). `duplicates` finds copy-pasted blocks of 12+ identical normalized lines a
 lists the biggest pairs. The frontend keeps `strict` on; `noUncheckedIndexedAccess`
 is off because it reports about 4,200 errors.
 
+`package-interfaces` (`check_package_interfaces.py`, about 4 s) follows the same rules for
+imports that cross a top-level package of `dodaios/` and reach a private module (a path
+segment starting with one underscore) or a private name. Module-level and function-level
+imports are kept apart, and `TYPE_CHECKING` imports and tests are left out. Import the
+public name from the package instead; the packages with a declared interface list it in
+`__all__` (lazy names in `_LAZY`, resolved by `dodaios.lazy_attr`, so importing the package
+loads nothing more). The same gate checks that every name in those `__all__` lists
+resolves, without starting the app. `--survey` prints which packages import which.
+
 ### Model-text snapshots
 
 `tests/unit/model_texts/` renders every text a model reads (the lead's system

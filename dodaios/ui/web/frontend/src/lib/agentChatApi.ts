@@ -181,6 +181,15 @@ export interface AgentChatSession {
   /** Open question cards the coding agent waits on an answer for. Absent on an older backend. */
   pending_questions?: string[];
   /**
+   * What a running agent waits for while it does nothing itself: background
+   * tasks, or one long command. Empty while it works. Absent on an older backend.
+   */
+  waiting_on?: string[];
+  /** Why the thread cannot go on without the person; "" when it can. */
+  needs?: "" | "question" | "plan" | "credential" | "failed" | "reply";
+  /** How the last turn ended (done, error, cancelled); "" while one runs or before the first. */
+  outcome?: string;
+  /**
    * The name the coding CLI gave this conversation itself (Claude Code's
    * session title, Codex's thread name) — set on the IDE's own sessions while
    * the stored title is still the first message's; absent otherwise.

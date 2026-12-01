@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+import dodaios  # the lazy-export helpers; a name import would read as a layer violation
 
 log = logging.getLogger(__name__)
 
@@ -46,4 +48,52 @@ def detect_platform() -> PlatformName:
     return "linux"
 
 
-__all__ = ["PlatformName", "detect_platform"]
+__all__ = [
+    "PlatformName",
+    "detect_platform",
+    "PermissionId",
+    "PermissionState",
+    "agent_detail_for",
+    "detect_capabilities",
+    "display_present",
+    "exclude_hwnd_from_capture",
+    "get_permission_service",
+    "has_hotkey",
+    "is_wayland",
+    "resolve_primary_monitor",
+    "user_detail_for",
+]
+
+if TYPE_CHECKING:
+    from dodaios.platform.capabilities import detect_capabilities
+    from dodaios.platform.capture_exclusion import exclude_hwnd_from_capture
+    from dodaios.platform.monitors import resolve_primary_monitor
+    from dodaios.platform.permission_service import (
+        agent_detail_for,
+        get_permission_service,
+        user_detail_for,
+    )
+    from dodaios.platform.permissions import PermissionId, PermissionState
+    from dodaios.platform.probes import display_present, has_hotkey, is_wayland
+
+_LAZY: dict[str, str] = {
+    "PermissionId": "permissions",
+    "PermissionState": "permissions",
+    "agent_detail_for": "permission_service",
+    "detect_capabilities": "capabilities",
+    "display_present": "probes",
+    "exclude_hwnd_from_capture": "capture_exclusion",
+    "get_permission_service": "permission_service",
+    "has_hotkey": "probes",
+    "is_wayland": "probes",
+    "resolve_primary_monitor": "monitors",
+    "user_detail_for": "permission_service",
+}
+
+
+def __getattr__(name: str) -> Any:
+    return dodaios.lazy_attr(__name__, _LAZY, name)
+
+
+def __dir__() -> list[str]:
+    return dodaios.lazy_names(__name__, _LAZY)

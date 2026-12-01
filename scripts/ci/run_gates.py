@@ -64,6 +64,7 @@ def _gates(base: str) -> list[Gate]:
         Gate("frontend-escapes", ((PY, ci + "check_frontend_escapes.py"),)),
         Gate("duplicates", ((PY, ci + "check_duplicates.py"),)),
         Gate("layers", ((PY, ci + "check_layers.py"),)),
+        Gate("package-interfaces", ((PY, ci + "check_package_interfaces.py"),)),
         Gate("webgl-contexts", ((PY, ci + "check_webgl_contexts_released.py"),)),
         Gate("plugin-auth-contract", ((PY, ci + "check_plugin_auth_contract.py"),)),
         Gate(

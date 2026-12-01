@@ -130,6 +130,11 @@ def _default_token_provider() -> str | None:
     return tokens.access if tokens is not None else None
 
 
+def is_connected() -> bool:
+    """Whether a Slack token is stored; the token itself stays in this module."""
+    return bool(_default_token_provider())
+
+
 async def _default_refresher(observed_access_token: str | None = None) -> bool:
     """Refresh the stored Slack token in place. Returns True on success.
 

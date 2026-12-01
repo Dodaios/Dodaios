@@ -9365,12 +9365,10 @@
       },
       "columns": {
         "building": "En construcción",
-        "checks": "Comprobaciones",
-        "review": "En revisión",
+        "waiting": "En espera",
+        "needs": "Te necesita",
         "ready": "Listo"
       },
-      "active_count": "{count} trabajando",
-      "resting": "Inactivos · {count}",
       "view": {
         "aria": "Mostrar los agentes como",
         "board": "Tablero",
@@ -9382,10 +9380,10 @@
         "unavailable": "Este equipo no puede dibujar la vista 3D. El tablero muestra los mismos agentes."
       },
       "column_empty": {
-        "building": "Ningún agente está construyendo.",
-        "checks": "No hay comprobaciones en curso.",
-        "review": "Nada espera una revisión.",
-        "ready": "Nada está listo para fusionar."
+        "building": "Ningún agente está trabajando.",
+        "waiting": "Ningún agente está esperando.",
+        "needs": "Nada te necesita.",
+        "ready": "Ningún agente ha terminado todavía."
       },
       "status": {
         "working": "Trabajando",
@@ -9402,7 +9400,14 @@
         "mergeable": "Se puede fusionar",
         "queued": "En la cola de fusión",
         "merged": "Fusionado",
-        "closed": "Cerrado"
+        "closed": "Cerrado",
+        "waiting": "En espera",
+        "waiting_for": "En espera: {task}",
+        "waiting_for_many": "Espera {count} tareas",
+        "needs_plan": "Plan por revisar",
+        "needs_access": "Necesita acceso",
+        "auto_merge": "Se fusiona automáticamente",
+        "open": "Pull request abierta"
       },
       "finished": "Terminados",
       "show_older": "Mostrar {count} más antiguos",
