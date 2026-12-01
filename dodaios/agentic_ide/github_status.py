@@ -60,6 +60,7 @@ query($owner: String!, $name: String!, $number: Int!) {
 _FRAGMENTS = """
 fragment PR on PullRequest {
   id number url title state isDraft isInMergeQueue headRefName headRefOid createdAt
+  autoMergeRequest { enabledAt }
   additions deletions
   locked mergeable mergeStateStatus reviewDecision
   headRepository { nameWithOwner }
@@ -193,6 +194,8 @@ class BranchStatus:
     ci_stale: bool = False
     merge_status: str = ""
     review: str = ""
+    # GitHub merges it by itself once everything it requires is met.
+    auto_merge: bool = False
     locked: bool = False
     # The pull request's title and its size in changed lines.
     title: str = ""
@@ -313,6 +316,7 @@ def _describe(status: BranchStatus, pr: dict[str, Any]) -> None:
     status.url = str(pr["url"])
     status.merge_status = str(pr.get("mergeStateStatus") or "UNKNOWN").lower()
     status.review = str(pr.get("reviewDecision") or "").lower()
+    status.auto_merge = bool(pr.get("autoMergeRequest"))
     status.locked = bool(pr.get("locked"))
     status.title = str(pr.get("title") or "")
     status.additions = int(pr.get("additions") or 0)

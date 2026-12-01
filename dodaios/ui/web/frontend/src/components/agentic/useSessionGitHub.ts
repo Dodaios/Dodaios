@@ -18,6 +18,8 @@ export interface SessionGitHubStatus {
   ci_stale: boolean;
   merge_status?: string;
   review?: string;
+  /** GitHub merges it by itself once everything it requires is met. Absent from an older backend. */
+  auto_merge?: boolean;
   locked?: boolean;
   /** The pull request's title and size in changed lines. Absent from an older backend. */
   title?: string;

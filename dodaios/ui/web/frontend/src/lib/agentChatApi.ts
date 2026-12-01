@@ -3,34 +3,9 @@
 // one-to-one; nothing here decides behaviour.
 import type { ProviderHealth } from "./providerHealth";
 import { createHistoryRequests } from "@/lib/historyRequests";
+import type { CuratedModel, ModelSpeed } from "@/lib/curatedModel";
 
-/** One speed tier of a coding CLI's model ("" is always the standard speed). */
-export interface ModelSpeed {
-  id: string;
-  label: string;
-  note?: string;
-}
-
-export interface CuratedModel {
-  id: string;
-  label: string;
-  /**
-   * The effort levels this model takes when narrower than the provider's
-   * ladder (agy's Pro: low/high; its Claude models: none). Absent = the
-   * provider ladder applies; [] = no effort pick for this model.
-   */
-  efforts?: string[];
-  /** A short note for the picker's hint ("retires 2026-08-31"). */
-  note?: string;
-  /**
-   * The speed tiers this model offers on the signed-in account (Claude
-   * Code's fast mode, Codex's Fast / Ultrafast). Absent = no speed pick.
-   */
-  speeds?: ModelSpeed[];
-  /** Catalog capabilities; absent/null means unknown, not unsupported. */
-  tools?: boolean | null;
-  vision?: boolean | null;
-}
+export type { CuratedModel, ModelSpeed };
 
 export interface PermissionModeOption {
   id: string;
@@ -100,6 +75,8 @@ export interface AgentChatCatalog {
   default_cwd: string;
   shell: string;
   selection?: ChatSelection | null;
+  /** A coding CLI is still listing its models: read the catalog again shortly. */
+  models_loading?: boolean;
   /**
    * The backend takes a plan's review (edits, comments) with the card's
    * answer. Absent on a backend older than this window: the plan is then read
@@ -203,6 +180,15 @@ export interface AgentChatSession {
   pending_approvals?: string[];
   /** Open question cards the coding agent waits on an answer for. Absent on an older backend. */
   pending_questions?: string[];
+  /**
+   * What a running agent waits for while it does nothing itself: background
+   * tasks, or one long command. Empty while it works. Absent on an older backend.
+   */
+  waiting_on?: string[];
+  /** Why the thread cannot go on without the person; "" when it can. */
+  needs?: "" | "question" | "plan" | "credential" | "failed" | "reply";
+  /** How the last turn ended (done, error, cancelled); "" while one runs or before the first. */
+  outcome?: string;
   /**
    * The name the coding CLI gave this conversation itself (Claude Code's
    * session title, Codex's thread name) — set on the IDE's own sessions while

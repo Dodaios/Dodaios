@@ -79,6 +79,7 @@ export function AgentModelPicker({
   lockedProvider,
   subagentModel = "",
   onPick,
+  onOpen,
 }: {
   providers: ProviderOption[];
   liveModels: Record<string, CuratedModel[]>;
@@ -88,6 +89,8 @@ export function AgentModelPicker({
   /** The model of the sub-agent open on screen; it stands in for the pick, which cannot change it. */
   subagentModel?: string;
   onPick: (provider: string, model: string) => void;
+  /** The list was opened: the moment to ask the CLIs for newer models. */
+  onOpen?: () => void;
 }) {
   const t = useT();
   const olderLabel = t("agent_chat.older_models");
@@ -158,7 +161,7 @@ export function AgentModelPicker({
     : lockedProvider !== null && picked ? agentName(picked)
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
   return <ComposerBrainPicker agentRail testId="thread-model-picker" ariaLabel={t("ide_threads.agent_model_aria")}
-    value={brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider}
+    value={brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider} onOpen={onOpen}
     onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
     fallbackLabel={fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
     triggerPrefix={picked ? <ProviderMark provider={picked} /> : undefined} />;

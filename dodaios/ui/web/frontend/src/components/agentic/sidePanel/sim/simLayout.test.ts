@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   CAMERA_PITCH, CELL_M, LOOK_AT_Y, SIM_STATIONS, assignSlots, cameraDistance, chooseShape, layoutSimulation,
-  phaseOf, stationOf, type SimShape, type SimSlots, type SimStation,
+  phaseOf, type SimShape, type SimSlots, type SimStation,
 } from "./simLayout";
 
 const crowd = (counts: Partial<Record<SimStation, number>>) =>
@@ -12,21 +12,6 @@ const crowd = (counts: Partial<Record<SimStation, number>>) =>
 const NOBODY: SimSlots = new Map();
 const ACROSS: SimShape = { flow: "across", lines: 3 };
 const DOWN: SimShape = { flow: "down", lines: 3 };
-
-describe("stationOf", () => {
-  it("stands an agent that works at Building, wherever its pull request is", () => {
-    expect(stationOf("ready", "working")).toBe("building");
-    expect(stationOf("review", "working")).toBe("building");
-    expect(stationOf("finished", "working")).toBe("building");
-  });
-
-  it("leaves an agent that rests, asks or failed where its work is", () => {
-    expect(stationOf("ready", "idle")).toBe("ready");
-    expect(stationOf("checks", "failed")).toBe("checks");
-    expect(stationOf("review", "attention")).toBe("review");
-    expect(stationOf("finished", "idle")).toBe("finished");
-  });
-});
 
 describe("assignSlots", () => {
   it("gives the agents of a station its first squares, in the order they are listed", () => {
@@ -53,20 +38,20 @@ describe("assignSlots", () => {
   });
 
   it("moves only the agent whose work moved on", () => {
-    const first = assignSlots(NOBODY, crowd({ building: 3, checks: 1 }));
-    const moved = crowd({ building: 3, checks: 1 }).map((agent) =>
-      agent.id === "building-1" ? { ...agent, place: "checks" as const } : agent);
+    const first = assignSlots(NOBODY, crowd({ building: 3, waiting: 1 }));
+    const moved = crowd({ building: 3, waiting: 1 }).map((agent) =>
+      agent.id === "building-1" ? { ...agent, place: "waiting" as const } : agent);
     const second = assignSlots(first, moved);
-    expect(second.get("building-1")).toEqual({ place: "checks", slot: 1 });
-    for (const id of ["building-0", "building-2", "checks-0"]) expect(second.get(id)).toEqual(first.get(id));
+    expect(second.get("building-1")).toEqual({ place: "waiting", slot: 1 });
+    for (const id of ["building-0", "building-2", "waiting-0"]) expect(second.get(id)).toEqual(first.get(id));
   });
 });
 
 describe("layoutSimulation", () => {
   it("lays the five stations out in the order work travels, left to right or back to front", () => {
-    const slots = assignSlots(NOBODY, crowd({ building: 4, checks: 1, review: 2, ready: 1, finished: 3 }));
+    const slots = assignSlots(NOBODY, crowd({ building: 4, waiting: 1, needs: 2, ready: 1, finished: 3 }));
     const across = layoutSimulation(slots, ACROSS);
-    expect(across.fields.map((field) => field.column)).toEqual(["building", "checks", "review", "ready", "finished"]);
+    expect(across.fields.map((field) => field.column)).toEqual(["building", "waiting", "needs", "ready", "finished"]);
     expect(across.fields.map((field) => field.count)).toEqual([4, 1, 2, 1, 3]);
     for (const [index, field] of across.fields.entries()) {
       if (index > 0) expect(field.x).toBeGreaterThan(across.fields[index - 1].x);
@@ -83,7 +68,7 @@ describe("layoutSimulation", () => {
   });
 
   it.each([ACROSS, DOWN])("stands every agent inside its station, on a square of its own (%o)", (shape) => {
-    const agents = crowd({ building: 11, checks: 2, review: 5, ready: 1, finished: 7 });
+    const agents = crowd({ building: 11, waiting: 2, needs: 5, ready: 1, finished: 7 });
     const layout = layoutSimulation(assignSlots(NOBODY, agents), shape);
     expect(layout.spots.size).toBe(agents.length);
     for (const agent of agents) {
@@ -108,7 +93,7 @@ describe("layoutSimulation", () => {
   });
 
   it.each([ACROSS, DOWN])("moves no agent of a station when another one joins it (%o)", (shape) => {
-    const agents = crowd({ building: 5, review: 2 });
+    const agents = crowd({ building: 5, needs: 2 });
     const first = assignSlots(NOBODY, agents);
     const before = layoutSimulation(first, shape);
     const after = layoutSimulation(assignSlots(first, [...agents, { id: "late", place: "building" }]), shape);
@@ -136,7 +121,7 @@ describe("layoutSimulation", () => {
 });
 
 describe("chooseShape", () => {
-  const slots = assignSlots(NOBODY, crowd({ building: 12, checks: 2, review: 3, ready: 2, finished: 6 }));
+  const slots = assignSlots(NOBODY, crowd({ building: 12, waiting: 2, needs: 3, ready: 2, finished: 6 }));
 
   it("runs the path across a wide panel and down a narrow one", () => {
     expect(chooseShape(slots, 3).flow).toBe("across");
@@ -146,7 +131,7 @@ describe("chooseShape", () => {
   it("keeps the shape in use while it still fits, and gives it up when the panel changes for good", () => {
     const wide = chooseShape(slots, 3);
     expect(chooseShape(slots, 2.75, wide)).toEqual(wide);
-    const more = assignSlots(slots, [...crowd({ building: 13, checks: 2, review: 3, ready: 2, finished: 6 })]);
+    const more = assignSlots(slots, [...crowd({ building: 13, waiting: 2, needs: 3, ready: 2, finished: 6 })]);
     expect(chooseShape(more, 3, wide)).toEqual(wide);
     expect(chooseShape(slots, 0.5, wide).flow).toBe("down");
   });
@@ -156,7 +141,7 @@ describe("cameraDistance", () => {
   const FOV = 32;
 
   it("stands far enough back that every corner of the floor is in the picture", () => {
-    const layout = layoutSimulation(assignSlots(NOBODY, crowd({ building: 6, checks: 2, review: 5, ready: 1 })), ACROSS);
+    const layout = layoutSimulation(assignSlots(NOBODY, crowd({ building: 6, waiting: 2, needs: 5, ready: 1 })), ACROSS);
     const aspect = 1.5;
     const distance = cameraDistance(layout, aspect, FOV);
     const half = Math.tan((FOV * Math.PI) / 360);

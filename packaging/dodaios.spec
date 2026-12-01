@@ -154,7 +154,8 @@ datas.append((str(PROJECT_ROOT / "jarvis.toml"), "."))
 datas.append((str(PROJECT_ROOT / "docs" / "product"), "docs/product"))
 # The onboarding terms and redistribution notices must survive freezing.
 # Source-tree references in NOTICE are useful only when their target texts ship.
-datas.append((str(PROJECT_ROOT / "docs" / "legal" / "TERMS.md"), "docs/legal"))
+for name in ("TERMS.md", "LICENSE-MIT-5.7.0.txt"):
+    datas.append((str(PROJECT_ROOT / "docs" / "legal" / name), "docs/legal"))
 datas.append((str(PROJECT_ROOT / "docs" / "licensing.md"), "docs"))
 for name in ("LICENSE", "NOTICE"):
     datas.append((str(PROJECT_ROOT / name), "."))

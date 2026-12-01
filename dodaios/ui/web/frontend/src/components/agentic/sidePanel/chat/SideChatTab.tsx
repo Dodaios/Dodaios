@@ -242,6 +242,7 @@ export function SideChatTab() {
             <div className="-ms-0.5 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
               <AgentModelPicker providers={providers} liveModels={liveModels} draft={draft}
                 lockedProvider={started && activeSessionId ? draft.provider : null}
+                onOpen={() => useSideChatStore.getState().refreshCatalog()}
                 onPick={(nextProvider, model) => void useSideChatStore.getState().setDraft(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model })} />
               <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated
                 onPick={(effort) => void useSideChatStore.getState().setDraft({ effort })} />

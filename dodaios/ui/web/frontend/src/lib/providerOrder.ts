@@ -1,4 +1,6 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback } from "react";
+
+import { idList, storedValue } from "@/lib/storedValue";
 
 /**
  * The order a person dragged the providers into on a model picker's rail.
@@ -9,44 +11,7 @@ import { useCallback, useSyncExternalStore } from "react";
  * catalog position relative to each other, after the placed ones.
  */
 
-const KEY = "jarvis.chat.providerOrder";
-const listeners = new Set<() => void>();
-// useSyncExternalStore needs one stable array per stored value.
-let cached: { raw: string | null; ids: string[] } = { raw: null, ids: [] };
-
-function read(): string[] {
-  let raw: string | null = null;
-  try {
-    raw = window.localStorage.getItem(KEY);
-  } catch {
-    // Blocked storage: fall back to the catalog order.
-  }
-  if (raw === cached.raw) return cached.ids;
-  let ids: string[] = [];
-  try {
-    const parsed: unknown = JSON.parse(raw ?? "[]");
-    ids = Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
-  } catch {
-    // Corrupt value: fall back to the catalog order.
-  }
-  cached = { raw, ids };
-  return ids;
-}
-
-function write(next: string[]): void {
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify(next));
-  } catch {
-    // Storage refused the write: keep the order for this visit only.
-    cached = { raw: cached.raw, ids: next };
-  }
-  listeners.forEach((listener) => listener());
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+const providerOrder = storedValue<string[]>("jarvis.chat.providerOrder", idList);
 
 /** Sorts `items` by the saved order; unplaced items follow in their own order. */
 export function orderBy<T>(items: T[], idOf: (item: T) => string, saved: string[]): T[] {
@@ -68,11 +33,11 @@ export function moveId(ids: string[], id: string, target: string): string[] {
 }
 
 export function useProviderOrder(): [string[], (shown: string[], id: string, target: string) => void] {
-  const saved = useSyncExternalStore(subscribe, read, () => []);
+  const saved = providerOrder.use();
   const move = useCallback((shown: string[], id: string, target: string) => {
     const moved = moveId(shown, id, target);
     // Keep the places of providers not on this rail (another picker's).
-    write([...moved, ...read().filter((entry) => !moved.includes(entry))]);
+    providerOrder.write([...moved, ...providerOrder.read().filter((entry) => !moved.includes(entry))]);
   }, []);
   return [saved, move];
 }

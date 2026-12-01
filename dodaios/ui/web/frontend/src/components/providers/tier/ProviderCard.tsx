@@ -3,6 +3,7 @@ import { ChevronDown, KeyRound, XCircle } from "lucide-react";
 import { BrainModelSelector } from "@/components/BrainModelSelector";
 import { OpenRouterTtsControls } from "@/components/OpenRouterTtsVoicePicker";
 import { RealtimeOptionsControl } from "@/components/RealtimeOptionsControl";
+import { SettingsSection } from "@/views/apikeys/settingsUi";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { useRowGestures } from "@/components/providers/rowGestures";
 import { type ProviderDescriptor, type ProviderTestResult, type ProviderTier, type SectionHealth, switchBrainProvider, switchComputerUseProvider, switchDictationPolishProvider, switchRealtimeProvider, switchSttProvider, switchTtsProvider, testProvider } from "@/hooks/useProviders";
@@ -362,6 +363,7 @@ export function ProviderCard({
   // assistive tech, and the billing line already says how you sign in.
   const summary = t(`provider_billing.${billingOverride ?? descriptor.billing}`);
   const collapsible = Boolean(onToggleExpanded);
+  const liveDetail = descriptor.tier === "realtime" && !collapsible;
   const rowTitle = descriptor.active && !descriptor.configured
     ? t("apikeys_view.needs_credentials")
     : descriptor.active
@@ -389,7 +391,7 @@ export function ProviderCard({
         // (chip + frame + tint). A broken active provider turns that rule red.
         cardError
           ? "bg-destructive/[0.04] before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-r before:bg-destructive"
-          : descriptor.active
+          : descriptor.active && !liveDetail
             ? "bg-primary/[0.035] before:absolute before:inset-y-2 before:left-0 before:w-[3px] before:rounded-r before:bg-foreground/70"
             : "",
       )}
@@ -514,7 +516,7 @@ export function ProviderCard({
         <div
           id={`provider-body-${descriptor.id}`}
           data-testid={`provider-body-${descriptor.id}`}
-          className="space-y-3 border-t border-border bg-background px-3.5 pb-3.5 pl-[3.75rem] pt-3"
+          className={liveDetail ? "space-y-6 px-4 pb-4" : "space-y-3 border-t border-border bg-background px-3.5 pb-3.5 pl-[3.75rem] pt-3"}
         >
           {/* The precise "this card is the problem" banner: only on the active card,
               only when the live check actually failed. Names the cause in plain
@@ -543,6 +545,12 @@ export function ProviderCard({
               </p>
               <AuthWidget descriptor={descriptor} onChanged={onChanged} onSavedActivate={handleSavedActivate} />
             </div>
+          ) : liveDetail ? (
+            <SettingsSection title={t("providers_page.access_title")}>
+              <div className="px-4 py-3">
+                <AuthWidget descriptor={descriptor} onChanged={onChanged} onSavedActivate={handleSavedActivate} />
+              </div>
+            </SettingsSection>
           ) : <AuthWidget descriptor={descriptor} onChanged={onChanged} onSavedActivate={handleSavedActivate} />)}
 
           {configuration}
@@ -619,6 +627,12 @@ export function ProviderCard({
                     <RealtimeOptionsControl providerId={descriptor.id} healthActive={descriptor.active} />
                   </div>
                 </details>
+              ) : liveDetail ? (
+                <SettingsSection title={t("live.conversation_heading")}>
+                  <div className="px-4 py-3">
+                    <RealtimeOptionsControl providerId={descriptor.id} healthActive={descriptor.active} />
+                  </div>
+                </SettingsSection>
               ) : (
                 <RealtimeOptionsControl providerId={descriptor.id} healthActive={descriptor.active} />
               )
