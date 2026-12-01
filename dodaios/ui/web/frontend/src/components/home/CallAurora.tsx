@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from "react";
 
 import { createCallAuroraRenderer } from "@/components/home/callAuroraRenderer";
 import { createVoiceFollower } from "@/components/home/voiceFollower";
-import { releaseWebglContext } from "@/hooks/useWebglSurface";
+import {
+  cancelPendingCanvasRelease,
+  mountAnimatedCanvas,
+  prefersReducedMotion,
+  webglAvailable,
+} from "@/components/home/webglQuad";
 import { cn } from "@/lib/utils";
 import { readVoiceInputLevel } from "@/lib/voiceInputLevel";
 import { voiceOutputLevelRef } from "@/lib/voiceOutputLevel";
@@ -38,17 +43,6 @@ export function CallAurora({
         <CssAurora active={active} state={state} />
       )}
     </div>
-  );
-}
-
-function webglAvailable(): boolean {
-  return typeof window !== "undefined" && typeof window.WebGLRenderingContext !== "undefined";
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
 }
 
@@ -93,8 +87,6 @@ function sampleLevels(now: number, state: VoiceState | "ringing", phase: number)
   return { input, output, speakerTarget };
 }
 
-const pendingReleases = new Map<HTMLCanvasElement, number>();
-
 function ShaderAurora({
   active,
   state,
@@ -123,18 +115,13 @@ function ShaderAurora({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const pending = pendingReleases.get(canvas);
-    if (pending !== undefined) {
-      window.clearTimeout(pending);
-      pendingReleases.delete(canvas);
-    }
+    cancelPendingCanvasRelease(canvas);
     const renderer = createCallAuroraRenderer(canvas);
     if (!renderer) {
       unavailableRef.current();
       return;
     }
 
-    const reduced = prefersReducedMotion();
     const inputFollower = createVoiceFollower();
     const outputFollower = createVoiceFollower();
     let time = 8;
@@ -147,14 +134,10 @@ function ShaderAurora({
     let pulse = 0;
     let light = false;
     let sinceTheme = 0;
-    let last = -1;
-    let frame = 0;
-    let running = false;
 
     const readTheme = () => {
       light = canvas.closest(".dark") === null;
     };
-
     const draw = () =>
       renderer.render({
         time,
@@ -167,116 +150,69 @@ function ShaderAurora({
         light,
       });
 
-    const tick = (now: number) => {
-      const dt = last < 0 ? 0 : Math.min(0.1, (now - last) / 1000);
-      last = now;
-      clock += dt;
+    const controller = mountAnimatedCanvas(
+      canvas,
+      {
+        resize: (w, h) => renderer.resize(w, h),
+        readTheme,
+        drawStatic: () => {
+          power = activeRef.current ? 1 : 0;
+          think = activeRef.current && (stateRef.current === "thinking" || stateRef.current === "connecting") ? 1 : 0;
+          energy = activeRef.current ? 0.34 : 0;
+          pulse = 0;
+          speaker = stateRef.current === "speaking" ? 0.8 : -0.2;
+          draw();
+        },
+        step: (dt, now) => {
+          clock += dt;
+          const live = activeRef.current;
+          const curState = stateRef.current;
+          const { input, output, speakerTarget } = live
+            ? sampleLevels(now, curState, clock)
+            : { input: 0, output: 0, speakerTarget: 0 };
 
-      const live = activeRef.current;
-      const curState = stateRef.current;
-      const { input, output, speakerTarget } = live
-        ? sampleLevels(now, curState, clock)
-        : { input: 0, output: 0, speakerTarget: 0 };
+          const inSig = inputFollower.step(dt, input);
+          const outSig = outputFollower.step(dt, output);
+          const thinkingNow = live && (curState === "thinking" || curState === "connecting");
 
-      const inSig = inputFollower.step(dt, input);
-      const outSig = outputFollower.step(dt, output);
-      const thinkingNow = live && (curState === "thinking" || curState === "connecting");
+          power += ((live ? 1 : 0) - power) * (1 - Math.exp(-dt / POWER_TAU_S));
+          think += ((thinkingNow ? 1 : 0) - think) * (1 - Math.exp(-dt / THINK_TAU_S));
+          speaker += (speakerTarget - speaker) * (1 - Math.exp(-dt / SPEAKER_TAU_S));
 
-      power += ((live ? 1 : 0) - power) * (1 - Math.exp(-dt / POWER_TAU_S));
-      think += ((thinkingNow ? 1 : 0) - think) * (1 - Math.exp(-dt / THINK_TAU_S));
-      speaker += (speakerTarget - speaker) * (1 - Math.exp(-dt / SPEAKER_TAU_S));
+          const voiceEnergy = Math.max(inSig.level, outSig.level);
+          const thinkEnergy = think * (0.28 + 0.1 * Math.sin(clock * 2.1));
+          const idleFloor = live ? 0.16 + 0.04 * Math.sin(clock * 1.1) : 0;
+          energy = Math.max(voiceEnergy, thinkEnergy, idleFloor);
+          pulse = Math.max(inSig.pulse, outSig.pulse);
 
-      const voiceEnergy = Math.max(inSig.level, outSig.level);
-      const thinkEnergy = think * (0.28 + 0.1 * Math.sin(clock * 2.1));
-      const idleFloor = live ? 0.16 + 0.04 * Math.sin(clock * 1.1) : 0;
-      energy = Math.max(voiceEnergy, thinkEnergy, idleFloor);
-      pulse = Math.max(inSig.pulse, outSig.pulse);
+          sweepPhase += dt * (SWEEP_SPEED + think * 0.55);
+          time += dt * (0.45 + energy * 1.9 + pulse * 0.65 + think * 0.5);
 
-      sweepPhase += dt * (SWEEP_SPEED + think * 0.55);
-      time += dt * (0.45 + energy * 1.9 + pulse * 0.65 + think * 0.5);
-
-      sinceTheme += dt;
-      if (sinceTheme > 0.5) {
-        sinceTheme = 0;
-        readTheme();
-      }
-
-      if (!live && power < 0.002 && energy < 0.002 && pulse < 0.002) {
-        power = 0;
-        energy = 0;
-        pulse = 0;
-        draw();
-        running = false;
-        return;
-      }
-      draw();
-      frame = requestAnimationFrame(tick);
-    };
-
-    const wake = () => {
-      if (reduced || typeof requestAnimationFrame === "undefined") {
-        power = activeRef.current ? 1 : 0;
-        think = activeRef.current && (stateRef.current === "thinking" || stateRef.current === "connecting") ? 1 : 0;
-        energy = activeRef.current ? 0.34 : 0;
-        pulse = 0;
-        speaker = stateRef.current === "speaking" ? 0.8 : -0.2;
-        readTheme();
-        draw();
-        return;
-      }
-      if (running) return;
-      running = true;
-      last = -1;
-      frame = requestAnimationFrame(tick);
-    };
-    wakeRef.current = wake;
-
-    const fit = () => {
-      const box = canvas.getBoundingClientRect();
-      if (renderer.resize(box.width, box.height) && !running) draw();
-    };
-    readTheme();
-    fit();
-    draw();
-    wake();
-
-    const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
-    resizeObserver?.observe(canvas);
-    const themeObserver =
-      typeof MutationObserver !== "undefined"
-        ? new MutationObserver(() => {
+          sinceTheme += dt;
+          if (sinceTheme > 0.5) {
+            sinceTheme = 0;
             readTheme();
-            if (!running) draw();
-          })
-        : null;
-    themeObserver?.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "style", "data-theme"],
-    });
+          }
 
-    const onLost = (event: Event) => {
-      event.preventDefault();
-      cancelAnimationFrame(frame);
-      running = false;
-      unavailableRef.current();
-    };
-    canvas.addEventListener("webglcontextlost", onLost);
+          if (!live && power < 0.002 && energy < 0.002 && pulse < 0.002) {
+            power = 0;
+            energy = 0;
+            pulse = 0;
+            draw();
+            return false;
+          }
+          draw();
+          return true;
+        },
+        dispose: () => renderer.dispose(),
+      },
+      () => unavailableRef.current(),
+    );
 
+    wakeRef.current = controller.wake;
     return () => {
       wakeRef.current = () => {};
-      cancelAnimationFrame(frame);
-      running = false;
-      resizeObserver?.disconnect();
-      themeObserver?.disconnect();
-      canvas.removeEventListener("webglcontextlost", onLost);
-      renderer.dispose();
-      pendingReleases.set(
-        canvas,
-        window.setTimeout(() => {
-          pendingReleases.delete(canvas);
-          releaseWebglContext(canvas);
-        }, 0),
-      );
+      controller.unmount();
     };
   }, []);
 
