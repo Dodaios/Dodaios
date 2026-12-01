@@ -118,7 +118,8 @@ def _reset_time(raw: str, now: float) -> str | None:
     """The reset time, or ``None`` when it is unreadable or long past."""
     try:
         at = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
+    except ValueError as exc:
+        logger.debug("Antigravity usage: unusable reset time {!r} ({})", raw, exc)
         return None
     if at.tzinfo is None:
         at = at.replace(tzinfo=UTC)
@@ -325,7 +326,7 @@ def _refresh(state: _State) -> None:
     error = "Antigravity's limits could not be read."
     try:
         windows, error = read_windows()
-    except Exception as exc:  # noqa: BLE001 - a status read must never break the panel
+    except Exception as exc:  # noqa: BLE001  # broad-except: top of the thread; a crash would leave it 'running' forever
         logger.warning("Antigravity usage: {}: {}", type(exc).__name__, exc)
     with _lock:
         if windows:

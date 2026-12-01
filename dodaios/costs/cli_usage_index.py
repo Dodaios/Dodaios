@@ -202,6 +202,10 @@ HARNESSES_WITHOUT_LOCAL_TRANSCRIPT: dict[str, str] = {
         "Cursor CLI bills against the Cursor account; no local usage log is "
         "documented (checked ~/.cursor, ~/.local/share/cursor-agent)"
     ),
+    "devin": (
+        "Devin bills credits to its own account; it keeps its sessions in a "
+        "SQLite database (cli/sessions.db) whose layout is not documented"
+    ),
 }
 
 #: Filename of the index, relative to the data dir.
