@@ -15,7 +15,11 @@
 <h3>One self-improving AI agent that manages them all.</h3>
 
 <p>
-  An open-source desktop app for Windows, macOS and Linux. Talk or write to one assistant that briefs your coding agents side by side, runs on the plans and keys you already pay for, and improves itself by measurement on your own work.
+  Dodaios solves the fragmentation of daily AI work across isolated chat, dictation, document, and coding-agent tools from different providers that know nothing about each other — bringing everything together locally in one open-source desktop app around a central, self-improving assistant that keeps track and directs your coding agents for you.
+</p>
+
+<p>
+  Built for Windows, macOS and Linux. Talk or write to your assistant, run on the plans and keys you already pay for, and let it improve itself by measurement on your own work.
 </p>
 
 <p>
