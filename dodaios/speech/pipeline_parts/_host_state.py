@@ -72,6 +72,7 @@ class SpeechPipelineHostState:
     _config: Any
     _continue_listening_after_response: bool
     _current_voice_session_id: str | None
+    _outgoing_voice_session_id: str | None
     _deferred_announcements: list[AnnouncementRequested]
     _deferred_warmup_task: asyncio.Task | None
     _delegation_inbox: ResultInbox

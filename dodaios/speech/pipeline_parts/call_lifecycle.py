@@ -65,7 +65,7 @@ class CallLifecycleMixin(_HostBase):
         audio-echo path), the post-hangup wake-lock is intentionally not
         consulted here.
         """
-        if self._state != _pl.PipelineState.IDLE:
+        if self._state != _pl.PipelineState.IDLE or getattr(self, "_explicit_call_pending", False):
             _pl.log.info("request_voice_session ignored: pipeline not idle.")
             return _pl.start_refusal.BUSY
         if not self._activation_state_allows():
@@ -99,7 +99,10 @@ class CallLifecycleMixin(_HostBase):
             len(seed_messages or []),
         )
         self._explicit_call_pending = True
-        return "" if self._arm_call_event() else _pl.start_refusal.UNAVAILABLE
+        if self._arm_call_event(explicit=True):
+            return ""
+        self._explicit_call_pending = False
+        return _pl.start_refusal.UNAVAILABLE
 
     def request_voice_hangup(self) -> bool:
         """Hang up the voice channel from outside the audio path.
@@ -117,7 +120,7 @@ class CallLifecycleMixin(_HostBase):
             _pl.log.warning("request_voice_hangup failed", exc_info=True)
             return False
 
-    def _arm_call_event(self) -> bool:
+    def _arm_call_event(self, *, explicit: bool = False) -> bool:
         """Set the call edge on its owning asyncio loop.
 
         Native overlay callbacks run on a Tk thread. ``asyncio.Event.set`` may
@@ -126,6 +129,11 @@ class CallLifecycleMixin(_HostBase):
         ``call_soon_threadsafe`` provides both the wakeup and the memory edge.
         Same-loop callers retain the direct, allocation-free path.
         """
+        def arm() -> None:
+            # A close can retire an explicit press while its Tk callback is queued.
+            if not explicit or self._explicit_call_pending:
+                self._call_event.set()
+
         owner = getattr(self, "_runtime_loop", None)
         try:
             current = asyncio.get_running_loop()
@@ -133,12 +141,12 @@ class CallLifecycleMixin(_HostBase):
             current = None
         if owner is not None and owner.is_running() and current is not owner:
             try:
-                owner.call_soon_threadsafe(self._call_event.set)
+                owner.call_soon_threadsafe(arm)
                 return True
             except RuntimeError:
                 _pl.log.warning("Voice session request failed: owner loop is closed.")
                 return False
-        self._call_event.set()
+        arm()
         return True
 
     def voice_engine_status(self) -> dict[str, Any]:
@@ -327,6 +335,7 @@ class CallLifecycleMixin(_HostBase):
             or
             getattr(self, "_turn_state", _pl.TurnTakingState.IDLE)
             is not _pl.TurnTakingState.IDLE
+            or bool(getattr(self, "_explicit_call_pending", False))
             or bool(getattr(self, "_wake_preroll_active", False))
             or bool(
                 getattr(self, "_wake_handoff_ready", None)
@@ -347,6 +356,10 @@ class CallLifecycleMixin(_HostBase):
         ``stop_player=False`` is used when the brain itself emitted the
         farewell ("Goodbye.") — we let that final utterance play.
         """
+        if (getattr(self, "_explicit_call_pending", False)
+                and self._state == _pl.PipelineState.IDLE):
+            self._explicit_call_pending = False
+            self._call_event.clear()
         confirmation = getattr(self, "_hangup_confirmation", None)
         if confirmation is not None:
             confirmation.reset()
