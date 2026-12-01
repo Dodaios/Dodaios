@@ -127,6 +127,7 @@ export type LocaleChunk =
   | "memory"
   | "self_build"
   | "self_improvement"
+  | "folio"
   | "factory"
   | "trust"
   | "voice"
@@ -276,6 +277,14 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     es: () => import("./locales/self_improvement/es.json"),
     zh: () => import("./locales/self_improvement/zh.json"),
     pt: () => import("./locales/self_improvement/pt.json"),
+  },
+  // Folio: the proposals, runs and reviews of the build loop, opened from its rail icon.
+  folio: {
+    en: () => import("./locales/folio/en.json"),
+    de: () => import("./locales/folio/de.json"),
+    es: () => import("./locales/folio/es.json"),
+    zh: () => import("./locales/folio/zh.json"),
+    pt: () => import("./locales/folio/pt.json"),
   },
   // Settings → Trust and privacy: the rules page and the "what it knows" overview.
   // The nav label and the undo toast ride in the startup bundle (`trust.*` in

@@ -1,0 +1,779 @@
+"""``folio.db``: everything Folio knows, in one SQLite file in the data directory.
+
+| Table | Holds |
+| --- | --- |
+| ``projects`` | one row per library project: the person's choice, the mode, the activity |
+| ``proposals`` | work Dodaios proposes for a project, with the prompt for a coding agent |
+| ``runs`` | one coding run per started proposal: branch, thread, checks, pull request |
+| ``journal`` | what happened to a run, one dated line per step (never changed) |
+| ``checks`` | commands that proved a change before, reused for a later change in that area |
+| ``lessons`` | what a failed or corrected run taught, found by words (FTS5 where there is one) |
+| ``meta`` | single values: paused, the first visit, holds |
+
+No embeddings and no vector index: look-ups are by project, by path prefix and
+by words.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Final
+
+DB_NAME: Final[str] = "folio.db"
+
+PROPOSAL_OPEN: Final[tuple[str, ...]] = ("proposed", "queued", "running", "review")
+RUN_SETTLED: Final[tuple[str, ...]] = ("merged", "closed", "failed", "stopped")
+
+_SCHEMA: Final[str] = """
+CREATE TABLE IF NOT EXISTS projects (
+    key         TEXT PRIMARY KEY,
+    folder      TEXT NOT NULL,
+    name        TEXT NOT NULL DEFAULT '',
+    repo        TEXT NOT NULL DEFAULT '',
+    choice      TEXT NOT NULL DEFAULT 'auto',
+    mode        INTEGER NOT NULL DEFAULT 1,
+    active      INTEGER NOT NULL DEFAULT 0,
+    activity    TEXT NOT NULL DEFAULT '{}',
+    blocked     TEXT NOT NULL DEFAULT '',
+    has_tests   INTEGER NOT NULL DEFAULT 0,
+    gone        INTEGER NOT NULL DEFAULT 0,
+    scouted_ms  INTEGER NOT NULL DEFAULT 0,
+    explored_ms INTEGER NOT NULL DEFAULT 0,
+    updated_ms  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS proposals (
+    id         TEXT PRIMARY KEY,
+    project    TEXT NOT NULL,
+    source     TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    title      TEXT NOT NULL,
+    why        TEXT NOT NULL DEFAULT '',
+    prompt     TEXT NOT NULL,
+    hypothesis TEXT NOT NULL DEFAULT '',
+    measure    TEXT NOT NULL DEFAULT '',
+    objection  TEXT NOT NULL DEFAULT '',
+    size       TEXT NOT NULL DEFAULT 'small',
+    level      INTEGER NOT NULL DEFAULT 1,
+    evidence   TEXT NOT NULL DEFAULT '[]',
+    state      TEXT NOT NULL DEFAULT 'proposed',
+    sealed     INTEGER NOT NULL DEFAULT 0,
+    note       TEXT NOT NULL DEFAULT '',
+    run        TEXT NOT NULL DEFAULT '',
+    dedupe     TEXT NOT NULL,
+    created_ms INTEGER NOT NULL,
+    updated_ms INTEGER NOT NULL,
+    UNIQUE (project, dedupe)
+);
+CREATE INDEX IF NOT EXISTS proposals_state ON proposals(project, state);
+CREATE TABLE IF NOT EXISTS runs (
+    id         TEXT PRIMARY KEY,
+    proposal   TEXT NOT NULL,
+    project    TEXT NOT NULL,
+    mode       INTEGER NOT NULL DEFAULT 1,
+    state      TEXT NOT NULL DEFAULT 'building',
+    stage      TEXT NOT NULL DEFAULT 'worktree',
+    data       TEXT NOT NULL DEFAULT '{}',
+    note       TEXT NOT NULL DEFAULT '',
+    started_ms INTEGER NOT NULL,
+    updated_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS runs_state ON runs(state);
+CREATE TABLE IF NOT EXISTS journal (
+    id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    run   TEXT NOT NULL,
+    ts_ms INTEGER NOT NULL,
+    kind  TEXT NOT NULL,
+    text  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS journal_run ON journal(run);
+CREATE TABLE IF NOT EXISTS checks (
+    id         TEXT PRIMARY KEY,
+    project    TEXT NOT NULL,
+    title      TEXT NOT NULL DEFAULT '',
+    command    TEXT NOT NULL,
+    trigger    TEXT NOT NULL DEFAULT '',
+    origin     TEXT NOT NULL DEFAULT '',
+    passes     INTEGER NOT NULL DEFAULT 0,
+    fails      INTEGER NOT NULL DEFAULT 0,
+    state      TEXT NOT NULL DEFAULT 'candidate',
+    created_ms INTEGER NOT NULL,
+    used_ms    INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (project, command)
+);
+CREATE TABLE IF NOT EXISTS lessons (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    project TEXT NOT NULL,
+    run     TEXT NOT NULL DEFAULT '',
+    ts_ms   INTEGER NOT NULL,
+    text    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+_FTS: Final[str] = (
+    "CREATE VIRTUAL TABLE IF NOT EXISTS lessons_fts USING fts5(text, project UNINDEXED)"
+)
+
+_PROPOSAL_COLS: Final[str] = (
+    "id, project, source, kind, title, why, prompt, hypothesis, measure, objection, size,"
+    " level, evidence, state, sealed, note, run, dedupe, created_ms, updated_ms"
+)
+_RUN_COLS: Final[str] = (
+    "id, proposal, project, mode, state, stage, data, note, started_ms, updated_ms"
+)
+_PROJECT_COLS: Final[str] = (
+    "key, folder, name, repo, choice, mode, active, activity, blocked, has_tests, gone,"
+    " scouted_ms, explored_ms, updated_ms"
+)
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _loads(raw: Any, default: Any) -> Any:
+    try:
+        value = json.loads(raw or "")
+    except (TypeError, ValueError):  # a damaged cell reads as empty, never as a crash
+        return default
+    return value if isinstance(value, type(default)) else default
+
+
+@dataclass(slots=True)
+class Project:
+    key: str
+    folder: str
+    name: str = ""
+    repo: str = ""
+    #: What the person set: ``auto`` (Dodaios decides from activity), ``on`` or ``off``.
+    choice: str = "auto"
+    mode: int = 1
+    #: Dodaios' own reading of the activity.
+    active: bool = False
+    activity: dict[str, Any] = field(default_factory=dict)
+    blocked: str = ""
+    has_tests: bool = False
+    gone: bool = False
+    scouted_ms: int = 0
+    explored_ms: int = 0
+    updated_ms: int = 0
+
+    @property
+    def enabled(self) -> bool:
+        if self.gone or self.choice == "off":
+            return False
+        return self.choice == "on" or self.active
+
+    @property
+    def host(self) -> str:
+        return "github" if self.repo else "local"
+
+
+@dataclass(slots=True)
+class Proposal:
+    id: str
+    project: str
+    source: str
+    kind: str
+    title: str
+    prompt: str
+    why: str = ""
+    hypothesis: str = ""
+    measure: str = ""
+    objection: str = ""
+    size: str = "small"
+    level: int = 1
+    evidence: list[str] = field(default_factory=list)
+    state: str = "proposed"
+    #: The person approved it (the seal).
+    sealed: bool = False
+    note: str = ""
+    run: str = ""
+    dedupe: str = ""
+    created_ms: int = 0
+    updated_ms: int = 0
+
+
+@dataclass(slots=True)
+class Run:
+    id: str
+    proposal: str
+    project: str
+    mode: int = 1
+    state: str = "building"
+    stage: str = "worktree"
+    #: Everything a step needs to carry on or to undo: branch, worktree, base,
+    #: base_sha, head, session_id, provider, pr, tests, changed, summary, critic,
+    #: nudges, answers, released, ci_fixes.
+    data: dict[str, Any] = field(default_factory=dict)
+    note: str = ""
+    started_ms: int = 0
+    updated_ms: int = 0
+
+
+@dataclass(slots=True)
+class Check:
+    id: str
+    project: str
+    command: str
+    title: str = ""
+    #: A path prefix (``dodaios/folio/``); empty applies to every change.
+    trigger: str = ""
+    origin: str = ""
+    passes: int = 0
+    fails: int = 0
+    #: ``candidate`` (seen once), ``active`` (proved a merged change), ``archived``.
+    state: str = "candidate"
+    created_ms: int = 0
+    used_ms: int = 0
+
+
+class FolioStore:
+    def __init__(self, path: Path) -> None:
+        self._path = Path(path)
+        self._lock = threading.RLock()
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(self._path), check_same_thread=False, timeout=5.0)
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA busy_timeout=5000")
+        self._conn.executescript(_SCHEMA)
+        try:
+            self._conn.execute(_FTS)
+            self._fts = True
+        except sqlite3.OperationalError:  # this SQLite has no FTS5: lessons are matched by LIKE
+            self._fts = False
+        self._conn.commit()
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    # ------------------------------------------------------------ meta
+
+    def meta(self, key: str, default: str = "") -> str:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return str(row[0]) if row else default
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
+            self._conn.commit()
+
+    # ------------------------------------------------------------ projects
+
+    @staticmethod
+    def _project(row: Any) -> Project:
+        return Project(
+            key=str(row[0]),
+            folder=str(row[1]),
+            name=str(row[2]),
+            repo=str(row[3]),
+            choice=str(row[4]),
+            mode=int(row[5]),
+            active=bool(row[6]),
+            activity=_loads(row[7], {}),
+            blocked=str(row[8]),
+            has_tests=bool(row[9]),
+            gone=bool(row[10]),
+            scouted_ms=int(row[11]),
+            explored_ms=int(row[12]),
+            updated_ms=int(row[13]),
+        )
+
+    def projects(self, *, include_gone: bool = False) -> list[Project]:
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_PROJECT_COLS} FROM projects ORDER BY name COLLATE NOCASE"  # noqa: S608 - fixed column list
+            ).fetchall()
+        found = [self._project(r) for r in rows]
+        return found if include_gone else [p for p in found if not p.gone]
+
+    def project(self, key: str) -> Project | None:
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT {_PROJECT_COLS} FROM projects WHERE key = ?",  # noqa: S608 - fixed column list
+                (key,),
+            ).fetchone()
+        return self._project(row) if row else None
+
+    def sync_project(
+        self,
+        key: str,
+        *,
+        folder: str,
+        name: str,
+        repo: str,
+        active: bool,
+        activity: dict[str, Any],
+        blocked: str,
+        has_tests: bool,
+    ) -> None:
+        """Write what Dodaios read about a project; the person's choice and mode stay."""
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO projects (key, folder, name, repo, active, activity, blocked,"
+                " has_tests, gone, updated_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)"
+                " ON CONFLICT(key) DO UPDATE SET folder = excluded.folder, name = excluded.name,"
+                " repo = excluded.repo, active = excluded.active, activity = excluded.activity,"
+                " blocked = excluded.blocked, has_tests = excluded.has_tests, gone = 0,"
+                " updated_ms = excluded.updated_ms",
+                (
+                    key,
+                    folder,
+                    name,
+                    repo,
+                    int(active),
+                    json.dumps(activity),
+                    blocked,
+                    int(has_tests),
+                    now_ms(),
+                ),
+            )
+            self._conn.commit()
+
+    def mark_gone(self, keep: set[str]) -> None:
+        """Projects that left the library stay on record, hidden."""
+        with self._lock:
+            for (key,) in self._conn.execute("SELECT key FROM projects").fetchall():
+                if key not in keep:
+                    self._conn.execute("UPDATE projects SET gone = 1 WHERE key = ?", (key,))
+            self._conn.commit()
+
+    def set_project(self, key: str, **fields: Any) -> Project | None:
+        allowed = {"choice", "mode", "scouted_ms", "explored_ms"}
+        sets = {k: v for k, v in fields.items() if k in allowed and v is not None}
+        if sets:
+            with self._lock:
+                assignments = ", ".join(f"{name} = ?" for name in sets)
+                self._conn.execute(
+                    f"UPDATE projects SET {assignments}, updated_ms = ? WHERE key = ?",  # noqa: S608 - names from a fixed set
+                    (*sets.values(), now_ms(), key),
+                )
+                self._conn.commit()
+        return self.project(key)
+
+    # ------------------------------------------------------------ proposals
+
+    @staticmethod
+    def _proposal(row: Any) -> Proposal:
+        return Proposal(
+            id=str(row[0]),
+            project=str(row[1]),
+            source=str(row[2]),
+            kind=str(row[3]),
+            title=str(row[4]),
+            why=str(row[5]),
+            prompt=str(row[6]),
+            hypothesis=str(row[7]),
+            measure=str(row[8]),
+            objection=str(row[9]),
+            size=str(row[10]),
+            level=int(row[11]),
+            evidence=[str(e) for e in _loads(row[12], [])],
+            state=str(row[13]),
+            sealed=bool(row[14]),
+            note=str(row[15]),
+            run=str(row[16]),
+            dedupe=str(row[17]),
+            created_ms=int(row[18]),
+            updated_ms=int(row[19]),
+        )
+
+    def add_proposal(self, proposal: Proposal) -> Proposal | None:
+        """Store a new proposal; ``None`` when this project already had it (``dedupe``)."""
+        stamp = now_ms()
+        proposal.id = proposal.id or new_id()
+        proposal.dedupe = proposal.dedupe or proposal.id
+        proposal.created_ms = proposal.created_ms or stamp
+        proposal.updated_ms = stamp
+        with self._lock:
+            try:
+                self._conn.execute(
+                    f"INSERT INTO proposals ({_PROPOSAL_COLS}) VALUES"  # noqa: S608 - fixed column list
+                    " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        proposal.id,
+                        proposal.project,
+                        proposal.source,
+                        proposal.kind,
+                        proposal.title,
+                        proposal.why,
+                        proposal.prompt,
+                        proposal.hypothesis,
+                        proposal.measure,
+                        proposal.objection,
+                        proposal.size,
+                        proposal.level,
+                        json.dumps(proposal.evidence),
+                        proposal.state,
+                        int(proposal.sealed),
+                        proposal.note,
+                        proposal.run,
+                        proposal.dedupe,
+                        proposal.created_ms,
+                        proposal.updated_ms,
+                    ),
+                )
+            except sqlite3.IntegrityError:  # the same finding was proposed before: nothing new
+                return None
+            self._conn.commit()
+        return proposal
+
+    def proposal(self, proposal_id: str) -> Proposal | None:
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT {_PROPOSAL_COLS} FROM proposals WHERE id = ?",  # noqa: S608 - fixed column list
+                (proposal_id,),
+            ).fetchone()
+        return self._proposal(row) if row else None
+
+    def proposals(
+        self,
+        *,
+        project: str = "",
+        states: tuple[str, ...] | list[str] | None = None,
+        limit: int = 200,
+    ) -> list[Proposal]:
+        where: list[str] = []
+        args: list[Any] = []
+        if project:
+            where.append("project = ?")
+            args.append(project)
+        if states:
+            where.append(f"state IN ({', '.join('?' for _ in states)})")
+            args.extend(states)
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_PROPOSAL_COLS} FROM proposals{clause}"  # noqa: S608 - fixed columns, bound values
+                " ORDER BY updated_ms DESC LIMIT ?",
+                (*args, int(limit)),
+            ).fetchall()
+        return [self._proposal(r) for r in rows]
+
+    def update_proposal(self, proposal_id: str, **fields: Any) -> Proposal | None:
+        allowed = {
+            "state",
+            "sealed",
+            "note",
+            "run",
+            "objection",
+            "hypothesis",
+            "measure",
+            "why",
+            "level",
+            "size",
+            "kind",
+        }
+        sets = {k: v for k, v in fields.items() if k in allowed and v is not None}
+        if "sealed" in sets:
+            sets["sealed"] = int(bool(sets["sealed"]))
+        if sets:
+            with self._lock:
+                assignments = ", ".join(f"{name} = ?" for name in sets)
+                self._conn.execute(
+                    f"UPDATE proposals SET {assignments}, updated_ms = ? WHERE id = ?",  # noqa: S608 - names from a fixed set
+                    (*sets.values(), now_ms(), proposal_id),
+                )
+                self._conn.commit()
+        return self.proposal(proposal_id)
+
+    # ------------------------------------------------------------ runs
+
+    @staticmethod
+    def _run(row: Any) -> Run:
+        return Run(
+            id=str(row[0]),
+            proposal=str(row[1]),
+            project=str(row[2]),
+            mode=int(row[3]),
+            state=str(row[4]),
+            stage=str(row[5]),
+            data=_loads(row[6], {}),
+            note=str(row[7]),
+            started_ms=int(row[8]),
+            updated_ms=int(row[9]),
+        )
+
+    def open_run(self, proposal: Proposal, mode: int) -> Run:
+        stamp = now_ms()
+        run = Run(
+            id=new_id(),
+            proposal=proposal.id,
+            project=proposal.project,
+            mode=mode,
+            started_ms=stamp,
+            updated_ms=stamp,
+        )
+        with self._lock:
+            self._conn.execute(
+                f"INSERT INTO runs ({_RUN_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed column list
+                (
+                    run.id,
+                    run.proposal,
+                    run.project,
+                    run.mode,
+                    run.state,
+                    run.stage,
+                    "{}",
+                    "",
+                    stamp,
+                    stamp,
+                ),
+            )
+            self._conn.commit()
+        return run
+
+    def run(self, run_id: str) -> Run | None:
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT {_RUN_COLS} FROM runs WHERE id = ?",  # noqa: S608 - fixed column list
+                (run_id,),
+            ).fetchone()
+        return self._run(row) if row else None
+
+    def runs(
+        self,
+        *,
+        project: str = "",
+        states: tuple[str, ...] | list[str] | None = None,
+        limit: int = 100,
+    ) -> list[Run]:
+        where: list[str] = []
+        args: list[Any] = []
+        if project:
+            where.append("project = ?")
+            args.append(project)
+        if states:
+            where.append(f"state IN ({', '.join('?' for _ in states)})")
+            args.extend(states)
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_RUN_COLS} FROM runs{clause} ORDER BY updated_ms DESC LIMIT ?",  # noqa: S608 - fixed columns, bound values
+                (*args, int(limit)),
+            ).fetchall()
+        return [self._run(r) for r in rows]
+
+    def save_run(
+        self,
+        run: Run,
+        *,
+        state: str | None = None,
+        stage: str | None = None,
+        note: str | None = None,
+        **data: Any,
+    ) -> Run:
+        """Write ``run`` back with the given changes merged into its ``data``."""
+        if state is not None:
+            run.state = state
+        if stage is not None:
+            run.stage = stage
+        if note is not None:
+            run.note = note
+        run.data.update(data)
+        run.updated_ms = now_ms()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE runs SET state = ?, stage = ?, data = ?, note = ?, updated_ms = ?"
+                " WHERE id = ?",
+                (run.state, run.stage, json.dumps(run.data), run.note, run.updated_ms, run.id),
+            )
+            self._conn.commit()
+        return run
+
+    def runs_since(self, since_ms: int, *, project: str = "") -> int:
+        where = "started_ms >= ?" + (" AND project = ?" if project else "")
+        args: tuple[Any, ...] = (since_ms, project) if project else (since_ms,)
+        with self._lock:
+            row = self._conn.execute(
+                f"SELECT COUNT(*) FROM runs WHERE {where}",  # noqa: S608 - fixed clause, bound values
+                args,
+            ).fetchone()
+        return int(row[0]) if row else 0
+
+    # ------------------------------------------------------------ journal
+
+    def write(self, run_id: str, kind: str, text: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO journal (run, ts_ms, kind, text) VALUES (?, ?, ?, ?)",
+                (run_id, now_ms(), kind, text.strip()[:1200]),
+            )
+            self._conn.commit()
+
+    def journal(self, run_id: str, limit: int = 80) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT ts_ms, kind, text FROM journal WHERE run = ? ORDER BY id DESC LIMIT ?",
+                (run_id, int(limit)),
+            ).fetchall()
+        return [{"ts_ms": int(r[0]), "kind": str(r[1]), "text": str(r[2])} for r in reversed(rows)]
+
+    # ------------------------------------------------------------ checks
+
+    @staticmethod
+    def _check(row: Any) -> Check:
+        return Check(
+            id=str(row[0]),
+            project=str(row[1]),
+            title=str(row[2]),
+            command=str(row[3]),
+            trigger=str(row[4]),
+            origin=str(row[5]),
+            passes=int(row[6]),
+            fails=int(row[7]),
+            state=str(row[8]),
+            created_ms=int(row[9]),
+            used_ms=int(row[10]),
+        )
+
+    def checks(self, project: str = "", *, states: tuple[str, ...] = ()) -> list[Check]:
+        where: list[str] = []
+        args: list[Any] = []
+        if project:
+            where.append("project = ?")
+            args.append(project)
+        if states:
+            where.append(f"state IN ({', '.join('?' for _ in states)})")
+            args.extend(states)
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, project, title, command, trigger, origin, passes, fails, state,"  # noqa: S608 - fixed columns, bound values
+                f" created_ms, used_ms FROM checks{clause} ORDER BY used_ms DESC, created_ms DESC",
+                args,
+            ).fetchall()
+        return [self._check(r) for r in rows]
+
+    def note_check(
+        self, project: str, command: str, *, trigger: str, origin: str, title: str = ""
+    ) -> None:
+        """Remember a command a run checked its change with (a candidate until it proves one)."""
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO checks (id, project, title, command, trigger, origin,"
+                " created_ms) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (new_id(), project, title, command, trigger, origin, now_ms()),
+            )
+            self._conn.commit()
+
+    def count_check(self, check_id: str, *, passed: bool) -> None:
+        column = "passes" if passed else "fails"
+        with self._lock:
+            self._conn.execute(
+                f"UPDATE checks SET {column} = {column} + 1, used_ms = ? WHERE id = ?",  # noqa: S608 - one of two fixed names
+                (now_ms(), check_id),
+            )
+            self._conn.commit()
+
+    def set_check_state(self, check_id: str, state: str) -> None:
+        with self._lock:
+            self._conn.execute("UPDATE checks SET state = ? WHERE id = ?", (state, check_id))
+            self._conn.commit()
+
+    def promote_checks(self, run_id: str) -> None:
+        """The run's change was merged: the commands that checked it are kept for reuse."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE checks SET state = 'active' WHERE origin = ? AND state = 'candidate'",
+                (run_id,),
+            )
+            self._conn.commit()
+
+    # ------------------------------------------------------------ lessons
+
+    def add_lesson(self, project: str, text: str, *, run: str = "") -> None:
+        text = " ".join(text.split())[:600]
+        if not text:
+            return
+        with self._lock:
+            cursor = self._conn.execute(
+                "INSERT INTO lessons (project, run, ts_ms, text) VALUES (?, ?, ?, ?)",
+                (project, run, now_ms(), text),
+            )
+            if self._fts:
+                self._conn.execute(
+                    "INSERT INTO lessons_fts (rowid, text, project) VALUES (?, ?, ?)",
+                    (cursor.lastrowid, text, project),
+                )
+            self._conn.commit()
+
+    def lessons(self, project: str = "", limit: int = 30) -> list[dict[str, Any]]:
+        clause = " WHERE project = ?" if project else ""
+        args: tuple[Any, ...] = (project, limit) if project else (limit,)
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT id, project, text, ts_ms FROM lessons{clause} ORDER BY id DESC LIMIT ?",  # noqa: S608 - fixed clause, bound values
+                args,
+            ).fetchall()
+        return [
+            {"id": str(r[0]), "project": str(r[1]), "text": str(r[2]), "ts_ms": int(r[3])}
+            for r in rows
+        ]
+
+    def recall(self, project: str, words: str, limit: int = 4) -> list[str]:
+        """Lessons of ``project`` that share words with ``words``, best match first."""
+        terms = [w for w in _terms(words) if len(w) > 3][:12]
+        if not terms:
+            return []
+        with self._lock:
+            if self._fts:
+                query = " OR ".join(f'"{t}"' for t in terms)
+                try:
+                    rows = self._conn.execute(
+                        "SELECT text FROM lessons_fts WHERE lessons_fts MATCH ? AND project = ?"
+                        " ORDER BY rank LIMIT ?",
+                        (query, project, int(limit)),
+                    ).fetchall()
+                    return [str(r[0]) for r in rows]
+                except sqlite3.OperationalError:  # an odd token broke the match query: use LIKE
+                    pass
+            likes = " OR ".join("text LIKE ?" for _ in terms)
+            rows = self._conn.execute(
+                f"SELECT text FROM lessons WHERE project = ? AND ({likes})"  # noqa: S608 - fixed clause, bound values
+                " ORDER BY id DESC LIMIT ?",
+                (project, *[f"%{t}%" for t in terms], int(limit)),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
+
+def _terms(text: str) -> list[str]:
+    out: list[str] = []
+    word = ""
+    for char in text.lower():
+        if char.isalnum() or char == "_":
+            word += char
+        elif word:
+            out.append(word)
+            word = ""
+    if word:
+        out.append(word)
+    seen: set[str] = set()
+    unique: list[str] = []
+    for term in out:
+        if term not in seen:
+            seen.add(term)
+            unique.append(term)
+    return unique

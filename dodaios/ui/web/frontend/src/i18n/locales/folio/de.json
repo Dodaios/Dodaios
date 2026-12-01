@@ -1,0 +1,285 @@
+{
+  "folio": {
+    "title": "Folio",
+    "subtitle": "Was {name} in deinen Coding-Projekten vorschlägt und baut. Hier entscheidest du, was laufen darf und was zusammengeführt wird.",
+    "loading": "Das Folio wird geladen",
+    "error": {
+      "unavailable": "Folio läuft in dieser App noch nicht. Starte die App neu. Bleibt diese Meldung, steht der Grund im App-Protokoll.",
+      "load": "Folio konnte nicht geladen werden ({detail}). Prüfe, ob die App läuft, und versuche es dann erneut.",
+      "retry": "Erneut versuchen"
+    },
+    "status": {
+      "last": "Letzter Blick auf deine Projekte: {when}.",
+      "never": "{name} hat deine Projekte noch nicht angesehen. Der erste Blick beginnt in wenigen Minuten.",
+      "running": "Gerade in Arbeit: {what}.",
+      "seat": "Coding-Agent: {seat}."
+    },
+    "pause": {
+      "stop": "Alles anhalten",
+      "resume": "Fortsetzen",
+      "banner": "Alles ist angehalten. Nichts Neues beginnt, bis du fortsetzt."
+    },
+    "spine": {
+      "label": "Deine Projekte",
+      "waiting": "Wartet auf dich: {n}"
+    },
+    "none": {
+      "title": "Kein Projekt ist eingeschaltet",
+      "body": "Öffne Projekte und schalte eines ein. {name} beginnt in wenigen Minuten, es zu lesen."
+    },
+    "projects": {
+      "open": "Projekte",
+      "title": "Projekte",
+      "body": "Schalte ein Projekt ein, und {name} kümmert sich darum: liest den Code, schlägt Arbeit vor und baut, was du erlaubst. Schalte es aus, und dort beginnt nichts Neues.",
+      "done": "Fertig"
+    },
+    "first": {
+      "title": "Um welche Projekte soll ich mich kümmern?",
+      "body": "{name} liest die Projekte, die du einschaltest, schlägt Arbeit vor und baut, was du erlaubst. Die Projekte, in denen du zuletzt gearbeitet hast, sind schon eingeschaltet. Nichts läuft, bevor du bestätigt hast, und du kannst die Auswahl jederzeit ändern.",
+      "confirm": "Um diese Projekte kümmern",
+      "count": "Eingeschaltet: {n} von {total}",
+      "none": "Auf diesem Computer wurde kein Coding-Projekt gefunden. Öffne einen Projektordner in der Agentic IDE; danach erscheint er hier."
+    },
+    "sync": {
+      "reading": "{name} liest deine Projekte. Das kann bis zu einer Minute dauern; die Liste erscheint hier von selbst.",
+      "refreshing": "Die Liste wird gerade aktualisiert."
+    },
+    "project": {
+      "switch": "Um {project} kümmern",
+      "chosen_active": "Von {name} gewählt: aktiv",
+      "chosen_quiet": "Von {name} ausgelassen: ruhig",
+      "yours_on": "Von dir eingeschaltet",
+      "yours_off": "Von dir ausgeschaltet",
+      "auto": "{name} entscheiden lassen",
+      "activity": "Letzte 14 Tage: Commits {commits}, Agent-Threads {threads}",
+      "opened": "Tage seit dem letzten Öffnen: {days}",
+      "opened_today": "heute geöffnet",
+      "never_opened": "noch nie in der App geöffnet",
+      "mode": "Modus"
+    },
+    "host": {
+      "github": "GitHub · {repo}",
+      "local": "Lokales Git, nicht auf GitHub"
+    },
+    "blocked": {
+      "title": "Hier kann nichts laufen."
+    },
+    "mode": {
+      "1": {
+        "name": "Vorschläge warten",
+        "text": "{name} schreibt die Idee und den Auftrag an den Coding-Agenten. Nichts läuft, bis du es siegelst."
+      },
+      "2": {
+        "name": "Bis zum Pull-Request",
+        "text": "{name} baut selbst und hält beim Pull-Request an. Nichts wird zusammengeführt, bis du es hier freigibst.",
+        "text_local": "{name} baut selbst und hält bei einem lokalen Branch an. Nichts wird zusammengeführt, bis du die Änderungen hier gelesen und freigegeben hast."
+      },
+      "3": {
+        "name": "Ganz bis main",
+        "text": "{name} baut, prüft und führt selbst zusammen. Was geschehen ist, liest du in der Chronik."
+      },
+      "title": "Wie weit {name} gehen darf"
+    },
+    "level": {
+      "title": "Was es hier gezeigt hat",
+      "now": "Stufe {now} von 4",
+      "numbers": "{merged} von {settled} zusammengeführt, {clean} unverändert",
+      "none": "Noch keine abgeschlossene Arbeit.",
+      "about": "Die Stufe steigt mit Arbeit, die unverändert zusammengeführt wird. Arbeit über der Stufe wartet immer auf dein Siegel."
+    },
+    "review": {
+      "title": "Zu deiner Prüfung",
+      "empty": "Nichts wartet auf deine Prüfung. Fertige Arbeit erscheint hier, bevor sie zusammengeführt wird.",
+      "empty_mode1": "Nichts wartet auf deine Prüfung. Arbeit, die du gesiegelt hast, erscheint hier, sobald sie gebaut ist.",
+      "empty_mode3": "Nichts wartet auf deine Prüfung. In diesem Modus wird fertige Arbeit von selbst zusammengeführt und in der Chronik vermerkt.",
+      "summary": "Was getan wurde",
+      "tests": "Tests",
+      "tests_none": "Es wurde kein Testergebnis gemeldet.",
+      "changed": "Geänderte Dateien: {n}",
+      "approve": "Freigeben und zusammenführen",
+      "approve_local": "Freigeben und den Branch zusammenführen",
+      "changes": "Änderungen verlangen",
+      "changes_label": "Was soll der Coding-Agent ändern?",
+      "changes_send": "An den Coding-Agenten senden",
+      "reject": "Ablehnen",
+      "reject_confirm": "Diese Arbeit ablehnen? Der Pull-Request wird geschlossen und sein Branch gelöscht.",
+      "reject_confirm_local": "Diese Arbeit ablehnen? Ihr Branch wird gelöscht.",
+      "reject_yes": "Ja, ablehnen",
+      "keep": "Behalten"
+    },
+    "critic": {
+      "title": "Der Kritiker",
+      "pass": "Hat die Änderung gelesen und nichts einzuwenden.",
+      "object": "Hat Einwände gegen diese Änderung:",
+      "none": "Hat zu dieser Änderung kein Urteil abgegeben."
+    },
+    "pr": {
+      "link": "Pull-Request #{number}",
+      "draft": "Entwurf",
+      "ready": "bereit zum Zusammenführen",
+      "checks": "Prüfungen: {checks}",
+      "check": {
+        "success": "bestanden",
+        "passing": "bestanden",
+        "passed": "bestanden",
+        "failure": "fehlgeschlagen",
+        "failing": "fehlgeschlagen",
+        "failed": "fehlgeschlagen",
+        "pending": "laufen noch",
+        "running": "laufen noch",
+        "none": "keine"
+      }
+    },
+    "local": {
+      "note": "Nicht auf GitHub. Die Arbeit wartet auf dem lokalen Branch"
+    },
+    "diff": {
+      "title": "Die Änderungen",
+      "files": "Geänderte Dateien",
+      "loading": "Die Änderungen werden gelesen",
+      "error": "Die Änderungen konnten nicht geladen werden ({detail}).",
+      "empty": "Dieser Branch ändert keine Datei.",
+      "truncated": "Die Änderung ist lang. Hier steht nur ihr Anfang.",
+      "binary": "Diese Datei ist kein Text, ihre Zeilen lassen sich nicht zeigen.",
+      "no_lines": "Von dieser Datei sind keine Zeilen in dem Teil, der gesendet wurde.",
+      "more": "{n} weitere Zeilen zeigen",
+      "status": {
+        "added": "neu",
+        "modified": "geändert",
+        "deleted": "entfernt",
+        "renamed": "umbenannt",
+        "A": "neu",
+        "M": "geändert",
+        "D": "entfernt",
+        "R": "umbenannt"
+      }
+    },
+    "proposals": {
+      "title": "Vorschläge",
+      "empty": "{name} liest dieses Projekt und schreibt innerhalb einer Stunde die ersten Vorschläge.",
+      "empty_blocked": "Keine Vorschläge. {name} schreibt welche, sobald hier wieder Arbeit laufen kann."
+    },
+    "proposal": {
+      "written": "geschrieben {when}",
+      "why": "Warum",
+      "hypothesis": "Hypothese",
+      "measure": "Gemessen an",
+      "evidence": "Gesehen in",
+      "objection": "Der Kritiker wendet ein",
+      "prompt_show": "Den Auftrag an den Coding-Agenten lesen",
+      "prompt_hide": "Den Auftrag ausblenden",
+      "prompt_none": "Es wurde noch kein Auftrag geschrieben.",
+      "level": "Arbeit der Stufe {level}",
+      "above": "Das liegt über der Stufe {now} des Projekts und wartet deshalb in jedem Modus auf dein Siegel.",
+      "seal": "Siegeln",
+      "seal_title": "Diesen Vorschlag freigeben. Die Arbeit wird eingereiht.",
+      "discard": "Verwerfen",
+      "auto": "Beginnt in diesem Modus von selbst.",
+      "queued": "Gesiegelt. Es beginnt, sobald ein Coding-Agent frei ist."
+    },
+    "kind": {
+      "fix": "Fehlerbehebung",
+      "test": "Fehlender Test",
+      "feature": "Funktion",
+      "prototype": "Prototyp",
+      "exploration": "Erkundung",
+      "chore": "Pflege"
+    },
+    "source": {
+      "issue": "aus einem offenen Issue",
+      "scout": "beim Lesen des Codes gefunden",
+      "idea": "eine Idee von {name}",
+      "person": "deine eigene Idee",
+      "signal": "aus dem Team-Gespräch"
+    },
+    "size": {
+      "small": "kleine Änderung",
+      "medium": "mittlere Änderung",
+      "large": "große Änderung"
+    },
+    "scout": {
+      "button": "Jetzt nach neuer Arbeit suchen",
+      "sent": "{name} liest das Projekt. Neue Vorschläge erscheinen hier."
+    },
+    "idea": {
+      "open": "Eigene Idee hinzufügen",
+      "title_label": "Was soll getan werden?",
+      "title_placeholder": "Eine Zeile, zum Beispiel: Der Export-Knopf tut bei einer leeren Liste nichts",
+      "prompt_label": "Der Auftrag an den Coding-Agenten",
+      "prompt_placeholder": "Sag, was danach anders sein soll. Einfache Worte genügen.",
+      "send": "Vorschlag hinzufügen",
+      "cancel": "Abbrechen",
+      "missing": "Schreib eine Zeile als Titel und ein paar Worte als Auftrag."
+    },
+    "building": {
+      "title": "In Arbeit",
+      "empty": "Nichts wird gebaut. Ein gesiegelter Vorschlag beginnt in wenigen Minuten.",
+      "empty_paused": "Nichts wird gebaut. Alles ist angehalten."
+    },
+    "loop": {
+      "title": "Wo die Arbeit steht",
+      "observe": "Beobachten",
+      "hypothesize": "Vermuten",
+      "experiment": "Erproben",
+      "verify": "Prüfen",
+      "learn": "Lernen"
+    },
+    "stage": {
+      "worktree": "Eine saubere Kopie des Projekts wird eingerichtet.",
+      "coding": "Der Coding-Agent schreibt.",
+      "judging": "{name} prüft das Ergebnis am Auftrag.",
+      "critic": "Der Kritiker liest die Änderung.",
+      "pushing": "Der Branch wird veröffentlicht.",
+      "review": "Die Arbeit wartet auf die Prüfung.",
+      "landing": "Die Arbeit wird zusammengeführt.",
+      "done": "Fertig."
+    },
+    "run": {
+      "provider": "Coding-Agent: {provider}",
+      "branch": "Branch",
+      "started": "begonnen {when}",
+      "nudges": "so oft hat {name} den Agenten weitergetrieben: {n}",
+      "stop": "Diese Arbeit stoppen",
+      "thread": "Den Thread des Agenten öffnen",
+      "thread_title": "Jeder Schritt des Coding-Agenten, in der Agentic IDE"
+    },
+    "journal": {
+      "title": "Journal",
+      "empty": "Noch keine Zeilen.",
+      "older": "{n} frühere Zeilen zeigen",
+      "kind": {
+        "nudge": "Weitergetrieben",
+        "answer": "Dem Agenten geantwortet",
+        "judge": "Beurteilt",
+        "critic": "Kritiker",
+        "review": "Prüfung"
+      }
+    },
+    "chronicle": {
+      "title": "Chronik",
+      "empty": "Abgeschlossene und aufgegebene Arbeit wird hier vermerkt, die neueste zuerst.",
+      "more": "{n} ältere Einträge zeigen"
+    },
+    "outcome": {
+      "merged": "zusammengeführt",
+      "closed": "abgelehnt",
+      "failed": "gescheitert",
+      "stopped": "gestoppt",
+      "rejected": "abgelehnt",
+      "discarded": "verworfen"
+    },
+    "checks": {
+      "title": "Prüfungen und Lehren",
+      "checks": "Prüfungen",
+      "empty": "Kommt ein Fehler wieder, schreibt {name} eine Prüfung dafür. Die Prüfungen erscheinen hier.",
+      "when": "gilt: {trigger}",
+      "tally": "bestanden {passes}, fehlgeschlagen {fails}",
+      "origin": "aus: {origin}",
+      "archived": "archiviert"
+    },
+    "lessons": {
+      "title": "Lehren",
+      "empty": "Was {name} aus Arbeit lernt, die gescheitert ist oder geändert werden musste, steht hier."
+    }
+  }
+}
