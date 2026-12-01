@@ -155,6 +155,8 @@ def test_a_tool_result_becomes_text_the_model_can_read():
     assert server._render(_Result(success=True, output={"a": 1})) == '{"a": 1}'
     assert server._render(_Result(success=True, output=None)) == "Done."
     assert "no reason given" in server._render(_Result(success=False))
+    explained = server._render(_Result(success=False, output={"reason": "It exists."}))
+    assert explained.startswith("Tool failed: ") and "It exists." in explained
     assert "went wrong" in server._render(_Result(success=False, error="went wrong"))
 
 
