@@ -354,17 +354,31 @@ async def cancel_agent_browser(agent_id: str, request: Request) -> dict[str, Any
 
 @router.websocket("/agents/{agent_id}/browser/live")
 async def agent_browser_live(websocket: WebSocket, agent_id: str) -> None:
+    await _serve_live_browser(websocket, agent_id)
+
+
+@router.websocket("/browser/panel/live")
+async def panel_browser_live(websocket: WebSocket) -> None:
+    await _serve_live_browser(websocket, None)
+
+
+async def _serve_live_browser(websocket: WebSocket, agent_id: str | None) -> None:
     if not credentials_valid(websocket.scope):
         await websocket.close(code=4401)
         return
     rt = await _runtime(websocket)
-    agent = await rt.roster.resolve(agent_id)
+    from dodaios.society.browser.live import PanelBrowser
+
+    agent = PanelBrowser() if agent_id is None else await rt.roster.resolve(agent_id)
     if agent is None:
         await websocket.close(code=4404)
         return
+    await _stream_browser(websocket, rt.browser.live, agent)
+
+
+async def _stream_browser(websocket: WebSocket, live: Any, agent: Any) -> None:
     await websocket.accept()
     owner = uuid4().hex
-    live = rt.browser.live
     session = None
     queue = None
     sender = None
@@ -446,7 +460,7 @@ async def agent_browser_live(websocket: WebSocket, agent_id: str) -> None:
                 # Invalid controls are visibly rejected without closing a healthy stream.
                 await send({"kind": "control", "ok": False, "error": str(exc)[:500]})
     except Exception as exc:
-        log.debug("Browser view disconnected for %s", agent_id, exc_info=True)
+        log.debug("Browser view disconnected for %s", agent.agent_id, exc_info=True)
         with contextlib.suppress(Exception):
             if session is None:
                 payload = {
