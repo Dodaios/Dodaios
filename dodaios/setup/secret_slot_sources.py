@@ -149,7 +149,7 @@ _SOURCES: dict[str, SlotSource] = {
         "<family>_oauth_client_id/_secret, publisher_<family>_oauth_client_id/_secret",
         _oauth_client_keys,
     ),
-    "dodaios.marketplace.token_store": SlotSource(
+    "dodaios.core.plugin_token_store": SlotSource(
         "plugin_<id>_tokens, plus chunk entries <head>__<n> / <head>__b<bank>_<n>",
         _plugin_token_keys,
     ),
