@@ -50,3 +50,8 @@ def test_voice_launch_uses_official_cli_and_stdio_bridge(monkeypatch, tmp_path):
     entry = json.loads((plugin / "mcp_config.json").read_text())["mcpServers"]["dodaios"]
     assert entry["args"] == ["-m", "dodaios.mcp.agents.bridge"]
     assert entry["env"] == {"JARVIS_API_URL": "http://127.0.0.1:49185"}
+    guidance = launch["cwd"] / "AGENTS.md"
+    assert "agents_list" in guidance.read_text(encoding="utf-8")
+    guidance.write_text("Personal voice instructions", encoding="utf-8")
+    live_voice.open_voice_terminal()
+    assert guidance.read_text(encoding="utf-8") == "Personal voice instructions"

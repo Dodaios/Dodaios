@@ -17,6 +17,14 @@ from dodaios.mcp.agents.export import stdio_entry
 
 _plugin_lock = threading.Lock()
 
+_VOICE_GUIDANCE = (
+    "This workspace connects the voice conversation to Dodaios. "
+    "Use the connected Dodaios MCP tools for requests about the assistant, its agents, "
+    "rooms, quests, or routines. For an agent list or count, call the tool ending in "
+    "agents_list and answer from its result. If the tool is unavailable, tell the user "
+    "that the Dodaios tools are not ready. Do not substitute shell commands or guess a count.\n"
+)
+
 
 def open_voice_terminal() -> None:
     cli = voice_cli_path()
@@ -44,6 +52,11 @@ def open_voice_terminal() -> None:
         write_json_if_changed(
             plugin / "mcp_config.json", {"mcpServers": {"dodaios": stdio_entry(base_url=base_url)}}
         )
+        try:
+            with (workspace / "AGENTS.md").open("x", encoding="utf-8") as guidance:
+                guidance.write(_VOICE_GUIDANCE)
+        except FileExistsError:
+            pass  # Keep the user's existing workspace instructions.
     launch_interactive_terminal(
         [cli],
         cwd=workspace,
