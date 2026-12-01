@@ -166,6 +166,9 @@ class WorkspaceAgent:
     spoken_aliases: tuple[str, ...] = ()
     spoken_aliases_needing_suffix: tuple[str, ...] = ()
     alias_suffix: str = "code"
+    #: A word that only resembles the name earns the question "did you mean
+    #: ...?". False for a short name that everyday words come close to.
+    asks_on_near_miss: bool = True
 
     @property
     def is_coding_agent(self) -> bool:
@@ -734,6 +737,8 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         file_reference="at",
         instruction_filename="AGENTS.md",
         spoken_aliases=("devin", "devon", "deven"),
+        # "main terminal" or "even" come as close to it as a garble does.
+        asks_on_near_miss=False,
     ),
     PLAIN_TERMINAL: WorkspaceAgent(
         name=PLAIN_TERMINAL,

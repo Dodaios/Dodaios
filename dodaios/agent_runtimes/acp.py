@@ -368,7 +368,8 @@ class AcpTurn:
         problem = self._plan_model(session) if self.model else ""
         if problem or not self.mode:
             return problem
-        modes = session.get("modes") if isinstance(session.get("modes"), dict) else {}
+        reported = session.get("modes")
+        modes: dict[str, Any] = reported if isinstance(reported, dict) else {}
         offered = {
             str(mode.get("id") or "")
             for mode in modes.get("availableModes") or []
@@ -649,7 +650,8 @@ class AcpTurn:
     # ----------------------------------------------------------------- updates
 
     async def _on_update(self, params: dict[str, Any], io: AcpIO) -> None:
-        update = params.get("update") if isinstance(params.get("update"), dict) else {}
+        sent = params.get("update")
+        update: dict[str, Any] = sent if isinstance(sent, dict) else {}
         kind = str(update.get("sessionUpdate") or "")
         if kind == "agent_message_chunk":
             await self._flush_thought(io)

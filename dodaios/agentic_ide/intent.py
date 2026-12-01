@@ -2224,11 +2224,18 @@ def _closest_clis(word: str) -> tuple[tuple[str, float], ...]:
     Scored against every accepted SPELLING of every CLI and reduced to the best
     per CLI, because the spellings are what speech actually produces — "Klaudi"
     is nowhere near the string "claude code" but sits right next to "klaude".
+    A CLI whose registry entry says so (``asks_on_near_miss``) is only ever
+    named by one of its exact spellings.
     """
+    from dodaios.workspace import agents as workspace_agents
+
     from .names import similarity
 
     best: dict[str, float] = {}
     for agent, spellings in _agent_spellings().items():
+        entry = workspace_agents.get_agent(agent)
+        if entry is not None and not entry.asks_on_near_miss:
+            continue
         for spelling in spellings:
             score = similarity(word, spelling)
             if score > best.get(agent, 0.0):
