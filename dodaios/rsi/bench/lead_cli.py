@@ -77,6 +77,8 @@ HALT_POLL_S: Final[float] = 0.5
 #: Why a replay cut by a halt has no move (a void result, never kept for reuse).
 HALTED: Final = "stopped: the backend let go of the round"
 _TEXT_KEEP: Final = 400
+#: How much of a failed replay's reason is kept (the store keeps 500 of a result).
+_ERROR_KEEP: Final = 300
 #: Calls one replay answers at most (look-ups and the brief kit together).
 MAX_SERVED: Final[int] = 4
 #: The CLI's own tools that read the disk as it is now: not offered in a replay that
@@ -121,6 +123,18 @@ def _lines(stream: IO[bytes], out: queue.Queue[bytes | None]) -> None:
         out.put(None)
 
 
+def _ends(text: str, room: int) -> str:
+    """``text`` in ``room`` characters: its start and its end.
+
+    A CLI names the cause last ("... failed to initialize: <server>: <why>"), so a
+    cut at the front alone kept the part that is the same for every failure.
+    """
+    if len(text) <= room:
+        return text
+    head = room // 3
+    return f"{text[:head]} ... {text[len(text) - (room - head - 5) :]}"
+
+
 def _keep_last(stream: IO[bytes], said: collections.deque[str]) -> None:
     """Read the CLI's error output to its end (a full pipe would stop it); keep the last lines."""
     try:
@@ -157,11 +171,14 @@ class Replay:
         halted: Callable[[], bool] | None = None,
         cwd: Path | None = None,
     ) -> None:
+        # Every path in full. The CLI starts the tool server in the replay's folder,
+        # not in the app's, and a data folder named relative to the app (``data``,
+        # the default) is not there: the server then finds no tool list and ends.
         #: The lead's tool list as :mod:`replay_tools` reads it.
-        self.tools_file = Path(tools_file)
-        self.scratch = Path(scratch)
+        self.tools_file = Path(tools_file).absolute()
+        self.scratch = Path(scratch).absolute()
         #: The empty folder every replay works in.
-        self.cwd = Path(cwd) if cwd is not None else self.scratch / "cwd"
+        self.cwd = Path(cwd).absolute() if cwd is not None else self.scratch / "cwd"
         self.env = dict(env)
         self._prefix = list(argv_prefix) if argv_prefix is not None else None
         #: How the replay's tool server is started (a test may start a stand-in).
@@ -510,5 +527,5 @@ class _FirstMove:
         if self.move is not None:
             return self.move
         why = f"the CLI ended before a first move (exit {code})"
-        last = self._error or said
-        return Move(error=(f"{why}: {last}" if last else why)[:300], model=self.model)
+        last = _ends(self._error or said, _ERROR_KEEP - len(why) - 2)
+        return Move(error=f"{why}: {last}" if last else why, model=self.model)

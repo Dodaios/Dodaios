@@ -537,15 +537,24 @@ measured. There the checks above hold, and they ask about the switches only:
 `--strict-config` refuses `agents.max_depth` when a version no longer knows it,
 but nothing notices if it comes to mean something else.
 
-**The first live round with it** (2026-11-30, 20:56) made three replays, all for
-briefs. Each ended after two to four seconds without a move, and the stop after
-three failures ended the round's replays. The cause is not known: the replay did
-not keep what the CLI said. The failure did not come back on 2026-12-01, neither
-against the stand-in (with the round's tool list, programs, environment, folders
-and the input of the first failed replay) nor in one real brief replay with a
-made-up request. That one asked for the kit, got it, and handed over a brief in
-37 seconds. A result without a move now holds the exit code and the last error the
-CLI gave. The app's log gets only the part before the first colon.
+**The first two live rounds with it** (2026-11-30, 20:56, and 2026-12-01, 16:55)
+made three replays each, all for briefs. Each ended within seconds without a
+move, and the stop after three failures ended the round's replays. The cause:
+the app's data folder is `data` by default, relative to the app's own folder,
+and the replay handed that relative path of the tool list to its tool server.
+The CLI starts the server in the replay's folder. There the server found no
+tool list and ended, and the CLI gave up ("required MCP servers failed to
+initialize"). Every probe outside the app had named its files in full, so none
+of them showed it: not the stand-in with the round's tool list, programs,
+environment and folders, and not two real replays. The first round kept nothing
+of what the CLI said. The second kept the CLI's error, and with a relative data
+folder the stand-in then failed in the same words. A replay now makes every
+path it hands on absolute (`Replay.__init__`), and a test starts the real tool
+server from another folder than the one the paths were named in. A result
+without a move holds the exit code and the CLI's error, cut in the middle so
+that its end stays: the CLI names the cause last. The app's log gets only the
+part before the first colon. Until this fix no replay had finished in a live
+round.
 
 That round could not read the plan's usage either, so the 80 % and 20 % limits
 did not apply and only the fixed caps did. The usage endpoint answers in a shape
@@ -1161,7 +1170,7 @@ There is no other control on purpose: the person only stops or undoes
 | Coding policy changes in `GET /api/self-improvement`, with the measurement that let them in | built |
 | The first_move domain's check, shared with the routing eval; its 226 seed tasks packaged and pinned to the YAML | built |
 | first_move tasks from the person's lead turns: corrected-then-accepted (can show a gain), accepted (guards) | built; taken in every round |
-| The replay of a lead turn on Claude Code or Codex: tools offered, none run, stopped at the first move; results reused per arm | built; in the one live round so far (Codex) all three replays failed; other lead CLIs wait |
+| The replay of a lead turn on Claude Code or Codex: tools offered, none run, stopped at the first move; results reused per arm | built; in the two live rounds so far (Codex) every replay ended on a relative path of the tool list, fixed 2026-12-01; no replay has finished in a live round yet; other lead CLIs wait |
 | The budget of a round: as many calls as the work needs, 20 % of a usage window, never above 80 %, the old caps (8/24 to build, 40 replays) without a usage reading, a ceiling of 200 calls of one kind, only on the plan, only while away | built |
 | The line learner, and `FIRST_LINE` as the one learnable standing line | built |
 | The brief replay: a mined request in the pinned lead input, the kit and the folder look-ups answered from the repository at the task's commit, the hand-off scored | built |
