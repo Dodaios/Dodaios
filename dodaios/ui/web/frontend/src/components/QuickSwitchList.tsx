@@ -1,8 +1,7 @@
 /**
  * The quick switcher's results — sections, chats, terminals, workspaces and
- * Settings groups — as one cmdk list, shared by its two shells: the centred
- * Spotlight window (`QuickSwitcher`, the chord) and the sidebar search field
- * (`InlineQuickSwitch`), which drops the same list down under itself.
+ * Settings groups — as one cmdk list, drawn by the centred Spotlight window
+ * (`QuickSwitcher`: the chord, and the search icon on the sidebar's rail).
  *
  * Must render inside a cmdk `<Command shouldFilter={false}>` whose input feeds
  * `query`: cmdk drives the keyboard (arrows, Enter, the active row) and the
@@ -11,6 +10,7 @@
  * once per mount, so the callers mount this only while it is shown.
  */
 import { Command } from "cmdk";
+import { showCodingGrid } from "@/components/agentic/threads/openCodingThread";
 import type { LucideIcon } from "lucide-react";
 import {
   ChatIcon,
@@ -262,14 +262,14 @@ export function QuickSwitchList({
 
   /** Bring the pane's workspace to the front and frame the pane in the grid. */
   const goToPane = (pane: WorkspacePaneRow) => {
-    setActiveSection("agentic-ide");
+    showCodingGrid();
     if (!pane.workspace_active) activateWorkspace(pane.workspace_id);
     setSpotlight({ workspaceId: pane.workspace_id, pane: pane.name });
     onDone();
   };
 
   const goToWorkspace = (workspace: ProjectWorkspace) => {
-    setActiveSection("agentic-ide");
+    showCodingGrid();
     if (!workspace.active) activateWorkspace(workspace.id);
     onDone();
   };

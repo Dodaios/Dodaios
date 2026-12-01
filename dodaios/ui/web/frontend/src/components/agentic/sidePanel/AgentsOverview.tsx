@@ -1,3 +1,4 @@
+import { showCodingThreads } from "@/components/agentic/threads/openCodingThread";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Archive, Box, ChevronDown, ChevronRight, Columns3, Folder, GitBranch, Hourglass, Loader2, Plus, Search, SquareTerminal, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
@@ -413,8 +414,9 @@ export function AgentsOverview() {
     if (item.thread) {
       // The thread's own conversation, not a sub-agent's that was open in it.
       useThreadSubagentsStore.getState().openAgent(item.thread.sessionId, null);
-      useIdeThreadsStore.getState().setLayout("threads");
       useIdeThreadsStore.getState().openThread(item.thread.sessionId, item.thread.projectId);
+      // The thread view, also when the board stands beside the terminal grid.
+      showCodingThreads();
     } else if (item.pane) {
       const { history_id: historyId, workspace_id: workspaceId, name } = item.pane;
       markReviewed(historyId);
@@ -464,8 +466,8 @@ export function AgentsOverview() {
   const startThread = () => {
     const target = home ?? visible.find((project) => project.pinned) ?? visible[0];
     if (!target) { connectProject(); return; }
-    useIdeThreadsStore.getState().setLayout("threads");
     useIdeThreadsStore.getState().newThread(target.id);
+    showCodingThreads();
   };
 
   const card = (row: Row) => {

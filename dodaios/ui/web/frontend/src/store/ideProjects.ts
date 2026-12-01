@@ -16,6 +16,12 @@ interface IdeProjectsStore {
   pendingWorkspaceId: string | null;
   refreshRequest: { nonce: number } | null;
   action: IdeAction | null;
+  /**
+   * The coding view is on screen and reads the project list itself. While it
+   * is not, the sidebar reads the list on its own (`useIdeProjectsFeed`).
+   */
+  viewLive: boolean;
+  setViewLive: (live: boolean) => void;
   publish: (projects: IdeProject[], activeWorkspaceId: string | null) => void;
   setPendingWorkspaceId: (workspaceId: string | null) => void;
   requestRefresh: () => void;
@@ -33,6 +39,8 @@ export const useIdeProjectsStore = create<IdeProjectsStore>((set) => ({
   pendingWorkspaceId: null,
   refreshRequest: null,
   action: null,
+  viewLive: false,
+  setViewLive: (viewLive) => set((state) => (state.viewLive === viewLive ? state : { viewLive })),
   publish: (projects, activeWorkspaceId) => set({ projects, activeWorkspaceId }),
   setPendingWorkspaceId: (pendingWorkspaceId) => set({ pendingWorkspaceId }),
   requestRefresh: () => set((state) => ({ refreshRequest: { nonce: (state.refreshRequest?.nonce ?? 0) + 1 } })),

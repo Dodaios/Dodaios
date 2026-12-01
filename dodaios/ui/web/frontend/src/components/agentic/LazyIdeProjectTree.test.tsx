@@ -10,32 +10,36 @@ const load = vi.hoisted(() => {
   return { modules: 0, broken: false, ready, release };
 });
 vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, translate: (key: string) => key }));
-vi.mock("./IdeProjectTree", async () => {
+vi.mock("./threads/ThreadTree", async () => {
   load.modules += 1;
   await load.ready;
-  return { IdeProjectTree: () => {
-    if (load.broken) throw new Error("Project tree render failed");
-    return <input aria-label="Project filter" />;
+  return { ThreadTree: () => {
+    if (load.broken) throw new Error("List render failed");
+    return <input aria-label="List filter" />;
   } };
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-it("defers project code, keeps its instance through updates and contains a failed tree", async () => {
-  // The project tree is the grid's list; the IDE itself opens in chat.
-  useIdeThreadsStore.setState({ layout: "grid" });
+it("defers the list's code, keeps its instance through every page and layout, and contains a failed list", async () => {
   expect(load.modules).toBe(0);
   const view = render(<LazyIdeProjectTree />);
   expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");
   await act(async () => load.release());
-  const filter = await screen.findByLabelText("Project filter");
+  const filter = await screen.findByLabelText("List filter");
   expect(load.modules).toBe(1);
   fireEvent.change(filter, { target: { value: "Current project" } });
-  view.rerender(<LazyIdeProjectTree />);
-  expect(screen.getByLabelText("Project filter")).toBe(filter);
+  // The one list: neither the page on screen nor the coding view's layout swaps it for another.
+  for (const layout of ["grid", "threads"] as const) {
+    for (const activeSection of ["chats", "agentic-ide", "visualization"] as const) {
+      act(() => { useIdeThreadsStore.setState({ layout }); useEventStore.setState({ activeSection }); });
+      view.rerender(<LazyIdeProjectTree />);
+      expect(screen.getByLabelText("List filter")).toBe(filter);
+    }
+  }
   expect((filter as HTMLInputElement).value).toBe("Current project");
 
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  useEventStore.setState({ activeSection: "agentic-ide" });
+  act(() => useEventStore.setState({ activeSection: "agentic-ide" }));
   load.broken = true;
   view.rerender(<LazyIdeProjectTree />);
   fireEvent.click(await screen.findByRole("button", { name: "view_error_boundary.back_to_chats" }));

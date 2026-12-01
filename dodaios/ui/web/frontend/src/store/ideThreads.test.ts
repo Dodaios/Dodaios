@@ -4,7 +4,36 @@ import { MAX_THREAD_COLUMNS, threadColumns, useIdeThreadsStore } from "./ideThre
 describe("ideThreads store", () => {
   beforeEach(() => {
     localStorage.clear();
-    useIdeThreadsStore.setState({ layout: "grid", selection: { projectId: "", sessionId: null }, projectOf: {}, seen: {}, focusNonce: 0, beforeTeamDraft: null, split: [], mainAt: 0 });
+    useIdeThreadsStore.setState({ layout: "grid", selection: { projectId: "", sessionId: null }, projectOf: {}, seen: {}, archived: {}, pinned: {}, focusNonce: 0, beforeTeamDraft: null, split: [], mainAt: 0 });
+  });
+
+  it("pins a thread for the sidebar, keeps the pin across a reload, and lets it go again", () => {
+    const store = useIdeThreadsStore.getState();
+    store.setPinned("s1", true);
+    store.setPinned("s2", true);
+    expect(Object.keys(useIdeThreadsStore.getState().pinned)).toEqual(["s1", "s2"]);
+    expect(Object.keys(JSON.parse(localStorage.getItem("jarvis.agenticIde.threadPinned.v1") ?? "{}"))).toEqual(["s1", "s2"]);
+    // Pinning what is pinned changes nothing, not even its place.
+    const before = useIdeThreadsStore.getState().pinned;
+    store.setPinned("s1", true);
+    expect(useIdeThreadsStore.getState().pinned).toBe(before);
+    store.setPinned("s1", false);
+    expect(Object.keys(useIdeThreadsStore.getState().pinned)).toEqual(["s2"]);
+    expect(Object.keys(JSON.parse(localStorage.getItem("jarvis.agenticIde.threadPinned.v1") ?? "{}"))).toEqual(["s2"]);
+  });
+
+  it("drops the pin of a thread that is archived or deleted", () => {
+    const store = useIdeThreadsStore.getState();
+    store.setPinned("s1", true);
+    store.setPinned("s2", true);
+    store.archiveThread("s1");
+    expect(Object.keys(useIdeThreadsStore.getState().pinned)).toEqual(["s2"]);
+    // Brought back from the archive it is an ordinary thread again.
+    store.restoreThread("s1");
+    expect(Object.keys(useIdeThreadsStore.getState().pinned)).toEqual(["s2"]);
+    store.forgetThread("s2");
+    expect(useIdeThreadsStore.getState().pinned).toEqual({});
+    expect(JSON.parse(localStorage.getItem("jarvis.agenticIde.threadPinned.v1") ?? "null")).toEqual({});
   });
 
   it("leaves the team start form for what was open before it", () => {

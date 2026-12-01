@@ -323,7 +323,7 @@ function writeDraft(key: string, draft: ComposerDraft): void {
  */
 const LEAD_SESSION_KEY = "jarvis.agentChat.leadSession.v1";
 
-function readLeadSessionId(): string | null {
+export function readLeadSessionId(): string | null {
   try {
     return window.localStorage.getItem(LEAD_SESSION_KEY) || null;
   } catch {

@@ -42,12 +42,17 @@ const order = () => useIdeProjectsStore.getState().projects.map((project) => pro
 
 beforeEach(() => {
   localStorage.clear();
+  // These are about a project's own rows: its folder is open, the thread view is on screen,
+  // and the store holds the projects (the list reads them itself only while no view does).
+  localStorage.setItem("jarvis.ide.threadExpansion.v2", JSON.stringify({ p1: true, p2: true, p3: true }));
+  useEventStore.setState({ activeSection: "agentic-ide" });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   reorderProjects.mockReset().mockResolvedValue([]);
   useIdeProjectsStore.setState({
     projects: [folder("p1", "Dodaios"), folder("p2", "Musikvideo"), folder("p3", "Marketing")],
     activeWorkspaceId: null,
     refreshRequest: null,
+    viewLive: true,
   });
   useIdeThreadsStore.setState({ layout: "threads", selection: { projectId: "p1", sessionId: null }, projectOf: {}, seen: {}, archived: {} });
 });
