@@ -9,6 +9,7 @@ turn. It was recorded from the code as it stood before the store moved into core
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import logging
@@ -18,7 +19,8 @@ from typing import Any
 
 import pytest
 
-import dodaios.marketplace.token_store as ts
+import dodaios.core.plugin_token_store as ts
+from dodaios.core.plugin_token_store import _keyring_key
 from dodaios.marketplace.token_store import (
     REAUTH_CLIENT_MISSING,
     REAUTH_CLIENT_REJECTED,
@@ -30,7 +32,6 @@ from dodaios.marketplace.token_store import (
     KeyringBackend,
     Tokens,
     TokenStore,
-    _keyring_key,
 )
 
 _TABLE = Path(__file__).with_name("token_store_failure_table.json")
@@ -48,13 +49,10 @@ class FaultyBackend:
         store: dict[str, str] | None = None,
         *,
         fail_at: int | None = None,
-        best_effort: bool = False,
     ) -> None:
         self.store: dict[str, str] = store if store is not None else {}
         self.fail_at = fail_at
         self.trace: list[str] = []
-        if best_effort:
-            self.delete_best_effort = self._delete_best_effort  # type: ignore[method-assign]
 
     def _step(self, op: str, key: str) -> None:
         self.trace.append(f"{op} {key}")
@@ -73,7 +71,11 @@ class FaultyBackend:
         self._step("delete", key)
         self.store.pop(key, None)
 
-    def _delete_best_effort(self, key: str) -> None:
+
+class BestEffortBackend(FaultyBackend):
+    """Like the keyring backend: it also offers a best-effort delete."""
+
+    def delete_best_effort(self, key: str) -> None:
         self._step("delete_best_effort", key)
         self.store.pop(key, None)
 
@@ -247,7 +249,7 @@ def _classify(
 ) -> str:
     try:
         loaded = TokenStore(ChunkedBackend(FaultyBackend(store), chunk_size)).load("p")
-    except Exception as exc:  # noqa: BLE001 - the outcome is the value under test
+    except (RuntimeError, ValueError) as exc:
         return f"unreadable: {type(exc).__name__}: {exc}"
     if loaded is None:
         return "none"
@@ -272,10 +274,10 @@ def run_scenario(name: str, *, best_effort: bool = False) -> dict[str, Any]:
     def attempt(fail_at: int | None) -> tuple[FaultyBackend, str | None, Any]:
         store: dict[str, str] = {}
         seed(store)
-        backend = FaultyBackend(store, fail_at=fail_at, best_effort=best_effort)
+        backend = (BestEffortBackend if best_effort else FaultyBackend)(store, fail_at=fail_at)
         try:
             result = operation(TokenStore(ChunkedBackend(backend, chunk_size)))
-        except Exception as exc:  # noqa: BLE001 - the outcome is the value under test
+        except (RuntimeError, ValueError) as exc:
             return backend, f"{type(exc).__name__}: {exc}", None
         return backend, None, result
 
@@ -399,6 +401,14 @@ def test_a_value_that_fits_one_entry_is_stored_bare_and_a_longer_one_is_split_by
         ChunkedBackend(InMemoryBackend(), chunk_size=0)
 
 
+class _KeepsPieceOne(FaultyBackend):
+    """A delete that silently keeps chunk one."""
+
+    def delete(self, key: str) -> None:
+        if not key.endswith("__1"):
+            super().delete(key)
+
+
 def test_the_extent_marker_survives_an_interrupted_shrink_and_names_the_old_maximum() -> None:
     store: dict[str, str] = {}
     chunked = ChunkedBackend(FaultyBackend(store), chunk_size=4)
@@ -410,13 +420,11 @@ def test_the_extent_marker_survives_an_interrupted_shrink_and_names_the_old_maxi
     assert store == {KEY: "ab"}
     # an old chunk that survives a best-effort delete leaves the extent behind
     store2: dict[str, str] = {}
-    backend = FaultyBackend(store2)
+    backend = _KeepsPieceOne(store2)
     chunked2 = ChunkedBackend(backend, chunk_size=4)
     store2[KEY] = f"{_legacy_header}3"
     for index, piece in enumerate(("abcd", "efgh", "ij")):
         store2[f"{KEY}__{index}"] = piece
-    real_delete = backend.delete
-    backend.delete = lambda key: None if key.endswith("__1") else real_delete(key)  # type: ignore[method-assign]
     chunked2.set(KEY, "ab")
     assert store2[f"{KEY}__extent"] == "3"
     assert store2[f"{KEY}__1"] == "efgh"
@@ -576,8 +584,8 @@ def test_near_expiry_threshold_is_unchanged() -> None:
     assert not Tokens(access="x").is_near_expiry()
     far = Tokens(access="x", expires_at=datetime(2999, 1, 1, tzinfo=UTC))
     assert not far.is_near_expiry() and far.is_near_expiry(10**12)
-    with pytest.raises(Exception):  # noqa: B017 - frozen dataclass
-        soon.access = "y"  # type: ignore[misc]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        soon.__setattr__("access", "y")
 
 
 # ------------------------------------------------------------------ the keyring backend
@@ -634,8 +642,8 @@ def test_the_default_store_wraps_the_keyring_in_a_chunked_backend_and_touches_no
     for name in ("get_secret", "set_secret", "delete_secret"):
         monkeypatch.setattr(config, name, boom)
     store = TokenStore()
-    assert isinstance(store._backend, ChunkedBackend)  # noqa: SLF001
-    assert isinstance(store._backend._backend, KeyringBackend)  # noqa: SLF001
+    assert isinstance(store._backend, ChunkedBackend)
+    assert isinstance(store._backend._backend, KeyringBackend)
     assert store.shared_credentials is True
     assert TokenStore(InMemoryBackend()).shared_credentials is False
     assert ChunkedBackend(InMemoryBackend()).shared_credentials is False
@@ -666,7 +674,7 @@ def test_compare_and_save_outcomes() -> None:
 
 
 def test_the_logger_name_is_the_marketplace_one(caplog: pytest.LogCaptureFixture) -> None:
-    assert ts.log.name == "dodaios.marketplace.token_store"
+    assert ts.log.name == "dodaios.core.plugin_token_store"
 
     class FailingOverflowRead(FaultyBackend):
         def get(self, key: str) -> str | None:
@@ -674,8 +682,8 @@ def test_the_logger_name_is_the_marketplace_one(caplog: pytest.LogCaptureFixture
                 raise RuntimeError("probe failed")
             return super().get(key)
 
-    with caplog.at_level(logging.DEBUG, logger="dodaios.marketplace.token_store"):
+    with caplog.at_level(logging.DEBUG, logger="dodaios.core.plugin_token_store"):
         ChunkedBackend(FailingOverflowRead(), chunk_size=400).set(KEY, "short")
     records = [r for r in caplog.records if "_clear_overflow" in r.getMessage()]
-    assert records and {r.name for r in records} == {"dodaios.marketplace.token_store"}
+    assert records and {r.name for r in records} == {"dodaios.core.plugin_token_store"}
     assert all("short" not in r.getMessage() for r in records)

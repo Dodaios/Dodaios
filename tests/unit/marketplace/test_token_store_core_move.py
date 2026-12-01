@@ -54,11 +54,10 @@ out["package"] = {
     for n in ("TokenStore", "Tokens", "TokenBackend", "KeyringBackend", "InMemoryBackend")
 }
 out["state"] = {
-    "storage_lock": ol._STORAGE_LOCK is nl._STORAGE_LOCK,
-    "local": ol._STORAGE_LOCAL is nl._STORAGE_LOCAL,
-    "guard": ol._REFRESH_GUARD is nl._REFRESH_GUARD,
-    "table": ol._REFRESH_LOCKS is nl._REFRESH_LOCKS,
+    "lock_fns_share_core_globals": ol.storage_lock.__wrapped__.__globals__ is vars(nl)
+    and ol.refresh_lock.__wrapped__.__globals__ is vars(nl),
     "store_lock_fn": os_.storage_lock is nl.storage_lock,
+    "store_fns_share_core_globals": os_.TokenStore.save.__globals__ is vars(ns),
     "no_foreign_copy": all(
         getattr(m, n).__module__ in (nl.__name__, ns.__name__)
         for m, n in ((nl, "storage_lock"), (nl, "refresh_lock"), (ns, "TokenStore"), (ns, "Tokens"))
@@ -112,21 +111,18 @@ def test_the_old_modules_re_export_the_very_same_objects() -> None:
             assert getattr(old, name) is getattr(new, name), name
 
 
-def test_every_name_the_old_modules_defined_is_still_there() -> None:
-    old_store_names = {
+def test_the_old_modules_offer_the_public_names_and_no_private_ones() -> None:
+    public_store = {
         "REAUTH_PROVIDER_REJECTED", "REAUTH_CLIENT_REJECTED", "REAUTH_CLIENT_MISSING",
-        "REAUTH_REFRESH_MISSING", "REAUTH_ROTATION_LOST", "_parse_utc", "Tokens", "TokenBackend",
-        "KeyringBackend", "ChunkedBackend", "InMemoryBackend", "_keyring_key", "TokenStore",
-        "_transaction", "log", "storage_lock", "_CHUNK_SENTINEL", "_BANK_SENTINEL",
-        "_CLEANUP_EXTENT_SUFFIX", "_HISTORIC_CHUNK_SIZE", "_LEGACY_TOKEN_SCAN_BUDGET_CHARS",
-        "_LEGACY_SPARSE_SCAN_SLOTS",
+        "REAUTH_REFRESH_MISSING", "REAUTH_ROTATION_LOST", "Tokens", "TokenBackend",
+        "KeyringBackend", "ChunkedBackend", "InMemoryBackend", "TokenStore", "log",
+        "storage_lock",
     }  # fmt: skip
-    old_lock_names = {
-        "_STORAGE_LOCK", "_STORAGE_LOCAL", "_REFRESH_GUARD", "_REFRESH_LOCKS", "_lock_path",
-        "storage_lock", "refresh_lock",
-    }  # fmt: skip
-    assert old_store_names <= set(vars(old_store))
-    assert old_lock_names <= set(vars(old_lock))
+    public_lock = {"storage_lock", "refresh_lock"}
+    assert set(old_store.__all__) == public_store
+    assert set(old_lock.__all__) == public_lock
+    for module in (old_store, old_lock):
+        assert not [n for n in vars(module) if n.startswith("_") and not n.startswith("__")]
 
 
 def test_the_marketplace_package_still_exports_the_same_store_objects() -> None:
@@ -158,12 +154,12 @@ def test_core_modules_do_not_import_the_marketplace() -> None:
         assert not [m for m in imported if m.startswith("dodaios.marketplace")]
 
 
-def test_the_logger_keeps_its_marketplace_name() -> None:
+def test_the_logger_is_named_after_the_core_module() -> None:
     import logging
 
     assert core_store.log is old_store.log
-    assert core_store.log is logging.getLogger("dodaios.marketplace.token_store")
-    assert core_store.log.name == "dodaios.marketplace.token_store"
+    assert core_store.log is logging.getLogger("dodaios.core.plugin_token_store")
+    assert core_store.log.name == "dodaios.core.plugin_token_store"
 
 
 # ------------------------------------------------------------------ fresh processes
@@ -183,7 +179,7 @@ _ORDERS = [
 def test_identity_holds_in_a_fresh_process_whichever_path_comes_first(
     order: tuple[str, ...], tmp_path: Path
 ) -> None:
-    out = subprocess.run(  # noqa: S603 - our own interpreter and code
+    out = subprocess.run(
         [sys.executable, "-B", "-c", _IDENTITY_CHILD, *order],
         capture_output=True,
         text=True,
@@ -234,10 +230,10 @@ def test_a_nested_lock_on_the_other_path_is_the_same_reentrant_lock(
     first, second, tmp_path: Path
 ) -> None:
     with first.storage_lock(shared=True, directory=tmp_path):
-        assert second._STORAGE_LOCAL.held is True  # noqa: SLF001
+        assert core_lock._STORAGE_LOCAL.held is True
         with second.storage_lock(shared=True, directory=tmp_path):
             pass
-    assert first._STORAGE_LOCAL.held is False  # noqa: SLF001
+    assert core_lock._STORAGE_LOCAL.held is False
 
 
 @pytest.mark.parametrize("first,second", [(old_lock, core_lock), (core_lock, old_lock)])
@@ -295,6 +291,22 @@ async def _enter_once(module) -> None:
         pass
 
 
-def test_the_two_paths_agree_on_every_lock_file_name(tmp_path: Path) -> None:
-    for name in ("plugin-storage.lock", "plugin-refresh-abc.lock"):
-        assert old_lock._lock_path(name, tmp_path) == core_lock._lock_path(name, tmp_path)  # noqa: SLF001
+def test_the_two_paths_create_the_same_lock_files(tmp_path: Path) -> None:
+    folders = {}
+    for label, module in (("old", old_lock), ("core", core_lock)):
+        folder = tmp_path / label
+        with module.storage_lock(shared=True, directory=folder):
+            folders[label] = sorted(os.listdir(folder))
+    assert folders["old"] == folders["core"] == ["plugin-storage.lock"]
+
+
+def test_old_and_new_logger_names_are_handled_alike() -> None:
+    import logging
+
+    old_logger = logging.getLogger("dodaios.marketplace.token_store")
+    new_logger = core_store.log
+    for logger in (old_logger, new_logger):
+        assert logger.level == 0 and logger.propagate is True
+        assert not logger.handlers and not logger.filters
+        assert logger.getEffectiveLevel() == logging.getLogger().getEffectiveLevel()
+    assert old_logger is not new_logger

@@ -21,10 +21,10 @@ from pathlib import Path
 import pytest
 from filelock import FileLock
 
-import dodaios.marketplace.credential_lock as cl
+import dodaios.core.credential_lock as cl
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
-LOCK_MODULE = "dodaios.marketplace.credential_lock"
+LOCK_MODULE = "dodaios.core.credential_lock"
 _REPO = Path(__file__).resolve().parents[3]
 
 _CHILD = r"""
@@ -90,7 +90,7 @@ class _Holder:
     def __init__(
         self, home: Path, mode: str, plugin_id: str = "p", module: str = LOCK_MODULE
     ) -> None:
-        self.proc = subprocess.Popen(  # noqa: S603 - our own interpreter and code
+        self.proc = subprocess.Popen(
             [sys.executable, "-B", "-c", _CHILD, module, mode, plugin_id, str(home)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -134,14 +134,14 @@ def _hold(holders: list[_Holder], *args: str, **kwargs: str) -> _Holder:
 
 def test_lock_files_have_fixed_names_in_the_given_directory(tmp_path: Path) -> None:
     folder = tmp_path / "a" / "b"
-    path = cl._lock_path("plugin-storage.lock", folder)  # noqa: SLF001
+    path = cl._lock_path("plugin-storage.lock", folder)
     assert path == folder / "plugin-storage.lock" and folder.is_dir()
     with cl.storage_lock(shared=True, directory=folder):
         assert (folder / "plugin-storage.lock").exists()
 
 
 def test_the_default_folder_is_credential_locks_in_the_user_data_folder(lock_home: Path) -> None:
-    path = cl._lock_path("x.lock")  # noqa: SLF001
+    path = cl._lock_path("x.lock")
     assert path == lock_home / "Dodaios" / "credential-locks" / "x.lock"
     assert path.parent.is_dir()
 
@@ -169,10 +169,10 @@ def test_without_the_shared_flag_no_folder_and_no_file_is_made(tmp_path: Path) -
 
 
 def test_the_module_state_objects_have_the_same_types() -> None:
-    assert type(cl._STORAGE_LOCK) is type(threading.RLock())  # noqa: SLF001
-    assert isinstance(cl._STORAGE_LOCAL, threading.local)  # noqa: SLF001
-    assert type(cl._REFRESH_GUARD) is type(threading.Lock())  # noqa: SLF001
-    assert isinstance(cl._REFRESH_LOCKS, dict)  # noqa: SLF001
+    assert type(cl._STORAGE_LOCK) is type(threading.RLock())
+    assert isinstance(cl._STORAGE_LOCAL, threading.local)
+    assert type(cl._REFRESH_GUARD) is type(threading.Lock())
+    assert isinstance(cl._REFRESH_LOCKS, dict)
 
 
 # ------------------------------------------------------------------ the storage lock
@@ -194,9 +194,9 @@ def test_the_storage_lock_is_reentrant_and_takes_the_file_once(
     with cl.storage_lock(shared=True, directory=tmp_path):
         with cl.storage_lock(shared=True, directory=tmp_path):
             with cl.storage_lock():
-                assert cl._STORAGE_LOCAL.held is True  # noqa: SLF001
+                assert cl._STORAGE_LOCAL.held is True
     assert made == [tmp_path / "plugin-storage.lock"]
-    assert cl._STORAGE_LOCAL.held is False  # noqa: SLF001
+    assert cl._STORAGE_LOCAL.held is False
 
 
 def test_two_threads_never_hold_the_storage_lock_together() -> None:
@@ -227,7 +227,7 @@ def test_an_error_releases_both_the_thread_lock_and_the_file_lock(tmp_path: Path
     with pytest.raises(ValueError, match="boom"):
         with cl.storage_lock(shared=True, directory=tmp_path):
             raise ValueError("boom")
-    assert cl._STORAGE_LOCAL.held is False  # noqa: SLF001
+    assert cl._STORAGE_LOCAL.held is False
     other = FileLock(tmp_path / "plugin-storage.lock")
     other.acquire(timeout=0)
     other.release()
@@ -255,7 +255,7 @@ def test_a_process_holding_the_file_blocks_the_lock_until_it_lets_go(
         try:
             with cl.storage_lock(shared=True):
                 entered.set()
-        except BaseException as exc:  # noqa: BLE001 - reported by the test
+        except (RuntimeError, TimeoutError) as exc:
             failure.append(exc)
 
     thread = threading.Thread(target=contender)
@@ -276,7 +276,7 @@ def test_a_stuck_holder_ends_in_a_busy_error_after_five_seconds(
             pytest.fail("the lock must not be granted")
     assert caught.value.__cause__ is None and caught.value.__suppress_context__
     assert 4.5 <= time.monotonic() - started < 15
-    assert cl._STORAGE_LOCAL.held is False  # noqa: SLF001
+    assert cl._STORAGE_LOCAL.held is False
     with cl.storage_lock():  # the thread lock was released as well
         pass
 
@@ -419,9 +419,9 @@ def test_an_error_in_a_refresh_releases_the_gate_and_the_file_lock(tmp_path: Pat
 def test_the_gate_table_keeps_one_lock_per_plugin_id() -> None:
     async def run() -> None:
         async with cl.refresh_lock("table-p"):
-            first = cl._REFRESH_LOCKS["table-p"]  # noqa: SLF001
+            first = cl._REFRESH_LOCKS["table-p"]
         async with cl.refresh_lock("table-p"):
-            assert cl._REFRESH_LOCKS["table-p"] is first  # noqa: SLF001
+            assert cl._REFRESH_LOCKS["table-p"] is first
 
     asyncio.run(run())
 

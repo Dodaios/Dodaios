@@ -2,8 +2,7 @@
 
 The code lives in core because ``dodaios.core.music_service`` reads it and core may
 not import a higher package. ``dodaios.marketplace.token_store`` re-exports it, so
-every class, function and constant exists once, here. The logger keeps the name
-``dodaios.marketplace.token_store`` so existing log filters still match.
+every class, function and constant exists once, here.
 
 Tokens persist as a JSON blob in Windows Credential Manager via the
 existing `dodaios.core.config.{get,set,delete}_secret` helpers. The
@@ -35,7 +34,7 @@ from typing import Any, Protocol
 
 from dodaios.core.credential_lock import storage_lock
 
-log = logging.getLogger("dodaios.marketplace.token_store")
+log = logging.getLogger(__name__)
 
 
 def _transaction(method):
@@ -456,10 +455,11 @@ class ChunkedBackend:
         head = self._backend.get(key)
         if head is not None and head.startswith(_BANK_SENTINEL):
             bank, count = self._bank_manifest(head)
-            parts = [self._backend.get(self._bank_key(key, bank, i)) for i in range(count)]
-            if any(piece is None for piece in parts):
+            stored = [self._backend.get(self._bank_key(key, bank, i)) for i in range(count)]
+            pieces = [piece for piece in stored if piece is not None]
+            if len(pieces) != len(stored):
                 raise RuntimeError("Incomplete token storage generation")
-            return "".join(parts)
+            return "".join(pieces)
         if head is None or not head.startswith(_CHUNK_SENTINEL):
             return head  # missing, small, or legacy-plain value
         count = self._manifest_count(key, head)

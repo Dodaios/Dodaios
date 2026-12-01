@@ -136,7 +136,7 @@ def test_an_injected_store_skips_the_cache_and_never_builds_the_default(
     injected = SimpleNamespace(load=lambda plugin_id: _good() if plugin_id == "spotify" else None)
     assert ms.connected_music_services(store=injected) == ("spotify",)
     assert fake_store.built == 0
-    assert ms._connected_cache[1] == ("youtube_music",)  # noqa: SLF001 - untouched
+    assert ms._connected_cache[1] == ("youtube_music",)
 
 
 def test_an_injected_broken_store_answers_the_cache_or_nothing(
@@ -156,7 +156,7 @@ def test_the_answer_of_the_default_store_is_not_remembered(fake_store) -> None:
     # to the new store before the "was it injected" test. Pinned, not endorsed.
     fake_store.tokens = {"spotify": _good()}
     assert ms.connected_music_services() == ("spotify",)
-    assert ms._connected_cache is None  # noqa: SLF001
+    assert ms._connected_cache is None
     assert ms.connected_music_services() == ("spotify",)
     assert fake_store.built == 2
 
@@ -165,8 +165,8 @@ def test_forgetting_clears_both_caches(monkeypatch: pytest.MonkeyPatch, fake_sto
     monkeypatch.setattr(ms, "_connected_cache", (time.monotonic() + 100, ("spotify",)))
     monkeypatch.setattr(ms, "_preferred_cache", (time.monotonic() + 100, "spotify"))
     ms.forget_connected_music_services()
-    assert ms._connected_cache is None and ms._preferred_cache is None  # noqa: SLF001
-    assert ms._CONNECTED_TTL_S == 15.0  # noqa: SLF001
+    assert ms._connected_cache is None and ms._preferred_cache is None
+    assert ms._CONNECTED_TTL_S == 15.0
 
 
 def test_importing_the_module_loads_no_token_store() -> None:
@@ -180,7 +180,7 @@ def test_importing_the_module_loads_no_token_store() -> None:
     for name in ("SYSTEMROOT", "PATH", "TEMP", "TMP"):
         if name in os.environ:
             env[name] = os.environ[name]
-    out = subprocess.run(  # noqa: S603 - our own interpreter and code
+    out = subprocess.run(
         [sys.executable, "-B", "-c", code],
         capture_output=True,
         text=True,
