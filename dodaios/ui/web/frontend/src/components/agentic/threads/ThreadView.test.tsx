@@ -524,6 +524,53 @@ describe("ThreadView", () => {
     fireEvent.click(button);
     await waitFor(() => expect(api.sendQueuedNow).toHaveBeenCalledWith("s1", "q1"));
   });
+
+  it("discovers and renders sub-agents for non-Claude runners via /sessions/{id}/subagents", async () => {
+    const agyCatalog: AgentChatCatalog = {
+      ...CATALOG,
+      providers: [
+        ...CATALOG.providers,
+        {
+          ...CATALOG.providers[0],
+          id: "antigravity", label: "Google Antigravity", family: "google", runner: "agy-cli",
+          agent: "antigravity", subagent_discovery: true,
+        },
+      ],
+    };
+    api.fetchAgentChatCatalog.mockResolvedValue(agyCatalog);
+    const agySession = sessionRow({ session_id: "s-agy", provider: "antigravity", vendor_session: "conv-root" });
+    api.fetchAgentChatSessions.mockResolvedValue([agySession]);
+    const origFetch = globalThis.fetch;
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/agent-chat/sessions/s-agy/subagents")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            agents: [{
+              thread_id: "sub-1", parent_thread_id: "conv-root", nickname: "DeepDive Auditor",
+              role: "research", path: "", prompt: "Audit code", model: "gemini-4-neon", runner: "agy-cli",
+              started_ms: 1100, updated_ms: 1500, status: "running", summary: "", events: [],
+            }],
+          }),
+        } as Response);
+      }
+      return origFetch(input);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s-agy" } });
+    useThreadChatStore.setState({ catalog: agyCatalog, activeSessionId: "s-agy", activeSession: agySession, sessions: [agySession] });
+    render(<ThreadView onScreen />);
+    const store = useThreadChatStore.getState();
+    act(() => {
+      store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "spawn deepdive" } });
+      store.ingest({ seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1", provider: "antigravity", model: "gemini-4-neon", effort: "high", runner: "agy-cli" } });
+    });
+    const dock = await screen.findByTestId("thread-subagent-dock");
+    expect(dock.textContent).toContain("1 sub-agent");
+    expect(dock.textContent).toContain("1 working");
+    expect(useThreadSubagentsStore.getState().rows.map((r) => r.title)).toEqual(["DeepDive Auditor"]);
+  });
 });
 
 describe("ThreadTree", () => {

@@ -102,6 +102,10 @@ describe("sub-agents in the timeline", () => {
     expect(isSpawnTool("task")).toBe(true);
     expect(isSpawnTool("Task")).toBe(true);
     expect(isSpawnTool("spawn_agent")).toBe(true);
+    expect(isSpawnTool("invoke_subagent")).toBe(true);
+    expect(isSpawnTool("default_api:invoke_subagent")).toBe(true);
+    expect(isSpawnTool("delegate_to_agent")).toBe(true);
+    expect(isSpawnTool("sessions_spawn")).toBe(true);
     expect(isSpawnTool("TaskCreate")).toBe(false);
     expect(isSpawnTool("Bash")).toBe(false);
     const turn = turnOf([
@@ -113,6 +117,40 @@ describe("sub-agents in the timeline", () => {
     expect(entry).toMatchObject({ title: "Review", agentType: "reviewer", prompt: "Review the diff", status: "done", summary: "Two issues.", streamed: false });
     // Its conversation is its answer.
     expect(subagentTurn(entry).blocks).toEqual([{ kind: "text", id: "answer:c1", text: "Two issues." }]);
+
+    // Antigravity capitalized fields + async launch receipt keep the agent running.
+    const agyTurn = turnOf([
+      ev("turn_started", { turn_id: "t2", provider: "antigravity" }),
+      ev("tool_call", {
+        turn_id: "t2", call_id: "agy-1", name: "invoke_subagent",
+        input: { Role: "Codebase Auditor", TypeName: "research", Prompt: "Inspect runners", Model: "gemini-4-neon" },
+      }),
+      ev("tool_result", {
+        turn_id: "t2", call_id: "agy-1",
+        output: 'Created the following subagent:\n{"conversationId": "c-agy-1"}', is_error: false,
+      }),
+    ]);
+    const [agyEntry] = listSubagents([agyTurn]);
+    expect(agyEntry).toMatchObject({
+      title: "Codebase Auditor", agentType: "research", model: "gemini-4-neon",
+      prompt: "Inspect runners", status: "running", background: true,
+    });
+  });
+
+  it("keeps a Grok background-promoted sub-agent running and reads model from subagent_started", () => {
+    const turn = turnOf([
+      ev("turn_started", { turn_id: "t1", provider: "grok-build" }),
+      ev("tool_call", { turn_id: "t1", call_id: "g1", name: "spawn_subagent", input: { description: "Audit PR" } }),
+      ev("subagent_started", { turn_id: "t1", agent_id: "g1", description: "Audit PR", model: "grok-4.7", background: false }),
+      ev("subagent_started", { turn_id: "t1", agent_id: "g1", background: true, thread_id: "sub-1" }),
+      ev("tool_result", {
+        turn_id: "t1", call_id: "g1",
+        output: '{"type":"Text","text":"Subagent took longer and was moved to the background.\\nsubagent_id: sub-1"}',
+        is_error: false,
+      }),
+    ]);
+    const [entry] = listSubagents([turn]);
+    expect(entry).toMatchObject({ title: "Audit PR", model: "grok-4.7", status: "running", background: true });
   });
 
   it("closes a streamed conversation with the report it handed back when its steps end in a tool", () => {
@@ -210,6 +248,43 @@ describe("sub-agents the CLI filed on its own", () => {
     expect(entries.map((entry) => [entry.id, entry.depth, entry.parentId])).toEqual([["codex:child-1", 0, null], ["codex:grand-1", 1, "codex:child-1"]]);
     const lone = listSubagents(mergeDiscovered([codexTurn("done")], [discovered({ status: "running" })], "root"));
     expect(lone[0].status).toBe("stopped");
+  });
+
+  it("merges Antigravity discovered sub-agents with prompt, model, and growing live steps", () => {
+    const agyTurn = turnOf([
+      ev("turn_started", { turn_id: "t1", provider: "antigravity" }, 1000),
+      ev("assistant_text", { turn_id: "t1", message_id: "m1", text: "Spawning 2 sub-agents." }, 1200),
+    ]);
+    const firstPoll = mergeDiscovered([agyTurn], [{
+      thread_id: "agy-c1", parent_thread_id: "root", nickname: "Codebase Researcher",
+      role: "research", path: "", prompt: "Audit runners", model: "gemini-4-neon", runner: "agy-cli",
+      started_ms: 1500, updated_ms: 1800, status: "running", summary: "",
+      events: [
+        { seq: 0, ts_ms: 1600, kind: "tool_call", payload: { call_id: "c1", name: "read_file", input: { Path: "a.py" } } } as AgentChatEvent,
+      ],
+    }], "root");
+    const [first] = listSubagents(firstPoll);
+    expect(first).toMatchObject({
+      id: "agy:agy-c1", title: "Codebase Researcher", agentType: "research",
+      model: "gemini-4-neon", prompt: "Audit runners", status: "running", streamed: true,
+    });
+    expect(first.blocks).toHaveLength(1);
+
+    // Second poll brings more live steps and completion; existing blocks update instead of freezing.
+    const secondPoll = mergeDiscovered(firstPoll, [{
+      thread_id: "agy-c1", parent_thread_id: "root", nickname: "Codebase Researcher",
+      role: "research", path: "", prompt: "Audit runners", model: "gemini-4-neon", runner: "agy-cli",
+      started_ms: 1500, updated_ms: 2500, status: "done", summary: "All checked.",
+      events: [
+        { seq: 0, ts_ms: 1600, kind: "tool_call", payload: { call_id: "c1", name: "read_file", input: { Path: "a.py" } } } as AgentChatEvent,
+        { seq: 0, ts_ms: 1700, kind: "tool_result", payload: { call_id: "c1", output: "ok", is_error: false } } as AgentChatEvent,
+        { seq: 0, ts_ms: 2400, kind: "assistant_text", payload: { message_id: "m2", text: "All checked." } } as AgentChatEvent,
+      ],
+    }], "root");
+    const [second] = listSubagents(secondPoll);
+    expect(second.status).toBe("done");
+    expect(second.summary).toBe("All checked.");
+    expect(second.blocks).toHaveLength(2);
   });
 });
 

@@ -38,6 +38,12 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Protocol
 
 from dodaios.agent_chat.events import make_event, plan_steps, plan_update_events
+from dodaios.agent_chat.subagent_events import (
+    is_spawn_tool,
+    make_subagent_finished,
+    make_subagent_started,
+    parse_launch_receipt,
+)
 from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
 from dodaios.core.mcp_names import CLI_TOOL_PREFIX, TOOLS_SERVER_NAMES, cli_tool_name
 
@@ -256,6 +262,7 @@ class AcpTurn:
     _tool_names: dict[str, str] = field(default_factory=dict, init=False)
     _tool_started: dict[str, float] = field(default_factory=dict, init=False)
     _finished_tools: set[str] = field(default_factory=set, init=False)
+    _spawn_tools: set[str] = field(default_factory=set, init=False)
     _failure_reply: str = field(default="", init=False)
     _cancel_sent: bool = field(default=False, init=False)
     #: Text was shown after the last tool call (``_flush_text``).
@@ -806,6 +813,17 @@ class AcpTurn:
                 },
             )
         )
+        if is_spawn_tool(name):
+            self._spawn_tools.add(call_id)
+            title = str(update.get("title") or "").strip()
+            await io.emit(
+                make_subagent_started(
+                    self.turn_id,
+                    call_id,
+                    args,
+                    description="" if title.lower() == name.lower() else title,
+                )
+            )
 
     async def _tool_finish_if_done(self, update: dict[str, Any], io: AcpIO) -> None:
         call_id = str(update.get("toolCallId") or "")
@@ -819,6 +837,7 @@ class AcpTurn:
             output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
         is_error = status == "failed"
         started = self._tool_started.get(call_id)
+        duration_ms = int((time.perf_counter() - started) * 1000) if started else None
         await io.emit(
             make_event(
                 "tool_result",
@@ -827,12 +846,28 @@ class AcpTurn:
                     "call_id": call_id,
                     "output": (output or ("failed" if is_error else "done"))[:20_000],
                     "is_error": is_error,
-                    "duration_ms": int((time.perf_counter() - started) * 1000)
-                    if started
-                    else None,
+                    "duration_ms": duration_ms,
                 },
             )
         )
+        if call_id in self._spawn_tools:
+            is_receipt, child_id = parse_launch_receipt(output)
+            if is_receipt:
+                await io.emit(
+                    make_subagent_started(
+                        self.turn_id, call_id, background=True, thread_id=child_id
+                    )
+                )
+            else:
+                await io.emit(
+                    make_subagent_finished(
+                        self.turn_id,
+                        call_id,
+                        is_error=is_error,
+                        summary=output,
+                        duration_ms=duration_ms,
+                    )
+                )
 
     async def _flush_text(self, io: AcpIO) -> None:
         text = "".join(self._text_parts)
