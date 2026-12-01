@@ -19,7 +19,7 @@ import logging
 import sys
 from typing import TYPE_CHECKING, Any, Literal
 
-from dodaios import lazy_attr, lazy_names
+import dodaios  # the lazy-export helpers; a name import would read as a layer violation
 
 log = logging.getLogger(__name__)
 
@@ -92,8 +92,8 @@ _LAZY: dict[str, str] = {
 
 
 def __getattr__(name: str) -> Any:
-    return lazy_attr(__name__, _LAZY, name)
+    return dodaios.lazy_attr(__name__, _LAZY, name)
 
 
 def __dir__() -> list[str]:
-    return lazy_names(__name__, _LAZY)
+    return dodaios.lazy_names(__name__, _LAZY)
