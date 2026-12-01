@@ -8,7 +8,9 @@ from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.brief_wishes import wishes_rule
 from dodaios.cu.direct import COMPUTER_CONTROL_RULES
 from dodaios.live.coordination import (
+    LANGUAGE_RULE_AUTO,
     ON_SCREEN_RULE,
+    SPOKEN_RESULT_RULE,
     TEAM_TALK_RULE,
     WORK_STATUS_RULE,
     WORKSPACE_INSPECTION_RULE,
@@ -79,6 +81,7 @@ def build_session_config(
             + WORK_STATUS_RULE
             + ON_SCREEN_RULE
             + TEAM_TALK_RULE
+            + SPOKEN_RESULT_RULE
             + AGENT_BRIEF_RULE
             + wishes_rule()
             + " "
@@ -95,7 +98,7 @@ def build_session_config(
     if cfg.reasoning_effort:
         backend["reasoning"] = {"effort": cfg.reasoning_effort, "summary": "auto"}
     language_rule = (
-        "Use the user's language and follow explicit language changes. "
+        LANGUAGE_RULE_AUTO
         if language == "auto"
         else f"Speak {language}. "
     )

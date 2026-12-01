@@ -24,6 +24,7 @@ ORIGINS: dict[str, str] = {
     "dodaios/speech/pipeline_parts/": "dodaios/speech/pipeline.py",
     "dodaios/realtime/session_parts/": "dodaios/realtime/session.py",
     "dodaios/brain/manager_parts/": "dodaios/brain/manager.py",
+    "dodaios/brain/tool_use_loop_guards.py": "dodaios/brain/tool_use_loop.py",
     "dodaios/agent_chat/service_parts/": "dodaios/agent_chat/service.py",
     "dodaios/agent_chat/runner_cli/": "dodaios/agent_chat/runner_cli/__init__.py",
     "dodaios/ui/web/server_parts/": "dodaios/ui/web/server.py",
