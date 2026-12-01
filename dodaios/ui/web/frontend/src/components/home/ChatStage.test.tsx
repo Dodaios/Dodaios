@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ChatStage } from "@/components/home/ChatStage";
 
@@ -167,6 +167,12 @@ function runningTurn() {
 }
 
 describe("ChatStage (agent chat)", () => {
+  // ChatStage loads the call window lazily. Its first import can take longer than
+  // `findBy` waits on a busy machine, so it is done before the tests (#1628).
+  beforeAll(async () => {
+    await import("@/components/home/CallWindow");
+  }, 60_000);
+
   let scrollTo: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
