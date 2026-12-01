@@ -26,7 +26,7 @@ _VERCEL_BASE = "https://api.vercel.com"
 
 
 def _default_token_provider() -> str | None:
-    from dodaios.marketplace.token_store import TokenStore
+    from dodaios.core.plugin_token_store import TokenStore
 
     tokens = TokenStore().load("vercel")
     return tokens.access if tokens is not None else None

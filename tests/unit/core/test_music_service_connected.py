@@ -22,7 +22,7 @@ import dodaios.core.music_service as ms
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 # The module whose ``TokenStore`` name ``connected_music_services`` looks up.
-STORE_MODULE = "dodaios.marketplace.token_store"
+STORE_MODULE = "dodaios.core.plugin_token_store"
 _REPO = Path(__file__).resolve().parents[3]
 
 

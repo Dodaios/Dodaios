@@ -89,7 +89,7 @@ def connected_music_services(*, store: object | None = None) -> tuple[str, ...]:
     live: list[str] = []
     try:
         if store is None:
-            from dodaios.marketplace.token_store import TokenStore
+            from dodaios.core.plugin_token_store import TokenStore
 
             store = TokenStore()
         for plugin_id in MUSIC_PLUGIN_IDS:

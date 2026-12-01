@@ -112,7 +112,7 @@ class _suppress_proc_kill:
 
 
 def _default_token_provider() -> str | None:
-    from dodaios.marketplace.token_store import TokenStore
+    from dodaios.core.plugin_token_store import TokenStore
 
     tokens = TokenStore().load("google_calendar")
     return tokens.access if tokens is not None else None
@@ -124,9 +124,9 @@ async def _default_refresher(observed_access_token: str | None = None) -> bool:
     Mirrors the Gmail refresher: on an un-healable failure (revoked /
     invalid_client / placeholder client) it flags ``needs_reauth`` so the
     Plugins view offers a Reconnect instead of a green status that lies."""
+    from dodaios.core.plugin_token_store import TokenStore
     from dodaios.marketplace.connect_helpers import build_handler_from_catalog
     from dodaios.marketplace.refresh_scheduler import refresh_plugin_token
-    from dodaios.marketplace.token_store import TokenStore
 
     store = TokenStore()
     attempt = await refresh_plugin_token(

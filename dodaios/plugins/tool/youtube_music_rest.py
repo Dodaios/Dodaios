@@ -189,7 +189,7 @@ def _call_with_timeout(fn: Callable[..., Any], timeout: float) -> Any:
 
 
 def _default_token_provider() -> str | None:
-    from dodaios.marketplace.token_store import TokenStore
+    from dodaios.core.plugin_token_store import TokenStore
 
     tokens = TokenStore().load("youtube_music")
     return tokens.access if tokens is not None else None
@@ -198,9 +198,9 @@ def _default_token_provider() -> str | None:
 async def _default_refresher(observed_access_token: str | None = None) -> bool:
     """Refresh the stored token in place; flags ``needs_reauth`` on a dead grant
     so the Plugins view stops showing a green "connected" that lies."""
+    from dodaios.core.plugin_token_store import TokenStore
     from dodaios.marketplace.connect_helpers import build_handler_from_catalog
     from dodaios.marketplace.refresh_scheduler import refresh_plugin_token
-    from dodaios.marketplace.token_store import TokenStore
 
     attempt = await refresh_plugin_token(
         "youtube_music",
