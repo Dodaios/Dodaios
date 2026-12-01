@@ -689,6 +689,19 @@ describe("useWebSocket VoiceBootStatus handling", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["docs"] });
   });
 
+  it("has Folio read its page again when the build loop moved, without a toast", async () => {
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    useEventStore.setState({ toasts: [] });
+    render(<Harness />);
+    await Promise.resolve();
+
+    MockWebSocket.last!.deliver(envelope("FolioChanged", { project: "harbor-notes" }));
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["folio"] });
+    expect(useEventStore.getState().toasts).toEqual([]);
+    invalidate.mockRestore();
+  });
+
   it.each(["MarketplaceItemInstalled", "SkillRegistryReloaded", "BrainToolsChanged"])(
     "refreshes open capability pickers after %s", async (eventName) => {
       const invalidate = vi.spyOn(queryClient, "invalidateQueries");

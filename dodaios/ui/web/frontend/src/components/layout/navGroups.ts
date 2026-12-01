@@ -22,6 +22,7 @@ import {
   DocsIcon,
   ExtensionsIcon,
   FeedbackIcon,
+  FolioIcon,
   AssistantIcon,
   MarketplaceIcon,
   FactoryIcon,
@@ -146,6 +147,9 @@ export const NAV_GROUPS: NavItem[][] = [
       icon: MeasureIcon,
       fallbackLabel: "Self-improvement",
     },
+    // Folio — the work the assistant proposes and builds in the person's own
+    // coding projects: seal a proposal, review a run, set the mode per project.
+    { id: "folio", labelKey: "nav.folio", icon: FolioIcon, fallbackLabel: "Folio" },
     // Factory — a walkable works where each coding thread's order is a piece
     // on a production line (docs/factory.md).
     {
