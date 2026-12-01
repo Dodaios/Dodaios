@@ -276,9 +276,13 @@ class Night:
         spent = (newest[0].get("calls") or {}).values() if newest else ()
         return int(any("replays in a row failed" in str(s.get("stopped")) for s in spent))
 
+    def pause_s(self) -> float:
+        """How long after the last round the next one may start."""
+        return RETRY_S if self.retries() else EVERY_S
+
     def due(self) -> bool:
-        pause = RETRY_S if self.retries() else EVERY_S
-        return not self.paused() and self._clock() - self.last_ms() >= pause * 1000
+        waited = self._clock() - self.last_ms()
+        return not self.paused() and waited >= self.pause_s() * 1000
 
     # ---------------------------------------------------------------- steps
 

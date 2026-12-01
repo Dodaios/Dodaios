@@ -361,6 +361,8 @@ def test_a_round_whose_replays_kept_failing_comes_back_after_two_hours(tmp_path:
     """Such a round measured nothing, and its cause may be gone long before a day is over."""
     from types import SimpleNamespace
 
+    from dodaios.rsi import overview
+
     box = nights.sandbox(tmp_path / "box")
     try:
         night = box.night
@@ -375,6 +377,9 @@ def test_a_round_whose_replays_kept_failing_comes_back_after_two_hours(tmp_path:
         report = night.run()
         assert report.calls["replays"]["failed"] is True
         assert night.retries() == 1 and not night.due()
+        # The page is told the same time the round goes by.
+        told = overview.build(night, now_ms=now[0])["status"]
+        assert told["next_night_ms"] == night.last_ms() + early
         now[0] += early - 1
         assert not night.due()
         now[0] += 1

@@ -391,7 +391,7 @@ def build(
             "paused": night.paused(),
             "readonly": night.bench.readonly,
             "last_night_ms": last,
-            "next_night_ms": last + int(EVERY_S * 1000) if last else 0,
+            "next_night_ms": last + int(night.pause_s() * 1000) if last else 0,
             "decides_on": [s.value for s in night.sources],
             "own_tasks": any(s is not Source.SEED for s in night.sources),
             #: The newest round's model calls and the share of a usage window it used.
