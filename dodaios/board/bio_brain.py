@@ -135,7 +135,7 @@ def _subscription_brain(
 
 def _brain_provider_ids() -> list[str]:
     """Every brain card id, in card order — the policy picks what may bill."""
-    from dodaios.ui.web.provider_spec import PROVIDERS
+    from dodaios.providers.catalog import PROVIDERS
 
     return [spec.id for spec in PROVIDERS if spec.tier == "brain"]
 

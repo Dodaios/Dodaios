@@ -223,7 +223,7 @@ async def probe_polish_family(
     provider = ""
     dictation_cfg = getattr(cfg, "dictation", None)
     try:
-        from dodaios.ui.web.provider_spec import dictation_spec_id
+        from dodaios.providers.catalog import dictation_spec_id
 
         provider = dictation_spec_id(str(getattr(family, "id", "")))
     except Exception:  # noqa: BLE001 — the card id is cosmetic here

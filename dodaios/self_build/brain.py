@@ -49,7 +49,7 @@ class Seat:
 
 
 def _brain_provider_ids() -> list[str]:
-    from dodaios.ui.web.provider_spec import PROVIDERS
+    from dodaios.providers.catalog import PROVIDERS
 
     return [spec.id for spec in PROVIDERS if spec.tier == "brain"]
 

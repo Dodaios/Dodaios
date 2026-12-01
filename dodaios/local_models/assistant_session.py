@@ -99,7 +99,7 @@ def _default_usable(provider: str) -> bool:
         log.debug("agents tier: credential lookup for %s failed", provider, exc_info=True)
     try:
         from dodaios.brain.app_control import is_credential_present
-        from dodaios.ui.web.provider_spec import get_spec
+        from dodaios.providers.catalog import get_spec
 
         spec = get_spec(provider)
         return spec is not None and bool(is_credential_present(spec))
@@ -194,7 +194,7 @@ async def probe_live(
     import time
 
     from dodaios.brain import provider_test
-    from dodaios.ui.web.provider_spec import get_spec
+    from dodaios.providers.catalog import get_spec
 
     out: dict[tuple[str, str], tuple[bool, str]] = {}
     now = time.monotonic()
