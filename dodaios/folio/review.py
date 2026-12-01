@@ -95,9 +95,24 @@ def _corrected(run: Run, pull: Any) -> bool:
     return bool(head) and pull.head_oid != head
 
 
+def refusal_reason(exc: Exception) -> str:
+    """Why a merge was refused, as the person may read it.
+
+    GitHub's and git's own refusals are sentences written for people (a
+    required review, uncommitted changes). Any other error is named by its
+    type only: its text may hold paths or internals.
+    """
+    from dodaios.agentic_ide.git_ops import GitError
+    from dodaios.agentic_ide.github_link import GitHubError
+
+    if isinstance(exc, GitHubError | GitError):
+        return " ".join(str(exc).split())[:240] or type(exc).__name__
+    return f"the merge failed ({type(exc).__name__})"
+
+
 def _note_refusal(deps: Deps, run: Run, exc: Exception) -> str:
     """Write down why a merge was refused, once per reason; the reason."""
-    reason = " ".join(str(exc).split())[:240] or type(exc).__name__
+    reason = refusal_reason(exc)
     if run.data.get("merge_refused") != reason:
         deps.store.save_run(run, merge_refused=reason)
         builder._note(deps, run, "review", deps.say("journal.merge_refused", reason=reason))
@@ -220,23 +235,22 @@ async def merge_local(deps: Deps, run: Run) -> bool:
     try:
         await asyncio.to_thread(merge)
     except git_ops.GitError as exc:  # said on the page; the branch waits as it is
-        reason = " ".join(str(exc).split())[:240]
-        if run.data.get("merge_refused") != reason:
-            deps.store.save_run(run, merge_refused=reason)
-            builder._note(deps, run, "review", deps.say("journal.merge_refused", reason=reason))
+        _note_refusal(deps, run, exc)
         return False
     await settle(deps, run, "merged")
     return True
 
 
 async def approve(deps: Deps, run: Run) -> str:
-    """The person approves a run in review. Returns ``""`` or why it is not merged yet."""
+    """The person approves a run in review.
+
+    Returns ``""`` when it is merged, else why not yet: ``waits_for_checks``
+    or ``refused`` (the reason is in the run's journal, not in the answer).
+    """
     if run.state != "review":
         raise BuildError("this run is not waiting for a review")
     if run.data.get("host") != "github":
-        done = await merge_local(deps, run)
-        fresh = deps.store.run(run.id)
-        return "" if done else str((fresh.data if fresh else {}).get("merge_refused") or "")
+        return "" if await merge_local(deps, run) else "refused"
     host = deps.host()
     if host is None:
         raise BuildError("GitHub is not connected")
@@ -253,11 +267,9 @@ async def approve(deps: Deps, run: Run) -> str:
             await settle(deps, run, "merged", corrected=bool(head) and pull.head_oid != head)
             return ""
     except Exception as exc:  # noqa: BLE001  # broad-except: GitHub refused; the next pass tries again
-        reason = " ".join(str(exc).split())[:200] or type(exc).__name__
-        store.save_run(run, merge_refused=reason)
-        builder._note(deps, run, "review", deps.say("journal.merge_refused", reason=reason))
-        return reason
-    return deps.say("note.waits_for_checks")
+        _note_refusal(deps, run, exc)
+        return "refused"
+    return "waits_for_checks"
 
 
 async def reject(deps: Deps, run: Run) -> None:

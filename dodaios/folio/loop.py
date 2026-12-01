@@ -525,9 +525,9 @@ class Folio:
         run = self.store.run(run_id)
         if run is None:
             raise BuildError("no such run")
-        note = await review.approve(self.deps, run)
+        waits = await review.approve(self.deps, run)
         self.changed()
-        return note
+        return self.deps.say(f"note.{waits}") if waits else ""
 
     async def reject(self, run_id: str) -> None:
         run = self.store.run(run_id)

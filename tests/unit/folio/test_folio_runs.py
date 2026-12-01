@@ -145,6 +145,24 @@ async def test_mode_3_never_bypasses_a_rule_that_refuses_the_merge(
     assert "approving review" in after.data["merge_refused"]
 
 
+async def test_a_refused_approval_answers_with_a_fixed_phrase(world: World, tmp_path: Path) -> None:
+    from dodaios.folio import review
+
+    await ready(world, tmp_path, mode=2)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    world.host.refuse_merge = "At least 1 approving review is required"
+    note = await world.folio.approve(run.id)
+    assert note == "Not merged yet. The reason is written in the journal of this run."
+    after = world.store.run(run.id)
+    assert after.state == "review", "approved, and it merges once the rule lets it"
+    assert "approving review" in after.data["merge_refused"], "GitHub's own sentence is kept"
+    hidden = review.refusal_reason(RuntimeError("could not read C:/Users/someone/token.txt"))
+    assert hidden == "the merge failed (RuntimeError)", "an unexpected error is named by type only"
+
+
 async def test_a_local_project_is_reviewed_on_a_branch_and_merged_on_approval(
     world: World, tmp_path: Path
 ) -> None:

@@ -666,6 +666,7 @@
       "idle": "Nada espera para empezar."
     },
     "note": {
+      "refused": "Aún no fusionado. El motivo está escrito en el diario de esta ejecución.",
       "waits_for_checks": "Aprobado. Se fusiona en cuanto pasen sus comprobaciones."
     }
   }

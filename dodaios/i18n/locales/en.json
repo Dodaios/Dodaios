@@ -666,6 +666,7 @@
       "idle": "Nothing is waiting to start."
     },
     "note": {
+      "refused": "Not merged yet. The reason is written in the journal of this run.",
       "waits_for_checks": "Approved. It merges as soon as its checks pass."
     }
   }

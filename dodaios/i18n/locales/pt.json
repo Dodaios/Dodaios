@@ -666,6 +666,7 @@
       "idle": "Nada aguarda para começar."
     },
     "note": {
+      "refused": "Ainda não mesclado. O motivo está escrito no diário desta execução.",
       "waits_for_checks": "Aprovado. Será mesclado assim que as verificações passarem."
     }
   }

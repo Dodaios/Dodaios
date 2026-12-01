@@ -179,7 +179,9 @@ class FakeHost:
 
     def merge(self, pull: Pull) -> None:
         if self.refuse_merge:
-            raise RuntimeError(self.refuse_merge)
+            from dodaios.agentic_ide.github_link import GitHubError
+
+            raise GitHubError(self.refuse_merge)
         self.calls.append(("merge", pull.number))
         self.set(pull.number, state="MERGED")
 

@@ -666,6 +666,7 @@
       "idle": "Nichts wartet auf den Start."
     },
     "note": {
+      "refused": "Noch nicht gemergt. Der Grund steht im Journal dieses Laufs.",
       "waits_for_checks": "Freigegeben. Es wird gemergt, sobald die Prüfungen bestanden sind."
     }
   }
