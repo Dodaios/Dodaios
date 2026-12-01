@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 
 def catalogue() -> Any:
     """The module that defines the catalogue (private names are read from here)."""
-    return importlib.import_module("dodaios.ui.web.provider_spec")
+    return importlib.import_module("dodaios.providers.catalog")
 
 
 def load(name: str) -> Any:
