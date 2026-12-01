@@ -250,12 +250,15 @@ interface Folder {
   path: string;
 }
 
+const offered = (known: string[], path: string) => (known.includes(path) ? known : [path, ...known]);
+
 /** Choose agents, name a folder, say what is wanted: one new order per agent. */
 function NewOrderForm({ say, source, onPlaced }: { say: Say; source: OrderSource; onPlaced: (sessionId: string) => void }) {
   const [agents, setAgents] = useState<AgentChatProvider[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
   const [cwd, setCwd] = useState("");
+  const [others, setOthers] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [state, setState] = useState<"" | "busy" | "failed" | "placed" | "asked">("");
   useEffect(() => {
@@ -265,6 +268,7 @@ function NewOrderForm({ say, source, onPlaced }: { say: Say; source: OrderSource
       const coding = catalog.providers.filter((provider) => Boolean((provider as AgentChatProvider & { agent?: string }).agent));
       setAgents(coding);
       setCwd((known) => known || catalog.default_cwd || "");
+      if (catalog.default_cwd) setOthers((known) => offered(known, catalog.default_cwd));
     }, () => undefined);
     void fetchIdeProjects().then((reply) => {
       if (!live) return;
@@ -273,6 +277,12 @@ function NewOrderForm({ say, source, onPlaced }: { say: Say; source: OrderSource
     return () => { live = false; };
   }, []);
   const agentOf = (provider: AgentChatProvider) => (provider as AgentChatProvider & { agent?: string }).agent ?? "";
+  // A folder that is no project (the default one, or one picked from the disk) stays on offer under its own name, newest first.
+  const choices: Folder[] = [
+    ...others.filter((path) => !folders.some((folder) => folder.path === path))
+      .map((path) => ({ id: path, name: path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path, path })),
+    ...folders,
+  ];
   const place = async (event: FormEvent) => {
     event.preventDefault();
     const words = text.trim();
@@ -322,15 +332,18 @@ function NewOrderForm({ say, source, onPlaced }: { say: Say; source: OrderSource
         })}
         {agents.length === 0 && <span className="text-[11px] opacity-60">{say("handheld.new.no_agents")}</span>}
       </div>
-      <label className="mt-2 block text-[12px] font-semibold" htmlFor="factory-folder">{say("handheld.new.folder")}</label>
-      <div className="mt-1 flex gap-1.5">
-        <select id="factory-folder" value={cwd} onChange={(event) => setCwd(event.target.value)} className="factory-input">
-          {cwd && !folders.some((folder) => folder.path === cwd) && <option value={cwd}>{cwd}</option>}
-          {folders.map((folder) => <option key={folder.id} value={folder.path}>{folder.name}</option>)}
-        </select>
+      <p id="factory-folder-label" className="mt-2 text-[12px] font-semibold">{say("handheld.new.folder")}</p>
+      <div className="mt-1 flex flex-wrap gap-1.5" role="radiogroup" aria-labelledby="factory-folder-label">
+        {choices.map((folder) => (
+          <button key={folder.id} type="button" role="radio" aria-checked={folder.path === cwd} title={folder.path}
+            data-testid="factory-folder-choice" className={cn("factory-option", folder.path === cwd && "is-on")}
+            onClick={() => setCwd(folder.path)}>
+            {folder.name}
+          </button>
+        ))}
         {source.kind === "live" && (
           <button type="button" className="factory-button shrink-0" data-testid="factory-pick-folder"
-            onClick={() => { void pickAgentChatFolder(cwd || undefined).then((picked) => { if (picked) setCwd(picked); }, () => undefined); }}>
+            onClick={() => { void pickAgentChatFolder(cwd || undefined).then((picked) => { if (picked) { setCwd(picked); setOthers((known) => offered(known, picked)); } }, () => undefined); }}>
             {say("handheld.new.other_folder")}
           </button>
         )}

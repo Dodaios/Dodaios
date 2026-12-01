@@ -249,7 +249,7 @@ def _artifact_of(
     ):
         return None
     shown = file.relative_to(folder).as_posix() if file.is_relative_to(folder) else file.name
-    digest = hashlib.sha1(str(file).encode("utf-8"), usedforsecurity=False).hexdigest()
+    digest = hashlib.sha256(str(file).encode("utf-8")).hexdigest()
     return _Artifact(digest[:12], kind, file, shown, int(info.st_size), modified_ms)
 
 
@@ -478,15 +478,18 @@ def get_factory_file(
     svc = _r._service(request)
     session = _thread(svc, session_id)
     reading = _TRACKERS.read(svc.store, session)
-    on_disk = {revision["path"] for revision in _disk_revisions(session, reading)}
-    if path not in reading.changed_paths and path not in on_disk:
+    on_disk = [revision["path"] for revision in _disk_revisions(session, reading)]
+    # The file is opened under the order's own name for it, never under the
+    # caller's words: the request only picks one of the names the order holds.
+    named = next((known for known in (*reading.changed_paths, *on_disk) if known == path), None)
+    if named is None:
         raise HTTPException(status_code=404, detail="not a file this order changed")
-    missing = {"path": path, "exists": False, "text": "", "truncated": False, "modified_ms": 0}
+    missing = {"path": named, "exists": False, "text": "", "truncated": False, "modified_ms": 0}
     folder = _folder_of(session)
     if folder is None:
         return missing
     try:
-        file = (Path(path) if Path(path).is_absolute() else folder / path).resolve()
+        file = (Path(named) if Path(named).is_absolute() else folder / named).resolve()
         # The same places a produced file may be shown from: the thread's
         # folder and the temp folders. A file the agent changed elsewhere on
         # the disk is named in the order, but its text is not handed out here.
@@ -500,11 +503,11 @@ def get_factory_file(
             raw = handle.read(MAX_FILE_CHARS * 4 + 1)
     except (OSError, RuntimeError, ValueError) as exc:
         # Most often the agent removed the file again later in the turn.
-        _r.log.debug("factory: changed file %r could not be read: %s", path, exc)
+        _r.log.debug("factory: changed file %r could not be read: %s", named, exc)
         return missing
     text = raw.decode("utf-8", errors="replace")
     return {
-        "path": path,
+        "path": named,
         "exists": True,
         "text": text[:MAX_FILE_CHARS],
         "truncated": len(text) > MAX_FILE_CHARS or info.st_size > len(raw),

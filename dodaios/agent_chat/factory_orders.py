@@ -181,7 +181,7 @@ def cap_input(value: Any, _depth: int = 0) -> Any:
 
 def short_id(prefix: str, session_id: str, call_id: str) -> str:
     """``r-3fa9c1``: a stable id of one tool call of one session."""
-    digest = hashlib.sha1(f"{session_id}:{call_id}".encode(), usedforsecurity=False).hexdigest()
+    digest = hashlib.sha256(f"{session_id}:{call_id}".encode()).hexdigest()
     return f"{prefix}-{digest[:6]}"
 
 

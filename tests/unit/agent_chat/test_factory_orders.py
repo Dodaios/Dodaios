@@ -69,7 +69,7 @@ def test_a_normal_run_is_one_delivered_order_with_its_revisions_and_check() -> N
     }
     assert (snap["revisions"], snap["files"]) == (3, 2)
     latest = snap["revision"]
-    assert latest["id"] == "r-" + hashlib.sha1(f"{SID}:call-3".encode()).hexdigest()[:6]  # noqa: S324
+    assert latest["id"] == "r-" + hashlib.sha256(f"{SID}:call-3".encode()).hexdigest()[:6]
     assert (latest["number"], latest["call_id"], latest["tool"]) == (3, "call-3", "Write")
     assert latest["path"] == "tests/test_uploader.py"
     assert latest["input"]["content"].startswith("def test_retry")
@@ -86,7 +86,7 @@ def test_a_normal_run_is_one_delivered_order_with_its_revisions_and_check() -> N
     ]
     assert set(snap["lineage"][0]) == {"number", "id", "path", "at_ms"}
     check = snap["check"]
-    assert check["id"] == "c-" + hashlib.sha1(f"{SID}:call-4".encode()).hexdigest()[:6]  # noqa: S324
+    assert check["id"] == "c-" + hashlib.sha256(f"{SID}:call-4".encode()).hexdigest()[:6]
     assert check["command"] == "pytest tests/test_uploader.py -q"
     assert (check["kind"], check["passed"], check["summary"]) == ("test", True, "3 passed")
     assert (check["revision"], snap["checks"]) == (3, 1)
@@ -838,7 +838,7 @@ def test_files_are_collected_from_tool_inputs_and_the_main_agents_text() -> None
     # ``docs/logo.svg`` was only read, and the web address is no file.
     named = {mention["path"] for mention in snap["mentions"]}
     assert "docs/logo.svg" not in named
-    assert not any("example.com" in path for path in named)
+    assert not any(path.startswith("http") for path in named)
 
 
 @pytest.mark.parametrize(

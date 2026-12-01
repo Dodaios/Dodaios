@@ -166,8 +166,8 @@ class DiskChanges:
                 continue
             entry = by_rel[changed.path]
             lines, added, removed = _lines_of(folder, changed.path)
-            digest = hashlib.sha1(
-                f"{session_id}:disk:{changed.path}:{modified_ms}".encode(), usedforsecurity=False
+            digest = hashlib.sha256(
+                f"{session_id}:disk:{changed.path}:{modified_ms}".encode()
             ).hexdigest()
             out.append(
                 {
