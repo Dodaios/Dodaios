@@ -827,10 +827,8 @@ class LiveVoiceSession:
         self._tools.ask_hangup = self._ask_voice_hangup
         prompt_language = getattr(self._config.brain, "reply_language", "auto")
         config = build_session_config(
-            profile,
-            language=prompt_language,
-            tools=self._tools.declarations(defer_catalog=True),
-            identity=_identity(self._config),
+            profile, language=prompt_language,
+            tools=self._tools.declarations(defer_catalog=True), identity=_identity(self._config),
         )
         self._base_session_config = config
         offer = str(message.get("webrtc_offer_sdp", ""))

@@ -29,6 +29,17 @@ ORIGINS: dict[str, str] = {
     "dodaios/ui/web/server_parts/": "dodaios/ui/web/server.py",
     "dodaios/commands/defs/": "dodaios/commands/registry.py",
     "dodaios/cu/loop_steps.py": "dodaios/cu/engine.py",
+    # Code that left dodaios/core so that core imports no higher package.
+    "dodaios/brain/task_seats.py": "dodaios/core/task_agent.py",
+    "dodaios/setup/secret_slot_sources.py": "dodaios/core/secret_slots.py",
+    "dodaios/ui/background_launch.py": "dodaios/core/background_service.py",
+    "dodaios/live/config.py": "dodaios/core/live_config.py",
+    # Code that moved down into core from a higher module.
+    "dodaios/core/worker_provider_slugs.py": "dodaios/missions/worker_runtime/provider_map.py",
+    "dodaios/core/overlay_style_aliases.py": "dodaios/ui/overlay_styles.py",
+    "dodaios/core/paste_chords.py": "dodaios/dictation/insert.py",
+    "dodaios/core/ollama_endpoint.py": "dodaios/brain/ollama_pull.py",
+    "dodaios/core/instance.py": "dodaios/ui/desktop_log.py",
 }
 
 
