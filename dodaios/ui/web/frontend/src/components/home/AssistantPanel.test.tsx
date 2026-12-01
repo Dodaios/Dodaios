@@ -597,6 +597,19 @@ describe("AssistantPanel", () => {
     expect(useEventStore.getState().activeSection).toBe("chats");
   });
 
+  it("shows a close button when onClose is provided and invokes it on click", () => {
+    const onClose = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AssistantPanel onConversation={vi.fn()} onClose={onClose} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByTestId("assistant-panel-close"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("shows a conversation's file even when no run has made anything", async () => {
     mount([], { "/api/agent-chat/lead/files": { files: [
       { path: "/Users/ada/work/Nvidia.xlsx", name: "Nvidia.xlsx", size: 7871, mtime: 40, linked_ms: 1 },

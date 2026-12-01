@@ -27,6 +27,7 @@ import { fill, useT } from "@/i18n";
 import { folderLeaf } from "@/lib/folderPath";
 import { useHistoryPolling } from "@/hooks/useHistoryPolling";
 import { FolderCode } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 // The one-time introduction after setup (components/onboarding/conversation):
 // it shows only while the backend says it is due, else the greeting.
@@ -379,7 +380,10 @@ function ChatStageContent() {
         <div
           ref={columnRef}
           data-select-all
-          className="relative mx-auto flex w-full max-w-[720px] flex-col gap-6 px-6 pb-6 pt-8"
+          className={cn(
+            "relative mx-auto flex w-full max-w-[720px] flex-col gap-6 px-6 pb-6",
+            isJarvis ? "pt-20" : "pt-8",
+          )}
         >
           <AgentTimeline
             items={items}

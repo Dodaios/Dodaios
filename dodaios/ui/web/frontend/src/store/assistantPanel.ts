@@ -1,14 +1,14 @@
 import { create } from "zustand";
 
 /** Where the open/shut choice for the assistant's panel is remembered. */
-export const ASSISTANT_PANEL_KEY = "jarvis.home.assistantPanel.v1";
+export const ASSISTANT_PANEL_KEY = "jarvis.home.assistantPanel.v2";
 
 function readOpen(): boolean {
   try {
-    return window.localStorage.getItem(ASSISTANT_PANEL_KEY) !== "false";
+    return window.localStorage.getItem(ASSISTANT_PANEL_KEY) === "true";
   } catch {
-    // Storage blocked: the panel shows, as it always did.
-    return true;
+    // Storage blocked: start closed so the conversation has the stage.
+    return false;
   }
 }
 
@@ -16,15 +16,17 @@ interface AssistantPanelStore {
   /** The panel to the right of the assistant's conversation is shown. */
   open: boolean;
   setOpen: (open: boolean) => void;
+  toggle: () => void;
 }
 
 /**
- * The assistant's panel, open or shut. The caption's button sets it and the
- * front page reads it; the two cannot reach each other by props. Open is the
- * default, and a storage write that throws only means the choice does not
+ * The assistant's panel, open or shut. Both the top-center pet badge in the
+ * Dodaios chat and the window caption button read and update it; the two
+ * cannot reach each other by props. Closed is the default so the chat starts
+ * uncluttered, and a storage write that throws only means the choice does not
  * survive a restart.
  */
-export const useAssistantPanelStore = create<AssistantPanelStore>((set) => ({
+export const useAssistantPanelStore = create<AssistantPanelStore>((set, get) => ({
   open: readOpen(),
   setOpen: (open) => {
     try {
@@ -34,4 +36,5 @@ export const useAssistantPanelStore = create<AssistantPanelStore>((set) => ({
     }
     set({ open });
   },
+  toggle: () => get().setOpen(!get().open),
 }));
