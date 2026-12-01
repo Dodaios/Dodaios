@@ -376,8 +376,8 @@ async def test_non_macos_gestures_consult_nothing(monkeypatch: pytest.MonkeyPatc
     assert pipe.start_dictation() is True
     pipe._dispatch_hotkey_event("call")
     assert pipe._call_event.is_set()
-    pipe._call_event.clear()
-    pipe._state = PipelineState.IDLE
+    assert pipe.request_voice_session() is False  # The shortcut already armed this call.
+    assert await pipe._next_call_request() is True
     assert pipe.request_voice_session() is True
     await _drain()
 

@@ -44,7 +44,7 @@ class SessionLoopMixin(_HostBase):
         while not self._call_event.is_set():
             await self._call_event.wait()
         self._call_event.clear()
-        explicit = self._explicit_call_pending
+        explicit = bool(getattr(self, "_explicit_call_pending", False))
         self._explicit_call_pending = False
         return explicit
 
