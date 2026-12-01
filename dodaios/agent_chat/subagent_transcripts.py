@@ -41,12 +41,15 @@ _MAX_OUTPUT: Final = 8000
 
 
 @dataclass(slots=True)
-class CodexSubagent:
+class DiscoveredSubagent:
     thread_id: str
     parent_thread_id: str
     nickname: str = ""
     role: str = ""
     path: str = ""
+    prompt: str = ""
+    model: str = ""
+    runner: str = ""
     started_ms: int = 0
     updated_ms: int = 0
     status: str = "running"
@@ -60,12 +63,29 @@ class CodexSubagent:
             "nickname": self.nickname,
             "role": self.role,
             "path": self.path,
+            "prompt": self.prompt,
+            "model": self.model,
+            "runner": self.runner,
             "started_ms": self.started_ms,
             "updated_ms": self.updated_ms,
             "status": self.status,
             "summary": self.summary,
             "events": self.events,
         }
+
+
+#: Backwards-compatible alias kept for callers and tests that imported the Codex name.
+CodexSubagent = DiscoveredSubagent
+
+#: Coding-agent runners whose sub-agent transcripts can be discovered on disk.
+SUBAGENT_DISCOVERY_RUNNERS: Final[frozenset[str]] = frozenset(
+    {"codex-cli", "agy-cli", "opencode-cli", "grok-cli"}
+)
+
+
+def supports_subagent_discovery(runner: str) -> bool:
+    """Whether ``runner`` writes sub-agent records on disk that Dodaios can discover."""
+    return runner in SUBAGENT_DISCOVERY_RUNNERS
 
 
 def codex_homes(account_id: str | None = None) -> list[Path]:
@@ -249,15 +269,42 @@ def _step_events(obj: dict[str, Any], seen: set[str]) -> list[dict[str, Any]]:
     return out
 
 
-def read_codex_subagent(path: Path, meta: dict[str, Any]) -> CodexSubagent:
+def _codex_subagent_meta(payload: dict[str, Any]) -> tuple[str, str, str, str]:
+    """Extract ``(parent_id, nickname, role, agent_path)`` from flat or nested Codex meta."""
+    parent = str(payload.get("parent_thread_id") or "")
+    nickname = str(payload.get("agent_nickname") or "")
+    role = str(payload.get("agent_role") or "")
+    agent_path = str(payload.get("agent_path") or "")
+    if parent:
+        if payload.get("thread_source") not in (None, "subagent"):
+            return "", "", "", ""
+        return parent, nickname, role, agent_path
+    source = payload.get("source")
+    if isinstance(source, dict):
+        sub = source.get("subagent")
+        spawn = sub.get("thread_spawn") if isinstance(sub, dict) else None
+        if isinstance(spawn, dict):
+            return (
+                str(spawn.get("parent_thread_id") or ""),
+                nickname or str(spawn.get("agent_nickname") or ""),
+                role or str(spawn.get("agent_role") or ""),
+                agent_path or str(spawn.get("agent_path") or ""),
+            )
+    return "", "", "", ""
+
+
+def read_codex_subagent(path: Path, meta: dict[str, Any]) -> DiscoveredSubagent:
     """One sub-agent's own conversation and how it stands, from its rollout."""
-    payload = meta.get("payload") if isinstance(meta.get("payload"), dict) else {}
-    agent = CodexSubagent(
+    raw_payload = meta.get("payload")
+    payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
+    parent_id, nickname, role, agent_path = _codex_subagent_meta(payload)
+    agent = DiscoveredSubagent(
         thread_id=str(payload.get("id") or ""),
-        parent_thread_id=str(payload.get("parent_thread_id") or ""),
-        nickname=str(payload.get("agent_nickname") or ""),
-        role=str(payload.get("agent_role") or ""),
-        path=str(payload.get("agent_path") or ""),
+        parent_thread_id=parent_id,
+        nickname=nickname,
+        role=role,
+        path=agent_path,
+        runner="codex-cli",
         started_ms=_ms(payload.get("timestamp")) or _ms(meta.get("timestamp")),
     )
     try:
@@ -315,7 +362,7 @@ def read_codex_subagent(path: Path, meta: dict[str, Any]) -> CodexSubagent:
 
 def codex_subagents(
     parent_thread_id: str, *, since_ms: int, homes: list[Path] | None = None
-) -> list[CodexSubagent]:
+) -> list[DiscoveredSubagent]:
     """Every sub-agent below ``parent_thread_id``, nested ones after their parent."""
     if not _THREAD_ID.match(parent_thread_id or ""):
         return []
@@ -323,12 +370,12 @@ def codex_subagents(
     for path in _rollouts_since(homes if homes is not None else codex_homes(), since_ms):
         meta = _first_line(path)
         payload = meta.get("payload") if meta and isinstance(meta.get("payload"), dict) else None
-        if not payload or payload.get("thread_source") not in (None, "subagent"):
+        if not payload or not payload.get("id"):
             continue
-        parent = str(payload.get("parent_thread_id") or "")
-        if parent and payload.get("id"):
+        parent, _, _, _ = _codex_subagent_meta(payload)
+        if parent:
             children.setdefault(parent, []).append((path, meta))  # type: ignore[arg-type]
-    out: list[CodexSubagent] = []
+    out: list[DiscoveredSubagent] = []
 
     def walk(thread_id: str, depth: int) -> None:
         if depth > _MAX_DEPTH:
@@ -340,3 +387,32 @@ def codex_subagents(
 
     walk(parent_thread_id, 0)
     return out
+
+
+def discover_subagents(
+    runner: str,
+    vendor_session: str,
+    *,
+    since_ms: int = 0,
+    account_id: str | None = None,
+) -> list[DiscoveredSubagent]:
+    """Discover sub-agents filed on disk for ``runner`` under ``vendor_session``."""
+    if not vendor_session or not supports_subagent_discovery(runner):
+        return []
+    if runner == "codex-cli":
+        return codex_subagents(
+            vendor_session, since_ms=since_ms, homes=codex_homes(account_id or None)
+        )
+    from dodaios.agent_chat import subagent_discovery
+
+    if runner == "agy-cli":
+        return subagent_discovery.agy_subagents(
+            vendor_session, roots=subagent_discovery.agy_roots(account_id or None)
+        )
+    if runner == "opencode-cli":
+        return subagent_discovery.opencode_subagents(vendor_session)
+    if runner == "grok-cli":
+        return subagent_discovery.grok_subagents(
+            vendor_session, homes=subagent_discovery.grok_homes(account_id or None)
+        )
+    return []
