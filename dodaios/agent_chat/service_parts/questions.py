@@ -16,6 +16,7 @@ from dodaios.agent_chat.questions import (
     QuestionAnswer,
     QuestionSpec,
 )
+from dodaios.agent_chat.tool_context import note_input
 
 if TYPE_CHECKING:
     from dodaios.agent_chat.service import _OpenQuestion
@@ -283,6 +284,7 @@ class QuestionsMixin(_HostBase):
             text=text,
             source=source,
         )
+        note_input(session_id, open_q.turn_id)
         open_q.wake.set()
         return True
 
@@ -307,6 +309,7 @@ class QuestionsMixin(_HostBase):
             for spec, current, raw in zip(open_q.specs, open_q.answers, answers, strict=True)
         ]
         open_q.answers[:] = parsed
+        note_input(session_id, open_q.turn_id)
         open_q.wake.set()
         return True
 

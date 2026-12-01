@@ -33,7 +33,7 @@ from .chat_threads import (
     session_of,
     spawn_mode,
 )
-from .creation_claims import UNCLAIMED, Claim, CreationClaims
+from .creation_claims import UNCLAIMED, Claim, CreationClaims, agents_of, place_of
 from .session import (
     MAX_PANES_PER_REQUEST,
     AgentBusyError,
@@ -256,10 +256,6 @@ def _never_delivered(receipt: dict) -> bool:
 def _assignment(args: dict) -> str:
     """The brief AND its chosen images identify a retry."""
     return json.dumps([str(args.get("prompt") or "").strip(), args.get("image_refs", [])])
-
-
-def _agents_of(creations: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [agent for creation in creations for agent in creation.get("agents") or []]
 
 
 def _pane_picks(cli: str | None, entry: dict[str, Any], args: dict[str, Any]) -> dict[str, str]:
@@ -1717,8 +1713,7 @@ class WorkspaceOrchestrator:
             }
         if not args.get("_dispatch_scope"):
             return await self._open_workspace(args, graph, trace_id=trace_id, claim=UNCLAIMED)
-        # One request scope opens at most one workspace: a retry, or a second
-        # call in the same turn, reads the receipt instead of opening another.
+        # A retry reads the receipt instead of opening another workspace.
         claim, previous = await asyncio.to_thread(self.creations.claim, args, self._send_tokens())
         if previous is not None:
             return previous
@@ -2192,7 +2187,7 @@ class WorkspaceOrchestrator:
             with self._issued_lock:
                 briefs = {
                     self._issued[a["request_id"]][2]
-                    for a in _agents_of(creations)
+                    for a in agents_of(creations)
                     if a.get("request_id") in self._issued
                 }
             if assignment in briefs:
@@ -2233,7 +2228,7 @@ class WorkspaceOrchestrator:
         # open_workspace always starts a NEW workspace with NEW panes, so it is
         # a creation like create (live 2026-10-07: a new-agent workspace request
         # was refused as pane reuse and nothing opened).
-        owned = {a["terminal_id"]: c for c in creations for a in _agents_of([c])}
+        owned = {a["terminal_id"]: c for c in creations for a in agents_of([c])}
         creation = owned.get(str(args.get("terminal_id") or ""))
         to_created = action == "send" and creation is not None
         if (args.get("_requires_new") or creations) and not to_created and action not in {
@@ -2267,6 +2262,8 @@ class WorkspaceOrchestrator:
             raise ValueError("Image references require a specific task prompt.")
         if action in {"create", "open_workspace"}:
             get_store().resolve(image_scope, refs)
+            graph = await asyncio.to_thread(self.graph)
+            args = {**args, "_place": place_of(self._thread_place, args, graph)}
         if action == "find":
             return await self.find(args)
         if action not in {"create", "open_workspace"}:

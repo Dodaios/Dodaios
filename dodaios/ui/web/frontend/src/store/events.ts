@@ -130,6 +130,9 @@ export type SectionId =
   // Self-improvement: is the assistant getting better, what it changed in
   // itself and what proved it, with stop and undo (docs/self-improvement.md).
   | "self-improvement"
+  // Factory: a walkable works where every coding thread's current order is a
+  // piece on a production line (docs/factory.md).
+  | "factory"
   // Trust & privacy: what runs without asking (standing rules, revocable),
   // what is known and where it goes. A Settings-hub page.
   | "trust";
@@ -179,6 +182,7 @@ export const SECTION_IDS = [
   "marketplace",
   "self-build",
   "self-improvement",
+  "factory",
   "trust",
 ] as const satisfies readonly SectionId[];
 
@@ -300,57 +304,11 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   marketplace: "Marketplace",
   "self-build": "Built for you",
   "self-improvement": "Self-improvement",
+  factory: "Factory",
   trust: "Trust and privacy",
 };
-/**
- * i18n keys for `SECTION_LABELS`, for user-facing readbacks (the voice-navigation
- * toast). Translate at render/call time; the English table above stays the
- * search alias source for the quick switcher.
- */
-export const SECTION_LABEL_KEYS: Record<SectionId, string> = {
-  chats: "nav.chats",
-  agents: "nav.agents",
-  skills: "nav.skills",
-  plugins: "nav.plugins",
-  docs: "nav.docs",
-  mcps: "nav.mcps",
-  sessions: "nav.sessions",
-  costs: "nav.costs",
-  clis: "nav.clis",
-  "cli-test-hub": "nav.cli_test_hub",
-  board: "nav.board",
-  languages: "nav.languages",
-  profile: "nav.profile",
-  memory: "nav.memory",
-  apikeys: "nav.apikeys",
-  computers: "nav.computers",
-  settings: "nav.settings",
-  telephony: "nav.telephony",
-  "telephony-setup": "shell_sections.telephony_setup",
-  socials: "nav.socials",
-  taskbar: "nav.taskbar",
-  feedback: "nav.feedback",
-  "agent-instructions": "shell_sections.agent_instructions",
-  appshots: "nav.appshots",
-  shortcuts: "nav.shortcuts",
-  pets: "nav.pets",
-  designs: "nav.designs",
-  phone: "nav.phone",
-  notifications: "nav.notifications",
-  dictionary: "nav.dictionary",
-  dictation: "nav.dictation",
-  "voice-shortcuts": "shell_sections.voice_shortcuts",
-  "voice-language": "shell_sections.voice_language",
-  "voice-api-keys": "shell_sections.voice_api_keys",
-  visualization: "shell_sections.visualization",
-  "agentic-ide": "nav.agentic_ide",
-  "chat-workspace": "nav.chat_workspace",
-  "agentic-ide-classic": "quick_switch.terminal_grid",
-  marketplace: "nav.marketplace",
-  "self-build": "nav.self_build",
-  "self-improvement": "nav.self_improvement",
-  trust: "trust.nav",
-};
+// The i18n keys of the labels live beside this file: one table, moved out to keep this module in bounds.
+export { SECTION_LABEL_KEYS } from "./sectionLabelKeys";
 
 export interface EventItem {
   id: string;

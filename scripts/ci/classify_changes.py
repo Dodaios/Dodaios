@@ -43,7 +43,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.ci import agent_runtime_suite  # noqa: E402
+from scripts.ci import _route_sources, _split_origins, agent_runtime_suite  # noqa: E402
 
 # Trees the Python suite never reads (verified by grepping tests/ for each).
 # Everything NOT listed keeps the python lane on — unknown means relevant.
@@ -268,7 +268,10 @@ def _normalize(paths: Iterable[str]) -> list[str]:
 
 def _any(paths: list[str], prefixes: tuple[str, ...] = (), files: set[str] | None = None) -> bool:
     files = files or set()
-    return any(p.startswith(prefixes) or p in files for p in paths)
+    # A listed file also covers the package that replaced it (``x.py`` -> ``x/``, ``x_parts/``).
+    return any(
+        p.startswith(prefixes) or any(_route_sources.covers(f, p) for f in files) for p in paths
+    )
 
 
 def _python_relevant(path: str) -> bool:
@@ -279,7 +282,8 @@ def classify(paths: Iterable[str], *, full: bool = False, proven: bool = False) 
     """Return ``{lane: bool}`` plus ``full`` for a change set."""
     if proven:
         return {**{lane: False for lane in LANES}, "full": False}
-    changed = _normalize(paths)
+    # A file split out of another is judged as that other file too (``_split_origins``).
+    changed = _split_origins.with_origins(_normalize(paths))
     force = full or not changed or _any(changed, _PIPELINE_PREFIXES)
     if force:
         result = {lane: True for lane in LANES}
@@ -291,7 +295,7 @@ def classify(paths: Iterable[str], *, full: bool = False, proven: bool = False) 
         "deps": _any(changed, (), _DEPS_FILES),
         "realtime": _any(changed, _REALTIME_PREFIXES, _REALTIME_FILES),
         "cli": _any(changed, _CLI_PREFIXES)
-        or any(p.startswith("dodaios/ui/web/") and p.endswith("_routes.py") for p in changed),
+        or any(_route_sources.is_route_source(p) for p in changed),
         "dragdrop": _any(changed, (), _DRAGDROP_FILES),
         "browser": _any(changed, _BROWSER_PREFIXES, _BROWSER_FILES),
         "macos_desktop": _any(changed, _MACOS_PREFIXES, _MACOS_FILES),

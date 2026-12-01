@@ -9,18 +9,25 @@ again in the next turn). A request now holds any number of creations:
 * the same arguments again are a retry and read the receipt;
 * a ``request_id`` of the caller's own names one creation, so other arguments
   under it are refused;
-* the same brief or the same agent name with other details is a changed retry,
-  not a second task. It is refused unless it has its own new ``request_id`` and
-  the outcome of the earlier creation is known;
-* ``open_workspace`` stays alone in its request, as before.
+* creations in different folders, or for different coding CLIs, are different
+  wishes ("open project A with an agent and start another one in B");
+* otherwise the same brief or the same agent name with other details is a
+  changed retry, not a second task, and so is an agent without a task of its
+  own beside a workspace that just opened with one. Both are refused unless the
+  call has its own new ``request_id`` and the earlier outcome is known;
+* one request opens a folder as a workspace at most once.
+
+In a chat a request is what the turn was last told (``tool_context``): its
+message, a message sent into it, or the results of its agents.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
-from collections.abc import Container
+from collections.abc import Callable, Container
 from typing import Any, NamedTuple
 from uuid import uuid4
 
@@ -28,6 +35,17 @@ from dodaios.core.workspace_view import VIEW_CHAT
 from dodaios.live.state import LiveLedger
 
 from .chat_threads import spawn_mode
+from .intent import canonical_agent
+
+#: The folder a creation works in, kept beside its arguments: it tells two
+#: wishes apart but is no part of a retry's identity. The folder of an unnamed
+#: place is the one on screen, which can change between a call and its retry.
+_PLACE = "_place"
+
+_REPEATED = (
+    "This request already started these agents; this call started nothing. To continue "
+    "or redo the work, send to them."
+)
 
 _UNCONFIRMED = {
     "status": "uncertain",
@@ -69,13 +87,58 @@ def _arguments(args: dict[str, Any]) -> dict[str, Any]:
     return wanted
 
 
-def _same_task(one: dict[str, Any], other: dict[str, Any]) -> bool:
-    """Whether two creations share a brief (with its images) or an agent name."""
+def agents_of(creations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every agent these creation receipts name."""
+    return [agent for creation in creations for agent in creation.get("agents") or []]
+
+
+def place_of(
+    resolve: Callable[..., dict[str, Any]], args: dict[str, Any], graph: dict[str, Any],
+) -> str:
+    """The folder a creation works in, comparable; empty when it is not known.
+
+    ``open_workspace`` opens a folder or project, never an existing workspace.
+    """
+    if args.get("action") == "open_workspace":
+        args = {**args, "workspace": "", "workspace_id": ""}
+        if not any(args.get(key) for key in ("folder", "project", "project_id")):
+            return ""
+    folder = str(resolve(args, graph).get("folder") or "")
+    return os.path.normcase(os.path.normpath(folder)) if folder else ""
+
+
+def _scope(args: dict[str, Any]) -> str:
+    return str(args.get("_creation_scope") or args.get("_dispatch_scope") or "")
+
+
+def _elsewhere(place: str, known: str) -> bool:
+    """Whether two creations certainly work in different folders."""
+    return bool(place and known) and place != known
+
+
+def _other_cli(one: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Whether two creations certainly start different coding CLIs."""
+    if one.get("agents") or other.get("agents"):
+        return False
+    first, second = (canonical_agent(str(args.get("cli") or "")) for args in (one, other))
+    return bool(first and second) and first != second
+
+
+def _same_task(
+    tool: str, one: dict[str, Any], known_tool: str, other: dict[str, Any],
+) -> bool:
+    """Whether a creation in the same folder is the earlier one's task once more."""
+    if tool != known_tool and not (one.get("prompt") and other.get("prompt")):
+        # The workspace already opened with an agent that can take the task.
+        return True
+    if _other_cli(one, other):
+        return False
     if one.get("prompt") and all(
         one.get(key) == other.get(key) for key in ("prompt", "image_refs")
     ):
         return True
-    return bool(one.get("name")) and one["name"] == other.get("name")
+    # A workspace's name is its tab, not its agent.
+    return tool == known_tool and bool(one.get("name")) and one["name"] == other.get("name")
 
 
 def _unknown(receipt: dict[str, Any] | None) -> bool:
@@ -115,7 +178,7 @@ class CreationClaims:
 
     def answered(self, args: dict[str, Any], tokens: Container[str]) -> bool:
         """Whether a claim for this call would be answered without creating anything."""
-        scope = str(args.get("_dispatch_scope") or "")
+        scope = _scope(args)
         return bool(scope) and self._match(scope, args, tokens)[1] is not None
 
     def claim(
@@ -127,7 +190,7 @@ class CreationClaims:
         target, and one resolve may precede several creations, so within a
         request they never name a creation.
         """
-        scope = str(args.get("_dispatch_scope") or "")
+        scope = _scope(args)
         if not scope and args.get("request_id"):
             # No host request: the caller's own ID is the only identity there is.
             scope, tokens = str(args["request_id"]), ()
@@ -135,7 +198,11 @@ class CreationClaims:
         with self._lock:
             claim, answer = self._match(scope, args, tokens)
             if answer is None:
-                answer = self._ledger.claim(*claim, str(args["action"]), _arguments(args), 0)
+                kept = {**_arguments(args), _PLACE: str(args.get(_PLACE) or "")}
+                answer = self._ledger.claim(*claim, str(args["action"]), kept, 0)
+            elif args.get("_creation_scope") and answer.get("agents"):
+                # A chat model must not report this receipt as one more agent.
+                answer = {**answer, "already_started": True, "note": _REPEATED}
         return claim, answer
 
     def _match(
@@ -147,11 +214,15 @@ class CreationClaims:
             own_id = ""
         seed = json.dumps([scope, own_id] if own_id else [scope, tool, wanted], sort_keys=True)
         claim = Claim(_session(scope), hashlib.sha256(seed.encode()).hexdigest()[:32])
-        rows = self._ledger.operations(claim.session)
-        for call_id, known_tool, known, receipt in rows:
+        place = str(args.get(_PLACE) or "")
+        rows = [
+            (call_id, known_tool, known.pop(_PLACE, ""), known, receipt)
+            for call_id, known_tool, known, receipt in self._ledger.operations(claim.session)
+        ]
+        for call_id, known_tool, _, known, receipt in rows:
             if (known_tool, known) == (tool, wanted):
                 return Claim(claim.session, call_id), receipt or dict(_UNCONFIRMED)
-        for call_id, known_tool, known, receipt in rows:
+        for call_id, known_tool, known_place, known, receipt in rows:
             if call_id in {claim.call_id, own_id}:
                 return claim, _conflict(
                     "This request_id belongs to another creation. Repeat its exact arguments "
@@ -161,16 +232,18 @@ class CreationClaims:
             unknown = _unknown(receipt)
             if not unknown and not (receipt or {}).get("agents"):
                 continue  # refused before anything opened: it owns no task
-            if "open_workspace" in {tool, known_tool}:
+            if _elsewhere(place, known_place):
+                continue
+            if tool == known_tool == "open_workspace":
                 return claim, _conflict(
-                    "One request opens at most one workspace, and no other agents beside it.",
+                    "This request already opened a workspace there; create adds agents to it.",
                     receipt,
                 )
-            if _same_task(wanted, known) and (unknown or not own_id):
+            if _same_task(tool, wanted, known_tool, known) and (unknown or not own_id):
                 return claim, _conflict(
-                    "This request already created an agent with this brief or name. Observe "
-                    "it. Only if the user asked for another one, and the outcome of the first "
-                    "is known, call create with a new request_id.",
+                    "This request already created an agent for this. Observe it, or send it "
+                    "its task when it has none yet. Only if the user asked for another one, "
+                    "and the outcome of the first is known, call again with a new request_id.",
                     receipt,
                 )
         return claim, None

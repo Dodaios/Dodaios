@@ -143,6 +143,16 @@ export const MeasureIcon = defineIcon(
   </>,
 );
 
+/** A works with a saw-tooth roof and a stack: where orders are made. */
+export const FactoryIcon = defineIcon(
+  "FactoryIcon",
+  <>
+    <path d="M3.5 20V10.5l5 3v-3l5 3V6.5h4V20Z" />
+    <path d="M3.5 20h17" />
+    <path d="M8 16.5h1.5M12.5 16.5H14" />
+  </>,
+);
+
 /** Three tiles and a fourth turned on its corner: something added on. */
 export const ExtensionsIcon = defineIcon(
   "ExtensionsIcon",
