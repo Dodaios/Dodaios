@@ -223,7 +223,8 @@ def test_a_sound_interface_has_no_problems(tmp_path: Path) -> None:
         ({"a/lazy_mod.py": "from .eager import *\n"}, "dynamic"),
         (
             {
-                "a/lazy_mod.py": "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    Lazy = 1\n"
+                "a/lazy_mod.py": "from typing import TYPE_CHECKING\n"
+                "if TYPE_CHECKING:\n    Lazy = 1\n"
             },
             "typeonly",
         ),

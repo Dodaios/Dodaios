@@ -17,7 +17,7 @@ Two checks, both static (``ast``; the app is never imported):
    whose module exists inside the package and defines the name. A lazy export must
    also be in ``__all__``, have a ``TYPE_CHECKING`` import (so mypy sees its type),
    and must not shadow a submodule or an eager name. A name the scan cannot prove is
-   a failure; resolve it in a unit test instead (tests/unit/ci/test_package_interfaces.py
+   a failure; resolve it in a unit test instead (tests/unit/ci/test_package_exports.py
    resolves every exported name). This check always covers the whole list.
 
 ``--survey [PKG]`` prints which packages use which (the ranking this gate is based
@@ -27,7 +27,7 @@ How to fix a private import: import the public name from the package
 (``from dodaios.x import Name``, see its ``__all__``). If the name is not public yet,
 add it to the package's ``__all__`` and ``_LAZY`` rather than reaching in.
 
-Covered by ``tests/unit/ci/test_package_interfaces.py``.
+Covered by ``tests/unit/ci/test_package_interfaces_gate.py`` and ``test_package_exports.py``.
 """
 
 from __future__ import annotations

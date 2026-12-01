@@ -7,8 +7,8 @@ Everything is ``ast``: the app is never imported. Rules of the scan:
 * ``if TYPE_CHECKING`` bodies and test files are left out;
 * module-level imports (top level, class bodies, ``try``/``if`` blocks) and
   function-level imports are kept apart;
-* a file that cannot be read, decoded or parsed (``_ratchet.parse``) raises ``RuntimeError``: the gate
-  must fail loudly, never skip a file;
+* a file that cannot be read, decoded or parsed (``_ratchet.parse``) raises ``RuntimeError``:
+  the gate must fail loudly, never skip a file;
 * a private segment is one that starts with an underscore and is not a dunder.
 """
 
