@@ -352,13 +352,14 @@ function NewOrderForm({ say, source, onPlaced }: { say: Say; source: OrderSource
             {folder.name}
           </button>
         ))}
-        {source.kind === "live" && (
-          <button type="button" className="factory-button shrink-0" data-testid="factory-pick-folder"
-            onClick={() => { void pickAgentChatFolder(cwd || undefined).then((picked) => { if (picked) { setCwd(picked); setOthers((known) => offered(known, picked)); } }, () => undefined); }}>
-            {say("handheld.new.other_folder")}
-          </button>
-        )}
       </div>
+      {/* Outside the list, so a long list of projects never scrolls it out of sight. */}
+      {source.kind === "live" && (
+        <button type="button" className="factory-button mt-1.5" data-testid="factory-pick-folder"
+          onClick={() => { void pickAgentChatFolder(cwd || undefined).then((picked) => { if (picked) { setCwd(picked); setOthers((known) => offered(known, picked)); } }, () => undefined); }}>
+          {say("handheld.new.other_folder")}
+        </button>
+      )}
       <label className="mt-2 block text-[12px] font-semibold" htmlFor="factory-request">{say("handheld.new.request")}</label>
       <textarea id="factory-request" value={text} onChange={(event) => { setText(event.target.value); setState(""); }} rows={4}
         data-testid="factory-new-text" className="factory-input mt-1 resize-none" placeholder={say("handheld.new.placeholder")} />
