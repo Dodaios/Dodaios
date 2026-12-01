@@ -25,6 +25,7 @@ def test_wrong_cli_or_billing_never_opens_terminal(monkeypatch, kind, mode):
 
 
 def test_voice_launch_uses_official_cli_and_stdio_bridge(monkeypatch, tmp_path):
+    monkeypatch.setattr(live_voice, "get_api_base_url", lambda: "http://127.0.0.1:49185")
     monkeypatch.setattr(live_voice, "real_gemini_dir", lambda: str(tmp_path))
     monkeypatch.setattr(live_voice, "DATA_DIR", tmp_path)
     monkeypatch.setattr(live_voice, "voice_cli_path", lambda: "agy")
@@ -48,4 +49,4 @@ def test_voice_launch_uses_official_cli_and_stdio_bridge(monkeypatch, tmp_path):
     plugin = launch["cwd"] / ".agents" / "plugins" / "dodaios"
     entry = json.loads((plugin / "mcp_config.json").read_text())["mcpServers"]["dodaios"]
     assert entry["args"] == ["-m", "dodaios.mcp.agents.bridge"]
-    assert set(entry["env"]) == {"JARVIS_API_URL"}
+    assert entry["env"] == {"JARVIS_API_URL": "http://127.0.0.1:49185"}
