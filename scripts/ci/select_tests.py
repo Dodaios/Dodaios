@@ -44,7 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.ci import agent_runtime_suite, classify_changes  # noqa: E402
+from scripts.ci import _split_origins, agent_runtime_suite, classify_changes  # noqa: E402
 from scripts.ci.run_tests_parallel import discover, estimate, load_durations  # noqa: E402
 
 ALL_RATIO = 0.35
@@ -79,6 +79,30 @@ SMOKE = (
 _MIN_STEM = 5
 
 
+def _facade_paths(path: str) -> list[str]:
+    """The files ``path`` was split out of, whose tests must run when ``path`` changes.
+
+    Tests import the facade (``agent_chat_routes``, ``pipeline``) and are named after it, never
+    after the part: a change to a part selects the tests of its origin too. The origins are the
+    shared map in ``_split_origins``; a package whose ``__init__`` re-exports with ``F401`` is a
+    facade as well.
+    """
+    found = _split_origins.origins_of(path)
+    if path.startswith("dodaios/") and path.endswith(".py") and Path(path).name != "__init__.py":
+        init = REPO_ROOT / Path(path).parent / "__init__.py"
+        if init.is_file() and "F401" in init.read_text(encoding="utf-8", errors="ignore"):
+            found.append((Path(path).parent / "__init__.py").as_posix())
+    return list(dict.fromkeys(found))
+
+
+def _name_stem(path: str) -> str | None:
+    """The name a test file carries for this module (``test_<stem>*.py``), if any."""
+    if not path.endswith(".py"):
+        return None
+    stem = Path(path).stem
+    return Path(path).parent.name if stem == "__init__" else stem
+
+
 def _needles(path: str) -> list[str]:
     stem = Path(path).stem
     if path.startswith("dodaios/") and path.endswith(".py"):
@@ -111,11 +135,16 @@ def select(changed: list[str], tests: list[str], texts: dict[str, str]) -> tuple
             continue
         if path.startswith("dodaios/"):
             touches_product = True
-        stem = Path(path).stem
-        if path.endswith(".py") and stem != "__init__":
-            pattern = re.compile(rf"(^|/)test_{re.escape(stem)}(_[^/]*)?\.py$")
-            chosen.update(t for t in tests if pattern.search(t))
+        facades = _facade_paths(path)
+        own = Path(path).stem
+        for named in [path if own != "__init__" else None, *facades]:
+            stem = _name_stem(named) if named else None
+            if stem:
+                pattern = re.compile(rf"(^|/)test_{re.escape(stem)}(_[^/]*)?\.py$")
+                chosen.update(t for t in tests if pattern.search(t))
         needles = _needles(path)
+        for facade in facades:
+            needles += _needles(facade)
         for test, text in texts.items():
             if any(needle in text for needle in needles):
                 chosen.add(test)
