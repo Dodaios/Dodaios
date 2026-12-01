@@ -9,8 +9,9 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, ChevronRight, Search } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, GripVertical, Search } from "lucide-react";
 
+import type { DropSide } from "@/lib/modelPreferences";
 import { cn } from "@/lib/utils";
 
 /**
@@ -140,7 +141,18 @@ export interface ComboboxProps {
    * (the effort and the fast mode). Defaults to the row whose value is `value`.
    */
   isChecked?: (value: string) => boolean;
+  /**
+   * Lets a group's rows be dragged, or moved with Alt+Arrow, within the
+   * group: `value` was dropped `side` (before/after) of `target`. Not while
+   * searching, and not for rows behind a fold.
+   */
+  onReorder?: (groupId: string, value: string, target: string, side: DropSide) => void;
+  /** What the drag handle says it does. */
+  reorderLabel?: string;
 }
+
+/** The drag type a row carries, so a row ignores anything else dropped on it. */
+const ROW_DRAG = "application/x-jarvis-option";
 
 /** Panel height cap — roughly nine rows, enough to show that more exist. */
 const MAX_PANEL_HEIGHT = 340;
@@ -278,6 +290,8 @@ export function Combobox({
   chevron = true,
   triggerPrefix,
   isChecked,
+  onReorder,
+  reorderLabel,
   browseGroups,
   searchGroups,
   aside,
@@ -291,6 +305,10 @@ export function Combobox({
   const [activeIndex, setActiveIndex] = useState(0);
   const [position, setPosition] = useState<PanelPosition | null>(null);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  // The row being dragged (a drag's data cannot be read before the drop) and
+  // where it would land.
+  const draggedRow = useRef<{ group: string; value: string } | null>(null);
+  const [dropAt, setDropAt] = useState<{ id: string; side: DropSide } | null>(null);
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -483,13 +501,15 @@ export function Combobox({
 
   // Another section picked in the aside: start on the current value when that
   // section holds it, else on its first row.
+  const browsed = browseGroups?.map((group) => group.id).join("\n");
   useEffect(() => {
-    if (!open || !browseGroups) return;
+    if (!open || browsed === undefined) return;
     const index = enabled.findIndex(({ option }) => option.value === value);
     setActiveIndex(index >= 0 ? index : 0);
-    // Keyed on the section only; `enabled` and `value` are read as they are now.
+    // Keyed on the section only, not on its rows: starring or moving one must
+    // not scroll the list away. `enabled` and `value` are read as they are now.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [browseGroups]);
+  }, [browsed]);
 
   const openChangeRef = useRef(onOpenChange);
   openChangeRef.current = onOpenChange;
@@ -570,6 +590,10 @@ export function Combobox({
       event.preventDefault();
       if (!enabled.length) return;
       const step = event.key === "ArrowDown" ? 1 : -1;
+      if (event.altKey && onReorder) {
+        if (!query.trim()) moveActive(step);
+        return;
+      }
       setActiveIndex(
         (index) => (index + step + enabled.length) % enabled.length,
       );
@@ -587,6 +611,60 @@ export function Combobox({
       const occurrence = enabled[activeIndex];
       if (occurrence) activate(occurrence);
     }
+  }
+
+  /** Alt+Arrow: the highlighted row trades places with its neighbour. */
+  function moveActive(step: 1 | -1) {
+    const active = enabled[activeIndex];
+    for (const group of visibleGroups) {
+      const at = group.options.findIndex((option) => option === active?.option);
+      if (at < 0) continue;
+      const target = group.options[at + step];
+      if (!target) return;
+      onReorder?.(group.id, active.option.value, target.value, step > 0 ? "after" : "before");
+      if (!target.disabled) setActiveIndex(activeIndex + step);
+      return;
+    }
+  }
+
+  /** The drag handlers of one row; none when its group cannot be reordered. */
+  function dragProps(group: VisibleGroup, option: ComboboxOption, id: string) {
+    const sideOf = (event: React.DragEvent): DropSide => {
+      const box = event.currentTarget.getBoundingClientRect();
+      return event.clientY < box.top + box.height / 2 ? "before" : "after";
+    };
+    const accepts = (event: React.DragEvent) =>
+      event.dataTransfer.types.includes(ROW_DRAG) && draggedRow.current?.group === group.id;
+    return {
+      draggable: true,
+      onDragStart: (event: React.DragEvent) => {
+        draggedRow.current = { group: group.id, value: option.value };
+        event.dataTransfer.setData(ROW_DRAG, option.value);
+        event.dataTransfer.effectAllowed = "move";
+      },
+      onDragOver: (event: React.DragEvent) => {
+        if (!accepts(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const side = sideOf(event);
+        setDropAt((current) => (current?.id === id && current.side === side ? current : { id, side }));
+      },
+      onDragLeave: (event: React.DragEvent) => {
+        // Moving onto the row's own star or label is not leaving it.
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropAt(null);
+      },
+      onDrop: (event: React.DragEvent) => {
+        if (!accepts(event)) return;
+        event.preventDefault();
+        const dragged = draggedRow.current;
+        if (dragged && dragged.value !== option.value) onReorder?.(group.id, dragged.value, option.value, sideOf(event));
+        setDropAt(null);
+      },
+      onDragEnd: () => {
+        draggedRow.current = null;
+        setDropAt(null);
+      },
+    };
   }
 
   function onTriggerKeyDown(event: React.KeyboardEvent) {
@@ -732,7 +810,8 @@ export function Combobox({
               )}
 
               {visibleGroups.map((group, groupIndex) => {
-                const renderOption = (option: ComboboxOption, occurrenceId: string) => {
+                const reorderable = Boolean(onReorder) && !query.trim() && group.options.length > 1;
+                const renderOption = (option: ComboboxOption, occurrenceId: string, movable = false) => {
                   const isActive = activeOption?.id === occurrenceId;
                   const isSelected = isChecked ? isChecked(option.value) : option.value === value;
                   return (
@@ -744,6 +823,7 @@ export function Combobox({
                       aria-disabled={option.disabled || undefined}
                       data-active={isActive}
                       data-value={option.value}
+                      {...(movable ? dragProps(group, option, occurrenceId) : undefined)}
                       // Pointer, not mouse: the highlight has to follow a
                       // pen or touch drag as well, and `onMouseMove` never
                       // fires for either.
@@ -763,12 +843,22 @@ export function Combobox({
                       // overlay on a floating layer lifts on black and
                       // deepens on paper, which is right in both themes.
                       className={cn(
-                        "relative flex cursor-pointer flex-col rounded-md px-3 py-1.5 text-sm transition-colors",
+                        "group/option relative flex cursor-pointer flex-col rounded-md px-3 py-1.5 text-sm transition-colors",
                         isActive && "bg-sheen/[0.08] text-foreground",
                         isSelected && "font-medium text-foreground-strong",
                         option.disabled && "cursor-not-allowed text-faint-foreground",
                       )}
                     >
+                      {dropAt?.id === occurrenceId && (
+                        <span
+                          aria-hidden="true"
+                          data-testid={testId ? `${testId}-drop` : undefined}
+                          className={cn(
+                            "pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-accent",
+                            dropAt.side === "before" ? "-top-px" : "-bottom-px",
+                          )}
+                        />
+                      )}
                       <span className="flex min-w-0 items-center gap-2">
                         {option.icon}
                         <span className="min-w-0 truncate">{option.label}</span>
@@ -781,6 +871,17 @@ export function Combobox({
                         {option.hint && (
                           <span className="shrink-0 truncate text-sm font-normal text-muted-foreground">
                             {option.hint}
+                          </span>
+                        )}
+                        {movable && (
+                          <span title={reorderLabel} className="-mr-1 inline-flex shrink-0 cursor-grab">
+                            <GripVertical
+                              aria-hidden="true"
+                              className={cn(
+                                "h-3.5 w-3.5 text-faint-foreground opacity-0 transition-opacity group-hover/option:opacity-100",
+                                isActive && "opacity-100",
+                              )}
+                            />
                           </span>
                         )}
                         {option.trailing}
@@ -813,7 +914,7 @@ export function Combobox({
                     </div>
                   )}
                   {group.options.map((option, optionIndex) =>
-                    renderOption(option, optionOccurrenceId(listId, group.id, groupIndex, optionIndex, option.value)),
+                    renderOption(option, optionOccurrenceId(listId, group.id, groupIndex, optionIndex, option.value), reorderable),
                   )}
                   {group.fold && (
                     <div

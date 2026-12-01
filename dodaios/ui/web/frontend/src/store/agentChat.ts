@@ -57,6 +57,8 @@ import { jitteredDelay, requestConnect } from "../lib/connectBudget";
 import { HISTORY_CHANGED, reuseHistoryRows } from "@/lib/historyRequests";
 import { outboxEntry, recordedEntries, type OutboxEntry } from "@/components/agentchat/outbox";
 import { bestModelId } from "@/lib/modelRanking";
+import { onLadder } from "@/lib/effortLadder";
+import { catalogRereads } from "@/lib/catalogRereads";
 
 /**
  * The agent chat's store — one per SURFACE (`createAgentChatStore`).
@@ -220,6 +222,7 @@ export interface AgentChatStore {
   locks?: Partial<Record<"provider" | "model" | "effort" | "permissionMode", string>>;
 
   loadCatalog: () => Promise<void>;
+  refreshCatalog: () => void; // a picker was opened: `loadCatalog`, unless it just ran
   loadSessions: () => Promise<void>;
   loadModels: (providerId: string) => Promise<void>;
   providerOptions: () => ProviderOption[];
@@ -447,7 +450,6 @@ function draftFromSession(session: AgentChatSession): ComposerDraft {
  * its own session list, so the front page's chat and an IDE's coding
  * sessions can be open at the same time without sharing a connection.
  */
-/** `value` when the ladder offers it (or the ladder is unknown), else `fallback`. */
 /**
  * The mode an approved plan goes on in, as the permission pill shows it: the
  * draft's pick when the ladder offers it, else the ladder's first mode that is
@@ -460,12 +462,6 @@ export function planReturnMode(draft: Pick<ComposerDraft, "buildMode">, provider
   const picked = draft.buildMode && draft.buildMode !== "plan" ? draft.buildMode : "";
   if (offered.length === 0) return picked;
   return picked && offered.includes(picked) ? picked : offered[0];
-}
-
-function onLadder(value: string, ladder: readonly string[], fallback: string): string {
-  if (!value) return fallback;
-  if (ladder.length === 0) return value;
-  return ladder.includes(value) ? value : fallback;
 }
 
 /** How many left-behind transcripts the store keeps for an instant switch-back. */
@@ -590,6 +586,7 @@ export function createAgentChatStore(
   };
 
   let catalogRequest = 0;
+  const rereads = catalogRereads(() => void chatStore.getState().loadCatalog());
   const patchQueues = new Map<string, Promise<void>>();
   const patchRevisions = new Map<string, number>();
   type SendLane = { tail: Promise<unknown>; pending: number; sessionId: string | null; draftTarget?: ComposerDraftTarget };
@@ -866,6 +863,7 @@ export function createAgentChatStore(
       outbox: [],
       lastError: null,
 
+      refreshCatalog: rereads.refresh,
       loadCatalog: async () => {
         const requestId = ++catalogRequest;
         const revision = selectionRevision;
@@ -900,6 +898,7 @@ export function createAgentChatStore(
             })),
           };
           set({ catalog, connections, catalogStale: false, catalogError: null, backendOutdated });
+          rereads.loaded(Boolean(raw.models_loading));
           if (!backendOutdated) writeCatalogSnapshot(surface, { catalog, connections });
           // Deliberately not awaited: the sweep reads CLI logins and can take
           // a moment. It never sends a request to a provider — the dots show
@@ -1568,6 +1567,7 @@ export function createAgentChatStore(
         leavePeers(peer);
         if (listRetry !== null) clearTimeout(listRetry);
         listRetry = null;
+        rereads.stop();
         set({ socketState: "idle" });
       },
     };

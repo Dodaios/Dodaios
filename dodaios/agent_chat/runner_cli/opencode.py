@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import catalog_key
 from dodaios.agent_chat.events import make_event
@@ -41,6 +41,9 @@ _OPENCODE_CATALOG: dict[str, Any] = {"at": 0.0, "rows": None}
 
 _OPENCODE_CATALOG_TTL_S: Final[float] = 600.0
 
+#: After a read that failed, the next one may start this soon.
+_OPENCODE_RETRY_S: Final[float] = 30.0
+
 
 def read_opencode_models(timeout_s: float = 20.0) -> list[dict[str, Any]]:
     """``opencode models`` -> the ids this install can run (cached 10 min).
@@ -49,9 +52,9 @@ def read_opencode_models(timeout_s: float = 20.0) -> list[dict[str, Any]]:
     the person configured — nothing to curate, only to ask. The label is the
     model half and the note the provider, so ``anthropic/claude-opus-5`` and
     ``cloudflare-ai-gateway/anthropic/claude-opus-5`` read apart in the picker.
-    Blocking (a ~2 s subprocess) — call it off the event loop. Any failure
-    yields an empty list, and the cache keeps a failure out of the next
-    request for the TTL too.
+    Blocking (a ~2 s subprocess) — call it off the event loop. A read that
+    fails gives the last list OpenCode answered with here, or an empty one,
+    and is tried again after :data:`_OPENCODE_RETRY_S`.
     """
     import subprocess
 
@@ -60,13 +63,12 @@ def read_opencode_models(timeout_s: float = 20.0) -> list[dict[str, Any]]:
     cwd = _catalog_cwd()
     key = catalog_key(prefix, env, cwd)
     now = time.monotonic()
-    if (
-        _rc._OPENCODE_CATALOG.get("key") == key
-        and _rc._OPENCODE_CATALOG["rows"] is not None
-        and now - _rc._OPENCODE_CATALOG["at"] < _OPENCODE_CATALOG_TTL_S
-    ):
-        return list(_rc._OPENCODE_CATALOG["rows"])
+    cache = _rc._OPENCODE_CATALOG
+    ttl = _OPENCODE_RETRY_S if cache.get("failed") else _OPENCODE_CATALOG_TTL_S
+    if cache.get("key") == key and cache["rows"] is not None and now - cache["at"] < ttl:
+        return list(cache["rows"])
     rows: list[dict[str, Any]] = []
+    failed = False
     try:
         argv = [*prefix, "models"]
         proc = subprocess.run(  # noqa: S603 — fixed argv, no shell
@@ -83,9 +85,15 @@ def read_opencode_models(timeout_s: float = 20.0) -> list[dict[str, Any]]:
                 continue
             provider, _, model = mid.partition("/")
             rows.append({"id": mid, "label": model, "note": provider})
+        failed = not rows and proc.returncode != 0
     except (CliUnavailable, OSError, ValueError, subprocess.SubprocessError) as exc:
-        log.debug("agent chat: opencode models unavailable: %s", exc)
-    _rc._OPENCODE_CATALOG.update(rows=rows, at=now, key=key)
+        failed = True
+        log.info("agent chat: opencode models unavailable (%s)", type(exc).__name__)
+    if failed:
+        rows = model_lists.recall("opencode-cli") or []
+    else:
+        model_lists.remember("opencode-cli", rows)
+    cache.update(rows=rows, at=time.monotonic(), key=key, failed=failed)
     return list(rows)
 
 

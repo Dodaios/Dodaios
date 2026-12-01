@@ -42,3 +42,10 @@ export function snapEffort(level: string, ladder: readonly string[], fallback: s
   });
   return lower.length ? lower[lower.length - 1] : offered[0];
 }
+
+/** A stored pick as `ladder` takes it: kept when it is on it (or it is empty), else `fallback`. */
+export function onLadder(value: string, ladder: readonly string[], fallback: string): string {
+  if (!value) return fallback;
+  if (ladder.length === 0) return value;
+  return ladder.includes(value) ? value : fallback;
+}
