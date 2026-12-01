@@ -147,7 +147,7 @@ async def ask_seat(
         brain = await asyncio.to_thread(_instantiate, seat)
     except asyncio.CancelledError:
         raise
-    except Exception as exc:  # noqa: BLE001 - no registry: no seat, not a crash
+    except Exception as exc:  # noqa: BLE001  # broad-except: a seat that cannot be built is no seat
         log.info("self_build: %s cannot be built (%s)", seat.provider, type(exc).__name__)
         return None
     if brain is None:
