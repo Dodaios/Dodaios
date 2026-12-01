@@ -50,7 +50,7 @@ def test_every_plugin_has_a_resolvable_auth_block() -> None:
 
 def test_catalog_serializes_to_frontend_wire_shape() -> None:
     """The route returns `spec.model_dump(mode="json")`. Verify the shape
-    actually matches what `PluginsView.adapt()` expects."""
+    actually matches what `adapt()` in views/plugins/pluginCatalog.ts expects."""
     clear_cache()
     catalog = load_catalog()
     for plugin in catalog.plugins:

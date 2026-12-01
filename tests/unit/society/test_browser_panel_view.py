@@ -78,3 +78,16 @@ async def test_a_real_chrome_window_keeps_its_own_size(worker):
     worker.native = object()
     await worker._command("viewport", {"width": 420, "height": 900})
     assert worker.page.sized == []
+
+
+async def test_personal_ide_panel_has_a_dedicated_managed_profile(tmp_path):
+    from dodaios.society.browser.live import LiveSessions, PanelBrowser
+
+    sessions = LiveSessions(tmp_path)
+    try:
+        profile = await sessions._binding_for(PanelBrowser())
+        assert profile.kind == "panel"
+        assert profile.path == tmp_path / "ide-browser" / "profile"
+        assert not sessions.profiles.path.exists()
+    finally:
+        await sessions.close()

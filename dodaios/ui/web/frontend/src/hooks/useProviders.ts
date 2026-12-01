@@ -443,6 +443,7 @@ export function useProviders(options: UseProvidersOptions = {}) {
       void load(join);
     };
     const events = [
+      "jarvis:subscription-changed",
       "jarvis:secret-configured",
       "jarvis:brain-switched",
       "jarvis:tts-switched",
@@ -604,6 +605,7 @@ export function useSectionHealth() {
     };
     window.addEventListener("jarvis:provider-health-changed", onHealthRecorded);
     const events = [
+      "jarvis:subscription-changed",
       "jarvis:secret-configured",
       "jarvis:brain-switched",
       "jarvis:tts-switched",
@@ -846,29 +848,6 @@ export async function loginClaude(): Promise<void> {
         ? detail.message
         : detail ?? `HTTP ${res.status}`,
     );
-  }
-}
-
-/** Starts the interactive SuperGrok sign-in (POST /api/grok-build/login). */
-export async function loginGrokBuild(): Promise<void> {
-  const res = await fetch("/api/grok-build/login", { method: "POST" });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const detail = body.detail;
-    throw new Error(
-      typeof detail === "object" && detail?.message
-        ? detail.message
-        : detail ?? `HTTP ${res.status}`,
-    );
-  }
-}
-
-/** Disconnects the Grok Build subscription login (POST /api/grok-build/logout). */
-export async function logoutGrokBuild(): Promise<void> {
-  const res = await fetch("/api/grok-build/logout", { method: "POST" });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(body.detail ?? `HTTP ${res.status}`);
   }
 }
 

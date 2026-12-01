@@ -161,6 +161,7 @@
       "sent_to": "Sent to #{code}.",
       "new": {
         "agents": "Who works on it",
+        "agents_loading": "Reading the coding agents…",
         "no_agents": "No coding agent is set up.",
         "folder": "Folder",
         "other_folder": "Other folder",

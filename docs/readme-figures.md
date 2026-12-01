@@ -6,17 +6,18 @@ claims, and figures that look like the ones in a paper.
 
 | Figure | File | Made by |
 | --- | --- | --- |
-| 1 Results of the learning rounds | `assets/readme/results-learning.png` | `scripts/readme_figures.py` |
-| 2 The three key components | `assets/readme/method-overview.png` | an image model, prompt below |
-| 3 From a sentence to a pull request | `assets/readme/method-orchestration.png` | an image model, prompt below |
-| 4 Pull requests merged per week | `assets/readme/results-shipping.png` | `scripts/readme_figures.py` |
+| Results of the learning rounds | `assets/readme/results-learning.png` (+ `-dark.png`) | `scripts/readme_figures.py` |
+| The three key components | `assets/readme/method-overview.png` | an image model, prompt below |
+| From a sentence to a pull request | `assets/readme/method-orchestration.png` | an image model, prompt below |
+| Pull requests merged per week | `assets/readme/results-shipping.png` (+ `-dark.png`) | `scripts/readme_figures.py` |
 
 ## Figures of measured values
 
 A plot of measured values is drawn by code and never by an image model: a generated
 picture cannot be trusted to place a point. The values are in
-`assets/readme/results.json`, and `python scripts/readme_figures.py` draws both plots
-from it (it needs matplotlib, which the app does not depend on).
+`assets/readme/results.json`, and `python scripts/readme_figures.py` draws light and
+dark variants of both plots from it (it needs matplotlib, which the app does not depend
+on).
 
 Where each value comes from:
 

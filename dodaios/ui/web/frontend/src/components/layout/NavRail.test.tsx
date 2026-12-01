@@ -105,6 +105,29 @@ describe("NavRail", () => {
     expect(screen.getByTestId("sidebar-shortcut-chats").getAttribute("aria-current")).toBeNull();
   });
 
+  test("Folio stands on the rail with the other pages, named, and opens its page", () => {
+    renderRail();
+    const ids = [...screen.getByTestId("sidebar-shortcuts").querySelectorAll("button")].map((button) => button.dataset.testid);
+    expect(ids).toEqual([
+      "sidebar-shortcut-chats",
+      "sidebar-search-row",
+      "sidebar-shortcut-plugins",
+      "sidebar-shortcut-dictation",
+      "sidebar-shortcut-visualization",
+      "sidebar-shortcut-folio",
+      "sidebar-shortcut-appshots",
+    ]);
+    const folio = screen.getByTestId("sidebar-shortcut-folio");
+    expect(folio.getAttribute("aria-label")).toBe("Folio");
+    // Its own glyph, drawn like the others on the rail.
+    expect(folio.querySelector("svg")?.getAttribute("data-icon")).toBe("FolioIcon");
+    expect(folio.className).toBe(screen.getByTestId("sidebar-shortcut-plugins").className);
+    expect(folio.getAttribute("aria-current")).toBeNull();
+    fireEvent.click(folio);
+    expect(useEventStore.getState().activeSection).toBe("folio");
+    expect(folio.getAttribute("aria-current")).toBe("page");
+  });
+
   test("stays quiet while nothing needs the person: no running work, no artifacts", async () => {
     vi.stubGlobal("fetch", backend({
       ...QUIET,

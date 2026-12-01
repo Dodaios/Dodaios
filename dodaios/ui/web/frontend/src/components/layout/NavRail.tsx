@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { Search, type LucideIcon } from "lucide-react";
 
-import { NodesIcon, CaptureIcon, ChatIcon, ExtensionsIcon, SpeechIcon } from "@/components/icons/sectionIcons";
+import { NodesIcon, CaptureIcon, ChatIcon, ExtensionsIcon, FolioIcon, SpeechIcon } from "@/components/icons/sectionIcons";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -19,6 +19,8 @@ const SHORTCUTS: readonly { id: SectionId; labelKey: string; Icon: LucideIcon; a
   { id: "plugins", labelKey: "nav.plugins", Icon: ExtensionsIcon, also: ["skills", "mcps"] },
   { id: "dictation", labelKey: "nav.dictation", Icon: SpeechIcon, also: ["dictionary", "voice-language", "voice-api-keys"] },
   { id: "visualization", labelKey: "nav.visualization", Icon: NodesIcon, also: [] },
+  // Folio: the work proposed and built in the person's coding projects waits there for a seal or a review.
+  { id: "folio", labelKey: "nav.folio", Icon: FolioIcon, also: [] },
   { id: "appshots", labelKey: "nav.appshots", Icon: CaptureIcon, also: [] },
 ];
 

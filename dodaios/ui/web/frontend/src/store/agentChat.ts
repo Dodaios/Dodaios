@@ -1,4 +1,5 @@
 import { create, type StoreApi, type UseBoundStore } from "zustand";
+import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
 
@@ -533,46 +534,6 @@ function withRunning(session: AgentChatSession, timeline: Timeline, sentAtMs?: n
   return running === session.running ? session : { ...session, running };
 }
 
-/**
- * What one store tells the other stores of its surface. The IDE's thread list
- * reads the main thread store, while a side column runs its own store and
- * socket; without this the list kept a finished side thread's spinner until
- * its next poll.
- */
-interface StorePeer {
-  surface: AgentChatSurface;
-  /** Another store saw this session's turn start or end. */
-  patchRunning: (sessionId: string, running: boolean) => void;
-  /** Another store's list read: a report on the session this store has open. */
-  noteRows: (rows: AgentChatSession[]) => void;
-  /** The window came back (focus, visible, online): resync the open session now. */
-  wake: () => void;
-  refresh: () => void;
-}
-
-const storePeers = new Set<StorePeer>();
-let wakeListening = false;
-
-function wakePeers(): void {
-  if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-  for (const peer of [...storePeers]) peer.wake();
-}
-
-function joinPeers(peer: StorePeer): void {
-  storePeers.add(peer);
-  if (wakeListening || typeof window === "undefined") return;
-  wakeListening = true;
-  window.addEventListener("focus", wakePeers);
-  window.addEventListener("online", wakePeers);
-  if (typeof document !== "undefined") document.addEventListener("visibilitychange", wakePeers);
-}
-
-function tellPeers(from: StorePeer, act: (peer: StorePeer) => void): void {
-  for (const peer of [...storePeers]) {
-    if (peer !== from && peer.surface === from.surface) act(peer);
-  }
-}
-
 export function createAgentChatStore(
   surface: AgentChatSurface,
   draftNamespace = "",
@@ -870,6 +831,11 @@ export function createAgentChatStore(
         lastWakeMs = now;
         resync();
         void st.loadSessions();
+      },
+      credentialsChanged: () => {
+        if (!get().catalog) return;
+        // The sweep kept its answer from before the sign-in: read it fresh.
+        void get().loadCatalog().then(() => (surface === "society" ? undefined : get().loadHealth(true)));
       },
       refresh: () => {
         void get().loadSessions();
@@ -1598,7 +1564,7 @@ export function createAgentChatStore(
         closeSocket();
         // A side column's store goes away with its column; it rejoins on its
         // next connect or list read if it is used again.
-        storePeers.delete(peer);
+        leavePeers(peer);
         if (listRetry !== null) clearTimeout(listRetry);
         listRetry = null;
         set({ socketState: "idle" });

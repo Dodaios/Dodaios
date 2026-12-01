@@ -1,22 +1,15 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, FlaskConical, Loader2, LogIn, LogOut } from "lucide-react";
+import { Check, FlaskConical, Loader2, LogOut } from "lucide-react";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { BaseUrlField, ProviderTestControl } from "@/components/providers/ProviderTierSection";
+import { SubscriptionConnectButton, useSubscriptionWaiting } from "@/components/providers/SubscriptionConnectButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
-  codexLogout,
   deleteSecret,
-  loginAntigravity,
-  loginClaude,
-  loginGrokBuild,
-  logoutAntigravity,
-  logoutClaude,
-  logoutGrokBuild,
   setCodexBinaryPath,
-  startCodexLogin,
   switchSubagentProvider,
   testAgentCli,
   type AgentCliTestResult,
@@ -34,14 +27,8 @@ import {
   useSavedHiddenModels,
   type AgentProviderPrefs,
 } from "@/lib/agentProviderPrefs";
-import {
-  pollUntilConnected,
-  subscriptionStatusUrl,
-  type AgentRowStatus,
-  type ProviderFamily,
-  type SubscriptionKind,
-  type useProviderFamilies,
-} from "@/lib/providerFamilies";
+import type { AgentRowStatus, ProviderFamily, SubscriptionKind, useProviderFamilies } from "@/lib/providerFamilies";
+import { SUBSCRIPTION_CLI, disconnectSubscription, useSubscriptionLogins } from "@/lib/subscriptionLogin";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { KeyField } from "./KeyField";
@@ -61,17 +48,6 @@ import {
 } from "./settingsUi";
 
 type FamiliesData = ReturnType<typeof useProviderFamilies>;
-
-/** Each subscription login: its short name and the vendor CLI's own flows. */
-const CLI: Record<
-  SubscriptionKind,
-  { name: string; login: () => Promise<void>; logout: () => Promise<void>; test: string; where: "browser" | "terminal" }
-> = {
-  codex: { name: "Codex", login: () => startCodexLogin(), logout: () => codexLogout(), test: "/api/codex/test", where: "browser" },
-  claude_cli: { name: "Claude", login: loginClaude, logout: logoutClaude, test: "/api/claude/test", where: "terminal" },
-  antigravity: { name: "Antigravity", login: loginAntigravity, logout: logoutAntigravity, test: "/api/antigravity/test", where: "browser" },
-  grok_build: { name: "Grok", login: loginGrokBuild, logout: logoutGrokBuild, test: "/api/grok-build/test", where: "browser" },
-};
 
 /** "codex-cli 0.160.0" → "v0.160.0"; anything without a version number as given. */
 export function shortVersion(raw: string | null | undefined): string | null {
@@ -363,7 +339,7 @@ function ProviderDetail({
               }
             />
           )}
-          {subscription && family.subscription && <SubscriptionAccountRow family={family} state={state} onChanged={onChanged} />}
+          {subscription && family.subscription && <SubscriptionAccountRow family={family} state={state} />}
           {hostedGateway && (
             <div className="px-4 py-3">
               <BaseUrlField descriptor={hostedGateway} onChanged={onChanged} />
@@ -435,7 +411,7 @@ function ProviderDetail({
           />
           <SettingsRow
             title={t("providers_page.cli_check")}
-            control={<CliTest endpoint={CLI[family.subscription.kind].test} onChanged={onChanged} />}
+            control={<CliTest endpoint={SUBSCRIPTION_CLI[family.subscription.kind].test} onChanged={onChanged} />}
           />
         </SettingsSection>
       )}
@@ -447,45 +423,13 @@ function ProviderDetail({
   );
 }
 
-function SubscriptionAccountRow({ family, state, onChanged }: { family: ProviderFamily; state: FamilyState; onChanged: () => Promise<void> }) {
+function SubscriptionAccountRow({ family, state }: { family: ProviderFamily; state: FamilyState }) {
   const t = useT();
-  const pushToast = useEventStore((s) => s.pushToast);
   const kind = family.subscription!.kind;
-  const cli = CLI[kind];
-  const status = state.subscription;
-  const installed = status?.installed ?? false;
+  const installed = state.subscription?.installed ?? false;
   const card = state.members.find((m) => m.id === family.subscription!.provider_id);
-  const [pending, setPending] = useState<"login" | "waiting" | "logout" | null>(null);
-
-  async function connect() {
-    setPending("login");
-    try {
-      await cli.login();
-      pushToast("info", t(cli.where === "browser" ? "providers_page.login_started_browser" : "providers_page.login_started_terminal"));
-      setPending("waiting");
-      await onChanged();
-      if (await pollUntilConnected(subscriptionStatusUrl(kind), onChanged)) {
-        pushToast("success", t("providers_page.login_done").replace("{0}", cli.name));
-      }
-    } catch (cause) {
-      pushToast("error", (cause as Error).message);
-    } finally {
-      setPending(null);
-    }
-  }
-
-  async function disconnect() {
-    setPending("logout");
-    try {
-      await cli.logout();
-      pushToast("info", t("providers_page.logout_done").replace("{0}", cli.name));
-      await onChanged();
-    } catch (cause) {
-      pushToast("error", (cause as Error).message);
-    } finally {
-      setPending(null);
-    }
-  }
+  const step = useSubscriptionLogins((logins) => logins.steps[kind]);
+  const waiting = useSubscriptionWaiting(kind);
 
   const line = !state.subscription
     ? t("providers_page.subscription_unknown")
@@ -501,22 +445,21 @@ function SubscriptionAccountRow({ family, state, onChanged }: { family: Provider
     <SettingsRow
       data-testid={`subscription-account-${kind}`}
       title={t("providers_page.account")}
-      status={
-        pending === "waiting"
-          ? t(cli.where === "browser" ? "providers_page.login_waiting_browser" : "providers_page.login_waiting_terminal")
-          : line
-      }
+      status={waiting ?? line}
       control={
         state.subscriptionOn ? (
-          <Button size="sm" variant="outline" data-testid="subscription-disconnect" disabled={pending !== null} onClick={() => void disconnect()}>
-            {pending === "logout" ? <Loader2 className="animate-spin" /> : <LogOut />}
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="subscription-disconnect"
+            disabled={Boolean(step)}
+            onClick={() => void disconnectSubscription(kind, t)}
+          >
+            {step === "logout" ? <Loader2 className="animate-spin" /> : <LogOut />}
             {t("providers_page.disconnect")}
           </Button>
         ) : (
-          <Button size="sm" data-testid="subscription-connect" disabled={pending !== null || !installed} onClick={() => void connect()}>
-            {pending ? <Loader2 className="animate-spin" /> : <LogIn />}
-            {t("providers_page.connect")}
-          </Button>
+          <SubscriptionConnectButton kind={kind} installed={installed} />
         )
       }
     />
