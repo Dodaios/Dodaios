@@ -305,7 +305,8 @@ class Worker:
         )
         from native_window import NativeWindow, available  # type: ignore[import-not-found]
 
-        native_enabled = available()
+        panel = bool(args.get("panel"))
+        native_enabled = not panel and available()
         if args.get("window_view") and sys.platform == "win32" and not native_enabled:
             raise RuntimeError(
                 "Chrome needs an unlocked Windows desktop and the managed capture runtime"
@@ -318,7 +319,7 @@ class Worker:
         cdp_url = args.get("cdp_url") or ""
         self.owns_context = not bool(cdp_url)
         self.start_args = dict(args)
-        if self.owns_context:
+        if self.owns_context and not panel:
             pinned = await asyncio.to_thread(pinned_chrome_executable, profile)
             if pinned:
                 self.start_args["executable"] = pinned
@@ -342,6 +343,7 @@ class Worker:
                 str(profile),
                 executable_path=self.start_args["executable"],
                 headless=not native_enabled,
+                chromium_sandbox=panel,
                 viewport={"width": 1280, "height": 800},
                 accept_downloads=True,
                 service_workers="block",
@@ -406,7 +408,7 @@ class Worker:
                 await connection.detach()
             if self.page.url == "about:blank":
                 await self.page.goto("chrome://newtab/", wait_until="commit", timeout=5000)
-        elif self.owns_context and self.page.url == "about:blank":
+        elif not panel and self.owns_context and self.page.url == "about:blank":
             await self.page.set_content(
                 "<html><head><title>Dodaios — Agent Browser</title></head>"
                 "<body style='background:#fafafa;color:#303030;font:24px system-ui;"

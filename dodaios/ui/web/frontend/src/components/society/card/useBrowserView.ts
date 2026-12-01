@@ -47,7 +47,7 @@ const empty: BrowserViewState = {
  * Opening the live socket launches the agent's Chromium, so callers pass
  * `enabled` only while the browser is wanted: already running, or asked for.
  */
-export function useBrowserView(agentId: string, enabled = true) {
+export function useBrowserView(agentId: string, enabled = true, panel = false) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const socket = useRef<WebSocket | null>(null);
   const [state, setState] = useState<BrowserViewState>(empty);
@@ -151,7 +151,7 @@ export function useBrowserView(agentId: string, enabled = true) {
         const ticket = needsTicket ? await mintWsTicket() : null;
         if (disposed) return;
         const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-        const path = "/api/society/agents/" + encodeURIComponent(agentId) + "/browser/live";
+        const path = panel ? "/api/society/browser/panel/live" : "/api/society/agents/" + encodeURIComponent(agentId) + "/browser/live";
         const ws = new WebSocket(protocol + "//" + location.host + path +
           (ticket ? "?ticket=" + encodeURIComponent(ticket) : ""));
         let opened = false;
@@ -355,7 +355,7 @@ export function useBrowserView(agentId: string, enabled = true) {
       ws?.close();
       clearCanvas();
     };
-  }, [agentId, enabled, profileRevision]);
+  }, [agentId, enabled, profileRevision, panel]);
 
   const control = useCallback((op: string, args: Record<string, unknown> = {}) => {
     if (previewPaused.current && op !== "takeover" && op !== "cancel") return;
