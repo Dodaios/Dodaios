@@ -26,12 +26,14 @@ import { useAgentSearch } from "./useAgentSearch";
 import { dotKindFor, folderAgents, stateKeyFor } from "./agentStatus";
 import {
   BOARD_COLUMNS,
+  boardFit,
   boardVerdict,
   gitHubSettled,
   isActive,
   sortBoardItems,
   type BoardActivity,
   type BoardColumn,
+  type BoardFit,
   type BoardItem,
   type BoardTone,
   type BoardVerdict,
@@ -52,8 +54,6 @@ const THREADS_POLL_MS = 6_000;
 const SHOWN_THREADS = 40;
 /** Pull requests a card names before it counts the rest. */
 const SHOWN_REQUESTS = 4;
-/** From this width the columns stand side by side; below it they are stacked. */
-const WIDE_PX = 560;
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function useClock(): number {
@@ -65,20 +65,20 @@ function useClock(): number {
   return now;
 }
 
-/** Whether the element is wide enough for columns side by side. */
-function useWide(): [RefObject<HTMLElement>, boolean] {
+/** How the columns fit the element's width. */
+function useBoardFit(): [RefObject<HTMLElement>, BoardFit] {
   const ref = useRef<HTMLElement>(null);
-  const [wide, setWide] = useState(true);
+  const [fit, setFit] = useState<BoardFit>("roomy");
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || typeof ResizeObserver === "undefined") return;
-    const measure = () => setWide(node.clientWidth >= WIDE_PX);
+    const measure = () => setFit(boardFit(node.clientWidth));
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  return [ref, wide];
+  return [ref, fit];
 }
 
 /** Which agents the board lists: the project in view, or every project. */
@@ -213,7 +213,8 @@ function RequestChip({ request }: { request: ThreadPullRequest }) {
 export function AgentsOverview() {
   const t = useT();
   const now = useClock();
-  const [boardRef, wide] = useWide();
+  const [boardRef, fit] = useBoardFit();
+  const wide = fit !== "stacked";
   const [scope, setScope] = useBoardScope();
   const [view, setView] = useBoardView();
   const [query, setQuery] = useState("");
@@ -470,7 +471,7 @@ export function AgentsOverview() {
     showCodingThreads();
   };
 
-  const card = (row: Row) => {
+  const card = (row: Row, tight = false) => {
     const { item, verdict } = row;
     const selected = isOpen(item);
     const stateLabel = stateWords(row);
@@ -486,11 +487,11 @@ export function AgentsOverview() {
             : isActive(item) ? ACTIVE_EDGE[item.activity]
             : "border-border/70 hover:border-border hover:bg-muted/40",
         )}>
-        <div className="flex flex-1 flex-col gap-1.5 px-3 pb-2.5 pt-3">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center">
+        <div className={cn("flex flex-1 flex-col gap-1.5 pb-2.5", tight ? "px-2 pt-2.5" : "px-3 pt-3")}>
+          <div className={cn("flex min-w-0 items-start", tight ? "gap-1.5" : "gap-2.5")}>
+            <span className={cn("mt-px flex shrink-0 items-center justify-center", tight ? "h-4 w-4" : "h-5 w-5")}>
               {item.agent
-                ? <AgentMark agent={item.agent} label={item.agentLabel} variant="plain" size="md" />
+                ? <AgentMark agent={item.agent} label={item.agentLabel} variant="plain" size={tight ? "sm" : "md"} />
                 : <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60" />}
             </span>
             {/* The title is the card's button; its hit area covers the whole card. */}
@@ -501,11 +502,11 @@ export function AgentsOverview() {
                 "min-w-0 flex-1 text-left text-sm font-semibold leading-snug text-foreground outline-none",
                 "after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring",
               )}>
-              <span className="line-clamp-2">{item.title}</span>
+              <span className="line-clamp-3 break-words">{item.title}</span>
             </button>
           </div>
           {(item.project || item.kind === "pane" || branch || requests.length > 0) && (
-            <div className="flex flex-col gap-1 pl-[30px]">
+            <div className={cn("flex flex-col gap-1", !tight && "pl-[30px]")}>
               {item.project && <MetaLine icon={<Folder className="h-3.5 w-3.5" strokeWidth={1.75} />} text={item.project} testId="ide-agent-project" />}
               {item.kind === "pane" && <MetaLine icon={<SquareTerminal className="h-3.5 w-3.5" strokeWidth={1.75} />} text={item.place} testId="ide-agent-terminal" />}
               {branch && <MetaLine icon={<GitBranch className="h-3.5 w-3.5" strokeWidth={1.75} />} text={branch} testId="ide-agent-branch" />}
@@ -520,7 +521,7 @@ export function AgentsOverview() {
             </div>
           )}
         </div>
-        <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3 py-1.5 text-xs">
+        <div className={cn("flex items-center justify-between gap-2 border-t border-border/60 py-1.5 text-xs", tight ? "px-2" : "px-3")}>
           <span data-testid="ide-agent-state" data-tone={verdict.tone}
             title={item.waitingOn.length > 0 ? item.waitingOn.join("\n") : undefined}
             className={cn("flex min-w-0 items-center gap-1.5 font-medium", TONE_TEXT[verdict.tone])}>
@@ -566,7 +567,7 @@ export function AgentsOverview() {
   const busy = search.status === "loading" || search.status === "searching";
 
   return (
-    <section ref={boardRef} data-testid="ide-workspace-agents" data-wide={wide ? "true" : "false"}
+    <section ref={boardRef} data-testid="ide-workspace-agents" data-fit={fit}
       data-project={home?.id} aria-label={t("ide_side_panel.agents.aria")}
       className="flex h-full min-h-0 flex-col">
       {known && (
@@ -654,7 +655,7 @@ export function AgentsOverview() {
             </button>
           )}
           {matches.length > 0 && (
-            <ul data-testid="ide-agents-matches" className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">{matches.map(card)}</ul>
+            <ul data-testid="ide-agents-matches" className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">{matches.map((row) => card(row))}</ul>
           )}
         </div>
       ) : loading ? (
@@ -684,13 +685,13 @@ export function AgentsOverview() {
       ) : (
         <>
           <div data-testid="ide-agents-board"
-            className={cn("scrollbar-jarvis min-h-0 flex-1", wide ? "flex overflow-x-auto" : "overflow-y-auto")}>
+            className={cn("scrollbar-jarvis min-h-0 flex-1", wide ? "flex" : "overflow-y-auto")}>
             {BOARD_COLUMNS.map((column, index) => {
               const cards = columns[column];
               const name = t(`ide_side_panel.agents.columns.${column}`);
               return (
                 <section key={column} data-testid={`ide-agents-column-${column}`} aria-label={name}
-                  className={cn(wide && "flex min-h-0 min-w-[208px] flex-1 basis-0 flex-col", wide && index > 0 && "border-l border-border/60")}>
+                  className={cn(wide && "flex min-h-0 min-w-0 flex-1 basis-0 flex-col", wide && index > 0 && "border-l border-border/60")}>
                   <h3 className="flex h-10 shrink-0 items-center gap-2 px-3 text-sm font-medium">
                     <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", COLUMN_DOT[column])} />
                     <span className={cn("min-w-0 flex-1 truncate", TONE_TEXT[column])}>{name}</span>
@@ -699,8 +700,8 @@ export function AgentsOverview() {
                     </span>
                   </h3>
                   {cards.length > 0 ? (
-                    <ul className={cn("space-y-2 px-2 pb-3", wide && "scrollbar-jarvis min-h-0 flex-1 overflow-y-auto")}>
-                      {cards.map(card)}
+                    <ul className={cn("space-y-2 pb-3", fit === "tight" ? "px-1" : "px-2", wide && "scrollbar-jarvis min-h-0 flex-1 overflow-y-auto")}>
+                      {cards.map((row) => card(row, fit === "tight"))}
                     </ul>
                   ) : wide && (
                     <p className="px-3 text-xs text-muted-foreground/80">{t(`ide_side_panel.agents.column_empty.${column}`)}</p>
@@ -711,7 +712,7 @@ export function AgentsOverview() {
           </div>
           {finishedOpen && finished.length > 0 && (
             <div data-testid="ide-agents-finished-list" className="scrollbar-jarvis max-h-[45%] shrink-0 overflow-y-auto border-t border-border/60 p-2">
-              <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">{finished.map(card)}</ul>
+              <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">{finished.map((row) => card(row))}</ul>
             </div>
           )}
         </>
