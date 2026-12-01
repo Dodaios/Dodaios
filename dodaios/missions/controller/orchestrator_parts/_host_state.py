@@ -11,11 +11,10 @@ from __future__ import annotations
 import asyncio
 import threading
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from dodaios.missions.budget import BudgetTracker
 from dodaios.missions.capacity import (
-    CapacityDecision,
     CapacityPolicy,
     CapacityWaitReason,
     MissionPaidLedger,
@@ -26,7 +25,6 @@ from dodaios.missions.capacity import (
 )
 from dodaios.missions.controller.decomposer import MissionDecomposer, MissionPlan, Step
 from dodaios.missions.controller.orchestrator import (
-    Controller,
     EnvBuilderFn,
     JobFactoryFn,
     WorkerFactoryFn,
@@ -34,12 +32,9 @@ from dodaios.missions.controller.orchestrator import (
 )
 from dodaios.missions.critic.reflections import ReflectionMemory
 from dodaios.missions.critic.runner import CriticRunner
-from dodaios.missions.critic.verdict import CriticVerdict
-from dodaios.missions.events import EventEnvelope
 from dodaios.missions.isolation.worktree import WorktreeManager
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
-from dodaios.missions.workers.base import WorkerProtocol
 
 
 class ControllerHostState:
@@ -87,31 +82,6 @@ class ControllerHostState:
     _task_answers: dict[str, list[str]]
     _running_missions: dict[str, asyncio.Task[Any]]
 
-    async def run_mission(self, mission_id: str) -> MissionState:
-        raise NotImplementedError
-
-    def amend_mission(self, mission_id: str, instruction: str) -> dict[str, Any]:
-        raise NotImplementedError
-
-    def mission_corrections(self, mission_id: str) -> dict[str, Any]:
-        raise NotImplementedError
-
-    @staticmethod
-    def _can_start_correction(iteration: int, task_t0: float) -> bool:
-        raise NotImplementedError
-
-    def cancel_running_mission(self, mission_id: str) -> bool:
-        raise NotImplementedError
-
-    def running_mission_ids(self) -> list[str]:
-        raise NotImplementedError
-
-    async def cancel_all_running(self, *, reason: str = "app_shutdown") -> list[str]:
-        raise NotImplementedError
-
-    async def _run_mission_inner(self, mission_id: str) -> MissionState:
-        raise NotImplementedError
-
     async def _execute_plan(
         self,
         mission_id: str,
@@ -122,41 +92,6 @@ class ControllerHostState:
         restore_dirs: dict[str, Path] | None = None,
         review_only_task_ids: frozenset[str] = frozenset(),
     ) -> MissionState:
-        raise NotImplementedError
-
-    async def _execute_plan_steps(
-        self,
-        mission_id: str,
-        prompt: str,
-        plan: MissionPlan,
-        *,
-        done_task_ids: frozenset[str] = frozenset(),
-        restore_dirs: dict[str, Path] | None = None,
-        review_only_task_ids: frozenset[str] = frozenset(),
-    ) -> MissionState:
-        raise NotImplementedError
-
-    async def _run_task_with_critic_loop(
-        self,
-        *,
-        mission_id: str,
-        mission_prompt: str,
-        step: Step,
-        mission_dir: Path,
-        reflections: ReflectionMemory,
-        sem: asyncio.Semaphore,
-        restore_dir: Path | None = None,
-        review_only: bool = False,
-    ) -> str:
-        raise NotImplementedError
-
-    def _create_worktree(self, **kwargs: Any) -> Path:
-        raise NotImplementedError
-
-    def _remove_worktree_only(self, worktree: Path) -> None:
-        raise NotImplementedError
-
-    def _finish_task_workspace(self, *, worktree: Path, mission_dir: Path, task_id: str) -> None:
         raise NotImplementedError
 
     async def _run_iterations(
@@ -173,54 +108,9 @@ class ControllerHostState:
     ) -> str:
         raise NotImplementedError
 
-    async def _spawn_worker_collect(
-        self,
-        *,
-        worker: WorkerProtocol,
-        worker_prompt: str,
-        worktree: Path,
-        mission_dir: Path,
-        log_dir: Path,
-        mission_id: str,
-        step: Step,
-        iteration: int,
-        resume_session_id: str | None,
-    ) -> Controller._SpawnResult:
-        raise NotImplementedError
-
-    async def _safety_scan(
-        self, *, mission_id: str, worker_id: str, diff_text: str, log_text: str
-    ) -> str | None:
-        raise NotImplementedError
-
     async def _publish_worker_progress(
         self, *, mission_id: str, worker_id: str, note: str, tokens_so_far: int, cost_so_far: float
     ) -> None:
-        raise NotImplementedError
-
-    async def _publish_worker_killed(
-        self,
-        *,
-        mission_id: str,
-        worker_id: str,
-        reason: str,
-        error_class: str | None = None,
-        error_detail: str | None = None,
-    ) -> None:
-        raise NotImplementedError
-
-    def _capture_diff(self, worktree: Path) -> str:
-        raise NotImplementedError
-
-    def _augment_diff_with_external_writes(
-        self, diff_text: str, stream_text: str, worktree: Path
-    ) -> str:
-        raise NotImplementedError
-
-    def _augment_diff_with_command_evidence(self, diff_text: str, stream_text: str) -> str:
-        raise NotImplementedError
-
-    def _augment_diff_with_desktop_action_evidence(self, diff_text: str, stream_text: str) -> str:
         raise NotImplementedError
 
     def _archive_task_artifacts(
@@ -228,46 +118,13 @@ class ControllerHostState:
     ) -> Path | None:
         raise NotImplementedError
 
-    def _read_stream_log(self, log_dir: Path) -> str:
-        raise NotImplementedError
-
     async def _safe_transition(self, mission_id: str, to_state: MissionState, reason: str) -> bool:
-        raise NotImplementedError
-
-    async def resume_waiting_missions(self) -> list[str]:
         raise NotImplementedError
 
     async def _capacity_is_back(self, mission_id: str) -> bool:
         raise NotImplementedError
 
-    async def _worker_capacity_back(
-        self, mission_id: str, step: Step, pinned_family: str | None
-    ) -> bool:
-        raise NotImplementedError
-
-    def _critic_capacity_back(self) -> bool:
-        raise NotImplementedError
-
-    def _automatic_paid_decision(
-        self, reason: CapacityWaitReason, pinned_family: str | None, spent_usd: float
-    ) -> RouteDecision:
-        raise NotImplementedError
-
-    async def resume_mission(self, mission_id: str) -> MissionState:
-        raise NotImplementedError
-
     async def _claim_resume(self, mission_id: str) -> _ResumeClaim | MissionState:
-        raise NotImplementedError
-
-    async def _finish_claim(
-        self,
-        mission_id: str,
-        prompt: str,
-        plan: MissionPlan,
-        done: set[str],
-        restore_dirs: dict[str, Path],
-        checkpoint: dict[str, Any],
-    ) -> _ResumeClaim:
         raise NotImplementedError
 
     async def _run_claimed_resume(
@@ -275,40 +132,7 @@ class ControllerHostState:
     ) -> MissionState:
         raise NotImplementedError
 
-    async def paid_offer(self, mission_id: str) -> PaidOffer | None:
-        raise NotImplementedError
-
-    @property
-    def capacity_policy(self) -> CapacityPolicy:
-        raise NotImplementedError
-
-    @property
-    def paid_option(self) -> PaidOption | None:
-        raise NotImplementedError
-
-    async def paid_spent_usd(self, mission_id: str) -> float:
-        raise NotImplementedError
-
     async def _mission_paid_spent(self, mission_id: str) -> float:
-        raise NotImplementedError
-
-    async def decide_capacity(
-        self,
-        mission_id: str,
-        decision: CapacityDecision,
-        *,
-        provider: str | None = None,
-        model: str | None = None,
-    ) -> MissionState:
-        raise NotImplementedError
-
-    def _make_worker(self, mission_id: str, step: Step) -> tuple[Any, PaidCallGate | None]:
-        raise NotImplementedError
-
-    def _ledger(self, mission_id: str) -> MissionPaidLedger:
-        raise NotImplementedError
-
-    def _authorize_paid(self, mission_id: str) -> RouteDecision:
         raise NotImplementedError
 
     def _paid_route(
@@ -317,17 +141,6 @@ class ControllerHostState:
         raise NotImplementedError
 
     def _make_gate(self, mission_id: str, offer: PaidOffer) -> PaidCallGate:
-        raise NotImplementedError
-
-    def _critic_gate(self, mission_id: str) -> PaidCallGate | None:
-        raise NotImplementedError
-
-    def _paid_exhausted(self, mission_id: str) -> bool:
-        raise NotImplementedError
-
-    def _note_paid_charge(
-        self, mission_id: str, offer: PaidOffer, automatic: bool, cost: float
-    ) -> None:
         raise NotImplementedError
 
     async def _record_paid_usage(self, mission_id: str) -> None:
@@ -379,9 +192,6 @@ class ControllerHostState:
     ) -> None:
         raise NotImplementedError
 
-    async def _mission_language(self, mission_id: str) -> str:
-        raise NotImplementedError
-
     async def _fail_mission(
         self, mission_id: str, reason: str, *, partial_artifacts: list[str] | None = None
     ) -> None:
@@ -404,34 +214,5 @@ class ControllerHostState:
         worktree: str,
         session_id: str | None,
         step: Step,
-    ) -> None:
-        raise NotImplementedError
-
-    async def _publish_worker_draft(
-        self,
-        *,
-        mission_id: str,
-        worker_id: str,
-        diff: str,
-        cost_usd: float,
-        tokens_used: int,
-        session_id: str,
-    ) -> EventEnvelope:
-        raise NotImplementedError
-
-    async def _publish_critic_verdict(
-        self, *, mission_id: str, worker_id: str, verdict: CriticVerdict, iteration: int
-    ) -> None:
-        raise NotImplementedError
-
-    async def _publish_correction(
-        self,
-        *,
-        mission_id: str,
-        worker_id: str,
-        instruction: str,
-        iteration: int,
-        next_model: str,
-        source_actor: Literal["critic", "ui"] = "critic",
     ) -> None:
         raise NotImplementedError
