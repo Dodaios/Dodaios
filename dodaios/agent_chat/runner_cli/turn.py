@@ -47,8 +47,8 @@ _RESUME_LOST_MARKERS: Final[tuple[str, ...]] = (
 def _resume_was_lost(error: str | None, runner: str = "") -> bool:
     from dodaios.agent_chat.runner_acp import supports_runner
 
-    if supports_runner(runner):
-        # An ACP runtime says so explicitly; "model does not exist" from the
+    if supports_runner(runner) or runner == "devin-cli":
+        # An ACP agent says so explicitly; "model does not exist" from the
         # prompt itself must not buy a second, fresh (and paid) turn.
         from dodaios.agent_runtimes.acp import RESUME_LOST_ERROR
 

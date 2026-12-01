@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 
 import antigravityLogo from "@/assets/providers/antigravity.svg?url";
 import deepseekLogo from "@/assets/providers/deepseek.svg?url";
+import devinLogo from "@/assets/providers/devin.svg?url";
 import claudeCodeLogo from "@/assets/agents/claude-code.svg?url";
 import codexLogo from "@/assets/agents/codex.svg?url";
 import cursorLogo from "@/assets/agents/cursor.svg?url";
@@ -45,6 +46,7 @@ const AGENT_LOGOS: Record<string, LogoAsset> = {
   codex: { url: codexLogo, ground: "any" },
   cursor: { url: cursorLogo, ground: "ink" },
   "deepseek-harness": { url: deepseekLogo, ground: "any" },
+  devin: { url: devinLogo, ground: "any" },
   glm: { url: zaiLogo, ground: "ink" },
   "grok-build": { url: grokBuildLogo, ground: "ink" },
   kimi: { url: kimiLogo, ground: "ink" },

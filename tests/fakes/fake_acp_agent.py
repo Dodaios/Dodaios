@@ -32,11 +32,18 @@ What a prompt does depends on its text:
 * contains ``SETSID`` — starts a child in its own session (POSIX ``setsid``)
   that sleeps, writes its pid to ``FAKE_ACP_CHILD_FILE``, then answers;
 * contains ``BIG`` — first sends one line of ``FAKE_ACP_BIG_BYTES`` bytes;
+* contains ``LEAVEMODE`` — says it switched to ``accept-edits``, then waits
+  for ``session/cancel``;
 * contains ``EXIT`` — exits with status 3 without answering;
 * contains ``MAXTOK`` — answers text, then ``stopReason: max_tokens``;
 * otherwise — ``echo: <text>`` streamed in two chunks plus a thought.
 
 ``FAKE_ACP_MODE=hang-after-init`` answers ``initialize`` and then nothing.
+
+``FAKE_ACP_SESSION`` is JSON added to every opened session's answer (modes,
+config options); ``session/set_mode`` and ``session/set_config_option`` are
+then confirmed. ``FAKE_ACP_ERRORS`` maps a method to the error code it answers
+with, and ``FAKE_ACP_HTTP_MCP`` announces HTTP tool servers.
 
 ``session/load`` of an unknown id answers ``{}`` (Hermes' behaviour).
 """
@@ -108,7 +115,10 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
     if "EOF_PARTIAL" in text:
         _text(session_id, "partial only")
         raise SystemExit(0)
-    if "WAIT_CANCEL" in text:
+    if "LEAVEMODE" in text:
+        left = {"sessionUpdate": "current_mode_update", "currentModeId": "accept-edits"}
+        _update(session_id, left)
+    if "WAIT_CANCEL" in text or "LEAVEMODE" in text:
         _text(session_id, "waiting")
         while frame := _read():
             if frame.get("method") == "session/cancel":
@@ -276,6 +286,8 @@ def _prompt(rid: Any, session_id: str, text: str, store: dict[str, list[str]]) -
 
 def main() -> int:
     store = _load_store()
+    extra = json.loads(os.environ.get("FAKE_ACP_SESSION") or "{}")
+    errors = json.loads(os.environ.get("FAKE_ACP_ERRORS") or "{}")
     while True:
         frame = _read()
         if frame is None:
@@ -283,6 +295,10 @@ def main() -> int:
         method = frame.get("method")
         rid = frame.get("id")
         params = frame.get("params") or {}
+        if method in errors:
+            error = {"code": errors[method], "message": "scripted error"}
+            _send({"jsonrpc": "2.0", "id": rid, "error": error})
+            continue
         if method == "initialize" and os.environ.get("FAKE_ACP_MODE") == "hang-after-init":
             _send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1}})
             while _read() is not None:
@@ -296,7 +312,10 @@ def main() -> int:
                     "result": {
                         "protocolVersion": 1,
                         "agentInfo": {"name": "fake-acp", "version": "1.0.0"},
-                        "agentCapabilities": {"loadSession": True},
+                        "agentCapabilities": {
+                            "loadSession": True,
+                            "mcpCapabilities": {"http": bool(os.environ.get("FAKE_ACP_HTTP_MCP"))},
+                        },
                     },
                 }
             )
@@ -304,7 +323,7 @@ def main() -> int:
             session_id = uuid.uuid4().hex
             store[session_id] = []
             _save_store(store)
-            _send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": session_id}})
+            _send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": session_id} | extra})
         elif method == "session/load":
             session_id = str(params.get("sessionId"))
             if session_id not in store:
@@ -313,7 +332,9 @@ def main() -> int:
             for old in store[session_id]:
                 _text(session_id, old, kind="user_message_chunk")
                 _text(session_id, "replayed answer")
-            _send({"jsonrpc": "2.0", "id": rid, "result": {"modes": None, "_meta": {}}})
+            _send({"jsonrpc": "2.0", "id": rid, "result": {"modes": None, "_meta": {}} | extra})
+        elif extra and method in ("session/set_mode", "session/set_config_option"):
+            _send({"jsonrpc": "2.0", "id": rid, "result": {}})
         elif method == "session/prompt":
             blocks = params.get("prompt") or []
             text = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict))

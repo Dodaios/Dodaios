@@ -53,7 +53,7 @@ Three things hold everywhere:
 
 Ask for a change in one of your projects and Dodaios hands it to a coding
 agent: Claude Code, Codex, Cursor CLI, OpenCode, Kimi Code, GLM Coding Plan,
-Grok Build, Antigravity or DeepSeek Harness, the command-line tools you
+Grok Build, Antigravity, DeepSeek Harness or Devin, the command-line tools you
 install and sign in to yourself, each with the models, effort levels and
 permission modes it really has. Dodaios writes the brief, opens the agent's
 thread in the IDE, follows the work and checks the result before it tells you

@@ -405,14 +405,15 @@ export function joinProviderOptions(
     // A coding CLI the Agents tab has no card for — OpenCode, Kimi,
     // GLM Coding Plan, the DeepSeek harness — keeps its own login where
     // this app has no verified reader; installed is all it can know,
-    // and the live sweep says the rest.
+    // and the live sweep says the rest. Devin has no card either, but
+    // the catalog says whether it is signed in.
     const credentialed = p.keyless
       ? true
       : isApiRunner(p.runner)
         ? Boolean(row?.api_key_set ?? row?.key_set ?? p.api_key_set)
         : row
           ? Boolean(row.key_set)
-          : true;
+          : p.signed_in !== false;
     const installed = p.cli_installed === null ? true : p.cli_installed;
     return {
       ...p,

@@ -35,7 +35,7 @@ def test_example_config_and_fresh_config_share_the_bypass_default():
         ("codex-cli", "full-access"), ("agy-cli", "skip-permissions"),
         ("grok-cli", "bypassPermissions"), ("opencode-cli", "auto"),
         ("kimi-cli", "auto"), ("dsh-cli", "auto"), ("cursor-cli", "auto"),
-        ("api", "auto"), ("jarvis", "bypass"), ("society", "bypass"),
+        ("devin-cli", "bypass"), ("api", "auto"), ("jarvis", "bypass"), ("society", "bypass"),
     ],
 )
 def test_every_chat_runner_defaults_to_autonomous_execution(runner, mode):
@@ -49,6 +49,7 @@ def test_every_chat_runner_defaults_to_autonomous_execution(runner, mode):
         ("antigravity", "--dangerously-skip-permissions"), ("grok-build", "bypassPermissions"),
         ("glm", "bypassPermissions"),
         ("opencode", "--auto"), ("kimi", "--auto"), ("cursor", "--force"),
+        ("devin", "dangerous"),
     ],
 )
 def test_native_pane_launches_apply_the_default_without_a_ui_pick(agent, flag):

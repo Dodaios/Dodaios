@@ -117,6 +117,8 @@ def _windows_candidates() -> list[str]:
         dirs.append(os.path.join(local, "hermes", "bin"))
         # The official Antigravity PowerShell/CMD installer uses this directory.
         dirs.append(os.path.join(local, "agy", "bin"))
+        # The official Devin installer (setup.ps1) uses this directory.
+        dirs.append(os.path.join(local, "devin", "cli", "bin"))
         # winget's shim dir lands on the *registry* PATH only — a running
         # process (and every subprocess it spawns) misses fresh installs.
         dirs.append(os.path.join(local, "Microsoft", "WinGet", "Links"))
