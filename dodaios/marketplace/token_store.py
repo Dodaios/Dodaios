@@ -2,12 +2,13 @@
 
 The code lives in ``dodaios.core.plugin_token_store``. This module only re-exports
 those same classes, functions and constants, so the old import path keeps working
-for outside plugins and older code. It holds no state of its own.
+for outside plugins and older code. It holds no state of its own. ``storage_lock`` comes
+from the old lock path (the same object core uses), so importing this module loads the
+same modules it did before the move.
 """
 
 from __future__ import annotations
 
-from dodaios.core.credential_lock import storage_lock
 from dodaios.core.plugin_token_store import (
     _BANK_SENTINEL,
     _CHUNK_SENTINEL,
@@ -31,6 +32,7 @@ from dodaios.core.plugin_token_store import (
     _transaction,
     log,
 )
+from dodaios.marketplace.credential_lock import storage_lock
 
 __all__ = [
     "_BANK_SENTINEL",
