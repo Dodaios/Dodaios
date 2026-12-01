@@ -8,6 +8,7 @@ import re
 from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.live_config import LiveConfig
 from dodaios.live import native
+from dodaios.live.config import build_session_config
 from dodaios.live.coordination import (
     NAMED_TOOLS,
     ON_SCREEN_RULE,
@@ -15,7 +16,6 @@ from dodaios.live.coordination import (
     WORK_STATUS_RULE,
     conversation_rules,
 )
-from dodaios.live.config import build_session_config
 
 _RULES = WORK_STATUS_RULE + ON_SCREEN_RULE + TEAM_TALK_RULE + conversation_rules("your tools")
 # Hyphenated or underscored words in the rules that are plain English, not tools.
@@ -122,8 +122,8 @@ def test_every_live_engine_is_told_how_to_talk():
 def test_one_misheard_utterance_does_not_move_the_call_to_another_language():
     from dodaios.live.coordination import LANGUAGE_RULE_AUTO
 
-    wire = LiveConfig(configured=True, backend_model="chosen-model").session_config(
-        language="auto", tools=[]
+    wire = build_session_config(
+        LiveConfig(configured=True, backend_model="chosen-model"), language="auto", tools=[]
     )
     assert LANGUAGE_RULE_AUTO in wire["instructions"]
     assert "does not change it" in LANGUAGE_RULE_AUTO
