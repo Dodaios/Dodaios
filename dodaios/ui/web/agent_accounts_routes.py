@@ -30,6 +30,12 @@ from dodaios import agent_accounts, agent_login_flow
 from dodaios.agent_accounts import MAX_LABEL_CHARS, AccountError, platforms
 from dodaios.agent_login_flow import GuidedLoginUnavailable
 from dodaios.core.interactive_terminal import InteractiveTerminalUnavailable
+from dodaios.google_cli.usage import (
+    GEMINI_ACCOUNT_ID,
+    GEMINI_DISPLAY_NAME,
+    GEMINI_PLATFORM,
+    gemini_seat,
+)
 
 log = logging.getLogger(__name__)
 
@@ -83,22 +89,32 @@ def _display_name(platform: str) -> str:
 
 def _collect() -> dict[str, Any]:
     """Every account of every platform, described, plus who is active."""
-    return {
-        "platforms": [
+    groups: list[dict[str, Any]] = [
+        {
+            "platform": platform,
+            # Sent so the UI renders whatever platforms this build has,
+            # rather than keeping its own id-to-label map — a second list of
+            # product names is a second place for a new CLI to be missing,
+            # and the way it goes missing is invisible: the backend answers
+            # correctly and the section simply is not drawn.
+            "display_name": _display_name(platform),
+            "active_account": agent_accounts.active_account(platform).id,
+            "accounts": [s.to_dict() for s in agent_accounts.snapshots(platform)],
+        }
+        for platform in platforms()
+    ]
+    seat = gemini_seat()
+    if seat is not None:
+        # A read-only row: Antigravity has no switchable seats, only limits.
+        groups.append(
             {
-                "platform": platform,
-                # Sent so the UI renders whatever platforms this build has,
-                # rather than keeping its own id-to-label map — a second list of
-                # product names is a second place for a new CLI to be missing,
-                # and the way it goes missing is invisible: the backend answers
-                # correctly and the section simply is not drawn.
-                "display_name": _display_name(platform),
-                "active_account": agent_accounts.active_account(platform).id,
-                "accounts": [s.to_dict() for s in agent_accounts.snapshots(platform)],
+                "platform": GEMINI_PLATFORM,
+                "display_name": GEMINI_DISPLAY_NAME,
+                "active_account": seat.account.id,
+                "accounts": [seat.to_dict()],
             }
-            for platform in platforms()
-        ]
-    }
+        )
+    return {"platforms": groups}
 
 
 @router.get("", summary="Stored subscriptions per coding CLI")
@@ -116,6 +132,9 @@ def _usage(refresh: bool) -> dict[str, Any]:
     from dodaios import agent_usage
 
     accounts = agent_accounts.all_accounts()
+    seat = gemini_seat()
+    if seat is not None:
+        accounts = [*accounts, seat.account]
     readings = agent_usage.collect(accounts, refresh=refresh)
     return {
         "accounts": [readings[a.id].to_dict() for a in accounts if a.id in readings],
@@ -155,6 +174,10 @@ class ResetConsumeRequest(BaseModel):
 
 async def _reset_account(account_id: str) -> agent_accounts.AgentAccount:
     account = await asyncio.to_thread(agent_accounts.resolve, account_id)
+    if account is None and account_id == GEMINI_ACCOUNT_ID:
+        # The read-only Gemini row: no resets, answered as "unsupported".
+        seat = await asyncio.to_thread(gemini_seat)
+        account = seat.account if seat is not None else None
     if account is None:
         raise HTTPException(status_code=404, detail="That account no longer exists.")
     return account

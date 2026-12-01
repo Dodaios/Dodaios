@@ -1324,6 +1324,32 @@ def _generic_usage(account: AgentAccount) -> AccountUsage:
     )
 
 
+def _gemini_usage(account: AgentAccount) -> AccountUsage:
+    """The Google plan's limits, as Antigravity's own ``/usage`` prints them.
+
+    The one reader that starts a process instead of calling the provider: the
+    Gemini quota API needs a token this app never reads. See
+    :mod:`dodaios.google_cli.usage` for why that is the sanctioned path.
+    """
+    from dodaios.google_cli.usage import read_table, windows_from_table
+
+    table = read_table()
+    windows = windows_from_table(table) if table else ()
+    if not windows:
+        return AccountUsage(
+            account.id,
+            account.platform,
+            "unavailable",
+            message=(
+                "Antigravity did not report usage. "
+                "Open it once and sign in if the login expired."
+            ),
+        )
+    return AccountUsage(
+        account.id, account.platform, "ok", windows=windows, source="live", as_of=time.time()
+    )
+
+
 #: Which reader answers for which CLI. A mapping rather than a chain of ``if``s
 #: so that adding a provider is one entry, and so that the absence of an entry
 #: is a visible fact rather than an accidental fallthrough into a neighbour.
@@ -1331,6 +1357,7 @@ _READERS: dict[str, Any] = {
     "claude": _claude_usage,
     "codex": _codex_usage,
     "grok-build": _grok_build_usage,
+    "gemini": _gemini_usage,
 }
 
 
