@@ -14,7 +14,6 @@ from dodaios.google_cli.isolated_home import real_gemini_dir
 from dodaios.google_cli.resolver import resolve_google_cli
 from dodaios.mcp.agents.export import stdio_entry
 
-
 _plugin_lock = threading.Lock()
 
 
