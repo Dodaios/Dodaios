@@ -29,6 +29,9 @@ ORIGINS: dict[str, str] = {
     "dodaios/ui/web/server_parts/": "dodaios/ui/web/server.py",
     "dodaios/commands/defs/": "dodaios/commands/registry.py",
     "dodaios/cu/loop_steps.py": "dodaios/cu/engine.py",
+    "dodaios/missions/controller/orchestrator_parts/": (
+        "dodaios/missions/controller/orchestrator.py"
+    ),
 }
 
 
