@@ -9,17 +9,18 @@ from pathlib import Path
 from dodaios.agent_runtimes.base import write_json_if_changed
 from dodaios.core.config import DATA_DIR
 from dodaios.core.interactive_terminal import launch_interactive_terminal
+from dodaios.core.runtime_refs import get_api_base_url
 from dodaios.google_cli.auth_service import GoogleCliAuthService
 from dodaios.google_cli.isolated_home import real_gemini_dir
-from dodaios.google_cli.resolver import resolve_google_cli
+from dodaios.google_cli.resolver import voice_cli_path
 from dodaios.mcp.agents.export import stdio_entry
 
 _plugin_lock = threading.Lock()
 
 
 def open_voice_terminal() -> None:
-    cli = resolve_google_cli()
-    if cli is None or cli.kind != "agy":
+    cli = voice_cli_path()
+    if not cli:
         raise FileNotFoundError("agy")
     account = GoogleCliAuthService().status()
     if account.cli_kind != "agy" or not account.connected or account.mode != "oauth-personal":
@@ -34,14 +35,17 @@ def open_voice_terminal() -> None:
             raise PermissionError("google_account_required")
 
     workspace = DATA_DIR / "antigravity-voice"
+    base_url = get_api_base_url()
+    if not base_url:
+        raise RuntimeError("The voice tool bridge is still starting.")
     plugin = workspace / ".agents" / "plugins" / "dodaios"
     with _plugin_lock:
         write_json_if_changed(plugin / "plugin.json", {"name": "dodaios"})
         write_json_if_changed(
-            plugin / "mcp_config.json", {"mcpServers": {"dodaios": stdio_entry()}}
+            plugin / "mcp_config.json", {"mcpServers": {"dodaios": stdio_entry(base_url=base_url)}}
         )
     launch_interactive_terminal(
-        [*cli.argv_prefix, "--prompt-interactive", "/voice live"],
+        [cli, "--prompt-interactive", "/voice live"],
         cwd=workspace,
         title="Gemini Live",
         env=dict.fromkeys(
