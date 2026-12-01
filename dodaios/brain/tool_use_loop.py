@@ -39,6 +39,12 @@ from dodaios.brain.spawn_gate import (
 from dodaios.brain.spawn_gate import (
     llm_spawn_allowed as llm_spawn_allowed,
 )
+from dodaios.brain.spawn_gate import (
+    names_spawn_vehicle as names_spawn_vehicle,
+)
+from dodaios.brain.spawn_gate import (
+    spawn_blocked_feedback as spawn_blocked_feedback,
+)
 from dodaios.core.bounded_json import bound_json
 from dodaios.core.protocols import (
     Brain,
