@@ -45,6 +45,7 @@ At most :data:`MAX_SERVED` calls are answered in one replay.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import json
 import logging
@@ -118,6 +119,17 @@ def _lines(stream: IO[bytes], out: queue.Queue[bytes | None]) -> None:
         log.debug("replay: the CLI's output closed", exc_info=True)
     finally:
         out.put(None)
+
+
+def _keep_last(stream: IO[bytes], said: collections.deque[str]) -> None:
+    """Read the CLI's error output to its end (a full pipe would stop it); keep the last lines."""
+    try:
+        for raw in iter(stream.readline, b""):
+            text = raw.decode("utf-8", errors="replace").strip()
+            if text:
+                said.append(text)
+    except (OSError, ValueError):  # the pipe closed under the reader: the run is over
+        log.debug("replay: the CLI's error output closed", exc_info=True)
 
 
 #: The CLI's own tools that change files. A replay never offers them, whatever the
@@ -208,7 +220,7 @@ class Replay:
             env=self.env,
             stdin=stdin,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             creationflags=flags,
         )
 
@@ -225,6 +237,9 @@ class Replay:
         """
         out: queue.Queue[bytes | None] = queue.Queue()
         threading.Thread(target=_lines, args=(proc.stdout, out), daemon=True).start()
+        said: collections.deque[str] = collections.deque(maxlen=5)
+        errors = threading.Thread(target=_keep_last, args=(proc.stderr, said), daemon=True)
+        errors.start()
         try:
             if begin is not None:
                 begin()
@@ -240,7 +255,11 @@ class Replay:
                 except queue.Empty:  # nothing new yet: look at the halt and the deadline again
                     continue
                 if raw is None:
-                    return found.ended(proc.poll())
+                    # Its output is closed; its exit code and last words may take a moment.
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        proc.wait(timeout=2.0)
+                    errors.join(timeout=2.0)
+                    return found.ended(proc.poll(), said[-1] if said else "")
                 try:
                     obj = json.loads(raw.decode("utf-8", errors="replace"))
                 except ValueError:  # a line that is not JSON (a warning) says nothing of the move
@@ -481,8 +500,14 @@ class _FirstMove:
                 model=self.model,
             )
 
-    def ended(self, code: int | None) -> Move:
+    def note_error(self, text: str) -> None:
+        """An error the CLI reported. It is why there is no move only if none follows."""
+        self._error = text or self._error
+
+    def ended(self, code: int | None, said: str = "") -> Move:
+        """The CLI ended. ``said``: the last line of its error output."""
         if self.move is not None:
             return self.move
-        why = self._error or f"the CLI ended before a first move (exit {code})"
-        return Move(error=why[:300], model=self.model)
+        why = f"the CLI ended before a first move (exit {code})"
+        last = self._error or said
+        return Move(error=(f"{why}: {last}" if last else why)[:300], model=self.model)

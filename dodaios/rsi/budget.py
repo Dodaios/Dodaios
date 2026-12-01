@@ -53,7 +53,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import Final
+from typing import Any, Final
 
 __all__ = [
     "BUDGET_SHARE",
@@ -101,7 +101,9 @@ def plan_usage(platform: str, *, now: Callable[[], float] = time.time) -> Usage 
     """How full the active ``platform`` account's windows are; ``None``: not readable.
 
     Read through ``agent_usage`` (at most once a minute per account). A reading
-    that is neither live nor fresh (:data:`USAGE_FRESH_S`) counts as unreadable.
+    that is neither live nor fresh (:data:`USAGE_FRESH_S`) cannot say that there
+    is room, so it counts as unreadable. It can say that there is none: a window
+    it shows as full (:data:`FULL_PERCENT`) stays full until it resets.
     """
     try:
         from dodaios import agent_accounts, agent_usage
@@ -115,9 +117,24 @@ def plan_usage(platform: str, *, now: Callable[[], float] = time.time) -> Usage 
         return None
     if found is None or found.status != "ok" or not found.windows:
         return None
+    windows = list(found.windows)
     if found.source != "live" and (found.as_of is None or now() - found.as_of > USAGE_FRESH_S):
-        return None
-    return {f"{w.kind}:{w.scope_label or w.raw_label or ''}": w.percent for w in found.windows}
+        windows = [w for w in windows if _still_full(w, found.as_of, now())]
+        if not windows:
+            return None
+    return {f"{w.kind}:{w.scope_label or w.raw_label or ''}": w.percent for w in windows}
+
+
+def _still_full(window: Any, as_of: float | None, now: float) -> bool:
+    """Whether a window an old reading shows as full cannot have reset since."""
+    from dodaios.agent_usage import _epoch_of_iso  # noqa: PLC2701 - how its readings say a time
+
+    if window.percent < FULL_PERCENT:
+        return False
+    ends = _epoch_of_iso(window.resets_at)
+    if ends is None and as_of is not None and window.window_minutes:
+        ends = as_of + window.window_minutes * 60  # it resets at the latest by then
+    return ends is not None and now < ends
 
 
 class Budget:
@@ -226,11 +243,14 @@ class Budget:
 
         After :data:`MAX_FAILED` failures in a row no call starts in this round.
         The tasks that are left say "budget", so the next round goes on with them.
+        The reason goes into the app's log, so it keeps only what stands before the
+        first colon: what follows may be what the CLI itself said.
         """
         with self._lock:
             self._failed = self._failed + 1 if error else 0
             if self._failed >= MAX_FAILED and not self.stopped:
-                self.stopped = f"{self._failed} replays in a row failed, the last: {error[:120]}"
+                why = error.partition(":")[0][:120]
+                self.stopped = f"{self._failed} replays in a row failed, the last: {why}"
 
     def public(self) -> dict[str, object]:
         """What the round's report keeps of it (``NightReport.calls``)."""

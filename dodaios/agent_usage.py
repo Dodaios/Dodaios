@@ -1080,6 +1080,37 @@ def _codex_rate_limit_windows(rate_limits: Any) -> tuple[UsageWindow, ...]:
     return tuple(windows)
 
 
+def _codex_answer_limits(payload: Any) -> Any:
+    """The limits in the usage endpoint's answer, in the shape a transcript has them.
+
+    Seen on 2026-12-01: ``rate_limit`` with ``primary_window`` and
+    ``secondary_window``, each with ``limit_window_seconds``, ``reset_at`` and
+    ``reset_after_seconds``. An answer in a transcript's own shape, directly or
+    under ``rate_limits``, is taken as it is.
+    """
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("rate_limits") is not None:
+        return payload["rate_limits"]
+    block = payload.get("rate_limit")
+    if not isinstance(block, dict):
+        return payload
+    limits: dict[str, Any] = {"plan_type": payload.get("plan_type")}
+    for slot in ("primary", "secondary"):
+        window = block.get(f"{slot}_window")
+        if not isinstance(window, dict):
+            continue
+        seconds = window.get("limit_window_seconds")
+        known = isinstance(seconds, (int, float)) and not isinstance(seconds, bool)
+        limits[slot] = {
+            "used_percent": window.get("used_percent"),
+            "window_minutes": seconds / 60 if known else None,
+            "resets_at": window.get("reset_at"),
+            "resets_in_seconds": window.get("reset_after_seconds"),
+        }
+    return limits
+
+
 def _codex_rollout_files(codex_home: Path) -> list[Path]:
     """The newest session transcripts, newest first, bounded by count.
 
@@ -1200,8 +1231,8 @@ def _codex_usage(account: AgentAccount) -> AccountUsage:
                     "Accept": "application/json",
                 },
             )
-            source = payload.get("rate_limits") if isinstance(payload, dict) else None
-            windows = _codex_rate_limit_windows(source if source is not None else payload)
+            limits = _codex_answer_limits(payload)
+            windows = _codex_rate_limit_windows(limits)
             if windows:
                 return AccountUsage(
                     account_id=account.id,
@@ -1210,7 +1241,7 @@ def _codex_usage(account: AgentAccount) -> AccountUsage:
                     windows=windows,
                     source="live",
                     as_of=time.time(),
-                    plan=_codex_plan_name(source if source is not None else payload),
+                    plan=_codex_plan_name(limits),
                 )
 
     # Codex writes the limits the server returned into its session transcript on
