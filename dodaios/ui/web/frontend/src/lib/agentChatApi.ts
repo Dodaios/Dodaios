@@ -1,6 +1,7 @@
 // Thin client for the agent-chat REST + WebSocket API
 // (dodaios/ui/web/agent_chat_routes.py). Shapes mirror dodaios/agent_chat/*
 // one-to-one; nothing here decides behaviour.
+import type { ProviderHealth } from "./providerHealth";
 import { createHistoryRequests } from "@/lib/historyRequests";
 
 /** One speed tier of a coding CLI's model ("" is always the standard speed). */
@@ -254,21 +255,7 @@ export function isApiRunner(runner: string): boolean {
   return runner === "api" || runner === "brain";
 }
 
-/**
- * One provider row's LIVE state, from `GET /api/agent-chat/provider-health`.
- * `status` mirrors dodaios/brain/section_health.py — the same vocabulary the
- * API-Keys tab dots use, so the two screens cannot disagree.
- */
-export type ProviderHealthStatus = "ok" | "needs_setup" | "error" | "unknown";
-
-export interface ProviderHealth {
-  provider: string;
-  status: ProviderHealthStatus;
-  /** "bad_key" | "no_credits" | "timeout" | … — turned into a sentence by the UI. */
-  reason: string;
-  /** The provider's own words, for the tooltip. */
-  detail: string;
-}
+export type { ProviderHealth, ProviderHealthStatus } from "./providerHealth";
 
 export interface AgentConnectionRow {
   jarvis: string;

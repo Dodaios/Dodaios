@@ -173,6 +173,27 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _scoped_login(record: dict[str, Any], *, unified: bool) -> tuple[bool, str]:
+    """``(connected, mode)`` of one AuthStore entry.
+
+    The CLI calls the bearer field ``key``. An API-key entry or an
+    unknown/retired auth mode must never become a subscription merely because
+    it also has a refresh_token or profile attached.
+    """
+    key = record.get("key")
+    present = isinstance(key, str) and bool(key.strip())
+    mode = record["auth_mode"]
+    if mode == "api_key":
+        return (True, "api_key") if present else (False, "unknown")
+    # grok 2.0.6 loads its unified entry as ``oidc`` and as ``external``;
+    # 1.x accepts only ``oidc`` as an account login.
+    if mode == "oidc" or (unified and mode == "external"):
+        refresh = record.get("refresh_token")
+        renewable = isinstance(refresh, str) and bool(refresh.strip())
+        return (True, "subscription") if present or renewable else (False, "unknown")
+    return False, "unknown"
+
+
 def _derive_auth(auth: dict[str, Any] | None, major: int | None = None) -> tuple[bool, str]:
     """Return ``(connected, mode)`` from a parsed ``auth.json`` dict.
 
@@ -189,20 +210,7 @@ def _derive_auth(auth: dict[str, Any] | None, major: int | None = None) -> tuple
     unified = uses_unified_login(auth, major)
     auth = _auth_record(auth, major)
     if "auth_mode" in auth:
-        # The current CLI calls the bearer field `key`. An API-key entry or
-        # unknown/retired auth mode must never become a subscription merely
-        # because it also has a refresh_token or profile attached.
-        key = auth.get("key")
-        present = isinstance(key, str) and bool(key.strip())
-        if auth["auth_mode"] == "api_key":
-            return (True, "api_key") if present else (False, "unknown")
-        # grok 2.0.6 loads its unified entry as ``oidc`` and as ``external``;
-        # 1.x accepts only ``oidc`` as an account login.
-        if auth["auth_mode"] == "oidc" or (unified and auth["auth_mode"] == "external"):
-            refresh = auth.get("refresh_token")
-            renewable = isinstance(refresh, str) and bool(refresh.strip())
-            return (True, "subscription") if present or renewable else (False, "unknown")
-        return False, "unknown"
+        return _scoped_login(auth, unified=unified)
     tokens = auth.get("tokens")
     if isinstance(tokens, dict) and any(
         isinstance(tokens.get(k), str) and tokens.get(k).strip()  # type: ignore[union-attr]

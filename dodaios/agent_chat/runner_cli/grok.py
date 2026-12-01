@@ -173,6 +173,43 @@ def read_grok_models() -> list[dict[str, Any]] | None:
     return [known.get(row["id"], row) for row in listed] if listed else None
 
 
+def _effort_choices(levels: Any) -> list[str]:
+    """The efforts a model accepts, weakest first, after "" (the CLI's own)."""
+    seen: list[str] = []
+    for level in levels or []:
+        if isinstance(level, dict):
+            value = str(level.get("value") or level.get("id") or "")
+        else:
+            value = str(level)
+        value = value.strip().lower()
+        if value and value not in seen:
+            seen.append(value)
+    ordered = [level for level in ORDER if level in seen]
+    ordered += [level for level in seen if level not in ordered]
+    return ["", *ordered] if ordered else []
+
+
+def _cached_model_row(entry: Any) -> dict[str, Any] | None:
+    """One ``models_cache.json`` entry as a picker row; ``None`` when not offered."""
+    if not isinstance(entry, dict):
+        return None
+    info = entry.get("info")
+    if not isinstance(info, dict):
+        info = entry
+    slug = str(info.get("id") or info.get("model") or "").strip()
+    if not slug or info.get("hidden") is True:
+        return None
+    row: dict[str, Any] = {
+        "id": slug,
+        "label": str(info.get("name") or slug),
+        "efforts": _effort_choices(info.get("reasoning_efforts")),
+    }
+    note = str(info.get("description") or "").strip()
+    if note:
+        row["note"] = note
+    return row
+
+
 def _read_grok_models_file() -> list[dict[str, Any]] | None:
     """Grok Build's account catalog from ``$GROK_HOME/models_cache.json``.
 
@@ -197,37 +234,5 @@ def _read_grok_models_file() -> list[dict[str, Any]] | None:
         entries = models
     else:
         return None
-    rows: list[dict[str, Any]] = []
-    for entry in entries:
-        info = entry.get("info") if isinstance(entry, dict) else None
-        if not isinstance(info, dict):
-            info = entry if isinstance(entry, dict) else None
-        if not isinstance(info, dict) or info.get("hidden") is True:
-            continue
-        slug = str(info.get("id") or info.get("model") or "").strip()
-        if not slug:
-            continue
-        seen: list[str] = []
-        for level in info.get("reasoning_efforts") or []:
-            if isinstance(level, dict):
-                value = str(level.get("value") or level.get("id") or "")
-            else:
-                value = str(level)
-            value = value.strip().lower()
-            if value and value not in seen:
-                seen.append(value)
-        ordered = [level for level in ORDER if level in seen]
-        ordered += [level for level in seen if level not in ordered]
-        # "" stays the "leave the CLI's own effort alone" choice. The levels
-        # after it are the ones this model actually accepts.
-        efforts = [""] + ordered if ordered else []
-        row: dict[str, Any] = {
-            "id": slug,
-            "label": str(info.get("name") or slug),
-            "efforts": efforts,
-        }
-        note = str(info.get("description") or "").strip()
-        if note:
-            row["note"] = note
-        rows.append(row)
+    rows = [row for row in map(_cached_model_row, entries) if row is not None]
     return rows or None

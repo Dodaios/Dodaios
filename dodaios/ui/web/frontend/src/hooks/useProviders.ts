@@ -851,29 +851,6 @@ export async function loginClaude(): Promise<void> {
   }
 }
 
-/** Starts the interactive SuperGrok sign-in (POST /api/grok-build/login). */
-export async function loginGrokBuild(): Promise<void> {
-  const res = await fetch("/api/grok-build/login", { method: "POST" });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const detail = body.detail;
-    throw new Error(
-      typeof detail === "object" && detail?.message
-        ? detail.message
-        : detail ?? `HTTP ${res.status}`,
-    );
-  }
-}
-
-/** Disconnects the Grok Build subscription login (POST /api/grok-build/logout). */
-export async function logoutGrokBuild(): Promise<void> {
-  const res = await fetch("/api/grok-build/logout", { method: "POST" });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(body.detail ?? `HTTP ${res.status}`);
-  }
-}
-
 /** Disconnects the Claude subscription login (POST /api/claude/logout). */
 export async function logoutClaude(): Promise<void> {
   const res = await fetch("/api/claude/logout", { method: "POST" });

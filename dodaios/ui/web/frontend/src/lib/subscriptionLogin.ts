@@ -3,10 +3,8 @@ import {
   codexLogout,
   loginAntigravity,
   loginClaude,
-  loginGrokBuild,
   logoutAntigravity,
   logoutClaude,
-  logoutGrokBuild,
   startCodexLogin,
 } from "@/hooks/useProviders";
 import { fetchAgentProviderPrefs, saveAgentProviderPrefs, toggled } from "@/lib/agentProviderPrefs";
@@ -36,6 +34,29 @@ interface SubscriptionCli {
   where: "browser" | "terminal";
   /** The agents' rows when the plan and the company's API key have one each. */
   rows?: { plan: string; key: string };
+}
+
+/** Starts the interactive Grok Build sign-in (POST /api/grok-build/login). */
+async function loginGrokBuild(): Promise<void> {
+  const res = await fetch("/api/grok-build/login", { method: "POST" });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = body.detail;
+    throw new Error(
+      typeof detail === "object" && detail?.message
+        ? detail.message
+        : detail ?? `HTTP ${res.status}`,
+    );
+  }
+}
+
+/** Disconnects the Grok Build subscription login (POST /api/grok-build/logout). */
+async function logoutGrokBuild(): Promise<void> {
+  const res = await fetch("/api/grok-build/logout", { method: "POST" });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body.detail ?? `HTTP ${res.status}`);
+  }
 }
 
 /** Each subscription login: its short name and the vendor CLI's own flows. */
