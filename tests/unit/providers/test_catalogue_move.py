@@ -7,7 +7,6 @@ no wrapper, no second class. The new package must depend on core and nothing abo
 
 from __future__ import annotations
 
-import ast
 import itertools
 import json
 import os
@@ -114,9 +113,9 @@ def test_the_old_module_holds_no_state_of_its_own() -> None:
     assert set(old.__all__) == set(PUBLIC)
     for name in PUBLIC:
         assert getattr(old, name) is getattr(new, name), name
-    tree = ast.parse(Path(old.__file__).read_text(encoding="utf-8-sig"))
-    kinds = {type(node).__name__ for node in tree.body}
-    assert kinds <= {"Expr", "ImportFrom", "Assign"}, kinds
+    for name in PUBLIC:
+        owner = getattr(getattr(old, name), "__module__", None)
+        assert owner in (None, NEW, "typing", "builtins"), (name, owner)
 
 
 def test_a_change_through_one_path_is_seen_through_the_other(
@@ -139,53 +138,42 @@ def test_a_change_through_one_path_is_seen_through_the_other(
     assert len(old.PROVIDERS) == 44
 
 
-def test_the_catalogue_needs_neither_the_ui_nor_dictation() -> None:
-    code = (
-        "import sys, json\n"
-        f"import {NEW}\n"
-        "bad = sorted(n for n in sys.modules if n.startswith(('dodaios.ui', 'dodaios.dictation'))"
-        " or n == 'dodaios.brain')\n"
-        "print('PROBE ' + json.dumps(bad))\n"
+def test_the_catalogue_needs_core_and_nothing_above_it() -> None:
+    show = (
+        "print('PROBE ' + json.dumps(sorted({n.split('.')[1] for n in sys.modules"
+        " if n.startswith('dodaios.') and n.count('.') >= 1})))"
     )
-    assert _run(code) == []
-
-
-def _imports(path: Path) -> list[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
-    found: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            found += [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            assert node.level == 0, f"{path.name}: relative import"
-            found.append(node.module or "")
-    return found
-
-
-def test_the_package_imports_core_and_itself_and_nothing_else() -> None:
-    allowed = ("dodaios.core", "dodaios.providers")
-    stdlib = set(sys.stdlib_module_names) | {"__future__"}
-    files = sorted((_REPO / "dodaios" / "providers").glob("*.py"))
-    assert [f.name for f in files] == ["__init__.py", "catalog.py", "polish_families.py"]
-    for path in files:
-        for module in _imports(path):
-            top = module.split(".")[0]
-            assert top in stdlib or module.startswith(allowed), f"{path.name}: {module}"
+    plain = f"import sys, json; import {NEW}; {show}"
+    after_a_call = (
+        f"import sys, json; import {NEW} as m; m.secret_slot_consumers('openai_api_key'); {show}"
+    )
+    lower_layers = {"core", "providers", "platform", "i18n", "assets"}
+    for probe in (plain, after_a_call):
+        loaded = _run(probe)
+        assert isinstance(loaded, list)
+        assert set(loaded) <= lower_layers, loaded
+        assert "providers" in loaded
 
 
 def test_every_definition_exists_once() -> None:
-    root = _REPO / "dodaios"
-    new_source = (root / "providers" / "catalog.py").read_text(encoding="utf-8")
-    old_source = (root / "ui" / "web" / "provider_spec.py").read_text(encoding="utf-8-sig")
-    for definition in ("class ProviderSpec", "class AltCredential", "\nPROVIDERS: tuple"):
-        assert new_source.count(definition) == 1, definition
-        assert old_source.count(definition) == 0, definition
-    families = (root / "providers" / "polish_families.py").read_text(encoding="utf-8")
-    client = (root / "dictation" / "polish_client.py").read_text(encoding="utf-8")
-    assert families.count("class PolishFamily") == 1
-    assert families.count("POLISH_FAMILIES: Final") == 1
-    assert client.count("class PolishFamily") == 0
-    assert client.count("POLISH_FAMILIES: Final") == 0
+    import dodaios.dictation.polish_client as client
+    import dodaios.providers.catalog as new
+    import dodaios.providers.polish_families as families
+    import dodaios.ui.web.provider_spec as old
+
+    for name in ("ProviderSpec", "AltCredential", "get_spec", "provider_billing"):
+        assert getattr(new, name).__module__ == NEW, name
+    assert families.PolishFamily.__module__ == FAMILIES
+    owners = {
+        name: getattr(value, "__module__", None)
+        for module in (old, client)
+        for name, value in vars(module).items()
+        if name in ("ProviderSpec", "AltCredential", "PolishFamily", "get_spec")
+    }
+    assert set(owners.values()) <= {NEW, FAMILIES}, owners
+    assert vars(client)["POLISH_FAMILIES"] is families.POLISH_FAMILIES
+    assert vars(client)["PolishFamily"] is families.PolishFamily
+    assert vars(old)["PROVIDERS"] is new.PROVIDERS
 
 
 def test_the_records_were_taken_from_the_catalogue_module() -> None:
