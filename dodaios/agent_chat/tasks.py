@@ -5,12 +5,8 @@ from __future__ import annotations
 import asyncio
 from uuid import uuid4
 
-from dodaios.core.task_agent import (
-    TaskToolScope,
-    register_scope,
-    release_scope,
-    subscription_seat_off_loop,
-)
+from dodaios.brain.task_seats import subscription_seat_off_loop
+from dodaios.core.task_agent import TaskToolScope, register_scope, release_scope
 
 
 async def run_subscription_task(*, selection, prompt, tool_names, trace_id=None) -> str:

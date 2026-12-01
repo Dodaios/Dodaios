@@ -58,12 +58,12 @@ def test_setup_marker_is_written_beside_the_state_file(
     from dodaios.setup import state
 
     monkeypatch.setattr(state, "_DEFAULT_STATE_PATH", tmp_path / "data" / "setup_state.json")
-    assert cfg.is_first_run() is True
-    cfg.mark_setup_complete()
+    assert state.is_first_run() is True
+    state.mark_setup_complete()
     marker = tmp_path / "data" / ".setup-complete"
     expected = f"Setup completed on Python {sys.version.split()[0]}\n"
     assert marker.read_text(encoding="utf-8") == expected
-    assert cfg.is_first_run() is False
+    assert state.is_first_run() is False
 
 
 # ------------------------------------------------------------------ ack brain endpoint
@@ -193,7 +193,7 @@ def test_claude_api_slot_is_a_seat_only_with_a_subscription_login(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import dodaios.claude_auth as claude_auth
-    from dodaios.core import task_agent
+    from dodaios.brain import task_seats
 
     calls: list[str] = []
     state: dict[str, object] = {"status": SimpleNamespace(connected=True, mode="subscription")}
@@ -207,15 +207,15 @@ def test_claude_api_slot_is_a_seat_only_with_a_subscription_login(
             return current
 
     monkeypatch.setattr(claude_auth, "ClaudeAuthService", FakeService)
-    monkeypatch.setattr(task_agent, "_claude_login", None)
-    assert task_agent.subscription_seat("claude-api") == ("claude-api", "claude-cli")
-    assert task_agent.subscription_seat("claude-api") == ("claude-api", "claude-cli")
+    monkeypatch.setattr(task_seats, "_claude_login", None)
+    assert task_seats.subscription_seat("claude-api") == ("claude-api", "claude-cli")
+    assert task_seats.subscription_seat("claude-api") == ("claude-api", "claude-cli")
     assert calls == ["status"]  # cached
 
     for status in (SimpleNamespace(connected=True, mode="api_key"), RuntimeError("no cli")):
         state["status"] = status
-        monkeypatch.setattr(task_agent, "_claude_login", None)
-        assert task_agent.subscription_seat("claude-api") is None
+        monkeypatch.setattr(task_seats, "_claude_login", None)
+        assert task_seats.subscription_seat("claude-api") is None
 
 
 # ------------------------------------------------------------------ background service start
@@ -238,6 +238,7 @@ def spawn_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
 
 def test_service_starts_detached_on_posix(spawn_env, monkeypatch: pytest.MonkeyPatch) -> None:
     from dodaios.core import background_service as bg
+    from dodaios.ui import background_launch as launch
     from dodaios.ui import relauncher
 
     monkeypatch.setattr(sys, "platform", "linux")
@@ -245,7 +246,7 @@ def test_service_starts_detached_on_posix(spawn_env, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(
         relauncher, "spawn_detached", lambda argv, cwd, env: started.append((argv, cwd, env))
     )
-    assert bg.spawn_service(after_pid=7, persistent=True, port=9) is True
+    assert launch.spawn_service(after_pid=7, persistent=True, port=9) is True
     argv, cwd, env = started[0]
     assert argv == bg.service_command(after_pid=7, persistent=True, port=9)
     assert cwd == "/work"
@@ -256,7 +257,7 @@ def test_service_starts_detached_on_posix(spawn_env, monkeypatch: pytest.MonkeyP
 def test_service_start_failure_is_reported_not_raised(
     spawn_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dodaios.core import background_service as bg
+    from dodaios.ui import background_launch as launch
     from dodaios.ui import relauncher
 
     monkeypatch.setattr(sys, "platform", "linux")
@@ -265,19 +266,20 @@ def test_service_start_failure_is_reported_not_raised(
         raise OSError("no")
 
     monkeypatch.setattr(relauncher, "spawn_detached", boom)
-    assert bg.spawn_service(after_pid=None) is False
+    assert launch.spawn_service(after_pid=None) is False
 
 
 def test_service_starts_outside_the_job_on_windows(
     spawn_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from dodaios.core import background_service as bg
+    from dodaios.ui import background_launch as launch
     from dodaios.ui import relauncher
 
     monkeypatch.setattr(sys, "platform", "win32")
     popen: list[tuple] = []
     monkeypatch.setattr(subprocess, "Popen", lambda argv, **kw: popen.append((argv, kw)))
-    assert bg.spawn_service(after_pid=3) is True
+    assert launch.spawn_service(after_pid=3) is True
     argv, kwargs = popen[0]
     assert argv == bg.service_command(after_pid=3)
     assert kwargs == relauncher.detached_popen_kwargs(cwd="/work", env=kwargs["env"])
@@ -288,8 +290,8 @@ def test_service_starts_outside_the_job_on_windows(
 def test_service_start_falls_back_to_wmi_when_breakaway_is_refused(
     spawn_env, monkeypatch: pytest.MonkeyPatch, code: int, ok: bool
 ) -> None:
-    from dodaios.core import background_service as bg
     from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+    from dodaios.ui import background_launch as launch
 
     monkeypatch.setattr(sys, "platform", "win32")
 
@@ -304,7 +306,7 @@ def test_service_start_falls_back_to_wmi_when_breakaway_is_refused(
 
     monkeypatch.setattr(subprocess, "Popen", refused)
     monkeypatch.setattr(subprocess, "run", run)
-    assert bg.spawn_service(after_pid=3) is ok
+    assert launch.spawn_service(after_pid=3) is ok
     cmd, kwargs = runs[0]
     assert cmd[:4] == ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
     assert "Win32_Process" in cmd[4] and "CurrentDirectory='/work'" in cmd[4]
@@ -319,7 +321,7 @@ def test_service_start_falls_back_to_wmi_when_breakaway_is_refused(
 def test_wmi_start_errors_are_reported_not_raised(
     spawn_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dodaios.core import background_service as bg
+    from dodaios.ui import background_launch as launch
 
     monkeypatch.setattr(sys, "platform", "win32")
 
@@ -331,9 +333,9 @@ def test_wmi_start_errors_are_reported_not_raised(
 
     monkeypatch.setattr(subprocess, "Popen", refused)
     monkeypatch.setattr(subprocess, "run", broken)
-    assert bg.spawn_service(after_pid=3) is False
+    assert launch.spawn_service(after_pid=3) is False
     monkeypatch.setattr(subprocess, "Popen", broken)
-    assert bg.spawn_service(after_pid=3) is False
+    assert launch.spawn_service(after_pid=3) is False
 
 
 def test_service_log_sits_beside_the_desktop_log() -> None:

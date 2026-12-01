@@ -35,6 +35,13 @@ else:
     _HostBase = object
 
 
+def _credential_names() -> frozenset[str]:
+    """Every credential name the one-time copy visits (read in the copy thread)."""
+    from dodaios.setup.secret_slot_sources import all_secret_keys
+
+    return all_secret_keys()
+
+
 class BackgroundServicesMixin(_HostBase):
     """Background services the boot starts and the shutdown stops, plus health watchdogs."""
 
@@ -337,7 +344,7 @@ class BackgroundServicesMixin(_HostBase):
         try:
             from dodaios.core.identity_credentials import schedule_credential_migration
 
-            schedule_credential_migration()
+            schedule_credential_migration(keys=_credential_names)
         except Exception as exc:  # noqa: BLE001 -- a background copy must never block boot
             logger.opt(exception=exc).warning("Credential copy did not schedule.")
 

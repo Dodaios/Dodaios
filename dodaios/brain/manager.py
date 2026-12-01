@@ -6036,12 +6036,9 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         if wants_artifact(prompt) and _ARTIFACT_TOOL_NAME not in allowed_tools:
             allowed_tools = (*allowed_tools, _ARTIFACT_TOOL_NAME)
         tools = self._select_task_tools(allowed_tools)
+        from dodaios.brain.task_seats import dual_seat_subscription, subscription_seat_off_loop
         from dodaios.core.model_selection import operation_model, worker_selection
-        from dodaios.core.task_agent import (
-            dual_seat_subscription,
-            run_selected,
-            subscription_seat_off_loop,
-        )
+        from dodaios.core.task_agent import run_selected
 
         selected = operation_model.get() or worker_selection(self._config)
         if (
@@ -6143,7 +6140,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         key; the runner records the skipped run.
         """
         from dodaios.brain.background_policy import BackgroundDeferred, background_providers
-        from dodaios.core.task_agent import dual_seat_subscription
+        from dodaios.brain.task_seats import dual_seat_subscription
 
         attempts = _seat_health.wait_out_cooling_seats(attempts)
         if selected is not None:

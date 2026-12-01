@@ -31,7 +31,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -193,10 +193,14 @@ def _migrate_file_store(cfg: Any, legacy: str, current: str) -> StoreMigration |
     return StoreMigration.from_engine("file", result)
 
 
-def migrate_credentials(*, keys: Iterable[str] | None = None) -> tuple[StoreMigration, ...]:
+def migrate_credentials(
+    *, keys: Iterable[str] | Callable[[], Iterable[str]]
+) -> tuple[StoreMigration, ...]:
     """Copy every legacy credential this install can name to the current service.
 
-    ``keys`` replaces the names from ``dodaios.core.secret_slots`` (tests).
+    ``keys`` is the credential names to copy, or a function that returns them
+    (read after the keyring is ready). The app passes the listing of
+    ``dodaios.setup.secret_slot_sources``, which is above this package.
     Safe to call again: a store that carries the marker is skipped after one
     read. Logs one summary line per store.
     """
@@ -204,12 +208,7 @@ def migrate_credentials(*, keys: Iterable[str] | None = None) -> tuple[StoreMigr
 
     cfg._ensure_keyring_backend()
     current = cfg.KEYRING_SERVICE
-    if keys is None:
-        from dodaios.core.secret_slots import all_secret_keys
-
-        names = set(all_secret_keys())
-    else:
-        names = set(keys)
+    names = set(keys() if callable(keys) else keys)
 
     results: list[StoreMigration] = []
     for legacy in cfg.LEGACY_KEYRING_SERVICES:
@@ -237,17 +236,18 @@ def migrate_credentials(*, keys: Iterable[str] | None = None) -> tuple[StoreMigr
     return tuple(results)
 
 
-def _run(delay_s: float) -> None:
+def _run(delay_s: float, keys: Iterable[str] | Callable[[], Iterable[str]]) -> None:
     if delay_s > 0:
         time.sleep(delay_s)
     try:
-        migrate_credentials()
+        migrate_credentials(keys=keys)
     except Exception:  # noqa: BLE001 — a background copy must never take the app down
         log.warning("Credential copy failed; legacy keys stay readable.", exc_info=True)
 
 
 def schedule_credential_migration(
     *,
+    keys: Iterable[str] | Callable[[], Iterable[str]],
     delay_s: float = DEFAULT_DELAY_S,
     environ: Mapping[str, str] | None = None,
 ) -> threading.Thread | None:
@@ -273,7 +273,7 @@ def schedule_credential_migration(
         _scheduled = True
     thread = threading.Thread(
         target=_run,
-        args=(delay_s,),
+        args=(delay_s, keys),
         name="credential-migration",
         daemon=True,
     )

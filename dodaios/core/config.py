@@ -4450,17 +4450,3 @@ def ensure_project_root_cwd() -> Path:
                 "Could not pin CWD to project root %s: %s", PROJECT_ROOT, exc
             )
     return Path.cwd()
-
-
-def is_first_run() -> bool:
-    """True when the legacy ``.setup-complete`` marker is absent (not in-app onboarding)."""
-    from dodaios.setup.state import setup_complete_marker_exists
-
-    return not setup_complete_marker_exists()
-
-
-def mark_setup_complete() -> None:
-    # The marker lives in dodaios.setup.state so its location cannot desync.
-    from dodaios.setup.state import write_setup_complete_marker
-
-    write_setup_complete_marker(f"Setup completed on Python {sys.version.split()[0]}\n")

@@ -285,6 +285,7 @@ async def test_no_executor_or_no_seat_defers_and_bills_nothing(monkeypatch) -> N
 
 async def test_a_subscription_seat_runs_a_scoped_read_only_cli_turn(monkeypatch) -> None:
     from dodaios.agent_chat import runner_cli
+    from dodaios.brain import task_seats
     from dodaios.core import task_agent, tool_read_only
 
     tools = {"wiki-recall": _ReadTool(), "send_email": _WriteTool()}
@@ -294,7 +295,7 @@ async def test_a_subscription_seat_runs_a_scoped_read_only_cli_turn(monkeypatch)
     async def seat(_provider: str) -> tuple[str, str]:
         return ("openai-codex", "codex-cli")
 
-    monkeypatch.setattr(task_agent, "subscription_seat_off_loop", seat)
+    monkeypatch.setattr(task_seats, "subscription_seat_off_loop", seat)
     seen: dict[str, Any] = {}
 
     async def fake_turn(handle: Any, prompt: str, runner: str, *, identity: bool = False) -> None:

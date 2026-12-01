@@ -67,8 +67,8 @@ async def _subscription_seat(cfg: Any) -> tuple[str, str, str] | None:
     key or is unconfigured.
     """
     try:
+        from dodaios.brain.task_seats import subscription_seat_off_loop
         from dodaios.core.model_selection import worker_selection
-        from dodaios.core.task_agent import subscription_seat_off_loop
     except Exception:  # noqa: BLE001 — no selection layer: no subscription seat
         return None
     try:
@@ -95,7 +95,7 @@ async def conversation_seat(runtime: Any) -> dict[str, str]:
     """
     try:
         from dodaios.agent_chat.lead import lead_session
-        from dodaios.core.task_agent import subscription_seat_off_loop
+        from dodaios.brain.task_seats import subscription_seat_off_loop
 
         service = runtime.chat_service()
         session = lead_session(service, create=False) if service is not None else None

@@ -1,6 +1,6 @@
 """The complete set of credential names, source by source, and how a failing source is skipped.
 
-``tests/unit/core/test_secret_slots_coverage.py`` checks that every saved name is
+``tests/unit/setup/test_secret_slots_coverage.py`` checks that every saved name is
 listed. This pins the other side: what the listing returns. The expected names
 are in ``secret_slots_names.json`` (names only, never values).
 """
@@ -13,7 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from dodaios.core import secret_slots
+from dodaios.core import secret_slots as core_slots
+from dodaios.setup import secret_slot_sources as secret_slots
 
 _GOLDEN = json.loads((Path(__file__).parent / "secret_slots_names.json").read_text("utf-8"))
 
@@ -33,7 +34,7 @@ def sources(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_known_names_are_unchanged() -> None:
-    assert sorted(secret_slots.KNOWN_SECRET_KEYS) == _GOLDEN["known"]
+    assert sorted(core_slots.KNOWN_SECRET_KEYS) == _GOLDEN["known"]
 
 
 def test_source_table_is_unchanged() -> None:
@@ -54,7 +55,7 @@ def test_each_source_lists_its_names(sources) -> None:
 def test_all_names_are_known_plus_dynamic(sources) -> None:
     everything = secret_slots.all_secret_keys()
     assert sorted(everything) == _GOLDEN["all"]
-    assert everything == secret_slots.KNOWN_SECRET_KEYS | secret_slots.dynamic_secret_keys()
+    assert everything == core_slots.KNOWN_SECRET_KEYS | secret_slots.dynamic_secret_keys()
 
 
 @pytest.mark.parametrize("module", _GOLDEN["listed_modules"])
@@ -64,7 +65,7 @@ def test_a_failing_source_is_skipped_and_the_rest_count(
     def boom() -> list[str]:
         raise RuntimeError("source is broken")
 
-    broken = secret_slots.SlotSource("broken", boom)
+    broken = core_slots.SlotSource("broken", boom)
     monkeypatch.setitem(secret_slots._SOURCES, module, broken)
     with caplog.at_level("INFO", logger=secret_slots.log.name):
         got = secret_slots.dynamic_secret_keys()
@@ -79,7 +80,7 @@ def test_a_failing_source_is_skipped_and_the_rest_count(
 
 def test_a_source_that_lists_a_blank_name_drops_it(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        secret_slots, "_SOURCES", {"x": secret_slots.SlotSource("x", lambda: ["a", ""])}
+        secret_slots, "_SOURCES", {"x": core_slots.SlotSource("x", lambda: ["a", ""])}
     )
     monkeypatch.setattr(secret_slots, "DYNAMIC_SLOT_SOURCES", secret_slots._SOURCES)
     assert secret_slots.dynamic_secret_keys() == frozenset({"a"})
