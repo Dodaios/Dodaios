@@ -1,14 +1,17 @@
 /**
- * What stays on the page after the work: the chronicle of settled runs, newest
+ * What stays on the page after the work: the history of settled runs, newest
  * first (a failed or rejected attempt stays visible, struck through, with its
  * note, so the person sees what was tried), and the project's reusable checks
  * and the lessons the assistant wrote down.
  */
 import { useState } from "react";
+import { ArrowUpRight, CircleCheck, CircleSlash, CircleX } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
+import { Badge, type BadgeProps } from "@/components/ui/badge";
 import type { FolioCheck, FolioLesson, FolioProposal, FolioRun } from "@/lib/folioApi";
-import { OutIcon, WaxSeal } from "./ink";
+import { cn } from "@/lib/utils";
+import { CARD, Empty, Label, Section, TEXT_LINK, TextLink } from "./parts";
 import { inkDay, word } from "./words";
 
 interface Entry {
@@ -47,6 +50,20 @@ function entries(runs: FolioRun[], dropped: FolioProposal[], titles: ReadonlyMap
   return [...fromRuns, ...fromProposals].sort((a, b) => b.ts - a.ts);
 }
 
+/** Merged is the good end, failed the bad one; everything else was a decision. */
+function tone(outcome: string): NonNullable<BadgeProps["variant"]> {
+  if (outcome === "merged") return "success";
+  if (outcome === "failed") return "destructive";
+  return "default";
+}
+
+function OutcomeIcon({ outcome }: { outcome: string }) {
+  const shape = "mt-0.5 h-4 w-4 shrink-0";
+  if (outcome === "merged") return <CircleCheck aria-hidden="true" className={cn(shape, "text-success")} />;
+  if (outcome === "failed") return <CircleX aria-hidden="true" className={cn(shape, "text-destructive")} />;
+  return <CircleSlash aria-hidden="true" className={cn(shape, "text-foreground-faint")} />;
+}
+
 /** Entries shown before the person asks for the older ones. */
 const CHRONICLE_HEAD = 8;
 
@@ -66,50 +83,44 @@ export function Chronicle({
   const rows = entries(runs, dropped, titles);
   const shown = all ? rows : rows.slice(0, CHRONICLE_HEAD);
   return (
-    <section className="folio-section" data-testid="folio-chronicle" aria-labelledby="folio-chronicle-title">
-      <div className="folio-section__head">
-        <h3 id="folio-chronicle-title" className="folio-script folio-section__title">
-          {t("folio.chronicle.title")}
-        </h3>
-      </div>
+    <Section id="folio-chronicle-title" testid="folio-chronicle" title={t("folio.chronicle.title")}>
       {rows.length === 0 ? (
-        <p className="folio-empty" data-testid="folio-chronicle-empty">
-          {t("folio.chronicle.empty")}
-        </p>
+        <Empty data-testid="folio-chronicle-empty">{t("folio.chronicle.empty")}</Empty>
       ) : (
-        <ol className="folio-chronicle">
+        <ol className={cn(CARD, "divide-y divide-border")}>
           {shown.map((entry) => {
             const merged = entry.outcome === "merged";
             return (
-              <li key={entry.id} className="folio-chronicle__entry" data-testid="folio-chronicle-entry" data-outcome={entry.outcome}>
-                <span className="folio-chronicle__seal">
-                  {merged ? (
-                    <WaxSeal state="sealed" tone="green" size={26} />
-                  ) : (
-                    <WaxSeal state={entry.outcome === "stopped" ? "open" : "broken"} size={26} />
-                  )}
-                </span>
-                <div>
-                  <p className="folio-chronicle__title">
-                    {merged ? entry.title : <s>{entry.title}</s>}
-                    <span className={merged ? "folio-chip folio-chip--green" : "folio-chip folio-chip--red"}>
-                      {word(t, "outcome", entry.outcome)}
-                    </span>
-                  </p>
-                  {entry.note && <p className="folio-chronicle__note">{entry.note}</p>}
-                  <p className="folio-quiet folio-chronicle__meta">
+              <li
+                key={entry.id}
+                className="flex items-start gap-3 px-4 py-3"
+                data-testid="folio-chronicle-entry"
+                data-outcome={entry.outcome}
+              >
+                <OutcomeIcon outcome={entry.outcome} />
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base">
+                    {merged ? (
+                      <span className="font-medium text-foreground">{entry.title}</span>
+                    ) : (
+                      <s className="text-muted-foreground">{entry.title}</s>
+                    )}
+                    <Badge variant={tone(entry.outcome)}>{word(t, "outcome", entry.outcome)}</Badge>
+                  </div>
+                  {entry.note && <p className="max-w-[100ch] text-sm text-foreground-secondary">{entry.note}</p>}
+                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
                     <time dateTime={entry.ts ? new Date(entry.ts).toISOString() : undefined}>{inkDay(entry.ts, locale)}</time>
                     {entry.link && (
-                      <a href={entry.link} target="_blank" rel="noreferrer" className="folio-link">
+                      <a href={entry.link} target="_blank" rel="noreferrer" className={TEXT_LINK}>
                         {fill(t("folio.pr.link"), { number: entry.number })}
-                        <OutIcon />
+                        <ArrowUpRight aria-hidden="true" />
                       </a>
                     )}
                     {entry.thread && (
-                      <button type="button" onClick={() => openCodingThread(entry.thread)} className="folio-link">
+                      <TextLink onClick={() => openCodingThread(entry.thread)}>
                         {t("folio.run.thread")}
-                        <OutIcon />
-                      </button>
+                        <ArrowUpRight aria-hidden="true" />
+                      </TextLink>
                     )}
                   </p>
                 </div>
@@ -119,11 +130,11 @@ export function Chronicle({
         </ol>
       )}
       {!all && rows.length > CHRONICLE_HEAD && (
-        <button type="button" onClick={() => setAll(true)} className="folio-link" data-testid="folio-chronicle-more">
+        <TextLink onClick={() => setAll(true)} data-testid="folio-chronicle-more" className="self-start">
           {fill(t("folio.chronicle.more"), { n: rows.length - CHRONICLE_HEAD })}
-        </button>
+        </TextLink>
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -140,29 +151,31 @@ export function ChecksAndLessons({
   // The checks in use first; an archived one stays readable under them.
   const ordered = [...checks].sort((a, b) => Number(a.state === "archived") - Number(b.state === "archived"));
   return (
-    <section className="folio-section" data-testid="folio-checks" aria-labelledby="folio-checks-title">
-      <div className="folio-section__head">
-        <h3 id="folio-checks-title" className="folio-script folio-section__title">
-          {t("folio.checks.title")}
-        </h3>
-      </div>
-      <div className="folio-records">
-        <div>
-          <p className="folio-label">{t("folio.checks.checks")}</p>
+    <Section id="folio-checks-title" testid="folio-checks" title={t("folio.checks.title")}>
+      <div className="grid gap-4 [@container_(min-width:900px)]:grid-cols-2">
+        <div className="flex flex-col gap-2">
+          <Label>{t("folio.checks.checks")}</Label>
           {ordered.length === 0 ? (
-            <p className="folio-empty" data-testid="folio-checks-empty">
-              {t("folio.checks.empty")}
-            </p>
+            <Empty data-testid="folio-checks-empty">{t("folio.checks.empty")}</Empty>
           ) : (
-            <ul className="folio-checks">
+            <ul className={cn(CARD, "divide-y divide-border")}>
               {ordered.map((check) => (
-                <li key={check.id} className="folio-check" data-testid="folio-check" data-state={check.state}>
-                  <p className="folio-check__title">
+                <li
+                  key={check.id}
+                  className={cn("flex flex-col gap-2 px-4 py-3", check.state === "archived" && "opacity-70")}
+                  data-testid="folio-check"
+                  data-state={check.state}
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-base font-medium text-foreground">
                     {check.title}
-                    {check.state === "archived" && <span className="folio-chip">{t("folio.checks.archived")}</span>}
-                  </p>
-                  {check.command && <pre className="folio-inlay folio-inlay--line">{check.command}</pre>}
-                  <p className="folio-quiet">
+                    {check.state === "archived" && <Badge>{t("folio.checks.archived")}</Badge>}
+                  </div>
+                  {check.command && (
+                    <pre className="overflow-x-auto rounded-md bg-secondary px-3 py-2 font-mono text-sm text-foreground-secondary">
+                      {check.command}
+                    </pre>
+                  )}
+                  <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted-foreground">
                     {check.trigger && <span>{fill(t("folio.checks.when"), { trigger: check.trigger })}</span>}
                     <span data-testid="folio-check-tally">
                       {fill(t("folio.checks.tally"), { passes: check.passes, fails: check.fails })}
@@ -174,26 +187,24 @@ export function ChecksAndLessons({
             </ul>
           )}
         </div>
-        <div>
-          <p className="folio-label">{t("folio.lessons.title")}</p>
+        <div className="flex flex-col gap-2">
+          <Label>{t("folio.lessons.title")}</Label>
           {lessons.length === 0 ? (
-            <p className="folio-empty" data-testid="folio-lessons-empty">
-              {t("folio.lessons.empty")}
-            </p>
+            <Empty data-testid="folio-lessons-empty">{t("folio.lessons.empty")}</Empty>
           ) : (
-            <ul className="folio-lessons">
+            <ul className={cn(CARD, "divide-y divide-border")}>
               {[...lessons]
                 .sort((a, b) => b.ts_ms - a.ts_ms)
                 .map((lesson) => (
-                  <li key={lesson.id} data-testid="folio-lesson">
-                    <p>{lesson.text}</p>
-                    <p className="folio-quiet">{inkDay(lesson.ts_ms, locale)}</p>
+                  <li key={lesson.id} className="flex flex-col gap-1 px-4 py-3" data-testid="folio-lesson">
+                    <p className="text-base text-foreground">{lesson.text}</p>
+                    <p className="text-sm text-muted-foreground">{inkDay(lesson.ts_ms, locale)}</p>
                   </li>
                 ))}
             </ul>
           )}
         </div>
       </div>
-    </section>
+    </Section>
   );
 }

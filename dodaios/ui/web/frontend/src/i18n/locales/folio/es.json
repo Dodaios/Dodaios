@@ -2,7 +2,7 @@
   "folio": {
     "title": "Folio",
     "subtitle": "Lo que {name} propone y construye en tus proyectos de código. Aquí decides qué puede ejecutarse y qué se fusiona.",
-    "loading": "Cargando el folio",
+    "loading": "Cargando Folio",
     "error": {
       "unavailable": "Folio todavía no funciona en esta aplicación. Reinicia la aplicación. Si este mensaje sigue, el registro de la aplicación dice por qué.",
       "load": "No se pudo cargar Folio ({detail}). Comprueba que la aplicación está en marcha y vuelve a intentarlo.",
@@ -67,7 +67,7 @@
     "mode": {
       "1": {
         "name": "Las propuestas esperan",
-        "text": "{name} escribe la idea y el encargo para el agente de código. Nada se ejecuta hasta que lo selles."
+        "text": "{name} escribe la idea y el encargo para el agente de código. Nada se ejecuta hasta que lo apruebes."
       },
       "2": {
         "name": "Hasta un pull request",
@@ -76,7 +76,7 @@
       },
       "3": {
         "name": "Hasta main",
-        "text": "{name} construye, comprueba y fusiona por su cuenta. Lees lo ocurrido en la crónica."
+        "text": "{name} construye, comprueba y fusiona por su cuenta. Lees lo ocurrido en el historial."
       },
       "title": "Hasta dónde puede llegar {name}"
     },
@@ -85,13 +85,13 @@
       "now": "Nivel {now} de 4",
       "numbers": "{merged} de {settled} fusionados, {clean} sin cambios",
       "none": "Todavía no hay trabajo terminado.",
-      "about": "El nivel sube con el trabajo que se fusiona sin cambios. El trabajo por encima del nivel siempre espera tu sello."
+      "about": "El nivel sube con el trabajo que se fusiona sin cambios. El trabajo por encima del nivel siempre espera tu aprobación."
     },
     "review": {
       "title": "Para tu revisión",
       "empty": "Nada espera tu revisión. El trabajo terminado aparece aquí antes de fusionarse.",
-      "empty_mode1": "Nada espera tu revisión. El trabajo que has sellado aparece aquí cuando está construido.",
-      "empty_mode3": "Nada espera tu revisión. En este modo el trabajo terminado se fusiona solo y queda anotado en la crónica.",
+      "empty_mode1": "Nada espera tu revisión. El trabajo que has aprobado aparece aquí cuando está construido.",
+      "empty_mode3": "Nada espera tu revisión. En este modo el trabajo terminado se fusiona solo y queda anotado en el historial.",
       "summary": "Lo que se hizo",
       "tests": "Pruebas",
       "tests_none": "No se informó de ningún resultado de pruebas.",
@@ -170,12 +170,12 @@
       "prompt_hide": "Ocultar el encargo",
       "prompt_none": "Todavía no se ha escrito ningún encargo.",
       "level": "trabajo de nivel {level}",
-      "above": "Esto está por encima del nivel {now} del proyecto, así que espera tu sello en cualquier modo.",
-      "seal": "Sellar",
+      "above": "Esto está por encima del nivel {now} del proyecto, así que espera tu aprobación en cualquier modo.",
+      "seal": "Construir",
       "seal_title": "Aprobar esta propuesta. El trabajo se pone en cola.",
       "discard": "Descartar",
       "auto": "En este modo empieza solo.",
-      "queued": "Sellada. Empieza en cuanto haya un agente de código libre."
+      "queued": "Aprobada. Empieza en cuanto haya un agente de código libre."
     },
     "kind": {
       "fix": "Corrección",
@@ -213,7 +213,7 @@
     },
     "building": {
       "title": "En curso",
-      "empty": "No se está construyendo nada. Una propuesta sellada empieza en unos minutos.",
+      "empty": "No se está construyendo nada. Una propuesta aprobada empieza en unos minutos.",
       "empty_paused": "No se está construyendo nada. Todo está en pausa."
     },
     "loop": {
@@ -256,7 +256,7 @@
       }
     },
     "chronicle": {
-      "title": "Crónica",
+      "title": "Historial",
       "empty": "El trabajo terminado y el abandonado se anotan aquí, el más reciente primero.",
       "more": "Mostrar {n} entradas más antiguas"
     },

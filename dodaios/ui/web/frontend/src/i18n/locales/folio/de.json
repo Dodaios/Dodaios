@@ -2,7 +2,7 @@
   "folio": {
     "title": "Folio",
     "subtitle": "Was {name} in deinen Coding-Projekten vorschlägt und baut. Hier entscheidest du, was laufen darf und was zusammengeführt wird.",
-    "loading": "Das Folio wird geladen",
+    "loading": "Folio wird geladen",
     "error": {
       "unavailable": "Folio läuft in dieser App noch nicht. Starte die App neu. Bleibt diese Meldung, steht der Grund im App-Protokoll.",
       "load": "Folio konnte nicht geladen werden ({detail}). Prüfe, ob die App läuft, und versuche es dann erneut.",
@@ -67,7 +67,7 @@
     "mode": {
       "1": {
         "name": "Vorschläge warten",
-        "text": "{name} schreibt die Idee und den Auftrag an den Coding-Agenten. Nichts läuft, bis du es siegelst."
+        "text": "{name} schreibt die Idee und den Auftrag an den Coding-Agenten. Nichts läuft, bis du es freigibst."
       },
       "2": {
         "name": "Bis zum Pull-Request",
@@ -76,7 +76,7 @@
       },
       "3": {
         "name": "Ganz bis main",
-        "text": "{name} baut, prüft und führt selbst zusammen. Was geschehen ist, liest du in der Chronik."
+        "text": "{name} baut, prüft und führt selbst zusammen. Was geschehen ist, liest du im Verlauf."
       },
       "title": "Wie weit {name} gehen darf"
     },
@@ -85,13 +85,13 @@
       "now": "Stufe {now} von 4",
       "numbers": "{merged} von {settled} zusammengeführt, {clean} unverändert",
       "none": "Noch keine abgeschlossene Arbeit.",
-      "about": "Die Stufe steigt mit Arbeit, die unverändert zusammengeführt wird. Arbeit über der Stufe wartet immer auf dein Siegel."
+      "about": "Die Stufe steigt mit Arbeit, die unverändert zusammengeführt wird. Arbeit über der Stufe wartet immer auf deine Freigabe."
     },
     "review": {
       "title": "Zu deiner Prüfung",
       "empty": "Nichts wartet auf deine Prüfung. Fertige Arbeit erscheint hier, bevor sie zusammengeführt wird.",
-      "empty_mode1": "Nichts wartet auf deine Prüfung. Arbeit, die du gesiegelt hast, erscheint hier, sobald sie gebaut ist.",
-      "empty_mode3": "Nichts wartet auf deine Prüfung. In diesem Modus wird fertige Arbeit von selbst zusammengeführt und in der Chronik vermerkt.",
+      "empty_mode1": "Nichts wartet auf deine Prüfung. Arbeit, die du freigegeben hast, erscheint hier, sobald sie gebaut ist.",
+      "empty_mode3": "Nichts wartet auf deine Prüfung. In diesem Modus wird fertige Arbeit von selbst zusammengeführt und im Verlauf vermerkt.",
       "summary": "Was getan wurde",
       "tests": "Tests",
       "tests_none": "Es wurde kein Testergebnis gemeldet.",
@@ -170,12 +170,12 @@
       "prompt_hide": "Den Auftrag ausblenden",
       "prompt_none": "Es wurde noch kein Auftrag geschrieben.",
       "level": "Arbeit der Stufe {level}",
-      "above": "Das liegt über der Stufe {now} des Projekts und wartet deshalb in jedem Modus auf dein Siegel.",
-      "seal": "Siegeln",
+      "above": "Das liegt über der Stufe {now} des Projekts und wartet deshalb in jedem Modus auf deine Freigabe.",
+      "seal": "Bauen lassen",
       "seal_title": "Diesen Vorschlag freigeben. Die Arbeit wird eingereiht.",
       "discard": "Verwerfen",
       "auto": "Beginnt in diesem Modus von selbst.",
-      "queued": "Gesiegelt. Es beginnt, sobald ein Coding-Agent frei ist."
+      "queued": "Freigegeben. Es beginnt, sobald ein Coding-Agent frei ist."
     },
     "kind": {
       "fix": "Fehlerbehebung",
@@ -213,7 +213,7 @@
     },
     "building": {
       "title": "In Arbeit",
-      "empty": "Nichts wird gebaut. Ein gesiegelter Vorschlag beginnt in wenigen Minuten.",
+      "empty": "Nichts wird gebaut. Ein freigegebener Vorschlag beginnt in wenigen Minuten.",
       "empty_paused": "Nichts wird gebaut. Alles ist angehalten."
     },
     "loop": {
@@ -256,7 +256,7 @@
       }
     },
     "chronicle": {
-      "title": "Chronik",
+      "title": "Verlauf",
       "empty": "Abgeschlossene und aufgegebene Arbeit wird hier vermerkt, die neueste zuerst.",
       "more": "{n} ältere Einträge zeigen"
     },

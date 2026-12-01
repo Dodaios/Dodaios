@@ -1,20 +1,26 @@
 /**
  * "Which projects shall I look after?": every project with a switch.
  *
- * On the first visit this is the whole sheet. Projects the assistant found
+ * On the first visit this is the whole page. Projects the assistant found
  * active are switched on already and say so, with the numbers it went by; the
  * person confirms once. Later the same list is behind the page's "Projects"
  * control, so a project can be switched on or off at any time. A project the
  * person has switched by hand offers the way back to the assistant's choice.
  *
  * The backend answers before it has read the project library (`syncing`). With
- * no project to show yet, the sheet says calmly that the projects are being
+ * no project to show yet, the page says calmly that the projects are being
  * read; with projects on it, a small note says the list is being refreshed.
  */
+import { Loader2 } from "lucide-react";
 import { fill, useT } from "@/i18n";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import type { FolioActions } from "@/hooks/useFolio";
 import { folioApi, type FolioOverview, type FolioProject } from "@/lib/folioApi";
-import { ModeRibbons, hostLine } from "./ProjectHead";
+import { cn } from "@/lib/utils";
+import { Blocked, ModePicker, hostLine } from "./ProjectHead";
+import { CARD, Empty, ErrorLine, Label, TextLink } from "./parts";
 
 function activityLine(t: (key: string) => string, project: FolioProject): string {
   const { commits_14d, threads_14d, opened_days_ago } = project.activity;
@@ -39,59 +45,55 @@ function ProjectRow({ project, actions }: { project: FolioProject; actions: Foli
     : t(project.active ? "folio.project.chosen_active" : "folio.project.chosen_quiet");
   return (
     <li
-      className="folio-choice__row"
+      className="flex flex-wrap items-start gap-x-4 gap-y-3 px-5 py-4"
       data-testid="folio-choice-row"
       data-project={project.key}
       data-enabled={project.enabled ? "true" : "false"}
     >
-      <button
-        type="button"
-        role="switch"
-        aria-checked={project.enabled}
+      <Switch
+        checked={project.enabled}
         aria-label={fill(t("folio.project.switch"), { project: project.name })}
         disabled={busy}
         data-testid="folio-choice-switch"
-        onClick={() => void actions.setProject(project.key, { choice: project.enabled ? "off" : "on" })}
-        className="folio-switch"
-      >
-        <span className="folio-switch__knob" aria-hidden="true" />
-      </button>
-      <div className="folio-choice__words">
-        <p className="folio-choice__name">{project.name}</p>
-        <p className="folio-quiet">
-          {hostLine(t, project)}
-          {project.folder && <span className="folio-mono folio-choice__folder">{project.folder}</span>}
+        onCheckedChange={() => void actions.setProject(project.key, { choice: project.enabled ? "off" : "on" })}
+        className="mt-0.5"
+      />
+      <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1.5">
+        <p className={cn("text-base font-medium", project.enabled ? "text-foreground-strong" : "text-foreground-secondary")}>
+          {project.name}
         </p>
-        <p className="folio-choice__reason" data-testid="folio-choice-reason" data-choice={project.choice}>
-          <span className={!byHand && project.active ? "folio-chip folio-chip--green" : "folio-chip"}>{reason}</span>
-          <span className="folio-choice__numbers">{activityLine(t, project)}</span>
+        <p className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
+          <span>{hostLine(t, project)}</span>
+          {project.folder && (
+            <span className="min-w-0 truncate font-mono text-xs text-foreground-faint" title={project.folder}>
+              {project.folder}
+            </span>
+          )}
+        </p>
+        <div
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"
+          data-testid="folio-choice-reason"
+          data-choice={project.choice}
+        >
+          <Badge variant={!byHand && project.active ? "success" : "default"}>{reason}</Badge>
+          <span>{activityLine(t, project)}</span>
           {byHand && (
-            <button
-              type="button"
+            <TextLink
               disabled={busy}
               data-testid="folio-choice-auto"
               onClick={() => void actions.setProject(project.key, { choice: "auto" })}
-              className="folio-link"
             >
               {t("folio.project.auto")}
-            </button>
+            </TextLink>
           )}
-        </p>
-        {project.blocked && (
-          <p className="folio-blocked folio-blocked--small">
-            <strong>{t("folio.blocked.title")}</strong> {project.blocked}
-          </p>
-        )}
-        {error && (
-          <p role="alert" className="folio-error">
-            {error}
-          </p>
-        )}
+        </div>
+        {project.blocked && <Blocked title={t("folio.blocked.title")} reason={project.blocked} />}
+        {error && <ErrorLine>{error}</ErrorLine>}
       </div>
       {project.enabled && (
-        <div className="folio-choice__mode">
-          <p className="folio-label">{t("folio.project.mode")}</p>
-          <ModeRibbons project={project} actions={actions} compact />
+        <div className="flex flex-col gap-1.5">
+          <Label>{t("folio.project.mode")}</Label>
+          <ModePicker project={project} actions={actions} compact />
         </div>
       )}
     </li>
@@ -102,12 +104,12 @@ function ProjectRow({ project, actions }: { project: FolioProject; actions: Foli
 export function ReadingProjects() {
   const t = useT();
   return (
-    <div role="status" className="folio-reading" data-testid="folio-reading">
-      <span className="folio-reading__dots" aria-hidden="true">
-        <span />
-        <span />
-        <span />
-      </span>
+    <div
+      role="status"
+      className={cn(CARD, "flex items-center gap-3 px-5 py-4 text-base text-muted-foreground")}
+      data-testid="folio-reading"
+    >
+      <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 motion-safe:animate-spin" />
       <p>{t("folio.sync.reading")}</p>
     </div>
   );
@@ -136,28 +138,34 @@ export function ProjectChoice({
   // Nothing to choose from yet: the list is still on its way.
   const reading = data.syncing && projects.length === 0;
   return (
-    <section className="folio-choice" data-testid={first ? "folio-first-visit" : "folio-projects"} aria-labelledby="folio-choice-title">
-      <h2 id="folio-choice-title" className="folio-script folio-choice__title">
-        {t(first ? "folio.first.title" : "folio.projects.title")}
-      </h2>
-      <p className="folio-lead">{t(first ? "folio.first.body" : "folio.projects.body")}</p>
+    <section
+      className="flex flex-col gap-4 pt-2"
+      data-testid={first ? "folio-first-visit" : "folio-projects"}
+      aria-labelledby="folio-choice-title"
+    >
+      <div>
+        <h2 id="folio-choice-title" className="text-lg font-semibold text-foreground-strong">
+          {t(first ? "folio.first.title" : "folio.projects.title")}
+        </h2>
+        <p className="mt-1 max-w-[90ch] text-base text-muted-foreground">
+          {t(first ? "folio.first.body" : "folio.projects.body")}
+        </p>
+      </div>
 
       {reading ? (
         <ReadingProjects />
       ) : projects.length === 0 ? (
-        <p className="folio-empty" data-testid="folio-choice-empty">
-          {t("folio.first.none")}
-        </p>
+        <Empty data-testid="folio-choice-empty">{t("folio.first.none")}</Empty>
       ) : (
-        <ul className="folio-choice__list">
+        <ul className={cn(CARD, "divide-y divide-border")}>
           {projects.map((project) => (
             <ProjectRow key={project.key} project={project} actions={actions} />
           ))}
         </ul>
       )}
 
-      <div className="folio-choice__foot">
-        <p className="folio-quiet" data-testid="folio-choice-count">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="flex flex-wrap gap-x-3 text-sm text-muted-foreground" data-testid="folio-choice-count">
           {!reading && <span>{fill(t("folio.first.count"), { n: on, total: projects.length })}</span>}
           {data.syncing && !reading && (
             <span role="status" data-testid="folio-refreshing">
@@ -166,26 +174,21 @@ export function ProjectChoice({
           )}
         </p>
         {reading && first ? null : first ? (
-          <button
+          <Button
             type="button"
             disabled={actions.busy("confirm")}
             data-testid="folio-confirm"
             onClick={() => void actions.run("confirm", () => folioApi.confirm())}
-            className="folio-wax-button"
           >
             {t("folio.first.confirm")}
-          </button>
+          </Button>
         ) : (
-          <button type="button" data-testid="folio-projects-done" onClick={onDone} className="folio-wax-button">
+          <Button type="button" data-testid="folio-projects-done" onClick={onDone}>
             {t("folio.projects.done")}
-          </button>
+          </Button>
         )}
       </div>
-      {confirmError && (
-        <p role="alert" className="folio-error folio-error--right">
-          {confirmError}
-        </p>
-      )}
+      {confirmError && <ErrorLine className="text-right">{confirmError}</ErrorLine>}
     </section>
   );
 }
