@@ -49,8 +49,12 @@ def test_the_reported_list_is_the_slash_list(tmp_path: Path):
     assert by_name["usage"]["aliases"] == ["cost", "stats"]
     assert by_name["usage"]["hint"] == "Show session cost and plan usage"
     assert {r["kind"] for r in rows} == {"command"}
-    # Another seat's list is its own.
-    assert typeahead.suggest(runner="codex-cli", cwd=tmp_path, trigger="/")["items"] == []
+    # Another seat's list is its own (Claude's reported commands never leak to Codex).
+    codex_names = {
+        r["value"] for r in typeahead.suggest(runner="codex-cli", cwd=tmp_path, trigger="/")["items"]
+    }
+    assert "deploy" not in codex_names
+    assert {"compact", "review", "init"} <= codex_names
 
 
 def test_the_disk_does_not_add_to_what_the_cli_reports(tmp_path: Path, monkeypatch):

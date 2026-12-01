@@ -109,7 +109,7 @@ def test_every_cli_runner_has_a_permission_ladder_and_a_typeahead_answer() -> No
     assert permissions.permission_ids("glm-cli") == ("default", "acceptEdits", "plan", "bypassPermissions")
     assert "auto" in permissions.permission_ids("claude-cli")
     assert typeahead.triggers_for("glm-cli") == typeahead.triggers_for("claude-cli")
-    assert typeahead.triggers_for("dsh-cli") == ()
+    assert typeahead.triggers_for("dsh-cli") == ("/",)
 
 
 @pytest.mark.parametrize(

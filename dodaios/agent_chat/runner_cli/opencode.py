@@ -97,6 +97,22 @@ def read_opencode_models(timeout_s: float = 20.0) -> list[dict[str, Any]]:
     return list(rows)
 
 
+def _split_opencode_command(prompt: str, cwd: Path) -> tuple[str, str] | None:
+    """Split ``/<command> [args]`` when ``<command>`` is a known OpenCode command."""
+    stripped = prompt.lstrip()
+    if not stripped.startswith("/"):
+        return None
+    parts = stripped.split(None, 1)
+    name = parts[0][1:].strip()
+    if not name:
+        return None
+    from dodaios.agent_chat.typeahead import opencode_command_names
+
+    if name not in opencode_command_names(cwd):
+        return None
+    return name, (parts[1].strip() if len(parts) > 1 else "")
+
+
 def plan_opencode(
     *,
     prompt: str,
@@ -108,10 +124,12 @@ def plan_opencode(
     identity: dodaios_harness.Identity | None = None,
 ) -> CliPlan:
     mode = normalize_permission("opencode-cli", permission_mode)
+    command_call = _split_opencode_command(prompt, cwd) if identity is None else None
     # The prompt is a positional of ``run`` (no stdin mode), behind ``--`` so
     # a sentence that starts with a dash is a sentence and not a flag; the
     # identity rides in front of it on a fresh conversation.
-    prompt = _identity_message("opencode-cli", prompt, identity, resume)
+    if command_call is None:
+        prompt = _identity_message("opencode-cli", prompt, identity, resume)
     argv = [*_rc.opencode_argv_prefix(), "run", "--format", "json", "--thinking"]
     if mode == "auto":
         argv += ["--auto"]
@@ -124,7 +142,13 @@ def plan_opencode(
         argv += ["--variant", effort]
     if resume:
         argv += ["--session", resume]
-    argv += ["--", _argv_prompt(argv, prompt)]
+    if command_call is not None:
+        cmd_name, cmd_args = command_call
+        argv += ["--command", cmd_name]
+        if cmd_args:
+            argv += ["--", _argv_prompt(argv, cmd_args)]
+    else:
+        argv += ["--", _argv_prompt(argv, prompt)]
     env = _rc._registry_env("opencode", _rc._account_env("opencode"))
     return CliPlan(argv, env, None, "opencode", resume)
 

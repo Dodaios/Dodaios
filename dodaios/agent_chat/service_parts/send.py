@@ -129,6 +129,42 @@ class SendMixin(_HostBase):
         )
         return cleared.to_dict()
 
+    async def _intercept_coding_command(
+        self,
+        session: AgentChatSession,
+        text: str,
+        attachments: list[dict[str, Any]] | None,
+        *,
+        direct_user: bool,
+        incoming: IncomingMessage | None,
+        control_owned: bool,
+        author: dict[str, str] | None,
+        display_text: str | None,
+    ) -> tuple[bool, AgentChatSession, str, str | None]:
+        """Handle coding-thread slash commands; returns ``(done, session, text, display_text)``."""
+        if not (direct_user and incoming is None and not control_owned and author is None):
+            return False, session, text, display_text
+        if _s.thread_clear.wants_clear(session, text, attachments):
+            await self.clear_conversation(
+                session.session_id, name=_s.thread_clear.clear_name(text) or ""
+            )
+            return True, session, text, display_text
+        if session.surface != "agent" or attachments or not text.lstrip().startswith("/"):
+            return False, session, text, display_text
+        from dodaios.agent_chat import thread_commands
+
+        cmd_runner = _s.session_runner(session)
+        if not thread_commands.handles(session, cmd_runner, text, attachments):
+            return False, session, text, display_text
+        outcome = await thread_commands.execute(self, session, cmd_runner, text, attachments)
+        if not outcome.handled:
+            return False, session, text, display_text
+        if outcome.prompt is None:
+            return True, session, text, display_text
+        next_display = outcome.display_text if display_text is None else display_text
+        refreshed = self.store.get_session(session.session_id) or session
+        return False, refreshed, outcome.prompt, next_display
+
     async def send(
         self,
         session_id: str,
@@ -176,17 +212,17 @@ class SendMixin(_HostBase):
         # Nothing was typed for a background result: it passes the gates a
         # control-owned message passes, and keeps the person's standing.
         control_owned = control_owned or background_result
-        if (
-            direct_user
-            and incoming is None
-            and not control_owned
-            and author is None
-            and _s.thread_clear.wants_clear(session, text, attachments)
-        ):
-            # "/clear" the person typed in a coding thread: the thread starts
-            # over, and no turn runs for it (``thread_clear``). It needs no
-            # folder, so a worktree put away stays away.
-            await self.clear_conversation(session_id, name=_s.thread_clear.clear_name(text) or "")
+        done, session, text, display_text = await self._intercept_coding_command(
+            session,
+            text,
+            attachments,
+            direct_user=direct_user,
+            incoming=incoming,
+            control_owned=control_owned,
+            author=author,
+            display_text=display_text,
+        )
+        if done:
             return ""
         if session.surface == "agent":
             # A worktree the app made for this thread and put away while the

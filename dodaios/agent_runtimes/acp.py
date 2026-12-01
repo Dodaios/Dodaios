@@ -220,6 +220,8 @@ class AcpTurn:
     idle_limit: bool = True
     #: Shown instead of the agent's own "authentication required".
     sign_in_hint: str = ""
+    #: Optional callback receiving ``available_commands_update`` command dicts.
+    on_commands: Callable[[list[dict[str, Any]]], None] | None = None
 
     # --- fields the CLI runner reads after the turn ---
     vendor_session: str | None = None
@@ -718,8 +720,38 @@ class AcpTurn:
         if kind == "plan":
             await self._on_todo_list(update, io)
             return
-        # available_commands_update, session_info_update,
-        # user_message_chunk: nothing the timeline shows.
+        if kind == "available_commands_update":
+            self._on_available_commands(update)
+            return
+        # session_info_update, user_message_chunk: nothing the timeline shows.
+
+    def _on_available_commands(self, update: dict[str, Any]) -> None:
+        if self.on_commands is None:
+            return
+        raw = update.get("availableCommands")
+        if not isinstance(raw, list):
+            return
+        commands: list[dict[str, Any]] = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name") or "").strip().lstrip("/")
+            if not name:
+                continue
+            inp = entry.get("input")
+            hint = str(inp.get("hint") or "").strip() if isinstance(inp, dict) else ""
+            commands.append(
+                {
+                    "name": name,
+                    "description": str(entry.get("description") or "").strip(),
+                    "argumentHint": hint,
+                }
+            )
+        if commands:
+            try:
+                self.on_commands(commands)
+            except Exception:  # broad-except: caller callback must never abort an ACP turn
+                log.debug("acp: on_commands callback failed", exc_info=True)
 
     async def _on_mode(self, update: dict[str, Any], io: AcpIO) -> None:
         now_in = str(update.get("currentModeId") or "")
