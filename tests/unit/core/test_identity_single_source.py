@@ -29,12 +29,13 @@ from dodaios.core import config as core_config
 from dodaios.core import identity_boot
 from dodaios.core.instance import (
     DATA_DIR_ENV_VAR,
+    DESKTOP_LOG_FILE_NAME,
     DEV_INSTANCE_NAME,
     INSTANCE_ENV_VAR,
     resolve_data_dir,
 )
 from dodaios.core.paths import user_data_dir
-from dodaios.ui.desktop_log import DESKTOP_LOG_FILE_NAME, desktop_log_path
+from dodaios.ui.desktop_log import desktop_log_path
 
 _ROOT = Path(__file__).resolve().parents[3]
 

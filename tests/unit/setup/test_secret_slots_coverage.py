@@ -1,4 +1,4 @@
-"""Every credential the package saves has a name ``dodaios.core.secret_slots`` knows.
+"""Every credential the package saves has a name ``dodaios.core.secret_slots`` or ``dodaios.setup.secret_slot_sources`` knows.
 
 The one-time copy to the renamed credential service and the uninstaller can
 only visit names they can list. This file reads every ``set_secret(...)`` and
@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.core.secret_slots import DYNAMIC_SLOT_SOURCES, KNOWN_SECRET_KEYS
+from dodaios.core.secret_slots import KNOWN_SECRET_KEYS
+from dodaios.setup.secret_slot_sources import DYNAMIC_SLOT_SOURCES
 
 _ROOT = Path(__file__).resolve().parents[3]
 _PACKAGE = _ROOT / "dodaios"
@@ -182,7 +183,7 @@ def test_every_saved_credential_name_can_be_found_again() -> None:
     assert len([w for w in writes if w.name is not None]) >= 6
     assert len([w for w in writes if w.name is None]) >= 10
     assert _offenders(writes) == [], (
-        "list the name in dodaios/core/secret_slots.py:\n" + "\n".join(_offenders(writes))
+        "list the name in dodaios/core/secret_slots.py (fixed names) or dodaios/setup/secret_slot_sources.py:\n" + "\n".join(_offenders(writes))
     )
 
 

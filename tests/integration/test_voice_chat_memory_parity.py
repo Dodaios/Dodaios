@@ -87,7 +87,7 @@ async def world(tmp_path, monkeypatch):
     async def seat(provider):
         return provider, "claude-cli"
 
-    monkeypatch.setattr("dodaios.core.task_agent.subscription_seat_off_loop", seat)
+    monkeypatch.setattr("dodaios.brain.task_seats.subscription_seat_off_loop", seat)
     prompts = []
 
     async def run_cli(handle, prompt, runner, **kwargs):

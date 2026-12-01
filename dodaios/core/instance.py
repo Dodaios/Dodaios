@@ -364,8 +364,24 @@ def data_dir_source() -> str:
     return DATA_DIR_ENV_VAR if env_dir and env_dir.strip() else "default"
 
 
+#: The file the desktop app logs to, relative to its data directory.
+DESKTOP_LOG_FILE_NAME = "jarvis_desktop.log"
+
+
+def desktop_log_path() -> Path:
+    """``<data dir>/jarvis_desktop.log`` without importing ``dodaios.core.config``.
+
+    The same resolver ``dodaios.core.config.DATA_DIR`` is built from
+    (:func:`resolve_data_dir`): ``JARVIS_DATA_DIR`` wins outright, otherwise
+    ``<checkout>/<instance data dir name>``.
+    """
+    project_root = Path(__file__).resolve().parents[2]
+    return resolve_data_dir(project_root) / DESKTOP_LOG_FILE_NAME
+
+
 __all__ = [
     "DATA_DIR_ENV_VAR",
+    "DESKTOP_LOG_FILE_NAME",
     "DEFAULT_ICON_FILE_NAME",
     "DEFAULT_INSTANCE_NAME",
     "DEV_ICON_FILE_NAME",
@@ -378,6 +394,7 @@ __all__ = [
     "InstanceNameError",
     "current_instance",
     "data_dir_source",
+    "desktop_log_path",
     "instance_data_dir",
     "normalize_instance_name",
     "resolve_data_dir",

@@ -293,7 +293,8 @@ def test_opening_history_and_other_surfaces_do_not_replace_selection(app, tmp_pa
 
 async def test_chat_send_keeps_its_pick_when_global_worker_differs(app, tmp_path, monkeypatch):
     from dodaios.agent_chat import service
-    from dodaios.core import runtime_refs, task_agent
+    from dodaios.brain import task_seats
+    from dodaios.core import runtime_refs
 
     seen = []
 
@@ -304,7 +305,7 @@ async def test_chat_send_keeps_its_pick_when_global_worker_differs(app, tmp_path
     async def selected_subscription(provider):
         return (provider, "codex-cli")
 
-    monkeypatch.setattr(task_agent, "subscription_seat_off_loop", selected_subscription)
+    monkeypatch.setattr(task_seats, "subscription_seat_off_loop", selected_subscription)
     monkeypatch.setattr(service, "run_cli_turn", record_turn)
     monkeypatch.setattr(
         runtime_refs,

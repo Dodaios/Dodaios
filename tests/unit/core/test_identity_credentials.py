@@ -19,13 +19,14 @@ import pytest
 
 from dodaios.core import config as c
 from dodaios.core import identity_credentials as ic
-from dodaios.core import secret_slots
+from dodaios.core import secret_slots as core_slots
 from dodaios.core.identity_migration import keyring_marker_key
 from dodaios.core.keychain_bundle import (
     VAULT_ACCOUNT,
     DarwinBundleKeyringBackend,
     VaultCopyOutcome,
 )
+from dodaios.setup import secret_slot_sources as secret_slots
 from tests.fakes.fake_keychain_vault import (
     FakePerItemKeychain,
     FakeSecurityCli,
@@ -39,6 +40,11 @@ LEGACY = c.LEGACY_KEYRING_SERVICES[0]
 MARKER = keyring_marker_key(LEGACY)
 KNOWN = "telegram_bot_token"
 DYNAMIC = "computer_password_0f3c"
+
+
+def _names() -> frozenset[str]:
+    """What the app passes in: every known name plus the listed runtime names."""
+    return secret_slots.all_secret_keys()
 
 
 @pytest.fixture
@@ -75,9 +81,9 @@ def _by_store(results: tuple[ic.StoreMigration, ...]) -> dict[str, ic.StoreMigra
 def test_known_and_listed_runtime_keys_are_copied_once(platform: FakePlatformKeyring) -> None:
     platform.entries[(LEGACY, KNOWN)] = "bot-token"
     platform.entries[(LEGACY, DYNAMIC)] = "ssh-password"
-    assert KNOWN in secret_slots.KNOWN_SECRET_KEYS
+    assert KNOWN in core_slots.KNOWN_SECRET_KEYS
 
-    first = _by_store(ic.migrate_credentials())["platform"]
+    first = _by_store(ic.migrate_credentials(keys=_names))["platform"]
 
     assert first.outcome == "migrated"
     assert set(first.copied) == {KNOWN, DYNAMIC}
@@ -89,7 +95,7 @@ def test_known_and_listed_runtime_keys_are_copied_once(platform: FakePlatformKey
     assert platform.writes(LEGACY) == []
 
     platform.calls.clear()
-    second = _by_store(ic.migrate_credentials())["platform"]
+    second = _by_store(ic.migrate_credentials(keys=_names))["platform"]
 
     assert second.outcome == "already_migrated"
     assert platform.calls == [("get", CURRENT, MARKER)]  # one read, nothing else
@@ -99,7 +105,7 @@ def test_a_current_value_is_never_overwritten(platform: FakePlatformKeyring) -> 
     platform.entries[(LEGACY, KNOWN)] = "old"
     platform.entries[(CURRENT, KNOWN)] = "saved-after-the-rename"
 
-    result = _by_store(ic.migrate_credentials())["platform"]
+    result = _by_store(ic.migrate_credentials(keys=_names))["platform"]
 
     assert result.kept == (KNOWN,)
     assert platform.entries[(CURRENT, KNOWN)] == "saved-after-the-rename"
@@ -128,13 +134,13 @@ def test_a_failed_copy_leaves_no_marker_and_is_finished_next_time(
         real_set(service, username, password)
 
     monkeypatch.setattr(platform, "set_password", flaky)
-    first = _by_store(ic.migrate_credentials())["platform"]
+    first = _by_store(ic.migrate_credentials(keys=_names))["platform"]
     assert first.outcome == "incomplete"
     assert first.failed == (DYNAMIC,)
     assert (CURRENT, MARKER) not in platform.entries
 
     monkeypatch.setattr(platform, "set_password", real_set)
-    second = _by_store(ic.migrate_credentials())["platform"]
+    second = _by_store(ic.migrate_credentials(keys=_names))["platform"]
     assert second.outcome == "migrated"
     assert second.copied == (DYNAMIC,)
     assert second.kept == (KNOWN,)
@@ -146,7 +152,7 @@ def test_a_process_on_the_file_backend_does_not_copy_into_the_platform(
     platform.entries[(LEGACY, KNOWN)] = "bot-token"
     assert c._install_file_cred_backend("test: platform failed")
 
-    results = _by_store(ic.migrate_credentials())
+    results = _by_store(ic.migrate_credentials(keys=_names))
 
     assert "platform" not in results
     assert platform.writes(CURRENT) == []
@@ -164,7 +170,7 @@ def test_the_file_store_copies_every_legacy_entry_it_holds(
     store.set(LEGACY, "routine_webhook_7_123", "hook-token")  # a name nothing lists
     store.set(LEGACY, KNOWN, "bot-token")
 
-    first = _by_store(ic.migrate_credentials())["file"]
+    first = _by_store(ic.migrate_credentials(keys=_names))["file"]
 
     assert first.outcome == "migrated"
     assert set(first.copied) == {"routine_webhook_7_123", KNOWN}
@@ -172,14 +178,14 @@ def test_the_file_store_copies_every_legacy_entry_it_holds(
     assert store.get(CURRENT, MARKER) == "1"
     assert store.get(LEGACY, KNOWN) == "bot-token"
 
-    second = _by_store(ic.migrate_credentials())["file"]
+    second = _by_store(ic.migrate_credentials(keys=_names))["file"]
     assert second.outcome == "already_migrated"
 
 
 def test_no_file_store_is_created_when_it_holds_nothing_legacy(
     platform: FakePlatformKeyring, tmp_path: Path
 ) -> None:
-    results = _by_store(ic.migrate_credentials())
+    results = _by_store(ic.migrate_credentials(keys=_names))
 
     assert "file" not in results
     assert not (tmp_path / "credentials.json").exists()
@@ -202,7 +208,7 @@ def test_the_vault_is_copied_in_one_write_with_the_marker(vault) -> None:  # noq
     legacy_entries = {KNOWN: "bot-token", "society_credential.a1.TOKEN": "s3cret"}
     cli.items[(LEGACY, VAULT_ACCOUNT)] = vault_payload(legacy_entries)
 
-    results = _by_store(ic.migrate_credentials())
+    results = _by_store(ic.migrate_credentials(keys=_names))
 
     assert results["keychain-vault"].outcome == VaultCopyOutcome.COPIED.value
     assert set(results["keychain-vault"].copied) == set(legacy_entries)
@@ -214,7 +220,7 @@ def test_the_vault_is_copied_in_one_write_with_the_marker(vault) -> None:  # noq
     assert c.get_secret("society_credential.a1.TOKEN", "") == "s3cret"
 
     cli.calls.clear()
-    again = _by_store(ic.migrate_credentials())
+    again = _by_store(ic.migrate_credentials(keys=_names))
     assert again["keychain-vault"].outcome == VaultCopyOutcome.ALREADY_COPIED.value
     assert cli.writes(CURRENT) == []
 
@@ -224,7 +230,7 @@ def test_a_vault_copy_keeps_values_saved_under_the_new_name(vault) -> None:  # n
     cli.items[(LEGACY, VAULT_ACCOUNT)] = vault_payload({KNOWN: "old", "zai_api_key": "z"})
     cli.items[(CURRENT, VAULT_ACCOUNT)] = vault_payload({KNOWN: "new"})
 
-    results = _by_store(ic.migrate_credentials())
+    results = _by_store(ic.migrate_credentials(keys=_names))
 
     assert results["keychain-vault"].copied == ("zai_api_key",)
     assert read_payload(cli.items[(CURRENT, VAULT_ACCOUNT)]) == {
@@ -240,7 +246,7 @@ def test_per_item_legacy_entries_are_copied_when_there_is_no_legacy_vault(
     _backend, cli, inner = vault
     inner.values[(LEGACY, KNOWN)] = "from-before-the-vault"
 
-    results = _by_store(ic.migrate_credentials())
+    results = _by_store(ic.migrate_credentials(keys=_names))
 
     assert results["keychain-vault"].outcome == VaultCopyOutcome.NO_LEGACY_VAULT.value
     assert results["platform"].copied == (KNOWN,)
@@ -254,7 +260,7 @@ def test_a_malformed_legacy_vault_is_left_alone(vault) -> None:  # noqa: ANN001
     _backend, cli, _inner = vault
     cli.items[(LEGACY, VAULT_ACCOUNT)] = "not a vault"
 
-    results = _by_store(ic.migrate_credentials())
+    results = _by_store(ic.migrate_credentials(keys=_names))
 
     assert results["keychain-vault"].outcome == VaultCopyOutcome.MALFORMED.value
     assert cli.items[(LEGACY, VAULT_ACCOUNT)] == "not a vault"
@@ -283,32 +289,35 @@ def test_the_copy_can_never_write_or_delete_the_legacy_service() -> None:
 def recorded_runs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     runs: list[str] = []
     monkeypatch.setattr(ic, "_scheduled", False)
-    monkeypatch.setattr(ic, "migrate_credentials", lambda: runs.append("ran") or ())
+    monkeypatch.setattr(ic, "migrate_credentials", lambda **kw: runs.append("ran") or ())
     return runs
 
 
 def test_only_the_main_instance_schedules_the_copy(recorded_runs: list[str]) -> None:
-    assert ic.schedule_credential_migration(delay_s=0, environ={}) is None
-    assert ic.schedule_credential_migration(
-        delay_s=0, environ={"JARVIS_PRIMARY_INSTANCE": "0"}
-    ) is None
+    assert ic.schedule_credential_migration(keys=_names, delay_s=0, environ={}) is None
+    assert (
+        ic.schedule_credential_migration(
+            keys=_names, delay_s=0, environ={"JARVIS_PRIMARY_INSTANCE": "0"}
+        )
+        is None
+    )
     assert recorded_runs == []
 
 
 def test_the_copy_runs_once_in_a_background_daemon_thread(recorded_runs: list[str]) -> None:
     primary = {"JARVIS_PRIMARY_INSTANCE": "1"}
 
-    thread = ic.schedule_credential_migration(delay_s=0, environ=primary)
+    thread = ic.schedule_credential_migration(keys=_names, delay_s=0, environ=primary)
 
     assert isinstance(thread, threading.Thread)
     assert thread.daemon and thread is not threading.current_thread()
     thread.join(timeout=10)
     assert recorded_runs == ["ran"]
-    assert ic.schedule_credential_migration(delay_s=0, environ=primary) is None
+    assert ic.schedule_credential_migration(keys=_names, delay_s=0, environ=primary) is None
 
 
 def test_a_failing_copy_never_escapes_the_thread(monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom() -> tuple[()]:
+    def boom(**_kw: object) -> tuple[()]:
         raise RuntimeError("store exploded")
 
     monkeypatch.setattr(ic, "_scheduled", False)
@@ -316,8 +325,55 @@ def test_a_failing_copy_never_escapes_the_thread(monkeypatch: pytest.MonkeyPatch
     seen: list[BaseException] = []
     monkeypatch.setattr(threading, "excepthook", lambda args: seen.append(args.exc_value))
 
-    thread = ic.schedule_credential_migration(delay_s=0, environ={"JARVIS_PRIMARY_INSTANCE": "1"})
+    thread = ic.schedule_credential_migration(
+        keys=_names, delay_s=0, environ={"JARVIS_PRIMARY_INSTANCE": "1"}
+    )
     assert thread is not None
     thread.join(timeout=10)
 
     assert seen == []
+
+
+def test_the_names_are_read_in_the_copy_thread_after_the_keyring_is_ready(
+    stores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order: list[str] = []
+    real_ready = c._ensure_keyring_backend
+    monkeypatch.setattr(
+        c, "_ensure_keyring_backend", lambda: order.append("keyring") or real_ready()
+    )
+    monkeypatch.setattr(ic, "_scheduled", False)
+    reader: list[threading.Thread] = []
+
+    def names() -> list[str]:
+        order.append("names")
+        reader.append(threading.current_thread())
+        return []
+
+    thread = ic.schedule_credential_migration(
+        keys=names, delay_s=0, environ={"JARVIS_PRIMARY_INSTANCE": "1"}
+    )
+    assert thread is not None
+    thread.join(timeout=10)
+    assert order[:2] == ["keyring", "names"]
+    assert reader == [thread]
+
+
+def test_a_failing_name_reader_is_logged_and_never_escapes(
+    stores, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(ic, "_scheduled", False)
+
+    def names() -> list[str]:
+        raise ImportError("listing unavailable")
+
+    seen: list[BaseException] = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: seen.append(args.exc_value))
+    with caplog.at_level("WARNING", logger=ic.log.name):
+        thread = ic.schedule_credential_migration(
+            keys=names, delay_s=0, environ={"JARVIS_PRIMARY_INSTANCE": "1"}
+        )
+        assert thread is not None
+        thread.join(timeout=10)
+    assert seen == []
+    assert any("Credential copy failed" in r.getMessage() for r in caplog.records)

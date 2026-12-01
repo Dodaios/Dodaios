@@ -7,9 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.core.delegate_verify import DelegateRecord, verify_record
+from dodaios.core.delegate_verify import DelegateRecord
+from dodaios.core.delegate_verify import verify_record as _verify_record
 from dodaios.plugins.tool import verify_delegate as tool_mod
-from dodaios.plugins.tool.verify_delegate import VerifyDelegateTool
+from dodaios.plugins.tool.verify_delegate import VerifyDelegateTool, read_git
+
+
+def verify_record(record: DelegateRecord):
+    return _verify_record(record, git_out=read_git)
 
 
 def _git(cwd: Path, *args: str) -> None:

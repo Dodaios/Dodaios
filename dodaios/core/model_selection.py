@@ -25,7 +25,7 @@ def worker_selection(config: Any) -> ModelSelection | None:
     worker = getattr(getattr(config, "brain", None), "worker", None)
     if worker is None or not getattr(worker, "provider", ""):
         return None
-    from dodaios.missions.worker_runtime.provider_map import CODEX_SUBAGENT_SLUGS
+    from dodaios.core.worker_provider_slugs import CODEX_SUBAGENT_SLUGS
 
     provider = worker.provider
     if provider in CODEX_SUBAGENT_SLUGS:

@@ -21,6 +21,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from dodaios.core.delegate_verify import DelegateRecord, Verification, verify_record
@@ -37,6 +38,13 @@ _RESOLVERS: dict[str, Callable[[str], Awaitable[Resolved]]] = {}
 
 def register_resolver(prefix: str, resolver: Callable[[str], Awaitable[Resolved]]) -> None:
     _RESOLVERS[prefix] = resolver
+
+
+def read_git(args: list[str], cwd: Path) -> str | None:
+    """The read-only git call the coding checks use (``agentic_ide.git_local.git_out``)."""
+    from dodaios.agentic_ide.git_local import git_out
+
+    return git_out(args, cwd)
 
 
 async def _resolve_coding(job_id: str, rest: str) -> DelegateRecord | str:
@@ -212,7 +220,7 @@ class VerifyDelegateTool:
                     success=True,
                     output={"job_id": job_id, "verdict": "unverified", "summary": record},
                 )
-            verification = await asyncio.to_thread(verify_record, record)
+            verification = await asyncio.to_thread(verify_record, record, git_out=read_git)
         except Exception as exc:  # broad-except: a broken check is reported, never a crash
             log.warning("verify_delegate failed for %s", job_id, exc_info=True)
             return ToolResult(success=False, output=None, error=f"Verification failed: {exc}")

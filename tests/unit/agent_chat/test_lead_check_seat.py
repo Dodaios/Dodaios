@@ -31,12 +31,12 @@ def _conversation(monkeypatch: pytest.MonkeyPatch, session: Any) -> None:
 
 
 def _seats(monkeypatch: pytest.MonkeyPatch, *, mapped: Any, billed: bool) -> None:
-    from dodaios.core import task_agent
+    from dodaios.brain import task_seats
 
     async def seat(_provider: str) -> Any:
         return mapped
 
-    monkeypatch.setattr(task_agent, "subscription_seat_off_loop", seat)
+    monkeypatch.setattr(task_seats, "subscription_seat_off_loop", seat)
     monkeypatch.setattr(routine_runner, "_billed_via_api", lambda *_a, **_kw: billed)
 
 
