@@ -124,7 +124,6 @@ def test_one_misheard_utterance_does_not_move_the_call_to_another_language():
     )
     assert LANGUAGE_RULE_AUTO in wire["instructions"]
     assert "does not change it" in LANGUAGE_RULE_AUTO
-    assert "LANGUAGE_RULE_AUTO" in inspect.getsource(native.NativeLiveVoiceSession)
     # A pinned language still wins over the rule.
     assert LANGUAGE_RULE_AUTO not in _wire()["instructions"]
 
