@@ -30,6 +30,7 @@ import logging
 import os
 import shutil
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -147,9 +148,44 @@ def _windows_candidates() -> list[str]:
     return dirs
 
 
+# Install dirs that coding-CLI registry entries declare, by agent name, in registration
+# order. A replaced entry keeps its place (a dict value is replaced in position).
+_AGENT_DIRS: dict[str, tuple[str, ...]] = {}
+_AGENT_DIRS_LOCK = threading.Lock()
+
+
+def set_agent_path_dirs(name: str, dirs: tuple[str, ...]) -> None:
+    """Record the install dirs of the agent ``name``; ``()`` for none.
+
+    A CLI whose own installer drops the binary somewhere the platform lists are
+    not going to guess says so on its registry entry rather than earning a line
+    in the platform tables here, which would put product knowledge in a module
+    that has no business holding any. The registry calls this when an entry is
+    registered or replaced; this module knows no product and imports no registry.
+    """
+    with _AGENT_DIRS_LOCK:
+        _AGENT_DIRS[name] = dirs
+
+
+def _registered_agent_dirs() -> list[str]:
+    """Install dirs the registry entries declared, ``~`` expanded on every call.
+
+    A malformed entry makes the whole answer empty, as it always did: PATH
+    augmentation is best-effort by contract, so staying silent is right and the
+    platform tables still apply.
+    """
+    with _AGENT_DIRS_LOCK:
+        groups = list(_AGENT_DIRS.values())
+    try:
+        return [os.path.expanduser(d) for group in groups for d in group]
+    except (TypeError, ValueError, AttributeError, OSError):
+        return []
+
+
 def candidate_dirs() -> list[str]:
     """The platform's well-known CLI install dirs (existing or not)."""
-    return _windows_candidates() if sys.platform == "win32" else _posix_candidates()
+    base = _windows_candidates() if sys.platform == "win32" else _posix_candidates()
+    return [*base, *_registered_agent_dirs()]
 
 
 def _path_budget() -> int | None:
@@ -380,5 +416,6 @@ __all__ = [
     "fit_path_entries",
     "refresh_from_persistent_path",
     "resolve_node_executable",
+    "set_agent_path_dirs",
     "without_repeats",
 ]

@@ -72,6 +72,7 @@ def test_install_verifies_private_binary_without_advertising_global_codex(tmp_pa
     monkeypatch.setattr(paths, "user_data_dir", lambda: root)
     monkeypatch.setattr(path_augment, "_windows_candidates", lambda: [])
     monkeypatch.setattr(path_augment, "_posix_candidates", lambda: [])
+    monkeypatch.setattr(path_augment, "_registered_agent_dirs", lambda: [])
     monkeypatch.setenv("PATH", "")
     artifact = _artifact()
     result = install_login_helper(
