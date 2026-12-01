@@ -10964,6 +10964,12 @@
         "autocompact": "Reserva para resumir",
         "free": "Libre"
       }
+    },
+    "pane": {
+      "label": "Agente de terminal: {agent}",
+      "show_in_grid": "Mostrar en la cuadrícula",
+      "close": "Volver al chat (el agente sigue funcionando)",
+      "gone": "Este agente de terminal se cerró."
     }
   },
   "plan_review": {

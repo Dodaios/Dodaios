@@ -249,7 +249,9 @@ export function ThreadTree() {
     }
     return map;
   }, [catalog]);
-  const openSessionId = selection.sessionId ?? activeSessionId;
+  // With a terminal agent in front of it, no thread is the one on screen.
+  const paneOpen = useIdeThreadsStore((state) => state.pane !== null);
+  const openSessionId = paneOpen ? null : selection.sessionId ?? activeSessionId;
 
   const setProjectOpen = (id: string, open: boolean) => setExpansion((previous) => {
     const next = { ...previous, [id]: open };
@@ -538,7 +540,7 @@ export function ThreadTree() {
         </div>}
         {teamRows.map((team) => {
           // A member's own thread, opened from the team, keeps its team marked.
-          const selected = selection.team === team.team_id || selection.fromTeam === team.team_id;
+          const selected = !paneOpen && (selection.team === team.team_id || selection.fromTeam === team.team_id);
           return <button key={team.team_id} type="button" aria-current={selected ? "page" : undefined}
             data-testid={`team-thread-row-${team.team_id}`}
             onClick={() => openTeam(team.team_id, project.id)} title={team.title}

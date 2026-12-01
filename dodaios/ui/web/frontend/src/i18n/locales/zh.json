@@ -10964,6 +10964,12 @@
         "autocompact": "总结预留",
         "free": "空闲"
       }
+    },
+    "pane": {
+      "label": "终端智能体：{agent}",
+      "show_in_grid": "在网格中显示",
+      "close": "返回聊天（智能体继续运行）",
+      "gone": "此终端智能体已关闭。"
     }
   },
   "plan_review": {
