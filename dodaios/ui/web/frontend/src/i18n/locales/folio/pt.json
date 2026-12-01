@@ -175,7 +175,8 @@
       "seal_title": "Aprovar esta proposta. O trabalho entra na fila.",
       "discard": "Descartar",
       "auto": "Neste modo começa sozinho.",
-      "queued": "Aprovada. Começa assim que houver um agente de código livre."
+      "queued": "Aprovada. Começa assim que houver um agente de código livre.",
+      "rested": "A fonte dela está em descanso, por isso {name} não a começa por conta própria. Mesmo assim, você pode aprová-la."
     },
     "kind": {
       "fix": "Correção",
@@ -258,12 +259,14 @@
     "chronicle": {
       "title": "Histórico",
       "empty": "O trabalho terminado e o abandonado ficam registados aqui, o mais recente primeiro.",
-      "more": "Mostrar {n} entradas mais antigas"
+      "more": "Mostrar {n} entradas mais antigas",
+      "declined": "O agente não alterou nada e explicou porquê:"
     },
     "outcome": {
       "merged": "integrado",
       "closed": "rejeitado",
       "failed": "falhado",
+      "declined": "recusado pelo agente",
       "stopped": "parado",
       "rejected": "rejeitado",
       "discarded": "descartado"
@@ -280,6 +283,73 @@
     "lessons": {
       "title": "Lições",
       "empty": "Aqui fica escrito o que {name} aprende com o trabalho que falhou ou que teve de ser alterado."
+    },
+    "goals": {
+      "title": "Metas que {name} definiu para si",
+      "about": "{name} escreve estas metas a partir do seu próprio registo. Uma meta é avaliada quando as suas execuções estiverem concluídas, com os números, e o seu objetivo nunca é alterado depois.",
+      "empty": "Ainda não há nenhuma meta. {name} define a primeira da próxima vez que olhar para este projeto.",
+      "baseline_none": "Quando foi definida, ainda não tinha terminado aqui nenhuma execução desse tipo.",
+      "set": "definida em {when}",
+      "judged": "avaliada em {when}",
+      "state": {
+        "open": "em aberto",
+        "met": "cumprida",
+        "missed": "não cumprida"
+      },
+      "level": {
+        "name": "Chegar ao nível {next}",
+        "text": "Pelo menos {target} das próximas {span} execuções de nível {level} são integradas sem alterações.",
+        "baseline": "Quando foi definida: {value} das últimas {counted} execuções de nível {level} integradas sem alterações.",
+        "progress": "{counted} de {span} execuções até agora, {value} delas integradas sem alterações.",
+        "result": "{value} de {counted} execuções foram integradas sem alterações."
+      },
+      "source": {
+        "name": "Propor melhor trabalho",
+        "text": "No máximo {target} das próximas {span} propostas desta fonte ({source}) são recusadas ou descartadas.",
+        "baseline": "Quando foi definida: {value} das suas últimas {counted} propostas recusadas ou descartadas.",
+        "progress": "{counted} de {span} propostas até agora, {value} delas recusadas ou descartadas.",
+        "result": "{value} de {counted} propostas foram recusadas ou descartadas."
+      },
+      "nudges": {
+        "name": "Precisar de menos ordens de seguimento",
+        "text": "Uma mediana de no máximo {target} ordens de seguimento por execução nas próximas {span} execuções.",
+        "baseline": "Quando foi definida: uma mediana de {value} nas últimas {counted} execuções.",
+        "progress": "{counted} de {span} execuções até agora, com uma mediana de {value}.",
+        "progress_none": "{counted} de {span} execuções até agora.",
+        "result": "A mediana em {counted} execuções foi {value}."
+      }
+    },
+    "record": {
+      "title": "O que sabe sobre o seu próprio trabalho",
+      "cells": "Por tipo de trabalho",
+      "empty": "Ainda não terminou aqui nenhuma execução, por isso não há nada para contar.",
+      "run_one": "1 execução",
+      "runs": "{n} execuções",
+      "outcome": {
+        "clean": "{n} integradas sem alterações",
+        "corrected": "{n} integradas depois de as alterar",
+        "closed": "{n} fechadas ou rejeitadas",
+        "failed": "{n} falhadas",
+        "declined": "{n} recusadas pelo agente"
+      },
+      "progress": {
+        "too_few": "Execuções a menos para dizer se está a melhorar: {settled} das {needed} necessárias.",
+        "better": "A melhorar: {recent} das últimas {of} execuções integradas sem alterações, {before} das {of} anteriores.",
+        "worse": "A piorar: {recent} das últimas {of} execuções integradas sem alterações, {before} das {of} anteriores.",
+        "same": "Sem mudança: {recent} das últimas {of} execuções integradas sem alterações, {before} das {of} anteriores."
+      },
+      "nudges": "ordens de seguimento por execução, mediana: {value}",
+      "mastered": "dominado",
+      "mastered_title": "Pelo menos quatro das suas últimas cinco execuções foram integradas sem alterações. {name} começa primeiro outros tipos de trabalho.",
+      "sources": "De onde vêm as propostas",
+      "sources_empty": "Ainda não foi escrita aqui nenhuma proposta.",
+      "source": {
+        "started": "começadas: {n}",
+        "declined": "recusadas pelo agente: {n}",
+        "discarded": "descartadas por si: {n}",
+        "merged": "integradas: {n}"
+      },
+      "rest": "Em repouso desde {since}: as suas últimas {n} propostas foram recusadas ou descartadas (recusadas: {declined}, descartadas: {discarded}). Até {until} {name} não começa nenhuma das suas propostas sozinho. Mesmo assim, você pode aprová-las."
     }
   }
 }

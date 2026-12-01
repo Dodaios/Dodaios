@@ -131,6 +131,9 @@ describe("normalizeOverview", () => {
     expect(data.status).toEqual({ at_ms: 0, note: "", running: "", seat: "" });
     expect(data.checks).toEqual([]);
     expect(data.lessons).toEqual([]);
+    // An older backend knows no record and sets no goals.
+    expect(data.record).toEqual([]);
+    expect(data.goals).toEqual([]);
     expect(data.projects[0]).toMatchObject({
       key: "kiln",
       name: "kiln",
@@ -141,7 +144,7 @@ describe("normalizeOverview", () => {
       level: { now: 1, settled: 0, merged: 0, clean: 0 },
       activity: { commits_14d: 0, threads_14d: 0, opened_days_ago: null, score: 0 },
     });
-    expect(data.proposals[0]).toMatchObject({ state: "proposed", needs_seal: false, evidence: [], objection: "", level: 1 });
+    expect(data.proposals[0]).toMatchObject({ state: "proposed", needs_seal: false, rested: false, evidence: [], objection: "", level: 1 });
     expect(data.runs[0]).toMatchObject({
       state: "building",
       stage: "worktree",
@@ -150,6 +153,55 @@ describe("normalizeOverview", () => {
       critic: { verdict: "", findings: [] },
       pr: { number: 4, url: "", draft: false, checks: "" },
     });
+  });
+
+  it("gives whole records and goals for a record with holes in it", () => {
+    const data = normalizeOverview({
+      record: [
+        {
+          project: "kiln",
+          cells: [{ kind: "fix", settled: 3, clean: 2, progress: { verdict: "better" } }],
+          sources: [{ source: "scout", declined: 3, rest: { since_ms: 5 } }, { source: "idea" }],
+        },
+      ],
+      goals: [
+        { id: "g", project: "kiln", kind: "level", subject: "1", target: 3, span: 5, progress: { counted: 2 } },
+        { id: "x", project: "kiln", kind: "something-new" },
+      ],
+    });
+    const [cell] = data.record[0].cells;
+    expect(cell).toMatchObject({ source: "scout", kind: "fix", level: 1, settled: 3, clean: 2, declined: 0, nudges: 0, mastered: false });
+    // A verdict that came without its counts is not shown as a verdict.
+    expect(cell.progress).toEqual({ verdict: "too_few", settled: 0, needed: 0, recent: null, before: null });
+    expect(data.record[0].sources).toEqual([
+      {
+        source: "scout",
+        proposed: 0,
+        started: 0,
+        declined: 3,
+        discarded: 0,
+        merged: 0,
+        rest: { since_ms: 5, until_ms: 0, declined: 0, discarded: 0 },
+      },
+      { source: "idea", proposed: 0, started: 0, declined: 0, discarded: 0, merged: 0, rest: null },
+    ]);
+    // A goal of a kind this page has no sentence for is left out.
+    expect(data.goals).toEqual([
+      {
+        id: "g",
+        project: "kiln",
+        kind: "level",
+        subject: "1",
+        target: 3,
+        span: 5,
+        unit: "runs",
+        baseline: { counted: 0, value: 0 },
+        state: "open",
+        progress: { counted: 2, value: 0 },
+        opened_ms: 0,
+        settled_ms: 0,
+      },
+    ]);
   });
 
   it("reads the first answer, sent before the project library has been read", () => {
@@ -189,7 +241,7 @@ describe("reading a run and a proposal", () => {
   });
 
   it("knows a settled run, a dropped proposal and work above the level", () => {
-    expect(["merged", "closed", "failed", "stopped"].every((state) => isSettled({ state } as never))).toBe(true);
+    expect(["merged", "closed", "failed", "declined", "stopped"].every((state) => isSettled({ state } as never))).toBe(true);
     expect(isSettled({ state: "building" })).toBe(false);
     expect(isSettled({ state: "review" })).toBe(false);
     expect(isDropped({ state: "discarded", run: "" })).toBe(true);

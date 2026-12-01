@@ -175,7 +175,8 @@
       "seal_title": "Aprobar esta propuesta. El trabajo se pone en cola.",
       "discard": "Descartar",
       "auto": "En este modo empieza solo.",
-      "queued": "Aprobada. Empieza en cuanto haya un agente de código libre."
+      "queued": "Aprobada. Empieza en cuanto haya un agente de código libre.",
+      "rested": "Su fuente está en reposo, así que {name} no la empieza por su cuenta. Aun así puedes aprobarla."
     },
     "kind": {
       "fix": "Corrección",
@@ -258,12 +259,14 @@
     "chronicle": {
       "title": "Historial",
       "empty": "El trabajo terminado y el abandonado se anotan aquí, el más reciente primero.",
-      "more": "Mostrar {n} entradas más antiguas"
+      "more": "Mostrar {n} entradas más antiguas",
+      "declined": "El agente no cambió nada y explicó por qué:"
     },
     "outcome": {
       "merged": "fusionado",
       "closed": "rechazado",
       "failed": "fallido",
+      "declined": "declinado por el agente",
       "stopped": "detenido",
       "rejected": "rechazado",
       "discarded": "descartado"
@@ -280,6 +283,73 @@
     "lessons": {
       "title": "Lecciones",
       "empty": "Aquí se escribe lo que {name} aprende del trabajo que falló o que hubo que cambiar."
+    },
+    "goals": {
+      "title": "Metas que {name} se ha puesto",
+      "about": "{name} escribe estas metas a partir de su propio historial. Una meta se evalúa cuando ya están sus ejecuciones, con las cifras, y su objetivo no se cambia nunca después.",
+      "empty": "Todavía no hay ninguna meta. {name} pone la primera la próxima vez que mire este proyecto.",
+      "baseline_none": "Cuando se puso, aquí no había terminado ninguna ejecución de ese tipo.",
+      "set": "puesta el {when}",
+      "judged": "evaluada el {when}",
+      "state": {
+        "open": "abierta",
+        "met": "cumplida",
+        "missed": "no cumplida"
+      },
+      "level": {
+        "name": "Alcanzar el nivel {next}",
+        "text": "Al menos {target} de las próximas {span} ejecuciones de nivel {level} se fusionan sin cambios.",
+        "baseline": "Cuando se puso: {value} de las últimas {counted} ejecuciones de nivel {level} fusionadas sin cambios.",
+        "progress": "{counted} de {span} ejecuciones hasta ahora, {value} de ellas fusionadas sin cambios.",
+        "result": "{value} de {counted} ejecuciones se fusionaron sin cambios."
+      },
+      "source": {
+        "name": "Proponer mejor trabajo",
+        "text": "Como mucho {target} de las próximas {span} propuestas de esta fuente ({source}) son declinadas o descartadas.",
+        "baseline": "Cuando se puso: {value} de sus últimas {counted} propuestas declinadas o descartadas.",
+        "progress": "{counted} de {span} propuestas hasta ahora, {value} de ellas declinadas o descartadas.",
+        "result": "{value} de {counted} propuestas fueron declinadas o descartadas."
+      },
+      "nudges": {
+        "name": "Necesitar menos encargos de seguimiento",
+        "text": "Una mediana de como mucho {target} encargos de seguimiento por ejecución en las próximas {span} ejecuciones.",
+        "baseline": "Cuando se puso: una mediana de {value} en las últimas {counted} ejecuciones.",
+        "progress": "{counted} de {span} ejecuciones hasta ahora, con una mediana de {value}.",
+        "progress_none": "{counted} de {span} ejecuciones hasta ahora.",
+        "result": "La mediana en {counted} ejecuciones fue {value}."
+      }
+    },
+    "record": {
+      "title": "Lo que sabe de su propio trabajo",
+      "cells": "Por tipo de trabajo",
+      "empty": "Aquí todavía no ha terminado ninguna ejecución, así que no hay nada que contar.",
+      "run_one": "1 ejecución",
+      "runs": "{n} ejecuciones",
+      "outcome": {
+        "clean": "{n} fusionadas sin cambios",
+        "corrected": "{n} fusionadas después de que las cambiaras",
+        "closed": "{n} cerradas o rechazadas",
+        "failed": "{n} fallidas",
+        "declined": "{n} declinadas por el agente"
+      },
+      "progress": {
+        "too_few": "Demasiado pocas ejecuciones para decir si mejora: {settled} de las {needed} necesarias.",
+        "better": "Mejora: {recent} de las últimas {of} ejecuciones fusionadas sin cambios, {before} de las {of} anteriores.",
+        "worse": "Empeora: {recent} de las últimas {of} ejecuciones fusionadas sin cambios, {before} de las {of} anteriores.",
+        "same": "Sin cambio: {recent} de las últimas {of} ejecuciones fusionadas sin cambios, {before} de las {of} anteriores."
+      },
+      "nudges": "encargos de seguimiento por ejecución, mediana: {value}",
+      "mastered": "dominado",
+      "mastered_title": "Al menos cuatro de sus últimas cinco ejecuciones se fusionaron sin cambios. {name} empieza antes otros tipos de trabajo.",
+      "sources": "De dónde vienen las propuestas",
+      "sources_empty": "Aquí todavía no se ha escrito ninguna propuesta.",
+      "source": {
+        "started": "empezadas: {n}",
+        "declined": "declinadas por el agente: {n}",
+        "discarded": "descartadas por ti: {n}",
+        "merged": "fusionadas: {n}"
+      },
+      "rest": "En reposo desde el {since}: sus últimas {n} propuestas fueron declinadas o descartadas (declinadas: {declined}, descartadas: {discarded}). Hasta el {until} {name} no empieza ninguna de sus propuestas por su cuenta. Aun así puedes aprobarlas."
     }
   }
 }

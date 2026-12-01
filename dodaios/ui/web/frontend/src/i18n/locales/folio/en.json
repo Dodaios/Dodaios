@@ -175,7 +175,8 @@
       "seal_title": "Approve this proposal. The work is queued.",
       "discard": "Discard",
       "auto": "Starts by itself in this mode.",
-      "queued": "Approved. It starts as soon as a coding agent is free."
+      "queued": "Approved. It starts as soon as a coding agent is free.",
+      "rested": "Its source is resting, so {name} does not start it by itself. You can still approve it."
     },
     "kind": {
       "fix": "Fix",
@@ -258,12 +259,14 @@
     "chronicle": {
       "title": "History",
       "empty": "Finished and abandoned work is recorded here, the newest first.",
-      "more": "Show {n} older entries"
+      "more": "Show {n} older entries",
+      "declined": "The agent changed nothing and said why:"
     },
     "outcome": {
       "merged": "merged",
       "closed": "rejected",
       "failed": "failed",
+      "declined": "declined by the agent",
       "stopped": "stopped",
       "rejected": "rejected",
       "discarded": "discarded"
@@ -280,6 +283,73 @@
     "lessons": {
       "title": "Lessons",
       "empty": "What {name} learns from work that failed or had to be changed is written here."
+    },
+    "goals": {
+      "title": "Goals {name} set itself",
+      "about": "{name} writes these goals from its own record. A goal is judged once its runs are in, with the numbers, and its target is never changed afterwards.",
+      "empty": "No goal yet. {name} sets the first one the next time it looks at this project.",
+      "baseline_none": "When it was set, no such run had finished here.",
+      "set": "set {when}",
+      "judged": "judged {when}",
+      "state": {
+        "open": "open",
+        "met": "met",
+        "missed": "missed"
+      },
+      "level": {
+        "name": "Reach level {next}",
+        "text": "At least {target} of the next {span} level-{level} runs are merged unchanged.",
+        "baseline": "When it was set: {value} of the last {counted} level-{level} runs merged unchanged.",
+        "progress": "{counted} of {span} runs so far, {value} of them merged unchanged.",
+        "result": "{value} of {counted} runs were merged unchanged."
+      },
+      "source": {
+        "name": "Propose better work",
+        "text": "At most {target} of the next {span} proposals from this source ({source}) are declined or discarded.",
+        "baseline": "When it was set: {value} of its last {counted} proposals declined or discarded.",
+        "progress": "{counted} of {span} proposals so far, {value} of them declined or discarded.",
+        "result": "{value} of {counted} proposals were declined or discarded."
+      },
+      "nudges": {
+        "name": "Need fewer follow-up orders",
+        "text": "A median of at most {target} follow-up orders per run over the next {span} runs.",
+        "baseline": "When it was set: a median of {value} over the last {counted} runs.",
+        "progress": "{counted} of {span} runs so far, with a median of {value}.",
+        "progress_none": "{counted} of {span} runs so far.",
+        "result": "The median over {counted} runs was {value}."
+      }
+    },
+    "record": {
+      "title": "What it knows about its work",
+      "cells": "By kind of work",
+      "empty": "No run has come to an end here yet, so there is nothing to count.",
+      "run_one": "1 run",
+      "runs": "{n} runs",
+      "outcome": {
+        "clean": "{n} merged unchanged",
+        "corrected": "{n} merged after you changed it",
+        "closed": "{n} closed or rejected",
+        "failed": "{n} failed",
+        "declined": "{n} declined by the agent"
+      },
+      "progress": {
+        "too_few": "Too few runs to say whether it is getting better: {settled} of the {needed} needed.",
+        "better": "Getting better: {recent} of the last {of} runs merged unchanged, {before} of the {of} before.",
+        "worse": "Getting worse: {recent} of the last {of} runs merged unchanged, {before} of the {of} before.",
+        "same": "No change: {recent} of the last {of} runs merged unchanged, {before} of the {of} before."
+      },
+      "nudges": "follow-up orders per run, median: {value}",
+      "mastered": "mastered",
+      "mastered_title": "At least four of its last five runs were merged unchanged. {name} starts other kinds of work first.",
+      "sources": "Where the proposals come from",
+      "sources_empty": "No proposal has been written here yet.",
+      "source": {
+        "started": "started: {n}",
+        "declined": "declined by the agent: {n}",
+        "discarded": "discarded by you: {n}",
+        "merged": "merged: {n}"
+      },
+      "rest": "Resting since {since}: its last {n} proposals were declined or discarded (declined: {declined}, discarded: {discarded}). Until {until} {name} starts none of its proposals by itself. You can still approve them."
     }
   }
 }

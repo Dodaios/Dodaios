@@ -87,9 +87,18 @@ describe("folio strings", () => {
     const known = new Set([
       "name", "detail", "when", "what", "seat", "n", "total", "project", "commits", "threads", "days", "repo", "now",
       "merged", "settled", "clean", "number", "checks", "level", "provider", "trigger", "passes", "fails", "origin",
+      // Goals and the record: every number is a count that the page fills in.
+      "next", "target", "span", "source", "value", "counted", "recent", "before", "of", "needed", "since", "until",
+      "declined", "discarded",
     ]);
     for (const [key, text] of source) {
       for (const token of placeholders(text)) expect(known.has(token.slice(1, -1)), `${key}: ${token}`).toBe(true);
+    }
+  });
+
+  it("no string shows a percentage: what Folio knows is said in counts", () => {
+    for (const [lang, , chunk] of LANGS) {
+      for (const [key, text] of leaves(chunk)) expect(String(text), `${lang} ${key}`).not.toMatch(/[%％]/);
     }
   });
 
@@ -105,7 +114,14 @@ describe("folio strings", () => {
       "folio.loop.": ["observe", "hypothesize", "experiment", "verify", "learn"],
       "folio.stage.": ["worktree", "coding", "judging", "critic", "pushing", "review", "landing", "done"],
       "folio.journal.kind.": ["nudge", "answer", "judge", "critic", "review"],
-      "folio.outcome.": ["merged", "closed", "failed", "stopped", "rejected", "discarded"],
+      "folio.outcome.": ["merged", "closed", "failed", "declined", "stopped", "rejected", "discarded"],
+      "folio.goals.state.": ["open", "met", "missed"],
+      "folio.goals.level.": ["name", "text", "baseline", "progress", "result"],
+      "folio.goals.source.": ["name", "text", "baseline", "progress", "result"],
+      "folio.goals.nudges.": ["name", "text", "baseline", "progress", "progress_none", "result"],
+      "folio.record.outcome.": ["clean", "corrected", "closed", "failed", "declined"],
+      "folio.record.progress.": ["too_few", "better", "worse", "same"],
+      "folio.record.source.": ["started", "declined", "discarded", "merged"],
       "folio.diff.status.": ["added", "modified", "deleted", "renamed"],
       "folio.review.": ["empty", "empty_mode1", "empty_mode3", "approve", "approve_local", "reject_confirm", "reject_confirm_local"],
       "folio.project.": ["chosen_active", "chosen_quiet", "yours_on", "yours_off"],
