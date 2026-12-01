@@ -370,7 +370,6 @@ from dodaios.ui.web.agentic_ide_routes.workspace_files import (
     _WORKSPACE_HEX_PREVIEW_BYTES,
     _WORKSPACE_PREVIEW_MAX_CHARS,
     _editor_location,
-    _grant_outside_file,
     _launch_target,
     _launch_terminal_target,
     _printed_path,

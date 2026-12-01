@@ -189,8 +189,8 @@ def jarvis_seat(config: Any) -> Seat:
     seat = _lead_session_seat()
     if seat is not None:
         return seat
+    from dodaios.brain.task_seats import subscription_seat
     from dodaios.core.model_selection import worker_selection
-    from dodaios.core.task_agent import subscription_seat
 
     selection = worker_selection(config)
     if selection is not None:
@@ -336,7 +336,7 @@ def subscription_twin(seat: Seat) -> Seat | None:
         return None
     from dodaios.agent_chat.catalog import provider_row
     from dodaios.brain.background_policy import login_state, subscription_capable
-    from dodaios.core.task_agent import subscription_seats
+    from dodaios.brain.task_seats import subscription_seats
 
     own = provider_row(seat.provider)
     if own is None:

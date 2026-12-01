@@ -41,3 +41,78 @@ The pieces:
 The voice path is untouched: nothing here subscribes to the event bus, and
 nothing on the voice critical path imports this package (AP-9).
 """
+
+from typing import TYPE_CHECKING, Any
+
+from dodaios import lazy_attr, lazy_names
+
+__all__ = [
+    "HEADER_NAME",
+    "NoSuchSession",
+    "SessionBusy",
+    "brain_manager",
+    "claude_code_models",
+    "cli_installed",
+    "default_permission",
+    "lead_session",
+    "lead_session_id",
+    "load_settings",
+    "normalize_effort",
+    "provider_row",
+    "read_opencode_models",
+    "resolve_runner",
+    "rows_for",
+    "service_from_state",
+    "session_runner",
+    "shown_text",
+    "society_mode_supported",
+]
+
+if TYPE_CHECKING:
+    from dodaios.agent_chat.app_service import service_from_state
+    from dodaios.agent_chat.catalog import claude_code_models, provider_row, rows_for
+    from dodaios.agent_chat.dodaios_harness import HEADER_NAME
+    from dodaios.agent_chat.effort import normalize_effort
+    from dodaios.agent_chat.events import shown_text
+    from dodaios.agent_chat.lead import lead_session, lead_session_id
+    from dodaios.agent_chat.permissions import default_permission, society_mode_supported
+    from dodaios.agent_chat.proactive_settings import load_settings
+    from dodaios.agent_chat.runner_brain import brain_manager
+    from dodaios.agent_chat.runner_cli.base import cli_installed
+    from dodaios.agent_chat.runner_cli.opencode import read_opencode_models
+    from dodaios.agent_chat.service import (
+        NoSuchSession,
+        SessionBusy,
+        resolve_runner,
+        session_runner,
+    )
+
+_LAZY: dict[str, str] = {
+    "HEADER_NAME": "dodaios_harness",
+    "NoSuchSession": "service",
+    "SessionBusy": "service",
+    "brain_manager": "runner_brain",
+    "claude_code_models": "catalog",
+    "cli_installed": "runner_cli.base",
+    "default_permission": "permissions",
+    "lead_session": "lead",
+    "lead_session_id": "lead",
+    "load_settings": "proactive_settings",
+    "normalize_effort": "effort",
+    "provider_row": "catalog",
+    "read_opencode_models": "runner_cli.opencode",
+    "resolve_runner": "service",
+    "rows_for": "catalog",
+    "service_from_state": "app_service",
+    "session_runner": "service",
+    "shown_text": "events",
+    "society_mode_supported": "permissions",
+}
+
+
+def __getattr__(name: str) -> Any:
+    return lazy_attr(__name__, _LAZY, name)
+
+
+def __dir__() -> list[str]:
+    return lazy_names(__name__, _LAZY)

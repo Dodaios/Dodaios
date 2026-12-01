@@ -120,7 +120,7 @@ class BackgroundTray:
 def open_desktop_app() -> bool:
     """Start the desktop app; it takes over from the running service."""
     try:
-        from dodaios.core.background_service import _source_root
+        from dodaios.core.background_service import source_root
         from dodaios.core.instance import current_instance
         from dodaios.ui.relauncher import (
             build_launch_command,
@@ -133,7 +133,7 @@ def open_desktop_app() -> bool:
         # The service itself runs windowless (pythonw on Windows), so its own
         # interpreter is the right one for the window app too.
         argv = build_launch_command(sys.executable)
-        cwd = restart_workdir(_source_root())
+        cwd = restart_workdir(source_root())
         env = mark_desktop_spawn(current_instance().environ(fresh_user_env()))
         spawn_detached(argv, cwd=cwd, env=env)
         logger.info("background: started the desktop app ({}) to take over", argv[0])

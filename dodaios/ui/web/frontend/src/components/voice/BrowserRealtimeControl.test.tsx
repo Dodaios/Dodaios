@@ -33,7 +33,7 @@ const fakes = vi.hoisted(() => ({
     onInputLevel?: (level: number) => void;
     onStatus?: (status: string, payload: Record<string, unknown>) => void;
   },
-  options: null as null | { requiresWebRtcOffer?: boolean; browserAudio?: boolean },
+  options: null as null | { requiresWebRtcOffer?: boolean; browserAudio?: boolean; ringbackVolume?: number },
 }));
 
 vi.mock("@/lib/realtimeAudioPreparation", () => ({ registerRealtimeAudioPreparation: fakes.prepareAudio }));
@@ -407,6 +407,17 @@ describe("BrowserRealtimeControl", () => {
     } finally {
       visibility.mockRestore();
     }
+  });
+
+  it.each([0, 0.6])("passes a desktop request's own ringback volume (%s)", async volume => {
+    fakes.browserAudio = true;
+    render(<BrowserRealtimeControl controlOnly />);
+    act(() => useEventStore.getState().pushEvent({
+      id: "explicit-call", name: "BrowserVoiceRequested", ts: Date.now(),
+      payload: { action: "start", request_id: "call-attempt", ringback_volume: volume },
+    }));
+    await waitFor(() => expect(fakes.connect).toHaveBeenCalledOnce());
+    expect(fakes.options?.ringbackVolume).toBe(volume);
   });
 
   it("handles the latest stop and a second wake without replaying the first", async () => {

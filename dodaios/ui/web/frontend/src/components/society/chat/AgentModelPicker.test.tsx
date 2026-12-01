@@ -424,7 +424,7 @@ test("hidden OpenCode models remain selectable through search and a reopened men
 
 test.each([
   ["kimi", "kimi-cli"], ["cursor", "cursor-cli"], ["opencode", "opencode-cli"],
-  ["glm", "glm-cli"], ["deepseek-harness", "dsh-cli"],
+  ["glm", "glm-cli"], ["deepseek-harness", "dsh-cli"], ["devin", "devin-cli"],
 ] as const)("%s can use its CLI account without a published model list", async (id, runner) => {
   extraProviders = [provider(id, { runner, cli_installed: true, curated_models: [], default_model: "", effort_levels: [], default_effort: "" })];
   mount(); await open(); show(id);

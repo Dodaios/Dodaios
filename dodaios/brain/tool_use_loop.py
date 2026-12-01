@@ -21,16 +21,29 @@ from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 from uuid import UUID, uuid4
 
+# ``X as X`` keeps a name importable from here: the guards of
+# ``tool_use_loop_guards`` read it through this module, so a patch of
+# ``tool_use_loop.<name>`` still takes effect.
 from dodaios.brain.cu_gate import (
-    CU_BLOCKED_MODEL_FEEDBACK,
+    CU_BLOCKED_MODEL_FEEDBACK as CU_BLOCKED_MODEL_FEEDBACK,
+)
+from dodaios.brain.cu_gate import (
     CU_VEHICLE_TOOL_NAMES,
-    llm_computer_use_allowed,
+)
+from dodaios.brain.cu_gate import (
+    llm_computer_use_allowed as llm_computer_use_allowed,
 )
 from dodaios.brain.spawn_gate import (
     is_spawn_vehicle_call,
-    llm_spawn_allowed,
-    names_spawn_vehicle,
-    spawn_blocked_feedback,
+)
+from dodaios.brain.spawn_gate import (
+    llm_spawn_allowed as llm_spawn_allowed,
+)
+from dodaios.brain.spawn_gate import (
+    names_spawn_vehicle as names_spawn_vehicle,
+)
+from dodaios.brain.spawn_gate import (
+    spawn_blocked_feedback as spawn_blocked_feedback,
 )
 from dodaios.core.bounded_json import bound_json
 from dodaios.core.protocols import (
@@ -61,6 +74,7 @@ from .loop_control import (
 from .streaming import StreamingAggregate, aggregate, aggregate_with_consumer
 from .tool_call_recovery import extract_leaked_tool_calls
 from .tool_shortlist import FIND_TOOLS_NAME
+from .tool_use_loop_guards import _GuardsMixin, _RunState, _Step
 
 # Central backstop for tool-output bloat: no tool result may exceed this many
 # chars in the tool-role message fed back to the brain. Individual tools should
@@ -665,7 +679,7 @@ def _is_stt_hallucinated(tool_name: str, args: Any) -> tuple[bool, str]:
     return False, ""
 
 
-class ToolUseLoop:
+class ToolUseLoop(_GuardsMixin):
     """Loop until no more tool calls are pending or the budget is exhausted."""
 
     def __init__(
@@ -1045,13 +1059,7 @@ class ToolUseLoop:
         current_messages = list(messages)
         tools_payload = self._tool_schemas()
         final_agg = StreamingAggregate()
-        ack_attempted = False
         loop_started = time.monotonic()
-        deadline_forced = False
-        seen_call_ids: set[str] = set()
-        tool_log: list[ToolRecord] = []
-        verify_rounds = 0
-        round_no = 0
 
         def _progress() -> None:
             # Stall-timeout heartbeat (see ``on_progress`` in the docstring).
@@ -1065,154 +1073,38 @@ class ToolUseLoop:
         def _delta_progress(_delta: object) -> None:
             _progress()
 
+        st = _RunState(
+            tid=tid,
+            user_utterance=user_utterance,
+            intent_level=intent_level,
+            evidence_required_tool=evidence_required_tool,
+            text_consumer=text_consumer,
+            ack_emitter=ack_emitter,
+            reply_language=reply_language,
+            conversation_language=conversation_language,
+            voice_confirm=voice_confirm,
+            progress=_progress,
+            delta_progress=_delta_progress,
+            loop_started=loop_started,
+            messages=current_messages,
+            tools_payload=tools_payload,
+            final_agg=final_agg,
+        )
+
         while True:
-            # A message the person sent while this turn was running joins the
-            # NEXT round as their own words. It must not touch tools_payload or
-            # deadline_forced: steering continues the job, it does not end it.
-            pending = self._drain_steer()
-            if pending:
-                self._append_steer(current_messages, pending)
-                log.info("tool_use_loop: %d steer message(s) folded in", len(pending))
-            round_no += 1
-            await self._phase(PHASE_GATHER, f"round {round_no}")
-            if self._surface_changed:
-                self._surface_changed = False
-                # Only while tools are still on offer: a round that was forced
-                # tool-less (deadline, final answer) must stay that way.
-                if tools_payload:
-                    tools_payload = self._tool_schemas()
+            await self._begin_round(st)
+            agg = await self._model_round(st)
+            self._recover_leaked_calls(st, agg)
+            duplicate_only_round = self._drop_duplicate_calls(st, agg)
+            self._accumulate_round(st, agg)
 
-            req = BrainRequest(
-                messages=tuple(current_messages),
-                tools=tuple(tools_payload),
-                system=self._system_prompt,
-                max_tokens=self._max_tokens,
-                stream=True,
-                reasoning_effort=self._reasoning_effort,
-            )
-            stream = self._brain.complete(req)
-            if text_consumer is not None:
-                agg = await aggregate_with_consumer(
-                    stream,
-                    text_consumer,
-                    delta_consumer=_delta_progress,
-                )
-            else:
-                agg = await aggregate(stream)
-            # A model round finished — the brain is alive and working. Reset the
-            # pipeline's no-progress deadline before the (possibly long) tool
-            # execution + next round so a slow-but-working turn is not cut off.
-            _progress()
-
-            # Some providers occasionally serialize a function call into the
-            # response text instead of emitting a structured tool-call delta.
-            # Rehydrate only explicit call envelopes, then continue through the
-            # normal executor, risk, confirmation, telemetry, and synthesis
-            # path. This is shared by native, plugin, skill, and MCP tools.
-            if not deadline_forced and tools_payload:
-                # The offered schemas let chat-template markup (Qwen
-                # ``<tool_call>``, Mistral ``[TOOL_CALLS]``) be recovered for
-                # the tools that really exist this round.
-                recovered_calls = extract_leaked_tool_calls(agg.text, tools_payload)
-                if recovered_calls:
-                    structured_signatures = {
-                        _tool_call_signature(call) for call in agg.tool_calls
-                    }
-                    recovered_calls = [
-                        call
-                        for call in recovered_calls
-                        if _tool_call_signature(call) not in structured_signatures
-                    ]
-                    log.warning(
-                        "tool_use_loop: recovered %d text-serialized tool call(s): %s",
-                        len(recovered_calls),
-                        ", ".join(call["name"] for call in recovered_calls),
-                    )
-                    agg.tool_calls.extend(recovered_calls)
-                    agg.text = ""
-                    if agg.tool_calls:
-                        agg.finish_reason = "tool_use"
-
-            duplicate_only_round = False
-            if agg.tool_calls:
-                had_tool_calls = True
-                unique_calls: list[dict[str, Any]] = []
-                for call in agg.tool_calls:
-                    call_id = str(call.get("id") or "")
-                    if call_id and call_id in seen_call_ids:
-                        log.warning(
-                            "tool_use_loop: skipped duplicate tool-call id %s",
-                            call_id,
-                        )
-                        continue
-                    if call_id:
-                        seen_call_ids.add(call_id)
-                    unique_calls.append(call)
-                agg.tool_calls = unique_calls
-                duplicate_only_round = had_tool_calls and not unique_calls
-
-            # Accumulate final text
-            if agg.text:
-                final_agg.text += agg.text
-            final_agg.finish_reason = agg.finish_reason
-            for k, v in agg.usage.items():
-                final_agg.usage[k] = final_agg.usage.get(k, 0) + int(v)
-
-            # Budget tracking
-            self._budget.record_turn(
-                tokens_in=agg.usage.get("input_tokens", 0),
-                tokens_out=agg.usage.get("output_tokens", 0),
-            )
-
-            # A repeated call was already executed in an earlier model round.
-            # Suppressing it is correct, but treating the now-empty call list
-            # as a completed answer would return silence. Give the provider one
-            # final tool-less round over the existing result instead.
-            if duplicate_only_round and not deadline_forced:
-                log.warning(
-                    "tool_use_loop: duplicate-only round; forcing final "
-                    "tool-less synthesis"
-                )
-                deadline_forced = True
-                tools_payload = []
-                current_messages.append(
-                    BrainMessage(role="user", content=_DUPLICATE_CALL_FINAL_DIRECTIVE)
-                )
+            if duplicate_only_round and not st.deadline_forced:
+                self._force_duplicate_final(st)
                 continue
 
-            # No tool calls → the answer is written. Before it stands: did
-            # the person say something else while we worked, and does the
-            # answer hold against what actually ran?
+            # No tool calls -> the answer is written (see ``_settle_answer``).
             if not agg.tool_calls:
-                late = self._drain_steer()
-                if late:
-                    self._append_steer(current_messages, late)
-                    continue
-                outcome = await self._run_verify(
-                    user_utterance or _last_user_text(current_messages),
-                    final_agg.text,
-                    tuple(tool_log),
-                    attempt=verify_rounds,
-                    blocked=deadline_forced,
-                )
-                if outcome is not None and not outcome.accepted and outcome.instruction:
-                    verify_rounds += 1
-                    log.info(
-                        "tool_use_loop: verification asked for a revision (%d/%d)",
-                        verify_rounds,
-                        self._control.max_verify if self._control else 0,
-                    )
-                    current_messages.append(
-                        BrainMessage(role="assistant", content=agg.text)
-                    )
-                    current_messages.append(
-                        BrainMessage(
-                            role="user", content=_VERIFY_DIRECTIVE + outcome.instruction
-                        )
-                    )
-                    # The revision IS the answer: the draft was already closed
-                    # into its own block by the verify phase hook.
-                    final_agg.text = ""
+                if await self._settle_answer(st, agg) is _Step.CONTINUE:
                     continue
                 break
 
@@ -1220,704 +1112,683 @@ class ToolUseLoop:
             # ``tools_payload = []`` a well-behaved provider cannot emit tool
             # calls anymore; if one hallucinates a call anyway, stop here
             # rather than looping on a dead deadline.
-            if deadline_forced:
+            if st.deadline_forced:
                 log.warning(
                     "tool_use_loop: provider emitted a tool call in the "
                     "deadline-forced tool-less round — ending the turn"
                 )
                 break
 
-            # Budget exhausted before executing this round's calls → skip them
-            # and force ONE final tool-less answer round over the evidence
-            # already gathered (see _BUDGET_FINAL_DIRECTIVE). The unexecuted
-            # calls are deliberately NOT appended to the history, so the
-            # provider never waits for tool results that will not come.
             if self._budget.exceeded():
-                log.warning(
-                    "IterationBudget exhausted: %s — forcing a final "
-                    "tool-less answer round",
-                    self._budget.snapshot(),
-                )
-                final_agg.finish_reason = "budget_exceeded"
-                deadline_forced = True
-                tools_payload = []
-                current_messages.append(
-                    BrainMessage(role="user", content=_BUDGET_FINAL_DIRECTIVE)
-                )
+                self._force_budget_final_before_tools(st)
                 continue
 
-            # Pre-execution acknowledgment (perceived-latency pattern). Fires
-            # exactly once per turn, on the first iteration that has tool
-            # calls. Done after both early-exit checks so we never ack for a
-            # tool that won't actually run. The emitter is responsible for
-            # skip-list filtering and template selection.
-            if ack_emitter is not None and not ack_attempted:
-                ack_attempted = True
-                first_call = agg.tool_calls[0]
-                first_name = first_call.get("name", "") or ""
-                # Normalize to the registered name so the caller's skip-list /
-                # template selection (keyed on registered names) still matches
-                # when the model used the other separator spelling.
-                _, first_name = self._resolve_tool(first_name)
-                first_input = first_call.get("input", {}) or {}
-                if not isinstance(first_input, dict):
-                    first_input = {}
-                _, first_name, first_input = self._reroute_music_tool(
-                    None, first_name, first_input, user_utterance
-                )
-                try:
-                    await ack_emitter(first_name, first_input)
-                except Exception as exc:  # noqa: BLE001 — emitter must never block tool execution
-                    log.warning("ack_emitter failed: %s", exc)
-
+            await self._ack_first_call(st, agg)
             await self._phase(
                 PHASE_ACT,
                 ", ".join(str(tc.get("name") or "") for tc in agg.tool_calls[:3]),
             )
+            self._append_assistant_turn(st, agg)
 
-            # Add assistant turn with tool-calls to the message history
-            # (for providers that expect role=assistant with tool_calls)
-            assistant_content: list[dict[str, Any]] = []
-            if agg.text:
-                assistant_content.append({"type": "text", "text": agg.text})
-            for tc in agg.tool_calls:
-                tool_use_part: dict[str, Any] = {
-                    "type": "tool_use",
-                    "id": tc.get("id", f"call_{uuid4().hex[:8]}"),
-                    "name": tc.get("name", ""),
-                    "input": tc.get("input", {}),
-                }
-                # Gemini 3 thinking models require their functionCall
-                # thought_signature back VERBATIM when the call is replayed
-                # in history (400 INVALID_ARGUMENT otherwise). Providers that
-                # never emit the key are unaffected.
-                if tc.get("thought_signature"):
-                    tool_use_part["thought_signature"] = tc["thought_signature"]
-                assistant_content.append(tool_use_part)
-            current_messages.append(BrainMessage(
-                role="assistant",
-                content=assistant_content if assistant_content else agg.text,
-            ))
-
-            # Execute tools
-            suppress_output: str | None = None
-            # Held back until the whole round is done: a canned line may only
-            # end the turn when nothing else in it produced a result.
-            meta_debug_ack: str | None = None
-            unknown_tool_requested = False
-            # Independent reads of one round run together (see
-            # ``_parallel_read_run``); everything else keeps model order, and a
-            # read that follows an action starts only once that action is done.
-            round_calls = list(agg.tool_calls)
-            prefetched: dict[int, tuple[str, asyncio.Task[Any]]] = {}
-            round_lang = resolve_output_language(
-                reply_language, "unknown", user_utterance,
-                conversation_language=conversation_language,
-            )
-
-            def _exec_tool(
-                tool_obj: Any, args_in: Any, lang: str, why: str = agg.text or ""
-            ) -> Awaitable[Any]:
-                return self._executor.execute(
-                    tool_obj, args_in,
-                    # A turn whose text the application composed (a
-                    # continuation with delegated results) names the
-                    # person's own request for the tools' checks.
-                    user_utterance=str(
-                        self._tool_context.get("person_request") or user_utterance
-                    ),
-                    config_snapshot={
-                        **self._tool_context,
-                        "output_language": lang,
-                        "voice_confirm": voice_confirm,
-                    },
-                    trace_id=tid,
-                    # Session-Decision-Log: the model's natural-language text
-                    # emitted alongside this tool call IS the "why". Captured
-                    # for free (no extra call); the executor redacts + caps it.
-                    rationale=why,
-                )
-
-            async def _timed_read(tool_obj: Any, args_in: Any, lang: str) -> Any:
-                try:
-                    return await asyncio.wait_for(
-                        _exec_tool(tool_obj, args_in, lang), _PARALLEL_READ_TIMEOUT_S
-                    )
-                except TimeoutError:
-                    log.warning(
-                        "tool_use_loop: parallel read %s abandoned after %ss",
-                        getattr(tool_obj, "name", "tool"), _PARALLEL_READ_TIMEOUT_S,
-                    )
-                    return ToolResult(
-                        success=False,
-                        output=None,
-                        error=(
-                            f"{getattr(tool_obj, 'name', 'tool')} did not answer within "
-                            f"{int(_PARALLEL_READ_TIMEOUT_S)}s and was abandoned."
-                        ),
-                    )
-
-            def _start_read_run(
-                start: int,
-                calls: list[dict[str, Any]] = round_calls,
-                lang: str = round_lang,
-                early: dict[int, tuple[str, asyncio.Task[Any]]] = prefetched,
-            ) -> None:
-                run: list[tuple[int, Any, str, Any]] = []
-                for j in range(start, len(calls)):
-                    picked = self._parallel_read_candidate(
-                        calls[j], user_utterance, intent_level,
-                        evidence_required_tool,
-                    )
-                    if picked is None:
-                        break
-                    run.append((j, *picked))
-                if len(run) < 2:
-                    return
-                for j, tool_obj, name_obj, args_obj in run:
-                    task = asyncio.ensure_future(_timed_read(tool_obj, args_obj, lang))
-                    # Never leave an unretrieved exception behind if the round
-                    # ends before this result is consumed.
-                    task.add_done_callback(
-                        lambda t: t.cancelled() or t.exception()
-                    )
-                    early[j] = (name_obj, task)
-
-            for call_index, tc in enumerate(round_calls):
-                if call_index not in prefetched:
-                    _start_read_run(call_index)
-                tool_name = tc.get("name", "")
-                tool_args = tc.get("input", {})
-                call_id = tc.get("id", "")
-                final_agg.tool_calls.append(dict(tc))
-                # Wave 2: reset per tool-call so a guard/refusal branch on a
-                # later iteration cannot reuse a stale executor result when we
-                # check for image artifacts below.
-                result = None
-
-                # Separator-tolerant resolution: from here on ``tool_name`` is
-                # the REGISTERED name (guards, telemetry, executed_tool_names
-                # and the tool-result message all key on it); the raw model
-                # spelling stays in ``final_agg.tool_calls`` above.
-                tool, tool_name = self._resolve_tool(tool_name)
-                tool, tool_name, tool_args = self._reroute_music_tool(
-                    tool, tool_name, tool_args, user_utterance
-                )
-                stt_blocked, stt_reason = (
-                    _is_stt_hallucinated(tool_name, tool_args)
-                    if tool is not None else (False, "")
-                )
-                if (
-                    tool is not None
-                    and _is_instructional_question(user_utterance)
-                    and _is_side_effect_tool(tool)
-                ):
-                    log.info(
-                        "tool_use_loop: side-effect tool '%s' blocked for a how-to question",
-                        tool_name,
-                    )
-                    await self._publish_guard_denied(
-                        tool_name,
-                        "guard: how-to question — side-effect tool not executed",
-                        tid,
-                    )
-                    tool_result_payload = {
-                        "success": False,
-                        "output": None,
-                        "error": (
-                            "Tool not executed: the user is asking a how-to or "
-                            "explanation question. Answer directly with the "
-                            "appropriate short instructions. Do not run any "
-                            "app, shell, harness, or computer-use action."
-                        ),
-                    }
-                elif (
-                    tool is not None
-                    and _is_self_identification(user_utterance)
-                    and _is_side_effect_tool(tool)
-                ):
-                    log.info(
-                        "tool_use_loop: side-effect tool '%s' blocked for self-identification",
-                        tool_name,
-                    )
-                    await self._publish_guard_denied(
-                        tool_name,
-                        "guard: self-identification turn — side-effect tool not executed",
-                        tid,
-                    )
-                    tool_result_payload = {
-                        "success": False,
-                        "output": None,
-                        "error": (
-                            "Tool not executed: the user is introducing "
-                            "themselves (name, salutation, or pronouns). Reply "
-                            "with a short, friendly acknowledgement (1-2 "
-                            "sentences max). The Curator extracts the facts "
-                            "automatically in the background and persists them "
-                            "to USER.md — you must NOT manually edit USER.md, "
-                            "spawn a worker, or invoke a shell."
-                        ),
-                    }
-                elif tool is None:
-                    # AD-OE6 anti-silence: the model named a tool that is not in
-                    # the router tool set (e.g. the prompt advertised a tool that
-                    # was missing from ROUTER_TOOLS). Feed the error back AND set
-                    # a spoken fallback so the turn never ends in silence — the
-                    # historical "action command -> empty -> user hears nothing"
-                    # failure (BUG-007/016/020/028 class). With the ROUTER_TOOLS
-                    # fix this should be rare, but never silent again.
-                    log.warning(
-                        "tool_use_loop: tool '%s' not in the router tool set — "
-                        "anti-silence fallback instead of an empty response", tool_name,
-                    )
-                    await self._publish_guard_denied(
-                        tool_name,
-                        "unknown tool name — not in this turn's tool set "
-                        "(model-invented or gated off this turn)",
-                        tid,
-                    )
-                    # Name what IS available: a scheduled turn whose system
-                    # prompt advertises skills/CLIs it was not granted recovers
-                    # from "run-skill is not here" only if it learns what is
-                    # (BUG-212 — the briefing ended on the fallback phrase).
-                    available = (
-                        ", ".join(sorted(n for n in self._tools if n not in self._hidden))
-                        or "none"
-                    )
-                    tool_result_payload = {
-                        "error": (
-                            f"Tool '{tool_name}' is not available in this turn. "
-                            f"Available tools: {available}. Continue with those "
-                            "and answer from what they return."
-                        ),
-                    }
-                    unknown_tool_requested = True
-                elif (
-                    is_spawn_vehicle_call(tool_name, tool_args)
-                    and _is_meta_debug_intent(user_utterance)
-                    # A turn that names the vehicle out loud ("spawn an agent
-                    # that finds out why the fallback fired") is a delegation
-                    # request, not meta-conversation. The explicit-delegation
-                    # gate below stays the authority on whether it may run;
-                    # this guard only stops the model from delegating a
-                    # conversation the user wanted answered. ``names_spawn_
-                    # vehicle`` is the pure form of that test — calling
-                    # ``llm_spawn_allowed`` here would consume the offer window
-                    # a second time in the same turn.
-                    and not names_spawn_vehicle(user_utterance)
-                ):
-                    log.info(
-                        "tool_use_loop: spawn_worker blocked for a meta/debug utterance"
-                    )
-                    await self._publish_guard_denied(
-                        tool_name,
-                        "guard: meta/debug utterance — spawn_worker not executed",
-                        tid,
-                    )
-                    # Asking the LLM to "answer directly and concretely" via a
-                    # tool_result error message turned out to be unreliable —
-                    # Gemini Flash regularly ignores the instruction, the
-                    # outer loop never produces a text chunk, and Brain-Stream
-                    # times out after 40s with nothing in `final_agg.text`.
-                    # The user then hears silence ("listens, thinks, listens
-                    # again, never speaks").
-                    #
-                    # The Meta-Debug verdict is already deterministic and
-                    # high-precision (intent classifier matched the utterance
-                    # against a curated keyword set). Short-circuit the loop
-                    # with a neutral acknowledgement so the user always hears
-                    # *something*, and let the LLM weigh in next turn instead
-                    # of stalling this one.
-                    #
-                    # Only ever a LAST resort: parked here and applied after
-                    # the round (see below), because it ends the turn — and it
-                    # used to do so even when another call in the same round
-                    # had already succeeded, throwing that work away.
-                    meta_debug_ack = _meta_debug_ack_phrase(
-                        user_utterance, reply_language, conversation_language
-                    )
-                    tool_result_payload = {
-                        "success": False,
-                        "blocked": True,
-                        "output": None,
-                        "error": (
-                            "spawn_worker was not executed: the user is talking "
-                            "about Dodaios/provider/transcript behavior. Answer "
-                            "directly and concretely; no delegation, no "
-                            "confirmation phrase."
-                        ),
-                    }
-                elif (
-                    is_spawn_vehicle_call(tool_name, tool_args)
-                    and not llm_spawn_allowed(user_utterance)
-                ):
-                    # Explicit-delegation gate (maintainer mandate 2026-07-18):
-                    # an LLM-chosen spawn runs ONLY when the user's own turn
-                    # asks for an agent (or confirms an offer one turn later).
-                    # Deterministic enforcement — the SPAWN-CRITERIA prompt and
-                    # the tool description alone failed to stop conversational
-                    # auto-spawns repeatedly. See dodaios/brain/spawn_gate.py.
-                    log.info(
-                        "tool_use_loop: %s blocked — no explicit delegation "
-                        "request in the user turn", tool_name,
-                    )
-                    await self._publish_guard_denied(
-                        tool_name,
-                        "guard: no explicit delegation request — spawn not executed",
-                        tid,
-                    )
-                    # ``blocked`` marks a POLICY decision, never a broken tool.
-                    # Two readers, both real: the MODEL sees it in the tool
-                    # result JSON below and can tell "not permitted" from
-                    # "broken" (a broken tool is worth retrying, a gated one
-                    # never is), and the realtime bridge sets the same flag so
-                    # its voice layer skips the block when it composes the
-                    # turn's spoken outcome. The error text itself is addressed
-                    # to the model and must never be read out (live forensic
-                    # 2026-08-20 13:41:24 — a block became the spoken result of
-                    # the turn and buried the real reason from an earlier call).
-                    tool_result_payload = {
-                        "success": False,
-                        "blocked": True,
-                        "output": None,
-                        "error": spawn_blocked_feedback(user_utterance),
-                    }
-                elif (
-                    tool_name in CU_VEHICLE_TOOL_NAMES
-                    and not llm_computer_use_allowed(user_utterance)
-                ):
-                    # Explicit-desktop gate (live incident 2026-07-21 11:36):
-                    # a pure knowledge question delegated by realtime was
-                    # answered by physically googling in the user's browser.
-                    # An LLM-chosen computer_use runs ONLY when the user's own
-                    # turn asks for an on-screen action (or the conversation is
-                    # still inside a recent desktop episode). Deterministic —
-                    # the tool description alone is advice, not enforcement
-                    # (spawn-gate lesson). See dodaios/brain/cu_gate.py.
-                    log.info(
-                        "tool_use_loop: computer_use blocked — no explicit "
-                        "desktop request in the user turn"
-                    )
-                    await self._publish_guard_denied(
-                        tool_name,
-                        "guard: no explicit desktop request — "
-                        "computer_use not executed",
-                        tid,
-                    )
-                    tool_result_payload = {
-                        "success": False,
-                        "blocked": True,
-                        "output": None,
-                        "error": CU_BLOCKED_MODEL_FEEDBACK,
-                    }
-                elif stt_blocked:
-                    # Arg sanity guard: the tool args look like a Whisper
-                    # hallucination (ad outro, copyright string, overly long app name).
-                    # Do NOT execute the tool; the LLM gets a structured error
-                    # and should ask the user again.
-                    log.info(
-                        "tool_use_loop: STT-hallucination guard blocked %s — %s",
-                        tool_name, stt_reason,
-                    )
-                    await self._publish_guard_denied(
-                        tool_name,
-                        f"guard: STT-hallucination suspect args — {stt_reason}",
-                        tid,
-                    )
-                    tool_result_payload = {
-                        "success": False,
-                        "blocked": True,
-                        "output": None,
-                        "error": (
-                            f"Tool '{tool_name}' NOT executed: {stt_reason}. "
-                            f"Likely an STT misheard word. Answer the user "
-                            f"with a short follow-up question (max 1 sentence) "
-                            f"instead of calling the tool again with the same value."
-                        ),
-                    }
-                elif _should_block_action_as_research(
-                    tool, tool_name, user_utterance, intent_level,
-                    evidence_required_tool,
-                ):
-                    # Intent sanity guard: the user used a research keyword but
-                    # the LLM still wants to fire an action tool (CLI or MCP)
-                    # against the connected system. This is almost always a wrong
-                    # choice (user wants info *about* Supabase, not to query their DB).
-                    # Instead of executing → tool result with redirect hint;
-                    # the LLM corrects itself in the next turn.
-                    log.info(
-                        "tool_use_loop: action tool '%s' blocked on research intent "
-                        "(intent_level=%s) — LLM redirected to search_web",
-                        tool_name, intent_level,
-                    )
-                    await self._publish_guard_denied(
-                        tool_name,
-                        "guard: research intent — action tool redirected to search_web",
-                        tid,
-                    )
-                    tool_result_payload = {
-                        "success": False,
-                        "blocked": True,
-                        "output": None,
-                        "error": (
-                            f"Tool '{tool_name}' was not executed: the utterance "
-                            f"'{user_utterance[:120]}' sounds like research (info "
-                            f"*about* a topic), not an action on the connected "
-                            f"system. Use search_web instead for general research. "
-                            f"Action tools (cli_* and MCP) are only meant for "
-                            f"targeted operations on your own resources, e.g. "
-                            f"'list my projects'."
-                        ),
-                    }
-                else:
-                    # Stamp the turn's resolved output language so deterministic
-                    # tool readbacks (computer_use "On it"/"Done") speak the
-                    # conversation's language instead of re-deriving it from the
-                    # bare utterance — a lone "Now" must not flip a German turn
-                    # to English (forensic 2026-06-18). One value, honoring the
-                    # pin AND conversation stickiness (Runtime Output Language).
-                    out_lang = round_lang
-                    early = prefetched.pop(call_index, None)
-                    if early is not None and early[0] == tool_name:
-                        result = await early[1]
-                    else:
-                        result = await _exec_tool(tool, tool_args, out_lang)
-                    # Two-turn voice/chat confirmation: the executor deferred this
-                    # consequential tool instead of blocking. Speak a short
-                    # confirmation question and END the turn (no second brain
-                    # round) — the user's next "ja" resumes the stashed action via
-                    # the BrainManager. The pending descriptor rides out-of-band on
-                    # ``final_agg.voice_confirm`` (never serialized into history).
-                    if (
-                        result is not None
-                        and result.error == VOICE_CONFIRM_SENTINEL
-                        and isinstance(result.output, dict)
-                    ):
-                        # Lazy import: ``dodaios.voice`` couples to ``dodaios.core.
-                        # self_mod`` via its package __init__, so importing it at
-                        # this low-level module's load time creates an order-
-                        # dependent circular import. Import on first use instead.
-                        from dodaios.voice.tool_confirmation import (
-                            format_tool_confirmation,
-                        )
-                        impact = result.output.get("impact")
-                        if not isinstance(impact, dict):
-                            impact = {}
-                        question = format_tool_confirmation(
-                            result.output.get("tool_name", tool_name),
-                            language=out_lang,
-                            impact_level=impact.get("level"),
-                            impact_commands=impact.get("commands"),
-                        )
-                        final_agg.text = question
-                        final_agg.finish_reason = "voice_confirm_pending"
-                        final_agg.voice_confirm = {
-                            "trace_id": result.output.get("trace_id"),
-                            "tool_name": result.output.get("tool_name", tool_name),
-                        }
-                        if text_consumer is not None and question:
-                            try:
-                                text_consumer(question)
-                            except Exception:  # noqa: BLE001 — consumer errors must not lose the turn
-                                log.debug("text_consumer failed on confirm question", exc_info=True)
-                        return final_agg
-                    tool_result_payload = {
-                        "success": result.success,
-                        "output": result.output,
-                        "error": result.error,
-                    }
-                    # Appshots use the same in-memory image envelope as Live.
-                    # Never serialize pixels as tool-result text (or log them).
-                    if isinstance(result.output, dict) and "_image" in result.output:
-                        tool_result_payload["output"] = {
-                            k: v for k, v in result.output.items() if k != "_image"
-                        }
-                    # Record a tool that ACTUALLY ran (success only) so consumers
-                    # can tell a real side effect from a merely-requested or
-                    # guard-blocked call. The guard branches above never reach
-                    # here, so a blocked computer_use / open_app is correctly
-                    # absent — this is what keeps the voice pipeline from speaking
-                    # "Erledigt." for a desktop action that did not happen
-                    # (2026-06-09).
-                    # A lookup that only names other tools is not an action:
-                    # counting it would let "I sent the mail" stand after a
-                    # turn that only searched for the mail tool.
-                    if result.success and not getattr(tool, "is_lookup_only", False):
-                        final_agg.executed_tool_names.add(tool_name)
-                    # suppress_response=True: tool provides its own final response,
-                    # the second brain iteration is skipped (fix for 1-3 s stall
-                    # after fire-and-forget tool calls like spawn_worker).
-                    if (
-                        getattr(tool, "suppress_response", False)
-                        and result.success
-                    ):
-                        suppress_output = result.output
-
-                    # Wave 1.4 — deterministic honest readback for a config
-                    # change. In the voice/chat path config applies immediately
-                    # (auto_apply="all", no pre-confirm), so the post-change line
-                    # must be the REAL pipeline outcome (applied / rolled back /
-                    # refused), never a free-form "done" the brain invents. Render
-                    # it here and suppress the second brain turn. Language = the
-                    # already-resolved output_language (no per-layer re-derivation,
-                    # Runtime Output Language doctrine). Lazy import: dodaios.voice
-                    # couples to dodaios.core.self_mod via its package __init__.
-                    if tool_name == "set_config_value":
-                        from dodaios.voice.config_readback import config_readback
-
-                        readback = config_readback(
-                            success=result.success,
-                            output=result.output,
-                            language=out_lang,
-                        )
-                        if readback is not None:
-                            suppress_output = readback
-
-                # Append tool result as a new message. Cap it centrally so no
-                # tool can flood the brain's context with an unbounded raw payload
-                # (the actual image artifacts still ride separately as a user-role
-                # message below, so clipping this text never blinds vision).
-                current_messages.append(BrainMessage(
-                    role="tool",
-                    content=[{
-                        "type": "tool_result",
-                        "tool_use_id": call_id,
-                        "content": _cap_tool_result_json(tool_result_payload),
-                    }],
-                    tool_call_id=call_id,
-                    name=tool_name,
-                ))
-                if self._control is not None:
-                    # The verifier's only evidence that something happened.
-                    body = tool_result_payload.get("output")
-                    if body in (None, ""):
-                        body = tool_result_payload.get("error") or ""
-                    tool_log.append(ToolRecord(
-                        name=tool_name,
-                        ok=bool(tool_result_payload.get("success")),
-                        blocked=bool(tool_result_payload.get("blocked")),
-                        preview=str(body)[:200],
-                        receipt=str((getattr(result, "receipt", None) or {}).get("state") or ""),
-                    ))
-                # A tool just finished — another active-work boundary. Reset the
-                # no-progress deadline so a slow tool (a vision capture, an MCP
-                # round-trip) does not count as a stall.
-                _progress()
-
-                # Wave 2 (vision-on-demand): if the tool returned image
-                # artifact(s), feed them back as a user-role message so a
-                # vision-capable provider can actually see them on the next
-                # iteration. A tool-role message becomes a Gemini functionResponse
-                # (no image support), so the image MUST ride on a user message.
-                # Gated on a real execution — the refusal/guard branches above
-                # leave result=None, so this only fires for tools that ran.
-                if result is not None:
-                    _img_blocks = _images_from_artifacts(
-                        getattr(result, "artifacts", ()) or ()
-                    )
-                    if isinstance(result.output, dict) and isinstance(
-                        result.output.get("_image"), dict,
-                    ):
-                        picture = result.output["_image"]
-                        _img_blocks.append(ImageBlock(
-                            mime=picture["mime"], data_b64=picture["data"],
-                        ))
-                    if _img_blocks:
-                        current_messages.append(BrainMessage(
-                            role="user",
-                            content="(Tool screenshot — describe or use it as needed.)",
-                            images=tuple(_img_blocks),
-                        ))
-
-            # The meta/debug acknowledgement ends the turn on a canned line, so
-            # it may only speak when this turn produced nothing else. A round
-            # that ran run_shell successfully AND requested a spawn used to end
-            # on "Verstanden. Was genau hätte anders sein sollen?", the  # i18n-allow
-            # shell result was discarded, and the user heard nothing of the work
-            # that DID happen. Same rule as the missing-tool fallback below.
-            if (
-                meta_debug_ack is not None
-                and suppress_output is None
-                and not final_agg.executed_tool_names
-            ):
-                suppress_output = meta_debug_ack
-
-            # A missing tool is a full-turn refusal only when nothing else ran.
-            # In a multi-call round, one stale/model-invented name must never
-            # overwrite successful evidence from another call with the generic
-            # "missing tool" phrase. Feed both results back to the model so it
-            # can report the partial outcome honestly.
-            # An unattended turn (a scheduled task or routine, BUG-212) has no
-            # listener to protect from silence and nobody to re-ask: the error
-            # is already in the history, so let the model take another round
-            # with the tools it does have instead of ending on the phrase.
-            if (
-                unknown_tool_requested
-                and suppress_output is None
-                and not final_agg.executed_tool_names
-                and not self._unattended
-            ):
-                suppress_output = _anti_silence_phrase(
-                    user_utterance, reply_language, conversation_language
-                )
-
-            # Budget check after execution: the results of this round are
-            # already in the history — force ONE final tool-less answer round
-            # over them instead of discarding the evidence with a hard break.
-            if self._budget.exceeded():
-                log.warning(
-                    "tool_use_loop: iteration budget exhausted after %d "
-                    "round(s) — forcing a final tool-less answer round",
-                    self._budget.turns_used,
-                )
-                final_agg.finish_reason = "budget_exceeded"
-                deadline_forced = True
-                tools_payload = []
-                current_messages.append(BrainMessage(
-                    role="user",
-                    content=_BUDGET_FINAL_DIRECTIVE,
-                ))
-
-            # Wall-clock deadline check after execution: force ONE final
-            # tool-less answer round from the evidence gathered so far.
-            elif (
-                self._deadline_s is not None
-                and time.monotonic() - loop_started >= self._deadline_s
-            ):
-                deadline_forced = True
-                elapsed = time.monotonic() - loop_started
-                log.warning(
-                    "tool_use_loop: %.1fs deadline reached after %.1fs / "
-                    "%d round(s) — forcing a final tool-less answer round",
-                    self._deadline_s, elapsed, self._budget.turns_used,
-                )
-                tools_payload = []
-                current_messages.append(BrainMessage(
-                    role="user",
-                    content=_DEADLINE_FINAL_DIRECTIVE,
-                ))
+            if await self._execute_round(st, agg) is _Step.RETURN:
+                return st.final_agg
+            self._close_round(st)
 
             # Fire-and-forget: if any tool has suppress_response=True,
             # skip the second brain iteration and return immediately.
-            if suppress_output is not None:
-                final_agg.text = suppress_output
-                final_agg.finish_reason = "suppress_response"
-                # Feed the suppress text into the sentence-stream consumer
-                # (when present) so the TTS path actually speaks it. Without
-                # this hook, `final_agg.text` is set but the speech-pipeline
-                # never received any text-chunk, so the Brain-Stream log
-                # line printed `🤖 Jarvis [de] (streamed): ` with nothing
-                # after — the user heard silence even though we had an ACK
-                # phrase ready. Verified live 2026-05-13: Voice-Spawn-ACK
-                # was suppressed for exactly this reason.
-                if text_consumer is not None and suppress_output:
-                    try:
-                        text_consumer(suppress_output)
-                    except Exception:  # noqa: BLE001
-                        # Consumer errors must not block the final return —
-                        # speech-pipeline bugs are surfaced upstream via
-                        # AnnouncementRequested events.
-                        pass
+            if st.suppress_output is not None:
+                self._finish_suppressed(st, st.suppress_output)
                 break
 
-        return final_agg
+        return st.final_agg
+
+    async def _begin_round(self, st: _RunState) -> None:
+        """Fold in steer messages, report the round, pick up revealed tools."""
+        # A message the person sent while this turn was running joins the
+        # NEXT round as their own words. It must not touch tools_payload or
+        # deadline_forced: steering continues the job, it does not end it.
+        pending = self._drain_steer()
+        if pending:
+            self._append_steer(st.messages, pending)
+            log.info("tool_use_loop: %d steer message(s) folded in", len(pending))
+        st.round_no += 1
+        await self._phase(PHASE_GATHER, f"round {st.round_no}")
+        if self._surface_changed:
+            self._surface_changed = False
+            # Only while tools are still on offer: a round that was forced
+            # tool-less (deadline, final answer) must stay that way.
+            if st.tools_payload:
+                st.tools_payload = self._tool_schemas()
+
+    async def _model_round(self, st: _RunState) -> StreamingAggregate:
+        """One model call: send the history, stream and aggregate the answer."""
+        req = BrainRequest(
+            messages=tuple(st.messages),
+            tools=tuple(st.tools_payload),
+            system=self._system_prompt,
+            max_tokens=self._max_tokens,
+            stream=True,
+            reasoning_effort=self._reasoning_effort,
+        )
+        stream = self._brain.complete(req)
+        if st.text_consumer is not None:
+            agg = await aggregate_with_consumer(
+                stream,
+                st.text_consumer,
+                delta_consumer=st.delta_progress,
+            )
+        else:
+            agg = await aggregate(stream)
+        # A model round finished — the brain is alive and working. Reset the
+        # pipeline's no-progress deadline before the (possibly long) tool
+        # execution + next round so a slow-but-working turn is not cut off.
+        st.progress()
+        return agg
+
+    def _recover_leaked_calls(self, st: _RunState, agg: StreamingAggregate) -> None:
+        """Rehydrate a call the provider wrote into its text instead of a delta."""
+        # Some providers occasionally serialize a function call into the
+        # response text instead of emitting a structured tool-call delta.
+        # Rehydrate only explicit call envelopes, then continue through the
+        # normal executor, risk, confirmation, telemetry, and synthesis
+        # path. This is shared by native, plugin, skill, and MCP tools.
+        if not st.deadline_forced and st.tools_payload:
+            # The offered schemas let chat-template markup (Qwen
+            # ``<tool_call>``, Mistral ``[TOOL_CALLS]``) be recovered for
+            # the tools that really exist this round.
+            recovered_calls = extract_leaked_tool_calls(agg.text, st.tools_payload)
+            if recovered_calls:
+                structured_signatures = {
+                    _tool_call_signature(call) for call in agg.tool_calls
+                }
+                recovered_calls = [
+                    call
+                    for call in recovered_calls
+                    if _tool_call_signature(call) not in structured_signatures
+                ]
+                log.warning(
+                    "tool_use_loop: recovered %d text-serialized tool call(s): %s",
+                    len(recovered_calls),
+                    ", ".join(call["name"] for call in recovered_calls),
+                )
+                agg.tool_calls.extend(recovered_calls)
+                agg.text = ""
+                if agg.tool_calls:
+                    agg.finish_reason = "tool_use"
+
+    def _drop_duplicate_calls(self, st: _RunState, agg: StreamingAggregate) -> bool:
+        """Drop calls whose id already ran; True when only repeats were left."""
+        duplicate_only_round = False
+        if agg.tool_calls:
+            had_tool_calls = True
+            unique_calls: list[dict[str, Any]] = []
+            for call in agg.tool_calls:
+                call_id = str(call.get("id") or "")
+                if call_id and call_id in st.seen_call_ids:
+                    log.warning(
+                        "tool_use_loop: skipped duplicate tool-call id %s",
+                        call_id,
+                    )
+                    continue
+                if call_id:
+                    st.seen_call_ids.add(call_id)
+                unique_calls.append(call)
+            agg.tool_calls = unique_calls
+            duplicate_only_round = had_tool_calls and not unique_calls
+        return duplicate_only_round
+
+    def _accumulate_round(self, st: _RunState, agg: StreamingAggregate) -> None:
+        """Add this round's text and usage to the turn's totals and the budget."""
+        # Accumulate final text
+        if agg.text:
+            st.final_agg.text += agg.text
+        st.final_agg.finish_reason = agg.finish_reason
+        for k, v in agg.usage.items():
+            st.final_agg.usage[k] = st.final_agg.usage.get(k, 0) + int(v)
+
+        # Budget tracking
+        self._budget.record_turn(
+            tokens_in=agg.usage.get("input_tokens", 0),
+            tokens_out=agg.usage.get("output_tokens", 0),
+        )
+
+    def _force_duplicate_final(self, st: _RunState) -> None:
+        """A round of only repeated calls: one tool-less synthesis round.
+
+        A repeated call was already executed in an earlier model round.
+        Suppressing it is correct, but treating the now-empty call list as a
+        completed answer would return silence. Give the provider one final
+        tool-less round over the existing result instead.
+        """
+        log.warning(
+            "tool_use_loop: duplicate-only round; forcing final "
+            "tool-less synthesis"
+        )
+        st.deadline_forced = True
+        st.tools_payload = []
+        st.messages.append(
+            BrainMessage(role="user", content=_DUPLICATE_CALL_FINAL_DIRECTIVE)
+        )
+
+    async def _settle_answer(self, st: _RunState, agg: StreamingAggregate) -> _Step:
+        """A round without tool calls: take late steer, verify, then accept.
+
+        Before the answer stands: did the person say something else while we
+        worked, and does the answer hold against what actually ran?
+        """
+        late = self._drain_steer()
+        if late:
+            self._append_steer(st.messages, late)
+            return _Step.CONTINUE
+        outcome = await self._run_verify(
+            st.user_utterance or _last_user_text(st.messages),
+            st.final_agg.text,
+            tuple(st.tool_log),
+            attempt=st.verify_rounds,
+            blocked=st.deadline_forced,
+        )
+        if outcome is not None and not outcome.accepted and outcome.instruction:
+            st.verify_rounds += 1
+            log.info(
+                "tool_use_loop: verification asked for a revision (%d/%d)",
+                st.verify_rounds,
+                self._control.max_verify if self._control else 0,
+            )
+            st.messages.append(
+                BrainMessage(role="assistant", content=agg.text)
+            )
+            st.messages.append(
+                BrainMessage(
+                    role="user", content=_VERIFY_DIRECTIVE + outcome.instruction
+                )
+            )
+            # The revision IS the answer: the draft was already closed
+            # into its own block by the verify phase hook.
+            st.final_agg.text = ""
+            return _Step.CONTINUE
+        return _Step.BREAK
+
+    def _force_budget_final_before_tools(self, st: _RunState) -> None:
+        """Budget spent before this round's calls ran: skip them, answer now.
+
+        The unexecuted calls are deliberately NOT appended to the history, so
+        the provider never waits for tool results that will not come.
+        """
+        log.warning(
+            "IterationBudget exhausted: %s — forcing a final "
+            "tool-less answer round",
+            self._budget.snapshot(),
+        )
+        st.final_agg.finish_reason = "budget_exceeded"
+        st.deadline_forced = True
+        st.tools_payload = []
+        st.messages.append(
+            BrainMessage(role="user", content=_BUDGET_FINAL_DIRECTIVE)
+        )
+
+    async def _ack_first_call(self, st: _RunState, agg: StreamingAggregate) -> None:
+        """Pre-execution acknowledgment (perceived-latency pattern).
+
+        Fires exactly once per turn, on the first iteration that has tool
+        calls. Done after both early-exit checks so we never ack for a
+        tool that won't actually run. The emitter is responsible for
+        skip-list filtering and template selection.
+        """
+        if st.ack_emitter is not None and not st.ack_attempted:
+            st.ack_attempted = True
+            first_call = agg.tool_calls[0]
+            first_name = first_call.get("name", "") or ""
+            # Normalize to the registered name so the caller's skip-list /
+            # template selection (keyed on registered names) still matches
+            # when the model used the other separator spelling.
+            _, first_name = self._resolve_tool(first_name)
+            first_input = first_call.get("input", {}) or {}
+            if not isinstance(first_input, dict):
+                first_input = {}
+            _, first_name, first_input = self._reroute_music_tool(
+                None, first_name, first_input, st.user_utterance
+            )
+            try:
+                await st.ack_emitter(first_name, first_input)
+            except Exception as exc:  # noqa: BLE001 — emitter must never block tool execution
+                log.warning("ack_emitter failed: %s", exc)
+
+    def _append_assistant_turn(self, st: _RunState, agg: StreamingAggregate) -> None:
+        """Add the assistant turn with its tool calls to the message history."""
+        # (for providers that expect role=assistant with tool_calls)
+        assistant_content: list[dict[str, Any]] = []
+        if agg.text:
+            assistant_content.append({"type": "text", "text": agg.text})
+        for tc in agg.tool_calls:
+            tool_use_part: dict[str, Any] = {
+                "type": "tool_use",
+                "id": tc.get("id", f"call_{uuid4().hex[:8]}"),
+                "name": tc.get("name", ""),
+                "input": tc.get("input", {}),
+            }
+            # Gemini 3 thinking models require their functionCall
+            # thought_signature back VERBATIM when the call is replayed
+            # in history (400 INVALID_ARGUMENT otherwise). Providers that
+            # never emit the key are unaffected.
+            if tc.get("thought_signature"):
+                tool_use_part["thought_signature"] = tc["thought_signature"]
+            assistant_content.append(tool_use_part)
+        st.messages.append(BrainMessage(
+            role="assistant",
+            content=assistant_content if assistant_content else agg.text,
+        ))
+
+    async def _execute_round(self, st: _RunState, agg: StreamingAggregate) -> _Step:
+        """Run the round's tool calls in model order.
+
+        ``RETURN`` means a call was deferred for voice confirmation and the
+        turn ends right there; otherwise ``PROCEED``.
+        """
+        # Held back until the whole round is done: a canned line may only
+        # end the turn when nothing else in it produced a result.
+        st.suppress_output = None
+        st.meta_debug_ack = None
+        st.unknown_tool_requested = False
+        # Independent reads of one round run together (see
+        # ``_start_read_run``); everything else keeps model order, and a
+        # read that follows an action starts only once that action is done.
+        st.round_calls = list(agg.tool_calls)
+        st.prefetched = {}
+        st.round_lang = resolve_output_language(
+            st.reply_language, "unknown", st.user_utterance,
+            conversation_language=st.conversation_language,
+        )
+        st.why = agg.text or ""
+
+        for call_index, tc in enumerate(st.round_calls):
+            if await self._run_tool_call(st, call_index, tc) is _Step.RETURN:
+                return _Step.RETURN
+        return _Step.PROCEED
+
+    def _exec_tool(
+        self, st: _RunState, tool_obj: Any, args_in: Any, lang: str, why: str
+    ) -> Awaitable[Any]:
+        return self._executor.execute(
+            tool_obj, args_in,
+            # A turn whose text the application composed (a
+            # continuation with delegated results) names the
+            # person's own request for the tools' checks.
+            user_utterance=str(
+                self._tool_context.get("person_request") or st.user_utterance
+            ),
+            config_snapshot={
+                **self._tool_context,
+                "output_language": lang,
+                "voice_confirm": st.voice_confirm,
+            },
+            trace_id=st.tid,
+            # Session-Decision-Log: the model's natural-language text
+            # emitted alongside this tool call IS the "why". Captured
+            # for free (no extra call); the executor redacts + caps it.
+            rationale=why,
+        )
+
+    async def _timed_read(
+        self, st: _RunState, tool_obj: Any, args_in: Any, lang: str, why: str
+    ) -> Any:
+        try:
+            return await asyncio.wait_for(
+                self._exec_tool(st, tool_obj, args_in, lang, why), _PARALLEL_READ_TIMEOUT_S
+            )
+        except TimeoutError:
+            log.warning(
+                "tool_use_loop: parallel read %s abandoned after %ss",
+                getattr(tool_obj, "name", "tool"), _PARALLEL_READ_TIMEOUT_S,
+            )
+            return ToolResult(
+                success=False,
+                output=None,
+                error=(
+                    f"{getattr(tool_obj, 'name', 'tool')} did not answer within "
+                    f"{int(_PARALLEL_READ_TIMEOUT_S)}s and was abandoned."
+                ),
+            )
+
+    def _start_read_run(self, st: _RunState, start: int) -> None:
+        """Start the reads that follow ``start`` together, when there are two or more."""
+        calls = st.round_calls
+        lang = st.round_lang
+        why = st.why
+        early = st.prefetched
+        run: list[tuple[int, Any, str, Any]] = []
+        for j in range(start, len(calls)):
+            picked = self._parallel_read_candidate(
+                calls[j], st.user_utterance, st.intent_level,
+                st.evidence_required_tool,
+            )
+            if picked is None:
+                break
+            run.append((j, *picked))
+        if len(run) < 2:
+            return
+        for j, tool_obj, name_obj, args_obj in run:
+            task = asyncio.ensure_future(
+                self._timed_read(st, tool_obj, args_obj, lang, why)
+            )
+            # Never leave an unretrieved exception behind if the round
+            # ends before this result is consumed.
+            task.add_done_callback(
+                lambda t: t.cancelled() or t.exception()
+            )
+            early[j] = (name_obj, task)
+
+    async def _run_tool_call(
+        self, st: _RunState, call_index: int, tc: dict[str, Any]
+    ) -> _Step:
+        """One tool call: guards, execution, result message, images."""
+        if call_index not in st.prefetched:
+            self._start_read_run(st, call_index)
+        tool_name = tc.get("name", "")
+        tool_args = tc.get("input", {})
+        call_id = tc.get("id", "")
+        st.final_agg.tool_calls.append(dict(tc))
+        # Wave 2: reset per tool-call so a guard/refusal branch on a
+        # later iteration cannot reuse a stale executor result when we
+        # check for image artifacts below.
+        result: Any = None
+
+        # Separator-tolerant resolution: from here on ``tool_name`` is
+        # the REGISTERED name (guards, telemetry, executed_tool_names
+        # and the tool-result message all key on it); the raw model
+        # spelling stays in ``final_agg.tool_calls`` above.
+        tool, tool_name = self._resolve_tool(tool_name)
+        tool, tool_name, tool_args = self._reroute_music_tool(
+            tool, tool_name, tool_args, st.user_utterance
+        )
+        stt_blocked, stt_reason = (
+            _is_stt_hallucinated(tool_name, tool_args)
+            if tool is not None else (False, "")
+        )
+        tool_result_payload = await self._guard_request_shape(st, tool, tool_name)
+        if tool_result_payload is None:
+            tool_result_payload = await self._guard_policy(
+                st, tool, tool_name, tool_args, stt_blocked, stt_reason
+            )
+        if tool_result_payload is None:
+            # Stamp the turn's resolved output language so deterministic
+            # tool readbacks (computer_use "On it"/"Done") speak the
+            # conversation's language instead of re-deriving it from the
+            # bare utterance — a lone "Now" must not flip a German turn
+            # to English (forensic 2026-06-18). One value, honoring the
+            # pin AND conversation stickiness (Runtime Output Language).
+            out_lang = st.round_lang
+            result = await self._execute_allowed(
+                st, tool, tool_name, tool_args, call_index, out_lang
+            )
+            # Two-turn voice/chat confirmation: the executor deferred this
+            # consequential tool instead of blocking. Speak a short
+            # confirmation question and END the turn (no second brain
+            # round) — the user's next "ja" resumes the stashed action via
+            # the BrainManager. The pending descriptor rides out-of-band on
+            # ``final_agg.voice_confirm`` (never serialized into history).
+            if (
+                result is not None
+                and result.error == VOICE_CONFIRM_SENTINEL
+                and isinstance(result.output, dict)
+            ):
+                self._end_on_confirmation(st, result, tool_name, out_lang)
+                return _Step.RETURN
+            tool_result_payload = self._payload_of_executed(
+                st, tool, tool_name, result, out_lang
+            )
+
+        # Append tool result as a new message. Cap it centrally so no
+        # tool can flood the brain's context with an unbounded raw payload
+        # (the actual image artifacts still ride separately as a user-role
+        # message below, so clipping this text never blinds vision).
+        st.messages.append(BrainMessage(
+            role="tool",
+            content=[{
+                "type": "tool_result",
+                "tool_use_id": call_id,
+                "content": _cap_tool_result_json(tool_result_payload),
+            }],
+            tool_call_id=call_id,
+            name=tool_name,
+        ))
+        if self._control is not None:
+            # The verifier's only evidence that something happened.
+            body = tool_result_payload.get("output")
+            if body in (None, ""):
+                body = tool_result_payload.get("error") or ""
+            st.tool_log.append(ToolRecord(
+                name=tool_name,
+                ok=bool(tool_result_payload.get("success")),
+                blocked=bool(tool_result_payload.get("blocked")),
+                preview=str(body)[:200],
+                receipt=str((getattr(result, "receipt", None) or {}).get("state") or ""),
+            ))
+        # A tool just finished — another active-work boundary. Reset the
+        # no-progress deadline so a slow tool (a vision capture, an MCP
+        # round-trip) does not count as a stall.
+        st.progress()
+
+        # Wave 2 (vision-on-demand): if the tool returned image
+        # artifact(s), feed them back as a user-role message so a
+        # vision-capable provider can actually see them on the next
+        # iteration. A tool-role message becomes a Gemini functionResponse
+        # (no image support), so the image MUST ride on a user message.
+        # Gated on a real execution — the refusal/guard branches above
+        # leave result=None, so this only fires for tools that ran.
+        if result is not None:
+            self._feed_back_images(st, result)
+        return _Step.PROCEED
+
+    def _feed_back_images(self, st: _RunState, result: Any) -> None:
+        """Hand a tool's image artifacts to the model on a user-role message."""
+        _img_blocks = _images_from_artifacts(
+            getattr(result, "artifacts", ()) or ()
+        )
+        if isinstance(result.output, dict) and isinstance(
+            result.output.get("_image"), dict,
+        ):
+            picture = result.output["_image"]
+            _img_blocks.append(ImageBlock(
+                mime=picture["mime"], data_b64=picture["data"],
+            ))
+        if _img_blocks:
+            st.messages.append(BrainMessage(
+                role="user",
+                content="(Tool screenshot — describe or use it as needed.)",
+                images=tuple(_img_blocks),
+            ))
+
+    async def _execute_allowed(
+        self,
+        st: _RunState,
+        tool: Any,
+        tool_name: str,
+        tool_args: Any,
+        call_index: int,
+        out_lang: str,
+    ) -> Any:
+        """Execute a call every guard let through, or take its prefetched result."""
+        early = st.prefetched.pop(call_index, None)
+        if early is not None and early[0] == tool_name:
+            return await early[1]
+        return await self._exec_tool(st, tool, tool_args, out_lang, st.why)
+
+    def _end_on_confirmation(
+        self, st: _RunState, result: Any, tool_name: str, out_lang: str
+    ) -> None:
+        """Turn a deferred tool into a spoken confirmation question."""
+        # Lazy import: ``dodaios.voice`` couples to ``dodaios.core.
+        # self_mod`` via its package __init__, so importing it at
+        # this low-level module's load time creates an order-
+        # dependent circular import. Import on first use instead.
+        from dodaios.voice.tool_confirmation import (
+            format_tool_confirmation,
+        )
+        impact = result.output.get("impact")
+        if not isinstance(impact, dict):
+            impact = {}
+        question = format_tool_confirmation(
+            result.output.get("tool_name", tool_name),
+            language=out_lang,
+            impact_level=impact.get("level"),
+            impact_commands=impact.get("commands"),
+        )
+        st.final_agg.text = question
+        st.final_agg.finish_reason = "voice_confirm_pending"
+        st.final_agg.voice_confirm = {
+            "trace_id": result.output.get("trace_id"),
+            "tool_name": result.output.get("tool_name", tool_name),
+        }
+        if st.text_consumer is not None and question:
+            try:
+                st.text_consumer(question)
+            except Exception:  # noqa: BLE001 — consumer errors must not lose the turn
+                log.debug("text_consumer failed on confirm question", exc_info=True)
+
+    def _payload_of_executed(
+        self, st: _RunState, tool: Any, tool_name: str, result: Any, out_lang: str
+    ) -> dict[str, Any]:
+        """The result payload of an executed call; records what it changed."""
+        tool_result_payload: dict[str, Any] = {
+            "success": result.success,
+            "output": result.output,
+            "error": result.error,
+        }
+        # Appshots use the same in-memory image envelope as Live.
+        # Never serialize pixels as tool-result text (or log them).
+        if isinstance(result.output, dict) and "_image" in result.output:
+            tool_result_payload["output"] = {
+                k: v for k, v in result.output.items() if k != "_image"
+            }
+        # Record a tool that ACTUALLY ran (success only) so consumers
+        # can tell a real side effect from a merely-requested or
+        # guard-blocked call. The guard branches above never reach
+        # here, so a blocked computer_use / open_app is correctly
+        # absent — this is what keeps the voice pipeline from speaking
+        # "Erledigt." for a desktop action that did not happen
+        # (2026-06-09).
+        # A lookup that only names other tools is not an action:
+        # counting it would let "I sent the mail" stand after a
+        # turn that only searched for the mail tool.
+        if result.success and not getattr(tool, "is_lookup_only", False):
+            st.final_agg.executed_tool_names.add(tool_name)
+        # suppress_response=True: tool provides its own final response,
+        # the second brain iteration is skipped (fix for 1-3 s stall
+        # after fire-and-forget tool calls like spawn_worker).
+        if (
+            getattr(tool, "suppress_response", False)
+            and result.success
+        ):
+            st.suppress_output = result.output
+
+        # Wave 1.4 — deterministic honest readback for a config
+        # change. In the voice/chat path config applies immediately
+        # (auto_apply="all", no pre-confirm), so the post-change line
+        # must be the REAL pipeline outcome (applied / rolled back /
+        # refused), never a free-form "done" the brain invents. Render
+        # it here and suppress the second brain turn. Language = the
+        # already-resolved output_language (no per-layer re-derivation,
+        # Runtime Output Language doctrine). Lazy import: dodaios.voice
+        # couples to dodaios.core.self_mod via its package __init__.
+        if tool_name == "set_config_value":
+            from dodaios.voice.config_readback import config_readback
+
+            readback = config_readback(
+                success=result.success,
+                output=result.output,
+                language=out_lang,
+            )
+            if readback is not None:
+                st.suppress_output = readback
+        return tool_result_payload
+
+    def _close_round(self, st: _RunState) -> None:
+        """After the calls: canned lines, then the budget and deadline checks."""
+        # The meta/debug acknowledgement ends the turn on a canned line, so
+        # it may only speak when this turn produced nothing else. A round
+        # that ran run_shell successfully AND requested a spawn used to end
+        # on "Verstanden. Was genau hätte anders sein sollen?", the  # i18n-allow
+        # shell result was discarded, and the user heard nothing of the work
+        # that DID happen. Same rule as the missing-tool fallback below.
+        if (
+            st.meta_debug_ack is not None
+            and st.suppress_output is None
+            and not st.final_agg.executed_tool_names
+        ):
+            st.suppress_output = st.meta_debug_ack
+
+        # A missing tool is a full-turn refusal only when nothing else ran.
+        # In a multi-call round, one stale/model-invented name must never
+        # overwrite successful evidence from another call with the generic
+        # "missing tool" phrase. Feed both results back to the model so it
+        # can report the partial outcome honestly.
+        # An unattended turn (a scheduled task or routine, BUG-212) has no
+        # listener to protect from silence and nobody to re-ask: the error
+        # is already in the history, so let the model take another round
+        # with the tools it does have instead of ending on the phrase.
+        if (
+            st.unknown_tool_requested
+            and st.suppress_output is None
+            and not st.final_agg.executed_tool_names
+            and not self._unattended
+        ):
+            st.suppress_output = _anti_silence_phrase(
+                st.user_utterance, st.reply_language, st.conversation_language
+            )
+
+        # Budget check after execution: the results of this round are
+        # already in the history — force ONE final tool-less answer round
+        # over them instead of discarding the evidence with a hard break.
+        if self._budget.exceeded():
+            log.warning(
+                "tool_use_loop: iteration budget exhausted after %d "
+                "round(s) — forcing a final tool-less answer round",
+                self._budget.turns_used,
+            )
+            st.final_agg.finish_reason = "budget_exceeded"
+            st.deadline_forced = True
+            st.tools_payload = []
+            st.messages.append(BrainMessage(
+                role="user",
+                content=_BUDGET_FINAL_DIRECTIVE,
+            ))
+
+        # Wall-clock deadline check after execution: force ONE final
+        # tool-less answer round from the evidence gathered so far.
+        elif (
+            self._deadline_s is not None
+            and time.monotonic() - st.loop_started >= self._deadline_s
+        ):
+            st.deadline_forced = True
+            elapsed = time.monotonic() - st.loop_started
+            log.warning(
+                "tool_use_loop: %.1fs deadline reached after %.1fs / "
+                "%d round(s) — forcing a final tool-less answer round",
+                self._deadline_s, elapsed, self._budget.turns_used,
+            )
+            st.tools_payload = []
+            st.messages.append(BrainMessage(
+                role="user",
+                content=_DEADLINE_FINAL_DIRECTIVE,
+            ))
+
+    def _finish_suppressed(self, st: _RunState, suppress_output: str) -> None:
+        """End the turn on the text a tool (or a canned line) provided."""
+        st.final_agg.text = suppress_output
+        st.final_agg.finish_reason = "suppress_response"
+        # Feed the suppress text into the sentence-stream consumer
+        # (when present) so the TTS path actually speaks it. Without
+        # this hook, `final_agg.text` is set but the speech-pipeline
+        # never received any text-chunk, so the Brain-Stream log
+        # line printed `🤖 Jarvis [de] (streamed): ` with nothing
+        # after — the user heard silence even though we had an ACK
+        # phrase ready. Verified live 2026-05-13: Voice-Spawn-ACK
+        # was suppressed for exactly this reason.
+        if st.text_consumer is not None and suppress_output:
+            try:
+                st.text_consumer(suppress_output)
+            except Exception:  # noqa: BLE001
+                # Consumer errors must not block the final return —
+                # speech-pipeline bugs are surfaced upstream via
+                # AnnouncementRequested events.
+                pass

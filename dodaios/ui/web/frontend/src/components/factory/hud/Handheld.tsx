@@ -252,6 +252,8 @@ interface Folder {
 
 const offered = (known: string[], path: string) => (known.includes(path) ? known : [path, ...known]);
 
+const AGENTS_RETRY_MS = 4000;
+
 /** Choose agents, name a folder, say what is wanted: one new order per agent. */
 function NewOrderForm({ say, source, onPlaced }: { say: Say; source: OrderSource; onPlaced: (sessionId: string) => void }) {
   const [agents, setAgents] = useState<AgentChatProvider[]>([]);
@@ -261,20 +263,29 @@ function NewOrderForm({ say, source, onPlaced }: { say: Say; source: OrderSource
   const [others, setOthers] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [state, setState] = useState<"" | "busy" | "failed" | "placed" | "asked">("");
+  const [listed, setListed] = useState(false);
   useEffect(() => {
     let live = true;
-    void fetchAgentChatCatalog("agent").then((catalog) => {
-      if (!live) return;
-      const coding = catalog.providers.filter((provider) => Boolean((provider as AgentChatProvider & { agent?: string }).agent));
-      setAgents(coding);
-      setCwd((known) => known || catalog.default_cwd || "");
-      if (catalog.default_cwd) setOthers((known) => offered(known, catalog.default_cwd));
-    }, () => undefined);
+    let again = 0;
+    // The agent list can take seconds right after the app starts, and a read
+    // that failed is tried again: "none set up" is said only of a list that was read.
+    const readAgents = () => {
+      void fetchAgentChatCatalog("agent").then((catalog) => {
+        if (!live) return;
+        const coding = catalog.providers.filter((provider) => Boolean((provider as AgentChatProvider & { agent?: string }).agent));
+        setAgents(coding);
+        setListed(true);
+        setCwd((known) => known || catalog.default_cwd || "");
+        if (catalog.default_cwd) setOthers((known) => offered(known, catalog.default_cwd));
+      }, () => { if (live) again = window.setTimeout(readAgents, AGENTS_RETRY_MS); });
+    };
+    readAgents();
+    // Without the project list the default folder and the folder dialog remain.
     void fetchIdeProjects().then((reply) => {
       if (!live) return;
       setFolders(reply.projects.filter((project) => Boolean(project.path) && !project.archived).map((project) => ({ id: project.id, name: project.name, path: project.path })));
     }, () => undefined);
-    return () => { live = false; };
+    return () => { live = false; window.clearTimeout(again); };
   }, []);
   const agentOf = (provider: AgentChatProvider) => (provider as AgentChatProvider & { agent?: string }).agent ?? "";
   // A folder that is no project (the default one, or one picked from the disk) stays on offer under its own name, newest first.
@@ -330,10 +341,10 @@ function NewOrderForm({ say, source, onPlaced }: { say: Say; source: OrderSource
             </button>
           );
         })}
-        {agents.length === 0 && <span className="text-[11px] opacity-60">{say("handheld.new.no_agents")}</span>}
+        {agents.length === 0 && <span className="text-[11px] opacity-60" data-testid="factory-agents-note">{say(listed ? "handheld.new.no_agents" : "handheld.new.agents_loading")}</span>}
       </div>
       <p id="factory-folder-label" className="mt-2 text-[12px] font-semibold">{say("handheld.new.folder")}</p>
-      <div className="mt-1 flex flex-wrap gap-1.5" role="radiogroup" aria-labelledby="factory-folder-label">
+      <div className="mt-1 flex max-h-[150px] flex-wrap gap-1.5 overflow-y-auto" role="radiogroup" aria-labelledby="factory-folder-label">
         {choices.map((folder) => (
           <button key={folder.id} type="button" role="radio" aria-checked={folder.path === cwd} title={folder.path}
             data-testid="factory-folder-choice" className={cn("factory-option", folder.path === cwd && "is-on")}
@@ -341,18 +352,19 @@ function NewOrderForm({ say, source, onPlaced }: { say: Say; source: OrderSource
             {folder.name}
           </button>
         ))}
-        {source.kind === "live" && (
-          <button type="button" className="factory-button shrink-0" data-testid="factory-pick-folder"
-            onClick={() => { void pickAgentChatFolder(cwd || undefined).then((picked) => { if (picked) { setCwd(picked); setOthers((known) => offered(known, picked)); } }, () => undefined); }}>
-            {say("handheld.new.other_folder")}
-          </button>
-        )}
       </div>
+      {/* Outside the list, so a long list of projects never scrolls it out of sight. */}
+      {source.kind === "live" && (
+        <button type="button" className="factory-button mt-1.5" data-testid="factory-pick-folder"
+          onClick={() => { void pickAgentChatFolder(cwd || undefined).then((picked) => { if (picked) { setCwd(picked); setOthers((known) => offered(known, picked)); } }, () => undefined); }}>
+          {say("handheld.new.other_folder")}
+        </button>
+      )}
       <label className="mt-2 block text-[12px] font-semibold" htmlFor="factory-request">{say("handheld.new.request")}</label>
       <textarea id="factory-request" value={text} onChange={(event) => { setText(event.target.value); setState(""); }} rows={4}
         data-testid="factory-new-text" className="factory-input mt-1 resize-none" placeholder={say("handheld.new.placeholder")} />
       <div className="mt-2 flex flex-wrap gap-1.5">
-        <button type="submit" disabled={state === "busy" || !text.trim() || picked.length === 0} className="factory-button is-primary" data-testid="factory-place-order">
+        <button type="submit" disabled={state === "busy" || !text.trim() || picked.length === 0 || !cwd} className="factory-button is-primary" data-testid="factory-place-order">
           <Plus className="h-3.5 w-3.5" />{say("handheld.new.place", { n: picked.length })}
         </button>
         <button type="button" disabled={state === "busy" || !text.trim()} className="factory-button" data-testid="factory-ask-assistant" onClick={() => void ask()}>

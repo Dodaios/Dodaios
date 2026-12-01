@@ -22,7 +22,7 @@ def test_finalize_declined_terms_raises_and_skips_completion(monkeypatch) -> Non
         return False
 
     monkeypatch.setattr(wizard, "_ask_yesno", decline)
-    monkeypatch.setattr(wizard.cfg, "mark_setup_complete", lambda: calls.append("setup"))
+    monkeypatch.setattr(state, "mark_setup_complete", lambda: calls.append("setup"))
     monkeypatch.setattr(state, "accept_terms", lambda version: calls.append("accept"))
     monkeypatch.setattr(state, "mark_onboarding_complete", lambda: calls.append("complete"))
 
@@ -41,7 +41,7 @@ def test_finalize_accepted_terms_records_and_completes(monkeypatch, capsys) -> N
         "_apply_autostart_choice",
         lambda enabled: calls.append(("autostart", enabled)),
     )
-    monkeypatch.setattr(wizard.cfg, "mark_setup_complete", lambda: calls.append(("setup", None)))
+    monkeypatch.setattr(state, "mark_setup_complete", lambda: calls.append(("setup", None)))
     monkeypatch.setattr(state, "accept_terms", lambda version: calls.append(("accept", version)))
     monkeypatch.setattr(
         state,

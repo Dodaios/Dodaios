@@ -150,6 +150,9 @@ const SelfImprovementView = lazyView(["self-improvement"], () =>
     default: m.SelfImprovementView,
   })),
 );
+const FolioView = lazyView(["folio"], () =>
+  import("@/views/FolioView").then((m) => ({ default: m.FolioView })),
+);
 
 /** Quiet time before a loading section admits it is loading. */
 export const LOADING_HINT_MS = 400;
@@ -551,6 +554,9 @@ function SwitchOnActiveSection({ active }: { active: string }) {
     // Self-improvement: what the nights measured and changed, with stop and undo.
     case "self-improvement":
       return <SelfImprovementView />;
+    // Folio: the proposals, runs and reviews of the autonomous build loop.
+    case "folio":
+      return <FolioView />;
     // Factory: the coding agents' orders as pieces on production lines, walkable.
     case "factory":
       return <FactoryView />;

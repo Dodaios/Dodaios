@@ -229,7 +229,7 @@ def clear_cache() -> None:
         _REMEMBERED_LOADED[0] = False
 
 
-def _severity(percent: float) -> str:
+def usage_severity(percent: float) -> str:
     """One scale for every provider — see :data:`WARNING_PERCENT`."""
     if percent >= CRITICAL_PERCENT:
         return "critical"
@@ -502,7 +502,7 @@ def _claude_windows(utilization: Any) -> tuple[UsageWindow, ...]:
                     severity=(
                         severity
                         if severity in ("normal", "warning", "critical")
-                        else _severity(percent)
+                        else usage_severity(percent)
                     ),
                     resets_at=_iso_or_none(entry.get("resets_at")),
                     window_minutes=_CLAUDE_WINDOW_MINUTES.get(kind),
@@ -524,7 +524,7 @@ def _claude_windows(utilization: Any) -> tuple[UsageWindow, ...]:
             UsageWindow(
                 kind=kind,
                 percent=percent,
-                severity=_severity(percent),
+                severity=usage_severity(percent),
                 resets_at=_iso_or_none(block.get("resets_at")),
                 window_minutes=window_minutes,
             )
@@ -634,7 +634,7 @@ def _window_from_dict(raw: Any) -> UsageWindow | None:
     return UsageWindow(
         kind=kind,
         percent=percent,
-        severity=str(raw.get("severity") or _severity(percent)),
+        severity=str(raw.get("severity") or usage_severity(percent)),
         resets_at=_iso_or_none(raw.get("resets_at")),
         window_minutes=minutes if isinstance(minutes, int) else None,
         scope_label=scope if isinstance(scope, str) else None,
@@ -805,7 +805,8 @@ def _skipped(window: UsageWindow) -> bool:
     return window.kind == "other" and (window.raw_label or "") in _CLAUDE_STREAM_SKIPPED
 
 
-def _epoch_of_iso(value: str | None) -> float | None:
+def epoch_of_iso(value: str | None) -> float | None:
+    """The moment an ISO time in a usage reading names, in seconds; ``None`` without one."""
     if not value:
         return None
     try:
@@ -830,7 +831,7 @@ def _remembered_usage(account: AgentAccount, plan: str | None) -> AccountUsage |
     for window in (_window_from_dict(d) for d in entry.get("windows") or []):
         if window is None or _skipped(window):
             continue
-        resets = _epoch_of_iso(window.resets_at)
+        resets = epoch_of_iso(window.resets_at)
         if resets is not None and resets <= now:
             continue
         by_key[_window_key(window)] = window
@@ -882,7 +883,7 @@ def _claude_stream_windows(info: Any) -> tuple[UsageWindow, ...]:
             UsageWindow(
                 kind=kind,
                 percent=round(percent, 1),
-                severity=_severity(percent),
+                severity=usage_severity(percent),
                 resets_at=_iso_from_epoch(block.get("resetsAt")),
                 window_minutes=_CLAUDE_WINDOW_MINUTES.get(kind),
                 scope_label=scope,
@@ -1071,13 +1072,48 @@ def _codex_rate_limit_windows(rate_limits: Any) -> tuple[UsageWindow, ...]:
             UsageWindow(
                 kind=_kind_for_window(window_minutes),
                 percent=percent,
-                severity=_severity(percent),
+                severity=usage_severity(percent),
                 resets_at=resets,
                 window_minutes=window_minutes,
             )
         )
     windows.sort(key=lambda w: w.window_minutes or 0)
     return tuple(windows)
+
+
+def _codex_answer_limits(payload: Any) -> Any:
+    """The limits in the usage endpoint's answer, in the shape a transcript has them.
+
+    Seen on 2026-12-01: ``rate_limit`` with ``primary_window`` and
+    ``secondary_window``, each with ``limit_window_seconds``, ``reset_at`` and
+    ``reset_after_seconds``. An answer in a transcript's own shape, directly or
+    under ``rate_limits``, is taken as it is.
+    """
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("rate_limits") is not None:
+        return payload["rate_limits"]
+    block = payload.get("rate_limit")
+    if not isinstance(block, dict):
+        return payload
+    limits: dict[str, Any] = {"plan_type": payload.get("plan_type")}
+    for slot in ("primary", "secondary"):
+        window = block.get(f"{slot}_window")
+        if not isinstance(window, dict):
+            continue
+        seconds = window.get("limit_window_seconds")
+        minutes = (
+            seconds / 60
+            if isinstance(seconds, (int, float)) and not isinstance(seconds, bool)
+            else None
+        )
+        limits[slot] = {
+            "used_percent": window.get("used_percent"),
+            "window_minutes": minutes,
+            "resets_at": window.get("reset_at"),
+            "resets_in_seconds": window.get("reset_after_seconds"),
+        }
+    return limits
 
 
 def _codex_rollout_files(codex_home: Path) -> list[Path]:
@@ -1200,8 +1236,8 @@ def _codex_usage(account: AgentAccount) -> AccountUsage:
                     "Accept": "application/json",
                 },
             )
-            source = payload.get("rate_limits") if isinstance(payload, dict) else None
-            windows = _codex_rate_limit_windows(source if source is not None else payload)
+            limits = _codex_answer_limits(payload)
+            windows = _codex_rate_limit_windows(limits)
             if windows:
                 return AccountUsage(
                     account_id=account.id,
@@ -1210,7 +1246,7 @@ def _codex_usage(account: AgentAccount) -> AccountUsage:
                     windows=windows,
                     source="live",
                     as_of=time.time(),
-                    plan=_codex_plan_name(source if source is not None else payload),
+                    plan=_codex_plan_name(limits),
                 )
 
     # Codex writes the limits the server returned into its session transcript on
@@ -1256,13 +1292,28 @@ def _grok_build_usage(account: AgentAccount) -> AccountUsage:
     Wire source: xai-grok-shell/src/extensions/billing.rs and
     agent/remote_config/endpoint.rs in xai-org/grok-build.
     """
-    from dodaios.grok_build_auth import _auth_record, _derive_auth
+    from dodaios.grok_build_auth import (
+        _auth_record,
+        _derive_auth,
+        installed_grok_major,
+        uses_unified_login,
+    )
 
     auth = _read_json_file(account.config_dir / "auth.json") or {}
-    connected, mode = _derive_auth(auth)
+    major = installed_grok_major()
+    connected, mode = _derive_auth(auth, major)
     if not connected or mode != "subscription":
         return AccountUsage(account.id, account.platform, "signed_out")
-    token = _auth_record(auth).get("key")
+    if uses_unified_login(auth, major):
+        # The unified login is a token for another service. It must never be
+        # sent to the xAI proxy below, which is the 1.x login's own host.
+        return AccountUsage(
+            account.id,
+            account.platform,
+            "unsupported",
+            message="Grok Build 2 does not share its plan usage with Dodaios yet.",
+        )
+    token = _auth_record(auth, major).get("key")
     payload = None
     if isinstance(token, str) and token:
         payload = _http_get_json(
@@ -1287,7 +1338,7 @@ def _grok_build_usage(account: AgentAccount) -> AccountUsage:
                     UsageWindow(
                         kind=_kind_for_window(minutes),
                         percent=percent,
-                        severity=_severity(percent),
+                        severity=usage_severity(percent),
                         resets_at=_iso_or_none(period.get("end") or config.get("billingPeriodEnd")),
                         window_minutes=minutes,
                     ),
@@ -1411,4 +1462,5 @@ __all__ = [
     "note_claude_rate_limit",
     "read_usage",
     "supports_usage",
+    "usage_severity",
 ]

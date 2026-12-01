@@ -1,4 +1,5 @@
 import { create, type StoreApi, type UseBoundStore } from "zustand";
+import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
 
@@ -56,6 +57,8 @@ import { jitteredDelay, requestConnect } from "../lib/connectBudget";
 import { HISTORY_CHANGED, reuseHistoryRows } from "@/lib/historyRequests";
 import { outboxEntry, recordedEntries, type OutboxEntry } from "@/components/agentchat/outbox";
 import { bestModelId } from "@/lib/modelRanking";
+import { onLadder } from "@/lib/effortLadder";
+import { catalogRereads } from "@/lib/catalogRereads";
 
 /**
  * The agent chat's store — one per SURFACE (`createAgentChatStore`).
@@ -219,6 +222,7 @@ export interface AgentChatStore {
   locks?: Partial<Record<"provider" | "model" | "effort" | "permissionMode", string>>;
 
   loadCatalog: () => Promise<void>;
+  refreshCatalog: () => void; // a picker was opened: `loadCatalog`, unless it just ran
   loadSessions: () => Promise<void>;
   loadModels: (providerId: string) => Promise<void>;
   providerOptions: () => ProviderOption[];
@@ -401,14 +405,15 @@ export function joinProviderOptions(
     // A coding CLI the Agents tab has no card for — OpenCode, Kimi,
     // GLM Coding Plan, the DeepSeek harness — keeps its own login where
     // this app has no verified reader; installed is all it can know,
-    // and the live sweep says the rest.
+    // and the live sweep says the rest. Devin has no card either, but
+    // the catalog says whether it is signed in.
     const credentialed = p.keyless
       ? true
       : isApiRunner(p.runner)
         ? Boolean(row?.api_key_set ?? row?.key_set ?? p.api_key_set)
         : row
           ? Boolean(row.key_set)
-          : true;
+          : p.signed_in !== false;
     const installed = p.cli_installed === null ? true : p.cli_installed;
     return {
       ...p,
@@ -445,7 +450,6 @@ function draftFromSession(session: AgentChatSession): ComposerDraft {
  * its own session list, so the front page's chat and an IDE's coding
  * sessions can be open at the same time without sharing a connection.
  */
-/** `value` when the ladder offers it (or the ladder is unknown), else `fallback`. */
 /**
  * The mode an approved plan goes on in, as the permission pill shows it: the
  * draft's pick when the ladder offers it, else the ladder's first mode that is
@@ -458,12 +462,6 @@ export function planReturnMode(draft: Pick<ComposerDraft, "buildMode">, provider
   const picked = draft.buildMode && draft.buildMode !== "plan" ? draft.buildMode : "";
   if (offered.length === 0) return picked;
   return picked && offered.includes(picked) ? picked : offered[0];
-}
-
-function onLadder(value: string, ladder: readonly string[], fallback: string): string {
-  if (!value) return fallback;
-  if (ladder.length === 0) return value;
-  return ladder.includes(value) ? value : fallback;
 }
 
 /** How many left-behind transcripts the store keeps for an instant switch-back. */
@@ -533,46 +531,6 @@ function withRunning(session: AgentChatSession, timeline: Timeline, sentAtMs?: n
   return running === session.running ? session : { ...session, running };
 }
 
-/**
- * What one store tells the other stores of its surface. The IDE's thread list
- * reads the main thread store, while a side column runs its own store and
- * socket; without this the list kept a finished side thread's spinner until
- * its next poll.
- */
-interface StorePeer {
-  surface: AgentChatSurface;
-  /** Another store saw this session's turn start or end. */
-  patchRunning: (sessionId: string, running: boolean) => void;
-  /** Another store's list read: a report on the session this store has open. */
-  noteRows: (rows: AgentChatSession[]) => void;
-  /** The window came back (focus, visible, online): resync the open session now. */
-  wake: () => void;
-  refresh: () => void;
-}
-
-const storePeers = new Set<StorePeer>();
-let wakeListening = false;
-
-function wakePeers(): void {
-  if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-  for (const peer of [...storePeers]) peer.wake();
-}
-
-function joinPeers(peer: StorePeer): void {
-  storePeers.add(peer);
-  if (wakeListening || typeof window === "undefined") return;
-  wakeListening = true;
-  window.addEventListener("focus", wakePeers);
-  window.addEventListener("online", wakePeers);
-  if (typeof document !== "undefined") document.addEventListener("visibilitychange", wakePeers);
-}
-
-function tellPeers(from: StorePeer, act: (peer: StorePeer) => void): void {
-  for (const peer of [...storePeers]) {
-    if (peer !== from && peer.surface === from.surface) act(peer);
-  }
-}
-
 export function createAgentChatStore(
   surface: AgentChatSurface,
   draftNamespace = "",
@@ -628,6 +586,7 @@ export function createAgentChatStore(
   };
 
   let catalogRequest = 0;
+  const rereads = catalogRereads(() => void chatStore.getState().loadCatalog());
   const patchQueues = new Map<string, Promise<void>>();
   const patchRevisions = new Map<string, number>();
   type SendLane = { tail: Promise<unknown>; pending: number; sessionId: string | null; draftTarget?: ComposerDraftTarget };
@@ -871,6 +830,11 @@ export function createAgentChatStore(
         resync();
         void st.loadSessions();
       },
+      credentialsChanged: () => {
+        if (!get().catalog) return;
+        // The sweep kept its answer from before the sign-in: read it fresh.
+        void get().loadCatalog().then(() => (surface === "society" ? undefined : get().loadHealth(true)));
+      },
       refresh: () => {
         void get().loadSessions();
       },
@@ -899,6 +863,7 @@ export function createAgentChatStore(
       outbox: [],
       lastError: null,
 
+      refreshCatalog: rereads.refresh,
       loadCatalog: async () => {
         const requestId = ++catalogRequest;
         const revision = selectionRevision;
@@ -933,6 +898,7 @@ export function createAgentChatStore(
             })),
           };
           set({ catalog, connections, catalogStale: false, catalogError: null, backendOutdated });
+          rereads.loaded(Boolean(raw.models_loading));
           if (!backendOutdated) writeCatalogSnapshot(surface, { catalog, connections });
           // Deliberately not awaited: the sweep reads CLI logins and can take
           // a moment. It never sends a request to a provider — the dots show
@@ -1598,9 +1564,10 @@ export function createAgentChatStore(
         closeSocket();
         // A side column's store goes away with its column; it rejoins on its
         // next connect or list read if it is used again.
-        storePeers.delete(peer);
+        leavePeers(peer);
         if (listRetry !== null) clearTimeout(listRetry);
         listRetry = null;
+        rereads.stop();
         set({ socketState: "idle" });
       },
     };

@@ -12,6 +12,7 @@ from dodaios.core.live_config import LiveConfig
 from dodaios.live.product import PRODUCT_BRIEF
 from dodaios.plugins.tool import product_help
 from dodaios.plugins.tool.product_help import ProductHelpTool
+from dodaios.live.config import build_session_config
 
 
 @pytest.fixture(autouse=True)
@@ -22,7 +23,9 @@ def _no_web_app(monkeypatch):
 
 
 def test_both_live_models_carry_the_product_brief():
-    wire = LiveConfig(configured=True, backend_model="m").session_config(language="de", tools=[])
+    wire = build_session_config(
+        LiveConfig(configured=True, backend_model="m"), language="de", tools=[]
+    )
     assert PRODUCT_BRIEF in wire["instructions"]
     assert PRODUCT_BRIEF in wire["delegation"]["responses"]["instructions"]
     assert "Agentic IDE" in PRODUCT_BRIEF and "product_help" in PRODUCT_BRIEF

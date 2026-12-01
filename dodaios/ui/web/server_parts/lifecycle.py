@@ -244,9 +244,7 @@ class LifecycleMixin(_HostBase):
             from dodaios.self_build.app import install_in_app
 
             install_in_app(_self_build, self.app.state, self.bus)
-            from dodaios.self_build.code import install as install_code_builder
-
-            install_code_builder(_self_build, self.app.state)
+            self._start_project_loops(_self_build)
             if _self_change is not None:
                 _sc_registry, _prev_hook = _self_change, _self_build._changed
 
@@ -472,6 +470,26 @@ class LifecycleMixin(_HostBase):
         self._schedule_appshot_shortcut()
         self._schedule_credential_migration()
         self._schedule_distribution_check()
+
+    def _start_project_loops(self, self_build: Any) -> None:
+        """The loops that work in the person's coding projects: the code builder
+        (it only watches what it opened) and Folio. Neither does anything at
+        boot; Folio waits until the person confirmed their projects on its page."""
+        from dodaios.self_build.code import install as install_code_builder
+
+        install_code_builder(self_build, self.app.state)
+        try:
+            from dodaios.folio import install as install_folio
+
+            self.app.state.folio = install_folio(
+                Path(self.cfg.memory.data_dir),
+                lambda: self.cfg,
+                app_state=self.app.state,
+                publish=self.bus.publish,
+            )
+        except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — folio
+            module_health.report_failure("folio", exc)
+            logger.opt(exception=exc).warning("Folio not started — no project is looked after")
 
     async def stop(self) -> None:
         from dodaios.core import runtime_refs

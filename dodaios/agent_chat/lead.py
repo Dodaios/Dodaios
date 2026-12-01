@@ -82,7 +82,7 @@ def lead_seat(svc: Any) -> dict[str, str] | None:
     thread.
     """
     from dodaios.agent_chat.service import resolve_runner
-    from dodaios.core.task_agent import subscription_seat
+    from dodaios.brain.task_seats import subscription_seat
 
     session = lead_session(svc, create=False)
     if session is None or not session.provider:

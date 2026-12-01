@@ -4,6 +4,13 @@ const SCHEME = /^[a-z][a-z\d+.-]*:\/\//i;
 // One word and nothing else: no dot, port, path or scheme ("github", "wetter").
 const ONE_WORD = /^[^\s./:?#]+$/;
 
+/** Start-page shortcuts also resolve when their names are typed in the address bar. */
+export const browserShortcuts = [
+  { name: "GitHub", url: "https://github.com/" },
+  { name: "GitLab", url: "https://gitlab.com/" },
+  { name: "MDN", url: "https://developer.mozilla.org/" },
+] as const;
+
 /** Where a search from the address bar goes. Shown in the person's own browser. */
 export function searchAddress(query: string): string {
   return `https://www.google.com/search?q=${encodeURIComponent(query.trim())}`;
@@ -16,7 +23,7 @@ export type BrowserInput =
 /**
  * What the reader typed into the address bar: an address to load, or a search.
  *
- * A single word without a dot ("github") and anything with spaces is a
+ * An unknown single word without a dot and anything with spaces is a
  * search, as in every browser's address bar; `localhost` stays an address.
  * Without this, "github" became `https://github/`, a host that does not
  * exist, and text with spaces did nothing at all.
@@ -24,6 +31,8 @@ export type BrowserInput =
 export function readBrowserInput(raw: string): BrowserInput | null {
   const text = raw.trim();
   if (!text) return null;
+  const shortcut = browserShortcuts.find((site) => site.name.toLowerCase() === text.toLowerCase());
+  if (shortcut) return { kind: "address", url: shortcut.url };
   if (/\s/.test(text) || (ONE_WORD.test(text) && !LOCAL_HOST.test(text) && !BARE_PORT.test(text))) {
     return { kind: "search", query: text, url: searchAddress(text) };
   }
@@ -75,13 +84,22 @@ export function wordFromBrokenAddress(url: string): string | null {
 }
 
 /** A local address (a dev server on this machine): no site policy to ask about. */
-export function isLocalBrowserAddress(url: string): boolean {
+export function localPreviewUrl(raw: string): string | null {
   try {
-    const { hostname } = new URL(url);
-    return /^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/i.test(hostname);
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    const host = url.hostname;
+    if (!/^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/.test(host)) return null;
+    const port = url.port ? ":" + url.port : "";
+    const path = host + port + url.pathname + url.search + url.hash;
+    return url.protocol === "https:" ? "https://" + path : "http://" + path;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isLocalBrowserAddress(url: string): boolean {
+  return localPreviewUrl(url) !== null;
 }
 
 const FRAME_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals allow-downloads";

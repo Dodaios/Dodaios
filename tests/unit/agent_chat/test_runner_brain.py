@@ -67,7 +67,8 @@ async def test_chat_pick_survives_a_different_global_worker(
     tmp_path, monkeypatch, provider, model, expected_runner
 ):
     from dodaios.agent_chat import service as svc_mod
-    from dodaios.core import runtime_refs, task_agent
+    from dodaios.brain import task_seats
+    from dodaios.core import runtime_refs
 
     global_manager = SimpleNamespace(
         _config=SimpleNamespace(brain=SimpleNamespace(worker=SimpleNamespace(
@@ -81,7 +82,7 @@ async def test_chat_pick_survives_a_different_global_worker(
         probed.append(selected)
         return None
 
-    monkeypatch.setattr(task_agent, "subscription_seat_off_loop", seat)
+    monkeypatch.setattr(task_seats, "subscription_seat_off_loop", seat)
     calls = []
 
     async def run(handle, text, runner="brain", **kwargs):

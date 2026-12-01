@@ -14,6 +14,7 @@ from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.live_config import LiveConfig
 from dodaios.live import native
 from dodaios.plugins.tool.delegate_to_agent import DelegateToAgentTool
+from dodaios.live.config import build_session_config
 
 
 def test_rule_asks_for_the_work_and_reserves_read_only_for_an_explicit_ask():
@@ -43,8 +44,8 @@ def test_society_task_field_carries_the_rule():
 
 
 def test_live_delegation_backend_is_instructed_with_the_rule():
-    wire = LiveConfig(configured=True, backend_model="chosen-model").session_config(
-        language="en", tools=[]
+    wire = build_session_config(
+        LiveConfig(configured=True, backend_model="chosen-model"), language="en", tools=[]
     )
     assert AGENT_BRIEF_RULE in wire["delegation"]["responses"]["instructions"]
 

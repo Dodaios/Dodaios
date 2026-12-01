@@ -25,3 +25,6 @@ dodaios/ui/web/dist/*
 # Synthetic machine-voice clips (130 KB in total) the dictation replay benchmark feeds
 # through the real take; no personal recordings.
 scripts/bench/data/*.wav
+
+# Shared offline CC0 cue used by the native desktop player and WebView (NOTICE).
+dodaios/assets/audio/outgoing-ringback.wav

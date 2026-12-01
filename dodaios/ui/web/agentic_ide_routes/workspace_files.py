@@ -715,31 +715,6 @@ async def reveal_terminal_target(
     return await _r._launch_terminal_target(request, req, reveal=True)
 
 
-def _grant_outside_file(folder: str, printed: str) -> tuple[str, str]:
-    """What a modifier-clicked path is: (editor path, "file" or "directory").
-
-    A file outside the workspace is granted to the editor. A folder only counts
-    inside the workspace, where the Folder tab can show it.
-    """
-    candidate = _r._printed_path(printed)
-    root = Path(folder).expanduser().resolve(strict=True)
-    if not candidate.is_absolute():
-        # Agents often name a file in the person's home folder without it
-        # ("Downloads\notes.md"); the workspace still wins when both exist.
-        local = root / candidate
-        home = Path.home() / candidate
-        candidate = local if local.exists() or not home.is_file() else home
-    target = candidate.resolve(strict=True)
-    inside = target.is_relative_to(root)
-    if inside and target.is_dir() and target != root:
-        return target.relative_to(root).as_posix(), "directory"
-    if not target.is_file():
-        raise ValueError("not a file")
-    if inside:
-        return target.relative_to(root).as_posix(), "file"
-    return _r.outside_files.grant(folder, target), "file"
-
-
 @router.post(
     "/workspaces/{workspace_id}/outside-files",
     summary="Let the code editor open a file the person clicked outside the workspace",
@@ -761,12 +736,19 @@ async def grant_outside_file(
         )
     folder = await _r._workspace_folder(workspace_id)
     try:
-        path, kind = await asyncio.to_thread(_r._grant_outside_file, folder, req.path)
+        opened = await asyncio.to_thread(
+            _r.outside_files.open_clicked_path,
+            folder,
+            _r._printed_path(req.path),
+            browse_directory=req.browse_directory,
+        )
     except (OSError, RuntimeError, ValueError) as exc:
         # EditError is a ValueError too. One answer for every refusal.
         raise _r.HTTPException(status_code=404, detail="That file is unavailable.") from exc
-    _r.log.info("Agentic IDE editor: opened file workspace=%s path=%s", workspace_id, path)
-    return {"workspace_id": workspace_id, "path": path, "kind": kind}
+    _r.log.info(
+        "Agentic IDE editor: opened path workspace=%s path=%s", workspace_id, opened["path"]
+    )
+    return {"workspace_id": workspace_id, **opened}
 
 
 @router.get("/recents", response_model=RecentsResponse, summary="Recently opened workspaces")

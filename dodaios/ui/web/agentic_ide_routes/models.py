@@ -1034,6 +1034,7 @@ class GrantOutsideFileRequest(BaseModel):
         max_length=4096,
         description="Printed path or file URI, optionally with a line and column suffix.",
     )
+    browse_directory: bool = False
 
 
 class OpenTerminalTargetRequest(BaseModel):

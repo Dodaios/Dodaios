@@ -1290,6 +1290,7 @@ class BrowserVoiceRequested(Event):
 
     action: Literal["start", "stop"] = "start"
     request_id: str = ""
+    ringback_volume: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1618,6 +1619,11 @@ class SelfBuildChanged(Event):
     kind: str = ""
     state: str = ""
     title: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class FolioChanged(Event):
+    """Something on the Folio page changed: a project, a proposal or a run."""
 
 
 @dataclass(frozen=True, slots=True)

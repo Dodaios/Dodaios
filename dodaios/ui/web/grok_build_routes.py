@@ -1,6 +1,6 @@
 """REST routes for the Grok Build (xAI subscription) provider connect flow.
 
-OAuth-only: the user signs in with SuperGrok / X Premium+ once (via the official
+OAuth-only: the user signs in with a Grok or Cursor account once (via the official
 ``grok`` CLI), and Jarvis drives that CLI as a subprocess to bill Jarvis-Agent
 work against the subscription — no xAI API key. This is the xAI sibling of the
 ``/api/codex/*`` and ``/api/antigravity/*`` routes.

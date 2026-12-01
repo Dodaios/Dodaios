@@ -338,6 +338,7 @@
     "pets": "My Pets",
     "self_build": "Built for you",
     "self_improvement": "Self-improvement",
+    "folio": "Folio",
     "factory": "Factory",
     "notifications": "Notifications",
     "phone": "Phone"
@@ -1078,6 +1079,8 @@
     "search_models": "Search models…",
     "no_models": "No models found",
     "older_models": "Older models",
+    "model_reorder": "Drag to reorder (Alt+Up/Down)",
+    "model_order_reset": "Reset model order",
     "favorites": "Favorites",
     "favorites_empty": "Star a model to keep it here",
     "favorite_add": "Add to favorites",
@@ -9362,12 +9365,10 @@
       },
       "columns": {
         "building": "Building",
-        "checks": "Checks",
-        "review": "In review",
+        "waiting": "Waiting",
+        "needs": "Needs you",
         "ready": "Ready"
       },
-      "active_count": "{count} working",
-      "resting": "Idle · {count}",
       "view": {
         "aria": "Show the agents as",
         "board": "Board",
@@ -9379,10 +9380,10 @@
         "unavailable": "This computer cannot draw the 3D view. The board shows the same agents."
       },
       "column_empty": {
-        "building": "No agent is building.",
-        "checks": "No checks are running.",
-        "review": "Nothing waits for a review.",
-        "ready": "Nothing is ready to merge."
+        "building": "No agent is working.",
+        "waiting": "No agent is waiting.",
+        "needs": "Nothing needs you.",
+        "ready": "No agent is done yet."
       },
       "status": {
         "working": "Working",
@@ -9399,7 +9400,14 @@
         "mergeable": "Mergeable",
         "queued": "In merge queue",
         "merged": "Merged",
-        "closed": "Closed"
+        "closed": "Closed",
+        "waiting": "Waiting",
+        "waiting_for": "Waiting: {task}",
+        "waiting_for_many": "Waiting for {count} tasks",
+        "needs_plan": "Plan to review",
+        "needs_access": "Needs access",
+        "auto_merge": "Merges by itself",
+        "open": "Pull request open"
       },
       "finished": "Finished",
       "show_older": "Show {count} older",
@@ -10751,8 +10759,8 @@
     "hint_connect_first": "connect first",
     "agent_model_aria": "Coding agent and model",
     "agent_picker_actions": "Agent options",
-    "favorite_agents": "Favorite agents",
-    "favorite_agents_empty": "Turn off the star filter, then right-click an agent to add it to favorites.",
+    "favorite_agents": "Favorites only",
+    "favorite_agents_empty": "Turn off the star filter, then star a model or right-click an agent to add it to favorites.",
     "hidden_agents": "Hidden agents",
     "hide_agent": "Hide agent",
     "restore_agent": "Show agent",
@@ -10956,6 +10964,12 @@
         "autocompact": "Reserve for summarizing",
         "free": "Free"
       }
+    },
+    "pane": {
+      "label": "Terminal agent: {agent}",
+      "show_in_grid": "Show in the grid",
+      "close": "Back to the chat (the agent keeps running)",
+      "gone": "This terminal agent was closed."
     }
   },
   "plan_review": {

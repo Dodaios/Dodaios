@@ -359,9 +359,8 @@ def test_agy_planner_speaks_agy(monkeypatch, tmp_path: Path):
     assert argv[argv.index("--add-dir") + 1] == str(tmp_path)
     # agy's own 5-minute print limit is lifted: a turn may run for days.
     assert argv[argv.index("--print-timeout") + 1] == f"{365 * 24 * 3600}s"
-    # Pro knows only low/high: medium snaps to low, and the pair is sent.
     assert argv[argv.index("--model") + 1] == "gemini-3.1-pro"
-    assert argv[argv.index("--effort") + 1] == "low"
+    assert argv[argv.index("--effort") + 1] == "medium"
     assert plan.env.get("AGY_CLI_HIDE_LOGO") == "1"
 
     skip = plan_agy(
@@ -455,12 +454,126 @@ def test_agy_model_catalog_folds_suffixed_ids():
         "id": "gemini-3.7-flash",
         "label": "Gemini 3.7 Flash",
         "efforts": ["low", "medium", "high"],
+        "vendor": "gemini",
     }
     assert by_id["gemini-3.1-pro"]["efforts"] == ["low", "high"]
     assert by_id["claude-sonnet-4-6"]["efforts"] == []
     assert by_id["gpt-oss-120b"]["efforts"] == ["medium"]
     # No list at all -> the fallback table.
-    assert agy_model_catalog(None)[0]["id"] == "gemini-4-hydrogen"
+    assert agy_model_catalog(None)[0]["id"] == "gemini-4-neon"
+
+
+#: ``agy models`` of agy 1.5.21 (2026-12-01), in its own order.
+AGY_1_5_21 = [
+    ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+    ("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"),
+    ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
+    ("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
+    ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
+    ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
+    ("gemini-4-carbon-low", "Gemini 4 Carbon (Low)"),
+    ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+    ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
+    ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+]
+
+
+def test_agy_xhigh_is_a_level_of_the_model_not_a_model_of_its_own():
+    rows = agy_model_catalog([{"id": mid, "label": label} for mid, label in AGY_1_5_21])
+    assert [(r["id"], r["label"], r["efforts"]) for r in rows] == [
+        ("gemini-4-neon", "Gemini 4 Neon", ["low", "medium", "high", "xhigh"]),
+        ("gemini-4-carbon", "Gemini 4 Carbon", ["low", "medium", "high"]),
+        ("gemini-pro-orchestrator", "Orchestrator (Carbon)", []),
+        ("claude-opus-5-5", "Claude Opus 5.5", ["low", "high"]),
+    ]
+
+    def args(model: str, effort: str) -> list[str]:
+        return agy_model_args(model, effort, rows, live=True)
+
+    # agy 1.5.21 refuses a level the model lacks, and any level on an Orchestrator.
+    assert args("gemini-4-neon", "xhigh")[-1] == "xhigh"
+    assert args("gemini-4-neon", "max")[-1] == "xhigh"
+    assert args("gemini-4-neon", "")[-1] == "high"
+    assert args("gemini-4-carbon", "xhigh")[-1] == "high"
+    assert args("gemini-pro-orchestrator", "high") == ["--model", "gemini-pro-orchestrator"]
+    # A pick saved while xhigh was listed as its own model keeps running.
+    assert args("gemini-4-neon-xhigh", "high") == ["--model", "gemini-4-neon-xhigh"]
+    # The default model is unknown, so it gets no level above high.
+    assert args("", "max") == ["--effort", "high"]
+
+
+def _agy_answers(monkeypatch, answers: list):
+    """A fake ``agy models``: each read takes the next answer (``None`` = too slow)."""
+    import subprocess
+
+    calls: list[float] = []
+    monkeypatch.setattr(runner_cli, "_AGY_CATALOG", {"at": 0.0, "rows": None})
+    monkeypatch.setattr(runner_cli, "_account_env", lambda platform: {})
+    monkeypatch.setattr(runner_cli, "agy_argv_prefix", lambda: ["agy"])
+
+    def run(*args, **kwargs):
+        calls.append(kwargs["timeout"])
+        answer = answers[len(calls) - 1]
+        if answer is None:
+            raise subprocess.TimeoutExpired("agy", kwargs["timeout"])
+        models = [{"id": mid, "label": mid} for mid in answer]
+        return SimpleNamespace(
+            returncode=0, stdout=json.dumps({"command": {"data": {"models": models}}}).encode()
+        )
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return calls
+
+
+def test_a_slow_agy_gets_time_to_answer_and_its_last_list_outlives_a_failure(monkeypatch):
+    """``agy models`` took 27 s on a real desktop. An 8 s limit kept the picker
+    on the list shipped with the app, and kept that list for ten minutes."""
+    calls = _agy_answers(monkeypatch, [["gemini-9-xenon-high"], None, ["gemini-9-radon-high"]])
+    assert runner_cli.read_agy_models()[0]["id"] == "gemini-9-xenon"
+    assert calls[0] >= 60.0
+    assert runner_cli._agy_catalog_is_live()
+    # After a restart the next read fails: the saved list answers, not the shipped one.
+    monkeypatch.setattr(runner_cli, "_AGY_CATALOG", {"at": 0.0, "rows": None})
+    assert runner_cli._agy_catalog_cached()[0]["id"] == "gemini-9-xenon"
+    assert runner_cli.read_agy_models()[0]["id"] == "gemini-9-xenon"
+    assert not runner_cli._agy_catalog_is_live()
+    # A failure is retried soon, not after the ten minutes a real answer lasts.
+    runner_cli._AGY_CATALOG["at"] -= 31.0
+    assert runner_cli.read_agy_models()[0]["id"] == "gemini-9-radon"
+
+
+def test_agy_is_asked_once_for_every_project_folder(monkeypatch, tmp_path):
+    calls = _agy_answers(monkeypatch, [["gemini-9-xenon-high"], ["unexpected"]])
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        with runner_cli.cli_catalog_scope(cwd=tmp_path / name):
+            assert runner_cli.read_agy_models()[0]["id"] == "gemini-9-xenon"
+    assert len(calls) == 1
+
+
+def test_a_starting_agy_turn_does_not_wait_for_a_fresh_list(monkeypatch):
+    calls = _agy_answers(monkeypatch, [["gemini-9-xenon-high"], ["gemini-9-radon-high"]])
+    runner_cli.read_agy_models()
+    monkeypatch.setattr(runner_cli, "_AGY_CATALOG", {"at": 0.0, "rows": None})
+    rows = runner_cli.read_agy_models_for_turn("gemini-9-xenon")
+    assert rows[0]["id"] == "gemini-9-xenon" and len(calls) == 1
+    # A model the saved list does not have is worth asking for, briefly.
+    rows = runner_cli.read_agy_models_for_turn("gemini-9-radon")
+    assert rows[0]["id"] == "gemini-9-radon" and calls[1] == 8.0
+
+
+def test_preflight_refuses_no_seat_on_an_old_agy_list(monkeypatch):
+    from dodaios.agent_chat import service
+    from dodaios.society import seat_preflight
+
+    monkeypatch.setattr(service, "resolve_runner", lambda *_a, **_k: "agy-cli")
+    _agy_answers(monkeypatch, [["gemini-9-xenon-xhigh"], None])
+    assert seat_preflight._live_model_ids("antigravity", "") == {
+        "gemini-9-xenon",
+        "gemini-9-xenon-xhigh",
+    }
+    monkeypatch.setattr(runner_cli, "_AGY_CATALOG", {"at": 0.0, "rows": None})
+    assert seat_preflight._live_model_ids("antigravity", "") is None
 
 
 # ------------------------------------------------------------ agy translation
@@ -646,6 +759,7 @@ def test_read_grok_models_reads_the_account_cache(monkeypatch, tmp_path: Path):
         ),
         encoding="utf-8",
     )
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 1)
     monkeypatch.setattr(runner_cli, "_account_env", lambda platform: {"GROK_HOME": str(home)})
     rows = runner_cli.read_grok_models()
     assert rows is not None
@@ -658,16 +772,62 @@ def test_read_grok_models_reads_the_account_cache(monkeypatch, tmp_path: Path):
     assert runner_cli.read_grok_models() is None
 
 
+def test_grok_2_is_asked_for_its_models_and_a_signed_out_answer_is_not_kept(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from dodaios.agent_chat.runner_cli import grok
+
+    answers = iter(
+        [
+            "You are not authenticated.\n\nDefault model: default\n\n"
+            "Available models:\n  * default (default)\n",
+            "Default model: grok-4.7\n\nAvailable models:\n"
+            "  * grok-4.7 (default)\n  - claude-sonnet-5-5\n",
+        ]
+    )
+    calls: list[list[str]] = []
+
+    def run(argv, **_kwargs):
+        calls.append(argv)
+        return SimpleNamespace(stdout=next(answers))
+
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr(runner_cli, "_account_env", lambda platform: {"GROK_HOME": str(tmp_path)})
+    monkeypatch.setattr(runner_cli, "grok_argv_prefix", lambda: ["grok"])
+    monkeypatch.setattr(grok.subprocess, "run", run)
+    monkeypatch.setattr(grok, "_UNIFIED_CATALOG", {"key": "", "at": 0.0, "rows": None})
+    # What the 1.x CLI left behind is never offered; it only names a known model.
+    (tmp_path / "models_cache.json").write_text(
+        json.dumps(
+            {
+                "models": {
+                    "grok-4.7": {"info": {"id": "grok-4.7", "name": "Grok 4.7"}},
+                    "grok-old": {"info": {"id": "grok-old", "name": "Old"}},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert runner_cli.read_grok_models() is None
+    rows = runner_cli.read_grok_models()
+    assert rows is not None
+    assert [(row["id"], row["label"]) for row in rows] == [
+        ("grok-4.7", "Grok 4.7"),
+        ("claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ]
+    assert runner_cli.read_grok_models() == rows
+    assert calls == [["grok", "models"]] * 2
+
+
 def test_catalog_rows_carry_per_model_efforts_for_cli_runners():
     agy = provider_row("antigravity")
     assert agy is not None
     models = agy.to_dict()["curated_models"]
-    assert models[0]["id"] == "gemini-4-hydrogen" and models[0]["efforts"] == [
-        "low",
-        "medium",
-        "high",
-    ]
-    assert any(m["id"] == "claude-sonnet-4-6" and m["efforts"] == [] for m in models)
+    by_id = {m["id"]: m for m in models}
+    assert by_id["gemini-4-neon"]["efforts"] == ["low", "medium", "high", "xhigh"]
+    assert by_id["gemini-4-carbon"]["efforts"] == ["low", "medium", "high"]
+    assert by_id["gemini-pro-orchestrator"]["efforts"] == []
+    assert by_id["claude-opus-5-5"]["vendor"] == "claude"
     codex = provider_row("openai-codex")
     assert codex is not None
     assert codex.to_dict()["curated_models"][0]["efforts"][-1] == "ultra"

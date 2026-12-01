@@ -112,6 +112,8 @@ export interface AgentUsageResponse {
   /** The server's own cache lifetime — the poll interval follows it. */
   ttl_seconds: number;
   generated_at: number;
+  /** A first reading is still under way; ask again soon. Absent on older backends. */
+  pending?: boolean;
 }
 
 /**

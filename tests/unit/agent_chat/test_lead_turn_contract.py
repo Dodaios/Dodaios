@@ -122,7 +122,7 @@ async def _run(
     async def seat_for(provider: str):
         return None if seat == "brain" else (provider, seat)
 
-    monkeypatch.setattr("dodaios.core.task_agent.subscription_seat_off_loop", seat_for)
+    monkeypatch.setattr("dodaios.brain.task_seats.subscription_seat_off_loop", seat_for)
     if seat == "brain":
         fake = _LeadBrain(replies, seen)
         monkeypatch.setattr(runner_brain, "brain_manager", lambda: fake)
@@ -427,7 +427,7 @@ async def test_a_conversation_that_is_not_the_lead_keeps_its_single_pass(tmp_pat
     async def seat_for(provider: str):
         return provider, "claude-cli"
 
-    monkeypatch.setattr("dodaios.core.task_agent.subscription_seat_off_loop", seat_for)
+    monkeypatch.setattr("dodaios.brain.task_seats.subscription_seat_off_loop", seat_for)
 
     async def cli_turn(handle, prompt, runner, **_kwargs):
         seen.prompts.append(prompt)

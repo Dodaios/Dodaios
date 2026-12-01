@@ -338,6 +338,7 @@
     "pets": "我的宠物",
     "self_build": "为你构建",
     "self_improvement": "自我改进",
+    "folio": "Folio",
     "factory": "工厂",
     "notifications": "通知",
     "phone": "手机"
@@ -1078,6 +1079,8 @@
     "search_models": "搜索模型…",
     "no_models": "未找到模型",
     "older_models": "更早的模型",
+    "model_reorder": "拖动以排序（Alt+上/下）",
+    "model_order_reset": "重置模型顺序",
     "favorites": "收藏",
     "favorites_empty": "给模型加星标，即可固定在这里",
     "favorite_add": "添加到收藏",
@@ -9362,12 +9365,10 @@
       },
       "columns": {
         "building": "构建中",
-        "checks": "检查",
-        "review": "评审中",
+        "waiting": "等待中",
+        "needs": "需要你",
         "ready": "就绪"
       },
-      "active_count": "{count} 个工作中",
-      "resting": "空闲 · {count}",
       "view": {
         "aria": "代理的显示方式",
         "board": "看板",
@@ -9379,10 +9380,10 @@
         "unavailable": "这台电脑无法绘制 3D 视图。看板显示相同的代理。"
       },
       "column_empty": {
-        "building": "没有智能体在构建。",
-        "checks": "没有正在运行的检查。",
-        "review": "没有等待评审的内容。",
-        "ready": "没有可合并的内容。"
+        "building": "没有智能体在工作。",
+        "waiting": "没有智能体在等待。",
+        "needs": "没有需要你处理的内容。",
+        "ready": "还没有智能体完成工作。"
       },
       "status": {
         "working": "工作中",
@@ -9399,7 +9400,14 @@
         "mergeable": "可合并",
         "queued": "在合并队列中",
         "merged": "已合并",
-        "closed": "已关闭"
+        "closed": "已关闭",
+        "waiting": "等待中",
+        "waiting_for": "等待中：{task}",
+        "waiting_for_many": "正在等待 {count} 项任务",
+        "needs_plan": "计划待审阅",
+        "needs_access": "需要访问权限",
+        "auto_merge": "将自动合并",
+        "open": "拉取请求已打开"
       },
       "finished": "已完成",
       "show_older": "显示较早的 {count} 个",
@@ -10751,8 +10759,8 @@
     "hint_connect_first": "请先连接",
     "agent_model_aria": "编程智能体和模型",
     "agent_picker_actions": "智能体选项",
-    "favorite_agents": "收藏的智能体",
-    "favorite_agents_empty": "关闭收藏筛选后，右键点击智能体即可将其添加到收藏。",
+    "favorite_agents": "仅显示收藏",
+    "favorite_agents_empty": "关闭收藏筛选后，给模型加星标，或右键点击智能体将其添加到收藏。",
     "hidden_agents": "隐藏的智能体",
     "hide_agent": "隐藏智能体",
     "restore_agent": "显示智能体",
@@ -10956,6 +10964,12 @@
         "autocompact": "总结预留",
         "free": "空闲"
       }
+    },
+    "pane": {
+      "label": "终端智能体：{agent}",
+      "show_in_grid": "在网格中显示",
+      "close": "返回聊天（智能体继续运行）",
+      "gone": "此终端智能体已关闭。"
     }
   },
   "plan_review": {

@@ -41,12 +41,14 @@ def downloads(tmp_path: Path) -> Path:
     return note
 
 
-def _grant(path: str) -> dict[str, object]:
+def _grant(path: str, *, browse_directory: bool = False) -> dict[str, object]:
     import asyncio
 
     return asyncio.run(
         routes.grant_outside_file(
-            SimpleNamespace(scope={}), "w1", routes.GrantOutsideFileRequest(path=path)
+            SimpleNamespace(scope={}),
+            "w1",
+            routes.GrantOutsideFileRequest(path=path, browse_directory=browse_directory),
         )
     )
 
@@ -114,6 +116,36 @@ def test_a_grant_is_one_file_not_its_folder(workspace: Path, downloads: Path) ->
     dotted = str(downloads.parent / ".." / "Downloads" / "secret.txt").replace("\\", "/")
     with pytest.raises(HTTPException):
         asyncio.run(routes.get_workspace_text_file("w1", dotted))
+
+
+def test_chat_can_list_a_sibling_folder_without_granting_its_files(
+    workspace: Path, downloads: Path
+) -> None:
+    import asyncio
+
+    subfolder = downloads.parent / "Nested"
+    subfolder.mkdir()
+    opened = _grant(str(workspace / ".." / "Downloads"), browse_directory=True)
+    assert opened["kind"] == "directory"
+    assert opened["path"] == downloads.parent.resolve().as_posix()
+    assert opened["entries"] == [
+        {
+            "name": "Nested",
+            "path": "Nested",
+            "is_directory": True,
+            "is_symlink": False,
+            "size": None,
+        },
+        {
+            "name": "TODO.md",
+            "path": "TODO.md",
+            "is_directory": False,
+            "is_symlink": False,
+            "size": 7,
+        },
+    ]
+    with pytest.raises(HTTPException):
+        asyncio.run(routes.get_workspace_text_file("w1", downloads.as_posix()))
 
 
 def test_folders_missing_files_and_remote_callers_are_refused(

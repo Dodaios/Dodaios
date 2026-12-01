@@ -194,20 +194,35 @@ news since it was last opened.
   terminal agent of the project as a card: the coding agent's mark, the goal,
   the branch or the pull requests the work lives in, and a footer with the
   state and the time of the last activity. Nobody moves a card. Its column
-  follows from the work:
+  says what the agent does right now:
 
   | Column | What stands there |
   |--------|-------------------|
-  | Building | no pull request yet, or a draft |
-  | Checks | a pull request whose checks run or fail, or that has a merge conflict |
-  | In review | a pull request with green checks that waits for a review |
-  | Ready | a pull request that can merge, or is in the merge queue |
+  | Building | the agent works |
+  | Waiting | the agent waits for its background tasks or sits out one long command, or it is done and its pull request still runs checks, waits for a review or merges by itself |
+  | Needs you | the agent asks a question, wants an approval, shows a plan, needs a secret or failed, or it is done and its pull request has failed checks, a merge conflict or requested changes |
+  | Ready | the agent is done |
 
-  Work whose pull requests are all merged or closed folds into **Finished**
-  at the foot. A card that works again, or asks the person, comes back to the
+  What the agent does comes first: while it works, its pull requests do not
+  move its card. A command counts as waited for once the agent has done
+  nothing else for 30 seconds, so a card does not jump between two columns
+  during normal work. A waiting card names what it waits for. The thread list
+  carries these readings (`waiting_on`, `needs` and `outcome`, from
+  `dodaios/agent_chat/thread_state.py`). A Claude Code terminal's waits come
+  from its transcript (`dodaios/agentic_ide/claude_waits.py`); a terminal of
+  another CLI shows Building until its turn ends.
+
+  Merged or closed work folds into **Finished** at the foot once it has rested
+  for a day. So does a failed turn. A card that works again comes back to the
   columns. In a column, the agent that asks comes first, then the ones at
-  work, then the newest. A click on a card opens its thread or brings its
-  terminal forward. A click on a pull request opens it. A thread at rest can
+  work, then the newest. Whether a card was looked at does not count, so a
+  click never moves a card. A click on a card opens its thread. A terminal
+  agent opens, live, in the same place (`PaneColumn.tsx`): it lies over the
+  open thread, which keeps its draft and its scroll position underneath. The
+  title bar's close button or a click on any thread leads back, and the agent
+  keeps running. The bar's grid button shows the agent in the grid. With the
+  grid on screen, a click on a terminal agent's card brings its pane forward
+  there. A click on a pull request opens it. A thread at rest can
   be archived from its card. The board starts with the 40 newest threads;
   "Show older" lists the rest. A switch picks the project in view or all
   projects. GitHub is not asked again about a resting thread whose pull
@@ -218,7 +233,7 @@ news since it was last opened.
 Every coding agent gets the same cards at the top of the composer
 (`dodaios/agent_chat/turn_prompts.py`):
 
-| Moment | Claude Code, GLM | Every other CLI (Codex, Antigravity, Grok Build, OpenCode, Kimi, Cursor, DeepSeek Harness) |
+| Moment | Claude Code, GLM | Every other CLI (Codex, Antigravity, Grok Build, OpenCode, Kimi, Cursor, DeepSeek Harness, Devin) |
 |---|---|---|
 | The agent has a question | Its own `AskUserQuestion` opens the question card mid-turn; the answers go back on the control protocol and it keeps working | It ends its reply with a `jarvis-ask` block (the protocol rides in front of every prompt); the card opens when the turn ends and the answers are the next message |
 | The plan is ready | `ExitPlanMode` opens a plan card with the plan itself; **Build it** switches the thread back to the access mode its permission pill names and the same turn starts building | A turn that finished in plan mode opens a plan card; **Build it** switches the thread back to the access mode its permission pill names and sends the go-ahead |

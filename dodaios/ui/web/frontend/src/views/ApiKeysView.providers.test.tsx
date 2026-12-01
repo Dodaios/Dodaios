@@ -33,6 +33,7 @@ const PROVIDERS = [
   { id: "claude-api", label: "Claude (API-Key)", tier: "brain", auth_mode: "api_key", secret_keys: ["anthropic_api_key"], secrets_set: {}, configured: false, active: false, billing: "api" },
   { id: "claude-cli", label: "Claude (Anthropic subscription)", tier: "brain", auth_mode: "claude_cli", secret_keys: [], secrets_set: {}, configured: true, active: false, billing: "subscription" },
   { id: "gemini", label: "Google Gemini", tier: "brain", auth_mode: "api_key", secret_keys: ["gemini_api_key"], secrets_set: { gemini_api_key: true }, configured: true, active: false, billing: "api" },
+  { id: "openai-live", label: "GPT-Live", tier: "realtime", configuration_surface: "live", auth_mode: "api_key", secret_keys: [], secrets_set: {}, configured: true, active: false, billing: "api" },
   { id: "gemini-live", label: "Gemini Live", tier: "realtime", auth_mode: "api_key", secret_keys: ["realtime_gemini_api_key"], secrets_set: {}, configured: true, active: true, billing: "api" },
   { id: "grok-realtime", label: "xAI Grok Live", tier: "realtime", auth_mode: "api_key", secret_keys: ["grok_api_key"], secrets_set: { grok_api_key: true }, configured: true, active: false, billing: "api" },
   { id: "openai-tts", label: "OpenAI TTS", tier: "tts", auth_mode: "api_key", secret_keys: ["openai_api_key"], secrets_set: { openai_api_key: true }, configured: true, active: true, billing: "api" },
@@ -166,6 +167,8 @@ describe("ApiKeysView — Live calls", () => {
   it("opens on live calls with the GPT-Live pane and one OpenAI key row", async () => {
     renderPage();
     const voice = await screen.findByTestId("apikeys-voice");
+    fireEvent.click(await within(voice).findByTestId("live-model-picker"));
+    fireEvent.click(await screen.findByRole("option", { name: "GPT-Live" }));
     expect(within(voice).getByTestId("live-profile")).toBeTruthy();
     expect(await within(voice).findByTestId("voice-key")).toBeTruthy();
   });
@@ -190,11 +193,14 @@ describe("ApiKeysView — Live calls", () => {
   it("lists every realtime provider, Grok with the xAI mark, and switches calls to it", async () => {
     renderPage();
     const realtime = await screen.findByTestId("voice-realtime");
+    expect(await within(realtime).findByTestId("provider-row-gemini-live")).toBeTruthy();
+    fireEvent.click(within(realtime).getByTestId("live-model-picker"));
+    fireEvent.click(await screen.findByRole("option", { name: "xAI Grok Live" }));
     const grok = await within(realtime).findByTestId("provider-row-grok-realtime");
     expect(grok.textContent).toContain("xAI Grok Live");
     expect(within(grok).getByTestId("provider-logo-grok-realtime").getAttribute("data-family")).toBe("xai");
-    expect(within(realtime).getByTestId("provider-row-gemini-live")).toBeTruthy();
-    fireEvent.click(grok);
+    expect(within(realtime).queryByTestId("provider-row-gemini-live")).toBeNull();
+    fireEvent.click(within(grok).getByRole("radio"));
     await waitFor(() => {
       const sw = calls.find((call) => call.method === "POST" && call.url === "/api/realtime/switch");
       expect(sw?.body).toMatchObject({ provider: "grok-realtime", persist: true });
@@ -202,12 +208,12 @@ describe("ApiKeysView — Live calls", () => {
     expect(calls.some((call) => call.url.startsWith("/api/settings/voice-mode") && call.method === "PUT")).toBe(false);
   });
 
-  it("keeps the read-aloud voice (TTS) for answers and notices outside calls", async () => {
+  it("omits read-aloud providers from Live calls", async () => {
     renderPage();
-    const readAloud = await screen.findByTestId("voice-read-aloud");
-    expect(within(readAloud).getByText("Read-aloud voice")).toBeTruthy();
-    expect(await within(readAloud).findByTestId("provider-row-openai-tts")).toBeTruthy();
-    expect(within(readAloud).queryByTestId("provider-row-grok-realtime")).toBeNull();
+    await screen.findByTestId("provider-row-gemini-live");
+    expect(screen.queryByTestId("voice-read-aloud")).toBeNull();
+    fireEvent.click(screen.getByTestId("live-model-picker"));
+    expect(screen.queryByRole("option", { name: "OpenAI TTS" })).toBeNull();
   });
 
   it("opens on Agents the first time", async () => {

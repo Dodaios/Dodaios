@@ -30,6 +30,7 @@ from dodaios import agent_accounts, agent_login_flow
 from dodaios.agent_accounts import MAX_LABEL_CHARS, AccountError, platforms
 from dodaios.agent_login_flow import GuidedLoginUnavailable
 from dodaios.core.interactive_terminal import InteractiveTerminalUnavailable
+from dodaios.google_cli import usage as google_usage
 
 log = logging.getLogger(__name__)
 
@@ -83,22 +84,32 @@ def _display_name(platform: str) -> str:
 
 def _collect() -> dict[str, Any]:
     """Every account of every platform, described, plus who is active."""
-    return {
-        "platforms": [
+    groups = [
+        {
+            "platform": platform,
+            # Sent so the UI renders whatever platforms this build has,
+            # rather than keeping its own id-to-label map — a second list of
+            # product names is a second place for a new CLI to be missing,
+            # and the way it goes missing is invisible: the backend answers
+            # correctly and the section simply is not drawn.
+            "display_name": _display_name(platform),
+            "active_account": agent_accounts.active_account(platform).id,
+            "accounts": [s.to_dict() for s in agent_accounts.snapshots(platform)],
+        }
+        for platform in platforms()
+    ]
+    seat = google_usage.seat()
+    if seat is not None:
+        # One login with limits and nothing to switch, so no account platform.
+        groups.append(
             {
-                "platform": platform,
-                # Sent so the UI renders whatever platforms this build has,
-                # rather than keeping its own id-to-label map — a second list of
-                # product names is a second place for a new CLI to be missing,
-                # and the way it goes missing is invisible: the backend answers
-                # correctly and the section simply is not drawn.
-                "display_name": _display_name(platform),
-                "active_account": agent_accounts.active_account(platform).id,
-                "accounts": [s.to_dict() for s in agent_accounts.snapshots(platform)],
+                "platform": seat.account.platform,
+                "display_name": _display_name(seat.account.platform),
+                "active_account": seat.account.id,
+                "accounts": [seat.to_dict()],
             }
-            for platform in platforms()
-        ]
-    }
+        )
+    return {"platforms": groups}
 
 
 @router.get("", summary="Stored subscriptions per coding CLI")
@@ -116,9 +127,18 @@ def _usage(refresh: bool) -> dict[str, Any]:
     from dodaios import agent_usage
 
     accounts = agent_accounts.all_accounts()
+    # Asked first: its run happens in the background, so it can already work
+    # while the other seats are read and never holds them up.
+    signed_in = google_usage.seat() is not None
+    google = google_usage.reading(refresh=refresh) if signed_in else None
     readings = agent_usage.collect(accounts, refresh=refresh)
+    rows = [readings[a.id].to_dict() for a in accounts if a.id in readings]
+    if google is not None:
+        rows.append(google.to_dict())
     return {
-        "accounts": [readings[a.id].to_dict() for a in accounts if a.id in readings],
+        "accounts": rows,
+        # A first reading is still under way: the panel asks again soon.
+        "pending": signed_in and google is None,
         # Told to the UI rather than agreed by convention, so the poll interval
         # follows the server's cache instead of a second number that has to be
         # kept in step with it by hand.
@@ -155,6 +175,10 @@ class ResetConsumeRequest(BaseModel):
 
 async def _reset_account(account_id: str) -> agent_accounts.AgentAccount:
     account = await asyncio.to_thread(agent_accounts.resolve, account_id)
+    if account is None and account_id == google_usage.ACCOUNT_ID:
+        # It has no earned resets; ``read_resets`` says so instead of a 404.
+        seat = await asyncio.to_thread(google_usage.seat)
+        account = seat.account if seat is not None else None
     if account is None:
         raise HTTPException(status_code=404, detail="That account no longer exists.")
     return account

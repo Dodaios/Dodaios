@@ -338,6 +338,7 @@
     "pets": "Meine Pets",
     "self_build": "Für dich gebaut",
     "self_improvement": "Selbstverbesserung",
+    "folio": "Folio",
     "factory": "Fabrik",
     "notifications": "Benachrichtigungen",
     "phone": "Telefon"
@@ -1078,6 +1079,8 @@
     "search_models": "Modelle suchen …",
     "no_models": "Keine Modelle gefunden",
     "older_models": "Ältere Modelle",
+    "model_reorder": "Zum Sortieren ziehen (Alt+Pfeil hoch/runter)",
+    "model_order_reset": "Modell-Reihenfolge zurücksetzen",
     "favorites": "Favoriten",
     "favorites_empty": "Markiere ein Modell mit dem Stern, um es hier zu behalten",
     "favorite_add": "Zu Favoriten hinzufügen",
@@ -9362,12 +9365,10 @@
       },
       "columns": {
         "building": "In Arbeit",
-        "checks": "Prüfungen",
-        "review": "Im Review",
-        "ready": "Bereit"
+        "waiting": "Wartet",
+        "needs": "Braucht dich",
+        "ready": "Fertig"
       },
-      "active_count": "{count} arbeiten",
-      "resting": "Ruhend · {count}",
       "view": {
         "aria": "Agenten anzeigen als",
         "board": "Board",
@@ -9380,9 +9381,9 @@
       },
       "column_empty": {
         "building": "Kein Agent arbeitet gerade.",
-        "checks": "Es laufen keine Prüfungen.",
-        "review": "Nichts wartet auf ein Review.",
-        "ready": "Nichts ist bereit zum Mergen."
+        "waiting": "Kein Agent wartet gerade.",
+        "needs": "Nichts braucht dich.",
+        "ready": "Noch kein Agent ist fertig."
       },
       "status": {
         "working": "Arbeitet",
@@ -9399,7 +9400,14 @@
         "mergeable": "Bereit zum Mergen",
         "queued": "In der Merge-Warteschlange",
         "merged": "Gemergt",
-        "closed": "Geschlossen"
+        "closed": "Geschlossen",
+        "waiting": "Wartet",
+        "waiting_for": "Wartet: {task}",
+        "waiting_for_many": "Wartet auf {count} Aufgaben",
+        "needs_plan": "Plan zum Prüfen",
+        "needs_access": "Braucht Zugang",
+        "auto_merge": "Wird automatisch gemergt",
+        "open": "Pull Request offen"
       },
       "finished": "Abgeschlossen",
       "show_older": "{count} ältere anzeigen",
@@ -10751,8 +10759,8 @@
     "hint_connect_first": "erst verbinden",
     "agent_model_aria": "Coding-Agent und Modell",
     "agent_picker_actions": "Agent-Optionen",
-    "favorite_agents": "Favorisierte Agents",
-    "favorite_agents_empty": "Schalte den Sternfilter aus. Per Rechtsklick kannst du dann einen Agent zu den Favoriten hinzufügen.",
+    "favorite_agents": "Nur Favoriten",
+    "favorite_agents_empty": "Schalte den Sternfilter aus. Dann kannst du ein Modell mit dem Stern markieren oder einen Agent per Rechtsklick zu den Favoriten hinzufügen.",
     "hidden_agents": "Ausgeblendete Agents",
     "hide_agent": "Agent ausblenden",
     "restore_agent": "Agent einblenden",
@@ -10956,6 +10964,12 @@
         "autocompact": "Reserve fürs Zusammenfassen",
         "free": "Frei"
       }
+    },
+    "pane": {
+      "label": "Terminal-Agent: {agent}",
+      "show_in_grid": "Im Grid anzeigen",
+      "close": "Zurück zum Chat (der Agent läuft weiter)",
+      "gone": "Dieser Terminal-Agent wurde geschlossen."
     }
   },
   "plan_review": {

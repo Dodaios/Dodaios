@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import catalog_key
 from dodaios.agent_chat.events import make_event
@@ -48,23 +49,54 @@ def agy_argv_prefix() -> list[str]:
     return [binary]
 
 
-#: agy's own model ids as of 1.1.19, for a box where ``agy models`` cannot be
-#: read (the live list is account-dependent and wins whenever it answers).
+#: agy's own model ids as of 1.5.21, for a login whose ``agy models`` has never
+#: answered here. Any list agy gave (``model_lists``) replaces this one.
 AGY_FALLBACK_MODELS: Final[tuple[tuple[str, str, tuple[str, ...]], ...]] = (
-    ("gemini-4-hydrogen", "Gemini 4 Hydrogen", ("low", "medium", "high")),
-    ("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)", ()),
-    ("gemini-3.8-flash", "Gemini 3.8 Flash", ("low", "medium", "high")),
-    ("gemini-3.7-flash", "Gemini 3.7 Flash", ("low", "medium", "high")),
-    ("gemini-3.6-flash", "Gemini 3.6 Flash", ("low", "medium", "high")),
-    ("gemini-3.5-flash", "Gemini 3.5 Flash", ("low", "medium", "high")),
-    ("gemini-3.1-pro", "Gemini 3.1 Pro", ("low", "high")),
-    ("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)", ()),
-    ("claude-opus-4-6-thinking", "Claude Opus 4.6 (Thinking)", ()),
-    ("gpt-oss-120b", "GPT-OSS 120B", ("medium",)),
+    ("gemini-4-neon", "Gemini 4 Neon", ("low", "medium", "high", "xhigh")),
+    ("gemini-4-carbon", "Gemini 4 Carbon", ("low", "medium", "high")),
+    ("gemini-4-hydrogen", "Gemini 4 Hydrogen", ("low", "medium", "high", "xhigh")),
+    ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)", ()),
+    ("gemini-pro-orchestrator", "Orchestrator (Carbon)", ()),
+    ("gemini-pro-orchestrator-argon", "Orchestrator (Argon)", ()),
+    ("claude-opus-5-5", "Claude Opus 5.5", ("low", "medium", "high")),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5", ("low", "medium", "high")),
 )
 
 
-_AGY_EFFORT_SUFFIXES: Final[tuple[str, ...]] = ("low", "medium", "high")
+_AGY_EFFORT_SUFFIXES: Final[tuple[str, ...]] = ("low", "medium", "high", "xhigh", "max")
+#: The levels every agy model family has had; the ones above are per model.
+_AGY_COMMON_EFFORTS: Final[tuple[str, ...]] = ("low", "medium", "high")
+
+
+def _split_effort(model: str) -> tuple[str, str]:
+    """``gemini-4-neon-xhigh`` -> its base id and level; no suffix = ``(id, "")``."""
+    for suffix in _AGY_EFFORT_SUFFIXES:
+        if model.endswith("-" + suffix):
+            return model[: -(len(suffix) + 1)], suffix
+    return model, ""
+
+
+def agy_lists(rows: list[dict[str, Any]] | None, model: str) -> bool:
+    """Whether ``rows`` (a folded catalog) offers ``model``.
+
+    Also true for a pick saved with its level in the id
+    (``gemini-4-hydrogen-xhigh``), which the folded catalog lists as a level.
+    """
+    base, suffix = _split_effort(model)
+    return any(
+        row.get("id") == model
+        or (suffix and row.get("id") == base and suffix in (row.get("efforts") or ()))
+        for row in rows or ()
+    )
+
+
+def _vendor(model: str) -> str:
+    """The family an id belongs to: ``gemini``, ``claude``, ``gpt``.
+
+    agy offers several vendors' models. Version numbers only compare within one
+    vendor, so the picker ranks each vendor's models on their own.
+    """
+    return model.partition("-")[0]
 
 
 def agy_model_catalog(raw_models: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
@@ -79,7 +111,7 @@ def agy_model_catalog(raw_models: list[dict[str, Any]] | None) -> list[dict[str,
     """
     if not raw_models:
         return [
-            {"id": mid, "label": label, "efforts": list(efforts)}
+            {"id": mid, "label": label, "efforts": list(efforts), "vendor": _vendor(mid)}
             for mid, label, efforts in AGY_FALLBACK_MODELS
         ]
     order: list[str] = []
@@ -90,11 +122,7 @@ def agy_model_catalog(raw_models: list[dict[str, Any]] | None) -> list[dict[str,
         if not mid:
             continue
         label = str(m.get("label") or mid)
-        base, suffix = mid, ""
-        for sfx in _AGY_EFFORT_SUFFIXES:
-            if mid.endswith("-" + sfx):
-                base, suffix = mid[: -(len(sfx) + 1)], sfx
-                break
+        base, suffix = _split_effort(mid)
         if base not in efforts:
             efforts[base] = []
             order.append(base)
@@ -106,6 +134,7 @@ def agy_model_catalog(raw_models: list[dict[str, Any]] | None) -> list[dict[str,
             "id": base,
             "label": labels[base],
             "efforts": sorted(efforts[base], key=_AGY_EFFORT_SUFFIXES.index),
+            "vendor": _vendor(base),
         }
         for base in order
     ]
@@ -113,7 +142,7 @@ def agy_model_catalog(raw_models: list[dict[str, Any]] | None) -> list[dict[str,
 
 def _strip_effort_label(label: str) -> str:
     # "Gemini 3.5 Flash (High)" -> "Gemini 3.5 Flash"
-    for sfx in ("(Low)", "(Medium)", "(High)"):
+    for sfx in ("(Low)", "(Medium)", "(High)", "(XHigh)", "(Max)"):
         if label.endswith(sfx):
             return label[: -len(sfx)].rstrip()
     return label
@@ -121,7 +150,10 @@ def _strip_effort_label(label: str) -> str:
 
 def _agy_catalog_is_live() -> bool:
     """The cached catalog is what ``agy models`` answered, not the fallback table."""
-    return bool(_rc._AGY_CATALOG.get("live")) and _rc._agy_catalog_cached() is not None
+    if not _rc._AGY_CATALOG.get("live"):
+        return False
+    key = _agy_catalog_key(_rc.agy_argv_prefix(), _rc._account_env("antigravity"))
+    return _rc._AGY_CATALOG.get("key") == key
 
 
 def agy_model_args(
@@ -133,39 +165,45 @@ def agy_model_args(
 ) -> list[str]:
     """The ``--model`` / ``--effort`` pair agy accepts for a base id + effort.
 
-    agy is strict: a base Gemini id REQUIRES ``--effort`` (and only the levels
-    that model has — Pro knows low/high), a suffixed id FORBIDS it, and the
-    Claude / GPT-OSS ids take none at all. The catalog says which is which;
-    without one the fallback table does.
+    agy is strict: it takes only the levels a model has (Carbon stops at
+    high, Neon goes to xhigh), a suffixed id FORBIDS ``--effort``, and so do
+    the models without levels (the Orchestrators). Older versions also
+    REQUIRE it on a base Gemini id. The catalog says which is which; without
+    one the fallback table does.
     """
     rows = catalog or agy_model_catalog(None)
     by_id = {r["id"]: r for r in rows}
-    if live and catalog and model and model not in by_id:
+    if live and catalog and model and not agy_lists(catalog, model):
         # The installed agy listed its models and this one is not among them (a
         # saved choice from the curated list, e.g. ``gemini-3.1-pro``): agy
         # would refuse it, so it runs its own default model instead.
         log.warning("agent chat: agy has no model %r; using its default", model)
         model = ""
     if not model:
-        # Default model: agy accepts ``--effort`` alone.
-        return ["--effort", effort] if effort in _AGY_EFFORT_SUFFIXES else []
-    row = by_id.get(model)
-    if (row is None or not row.get("efforts")) and _is_base_gemini_id(model):
-        # A newer Gemini base id still requires --effort when discovery failed
-        # or returned a bare id without its suffixed variants.
-        level = effort if effort in _AGY_EFFORT_SUFFIXES else _AGY_DEFAULT_EFFORT
-        return ["--model", model, "--effort", level]
-    if row is None:
-        # A suffixed or non-Gemini unknown id: pass it through untouched.
-        return ["--model", model]
-    ladder = list(row.get("efforts") or [])
+        # Default model: agy accepts ``--effort`` alone. Which model that is
+        # (and so whether it goes above high) is not known here.
+        return ["--effort", _common_effort(effort)] if effort in _AGY_EFFORT_SUFFIXES else []
+    ladder = list((by_id.get(model) or {}).get("efforts") or [])
     if not ladder:
-        return ["--model", model]
+        return ["--model", model, *_effort_without_ladder(model, effort)]
     if ladder == ["medium"] and model.startswith("gpt-oss"):
         # gpt-oss-120b: the bare id runs; ``-medium`` is the only suffix.
         return ["--model", model]
     level = effort if effort in ladder else _nearest_lower(effort, ladder)
     return ["--model", model, "--effort", level]
+
+
+def _effort_without_ladder(model: str, effort: str) -> list[str]:
+    """The ``--effort`` pair for a model no list gives levels for.
+
+    A Gemini base id newer than the list still requires one on older agy
+    versions (discovery failed, or listed the bare id without its levels). A
+    suffixed id already names its level, and any other id takes none.
+    """
+    if not _is_base_gemini_id(model):
+        return []
+    level = _common_effort(effort) if effort in _AGY_EFFORT_SUFFIXES else _AGY_DEFAULT_EFFORT
+    return ["--effort", level]
 
 
 #: The level a base Gemini id newer than the catalog runs at when nobody chose
@@ -174,16 +212,23 @@ _AGY_DEFAULT_EFFORT: Final = "high"
 
 
 def _is_base_gemini_id(model: str) -> bool:
-    """``gemini-3.8-flash`` yes; ``gemini-3.8-flash-high`` and ``claude-…`` no."""
-    return model.startswith("gemini-") and not model.endswith(
-        tuple(f"-{level}" for level in _AGY_EFFORT_SUFFIXES)
-    )
+    """``gemini-3.8-flash`` yes; ``gemini-3.8-flash-high`` and ``claude-…`` no.
+
+    Nor ``gemini-pro-orchestrator``: without a version it is not a model with
+    levels, and agy refuses ``--effort`` beside it.
+    """
+    return bool(re.match(r"gemini-\d", model)) and not _split_effort(model)[1]
+
+
+def _common_effort(effort: str) -> str:
+    """``effort`` capped at the top level every model has (xhigh, max -> high)."""
+    return effort if effort in _AGY_COMMON_EFFORTS else _AGY_COMMON_EFFORTS[-1]
 
 
 def _nearest_lower(effort: str, ladder: list[str]) -> str:
     order = list(_AGY_EFFORT_SUFFIXES)
     if effort not in order:
-        return ladder[-1] if "high" in ladder else ladder[0]
+        return "high" if "high" in ladder else ladder[0]
     idx = order.index(effort)
     lower = [lvl for lvl in ladder if order.index(lvl) <= idx]
     return lower[-1] if lower else ladder[0]
@@ -243,14 +288,39 @@ _AGY_CATALOG: dict[str, Any] = {"at": 0.0, "rows": None}
 
 _AGY_CATALOG_TTL_S: Final[float] = 600.0
 
+#: After a read that failed, the next one may start this soon.
+_AGY_RETRY_S: Final[float] = 30.0
+
+#: How long a picker's background read may take. ``agy models`` starts every
+#: MCP server first: 6 to 27 s on a desktop, over a minute on a busy machine.
+#: The old 8 s limit stopped most reads, so the picker kept the shipped list.
+_AGY_READ_TIMEOUT_S: Final[float] = 120.0
+
+#: The most a starting turn (or a check before one) waits for the list.
+AGY_TURN_TIMEOUT_S: Final[float] = 8.0
+
+#: A turn trusts a saved list this old without asking agy again.
+_AGY_KNOWN_FOR_TURN_S: Final[float] = 24 * 3600.0
+
+
+def _agy_catalog_key(argv: list[str], env: dict[str, str]) -> str:
+    """The login and binary a list belongs to.
+
+    Not the project folder: the probe never runs there (``agy_probe_cwd``) and
+    agy lists the same models everywhere. With the folder in the key, opening
+    a thread in another project threw the list away.
+    """
+    return catalog_key(argv, env, Path.home())
+
 
 def _agy_catalog_cached() -> list[dict[str, Any]] | None:
+    """The list known for this login: this run's, else the saved one."""
     prepared = _PREPARED_MODELS.get()
     if prepared is not None and "agy-cli" in prepared:
         return prepared["agy-cli"]
-    key = catalog_key(_rc.agy_argv_prefix(), _rc._account_env("antigravity"), _catalog_cwd())
+    key = _agy_catalog_key(_rc.agy_argv_prefix(), _rc._account_env("antigravity"))
     rows = _rc._AGY_CATALOG.get("rows") if _rc._AGY_CATALOG.get("key") == key else None
-    return rows if isinstance(rows, list) else None
+    return rows if isinstance(rows, list) else model_lists.recall("agy-cli")
 
 
 def agy_probe_cwd() -> Path:
@@ -271,31 +341,77 @@ def agy_probe_cwd() -> Path:
         return _catalog_cwd()
 
 
-def read_agy_models(timeout_s: float = 8.0, *, required_model: str = "") -> list[dict[str, Any]]:
+def read_agy_models(
+    timeout_s: float = _AGY_READ_TIMEOUT_S,
+    *,
+    required_model: str = "",
+    prefer_known: bool = False,
+) -> list[dict[str, Any]]:
     """``agy --output-format json models`` -> the folded catalog (cached 10 min).
 
-    Blocking (a ~2 s subprocess) — call it off the event loop. Any failure
-    yields the fallback table; the cache keeps a failure out of the next
-    request for the TTL too.
-    """
-    import subprocess
+    Blocking (a subprocess of 6 s to over a minute) — call it off the event
+    loop. A read that fails gives the last list agy answered with for this
+    login, or the fallback table if it never has. It is tried again after
+    :data:`_AGY_RETRY_S`.
 
+    ``prefer_known`` is for a starting turn, which must not wait for a fresh
+    read: a list from the last day answers at once unless ``required_model``
+    is missing from it.
+    """
     env = _rc._account_env("antigravity")
     argv = _rc.agy_argv_prefix()
-    cwd = _catalog_cwd()
-    key = catalog_key(argv, env, cwd)
-    now = time.monotonic()
-    cached = _rc._agy_catalog_cached()
-    model_known = not required_model or any(row["id"] == required_model for row in cached or [])
-    if cached is not None and model_known and now - _rc._AGY_CATALOG["at"] < _AGY_CATALOG_TTL_S:
-        _remember_models("agy-cli", cached)
-        return list(cached)
-    raw: list[dict[str, Any]] | None = None
+    key = _agy_catalog_key(argv, env)
+    rows = _agy_rows_on_hand(key, required_model, prefer_known)
+    if rows is None:
+        raw = _ask_agy(argv, env, timeout_s)
+        if raw:
+            rows = agy_model_catalog(raw)
+            model_lists.remember("agy-cli", rows)
+        else:
+            rows = model_lists.recall("agy-cli") or agy_model_catalog(None)
+        # Stamped when the read ENDS: a 27 s read must not use up its own lifetime.
+        _rc._AGY_CATALOG.update(rows=rows, at=time.monotonic(), key=key, live=bool(raw))
+    _remember_models("agy-cli", rows)
+    return list(rows)
+
+
+def read_agy_models_for_turn(model: str) -> list[dict[str, Any]]:
+    """The catalog a starting turn on ``model`` is planned with (see ``prefer_known``)."""
+    return _rc.read_agy_models(
+        timeout_s=AGY_TURN_TIMEOUT_S, required_model=model, prefer_known=True
+    )
+
+
+def _agy_rows_on_hand(
+    key: str, required_model: str, prefer_known: bool
+) -> list[dict[str, Any]] | None:
+    """A list that answers without asking agy, or ``None`` when it has to be asked."""
+
+    def enough(rows: list[dict[str, Any]] | None) -> bool:
+        return rows is not None and (not required_model or agy_lists(rows, required_model))
+
+    cache = _rc._AGY_CATALOG
+    cached = cache.get("rows") if cache.get("key") == key else None
+    ttl = _AGY_CATALOG_TTL_S if cache.get("live") else _AGY_RETRY_S
+    if enough(cached) and time.monotonic() - cache["at"] < ttl:
+        return cached
+    if prefer_known:
+        known = model_lists.recall("agy-cli", max_age_s=_AGY_KNOWN_FOR_TURN_S)
+        if enough(known):
+            return known
+    return None
+
+
+def _ask_agy(
+    argv: list[str], env: dict[str, str], timeout_s: float
+) -> list[dict[str, Any]] | None:
+    """What ``agy models`` answers, unfolded; ``None`` when it does not answer."""
+    import subprocess
+
+    env.setdefault("AGY_CLI_HIDE_LOGO", "1")
     try:
-        argv = [*argv, "--output-format", "json", "models"]
-        env.setdefault("AGY_CLI_HIDE_LOGO", "1")
         proc = subprocess.run(  # noqa: S603 — fixed argv, no shell
-            argv,
+            [*argv, "--output-format", "json", "models"],
             capture_output=True,
             timeout=timeout_s,
             env=env,
@@ -312,14 +428,10 @@ def read_agy_models(timeout_s: float = 8.0, *, required_model: str = "") -> list
             data = ((obj.get("command") or {}).get("data") or {}) if isinstance(obj, dict) else {}
             models = data.get("models") if isinstance(data, dict) else None
             if isinstance(models, list):
-                raw = [m for m in models if isinstance(m, dict)]
-                break
+                return [m for m in models if isinstance(m, dict) and m.get("id")]
     except (CliUnavailable, OSError, ValueError, subprocess.SubprocessError) as exc:
-        log.debug("agent chat: agy models unavailable: %s", exc)
-    rows = agy_model_catalog(raw)
-    _rc._AGY_CATALOG.update(rows=rows, at=now, key=key, live=raw is not None)
-    _remember_models("agy-cli", rows)
-    return list(rows)
+        log.info("agent chat: agy models unavailable (%s)", type(exc).__name__)
+    return None
 
 
 # ------------------------------------------------------------ agy translation

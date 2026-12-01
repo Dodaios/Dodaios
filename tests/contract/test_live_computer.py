@@ -10,6 +10,7 @@ from dodaios.core.protocols import SupervisorToolDescriptor, ToolResult
 from dodaios.cu.direct import TOOL_DESCRIPTION, tool_schema
 from dodaios.live.state import LiveLedger
 from dodaios.live.tools import LiveTools
+from dodaios.live.config import build_backend_config, build_session_config
 from tests.fakes.fake_subscription_session import AppshotSubscriptionGateway
 
 
@@ -115,7 +116,7 @@ def test_backend_instructions_hand_the_screen_to_the_thinking_model():
 
     config = LiveConfig(configured=True, backend_model="thinking-model")
     computer = [{"type": "function", "name": "computer", "parameters": tool_schema()}]
-    instructions = config.session_config(language="en", tools=computer)["delegation"][
+    instructions = build_session_config(config, language="en", tools=computer)["delegation"][
         "responses"
     ]["instructions"]
     assert "computer tool" in instructions
@@ -129,7 +130,7 @@ def test_instructions_never_name_a_computer_tool_that_is_switched_off():
     from dodaios.core.live_config import LiveConfig
 
     config = LiveConfig(configured=True, backend_model="thinking-model")
-    instructions = config.session_config(language="en", tools=[])["delegation"]["responses"][
+    instructions = build_session_config(config, language="en", tools=[])["delegation"]["responses"][
         "instructions"
     ]
     assert "computer tool" not in instructions
@@ -145,7 +146,7 @@ def test_new_capture_requires_fresh_appshot_evidence_in_both_live_modes(auth_mod
         configured=True, auth_mode=auth_mode, backend_model="api-model",
         subscription_backend_model="subscription-model",
     )
-    instructions = config.backend_config(language="en", tools=[])["instructions"]
+    instructions = build_backend_config(config, language="en", tools=[])["instructions"]
     assert "call take_appshot for a fresh capture" in instructions
     assert "only after take_appshot succeeds" in instructions
     assert "old image as current" in instructions

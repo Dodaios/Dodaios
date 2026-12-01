@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from dodaios.clis.prober import CliStatusProber
 from dodaios.clis.spec import AuthConfig, CliSpec, CliStatus, InstallMethods, RiskConfig
+from dodaios.core.path_augment import set_agent_path_dirs
 from dodaios.terminal.shells import default_shell
 from dodaios.workspace.launch_picks import VALUE as picks_value
 from dodaios.workspace.launch_picks import LaunchPicks, RuntimePicks, flag_modes
@@ -166,6 +167,9 @@ class WorkspaceAgent:
     spoken_aliases: tuple[str, ...] = ()
     spoken_aliases_needing_suffix: tuple[str, ...] = ()
     alias_suffix: str = "code"
+    #: A word that only resembles the name earns the question "did you mean
+    #: ...?". False for a short name that everyday words come close to.
+    asks_on_near_miss: bool = True
 
     @property
     def is_coding_agent(self) -> bool:
@@ -283,9 +287,11 @@ ANTIGRAVITY_TRUST = TrustSpec(
 
 
 def _grok_build_install() -> InstallMethods:
-    """Official Grok Build installer (``install.ps1`` on Windows, ``install.sh`` elsewhere)."""
+    """Installer of the unified Grok Build CLI (2.x), the same as the API Keys page's."""
     url = (
-        "https://x.ai/cli/install.ps1" if sys.platform == "win32" else "https://x.ai/cli/install.sh"
+        "https://x.ai/cli/unified/install.ps1"
+        if sys.platform == "win32"
+        else "https://x.ai/cli/unified/install.sh"
     )
     return InstallMethods(script_url=url, recommended="script")
 
@@ -309,6 +315,16 @@ def _cursor_cli_install() -> InstallMethods:
         "https://cursor.com/install?win32=true"
         if sys.platform == "win32"
         else "https://cursor.com/install"
+    )
+    return InstallMethods(script_url=url, recommended="script")
+
+
+def _devin_install() -> InstallMethods:
+    """Official Devin installer for the OS that will run it."""
+    url = (
+        "https://static.devin.ai/cli/setup.ps1"
+        if sys.platform == "win32"
+        else "https://cli.devin.ai/install.sh"
     )
     return InstallMethods(script_url=url, recommended="script")
 
@@ -486,6 +502,13 @@ _CURSOR_PICKS = LaunchPicks(
         ("ask", ("--mode", "ask")),
     ),
 )
+#: ``dangerous`` is the bypass mode's name in every release; the other modes
+#: are not launch flags everywhere, and an unknown one ends the pane.
+_DEVIN_PICKS = LaunchPicks(
+    provider="devin",
+    model_args=("--model", picks_value),
+    permission_args=(("bypass", ("--permission-mode", "dangerous")),),
+)
 _CURSOR_RUNTIME = RuntimePicks(model=f"/model {picks_value}")
 
 
@@ -548,7 +571,7 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         runtime_picks=_CURSOR_RUNTIME,
         binary="agent",
         homepage="https://cursor.com/docs/cli/overview",
-        description="Cursor's terminal coding agent — the same models as the editor.",
+        description="The earlier Cursor CLI. It is now part of Grok Build.",
         install=_cursor_cli_install(),
         binary_aliases=("cursor-agent",),
         needs_trust=False,
@@ -635,7 +658,7 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         launch_picks=_GROK_PICKS,
         binary="grok",
         homepage="https://x.ai/cli",
-        description="xAI's terminal coding agent — SuperGrok or X Premium+.",
+        description="Grok Build in the terminal. Sign in with a Grok or Cursor account.",
         install=_grok_build_install(),
         trust=GROK_TRUST,
         account=AccountSpec(
@@ -698,6 +721,25 @@ _AGENTS: dict[str, WorkspaceAgent] = {
             "deep sick",
             "dsh",
         ),
+    ),
+    "devin": make_cli_agent(
+        "devin",
+        "Devin",
+        launch_picks=_DEVIN_PICKS,
+        binary="devin",
+        homepage="https://docs.devin.ai/cli",
+        description="Cognition's terminal coding agent.",
+        install=_devin_install(),
+        # Its own folder question stays with the person.
+        needs_trust=False,
+        # No AccountSpec: only XDG_DATA_HOME moves its login, which every
+        # other tool in the pane would follow too.
+        extra_path_dirs=("~/.local/bin",),
+        file_reference="at",
+        instruction_filename="AGENTS.md",
+        spoken_aliases=("devin", "devon", "deven"),
+        # "main terminal" or "even" come as close to it as a garble does.
+        asks_on_near_miss=False,
     ),
     PLAIN_TERMINAL: WorkspaceAgent(
         name=PLAIN_TERMINAL,
@@ -786,6 +828,8 @@ def _sync_custom_agents() -> None:
             )
             continue
         _CUSTOM_AGENTS[entry.id] = _custom_agent(entry)
+    for name in _AGENTS:
+        _publish_path_dirs(name)
     _forget_command_catalog()
 
 
@@ -811,6 +855,19 @@ def _registry() -> dict[str, WorkspaceAgent]:
     return merged
 
 
+def _publish_path_dirs(name: str) -> None:
+    """Tell ``path_augment`` the install dirs the registry now holds for ``name``.
+
+    Only a coding agent counts, and a user entry with the same name wins over a
+    registered one (as in :func:`_registry`), so the answer is what the registry
+    would give. An agent that is not a coding agent publishes no folders but keeps
+    its place in the order.
+    """
+    agent = _CUSTOM_AGENTS.get(name) or _AGENTS.get(name)
+    coding = agent is not None and agent.is_coding_agent
+    set_agent_path_dirs(name, agent.extra_path_dirs if agent is not None and coding else ())
+
+
 def register_agent(agent: WorkspaceAgent, *, replace: bool = False) -> WorkspaceAgent:
     """Add ``agent`` to the registry; refuses an existing name unless ``replace``."""
     if not agent.name:
@@ -818,8 +875,13 @@ def register_agent(agent: WorkspaceAgent, *, replace: bool = False) -> Workspace
     if agent.name in _AGENTS and not replace:
         raise ValueError(f"A workspace agent called {agent.name!r} is already registered.")
     _AGENTS[agent.name] = agent
+    _publish_path_dirs(agent.name)
     _forget_command_catalog()
     return agent
+
+
+for _shipped in _AGENTS:
+    _publish_path_dirs(_shipped)
 
 
 def _forget_command_catalog() -> None:

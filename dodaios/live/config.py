@@ -8,7 +8,9 @@ from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.brief_wishes import wishes_rule
 from dodaios.cu.direct import COMPUTER_CONTROL_RULES
 from dodaios.live.coordination import (
+    LANGUAGE_RULE_AUTO,
     ON_SCREEN_RULE,
+    SPOKEN_RESULT_RULE,
     TEAM_TALK_RULE,
     WORK_STATUS_RULE,
     WORKSPACE_INSPECTION_RULE,
@@ -31,7 +33,7 @@ def build_session_config(
     """
     if cfg.auth_mode == "chatgpt_subscription":
         effective = cfg.for_session().model_copy(update={"auth_mode": "api_key"})
-        session = effective.session_config(language=language, tools=tools, identity=identity)
+        session = build_session_config(effective, language=language, tools=tools, identity=identity)
         session["delegation"] = {"type": "client"}
         return session
     if not cfg.configured or not cfg.backend_model.strip():
@@ -79,6 +81,7 @@ def build_session_config(
             + WORK_STATUS_RULE
             + ON_SCREEN_RULE
             + TEAM_TALK_RULE
+            + SPOKEN_RESULT_RULE
             + AGENT_BRIEF_RULE
             + wishes_rule()
             + " "
@@ -95,7 +98,7 @@ def build_session_config(
     if cfg.reasoning_effort:
         backend["reasoning"] = {"effort": cfg.reasoning_effort, "summary": "auto"}
     language_rule = (
-        "Use the user's language and follow explicit language changes. "
+        LANGUAGE_RULE_AUTO
         if language == "auto"
         else f"Speak {language}. "
     )
@@ -120,3 +123,13 @@ def build_session_config(
         "audio": {"output": {"voice": cfg.voice}},
         "delegation": {"type": "responses", "responses": backend},
     }
+
+
+def build_backend_config(
+    cfg: LiveConfig, *, language: str, tools: list[dict], identity: str = ""
+) -> dict:
+    """Use the same Jarvis instructions and tools for client-managed reasoning."""
+    effective = cfg.for_session().model_copy(update={"auth_mode": "api_key"})
+    return build_session_config(effective, language=language, tools=tools, identity=identity)[
+        "delegation"
+    ]["responses"]

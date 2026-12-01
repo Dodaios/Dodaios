@@ -35,9 +35,13 @@ from typing import Any, Literal
 
 import httpx
 
-from dodaios.core.ollama_endpoint import CLIENT_TIMEOUT, default_server_root, normalize_server_root
+from dodaios.core import ollama_endpoint as _endpoint
+from dodaios.core.ollama_endpoint import CLIENT_TIMEOUT
 
 log = logging.getLogger(__name__)
+
+#: The configured server root. It is defined in core; bound here so this module keeps its name.
+server_root = _endpoint.server_root
 
 PullState = Literal["idle", "running", "done", "error"]
 
@@ -240,16 +244,6 @@ _runs: dict[str, _PullRun] = {}
 
 def _run_for(model: str) -> _PullRun:
     return _runs.setdefault(model, _PullRun())
-
-
-def server_root() -> str:
-    """The configured Ollama server root (override → OLLAMA_HOST → localhost)."""
-    from dodaios.core import config as cfg
-
-    endpoint = cfg.resolve_provider_endpoint(
-        "ollama", vendor_default_base_url=default_server_root()
-    )
-    return normalize_server_root(endpoint.base_url or default_server_root())
 
 
 def total_memory_gb() -> float | None:

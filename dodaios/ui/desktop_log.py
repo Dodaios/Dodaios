@@ -28,21 +28,16 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-#: The file the desktop app logs to, relative to its data directory.
-DESKTOP_LOG_FILE_NAME = "jarvis_desktop.log"
-
 
 def desktop_log_path() -> Path:
-    """``<data dir>/jarvis_desktop.log`` without importing ``dodaios.core.config``.
+    """``<data dir>/jarvis_desktop.log``; resolved by ``dodaios.core.instance.desktop_log_path``.
 
-    The same resolver ``dodaios.core.config.DATA_DIR`` is built from
-    (``dodaios.core.instance.resolve_data_dir``): ``JARVIS_DATA_DIR`` wins
-    outright, otherwise ``<checkout>/<instance data dir name>``.
+    The import stays inside the function: this module must load without the core
+    instance resolver (see the module docstring).
     """
-    from dodaios.core.instance import resolve_data_dir
+    from dodaios.core.instance import desktop_log_path as resolve
 
-    project_root = Path(__file__).resolve().parents[2]
-    return resolve_data_dir(project_root) / DESKTOP_LOG_FILE_NAME
+    return resolve()
 
 
 _DESKTOP_LOG_SINK_INSTALLED = False

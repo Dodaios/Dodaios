@@ -1,35 +1,11 @@
 // Thin client for the agent-chat REST + WebSocket API
 // (dodaios/ui/web/agent_chat_routes.py). Shapes mirror dodaios/agent_chat/*
 // one-to-one; nothing here decides behaviour.
+import type { ProviderHealth } from "./providerHealth";
 import { createHistoryRequests } from "@/lib/historyRequests";
+import type { CuratedModel, ModelSpeed } from "@/lib/curatedModel";
 
-/** One speed tier of a coding CLI's model ("" is always the standard speed). */
-export interface ModelSpeed {
-  id: string;
-  label: string;
-  note?: string;
-}
-
-export interface CuratedModel {
-  id: string;
-  label: string;
-  /**
-   * The effort levels this model takes when narrower than the provider's
-   * ladder (agy's Pro: low/high; its Claude models: none). Absent = the
-   * provider ladder applies; [] = no effort pick for this model.
-   */
-  efforts?: string[];
-  /** A short note for the picker's hint ("retires 2026-08-31"). */
-  note?: string;
-  /**
-   * The speed tiers this model offers on the signed-in account (Claude
-   * Code's fast mode, Codex's Fast / Ultrafast). Absent = no speed pick.
-   */
-  speeds?: ModelSpeed[];
-  /** Catalog capabilities; absent/null means unknown, not unsupported. */
-  tools?: boolean | null;
-  vision?: boolean | null;
-}
+export type { CuratedModel, ModelSpeed };
 
 export interface PermissionModeOption {
   id: string;
@@ -45,7 +21,7 @@ export interface AgentChatProvider {
   /**
    * Which runner answers on this machine: "api" / "brain", or a vendor CLI —
    * "claude-cli" | "codex-cli" | "agy-cli" | "grok-cli" | "opencode-cli" |
-   * "kimi-cli" | "glm-cli" | "dsh-cli" | "cursor-cli"
+   * "kimi-cli" | "glm-cli" | "dsh-cli" | "cursor-cli" | "devin-cli"
    * (dodaios/agent_chat/runner_cli.py).
    */
   runner: string;
@@ -65,6 +41,8 @@ export interface AgentChatProvider {
   default_permission_mode: string;
   /** null for the API runner; else whether the vendor binary is on PATH. */
   cli_installed: boolean | null;
+  /** Whether this CLI has a login. Absent when the app cannot tell. */
+  signed_in?: boolean;
   /**
    * The Agentic IDE's registry key for the CLI this row runs ("claude",
    * "opencode", "glm", …) — "" on an API row, absent on an older backend.
@@ -72,6 +50,8 @@ export interface AgentChatProvider {
    * picker and the IDE's pane picker draw one CLI the same way.
    */
   agent?: string;
+  /** The provider id of the product this CLI was merged into; "" or absent = still current. */
+  successor?: string;
   /**
    * The characters that open the composer's typeahead on this seat — a
    * subset of "/", "@", "$" decided by the runner (dodaios/agent_chat/typeahead.py).
@@ -97,6 +77,8 @@ export interface AgentChatCatalog {
   default_cwd: string;
   shell: string;
   selection?: ChatSelection | null;
+  /** A coding CLI is still listing its models: read the catalog again shortly. */
+  models_loading?: boolean;
   /**
    * The backend takes a plan's review (edits, comments) with the card's
    * answer. Absent on a backend older than this window: the plan is then read
@@ -201,6 +183,15 @@ export interface AgentChatSession {
   /** Open question cards the coding agent waits on an answer for. Absent on an older backend. */
   pending_questions?: string[];
   /**
+   * What a running agent waits for while it does nothing itself: background
+   * tasks, or one long command. Empty while it works. Absent on an older backend.
+   */
+  waiting_on?: string[];
+  /** Why the thread cannot go on without the person; "" when it can. */
+  needs?: "" | "question" | "plan" | "credential" | "failed" | "reply";
+  /** How the last turn ended (done, error, cancelled); "" while one runs or before the first. */
+  outcome?: string;
+  /**
    * The name the coding CLI gave this conversation itself (Claude Code's
    * session title, Codex's thread name) — set on the IDE's own sessions while
    * the stored title is still the first message's; absent otherwise.
@@ -252,21 +243,7 @@ export function isApiRunner(runner: string): boolean {
   return runner === "api" || runner === "brain";
 }
 
-/**
- * One provider row's LIVE state, from `GET /api/agent-chat/provider-health`.
- * `status` mirrors dodaios/brain/section_health.py — the same vocabulary the
- * API-Keys tab dots use, so the two screens cannot disagree.
- */
-export type ProviderHealthStatus = "ok" | "needs_setup" | "error" | "unknown";
-
-export interface ProviderHealth {
-  provider: string;
-  status: ProviderHealthStatus;
-  /** "bad_key" | "no_credits" | "timeout" | … — turned into a sentence by the UI. */
-  reason: string;
-  /** The provider's own words, for the tooltip. */
-  detail: string;
-}
+export type { ProviderHealth, ProviderHealthStatus } from "./providerHealth";
 
 export interface AgentConnectionRow {
   jarvis: string;

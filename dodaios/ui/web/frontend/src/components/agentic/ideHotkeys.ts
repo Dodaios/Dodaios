@@ -149,6 +149,7 @@ const PREFERRED_AGENT_KEYS: Record<string, string> = {
   antigravity: "a",
   gemini: "i",
   "deepseek-harness": "d",
+  devin: "v",
 };
 
 /**

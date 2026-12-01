@@ -155,14 +155,22 @@ def test_only_a_call_of_the_apps_server_is_ever_answered(tmp_path: Path) -> None
 
 def test_a_text_answer_a_failed_turn_and_an_early_end(tmp_path: Path) -> None:
     found = {}
-    for mode in ("text", "failed", "gone"):
+    for mode in ("text", "failed", "gone", "refused", "noisy"):
         (tmp_path / mode).mkdir()
         driver, _ = _driver(tmp_path / mode, mode)
         found[mode] = driver(LeadInput("", "hi"), PLATFORM)
     assert found["text"].tool is None and found["text"].text == "On it."
     assert not found["text"].error
     assert found["failed"].error == "the plan's limit is reached"
-    assert "before a first move" in found["gone"].error
+    # Why it ended: its exit code, and what it said last.
+    assert found["gone"].error == (
+        "the CLI ended before a first move (exit 3): Error: the tool server did not start"
+    )
+    assert found["refused"].error == (
+        "the CLI ended before a first move (exit 1): unexpected status 400"
+    )
+    # Error output nobody reads would fill its pipe and stop the CLI.
+    assert found["noisy"].text == "On it." and not found["noisy"].error
 
 
 @pytest.mark.parametrize(("hold_s", "waits"), [(0.0, False), (30.0, True)])
