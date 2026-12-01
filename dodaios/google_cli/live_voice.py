@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
+from dodaios.agent_runtimes.base import write_json_if_changed
 from dodaios.core.config import DATA_DIR
-from dodaios.core.config_writer import _atomic_write_text
 from dodaios.core.interactive_terminal import launch_interactive_terminal
 from dodaios.google_cli.auth_service import GoogleCliAuthService
 from dodaios.google_cli.isolated_home import real_gemini_dir
 from dodaios.google_cli.resolver import resolve_google_cli
 from dodaios.mcp.agents.export import stdio_entry
+
+
+_plugin_lock = threading.Lock()
 
 
 def open_voice_terminal() -> None:
@@ -32,12 +36,11 @@ def open_voice_terminal() -> None:
 
     workspace = DATA_DIR / "antigravity-voice"
     plugin = workspace / ".agents" / "plugins" / "dodaios"
-    plugin.mkdir(parents=True, exist_ok=True)
-    _atomic_write_text(plugin / "plugin.json", json.dumps({"name": "dodaios"}))
-    _atomic_write_text(
-        plugin / "mcp_config.json",
-        json.dumps({"mcpServers": {"dodaios": stdio_entry()}}),
-    )
+    with _plugin_lock:
+        write_json_if_changed(plugin / "plugin.json", {"name": "dodaios"})
+        write_json_if_changed(
+            plugin / "mcp_config.json", {"mcpServers": {"dodaios": stdio_entry()}}
+        )
     launch_interactive_terminal(
         [*cli.argv_prefix, "--prompt-interactive", "/voice live"],
         cwd=workspace,
