@@ -20,9 +20,8 @@ three places, and none knows what happened in the others.
 > **One self-improving AI agent that manages them all.**
 
 Use it word for word, and never alone: what Dodaios is always follows. In the
-README the paper title stands above it ("A Self-Improving Agent That Sets Its
-Own Goals and Directs Your Coding Agents") and the abstract follows it;
-longer texts such as a launch post can use the definition.
+README a one-sentence definition and the demo video follow it immediately;
+longer texts such as a launch post can use the full definition below.
 
 > Dodaios is a locally installed, open-source Python program that runs as a
 > desktop app or as a headless server with a browser UI on Windows, macOS and
@@ -116,42 +115,30 @@ maker's own app does not offer:
 
 ## How the README is built
 
-Asked for by the maintainer on 30 November 2026. The README is built and written
-like a research paper that introduces an agent, after "Voyager: An Open-Ended
-Embodied Agent with Large Language Models" (Wang et al., 2023), because that
-paper makes a reader understand at once what the thing is and then proves that
-it is good. What the README takes from it:
+Updated by the maintainer on 1 December 2026 to put the working product first
+while keeping every measured claim and honest limitation intact:
 
-1. **One opening sentence that says what it is and why it is new**: "We
-   introduce Dodaios, to our knowledge the first ...". The claim of being first
-   is narrow on purpose (an open-source desktop agent whose changes to itself
-   are decided by measurement on its user's own work) and always carries "to
-   our knowledge".
-2. **Three key components, numbered and named**: a curriculum of its own, a
-   working loop that directs coding agents, a skill library. The judge that
-   measures every change stands around them.
-3. **Numbers in the abstract.** Each one is measured and can be measured again.
-4. **The result before the mechanism**: Figure 1 is a plot of results, Figure 2
-   the method.
-5. **An objection removed early**: no model is trained; it runs on the plans
-   and keys a person already has.
-6. **A picture from daily life that sets the bar** (how a good engineer works),
-   then the three abilities that meet it.
-7. **Experiments with a setup anyone can rerun**, results under bold lead-ins,
-   tables with before and after, and one comparison without the judge.
-8. **Limitations said plainly**, in their own section. This is where what is
-   not built goes.
-
-The sections are: Abstract, 1 Introduction, 2 Method (2.1 to 2.4), 3
-Experiments, 4 Limitations and future work, 5 Getting started, then plans and
-keys, good to know, documentation, contributing and the license.
-
-The voice of a paper, in plain sentences. One idea to a sentence; the
-abstract is several short paragraphs, not one block. A term of the method
-("sealed tasks", "gate", "learning round") is explained before it is used, and
-the abstract does without such terms. No word from the app's screens stands
-without what it means. A reader who only wants to run the app finds the way
-to Install in the first screen.
+1. **Product and demo above the fold**: Logo, the exact promise, a one-sentence
+   definition of what Dodaios is, badges, a compact language toggle, and the
+   42-second 60 fps demo video right at the top.
+2. **Quick install immediately after the demo**: One-line commands for macOS,
+   Linux and Windows, with desktop installers, `pipx` and headless server flags
+   in a collapsible block.
+3. **Three-second scan ("Why Dodaios")**: The reader's problem first, followed
+   by four concrete rows pairing each capability with measured proof (1,393 PRs
+   from one person directing coding agents, -40 % memory tokens with 20/24
+   learner proposals declined, 11 provider families on existing plans/keys, and
+   the broader desktop app).
+4. **Inside the app**: Real dark-mode screenshots of the Agentic IDE, provider
+   onboarding and plugin catalog, alongside the orchestration diagram and a
+   summary of voice, tools, documents (nodes) and mobile.
+5. **How it works, benchmarks and limitations**: The weekly shipping chart
+   (light and dark mode), the three components + immutable judge diagram, the
+   reproducible offline benchmark table and commands, expandable plots and
+   real-installation numbers, and plain limitations.
+6. **Plans and keys, good to know, docs, contributing and license**: Answering
+   the three reader questions (plans/keys, local data + OAuth token service,
+   Bypass permissions vs. asking modes) directly.
 
 Every sentence about what Dodaios does is in the present tense and names
 something the code on main does. Nobody installs an idea. A number names its
