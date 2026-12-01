@@ -44,7 +44,7 @@ def test_voice_launch_uses_official_cli_and_stdio_bridge(monkeypatch, tmp_path):
     )
     live_voice.open_voice_terminal()
     argv, launch = opened.pop()
-    assert argv == ["agy", "--prompt-interactive", "/voice live"]
+    assert argv == ["agy"]
     assert launch["env"]["GEMINI_API_KEY"] == launch["env"]["GOOGLE_API_KEY"] == ""
     plugin = launch["cwd"] / ".agents" / "plugins" / "dodaios"
     entry = json.loads((plugin / "mcp_config.json").read_text())["mcpServers"]["dodaios"]

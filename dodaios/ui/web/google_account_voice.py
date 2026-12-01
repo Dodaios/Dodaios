@@ -45,7 +45,7 @@ def open_voice_terminal() -> None:
             plugin / "mcp_config.json", {"mcpServers": {"dodaios": stdio_entry(base_url=base_url)}}
         )
     launch_interactive_terminal(
-        [cli, "--prompt-interactive", "/voice live"],
+        [cli],
         cwd=workspace,
         title="Gemini Live",
         env=dict.fromkeys(
