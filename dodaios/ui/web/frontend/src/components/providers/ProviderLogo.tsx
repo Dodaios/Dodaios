@@ -33,6 +33,7 @@ const PROVIDER_FAMILY_LOGOS: Record<string, FamilyLogo> = {
   digitalocean: { file: "digitalocean.svg", render: "mono" },
   claude: { file: "claude.svg", render: "colour" },
   deepseek: { file: "deepseek.svg", render: "colour" },
+  devin: { file: "devin.svg", render: "colour" },
   contabo: { file: "contabo.svg", render: "mono" },
   elevenlabs: { file: "elevenlabs.svg", render: "mono" },
   hermes: { file: "hermes.svg", render: "mono" },
@@ -91,6 +92,8 @@ export function providerFamily(providerId: string): string | null {
   if (id.includes("claude")) return "claude";
   if (id.includes("grok")) return "xai";
   if (id.includes("deepseek")) return "deepseek";
+  // The Devin CLI / Cloud agent (platform id "devin").
+  if (id === "devin" || id.startsWith("devin-")) return "devin";
   if (id.includes("openrouter")) return "openrouter";
   if (id.includes("litellm")) return "litellm";
   if (id.includes("groq")) return "groq";
