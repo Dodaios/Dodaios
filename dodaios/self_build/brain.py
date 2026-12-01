@@ -126,6 +126,50 @@ def _instantiate(seat: Seat) -> Any | None:
         return None
 
 
+async def ask_seat(
+    seat: Seat,
+    system: str,
+    prompt: str,
+    *,
+    max_tokens: int = 1_500,
+    temperature: float = 0.1,
+) -> str | None:
+    """One completion on exactly this seat.
+
+    ``None`` when the seat cannot be built, fails, runs past :data:`TIMEOUT_S`,
+    or answers with nothing. Nothing derived from the call is logged, only the
+    exception type (AP-34). Blocking parts run in a worker thread.
+    """
+    from dodaios.brain.streaming import aggregate
+    from dodaios.core.protocols import BrainMessage, BrainRequest
+
+    try:
+        brain = await asyncio.to_thread(_instantiate, seat)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001  # broad-except: a seat that cannot be built is no seat
+        log.info("self_build: %s cannot be built (%s)", seat.provider, type(exc).__name__)
+        return None
+    if brain is None:
+        return None
+    request = BrainRequest(
+        system=system,
+        messages=(BrainMessage(role="user", content=prompt),),
+        temperature=temperature,
+        max_tokens=max_tokens,
+        stream=True,
+    )
+    try:
+        agg = await asyncio.wait_for(aggregate(brain.complete(request)), timeout=TIMEOUT_S)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the caller sees None; the type only (AP-34)
+        log.info("self_build: %s did not answer (%s)", seat.provider, type(exc).__name__)
+        return None
+    text = agg.text or ""
+    return text if text.strip() else None
+
+
 async def ask(config: Any, system: str, prompt: str, *, max_tokens: int = 1_500) -> str:
     """One completion on the first usable subscription or local seat.
 
@@ -134,33 +178,28 @@ async def ask(config: Any, system: str, prompt: str, *, max_tokens: int = 1_500)
     """
     if _override is not None:
         return await _override(system, prompt, max_tokens)
-    from dodaios.brain.streaming import aggregate
-    from dodaios.core.protocols import BrainMessage, BrainRequest
-
     candidates = await asyncio.to_thread(seats, config)
     if not candidates:
         raise BackgroundDeferred("no subscription or local model can take self-build work")
-    request = BrainRequest(
-        system=system,
-        messages=(BrainMessage(role="user", content=prompt),),
-        temperature=0.1,
-        max_tokens=max_tokens,
-        stream=True,
-    )
     for seat in candidates:
-        brain = await asyncio.to_thread(_instantiate, seat)
-        if brain is None:
-            continue
-        try:
-            agg = await asyncio.wait_for(aggregate(brain.complete(request)), timeout=TIMEOUT_S)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - try the next seat; the type only (AP-34)
-            log.info("self_build: %s did not answer (%s)", seat.provider, type(exc).__name__)
-            continue
-        if (agg.text or "").strip():
-            return agg.text
+        text = await ask_seat(seat, system, prompt, max_tokens=max_tokens)
+        if text is not None:
+            return text
     raise BackgroundDeferred("no subscription or local model answered")
+
+
+def family(seat: Seat) -> str:
+    """The company behind a seat (``claude-api``, ``openai``, ``local``...).
+
+    ``""`` when the provider id is unknown.
+    """
+    from dodaios.ui.web.provider_families import family_of
+    from dodaios.ui.web.provider_spec import PROVIDERS
+
+    for spec in PROVIDERS:
+        if spec.id == seat.provider:
+            return family_of(spec)
+    return ""
 
 
 def provider_for_runs(config: Any) -> str:
@@ -189,7 +228,9 @@ __all__ = [
     "Seat",
     "TIMEOUT_S",
     "ask",
+    "ask_seat",
     "available",
+    "family",
     "provider_for_runs",
     "seats",
     "set_override",
