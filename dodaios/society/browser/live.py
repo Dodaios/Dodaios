@@ -44,6 +44,13 @@ _PAUSED = (
 )
 
 
+@dataclass(frozen=True)
+class PanelBrowser:
+    """The person's managed IDE browser, independent of all agent accounts."""
+
+    agent_id: str = "ide-browser-panel"
+
+
 class BrowserProfileBusy(RuntimeError):
     """Another agent holds the same browser profile; names it for the viewer."""
 
@@ -469,11 +476,19 @@ class LiveSessions:
         if not task.cancelled() and (error := task.exception()) is not None:
             log.debug("Browser startup failed: %s", type(error).__name__)
 
+    async def _binding_for(self, agent: Any) -> ProfileBinding:
+        if isinstance(agent, PanelBrowser):
+            return ProfileBinding(
+                "ide-browser-panel", "panel", None, self.data_dir / "ide-browser" / "profile",
+                (), "IDE browser",
+            )
+        await self._prepare_shared_default(agent)
+        return await asyncio.to_thread(self.profiles.resolve, agent)
+
     async def _ensure(self, agent: Any, *, window_view: bool = False) -> LiveSession:
         """Select the saved identity before opening any browser or reusing a tab."""
         async with self.profile_start_lock:
-            await self._prepare_shared_default(agent)
-            binding = await asyncio.to_thread(self.profiles.resolve, agent)
+            binding = await self._binding_for(agent)
             profile_key = "legacy-attach" if binding.kind == "attach" else binding.key
             for other_id, other in list(self.sessions.items()):
                 previous = getattr(other, "profile_binding", None)
@@ -722,6 +737,7 @@ class LiveSessions:
                     {
                         "profile_dir": str(binding.path),
                         "window_view": window_view,
+                        "panel": isinstance(agent, PanelBrowser),
                         "workspace": str(folder / "workspace"),
                         "executable": str(install.browser_executable(self.data_dir)),
                         "creationflags": NO_WINDOW_CREATIONFLAGS,
@@ -982,7 +998,7 @@ class LiveSessions:
                     self._closing_tasks.pop(session.agent_id, None)
 
     async def subscribe(self, agent: Any) -> tuple[LiveSession, LiveUpdates]:
-        session = await self.ensure(agent, window_view=True)
+        session = await self.ensure(agent, window_view=not isinstance(agent, PanelBrowser))
         queue = LiveUpdates()
         session.subscribers.add(queue)
         try:
