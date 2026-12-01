@@ -172,11 +172,14 @@ def test_the_rest_payload_lists_the_same_platforms_as_the_backend() -> None:
     The UI now renders whatever this payload contains, so a platform missing
     here is a section that is simply never drawn — with no error anywhere.
     """
+    from dodaios.google_cli.usage import PLATFORM as ANTIGRAVITY
     from dodaios.ui.web.agent_accounts_routes import _collect
 
     payload = _collect()
     listed = {group["platform"] for group in payload["platforms"]}
-    assert listed == set(agent_accounts.platforms())
+    # Antigravity is the one extra: a single login that only shows its limits,
+    # listed when this machine is signed in (dodaios/google_cli/usage.py).
+    assert listed - {ANTIGRAVITY} == set(agent_accounts.platforms())
     for group in payload["platforms"]:
         # The name the UI shows comes from here, so it must never be blank.
         assert group["display_name"]

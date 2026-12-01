@@ -118,6 +118,22 @@ def _agy_keyring_login_present() -> bool:
         return False
 
 
+def agy_login_present(home: Path | None = None) -> bool:
+    """True when ``agy`` itself is signed in; a Gemini CLI login does not count.
+
+    Reads presence only: agy's own token file, or its entry in the Windows
+    credential store. A login that lives only in another OS keyring answers
+    False here (docs/os-parity.md).
+    """
+    path = (home or _gemini_home()).joinpath("antigravity-cli", "antigravity-oauth-token")
+    try:
+        if path.is_file() and path.stat().st_size > 0:
+            return True
+    except OSError as exc:
+        log.debug("agy token file could not be checked: %s", exc)
+    return sys.platform == "win32" and _agy_keyring_login_present()
+
+
 def _delete_agy_keyring_login() -> None:
     """Remove agy's Credential Manager login entry; absent is not an error."""
     if sys.platform != "win32":

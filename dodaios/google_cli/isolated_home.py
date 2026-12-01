@@ -82,13 +82,13 @@ def iso_home_root() -> str:
     return os.path.join(str(DATA_DIR), "agy_cli_home")
 
 
-def ensure_isolated_home(*, real_dir: str, dest_root: str, model: str) -> str | None:
+def ensure_isolated_home(*, real_dir: str, dest_root: str, model: str = "") -> str | None:
     """Build/refresh an isolated CLI home so agy/gemini never boot the user's
     per-turn hooks or MCP servers — the actual lag fix.
 
     Keeps the OAuth login (so the subscription stays signed in under the
-    redirected HOME) but a minimal ``settings.json`` with the model pinned and
-    **no** ``hooks`` / ``mcpServers``. When the real creds vanish (logout removed
+    redirected HOME) but a minimal ``settings.json`` with the model pinned (when
+    one is given) and **no** ``hooks`` / ``mcpServers``. When the real creds vanish (logout removed
     ``~/.gemini/oauth_creds.json``) the stale copy is dropped so the CLI is logged
     out under the redirected HOME too.
 
@@ -125,10 +125,13 @@ def ensure_isolated_home(*, real_dir: str, dest_root: str, model: str) -> str | 
                 for rel in (*_LOGIN_FILES, (_MTIME_MARKER,)):
                     with suppress(OSError):
                         os.remove(os.path.join(g, *rel))
-            settings = {
-                "security": {"auth": {"selectedType": "oauth-personal"}},
-                "model": {"name": model},
+            # ``selectedType`` is required, not cosmetic: without it agy waits
+            # for a sign-in choice nobody can make and prints nothing (1.5.21).
+            settings: dict[str, object] = {
+                "security": {"auth": {"selectedType": "oauth-personal"}}
             }
+            if model:
+                settings["model"] = {"name": model}
             tmp = os.path.join(g, "settings.json.tmp")
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(settings, fh)
