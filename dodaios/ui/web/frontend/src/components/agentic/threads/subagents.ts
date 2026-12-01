@@ -12,15 +12,18 @@ import type { AgentChatEvent } from "@/lib/agentChatApi";
  * that spawned it, so the thread can count, list and open them.
  */
 
-/** Tool names that spawn a sub-agent, across CLIs: Claude Code, Codex, OpenCode, Kimi and kin. */
+/** Tool names that spawn a sub-agent across all coding CLIs and ACP runtimes. */
 const SPAWN_TOOLS = new Set([
   "task", "agent", "spawn_agent", "spawnagent", "subagent", "sub_agent", "spawn_subagent",
-  "launch_agent", "dispatch_agent", "run_agent", "delegate_task",
+  "invoke_subagent", "create_subagent", "call_subagent", "subagent_task",
+  "launch_agent", "dispatch_agent", "run_agent", "delegate_task", "delegate_to_agent",
+  "delegate", "sessions_spawn", "spawn_worker", "agent_task",
 ]);
 
 export function isSpawnTool(name: string): boolean {
-  const bare = name.split("__").pop() ?? name;
-  return SPAWN_TOOLS.has(bare.toLowerCase());
+  const withoutMcp = name.split("__").pop() ?? name;
+  const bare = withoutMcp.split(":").pop() ?? withoutMcp;
+  return SPAWN_TOOLS.has(bare.trim().toLowerCase());
 }
 
 /** True when this call spawned a sub-agent — reported, or read off its tool name. */
@@ -68,9 +71,31 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+/** Case-insensitive field lookup across CLI tool-input conventions (e.g. `Role`, `TypeName`, `Prompt`). */
+function pick(input: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const direct = text(input[key]);
+    if (direct) return direct;
+  }
+  const lowered = new Map<string, string>();
+  for (const [k, v] of Object.entries(input)) {
+    const val = text(v);
+    if (val) lowered.set(k.toLowerCase(), val);
+  }
+  for (const key of keys) {
+    const found = lowered.get(key.toLowerCase());
+    if (found) return found;
+  }
+  return "";
+}
+
 /** The receipt a background spawn returns at once — never the agent's answer. */
 export function isLaunchReceipt(output: string | null): boolean {
-  return Boolean(output && /^(Async agent launched|agentId:)/i.test(output.trim()));
+  if (!output) return false;
+  const trimmed = output.trim();
+  return /^(Async agent launched|agentId:)/i.test(trimmed)
+    || /Created the following subagent:\s*\{[\s\S]*?"conversationId"/i.test(trimmed)
+    || /(?:Subagent started in background|moved to the background)[\s\S]*?subagent_id:/i.test(trimmed);
 }
 
 const ALIASES: Record<string, string> = { haiku: "Haiku", sonnet: "Sonnet", opus: "Opus", fable: "Fable", inherit: "" };
@@ -107,17 +132,20 @@ function waitsForPerson(blocks: TurnBlock[]): boolean {
 /** A sub-agent read from a spawn call the CLI did not report on. */
 function derived(block: ToolBlock, turnStatus: TurnStatus): SubagentState {
   const input = record(block.input);
-  const prompt = text(input.prompt) || text(input.message) || text(input.task) || text(input.instructions);
+  const prompt = pick(input, "prompt", "message", "task", "instructions", "goal", "objective");
+  const description = pick(input, "description", "title", "name", "role", "label", "summary");
+  const rawType = pick(input, "subagent_type", "agent_type", "typename", "type_name", "agent", "role");
+  const agentType = rawType === description && !pick(input, "subagent_type", "agent_type", "typename", "type_name", "agent") ? "" : rawType;
   const output = block.output;
   const status: SubagentStatus = output !== null && !isLaunchReceipt(output)
     ? block.isError ? "failed" : "done"
     : turnStatus === "running" ? "running" : "stopped";
   return {
-    description: text(input.description) || text(input.title) || text(input.name),
-    agentType: text(input.subagent_type) || text(input.agent_type) || text(input.agent) || text(input.role),
-    model: text(input.model),
+    description,
+    agentType,
+    model: pick(input, "model", "model_id", "modelid"),
     prompt,
-    background: Boolean(input.run_in_background),
+    background: Boolean(input.run_in_background || input.background || isLaunchReceipt(output)),
     threadId: "",
     status,
     summary: status === "running" || isLaunchReceipt(output) ? "" : output ?? "",
@@ -135,16 +163,16 @@ function derived(block: ToolBlock, turnStatus: TurnStatus): SubagentState {
 function entryOf(block: ToolBlock, turn: TurnItem, depth: number, parentId: string | null): SubagentEntry {
   const sub = block.subagent ?? derived(block, turn.status);
   const input = record(block.input);
-  const title = sub.description || text(input.description) || firstLine(sub.prompt) || sub.agentType || "Sub-agent";
+  const title = sub.description || pick(input, "description", "title", "name", "role") || firstLine(sub.prompt) || sub.agentType || "Sub-agent";
   return {
     id: block.callId,
     turnId: turn.id,
     depth,
     parentId,
     title,
-    agentType: sub.agentType || text(input.subagent_type),
-    model: modelName(sub.model || text(input.model)),
-    prompt: sub.prompt || text(input.prompt),
+    agentType: sub.agentType || pick(input, "subagent_type", "agent_type", "typename", "type_name"),
+    model: modelName(sub.model || pick(input, "model", "model_id")),
+    prompt: sub.prompt || pick(input, "prompt", "message", "task", "instructions"),
     status: sub.status,
     summary: sub.summary,
     activity: sub.activity,
@@ -245,13 +273,16 @@ export function shortCount(value: number): string {
   return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
 }
 
-/** A sub-agent the CLI filed on its own (a Codex rollout), as `/sessions/{id}/subagents` returns it. */
+/** A sub-agent the CLI filed on its own (Codex, Antigravity, OpenCode, Grok), from `/sessions/{id}/subagents`. */
 export interface DiscoveredAgent {
   thread_id: string;
   parent_thread_id: string;
   nickname: string;
   role: string;
   path: string;
+  prompt?: string;
+  model?: string;
+  runner?: string;
   started_ms: number;
   updated_ms: number;
   status: string;
@@ -337,21 +368,32 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
           ...b,
           subagent: {
             ...sub,
-            blocks: sub.blocks.length ? sub.blocks : blocks,
-            summary: sub.summary || agent.summary,
+            description: sub.description || pathTitle(agent.path) || agent.nickname,
+            agentType: sub.agentType || (agent.role && agent.role !== "default" ? agent.role : ""),
+            model: sub.model || agent.model || "",
+            prompt: sub.prompt || agent.prompt || "",
+            blocks: blocks.length >= sub.blocks.length ? blocks : sub.blocks,
+            summary: agent.summary || sub.summary,
             status: sub.status === "running" && status !== "running" ? status : sub.status,
+            finishedMs: sub.finishedMs ?? (status === "running" ? null : agent.updated_ms || null),
           },
         };
       });
       next = next.map((item, index) => (index === turnIndex ? { ...turn, blocks: patched } : item));
       continue;
     }
+    const prefix = agent.runner ? agent.runner.replace(/-cli$/, "") : "codex";
+    const pathName = pathTitle(agent.path);
+    const description = pathName || agent.nickname;
+    const agentType = agent.role && agent.role !== "default"
+      ? agent.role
+      : pathName ? agent.nickname : "";
     const spawn: ToolBlock = {
-      kind: "tool", callId: `codex:${agent.thread_id}`, name: "spawn_agent", input: null, output: null,
+      kind: "tool", callId: `${prefix}:${agent.thread_id}`, name: "spawn_agent", input: null, output: null,
       isError: false, durationMs: null, approval: null, startedMs: agent.started_ms,
       subagent: {
-        description: pathTitle(agent.path) || agent.nickname, agentType: agent.nickname || (agent.role !== "default" ? agent.role : ""), model: "",
-        prompt: "", background: true, threadId: agent.thread_id, status, summary: agent.summary,
+        description, agentType, model: agent.model ?? "",
+        prompt: agent.prompt ?? "", background: true, threadId: agent.thread_id, status, summary: agent.summary,
         activity: "", lastTool: "", tokens: null, toolUses: null, durationMs: null,
         startedMs: agent.started_ms, finishedMs: status === "running" ? null : agent.updated_ms || null, blocks,
       },
@@ -368,7 +410,13 @@ export function mergeDiscovered(items: TimelineItem[], agents: readonly Discover
       continue;
     }
     let turnAt = -1;
-    next.forEach((item, index) => { if (item.type === "turn" && item.startedMs <= agent.started_ms) turnAt = index; });
+    let firstTurn = -1;
+    next.forEach((item, index) => {
+      if (item.type !== "turn") return;
+      if (firstTurn < 0) firstTurn = index;
+      if (item.startedMs <= agent.started_ms + 5000) turnAt = index;
+    });
+    if (turnAt < 0) turnAt = firstTurn;
     if (turnAt < 0) continue;
     const turn = next[turnAt] as TurnItem;
     const running = turn.status === "running";

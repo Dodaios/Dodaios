@@ -37,6 +37,12 @@ from dodaios.agent_chat.runner_cli.base import (
     log,
 )
 from dodaios.agent_chat.runner_cli.claude_stream import subagent_status
+from dodaios.agent_chat.subagent_events import (
+    is_spawn_tool,
+    make_subagent_finished,
+    make_subagent_started,
+    parse_launch_receipt,
+)
 
 
 def codex_argv_prefix() -> list[str]:
@@ -289,6 +295,83 @@ def _codex_item_id(st: _CodexState, item: dict[str, Any]) -> str:
 _CODEX_AGENT_LIVE: Final = frozenset({"pending_init", "running"})
 
 
+def _codex_agent_state(raw: Any) -> tuple[str, str]:
+    """Extract ``(status, message)`` from one ``agents_states`` entry.
+
+    Supports both flat dicts (``{"status": "completed", "message": "..."}``)
+    and Rust-tagged enum shapes (``{"completed": "..."}`` or
+    ``{"status": {"completed": "..."}}``).
+    """
+    if isinstance(raw, str):
+        return raw, ""
+    if not isinstance(raw, dict):
+        return "", ""
+    status_raw = raw.get("status")
+    message = str(raw.get("message") or "")
+    if isinstance(status_raw, str):
+        return status_raw, message
+    if isinstance(status_raw, dict) and status_raw:
+        key, val = next(iter(status_raw.items()))
+        return str(key), message or (val if isinstance(val, str) else "")
+    for key in ("completed", "errored", "failed", "shutdown", "interrupted", "not_found"):
+        if key in raw:
+            val = raw[key]
+            return key, message or (val if isinstance(val, str) else "")
+    return "", message
+
+
+def _codex_spawn_started(
+    item: dict[str, Any], item_id: str, prompt: str, receivers: list[str], st: _CodexState
+) -> list[dict[str, Any]]:
+    """Emit ``subagent_started`` for each newly observed receiver of a ``spawn_agent`` item."""
+    out: list[dict[str, Any]] = []
+    agent_type = str(item.get("agent_role") or item.get("agent_type") or "")
+    model = str(item.get("model") or "")
+    for thread_id in receivers:
+        if thread_id in st.agents:
+            continue
+        st.agents[thread_id] = item_id
+        payload: dict[str, Any] = {
+            "turn_id": st.turn_id,
+            "agent_id": item_id,
+            "thread_id": thread_id,
+            "description": prompt.strip().splitlines()[0][:120] if prompt else "",
+            "agent_type": agent_type,
+            "prompt": prompt,
+            "background": True,
+        }
+        if model:
+            payload["model"] = model
+        out.append(make_event("subagent_started", payload))
+    return out
+
+
+def _codex_mcp_subagent_end(
+    turn_id: str, item_id: str, args: Any, output: str, is_error: bool, duration_ms: int | None
+) -> dict[str, Any]:
+    is_receipt, child_id = parse_launch_receipt(output)
+    if is_receipt:
+        return make_subagent_started(turn_id, item_id, args, background=True, thread_id=child_id)
+    return make_subagent_finished(
+        turn_id, item_id, is_error=is_error, summary=output, duration_ms=duration_ms
+    )
+
+
+def _codex_mcp_result(item: dict[str, Any], name: str, st: _CodexState) -> tuple[str, bool]:
+    result = item.get("result")
+    output = json.dumps(result or item.get("error") or {}, ensure_ascii=False)
+    is_error = (
+        bool(item.get("error"))
+        or str(item.get("status") or "") == "failed"
+        or (isinstance(result, dict) and bool(result.get("isError")))
+    )
+    if is_error:
+        # The call's own row shows it. It never fails the turn: the agent read the failure and
+        # may have gone another way, and ``turn.completed`` / ``turn.failed`` say how it ended.
+        st.last_error = st.last_tool_error = f"{name} failed: {output[:300]}"
+    return output, is_error
+
+
 def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> list[dict[str, Any]]:
     """Codex's multi-agent calls (``collab_tool_call``) as sub-agent cards.
 
@@ -323,28 +406,10 @@ def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> l
             )
         )
     if tool == "spawn_agent":
-        for thread_id in receivers:
-            if thread_id in st.agents:
-                continue
-            st.agents[thread_id] = item_id
-            out.append(
-                make_event(
-                    "subagent_started",
-                    {
-                        "turn_id": st.turn_id,
-                        "agent_id": item_id,
-                        "thread_id": thread_id,
-                        "description": prompt.strip().splitlines()[0][:120] if prompt else "",
-                        "agent_type": "",
-                        "prompt": prompt,
-                        "background": True,
-                    },
-                )
-            )
+        out.extend(_codex_spawn_started(item, item_id, prompt, receivers, st))
     for thread_id, raw in states.items():
         agent_id = st.agents.get(str(thread_id))
-        state = raw if isinstance(raw, dict) else {}
-        status = str(state.get("status") or "")
+        status, message = _codex_agent_state(raw)
         if not agent_id or not status or status in _CODEX_AGENT_LIVE:
             continue
         if status in {"shutdown", "not_found"} and agent_id in st.agents_ended:
@@ -357,7 +422,7 @@ def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> l
                     "turn_id": st.turn_id,
                     "agent_id": agent_id,
                     "status": subagent_status(status),
-                    "summary": str(state.get("message") or ""),
+                    "summary": message,
                 },
             )
         )
@@ -490,6 +555,7 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
         else:
             name, args = "WebSearch", {"query": str(item.get("query") or "")}
             summary = args["query"]
+        is_mcp_spawn = itype == "mcp_tool_call" and is_spawn_tool(name)
         if item_id not in st.items:
             st.items[item_id] = (item_id, name)
             st.started_at[item_id] = time.perf_counter()
@@ -505,6 +571,8 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                     },
                 )
             )
+            if is_mcp_spawn:
+                out.append(make_subagent_started(st.turn_id, item_id, args))
         if phase == "completed":
             if itype == "command_execution":
                 output = str(item.get("aggregated_output") or "")
@@ -523,22 +591,12 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                 )
                 is_error = str(item.get("status") or "") == "failed"
             elif itype == "mcp_tool_call":
-                result = item.get("result")
-                output = json.dumps(result or item.get("error") or {}, ensure_ascii=False)
-                is_error = (
-                    bool(item.get("error"))
-                    or str(item.get("status") or "") == "failed"
-                    or (isinstance(result, dict) and bool(result.get("isError")))
-                )
-                if is_error:
-                    # The call's own row shows it. It never fails the turn: the
-                    # agent read the failure and may have gone another way, and
-                    # ``turn.completed`` / ``turn.failed`` say how the turn ended.
-                    st.last_error = st.last_tool_error = f"{name} failed: {output[:300]}"
+                output, is_error = _codex_mcp_result(item, name, st)
             else:
                 output = "done"
                 is_error = False
             started = st.started_at.get(item_id)
+            duration_ms = int((time.perf_counter() - started) * 1000) if started else None
             out.append(
                 make_event(
                     "tool_result",
@@ -547,12 +605,16 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                         "call_id": item_id,
                         "output": output,
                         "is_error": is_error,
-                        "duration_ms": int((time.perf_counter() - started) * 1000)
-                        if started
-                        else None,
+                        "duration_ms": duration_ms,
                     },
                 )
             )
+            if is_mcp_spawn:
+                out.append(
+                    _codex_mcp_subagent_end(
+                        st.turn_id, item_id, args, output, is_error, duration_ms
+                    )
+                )
         return out
     if itype == "error":
         # NOT a failed turn: Codex files warnings here (skills budget, hook

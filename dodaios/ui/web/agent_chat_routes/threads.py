@@ -153,24 +153,28 @@ async def get_session(
     openapi_extra={"x-jarvis-readonly": True},
 )
 async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
-    """A thread's sub-agents whose steps the CLI does not stream (Codex).
+    """A thread's sub-agents whose steps the CLI files on disk (Codex, Antigravity, OpenCode, Grok).
 
-    Claude Code streams its sub-agents into the thread itself; Codex files each
-    one as a rollout of its own. ``agents`` is empty for every other CLI.
+    CLIs that stream sub-agent steps inline (Claude Code) return an empty list;
+    every runner registered in ``SUBAGENT_DISCOVERY_RUNNERS`` reads its own
+    sub-agent transcripts off the event loop.
     """
-    from dodaios.agent_chat.subagent_transcripts import codex_homes, codex_subagents
+    from dodaios.agent_chat.subagent_transcripts import (
+        discover_subagents,
+        supports_subagent_discovery,
+    )
 
     svc = await _r._async_service(request)
     session = svc.store.get_session(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
-    if runner != "codex-cli" or not session.vendor_session:
+    if not supports_subagent_discovery(runner) or not session.vendor_session:
         return {"agents": []}
     parent, since, account = session.vendor_session, session.created_ms, session.account_id
-    # Reading rollouts is file work: off the event loop.
+    # Reading session transcripts is file / SQLite work: off the event loop.
     agents = await asyncio.to_thread(
-        lambda: codex_subagents(parent, since_ms=since, homes=codex_homes(account or None))
+        lambda: discover_subagents(runner, parent, since_ms=since, account_id=account or None)
     )
     return {"agents": [agent.to_dict() for agent in agents]}
 

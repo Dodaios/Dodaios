@@ -28,6 +28,12 @@ from dodaios.agent_chat.runner_cli.base import (
     log,
 )
 from dodaios.agent_chat.runner_cli.claude_stream import _content_text
+from dodaios.agent_chat.subagent_events import (
+    is_spawn_tool,
+    make_subagent_finished,
+    make_subagent_started,
+    parse_launch_receipt,
+)
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 #: agy's print mode stops itself after 5 min unless told otherwise.
@@ -402,9 +408,7 @@ def _agy_rows_on_hand(
     return None
 
 
-def _ask_agy(
-    argv: list[str], env: dict[str, str], timeout_s: float
-) -> list[dict[str, Any]] | None:
+def _ask_agy(argv: list[str], env: dict[str, str], timeout_s: float) -> list[dict[str, Any]] | None:
     """What ``agy models`` answers, unfolded; ``None`` when it does not answer."""
     import subprocess
 
@@ -450,6 +454,10 @@ class _AgyState:
     started_at: dict[int, float] = field(default_factory=dict)
     #: step_index of tool steps already announced
     tool_steps: set[int] = field(default_factory=set)
+    #: step_index of tool steps that spawned a sub-agent
+    spawn_steps: set[int] = field(default_factory=set)
+    #: sub-agent conversation_id -> spawning call_id
+    agents: dict[str, str] = field(default_factory=dict)
     #: text per agent_response step (a DONE step repeats its last delta)
     text_acc: dict[int, str] = field(default_factory=dict)
 
@@ -475,6 +483,95 @@ def _agy_summary(params: Any) -> str:
             return val.strip().splitlines()[0][:200]
     first = next((v for v in params.values() if isinstance(v, str) and v.strip()), "")
     return first.splitlines()[0][:200] if first else ""
+
+
+def _agy_tool_finish(
+    su: dict[str, Any],
+    info: dict[str, Any],
+    params: Any,
+    idx: int,
+    call_id: str,
+    state: str,
+    st: _AgyState,
+) -> list[dict[str, Any]]:
+    """Build the ``tool_result`` (and sub-agent lifecycle event) for a finished agy tool step."""
+    err = info.get("error")
+    err_text = str(err.get("message") or err) if isinstance(err, dict) else str(err or "")
+    output = _content_text(info.get("output"))
+    is_error = state != "DONE" or bool(err_text)
+    if is_error and err_text:
+        output = (output.rstrip() + ("\n" if output else "") + err_text).strip()
+    dur = su.get("duration_seconds")
+    started = st.started_at.get(idx)
+    if isinstance(dur, int | float):
+        duration_ms: int | None = int(float(dur) * 1000)
+    elif started:
+        duration_ms = int((time.perf_counter() - started) * 1000)
+    else:
+        duration_ms = None
+    out = [
+        make_event(
+            "tool_result",
+            {
+                "turn_id": st.turn_id,
+                "call_id": call_id,
+                "output": output or ("done" if not is_error else "failed"),
+                "is_error": is_error,
+                "duration_ms": duration_ms,
+            },
+        )
+    ]
+    if idx not in st.spawn_steps:
+        return out
+    is_receipt, child_id = parse_launch_receipt(output)
+    if is_receipt:
+        if child_id:
+            st.agents[child_id] = call_id
+        out.append(
+            make_subagent_started(st.turn_id, call_id, params, background=True, thread_id=child_id)
+        )
+    else:
+        out.append(
+            make_subagent_finished(
+                st.turn_id, call_id, is_error=is_error, summary=output, duration_ms=duration_ms
+            )
+        )
+    return out
+
+
+def _agy_tool_events(
+    su: dict[str, Any], idx: int, state: str, st: _AgyState
+) -> list[dict[str, Any]]:
+    """Translate one agy ``tool`` (or sub-agent) step update into chat events."""
+    out: list[dict[str, Any]] = []
+    raw_info = su.get("tool_info")
+    info: dict[str, Any] = raw_info if isinstance(raw_info, dict) else {}
+    name = str(su.get("tool_name") or info.get("name") or "tool")
+    params = info.get("parameters")
+    call_id = f"agy-step-{idx}"
+    if idx not in st.tool_steps:
+        st.tool_steps.add(idx)
+        st.started_at[idx] = time.perf_counter()
+        out.append(
+            make_event(
+                "tool_call",
+                {
+                    "turn_id": st.turn_id,
+                    "call_id": call_id,
+                    "name": name,
+                    "input": params if isinstance(params, dict) else {"input": params},
+                    "summary": _agy_summary(params),
+                },
+            )
+        )
+        if is_spawn_tool(name):
+            st.spawn_steps.add(idx)
+            # Antigravity's invoke_subagent always runs asynchronously in the background.
+            bg = True if name.strip().lower() == "invoke_subagent" else None
+            out.append(make_subagent_started(st.turn_id, call_id, params, background=bg))
+    if state in {"DONE", "ERROR", "CANCELED", "INVALID", "HALTED"}:
+        out.extend(_agy_tool_finish(su, info, params, idx, call_id, state, st))
+    return out
 
 
 def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any]]:
@@ -539,57 +636,8 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
                 )
             return out
 
-        if stype == "tool":
-            info = su.get("tool_info") if isinstance(su.get("tool_info"), dict) else {}
-            name = str(su.get("tool_name") or info.get("name") or "tool")
-            params = info.get("parameters") if isinstance(info, dict) else None
-            call_id = f"agy-step-{idx}"
-            if idx not in st.tool_steps:
-                st.tool_steps.add(idx)
-                st.started_at[idx] = time.perf_counter()
-                out.append(
-                    make_event(
-                        "tool_call",
-                        {
-                            "turn_id": st.turn_id,
-                            "call_id": call_id,
-                            "name": name,
-                            "input": params if isinstance(params, dict) else {"input": params},
-                            "summary": _agy_summary(params),
-                        },
-                    )
-                )
-            if state in {"DONE", "ERROR", "CANCELED", "INVALID", "HALTED"}:
-                err = info.get("error") if isinstance(info, dict) else None
-                err_text = (
-                    str(err.get("message") or err) if isinstance(err, dict) else str(err or "")
-                )
-                output = _content_text(info.get("output")) if isinstance(info, dict) else ""
-                is_error = state != "DONE" or bool(err_text)
-                if is_error and err_text:
-                    output = (output.rstrip() + ("\n" if output else "") + err_text).strip()
-                dur = su.get("duration_seconds")
-                started = st.started_at.get(idx)
-                duration_ms = (
-                    int(float(dur) * 1000)
-                    if isinstance(dur, int | float)
-                    else int((time.perf_counter() - started) * 1000)
-                    if started
-                    else None
-                )
-                out.append(
-                    make_event(
-                        "tool_result",
-                        {
-                            "turn_id": st.turn_id,
-                            "call_id": call_id,
-                            "output": output or ("done" if not is_error else "failed"),
-                            "is_error": is_error,
-                            "duration_ms": duration_ms,
-                        },
-                    )
-                )
-            return out
+        if stype in {"tool", "subagent", "invoke_subagent"}:
+            return _agy_tool_events(su, idx, state, st)
         return out
 
     if kind == "result":

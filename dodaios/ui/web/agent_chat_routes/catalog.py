@@ -21,6 +21,7 @@ from dodaios.agent_chat.permissions import (
     ladder_key,
     permission_modes,
 )
+from dodaios.agent_chat.subagent_transcripts import supports_subagent_discovery
 from dodaios.agent_chat.surface_kits import kit_for
 from dodaios.agent_chat.tools import shell_label
 from dodaios.ui.web import agent_chat_routes as _r
@@ -160,6 +161,7 @@ def _catalog_rows(
         # to a seat that would read it as plain text.
         # A plain chat has nothing to complete against: no commands, no files.
         d["typeahead"] = [] if plain else list(typeahead.triggers_for(runner, surface))
+        d["subagent_discovery"] = supports_subagent_discovery(runner)
         if agents:
             d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))

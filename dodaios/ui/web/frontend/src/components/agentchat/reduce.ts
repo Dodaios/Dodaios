@@ -1028,15 +1028,13 @@ function closeLiveBlocks(blocks: TurnBlock[], nowMs: number): TurnBlock[] {
 
 function finishSubagent(sub: SubagentState, status: SubagentStatus, nowMs: number, summary = ""): SubagentState {
   return {
-    ...sub,
-    status,
-    summary: summary || sub.summary,
-    activity: "",
+    ...sub, status, summary: summary || sub.summary, activity: "",
     finishedMs: sub.finishedMs ?? nowMs,
     durationMs: sub.durationMs ?? Math.max(0, nowMs - sub.startedMs),
     blocks: closeLiveBlocks(sub.blocks, nowMs),
   };
 }
+const BG_RECEIPT = /^(Async agent launched|agentId:)|Created the following subagent:\s*\{[\s\S]*?"conversationId"|(?:Subagent started in background|moved to the background)[\s\S]*?subagent_id:/i;
 
 /**
  * A turn's end settles every sub-agent still marked working, however deep: a
@@ -1389,11 +1387,10 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           }),
         ),
       );
-      // A foreground sub-agent's answer IS its spawn call's result.
       return updateTurn(answered, turnId, (turn) => {
         const blocks = mapToolDeep(
           turn.blocks,
-          (b) => b.callId === callId && b.subagent?.status === "running" && !b.subagent.background,
+          (b) => b.callId === callId && b.subagent?.status === "running" && !b.subagent.background && !BG_RECEIPT.test((b.output ?? "").trim()),
           (b) => ({ ...b, subagent: finishSubagent(b.subagent!, b.isError ? "failed" : "done", ev.ts_ms, b.output ?? "") }),
         );
         return blocks && blocks !== turn.blocks ? { ...turn, blocks } : turn;
@@ -1407,8 +1404,9 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           ...sub,
           description: str(p.description) || sub.description,
           agentType: str(p.agent_type) || sub.agentType,
+          model: str(p.model) || sub.model,
           prompt: str(p.prompt) || sub.prompt,
-          background: Boolean(p.background),
+          background: Boolean(p.background) || sub.background,
           threadId: str(p.thread_id) || sub.threadId,
         })),
       );
