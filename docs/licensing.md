@@ -1,66 +1,38 @@
 # Licensing
 
-## Current: MIT License
+## Apache License 2.0 starting with 5.8.0
 
-Dodaios project code is licensed under the [MIT License](../LICENSE),
-starting with version 5.7.0. The attribution notice for adapted and bundled
-work is in [`NOTICE`](../NOTICE). Third-party code, fonts, models, images, and
-native libraries retain their own licenses.
+Dodaios is distributed under the [Apache License, Version 2.0](../LICENSE)
+starting with version 5.8.0. See [NOTICE](../NOTICE) for attribution.
+Third-party code, fonts, models, images, and native libraries retain their
+own licenses and notices. The [trademark policy](legal/TRADEMARK.md) covers
+the project name and logo.
 
-MIT permits use, modification, and distribution, including commercial
-distribution, on one condition: the copyright notice and the permission notice
-are kept in all copies or substantial portions. This describes the project
-code; bundled dependencies can impose additional obligations. MIT grants
-rights in the code only, not in the name or the logo; those are covered by
-[`TRADEMARK.md`](legal/TRADEMARK.md).
-
-## Earlier releases keep their license, permanently
+## Release history
 
 | Releases | License |
 |----------|---------|
 | up to and including 1.6.0 | MIT License |
 | 2.0.0 up to and including 5.6.0 | Apache License 2.0 |
-| from 5.7.0 on | MIT License |
+| 5.7.0 | MIT License |
+| 5.8.0 onward | Apache License 2.0 |
 
-A license cannot be revoked for a copy already obtained under it: that copy
-keeps those rights forever, including the right to fork it. The texts those
-releases shipped with are still in the history — `git show v1.6.0:LICENSE`,
-`git show v5.6.0:LICENSE`.
+Copies of earlier releases retain the terms they were published under. The
+original texts are in the release tags: `git show v1.6.0:LICENSE`,
+`git show v5.6.0:LICENSE`, and `git show v5.7.0:LICENSE`. The
+[v5.7.0 MIT notice](legal/LICENSE-MIT-5.7.0.txt) accompanies material
+previously distributed under MIT. Archived posts and release announcements
+describe the releases available when they were published.
 
-A copy of a 2.0.0 to 5.6.0 release carries the terms of Apache 2.0: its
-explicit patent grant (§3), its trademark carve-out (§6), and its
-redistribution duties (§4: pass on the license, keep the notices, carry the
-`NOTICE` file, mark the files you changed). MIT contains no equivalent express
-patent grant.
+## Redistribution and contributions
 
-## What it means for you
-
-- **Users:** nothing to do.
-- **Forks and redistributors:** anything you took from a release keeps that
-  release's license (table above). From 5.7.0 on, keep `LICENSE`, the MIT
-  copyright and permission notice, with your copies; carrying `NOTICE` along
-  keeps the credits for the adapted third-party work.
-- **Contributors:** by opening a pull request you agree your work is licensed to
-  the project under the MIT License.
-
-## What does NOT need changing
-
-A license change applies going forward. It does not make past statements wrong,
-and it creates no duty to hunt them down:
-
-- **Videos, talks, streams, and old posts that name an earlier license.** They
-  described the releases that existed when they were recorded, and for those
-  releases the statement is still true. Leave them up. Adding a line to the
-  description of the most-watched ones ("from 5.7 on: MIT") is courtesy, not a
-  correction — taking them offline would look like something was wrong when
-  nothing was.
-- **Anything already downloaded, forked, or vendored.** It keeps the license it
-  was obtained under, and no one has to be told.
-- **Blog posts, press coverage, and third-party listings.** Not yours to fix.
-
-What does have to be current is anything that states the license **as of
-today**: this repository, package listings, app-store
-descriptions, and pinned posts. Those are the checklist below.
+- For releases under Apache 2.0, follow section 4: include the license, retain
+  applicable notices, carry the attribution from `NOTICE`, and mark modified
+  files. Preserve any other applicable notices, including the MIT copyright and
+  permission notices for material from v5.7.0.
+- Submit new contributions under Apache 2.0. Identify separately licensed
+  material when submitting it and include the applicable notices. Existing
+  contributions retain the terms under which they were granted.
 
 ## Third-party components
 
@@ -116,15 +88,14 @@ commercial exceptions require the applicable grant, not only a package label
 or a link to a vendor's sales page. Public source for this project alone is
 not a substitute for the corresponding source of bundled third-party binaries.
 
-The [v2.9.0 artifact inspection](legal/distribution-audit-2026-10-08.md)
+The [v2.9.0 artifact inspection](https://github.com/Dodaios/Dodaios/blob/d67b631e6c17cdfe1fd86c1ccc3e44572791c51f/docs/legal/distribution-audit-2026-10-08.md)
 records verified Windows and Linux package identities, observed components,
 missing notices, and the limits of that inspection.
 
 ### Adapted source
 
-The bundled Silero VAD model (`dodaios/assets/vad/`) carries its own MIT license
-from its own authors and keeps it — the switch does not touch it, and no
-dependency's terms change either. Nothing is relicensed by being included here.
+The bundled Silero VAD model (`dodaios/assets/vad/`) retains its authors'
+MIT license.
 
 The Agentic IDE thread work log contains portions adapted from
 [T3 Code](https://github.com/pingdotgg/t3code) @ `e22c880`, MIT License,

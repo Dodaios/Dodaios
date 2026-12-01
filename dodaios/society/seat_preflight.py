@@ -59,7 +59,14 @@ def _live_model_ids(provider: str, account_id: str) -> set[str] | None:
     if runner == "codex-cli":
         rows = runner_cli.read_codex_models()
     elif runner == "agy-cli":
-        rows = runner_cli.read_agy_models()
+        rows = runner_cli.read_agy_models(timeout_s=runner_cli.AGY_TURN_TIMEOUT_S)
+        if not runner_cli._agy_catalog_is_live():
+            return None  # agy did not answer: an older list is no reason to refuse
+        # A seat saved with its level in the id ("gemini-4-hydrogen-xhigh").
+        rows = [
+            *rows,
+            *({"id": f"{r['id']}-{level}"} for r in rows for level in r.get("efforts") or ()),
+        ]
     else:
         return None
     ids = {str(r.get("id")) for r in rows or [] if isinstance(r, dict) and r.get("id")}

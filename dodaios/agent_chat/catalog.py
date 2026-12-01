@@ -97,6 +97,9 @@ class CuratedModel:
     note: str = ""
     #: Claude Code's fast mode works on this model (``dodaios.agent_chat.speed``).
     fast: bool = False
+    #: The model's family on a CLI that offers several vendors' models; the
+    #: picker ranks each family on its own.
+    vendor: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"id": self.id, "label": self.label}
@@ -104,6 +107,8 @@ class CuratedModel:
             d["efforts"] = list(self.efforts)
         if self.note:
             d["note"] = self.note
+        if self.vendor:
+            d["vendor"] = self.vendor
         if self.fast:
             from dodaios.agent_chat.speed import claude_speeds
 
@@ -164,10 +169,13 @@ def _curated(provider: str) -> tuple[CuratedModel, ...]:
     return tuple(CuratedModel(m.id, m.label) for m in CURATED_MODELS.get(provider, ()))
 
 
-def _agy_fallback_models() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    from dodaios.agent_chat.runner_cli import AGY_FALLBACK_MODELS
+def _agy_fallback_models() -> tuple[CuratedModel, ...]:
+    from dodaios.agent_chat.runner_cli import agy_model_catalog
 
-    return AGY_FALLBACK_MODELS
+    return tuple(
+        CuratedModel(row["id"], row["label"], tuple(row["efforts"]), vendor=row["vendor"])
+        for row in agy_model_catalog(None)
+    )
 
 
 #: What Claude Code's ``--model`` takes (claude 2.1.241): the current
@@ -360,9 +368,7 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         models_source="curated",
         # agy's OWN ids (not the Gemini API's): the route replaces this with
         # the live ``agy models`` list when the binary answers.
-        curated_models=tuple(
-            CuratedModel(mid, label, efforts) for mid, label, efforts in _agy_fallback_models()
-        ),
+        curated_models=_agy_fallback_models(),
         default_model="",
         native_resume=True,
         agent="antigravity",

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAgentRailPreferences } from "@/components/agentchat/agentRailPreferences";
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
@@ -48,7 +48,8 @@ describe("IDE agent picker rail", () => {
   it("filters by favorite agents, persists the filter across opens and restores hidden agents", () => {
     openPicker();
     fireEvent.contextMenu(rail("codex"));
-    fireEvent.click(screen.getByRole("button", { name: "agent_chat.favorite_add" }));
+    // The agent's own menu, not the star on a model's row.
+    fireEvent.click(within(screen.getByRole("group", { name: "Codex" })).getByRole("button", { name: "agent_chat.favorite_add" }));
     fireEvent.click(rail("favorites"));
     expect(rail("favorites").getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByTestId("composer-model-rail-claude")).toBeNull();

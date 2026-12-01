@@ -52,6 +52,36 @@ describe("rankModels", () => {
     expect(ids(current)).toEqual(["gemini-3.1-pro", "gemini-3.8-flash", "gemini-3.1-flash-lite"]);
   });
 
+  it("ranks each vendor of Antigravity's list on its own, with no model folded away", () => {
+    // `agy models` of agy 1.5.21, folded, in its own order (not by strength).
+    const model = (vendor: string, id: string, label: string) => ({ id, label, vendor });
+    const list = [
+      model("gemini", "gemini-4-neon", "Gemini 4 Neon"),
+      model("gemini", "gemini-4-carbon", "Gemini 4 Carbon"),
+      model("gemini", "gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+      model("gemini", "gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+      model("gemini", "gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+      model("claude", "claude-sonnet-5-5", "Claude Sonnet 5.5"),
+      model("claude", "claude-opus-5-5", "Claude Opus 5.5"),
+      model("gpt", "gpt-oss-120b", "GPT-OSS 120B"),
+    ];
+    const { current, older } = rankModels(list);
+    expect(ids(current)).toEqual([
+      "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator",
+      "claude-opus-5-5", "claude-sonnet-5-5", "gpt-oss-120b",
+    ]);
+    expect(older).toEqual([]);
+    expect(bestModelId(list)).toBe("gemini-4-carbon");
+  });
+
+  it("does not read a model's size as its version", () => {
+    const { current } = rankModels([
+      { id: "gpt-oss-120b", label: "GPT-OSS 120B" },
+      { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
+    ]);
+    expect(ids(current)).toEqual(["gemini-4-hydrogen"]);
+  });
+
   it("falls back to the newest version first for lines without a tier word", () => {
     const { current } = rankModels([
       { id: "grok-4.3", label: "Grok 4.3" },
