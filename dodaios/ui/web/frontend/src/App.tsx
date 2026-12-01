@@ -69,7 +69,7 @@ import { useTilingStore } from "@/store/tiling";
 import { useNavSidebarStore } from "@/store/navSidebar";
 
 /** Sections that fill the whole window instead of sitting beside the nav. */
-const FULLSCREEN_SECTIONS: readonly SectionId[] = ["agents", "docs", "memory"];
+const FULLSCREEN_SECTIONS: readonly SectionId[] = ["agents", "docs", "memory", "factory"];
 
 /**
  * The surface the active section is drawn on.

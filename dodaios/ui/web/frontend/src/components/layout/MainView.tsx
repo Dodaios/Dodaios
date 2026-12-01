@@ -142,6 +142,9 @@ const SelfBuildView = lazyView(["self-build"], () =>
     default: m.SelfBuildView,
   })),
 );
+const FactoryView = lazyView(["factory"], () =>
+  import("@/views/FactoryView").then((m) => ({ default: m.FactoryView })),
+);
 const SelfImprovementView = lazyView(["self-improvement"], () =>
   import("@/views/SelfImprovementView").then((m) => ({
     default: m.SelfImprovementView,
@@ -548,6 +551,9 @@ function SwitchOnActiveSection({ active }: { active: string }) {
     // Self-improvement: what the nights measured and changed, with stop and undo.
     case "self-improvement":
       return <SelfImprovementView />;
+    // Factory: the coding agents' orders as pieces on production lines, walkable.
+    case "factory":
+      return <FactoryView />;
     // Deliberately nothing: the coding workspace is rendered by the STICKY
     // branch in `MainView` above, which keeps it mounted across section
     // changes. This switch is not rendered at all while one of those ids is

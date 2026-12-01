@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { AgentMark, agentLogoAsset } from "@/components/agentic/AgentMark";
 
 import type { BoardActivity } from "../agentBoard";
-import { buildMascot, buildPlainMascot, type MascotSolid } from "./mascotGeometry";
+import { mascotSolidFor } from "./mascotGeometry";
 import { mascotSpecFor } from "./mascotSpecs";
 import {
   CAMERA_PITCH, CELL_M, LOOK_AT_Y, assignSlots, cameraDistance, chooseShape, layoutSimulation, phaseOf,
@@ -166,28 +166,10 @@ function usePicture(url: string | null): CanvasTexture | null {
   return picture;
 }
 
-const solids = new Map<string, MascotSolid>();
-
-/** The solid for an agent, built once per page. */
-function solidFor(agent: string): MascotSolid {
-  const known = solids.get(agent);
-  if (known) return known;
-  const spec = mascotSpecFor(agent);
-  let solid: MascotSolid;
-  try {
-    solid = spec ? buildMascot(spec) : buildPlainMascot();
-  } catch {
-    solid = buildPlainMascot();
-  }
-  if (solid.parts.length === 0) solid = buildPlainMascot();
-  solids.set(agent, solid);
-  return solid;
-}
-
 /** The mark itself, as a solid. No motion of its own. */
 function MascotBody({ agent, ink }: { agent: string; ink: string }) {
   const spec = mascotSpecFor(agent);
-  const solid = useMemo(() => solidFor(agent), [agent]);
+  const solid = useMemo(() => mascotSolidFor(agent), [agent]);
   const picture = usePicture(spec?.paint === "picture" ? agentLogoAsset(agent)?.url ?? null : null);
   return <>
     {solid.parts.map((part, index) => (
