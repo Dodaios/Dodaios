@@ -130,10 +130,18 @@ async def test_the_override_wins_in_ask_only(monkeypatch) -> None:
 
 def test_family_names_the_company_behind_a_seat() -> None:
     assert brain.family(brain.Seat("codex", None, "subscription")) == "openai"
-    assert brain.family(brain.Seat("claude_cli", None, "subscription")) == "claude-api"
+    assert brain.family(brain.Seat("claude-cli", None, "subscription")) == "claude-api"
     assert brain.family(brain.Seat("antigravity", None, "subscription")) == "gemini"
-    assert brain.family(brain.Seat("grok_build", None, "subscription")) == "grok"
+    assert brain.family(brain.Seat("grok-build", None, "subscription")) == "grok"
 
 
 def test_family_is_empty_for_an_unknown_provider() -> None:
     assert brain.family(brain.Seat("no-such-provider", None, "subscription")) == ""
+
+
+async def test_ask_seat_is_none_when_building_the_seat_raises(monkeypatch) -> None:
+    def boom(_seat: Any) -> Any:
+        raise RuntimeError("no registry")
+
+    monkeypatch.setattr(brain, "_instantiate", boom)
+    assert await brain.ask_seat(SEAT, "s", "p") is None

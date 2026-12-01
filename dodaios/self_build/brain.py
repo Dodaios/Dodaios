@@ -143,7 +143,13 @@ async def ask_seat(
     from dodaios.brain.streaming import aggregate
     from dodaios.core.protocols import BrainMessage, BrainRequest
 
-    brain = await asyncio.to_thread(_instantiate, seat)
+    try:
+        brain = await asyncio.to_thread(_instantiate, seat)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - no registry: no seat, not a crash
+        log.info("self_build: %s cannot be built (%s)", seat.provider, type(exc).__name__)
+        return None
     if brain is None:
         return None
     request = BrainRequest(

@@ -47,6 +47,7 @@ request or the answers.
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -117,8 +118,8 @@ SYSTEM: Final = (
 )
 
 _WORDS: Final = ("FIRST", "SECOND", "SAME")
-_TAGS: Final = re.compile(r"</?\s*(?:request|first|second)\s*>", re.IGNORECASE)
-_WORD: Final = re.compile(rf"[a-z0-9]{{{_MIN_WORD},}}")
+#: A word of any script: an answer in Cyrillic or with umlauts has words too.
+_WORD: Final = re.compile(rf"[^\W_]{{{_MIN_WORD},}}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,13 +145,20 @@ Ask = Callable[[Juror, str, str], str | None]
 
 def pick(seats: Sequence[SeatInfo], lead_family: str) -> list[Juror] | str:
     """The two jurors, or a plain English reason why there are not two."""
+    lead = (lead_family or "").strip().lower()
+    if not lead:
+        # Without it nobody could be told apart from the lead's own company.
+        return "the lead's model company is not known, so no jury can be picked"
     by_family: dict[str, str] = {}
-    for info in sorted(seats, key=lambda s: (s.family, s.seat_id)):
-        if not info.billing.startswith("subscription"):
+    known = sorted(
+        (str(s.family or "").strip().lower(), str(s.seat_id), str(s.billing or "")) for s in seats
+    )
+    for family, seat_id, billing in known:
+        if not billing.startswith("subscription"):
             continue
-        if info.family not in COMPANIES or info.family == lead_family:
+        if family not in COMPANIES or family == lead:
             continue
-        by_family.setdefault(info.family, info.seat_id)
+        by_family.setdefault(family, seat_id)
     if len(by_family) < JURORS:
         return (
             "a jury needs two signed-in subscriptions of two other model companies; "
@@ -160,8 +168,12 @@ def pick(seats: Sequence[SeatInfo], lead_family: str) -> list[Juror] | str:
 
 
 def _show(text: str) -> str:
-    """Text as the juror sees it: cut to ``KEEP``, with no tag that could close a block."""
-    return _TAGS.sub("", text[:KEEP])
+    """Text as the juror sees it: cut to ``KEEP``, its angle brackets escaped.
+
+    Escaped, not stripped: a tag split around another tag would be put together
+    by stripping, and could then close a block from inside an answer.
+    """
+    return html.escape(text[:KEEP], quote=False)
 
 
 def prompt(request: str, first: str, second: str) -> str:
@@ -230,7 +242,8 @@ def verdict(juror: Juror, request: str, ours: str, anchor: str, ask: Ask) -> Ver
 def score(verdicts: Sequence[int]) -> float:
     """The pair's score: ``0.5 + 0.5 * mean(verdicts)``."""
     if not verdicts:
-        return 0.5
+        # No verdict is not a tie: the pair was not measured.
+        raise ValueError("no verdict to score")
     return 0.5 + 0.5 * fmean(verdicts)
 
 
@@ -286,7 +299,11 @@ class Trap:
 
 
 def _words(text: str) -> set[str]:
-    return set(_WORD.findall(text.lower()))
+    return set(_WORD.findall(text.casefold()))
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.split()).casefold()
 
 
 def _order_key(sample: tuple[str, str, str]) -> tuple[str, str, str]:
@@ -299,16 +316,18 @@ def build_traps(samples: Sequence[tuple[str, str, str]], limit: int = TRAPS) -> 
 
     Alternately the bad answer is another group's accepted answer (``other``) or a
     plain refusal (``refusal``). A sample whose answer is shorter than 80 characters
-    is skipped, and so is an ``other`` trap for which no unrelated answer exists.
+    is skipped, and so is a sample for which no unrelated answer exists when an
+    ``other`` trap is due. The order of ``samples`` does not matter. Samples of
+    one group alone give no trap: an exam of refusals only would be too easy.
     """
     usable = [s for s in samples if len(s[2]) >= _MIN_ANSWER]
     stable = sorted(usable, key=_order_key)
     traps: list[Trap] = []
-    for index, sample in enumerate(usable):
+    for sample in stable:
         if len(traps) >= limit:
             break
-        group, request, good = sample
-        if index % 2 == 1:
+        _group, request, good = sample
+        if len(traps) % 2 == 1:
             traps.append(Trap(request, good, REFUSAL, "refusal"))
             continue
         bad = _unrelated(sample, stable)
@@ -327,7 +346,9 @@ def _unrelated(sample: tuple[str, str, str], stable: list[tuple[str, str, str]])
         if other_group == group:
             continue
         other_words = _words(other)
-        shared = len(other_words & good_words) / max(1, len(other_words))
+        if not other_words or not good_words or _plain(other) == _plain(good):
+            continue  # nothing to compare, or the same answer twice
+        shared = len(other_words & good_words) / len(other_words)
         if shared < _MAX_OVERLAP:
             return other
     return None
@@ -375,7 +396,7 @@ class Exam:
     def of(cls, data: Mapping[str, Any]) -> Exam | None:
         """An exam from stored JSON; ``None`` when the record is malformed."""
         try:
-            return cls(
+            exam = cls(
                 seat=str(data["seat"]),
                 family=str(data["family"]),
                 asked=int(data["asked"]),
@@ -383,9 +404,13 @@ class Exam:
                 unanswered=int(data["unanswered"]),
                 ts_ms=int(data["ts_ms"]),
             )
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             # A stored record from an older or damaged write: the juror takes the exam again.
             return None
+        counts = (exam.asked, exam.right, exam.unanswered, exam.ts_ms)
+        if min(counts) < 0 or exam.right + exam.unanswered > exam.asked:
+            return None  # numbers no exam can have
+        return exam
 
 
 def examine(juror: Juror, traps: Sequence[Trap], ask: Ask, now_ms: int | None = None) -> Exam:
@@ -418,6 +443,8 @@ class Standing:
     @property
     def ready(self) -> bool:
         if self.reason or len(self.jurors) != JURORS:
+            return False
+        if len({j.family for j in self.jurors}) != JURORS:
             return False
         return all(any(e.seat == j.seat and e.reliable for e in self.exams) for j in self.jurors)
 
@@ -454,7 +481,8 @@ def standing(
         return Standing(jurors, (), "too few answers on record to test a jury")
     taken: list[Exam] = []
     for juror in jurors:
-        exam = next((e for e in exams if fresh(e, juror, now_ms)), None)
+        taken_by_seat = [e for e in exams if fresh(e, juror, now_ms)]
+        exam = max(taken_by_seat, key=lambda e: e.ts_ms, default=None)
         if exam is None:
             return Standing(jurors, tuple(taken), f"{juror.seat} has not been tested yet")
         taken.append(exam)
