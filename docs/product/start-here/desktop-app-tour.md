@@ -31,7 +31,7 @@ the name you gave it and its voice state: **Starting**, **Voice starting**,
 while voice warms.
 
 Below the assistant the sidebar lists your coding chats: **Pinned**,
-**Projects**, **Recent**, and the **Terminals** group. Select the assistant to
+**Projects** with their chats, and the **Terminals** group. Select the assistant to
 open its conversation, or a chat to open that coding session. Only the main
 area changes. A spinner marks a session that is working, and a blue dot marks
 one with something new. Sessions, terminals, and calls keep running when you

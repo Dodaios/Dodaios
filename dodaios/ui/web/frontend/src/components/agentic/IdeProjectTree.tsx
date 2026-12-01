@@ -761,14 +761,10 @@ export function IdeProjectTree({ onStage = true }: { onStage?: boolean } = {}) {
     : null;
   const confirmProjectTarget = confirmProject ? (visible.find((project) => project.id === confirmProject) ?? null) : null;
 
+  const listed = visible.filter((project) => project.workspaces.length > 0); // the other folders stand under "Projects"
   return <div data-testid="ide-project-tree" aria-label={t("ide_projects.workspaces")} role="group">
-    {visible.some((project) => project.pinned) && <>
-      <div className="px-2 pb-1 pt-3 text-[13px] font-medium text-muted-foreground/80">{t("ide_projects.pinned")}</div>
-      {visible.filter((project) => project.pinned).map(projectRow)}
-      {visible.some((project) => !project.pinned) && <div className="px-2 pb-1 pt-4 text-[13px] font-medium text-muted-foreground/80">{t("ide_projects.other_projects")}</div>}
-    </>}
-    {visible.filter((project) => !project.pinned).map(projectRow)}
-    {visible.length === 0 && <p className="px-2 py-2 text-[13px] text-muted-foreground">{t("ide_projects.empty")}</p>}
+    {[...listed.filter((project) => project.pinned), ...listed.filter((project) => !project.pinned)].map(projectRow)}
+    {listed.length === 0 && <p data-testid="ide-project-tree-empty" className="px-2 py-1.5 text-sm text-muted-foreground">{t("sidebar.terminals_empty")}</p>}
     {contextMenu && menuProject && (
       <TreeContextMenu
         x={contextMenu.x}

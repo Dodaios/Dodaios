@@ -160,3 +160,12 @@ it("pins a project from its ⋯ button", async () => {
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Pin project" }));
   await waitFor(() => expect(api.patchProject).toHaveBeenCalledWith("p2", { pinned: true }));
 });
+
+it("starts a terminal workspace from a project's menu, in front of the terminal grid", async () => {
+  render(<ThreadTree />);
+  const menu = await openMenu("p2");
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "New terminal workspace" }));
+  expect(useIdeProjectsStore.getState().action).toMatchObject({ kind: "new-workspace", projectId: "p2" });
+  expect(useIdeThreadsStore.getState().layout).toBe("grid");
+  expect(useEventStore.getState().activeSection).toBe("agentic-ide-classic");
+});

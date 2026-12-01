@@ -8,12 +8,19 @@
  * the others through the `storage` event — the same way a browser zooms every
  * tab of one site together.
  *
- * An unreadable value falls back to "on, platform default chords, 100 %".
+ * An unreadable value falls back to "on, platform default chords, the start
+ * level for this screen" (`defaultAppZoomLevel`).
+ *
+ * The start level is settled ONCE per profile and then stored like a level the
+ * person picked (`seeded`). It must not be worked out again on a later load:
+ * the engine zoom shrinks the screen's CSS width, so a second reading on the
+ * same monitor could come out on the other side of the line.
  */
 import { create } from "zustand";
 import {
   APP_ZOOM_INTENTS,
   defaultAppZoomBindings,
+  defaultAppZoomLevel,
   snapAppZoom,
   type AppZoomBindings,
   type AppZoomIntent,
@@ -26,10 +33,15 @@ interface StoredAppZoom {
   /** "" means deliberately unassigned (the row's clear button). */
   bindings: AppZoomBindings;
   level: number;
+  /**
+   * The start level for this screen has been settled. Storage written before
+   * 2026-12-01 has no such mark; there, 100 % is taken as "never picked".
+   */
+  seeded: boolean;
 }
 
 function defaults(): StoredAppZoom {
-  return { enabled: true, bindings: defaultAppZoomBindings(), level: 1 };
+  return { enabled: true, bindings: defaultAppZoomBindings(), level: defaultAppZoomLevel(), seeded: false };
 }
 
 export function readAppZoomSettings(): StoredAppZoom {
@@ -43,10 +55,15 @@ export function readAppZoomSettings(): StoredAppZoom {
       const value = parsed.bindings?.[intent];
       if (typeof value === "string") bindings[intent] = value;
     }
+    const seeded = parsed.seeded === true;
+    const stored = typeof parsed.level === "number" ? snapAppZoom(parsed.level) : null;
+    // A level other than 100 % was picked by hand, with or without the mark.
+    const picked = stored !== null && (seeded || stored !== 1);
     return {
       enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : true,
       bindings,
-      level: typeof parsed.level === "number" ? snapAppZoom(parsed.level) : 1,
+      level: picked ? stored : defaultAppZoomLevel(),
+      seeded,
     };
   } catch {
     return defaults();
@@ -70,11 +87,15 @@ interface AppZoomSettingsState extends StoredAppZoom {
 export const useAppZoomSettings = create<AppZoomSettingsState>((set, get) => {
   const persist = (patch: Partial<StoredAppZoom>) => {
     const { enabled, bindings, level } = { ...get(), ...patch };
-    write({ enabled, bindings, level });
-    set(patch);
+    write({ enabled, bindings, level, seeded: true });
+    set({ ...patch, seeded: true });
   };
+  const initial = readAppZoomSettings();
+  // Settle the start level now, while the window still stands at the engine's own 100 %.
+  if (!initial.seeded) write({ ...initial, seeded: true });
   return {
-    ...readAppZoomSettings(),
+    ...initial,
+    seeded: true,
     setEnabled: (enabled) => persist({ enabled }),
     setBinding: (intent, combo) =>
       persist({ bindings: { ...get().bindings, [intent]: combo.trim().toLowerCase() } }),

@@ -185,7 +185,7 @@ describe("ThreadTree", () => {
     expect(screen.getAllByText("New thread").filter((node) => node.closest("[aria-current=page]"))).toHaveLength(1);
   });
 
-  it("keeps a thread row free of its age: the hover actions are the menu button alone", () => {
+  it("keeps a thread row free of its age: the hover actions are the pin and the menu button", () => {
     const session = { session_id: "s1", title: "Fix login", provider: "claude", model: "", effort: "", cwd: app.path,
       permission_mode: "", vendor_session: null, created_ms: 0, updated_ms: Date.now() - 5 * 60_000,
       message_count: 1, preview: "" } as AgentChatSession;
@@ -195,7 +195,7 @@ describe("ThreadTree", () => {
     render(<ThreadTree />);
     const actions = screen.getByTestId("thread-actions-s1");
     expect(actions.textContent).toBe("");
-    expect(actions.querySelectorAll("button")).toHaveLength(1);
+    expect([...actions.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Pin chat: Fix login", "Thread actions for Fix login"]);
     expect(screen.getByTestId("thread-row-s1").textContent).toBe("Fix login");
   });
 });
