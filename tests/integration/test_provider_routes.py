@@ -6,6 +6,7 @@ The tests run hermetically, without writing real credentials.
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -811,6 +812,11 @@ def file_secret_backend(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None
     monkeypatch.setattr(config, "_PLATFORM_KEYRING_BACKEND", None)
     monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)
     monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path))
+    # ``get_secret`` reads the environment before ``.env``: a key set on the machine that
+    # runs the tests must never be read here, or a failing assert would print it.
+    for name in list(os.environ):
+        if name.upper().endswith("_API_KEY"):
+            monkeypatch.delenv(name)
 
 
 @pytest.mark.usefixtures("file_secret_backend")
