@@ -764,7 +764,10 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
 
     async def _backend_config(self, query: str, *, application_event: bool) -> dict:
         assert self._tools is not None
-        backend = self._config.live.backend_config(
+        from dodaios.live.config import build_backend_config
+
+        backend = build_backend_config(
+            self._config.live,
             language=self._language,
             tools=self._tools.declarations(defer_catalog=True),
             identity=_identity(self._config),

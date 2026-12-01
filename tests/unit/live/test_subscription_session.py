@@ -10,6 +10,7 @@ from dodaios.core.events import BrainTurnCompleted, VoiceTranscriptUpdated
 from dodaios.core.live_config import LiveConfig
 from dodaios.live.state import LiveLedger
 from dodaios.live.tools import LiveTools
+from dodaios.live.config import build_backend_config, build_session_config
 from tests.fakes.fake_subscription_session import (
     ApprovalSubscriptionGateway,
     AppshotSubscriptionGateway,
@@ -249,7 +250,7 @@ async def test_live_coding_agent_intent_and_narration(
     assert [call[1] for call in gateway.calls] == [args[action] for action in actions]
     actual_request = reasoning.requests[0]["input"][-1]["content"][0]["text"]
     assert actual_request == (caption if "observe" in actions else delegated)
-    wire = _session_config(config.live.session_config(language="de", tools=[]))
+    wire = _session_config(build_session_config(config.live, language="de", tools=[]))
     speaker_rule = wire["initial_items"][0]["content"][0]["text"]
     assert "say you are checking the existing agent" in speaker_rule
     assert "announce an agent start only after a start receipt" in speaker_rule
@@ -667,14 +668,15 @@ def test_switching_modes_retains_api_configuration():
         subscription_backend_model="plan-model",
         subscription_voice="cove",
     )
-    api_wire = profile.session_config(language="en", tools=[])
+    api_wire = build_session_config(profile, language="en", tools=[])
     subscription = profile.model_copy(update={"auth_mode": "chatgpt_subscription"})
-    wire = subscription.session_config(language="en", tools=[])
+    wire = build_session_config(subscription, language="en", tools=[])
     assert wire["model"] == "gpt-live-1-codex"
     assert wire["delegation"] == {"type": "client"}
     assert wire["audio"]["output"]["voice"] == "cove"
     assert (
-        subscription.model_copy(update={"auth_mode": "api_key"}).session_config(
+        build_session_config(
+            subscription.model_copy(update={"auth_mode": "api_key"}),
             language="en",
             tools=[],
         )
@@ -1102,7 +1104,7 @@ def test_explicit_api_provider_uses_retained_api_settings_after_subscription(mon
         send_binary=None,
         send_json=None,
     )
-    wire = session._config.live.session_config(language="en", tools=[])
+    wire = build_session_config(session._config.live, language="en", tools=[])
     assert wire["model"] == "gpt-live-1"
     assert wire["delegation"]["responses"]["model"] == "retained-api-model"
     assert cfg.live.auth_mode == "chatgpt_subscription"
@@ -1592,8 +1594,8 @@ def test_subscription_and_api_share_explicit_voice_and_thinking_identity():
             configured=True, auth_mode=mode, backend_model="api-model",
             subscription_backend_model="subscription-model",
         )
-        session = profile.session_config(language="en", tools=[], identity=identity)
-        backend = profile.backend_config(language="en", tools=[], identity=identity)
+        session = build_session_config(profile, language="en", tools=[], identity=identity)
+        backend = build_backend_config(profile, language="en", tools=[], identity=identity)
         assert session["instructions"].startswith(identity)
         assert backend["instructions"].startswith(identity)
         assert "Dodaios then asks its own hang-up confirmation" in backend["instructions"]

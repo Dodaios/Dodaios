@@ -15,6 +15,7 @@ from dodaios.live.coordination import (
     WORK_STATUS_RULE,
     conversation_rules,
 )
+from dodaios.live.config import build_session_config
 
 _RULES = WORK_STATUS_RULE + ON_SCREEN_RULE + TEAM_TALK_RULE + conversation_rules("your tools")
 # Hyphenated or underscored words in the rules that are plain English, not tools.
@@ -36,8 +37,10 @@ def test_the_rules_spell_out_the_argument_a_small_model_has_to_pass():
 
 
 def _wire(**profile) -> dict:
-    return LiveConfig(configured=True, backend_model="chosen-model", **profile).session_config(
-        language="en", tools=[]
+    return build_session_config(
+        LiveConfig(configured=True, backend_model="chosen-model", **profile),
+        language="en",
+        tools=[],
     )
 
 

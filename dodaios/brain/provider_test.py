@@ -419,10 +419,11 @@ async def _default_realtime_probe(spec: Any, cfg: Any, *, timeout_s: float) -> f
         )
     if getattr(provider, "continuous_conversation", False):
         from dodaios.core.protocols import ContinuousVoiceStart
+        from dodaios.live.config import build_session_config
         from dodaios.live.recovery import connection_permit
 
         profile = cfg.live
-        config = profile.session_config(language="en", tools=[])
+        config = build_session_config(profile, language="en", tools=[])
         config["instructions"] = "Connection validation only. Do not speak."
 
         async def continuous_probe() -> float:
