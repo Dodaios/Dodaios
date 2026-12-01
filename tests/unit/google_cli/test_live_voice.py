@@ -44,9 +44,14 @@ def test_voice_launch_uses_official_cli_and_stdio_bridge(monkeypatch, tmp_path):
     )
     live_voice.open_voice_terminal()
     argv, launch = opened.pop()
-    assert argv == ["agy", "--prompt-interactive", "/voice live"]
+    assert argv == ["agy"]
     assert launch["env"]["GEMINI_API_KEY"] == launch["env"]["GOOGLE_API_KEY"] == ""
     plugin = launch["cwd"] / ".agents" / "plugins" / "dodaios"
     entry = json.loads((plugin / "mcp_config.json").read_text())["mcpServers"]["dodaios"]
     assert entry["args"] == ["-m", "dodaios.mcp.agents.bridge"]
     assert entry["env"] == {"JARVIS_API_URL": "http://127.0.0.1:49185"}
+    guidance = launch["cwd"] / "AGENTS.md"
+    assert "agents_list" in guidance.read_text(encoding="utf-8")
+    guidance.write_text("Personal voice instructions", encoding="utf-8")
+    live_voice.open_voice_terminal()
+    assert guidance.read_text(encoding="utf-8") == "Personal voice instructions"
