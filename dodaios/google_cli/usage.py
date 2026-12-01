@@ -17,7 +17,7 @@ Four rules keep that background call harmless:
 * **The program itself, not a wrapper.** A ``agy.cmd`` on PATH may add switches
   such as ``--dangerously-skip-permissions``.
 * **Nobody waits for it.** One background thread reads; callers get the last
-  answer at once. A failure is not retried for :data:`FAILURE_BACKOFF_S`.
+  answer at once. After a failure the next try waits (:data:`FAILURE_BACKOFF_S`).
 """
 
 from __future__ import annotations
@@ -51,13 +51,17 @@ ACCOUNT_ID: Final = "antigravity:default"
 MIN_VERSION: Final[tuple[int, int, int]] = (1, 1, 11)
 
 SUCCESS_TTL_S: Final = 300.0
-FAILURE_BACKOFF_S: Final = 900.0
+#: After the first failure in a row, and after every further one. The first
+#: is often only a busy computer.
+FAILURE_BACKOFF_S: Final = (120.0, 900.0)
 #: The least time between two runs, also for the Refresh button.
 FORCED_GAP_S: Final = 20.0
 #: An older answer is dropped: a stale percentage is worse than none.
 MAX_AGE_S: Final = 3600.0
-RUN_TIMEOUT_S: Final = 45.0
-VERSION_TIMEOUT_S: Final = 30.0
+#: Generous, because nobody waits: ``agy --version`` alone took more than
+#: 30 s on a fully loaded computer (measured).
+RUN_TIMEOUT_S: Final = 90.0
+VERSION_TIMEOUT_S: Final = 60.0
 
 #: The group whose limits are the plan's own; any other one is a scoped limit.
 _PRIMARY_GROUP: Final = "gemini models"
@@ -301,6 +305,7 @@ class _State:
     #: Monotonic clock: when the last run started, and when the next one is due.
     started: float | None = None
     due: float = 0.0
+    failures: int = 0
     running: bool = False
 
 
@@ -324,9 +329,13 @@ def _refresh(state: _State) -> None:
         logger.warning("Antigravity usage: {}: {}", type(exc).__name__, exc)
     with _lock:
         if windows:
-            state.windows, state.as_of = windows, time.time()
+            state.windows, state.as_of, state.failures = windows, time.time(), 0
+            pause = SUCCESS_TTL_S
+        else:
+            pause = FAILURE_BACKOFF_S[min(state.failures, len(FAILURE_BACKOFF_S) - 1)]
+            state.failures += 1
         state.error = error
-        state.due = time.monotonic() + (SUCCESS_TTL_S if windows else FAILURE_BACKOFF_S)
+        state.due = time.monotonic() + pause
         state.running = False
 
 

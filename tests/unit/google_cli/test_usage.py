@@ -233,6 +233,25 @@ def test_a_failure_is_not_tried_again_on_every_poll(monkeypatch: pytest.MonkeyPa
     assert len(runs) == 2
 
 
+def test_the_first_failure_is_retried_soon_and_the_next_ones_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answers = iter(["", "", "", REAL_TABLE, ""])
+
+    def read() -> tuple[tuple, str]:
+        windows = usage.windows_from_table(next(answers), now=NOW)
+        return windows, "" if windows else "busy"
+
+    monkeypatch.setattr(usage, "read_windows", read)
+    pauses: list[int] = []
+    for _ in range(5):
+        usage._state.started, usage._state.due = None, 0.0
+        usage.reading()
+        _wait_until_idle()
+        pauses.append(round(usage._state.due - time.monotonic(), -1))
+    assert pauses == [120, 900, 900, 300, 120]
+
+
 def test_a_crash_while_reading_is_an_answer_not_a_dead_panel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
