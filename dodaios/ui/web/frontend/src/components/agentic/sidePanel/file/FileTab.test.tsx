@@ -2,6 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DiffFile } from "@/components/agentchat/toolDiff";
+import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
+import { ChatPathOpener } from "@/components/agentchat/chatPaths";
+import { openPathBeside } from "@/components/agentic/threads/openPathBeside";
 import { useIdeChatStore } from "@/store/ideChat";
 import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
 import { getDraft, setDraft } from "./fileDrafts";
@@ -77,6 +80,34 @@ describe("the side panel's File tab", () => {
     expect(editorProps).toHaveBeenLastCalledWith(expect.objectContaining({
       text: "print('hello')\n", version: "v1", encoding: "utf-8", eol: "\n", path: "C:/demo/app.py",
     }));
+  });
+
+  it("opens a linked sibling folder, edits its file beside the chat, and can return", async () => {
+    const folder = "C:/Other Checkout";
+    const file = folder + "/note.py";
+    const directory = {
+      kind: "directory", path: folder, entries: [{ path: "note.py", name: "note.py", is_directory: false }],
+    };
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/outside-files")) {
+        return answer(JSON.parse(String(init?.body)).path === file ? { path: file, kind: "file" } : directory);
+      }
+      if (url.includes("/text-file?")) return answer(textFile("print('outside')", { path: file }));
+      return answer({}, 404);
+    });
+    render(<>
+      <ChatPathOpener.Provider value={(path, line) => openPathBeside(path, "C:/Repo", line)}>
+        <ChatMarkdown text="[Other checkout](../Other%20Checkout/)" />
+      </ChatPathOpener.Provider>
+      <FileTab />
+    </>);
+    fireEvent.click(screen.getByRole("link", { name: "Other checkout" }));
+    fireEvent.click(await screen.findByRole("button", { name: "note.py" }));
+    await screen.findByTestId("side-file-editor");
+    expect(editorProps).toHaveBeenLastCalledWith(expect.objectContaining({ path: file, text: "print('outside')" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("button", { name: "note.py" })).toBeTruthy();
+    expect(fetchMock.mock.calls.every(([url]) => url.startsWith("/api/agentic-ide/workspaces/w1/"))).toBe(true);
   });
 
   it("keeps what was saved when the view flips to the change and back", async () => {

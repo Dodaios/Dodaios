@@ -87,7 +87,18 @@ export function nativePathFromMarkdownUrl(raw: string): string | null {
 
 /** Full path when the link has one, otherwise a bare filename worth opening. */
 export function openableLinkTarget(raw: string): string | null {
-  return nativePathFromMarkdownUrl(raw) || (looksLikeLocalFile(raw) ? stripAngles(raw) : null);
+  const native = nativePathFromMarkdownUrl(raw);
+  if (native) {
+    const path = /^file:/i.test(stripAngles(raw)) ? native : decodePath(native);
+    return nativePathFromMarkdownUrl(path);
+  }
+  const path = decodePath(stripAngles(raw));
+  if (looksLikeLocalFile(path)) return path;
+  // An explicit relative path or a trailing slash can name an extensionless folder.
+  if (/^(?:\.\.?[\\/]|[^\\/]+.*[\\/]$)/.test(path)
+    && !/[\u0000-\u001f:*?"<>|#]/.test(path)
+    && !path.replace(/\\/g, "/").includes("//")) return path;
+  return null;
 }
 
 /** A local file with the line it points at (`src/app.ts#L42`, `notes.md:3`), kept as written. */
