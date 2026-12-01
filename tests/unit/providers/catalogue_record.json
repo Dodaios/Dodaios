@@ -1,0 +1,1516 @@
+{
+ "literals": {
+  "AuthMode": [
+   "api_key",
+   "codex",
+   "antigravity",
+   "claude_cli",
+   "grok_build",
+   "opencode",
+   "none"
+  ],
+  "Tier": [
+   "brain",
+   "tts",
+   "stt",
+   "realtime",
+   "dictation"
+  ],
+  "Billing": [
+   "api",
+   "subscription",
+   "subscription_or_api",
+   "local"
+  ]
+ },
+ "fields": {
+  "ProviderSpec": [
+   [
+    "id",
+    "str",
+    "<no default>"
+   ],
+   [
+    "label",
+    "str",
+    "<no default>"
+   ],
+   [
+    "tier",
+    "Tier",
+    "<no default>"
+   ],
+   [
+    "auth_mode",
+    "AuthMode",
+    "<no default>"
+   ],
+   [
+    "secret_keys",
+    "tuple[str, ...]",
+    "<no default>"
+   ],
+   [
+    "dashboard_url",
+    "str | None",
+    "<no default>"
+   ],
+   [
+    "login_cli",
+    "tuple[str, ...] | None",
+    "None"
+   ],
+   [
+    "install_hint",
+    "str | None",
+    "None"
+   ],
+   [
+    "credential_path_hint",
+    "str | None",
+    "None"
+   ],
+   [
+    "brain_switchable",
+    "bool",
+    "True"
+   ],
+   [
+    "credential_help",
+    "str | None",
+    "None"
+   ],
+   [
+    "signup_url",
+    "str | None",
+    "None"
+   ],
+   [
+    "alt_credential",
+    "AltCredential | None",
+    "None"
+   ],
+   [
+    "recommended",
+    "bool",
+    "False"
+   ],
+   [
+    "recommended_model",
+    "str | None",
+    "None"
+   ],
+   [
+    "caution",
+    "str | None",
+    "None"
+   ],
+   [
+    "optional",
+    "bool",
+    "False"
+   ],
+   [
+    "supports_base_url",
+    "bool",
+    "False"
+   ],
+   [
+    "default_base_url",
+    "str | None",
+    "None"
+   ],
+   [
+    "experimental",
+    "bool",
+    "False"
+   ],
+   [
+    "configuration_surface",
+    "Literal['provider', 'live']",
+    "'provider'"
+   ],
+   [
+    "hidden",
+    "bool",
+    "False"
+   ]
+  ],
+  "AltCredential": [
+   [
+    "label",
+    "str",
+    "<no default>"
+   ],
+   [
+    "billing",
+    "Billing",
+    "<no default>"
+   ],
+   [
+    "credential_help",
+    "str",
+    "<no default>"
+   ],
+   [
+    "dashboard_url",
+    "str | None",
+    "None"
+   ],
+   [
+    "credential_path_hint",
+    "str | None",
+    "None"
+   ]
+  ],
+  "_DictationCardText": [
+   [
+    "dashboard_url",
+    "str | None",
+    "<no default>"
+   ],
+   [
+    "credential_help",
+    "str",
+    "<no default>"
+   ],
+   [
+    "signup_url",
+    "str | None",
+    "None"
+   ],
+   [
+    "install_hint",
+    "str | None",
+    "None"
+   ],
+   [
+    "recommended",
+    "bool",
+    "False"
+   ]
+  ]
+ },
+ "types": {
+  "ProviderSpec": {
+   "frozen": true,
+   "eq": true,
+   "slots": true,
+   "assignment_error": "FrozenInstanceError",
+   "copy_equal": true,
+   "copy_same_hash": true,
+   "other_not_equal": true
+  },
+  "AltCredential": {
+   "frozen": true,
+   "eq": true,
+   "slots": true,
+   "assignment_error": "FrozenInstanceError",
+   "copy_equal": true,
+   "copy_same_hash": true,
+   "other_not_equal": true
+  },
+  "_DictationCardText": {
+   "frozen": true,
+   "eq": true,
+   "slots": true,
+   "assignment_error": "FrozenInstanceError",
+   "copy_equal": true,
+   "copy_same_hash": true,
+   "other_not_equal": true
+  }
+ },
+ "container_types": {
+  "PROVIDERS": "tuple",
+  "DICTATION_SPEC_ID_BY_FAMILY": "dict",
+  "DICTATION_FAMILY_BY_SPEC_ID": "dict",
+  "_DICTATION_CARD_TEXT": "dict",
+  "_DICTATION_PROVIDERS": "tuple"
+ },
+ "providers": [
+  {
+   "id": "gemini",
+   "label": "Google Gemini",
+   "tier": "brain",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "gemini_api_key"
+   ],
+   "dashboard_url": "https://aistudio.google.com/app/apikey",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Google AI Studio API key (starts with AIza or AQ.) or a Vertex AI express-mode key (also AQ.) — Dodaios detects which one it is and routes it to the right endpoint automatically. Mind the billing: AI Studio and Vertex are SEPARATE accounts.",
+   "signup_url": null,
+   "alt_credential": {
+    "label": "Vertex AI (express key or service account)",
+    "billing": "api",
+    "credential_help": "Bill Gemini through a Google Cloud Vertex AI project instead of an AI Studio account — a SEPARATE billing account. Easiest path: create a Vertex express-mode API key (starts with AQ.) and paste it into the normal key field above — Dodaios detects it and routes every tier through Vertex automatically. For TTS production quota there is also the service-account JSON path ([tts].use_vertex + the file below). Don't mix the accounts up: topping up AI Studio does nothing if Dodaios is on Vertex, and vice versa.",
+    "dashboard_url": "https://console.cloud.google.com/vertex-ai/studio",
+    "credential_path_hint": "~/.config/jarvis/vertex-sa.json"
+   },
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "vertex",
+   "label": "Google Vertex AI",
+   "tier": "brain",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "vertex_api_key"
+   ],
+   "dashboard_url": "https://console.cloud.google.com/vertex-ai/studio",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Same Gemini models as the card above, billed to a Google Cloud project instead of an AI Studio account. Two ways in, and which one you need depends on the account: a Vertex AI EXPRESS-mode key (starts with AQ.) goes in the field below; a normal Cloud project needs no key at all — set [google].vertex_project plus vertex_location, and service_account_path if this machine is not already signed in with gcloud. A Google Cloud API KEY (AIza) does NOT work here even when restricted to aiplatform.googleapis.com: Vertex refuses it with \"API keys are not supported by this API\" and asks for a credential that asserts a principal. One Vertex setup serves the brain, the tool model, voice input, voice output, realtime and the subagents.",
+   "signup_url": null,
+   "alt_credential": {
+    "label": "Google Cloud project (no key)",
+    "billing": "api",
+    "credential_help": "Instead of a key, point Dodaios at a Cloud project: set [google].vertex_project to the project id that owns aiplatform.googleapis.com, [google].vertex_location to a region, and — only if this machine is not already signed in with gcloud — [google].service_account_path to a service-account JSON. Requests are then signed with Application Default Credentials (run 'gcloud auth application-default login' once). For an ordinary Cloud project this is not the fancy option, it is the ONLY one: Vertex takes API keys only in express mode. On the region: \"global\" reaches the most models, but an organisation policy can block it (constraints/gcp.restrictEndpointUsage) — then name a real region such as europe-west4 or us-central1. Which models a region serves, and which of them your project may use, are two separate gates; a 404 on the model means pick another one in the picker.",
+    "dashboard_url": "https://console.cloud.google.com/iam-admin/serviceaccounts",
+    "credential_path_hint": "~/.config/jarvis/vertex-sa.json"
+   },
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "antigravity",
+   "label": "Antigravity (Google subscription)",
+   "tier": "brain",
+   "auth_mode": "antigravity",
+   "secret_keys": [
+    "gemini_api_key"
+   ],
+   "dashboard_url": "https://antigravity.google",
+   "login_cli": [
+    "agy"
+   ],
+   "install_hint": "Install Antigravity (agy) or sign in with the Gemini CLI",
+   "credential_path_hint": "~/.gemini/oauth_creds.json",
+   "brain_switchable": false,
+   "credential_help": "Sign in with your Google account to run heavy subagent tasks over your Google subscription via the Antigravity/Gemini CLI — no API key, billed to your subscription. Or set a Gemini API key to bill per token instead.",
+   "signup_url": "https://antigravity.google",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "openrouter",
+   "label": "OpenRouter",
+   "tier": "brain",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "openrouter_api_key"
+   ],
+   "dashboard_url": "https://openrouter.ai/keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "OpenRouter API key (starts with sk-or-). One key reaches many models; billed per token on your OpenRouter account.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "litellm",
+   "label": "LiteLLM",
+   "tier": "brain",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "litellm_api_key"
+   ],
+   "dashboard_url": "https://docs.litellm.ai/docs/proxy/virtual_keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "LiteLLM proxy key — the master key, or a virtual key. Set the server URL to your proxy (the default is a LiteLLM proxy on this machine). One key reaches every model that proxy is configured to serve.",
+   "signup_url": "https://docs.litellm.ai/docs/proxy/quick_start",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": true,
+   "default_base_url": "http://localhost:4000/v1",
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "grok",
+   "label": "xAI Grok",
+   "tier": "brain",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "grok_api_key"
+   ],
+   "dashboard_url": "https://console.x.ai/",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "xAI API key (starts with xai-) for the Grok brain and Dodaios-Agent tool loops. Your grok.com and xAI API accounts share a login, but API usage is billed separately through the xAI Console. The same key also powers Grok Voice TTS.",
+   "signup_url": "https://grok.com/",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "grok-build",
+   "label": "Grok Build (xAI subscription)",
+   "tier": "brain",
+   "auth_mode": "grok_build",
+   "secret_keys": [],
+   "dashboard_url": null,
+   "login_cli": [
+    "grok",
+    "login"
+   ],
+   "install_hint": "irm https://x.ai/cli/unified/install.ps1 | iex   (macOS/Linux: curl -fsSL https://x.ai/cli/unified/install.sh | bash)",
+   "credential_path_hint": "~/.grok/auth.json",
+   "brain_switchable": false,
+   "credential_help": "Sign in with your Grok or Cursor account to run heavy subagent tasks via the Grok Build CLI — no API key, billed to your subscription. The xAI API-key path is the separate Grok card.",
+   "signup_url": "https://grok.com/supergrok",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "claude-api",
+   "label": "Claude (API-Key)",
+   "tier": "brain",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "anthropic_api_key"
+   ],
+   "dashboard_url": "https://console.anthropic.com/settings/keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Anthropic API key (starts with sk-ant-). Billed per token on your Anthropic account. Powers the Claude brain.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "openai",
+   "label": "OpenAI",
+   "tier": "brain",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "openai_api_key"
+   ],
+   "dashboard_url": "https://platform.openai.com/api-keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "OpenAI API key (starts with sk-). Billed per token. Shared by the GPT brain, Whisper STT and OpenAI TTS.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": true,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "codex",
+   "label": "OpenAI Codex",
+   "tier": "brain",
+   "auth_mode": "codex",
+   "secret_keys": [
+    "codex_openai_api_key"
+   ],
+   "dashboard_url": "https://platform.openai.com/api-keys",
+   "login_cli": [
+    "codex",
+    "login"
+   ],
+   "install_hint": "npm i -g @openai/codex",
+   "credential_path_hint": null,
+   "brain_switchable": false,
+   "credential_help": "Run heavy subagent tasks over your ChatGPT subscription via the Codex CLI — sign in below, no API key needed. Or paste an OpenAI API key to bill per token instead.",
+   "signup_url": "https://chatgpt.com",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "claude-cli",
+   "label": "Claude (Anthropic subscription)",
+   "tier": "brain",
+   "auth_mode": "claude_cli",
+   "secret_keys": [],
+   "dashboard_url": null,
+   "login_cli": [
+    "claude",
+    "/login"
+   ],
+   "install_hint": "curl -fsSL https://claude.ai/install.sh | bash",
+   "credential_path_hint": "~/.claude/.credentials.json",
+   "brain_switchable": false,
+   "credential_help": "Write Agentic IDE task briefs over your Claude subscription via the Claude Code CLI — no API key needed. Sign in from the local model panel, or run 'claude /login' in a terminal. Too slow to start for spoken replies, so it is not offered as a voice brain.",
+   "signup_url": "https://claude.ai",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "opencode",
+   "label": "OpenCode",
+   "tier": "brain",
+   "auth_mode": "opencode",
+   "secret_keys": [],
+   "dashboard_url": null,
+   "login_cli": [
+    "opencode",
+    "auth",
+    "login"
+   ],
+   "install_hint": "npm i -g opencode-ai",
+   "credential_path_hint": "~/.local/share/opencode/auth.json",
+   "brain_switchable": false,
+   "credential_help": "Writes Agentic IDE task briefs and background text through your own OpenCode install — no key stored in Dodaios. OpenCode uses the providers you signed in to with 'opencode auth login', or its free models. Runs read-only. Too slow to start for spoken replies, so it is not offered as a voice brain.",
+   "signup_url": "https://opencode.ai",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "nvidia",
+   "label": "NVIDIA NIM",
+   "tier": "brain",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "nvidia_api_key"
+   ],
+   "dashboard_url": "https://build.nvidia.com/settings/api-keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "NVIDIA API key (starts with nvapi-) from build.nvidia.com — use the key from Settings > API Keys, NOT the NGC key. One key reaches many NVIDIA-hosted models (Nemotron, Llama, DeepSeek, Qwen); free dev tier available, then billed per token on your NVIDIA account.",
+   "signup_url": "https://build.nvidia.com",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": "The free NIM tier is slow — 10-30s to the first response. Fine for background tasks, sluggish as your main or voice brain.",
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "deepseek",
+   "label": "DeepSeek",
+   "tier": "brain",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "deepseek_api_key"
+   ],
+   "dashboard_url": "https://platform.deepseek.com/api_keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "DeepSeek API key from the DeepSeek platform. Supports text chat and tool calls with thinking disabled. Usage is billed to your DeepSeek account.",
+   "signup_url": "https://platform.deepseek.com",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "ollama",
+   "label": "Ollama (local)",
+   "tier": "brain",
+   "auth_mode": "none",
+   "secret_keys": [],
+   "dashboard_url": null,
+   "login_cli": null,
+   "install_hint": "ollama pull qwen3.5",
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Runs models fully local through an Ollama server — no API key, no cloud account, nothing leaves this machine. Install Ollama, pull a tools-capable model (e.g. ollama pull qwen3.5), and Dodaios finds it at http://localhost:11434 automatically. Point the server URL at another machine to share one Ollama box.",
+   "signup_url": "https://ollama.com/download",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": true,
+   "default_base_url": "http://localhost:11434",
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "local-openai",
+   "label": "Local server (OpenAI-compatible)",
+   "tier": "brain",
+   "auth_mode": "none",
+   "secret_keys": [
+    "local_openai_api_key"
+   ],
+   "dashboard_url": null,
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Any self-hosted server that speaks the OpenAI chat format: HuggingFace transformers serve (http://localhost:8000), llama.cpp llama-server (http://localhost:8080), LM Studio (http://localhost:1234), vLLM, or an existing TGI. Set the server URL on this card — no cloud account, nothing leaves your network. The API key is optional; most local servers ignore it.",
+   "signup_url": "https://huggingface.co/docs/transformers/main/serving",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": true,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "openrouter-tts",
+   "label": "OpenRouter (TTS)",
+   "tier": "tts",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "openrouter_api_key"
+   ],
+   "dashboard_url": "https://openrouter.ai/keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Same OpenRouter API key as the OpenRouter brain (starts with sk-or-) — no extra key needed. One key reaches the vetted speech models (Gemini Flash TTS, Grok Voice, MAI-Voice, Voxtral). The model picker shows ONLY allowlisted speech models; each has its own voice list. Billed per token on your OpenRouter account.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "elevenlabs",
+   "label": "ElevenLabs",
+   "tier": "tts",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "elevenlabs_api_key"
+   ],
+   "dashboard_url": "https://elevenlabs.io/app/settings/api-keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "ElevenLabs API key for premium multilingual voices (DE+EN via eleven_flash_v2_5). Pick one of the curated Dodaios voices in the voice picker, or paste your own ElevenLabs voice ID (e.g. a cloned voice) into it. Billed per character on your ElevenLabs account.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "gemini-flash-tts",
+   "label": "Gemini Flash TTS",
+   "tier": "tts",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "gemini_api_key"
+   ],
+   "dashboard_url": "https://aistudio.google.com/app/apikey",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Same Google key as the Gemini brain (AIza/AQ.; a Vertex express key is detected and routed automatically). Note: the TTS preview model is hard-capped on AI Studio — use a Vertex path for production quota.",
+   "signup_url": null,
+   "alt_credential": {
+    "label": "Vertex AI (express key or service account)",
+    "billing": "api",
+    "credential_help": "Bill Gemini through a Google Cloud Vertex AI project instead of an AI Studio account — a SEPARATE billing account. Easiest path: create a Vertex express-mode API key (starts with AQ.) and paste it into the normal key field above — Dodaios detects it and routes every tier through Vertex automatically. For TTS production quota there is also the service-account JSON path ([tts].use_vertex + the file below). Don't mix the accounts up: topping up AI Studio does nothing if Dodaios is on Vertex, and vice versa.",
+    "dashboard_url": "https://console.cloud.google.com/vertex-ai/studio",
+    "credential_path_hint": "~/.config/jarvis/vertex-sa.json"
+   },
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "vertex-tts",
+   "label": "Vertex AI Text to Speech",
+   "tier": "tts",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "vertex_api_key"
+   ],
+   "dashboard_url": "https://console.cloud.google.com/vertex-ai/studio",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "The Gemini voices on Google Cloud Vertex AI, using the shared Vertex credential. Pick this over the card above for a voice that has to keep working all day: the AI Studio preview TTS model is capped at 100 requests per day no matter how you are billed, and a Cloud project is not. Works with a Vertex API key or, with no key at all, a Cloud project via [google].vertex_project.",
+   "signup_url": null,
+   "alt_credential": {
+    "label": "Google Cloud project (no key)",
+    "billing": "api",
+    "credential_help": "Instead of a key, point Dodaios at a Cloud project: set [google].vertex_project to the project id that owns aiplatform.googleapis.com, [google].vertex_location to a region, and — only if this machine is not already signed in with gcloud — [google].service_account_path to a service-account JSON. Requests are then signed with Application Default Credentials (run 'gcloud auth application-default login' once). For an ordinary Cloud project this is not the fancy option, it is the ONLY one: Vertex takes API keys only in express mode. On the region: \"global\" reaches the most models, but an organisation policy can block it (constraints/gcp.restrictEndpointUsage) — then name a real region such as europe-west4 or us-central1. Which models a region serves, and which of them your project may use, are two separate gates; a 404 on the model means pick another one in the picker.",
+    "dashboard_url": "https://console.cloud.google.com/iam-admin/serviceaccounts",
+    "credential_path_hint": "~/.config/jarvis/vertex-sa.json"
+   },
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "grok-voice",
+   "label": "xAI Text to Speech",
+   "tier": "tts",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "grok_api_key"
+   ],
+   "dashboard_url": "https://console.x.ai/",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "xAI API key (starts with xai-) for text to speech. The voice picker contains the current public built-in roster and preserves Leo as the Dodaios default.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "cartesia",
+   "label": "Cartesia Sonic 3.5",
+   "tier": "tts",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "cartesia_api_key"
+   ],
+   "dashboard_url": "https://play.cartesia.ai/keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Cartesia API key (starts with sk_car_). Billed per token; multilingual Sonic voices incl. German.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "inworld",
+   "label": "Inworld (premium voice)",
+   "tier": "tts",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "inworld_api_key"
+   ],
+   "dashboard_url": "https://platform.inworld.ai/",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Inworld API key — copy it VERBATIM from platform.inworld.ai; it is already base64, do not re-encode it. Premium multilingual low-latency voices (DE Josef/Johanna, EN Dennis/Ashley, ES Diego/Lupita). Billed per character on your Inworld account.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "piper-local",
+   "label": "Piper (on this machine)",
+   "tier": "tts",
+   "auth_mode": "none",
+   "secret_keys": [],
+   "dashboard_url": null,
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Speaks on this machine — no API key, no cloud account, nothing sent anywhere. Piper is the established offline voice engine: small neural voices that run faster than real time even without a graphics card. The download is about 270 MB and brings one voice each for German, English, Spanish and European Portuguese. The voices sound good rather than indistinguishable from a person; a hosted provider is still the more natural-sounding option.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "openai-api",
+   "label": "OpenAI Whisper STT",
+   "tier": "stt",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "openai_api_key"
+   ],
+   "dashboard_url": "https://platform.openai.com/api-keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Uses your OpenAI API key (shared with the GPT brain) for Whisper speech-to-text.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "openrouter-stt",
+   "label": "OpenRouter (STT)",
+   "tier": "stt",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "openrouter_api_key"
+   ],
+   "dashboard_url": "https://openrouter.ai/keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Uses your OpenRouter API key (shared with the OpenRouter brain — no second key needed) for cloud transcription. The model picker lists only transcription-capable models.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "gemini-api",
+   "label": "Gemini STT",
+   "tier": "stt",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "gemini_api_key"
+   ],
+   "dashboard_url": "https://aistudio.google.com/app/apikey",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Uses the same Google AI Studio key as the Gemini brain — no second key needed. Transcribes through Gemini's audio understanding rather than a dedicated speech model.",
+   "signup_url": null,
+   "alt_credential": {
+    "label": "Vertex AI (express key or service account)",
+    "billing": "api",
+    "credential_help": "Bill Gemini through a Google Cloud Vertex AI project instead of an AI Studio account — a SEPARATE billing account. Easiest path: create a Vertex express-mode API key (starts with AQ.) and paste it into the normal key field above — Dodaios detects it and routes every tier through Vertex automatically. For TTS production quota there is also the service-account JSON path ([tts].use_vertex + the file below). Don't mix the accounts up: topping up AI Studio does nothing if Dodaios is on Vertex, and vice versa.",
+    "dashboard_url": "https://console.cloud.google.com/vertex-ai/studio",
+    "credential_path_hint": "~/.config/jarvis/vertex-sa.json"
+   },
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "vertex-stt",
+   "label": "Vertex AI STT",
+   "tier": "stt",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "vertex_api_key"
+   ],
+   "dashboard_url": "https://console.cloud.google.com/vertex-ai/studio",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "The same recognizer on Google Cloud Vertex AI, using the shared Vertex credential — set Vertex up once and it serves voice input too. Works with a Vertex API key or, with no key at all, a Cloud project via [google].vertex_project.",
+   "signup_url": null,
+   "alt_credential": {
+    "label": "Google Cloud project (no key)",
+    "billing": "api",
+    "credential_help": "Instead of a key, point Dodaios at a Cloud project: set [google].vertex_project to the project id that owns aiplatform.googleapis.com, [google].vertex_location to a region, and — only if this machine is not already signed in with gcloud — [google].service_account_path to a service-account JSON. Requests are then signed with Application Default Credentials (run 'gcloud auth application-default login' once). For an ordinary Cloud project this is not the fancy option, it is the ONLY one: Vertex takes API keys only in express mode. On the region: \"global\" reaches the most models, but an organisation policy can block it (constraints/gcp.restrictEndpointUsage) — then name a real region such as europe-west4 or us-central1. Which models a region serves, and which of them your project may use, are two separate gates; a 404 on the model means pick another one in the picker.",
+    "dashboard_url": "https://console.cloud.google.com/iam-admin/serviceaccounts",
+    "credential_path_hint": "~/.config/jarvis/vertex-sa.json"
+   },
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "faster-whisper",
+   "label": "Whisper (on this machine)",
+   "tier": "stt",
+   "auth_mode": "none",
+   "secret_keys": [],
+   "dashboard_url": null,
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Transcribes your speech on this machine — no API key, no cloud account, no audio leaving the device. Runs Whisper large-v3, the full multilingual model. It needs a one-time download of about 3 GB and is slower than a hosted provider on a machine without a graphics card, which is the trade for keeping everything local.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "nemotron-local",
+   "label": "Nemotron (on this machine)",
+   "tier": "stt",
+   "auth_mode": "none",
+   "secret_keys": [],
+   "dashboard_url": null,
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "The faster on-device option: NVIDIA's Nemotron 3.5 streaming model, also fully local and keyless. It covers 40 languages including German, needs a ~690 MB download instead of 3 GB, and transcribes several times faster than real time on a plain CPU — no graphics card required. Pick Whisper instead if you want the highest accuracy and have the hardware for it.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "parakeet-local",
+   "label": "Parakeet (on this machine)",
+   "tier": "stt",
+   "auth_mode": "none",
+   "secret_keys": [],
+   "dashboard_url": null,
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "The fastest on-device option: NVIDIA's Parakeet v3 reads a whole recording in one pass, tens of times faster than real time on a plain CPU, and writes punctuation itself. Fully local and keyless, a download of about 490 MB. It covers 25 European languages including German and English; for other languages pick Whisper.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "groq-api",
+   "label": "Groq STT (Whisper)",
+   "tier": "stt",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "groq_api_key"
+   ],
+   "dashboard_url": "https://console.groq.com/keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Groq API key (starts with gsk_). Fast hosted Whisper speech-to-text, billed per token.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "groq-polish",
+   "label": "Groq: dictation polish",
+   "tier": "dictation",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "groq_api_key"
+   ],
+   "dashboard_url": "https://console.groq.com/keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Groq API key (starts with gsk_) — the SAME key the Groq speech-to-text provider uses, so most installs already have it and need no new account. It lets a small, very fast model tidy up punctuation, capitalization and filler words in what you dictated, without changing your words. Optional: with no key here, dictation keeps working exactly as it did before.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": true,
+   "recommended_model": null,
+   "caution": null,
+   "optional": true,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "gemini-polish",
+   "label": "Google Gemini: dictation polish",
+   "tier": "dictation",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "gemini_api_key"
+   ],
+   "dashboard_url": "https://aistudio.google.com/app/apikey",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Same Google AI Studio key as the Gemini brain (starts with AIza or AQ.) — no second key needed. Tidies up punctuation and filler words in your dictation without changing your words, and handles languages outside German, English and Spanish best of the cloud options. Optional: with no key here, dictation keeps working as before.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": true,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "openai-polish",
+   "label": "OpenAI: dictation polish",
+   "tier": "dictation",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "openai_api_key"
+   ],
+   "dashboard_url": "https://platform.openai.com/api-keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Uses your OpenAI API key (shared with the GPT brain and Whisper speech-to-text). Tidies up punctuation and filler words in your dictation without changing your words. Optional: with no key here, dictation keeps working exactly as it did before.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": true,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "openrouter-polish",
+   "label": "OpenRouter: dictation polish",
+   "tier": "dictation",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "openrouter_api_key"
+   ],
+   "dashboard_url": "https://openrouter.ai/keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Uses your OpenRouter API key (shared with the OpenRouter brain — no second key needed). One OpenRouter key reaches every model family this feature can use, so a single credential is enough on its own. Optional: with no key here, dictation keeps working as before.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": true,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "ollama-polish",
+   "label": "Ollama (local): dictation polish",
+   "tier": "dictation",
+   "auth_mode": "none",
+   "secret_keys": [],
+   "dashboard_url": null,
+   "login_cli": null,
+   "install_hint": "ollama pull qwen3.5:4b",
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Tidies up your dictation FULLY LOCAL through an Ollama server — no API key, no cloud account, nothing leaves this machine. Install Ollama, pull a small instruct model, then choose Ollama as the dictation clean-up provider in the Voice settings. It is never picked automatically: dialling a local server that happens to not be running would spend the whole time budget on a refused connection, so this one is only ever used when you ask for it.",
+   "signup_url": "https://ollama.com/download",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": true,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "openai-live",
+   "label": "OpenAI GPT-Live",
+   "tier": "realtime",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "openai_api_key"
+   ],
+   "dashboard_url": "https://platform.openai.com/api-keys",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "One OpenAI API key for GPT-Live and its selected thinking model. The same key can also serve agents and text chat.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "live",
+   "hidden": false
+  },
+  {
+   "id": "openai-live-subscription",
+   "label": "OpenAI GPT-Live (ChatGPT subscription)",
+   "tier": "realtime",
+   "auth_mode": "codex",
+   "secret_keys": [],
+   "dashboard_url": null,
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Uses the selected ChatGPT account for voice and reasoning without API-key fallback.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": true,
+   "configuration_surface": "live",
+   "hidden": true
+  },
+  {
+   "id": "gemini-live",
+   "label": "Gemini Live",
+   "tier": "realtime",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "realtime_gemini_api_key"
+   ],
+   "dashboard_url": "https://aistudio.google.com/app/apikey",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Google AI Studio key dedicated to Gemini Live. It is not reused by the Gemini Brain or Dodaios-Agents. Existing shared Gemini credentials remain a compatibility fallback until a dedicated key is saved.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "vertex-live",
+   "label": "Vertex AI Live",
+   "tier": "realtime",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "realtime_vertex_api_key"
+   ],
+   "dashboard_url": "https://console.cloud.google.com/vertex-ai/studio",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Vertex AI key dedicated to the realtime voice socket. Falls back to the shared Vertex key, and needs no key at all when [google].vertex_project points at a Cloud project. Google documents the Live API as reachable this way through the Gen AI SDK; if your project or key cannot open the socket, Dodaios says so and moves to the next realtime provider instead of failing the call.",
+   "signup_url": null,
+   "alt_credential": {
+    "label": "Google Cloud project (no key)",
+    "billing": "api",
+    "credential_help": "Instead of a key, point Dodaios at a Cloud project: set [google].vertex_project to the project id that owns aiplatform.googleapis.com, [google].vertex_location to a region, and — only if this machine is not already signed in with gcloud — [google].service_account_path to a service-account JSON. Requests are then signed with Application Default Credentials (run 'gcloud auth application-default login' once). For an ordinary Cloud project this is not the fancy option, it is the ONLY one: Vertex takes API keys only in express mode. On the region: \"global\" reaches the most models, but an organisation policy can block it (constraints/gcp.restrictEndpointUsage) — then name a real region such as europe-west4 or us-central1. Which models a region serves, and which of them your project may use, are two separate gates; a 404 on the model means pick another one in the picker.",
+    "dashboard_url": "https://console.cloud.google.com/iam-admin/serviceaccounts",
+    "credential_path_hint": "~/.config/jarvis/vertex-sa.json"
+   },
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "local-voice",
+   "label": "Local voice (on this machine)",
+   "tier": "realtime",
+   "auth_mode": "none",
+   "secret_keys": [],
+   "dashboard_url": null,
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Voice calls that run entirely on this machine: no API key, no cloud account, no audio leaving the device. Setup downloads a speech engine and its models (about 1.5 GB) plus a language model for the local Ollama server, then proves the whole chain with a short self-test. A graphics card makes answers faster; without one it still works, just slower.",
+   "signup_url": null,
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": true,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "local-realtime",
+   "label": "Local voice",
+   "tier": "realtime",
+   "auth_mode": "none",
+   "secret_keys": [],
+   "dashboard_url": null,
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "Fully local voice calls, no cloud account. Easiest path: the install panel below checks this machine (12 GB of GPU/unified memory is the minimum for a good experience) and sets up the managed server with one click — download size and expected latency are shown before anything is fetched. Alternatively, paste the address of ANY server that speaks the OpenAI Realtime WebSocket protocol (ws://… works, so does http://localhost:8765). The model and voice come from the server itself; leave them on 'auto' unless it serves several. If your server requires a token, export JARVIS_LOCAL_REALTIME_API_KEY — most need none.",
+   "signup_url": "https://platform.openai.com/docs/guides/realtime",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": true,
+   "default_base_url": null,
+   "experimental": true,
+   "configuration_surface": "provider",
+   "hidden": false
+  },
+  {
+   "id": "grok-realtime",
+   "label": "xAI Grok Live",
+   "tier": "realtime",
+   "auth_mode": "api_key",
+   "secret_keys": [
+    "grok_api_key"
+   ],
+   "dashboard_url": "https://console.x.ai/",
+   "login_cli": null,
+   "install_hint": null,
+   "credential_path_hint": null,
+   "brain_switchable": true,
+   "credential_help": "One xAI API key (starts with xai-) for Grok voice calls. The same key also serves the Grok brain and Grok Voice TTS. Calls are billed per minute on your xAI account.",
+   "signup_url": "https://console.x.ai/",
+   "alt_credential": null,
+   "recommended": false,
+   "recommended_model": null,
+   "caution": null,
+   "optional": false,
+   "supports_base_url": false,
+   "default_base_url": null,
+   "experimental": false,
+   "configuration_surface": "provider",
+   "hidden": false
+  }
+ ],
+ "shared_alt_credentials": {
+  "_GEMINI_VERTEX": {
+   "label": "Vertex AI (express key or service account)",
+   "billing": "api",
+   "credential_help": "Bill Gemini through a Google Cloud Vertex AI project instead of an AI Studio account — a SEPARATE billing account. Easiest path: create a Vertex express-mode API key (starts with AQ.) and paste it into the normal key field above — Dodaios detects it and routes every tier through Vertex automatically. For TTS production quota there is also the service-account JSON path ([tts].use_vertex + the file below). Don't mix the accounts up: topping up AI Studio does nothing if Dodaios is on Vertex, and vice versa.",
+   "dashboard_url": "https://console.cloud.google.com/vertex-ai/studio",
+   "credential_path_hint": "~/.config/jarvis/vertex-sa.json"
+  },
+  "_VERTEX_PROJECT_PATH": {
+   "label": "Google Cloud project (no key)",
+   "billing": "api",
+   "credential_help": "Instead of a key, point Dodaios at a Cloud project: set [google].vertex_project to the project id that owns aiplatform.googleapis.com, [google].vertex_location to a region, and — only if this machine is not already signed in with gcloud — [google].service_account_path to a service-account JSON. Requests are then signed with Application Default Credentials (run 'gcloud auth application-default login' once). For an ordinary Cloud project this is not the fancy option, it is the ONLY one: Vertex takes API keys only in express mode. On the region: \"global\" reaches the most models, but an organisation policy can block it (constraints/gcp.restrictEndpointUsage) — then name a real region such as europe-west4 or us-central1. Which models a region serves, and which of them your project may use, are two separate gates; a 404 on the model means pick another one in the picker.",
+   "dashboard_url": "https://console.cloud.google.com/iam-admin/serviceaccounts",
+   "credential_path_hint": "~/.config/jarvis/vertex-sa.json"
+  },
+  "providers_using__GEMINI_VERTEX": [
+   "gemini",
+   "gemini-flash-tts",
+   "gemini-api"
+  ],
+  "providers_using__VERTEX_PROJECT_PATH": [
+   "vertex",
+   "vertex-tts",
+   "vertex-stt",
+   "vertex-live"
+  ]
+ },
+ "dictation": {
+  "suffix": "-polish",
+  "spec_id_by_family": {
+   "groq": "groq-polish",
+   "gemini": "gemini-polish",
+   "openai": "openai-polish",
+   "openrouter": "openrouter-polish",
+   "ollama": "ollama-polish"
+  },
+  "family_by_spec_id": {
+   "groq-polish": "groq",
+   "gemini-polish": "gemini",
+   "openai-polish": "openai",
+   "openrouter-polish": "openrouter",
+   "ollama-polish": "ollama"
+  },
+  "card_text": {
+   "groq": {
+    "dashboard_url": "https://console.groq.com/keys",
+    "credential_help": "Groq API key (starts with gsk_) — the SAME key the Groq speech-to-text provider uses, so most installs already have it and need no new account. It lets a small, very fast model tidy up punctuation, capitalization and filler words in what you dictated, without changing your words. Optional: with no key here, dictation keeps working exactly as it did before.",
+    "signup_url": null,
+    "install_hint": null,
+    "recommended": true
+   },
+   "gemini": {
+    "dashboard_url": "https://aistudio.google.com/app/apikey",
+    "credential_help": "Same Google AI Studio key as the Gemini brain (starts with AIza or AQ.) — no second key needed. Tidies up punctuation and filler words in your dictation without changing your words, and handles languages outside German, English and Spanish best of the cloud options. Optional: with no key here, dictation keeps working as before.",
+    "signup_url": null,
+    "install_hint": null,
+    "recommended": false
+   },
+   "openai": {
+    "dashboard_url": "https://platform.openai.com/api-keys",
+    "credential_help": "Uses your OpenAI API key (shared with the GPT brain and Whisper speech-to-text). Tidies up punctuation and filler words in your dictation without changing your words. Optional: with no key here, dictation keeps working exactly as it did before.",
+    "signup_url": null,
+    "install_hint": null,
+    "recommended": false
+   },
+   "openrouter": {
+    "dashboard_url": "https://openrouter.ai/keys",
+    "credential_help": "Uses your OpenRouter API key (shared with the OpenRouter brain — no second key needed). One OpenRouter key reaches every model family this feature can use, so a single credential is enough on its own. Optional: with no key here, dictation keeps working as before.",
+    "signup_url": null,
+    "install_hint": null,
+    "recommended": false
+   },
+   "ollama": {
+    "dashboard_url": null,
+    "credential_help": "Tidies up your dictation FULLY LOCAL through an Ollama server — no API key, no cloud account, nothing leaves this machine. Install Ollama, pull a small instruct model, then choose Ollama as the dictation clean-up provider in the Voice settings. It is never picked automatically: dialling a local server that happens to not be running would spend the whole time budget on a refused connection, so this one is only ever used when you ask for it.",
+    "signup_url": "https://ollama.com/download",
+    "install_hint": "ollama pull {model}",
+    "recommended": false
+   }
+  },
+  "cards_are_the_ones_inside_PROVIDERS": [
+   "groq-polish",
+   "gemini-polish",
+   "openai-polish",
+   "openrouter-polish",
+   "ollama-polish"
+  ]
+ },
+ "all_secret_keys": [
+  "anthropic_api_key",
+  "cartesia_api_key",
+  "codex_openai_api_key",
+  "deepseek_api_key",
+  "elevenlabs_api_key",
+  "gemini_api_key",
+  "grok_api_key",
+  "groq_api_key",
+  "inworld_api_key",
+  "litellm_api_key",
+  "local_openai_api_key",
+  "nvidia_api_key",
+  "openai_api_key",
+  "openrouter_api_key",
+  "realtime_gemini_api_key",
+  "realtime_vertex_api_key",
+  "vertex_api_key"
+ ]
+}
