@@ -447,7 +447,7 @@ class AppSetupMixin(_HostBase):
         # ConnectionManager singleton for the global event stream. Attached
         # to MissionBus.subscribe_all() in start().
         app.state.missions_ws_manager = _MissionsConnMgr()
-        # MissionManager + Kontrollierer are wired lazily in start()
+        # MissionManager + Controller are wired lazily in start()
         # (they need a running event loop for aiosqlite). Default is None,
         # so the REST routes return 503 instead of crashing.
         app.state.mission_manager = None

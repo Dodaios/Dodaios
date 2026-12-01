@@ -108,7 +108,7 @@ def _step_label(step_id: str, index: int) -> str:
     """A human name for a task directory.
 
     ``01__refactor-router`` → "01 · Refactor router" (worktree-style names carry
-    their label). Kontrollierer-style names are UUID prefixes with nothing human
+    their label). Controller-style names are UUID prefixes with nothing human
     in them, so those become "Step N" — honest and readable beats hex.
     """
     m = _STEP_SLUG_RE.match(step_id)

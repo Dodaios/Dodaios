@@ -87,10 +87,8 @@ def test_a_candidate_is_recorded_not_applied_and_nobody_is_asked(world: World) -
     assert world.audit[-1]["outcome"] == "candidate"
     assert world.registry.candidates() == [change]
     summary = world.registry.summary()
-    assert (summary["candidates"], summary["waiting"]) == (1, 0)
-    with pytest.raises(SelfChangeError, match="measurement"):
-        world.registry.approve(change.id)  # no approval stands in for a measurement
-    assert params.get(LIMIT) == 6
+    assert (summary["candidates"], summary["not_applied"]) == (1, 0)
+    assert not hasattr(world.registry, "approve")  # nothing stands in for a measurement
 
 
 def test_a_malformed_candidate_is_blocked_without_a_notice(world: World) -> None:
@@ -187,9 +185,7 @@ def test_what_the_owner_made_is_not_decided_by_measurement(world: World) -> None
     mine = world.registry.propose(
         Draft(Surface.INSTRUCTIONS, "instructions", "Answer briefly.", author=OWNER)
     )
-    assert mine.waits == ""
-    if mine.state is State.PROPOSED:
-        mine = world.registry.approve(mine.id)
+    assert mine.waits != MEASUREMENT
     with pytest.raises(SelfChangeError, match="owner"):
         world.registry.settle(mine.id, worse())
 

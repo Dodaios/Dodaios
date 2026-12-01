@@ -120,7 +120,7 @@ class BootStacksMixin(_HostBase):
 
     async def _init_mission_stack(self) -> None:
         """Phase-6 production wiring: bootstrap_missions() returns the
-        complete stack (manager, Kontrollierer, budget, voice listener,
+        complete stack (manager, Controller, budget, voice listener,
         cleanup task), including safety hooks and the WS-manager bus bridge.
         """
         from dodaios.missions.init import bootstrap_missions
@@ -208,27 +208,27 @@ class BootStacksMixin(_HostBase):
         self._missions_cleanup_task = result["cleanup_task"]
 
         # Welle-4 wiring: the spawn_worker tool in the brain needs both the
-        # MissionManager AND the Kontrollierer. The brain is built in
+        # MissionManager AND the Controller. The brain is built in
         # DesktopApp._start_speech_and_orb via build_default_brain() — the
         # singleton setters make both available there (lazy resolve via
-        # _resolve_mission_manager / _resolve_kontrollierer).
-        # Without the Kontrollierer setter, the voice path would dispatch a
+        # _resolve_mission_manager / _resolve_controller).
+        # Without the Controller setter, the voice path would dispatch a
         # mission but nothing would trigger run_mission — the mission would
         # stay PENDING and the user would hear no answer (BUG-016).
         try:
             from dodaios.brain.factory import (
-                set_kontrollierer,
+                set_controller,
                 set_mission_manager,
                 set_worker_bootstrap_failed,
             )
 
             set_mission_manager(result["manager"])
-            set_kontrollierer(result["kontrollierer"])
+            set_controller(result["kontrollierer"])
             set_worker_bootstrap_failed(False)
             self.app.state.worker_available = True
         except Exception as exc:  # noqa: BLE001
             logger.warning(
-                "set_mission_manager/kontrollierer wiring failed — "
+                "set_mission_manager/controller wiring failed — "
                 "spawn_worker is disabled for this run: %s",
                 exc,
             )
@@ -475,6 +475,7 @@ class BootStacksMixin(_HostBase):
 
         if not enabled:
             logger.info("Voice-session recorder disabled via [sessions].enabled=false")
+            self._attach_voice_chat_mirror(None)
             return
 
         db_path = self._resolve_sessions_db_path()
@@ -489,10 +490,10 @@ class BootStacksMixin(_HostBase):
         self.app.state.session_store = result["store"]
         self._session_recorder = result["recorder"]
         logger.info("Session recorder online (db={}, retention={}d)", db_path, retention_days)
-        # Spoken turns also appear in the Jarvis agent chat (Voice | Chat):
-        # the mirror files each completed voice turn into the newest
-        # jarvis-surface session without answering it. Best-effort — the
-        # voice path stays untouched when the chat is unavailable.
+        self._attach_voice_chat_mirror(result["store"])
+
+    def _attach_voice_chat_mirror(self, session_store: Any) -> None:
+        """Route coding reports even when the person disabled transcript recording."""
         try:
             from dodaios.agent_chat.voice_mirror import VoiceChatMirror
 
@@ -506,8 +507,8 @@ class BootStacksMixin(_HostBase):
                 except Exception:  # noqa: BLE001 — mirroring stays best-effort
                     return None
 
-            self._voice_chat_mirror = VoiceChatMirror(_mirror_service, state.session_store)
-            self._voice_chat_mirror.attach(self.bus)
+            self._voice_chat_mirror = VoiceChatMirror(_mirror_service, session_store)
+            self._voice_chat_mirror.attach(self.bus, record_turns=session_store is not None)
         except Exception as exc:  # noqa: BLE001 — never break boot for the mirror
             logger.debug("Voice chat mirror init failed: {}", exc)
 

@@ -102,6 +102,14 @@ describe("thread work log", () => {
     expect(screen.getByText("Ran tests in tests/unit/folio")).toBeTruthy();
   });
 
+  it("keeps descriptive step titles visible in a group of calls", () => {
+    show(turn([
+      tool("shell", "Get-Content -LiteralPath criteria.txt"),
+      tool("js", "", { name: "js", input: { code: "read()", title: "Read acceptance criteria" } }),
+    ], "running"));
+    expect(screen.getByRole("button", { name: /Read criteria.txt.*Read acceptance criteria/ })).toBeTruthy();
+  });
+
   it("names a command by the agent's own words for it", () => {
     const said = (id: string, command: string, description: string) => tool(id, command, { input: { command, description } });
     show(turn([

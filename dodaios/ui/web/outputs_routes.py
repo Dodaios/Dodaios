@@ -33,7 +33,7 @@ from starlette.responses import FileResponse, HTMLResponse
 
 from dodaios.artifacts.report import SLUG_INFIX as REPORT_SLUG_INFIX
 from dodaios.artifacts.report import restyle_if_dated
-from dodaios.missions.kontrollierer.deliverable_paths import (
+from dodaios.missions.controller.deliverable_paths import (
     is_nondeliverable_scratch,
 )
 from dodaios.missions.standalone_run import is_chat_attachment
@@ -212,7 +212,7 @@ def _parse_slug(name: str) -> dict[str, Any]:
 def _task_ids_in(dir_path: Path) -> list[str]:
     """Returns the names that live under ``<dir>/tasks/``.
 
-    Names are either ``Step.task_id[:13]`` (Kontrollierer-style, fresh
+    Names are either ``Step.task_id[:13]`` (Controller-style, fresh
     UUIDv7 per step — NOT mission_id) or slugified task labels
     (``01__refactor-router``, worktree-style). Kept for introspection /
     debugging only — the Outputs view derives mission-status from the
@@ -232,7 +232,7 @@ def _mission_id_prefix_for_dir(dir_name: str) -> str | None:
     """Returns the ``missions.id`` LIKE-prefix for an outputs directory.
 
     Only persistent ``mission_<short>`` dirs carry a recoverable
-    mission-id prefix in their name (``KontrolliererOrchestrator``
+    mission-id prefix in their name (``ControllerOrchestrator``
     encodes ``mission_id[:13]`` into the dir-name at
     ``orchestrator.py:231``). Returns ``None`` for worktree slug-style
     dirs (``<ts>__<utterance>__<short>``) because their ``short`` token
@@ -259,7 +259,7 @@ async def _mission_status_lookup(
     2026-05-18 (Audit-3 H1 fix): pre-2026-05-18 this function was called
     with the names of ``tasks/<task_id>/`` subdirectories under each output
     dir. Those names are ``Step.task_id`` UUID prefixes — a FRESH UUIDv7
-    minted per worker step in ``Kontrollierer._run_task_with_critic_loop``
+    minted per worker step in ``Controller._run_task_with_critic_loop``
     (orchestrator.py:1073) — **not** the mission_id. The Mission-Manager
     persists ``mission_id`` (the orchestrator-level UUID) in
     ``missions.id``, so ``WHERE id LIKE '<task_id_prefix>%'`` never matched
@@ -268,7 +268,7 @@ async def _mission_status_lookup(
 
     The correct prefix source is the directory-name itself: persistent
     mission dirs are named ``mission_<mission_id[:13]>`` (see
-    ``KontrolliererOrchestrator._run_mission``, orchestrator.py:231), so
+    ``ControllerOrchestrator._run_mission``, orchestrator.py:231), so
     the dir's ``short`` group from ``_MISSION_DIR_RE`` IS the mission-id
     prefix. Callers now pass those prefixes here.
 
@@ -567,7 +567,7 @@ async def list_outputs(request: Request) -> OutputsResponse:
         # would render as ``status="unknown"`` cards next to their canonical
         # ``mission_<short>`` sibling — that's the "two sub-agents for one
         # task" UX bug reported on 2026-05-26. The worktree dir is temporary
-        # scaffolding (cleaned in ``Kontrollierer._run_task_with_critic_loop``
+        # scaffolding (cleaned in ``Controller._run_task_with_critic_loop``
         # finally); power users can still address it via
         # ``/api/outputs/{slug}/artifacts`` directly.
         #
@@ -875,7 +875,7 @@ def _is_deliverable_relpath(rel_parts: tuple[str, ...]) -> bool:
     """True iff a mission-relative path is a genuine worker deliverable.
 
     Genuine deliverables live under ``tasks/<task_id>/artifacts/files/<rel>`` —
-    the only subtree :meth:`KontrolliererOrchestrator._archive_task_artifacts`
+    the only subtree :meth:`ControllerOrchestrator._archive_task_artifacts`
     writes real worker output into (orchestrator.py:1218), and the exact subtree
     :func:`deliver_to_user_folder` mirrors to the user's Downloads. This is an
     **allowlist**, not a denylist: a future tool that seeds new state into the
@@ -995,7 +995,7 @@ async def list_output_artifacts(slug: str, request: Request) -> dict[str, Any]:
 
         <mission_dir>/tasks/<task_id>/artifacts/files/<rel-path>
 
-    This is exactly what :meth:`KontrolliererOrchestrator._archive_task_artifacts`
+    This is exactly what :meth:`ControllerOrchestrator._archive_task_artifacts`
     extracts from the final diff (orchestrator.py:1218) and what
     :func:`deliver_to_user_folder` mirrors to the user's Downloads — so the
     Outputs view and the Downloads folder now agree on "what is an output".

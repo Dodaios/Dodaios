@@ -1,6 +1,6 @@
 """Every mission worker honors the orchestrator's ``timeout_s`` budget.
 
-The Kontrollierer allocates a degressive per-iteration time budget (720 s for
+The Controller allocates a degressive per-iteration time budget (720 s for
 iteration 0, 360 s for corrections) and passes it to ``worker.spawn`` as
 ``timeout_s``. A worker that silently swallows the kwarg into ``**_unused``
 runs on its own 1200 s module constant instead, overshooting the 1380 s task

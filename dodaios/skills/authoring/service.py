@@ -254,7 +254,8 @@ class SkillAuthoringService:
         """Gate an agent-made skill through the self-change registry and write it.
 
         Returns False when no registry runs (tests, headless tools): the caller writes the
-        file itself. Raises when the gate blocks the skill or it waits for the owner.
+        file itself. Raises when the skill fails the gate, touches the core or cannot be
+        checked: then it is not created, and nobody is asked to allow it.
         """
         from dodaios import self_change
 
@@ -276,9 +277,9 @@ class SkillAuthoringService:
         )
         if change.state in (self_change.State.TRIAL, self_change.State.LIVE):
             return True
-        if change.state is self_change.State.PROPOSED:
+        if change.core:
             raise SkillAuthoringError(
-                f"This skill needs the owner's approval first ({change.note}).", status=403
+                f"The assistant may not create this skill itself: {change.note}", status=403
             )
         raise SkillAuthoringError(
             f"The skill did not pass the self-change check: {change.note}", status=422

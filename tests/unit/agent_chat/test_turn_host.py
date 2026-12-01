@@ -392,7 +392,9 @@ async def test_a_restarted_app_asks_again_on_the_card_already_on_screen(
     svc = AgentChatService(AgentChatStore(db))
     await svc.wait_reattached()
     for _ in range(200):
-        if svc.pending_approvals(sid):
+        # The pending approval is registered before the off-loop event write.
+        asked = [e["payload"] for e in store.list_events(sid) if e["kind"] == "approval_required"]
+        if asked[-1]["approval_id"] == "second":
             break
         await asyncio.sleep(0.02)
     assert svc.pending_approvals(sid) == ["second"]
@@ -922,6 +924,37 @@ async def test_reattaching_twice_hands_over_the_old_reader_without_killing_the_c
         ]
         assert await asyncio.wait_for(second.wait(), 3) == 3
         second.release()
+    finally:
+        client.detach()
+        await _stop(host, task)
+
+
+async def test_restart_waits_for_a_busy_host_to_replay_the_turn(tmp_path, monkeypatch):
+    host, task, port = await _start_host(tmp_path)
+    client = await _client(port)
+    try:
+        spawned = await client.spawn(
+            [sys.executable, "-c", _CHILD], cwd=str(tmp_path), env=None,
+            stdin="hi\n", keep_stdin=True, meta={"turn_id": "slow", "keep_stdin": True},
+        )
+        assert await spawned.stdout.readline() == b"got hi\n"
+        client.detach()
+        client = await _client(port)
+        attach = host._attach
+
+        async def after_backlog(peer, rid, turn):
+            await asyncio.sleep(0.1)
+            await attach(peer, rid, turn)
+
+        monkeypatch.setattr(host, "_attach", after_backlog)
+        monkeypatch.setattr(turn_host_client, "REQUEST_TIMEOUT_S", 0.01)
+        resumed = await asyncio.wait_for(client.attach(spawned.host_id), 3)
+        assert resumed is not None and resumed.pid == spawned.pid
+        assert await resumed.stdout.readline() == b"got hi\n"
+        assert resumed.stdin is not None
+        resumed.stdin.write(b"go\n")
+        assert await asyncio.wait_for(resumed.wait(), 3) == 3
+        resumed.release()
     finally:
         client.detach()
         await _stop(host, task)

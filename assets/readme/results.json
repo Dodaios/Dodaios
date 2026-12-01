@@ -1,0 +1,511 @@
+{
+  "as_of": "2026-11-30",
+  "benchmark": {
+    "command": "python -m dodaios.rsi.night --sandbox --nights 6",
+    "suite": "seed",
+    "tasks": 330,
+    "select_tasks": 84,
+    "sealed_tasks": 54,
+    "shipped_score": 0.8148,
+    "shipped_tokens": 115.9,
+    "learned_score": 0.9259,
+    "learned_tokens": 70.0,
+    "learned_diff": 0.111,
+    "learned_low": -0.04,
+    "learned_high": 0.295,
+    "every_proposal_score": 0.889,
+    "every_proposal_tokens": 44.0
+  },
+  "runs": [
+    {
+      "key": "shipped",
+      "label": "As shipped",
+      "plant": null,
+      "score": [
+        0.8148,
+        0.926,
+        0.926,
+        0.926,
+        0.926,
+        0.926,
+        0.926
+      ],
+      "tokens": [
+        115.9,
+        70.0,
+        70.0,
+        70.0,
+        70.0,
+        70.0,
+        70.0
+      ]
+    },
+    {
+      "key": "limit",
+      "label": "Fault: at most 2 memories",
+      "plant": "recall.turn_limit=2",
+      "score": [
+        0.787,
+        0.917,
+        0.917,
+        0.917,
+        0.917,
+        0.917,
+        0.917
+      ],
+      "tokens": [
+        73.0,
+        52.0,
+        52.0,
+        52.0,
+        52.0,
+        52.0,
+        52.0
+      ]
+    },
+    {
+      "key": "floor",
+      "label": "Fault: only near-best matches",
+      "plant": "recall.relative_floor=0.9",
+      "score": [
+        0.722,
+        0.722,
+        0.852,
+        0.852,
+        0.852,
+        0.852,
+        0.852
+      ],
+      "tokens": [
+        61.0,
+        61.0,
+        45.0,
+        45.0,
+        45.0,
+        45.0,
+        45.0
+      ]
+    },
+    {
+      "key": "minscore",
+      "label": "Fault: almost nothing recalled",
+      "plant": "recall.min_score=12",
+      "score": [
+        0.611,
+        0.778,
+        0.778,
+        0.778,
+        0.778,
+        0.778,
+        0.778
+      ],
+      "tokens": [
+        20.0,
+        32.0,
+        32.0,
+        32.0,
+        32.0,
+        32.0,
+        32.0
+      ]
+    }
+  ],
+  "proposals": [
+    {
+      "run": "shipped",
+      "round": 1,
+      "target": "recall.min_score",
+      "value": "4.0",
+      "practice_gain": 0.049,
+      "admitted": true,
+      "reason": "as good on 84 tasks, and 51% cheaper",
+      "measured": 0.048,
+      "low": -0.04,
+      "high": 0.14
+    },
+    {
+      "run": "shipped",
+      "round": 2,
+      "target": "recall.min_score",
+      "value": "4.5",
+      "practice_gain": 0.026,
+      "admitted": false,
+      "reason": "no clear difference on 84 tasks",
+      "measured": 0.012,
+      "low": -0.06,
+      "high": 0.085
+    },
+    {
+      "run": "shipped",
+      "round": 3,
+      "target": "recall.recency_floor",
+      "value": "0.6",
+      "practice_gain": 0.026,
+      "admitted": false,
+      "reason": "no clear difference on 84 tasks",
+      "measured": 0.012,
+      "low": -0.06,
+      "high": 0.085
+    },
+    {
+      "run": "shipped",
+      "round": 4,
+      "target": "recall.recency_days",
+      "value": "245",
+      "practice_gain": 0.02,
+      "admitted": false,
+      "reason": "no clear difference on 84 tasks",
+      "measured": 0.0,
+      "low": -0.07,
+      "high": 0.07
+    },
+    {
+      "run": "shipped",
+      "round": 5,
+      "target": "recall.entity_boost",
+      "value": "1.1",
+      "practice_gain": 0.0,
+      "admitted": false,
+      "reason": "no clear difference on 84 tasks",
+      "measured": 0.0,
+      "low": -0.07,
+      "high": 0.07
+    },
+    {
+      "run": "shipped",
+      "round": 6,
+      "target": "recall.relative_floor",
+      "value": "0.4",
+      "practice_gain": 0.0,
+      "admitted": false,
+      "reason": "no clear difference on 84 tasks",
+      "measured": 0.0,
+      "low": -0.07,
+      "high": 0.07
+    },
+    {
+      "run": "limit",
+      "round": 1,
+      "target": "recall.min_score",
+      "value": "4.0",
+      "practice_gain": 0.065,
+      "admitted": true,
+      "reason": "as good on 84 tasks, and 32% cheaper",
+      "measured": 0.048,
+      "low": -0.04,
+      "high": 0.14
+    },
+    {
+      "run": "limit",
+      "round": 2,
+      "target": "recall.min_score",
+      "value": "4.5",
+      "practice_gain": 0.026,
+      "admitted": false,
+      "reason": "no clear difference on 84 tasks",
+      "measured": 0.012,
+      "low": -0.06,
+      "high": 0.085
+    },
+    {
+      "run": "limit",
+      "round": 3,
+      "target": "recall.recency_floor",
+      "value": "0.65",
+      "practice_gain": 0.026,
+      "admitted": false,
+      "reason": "no clear difference on 84 tasks",
+      "measured": 0.012,
+      "low": -0.06,
+      "high": 0.085
+    },
+    {
+      "run": "limit",
+      "round": 4,
+      "target": "recall.turn_limit",
+      "value": "6",
+      "practice_gain": 0.026,
+      "admitted": false,
+      "reason": "no gain, and it costs 28% more",
+      "measured": 0.03,
+      "low": -0.045,
+      "high": 0.11
+    },
+    {
+      "run": "limit",
+      "round": 5,
+      "target": "recall.turn_limit",
+      "value": "10",
+      "practice_gain": 0.026,
+      "admitted": false,
+      "reason": "no gain, and it costs 28% more",
+      "measured": 0.03,
+      "low": -0.045,
+      "high": 0.11
+    },
+    {
+      "run": "limit",
+      "round": 6,
+      "target": "recall.recency_days",
+      "value": "245",
+      "practice_gain": 0.02,
+      "admitted": false,
+      "reason": "no clear difference on 84 tasks",
+      "measured": 0.006,
+      "low": -0.065,
+      "high": 0.075
+    },
+    {
+      "run": "floor",
+      "round": 1,
+      "target": "recall.relative_floor",
+      "value": "0.5",
+      "practice_gain": 0.095,
+      "admitted": false,
+      "reason": "no gain, and it costs 68% more",
+      "measured": 0.048,
+      "low": -0.035,
+      "high": 0.13
+    },
+    {
+      "run": "floor",
+      "round": 2,
+      "target": "recall.min_score",
+      "value": "4.0",
+      "practice_gain": 0.078,
+      "admitted": true,
+      "reason": "as good on 84 tasks, and 34% cheaper",
+      "measured": 0.048,
+      "low": -0.04,
+      "high": 0.14
+    },
+    {
+      "run": "floor",
+      "round": 3,
+      "target": "recall.relative_floor",
+      "value": "0.7",
+      "practice_gain": 0.069,
+      "admitted": false,
+      "reason": "no gain, and it costs 17% more",
+      "measured": 0.024,
+      "low": -0.05,
+      "high": 0.1
+    },
+    {
+      "run": "floor",
+      "round": 4,
+      "target": "recall.relative_floor",
+      "value": "0.8",
+      "practice_gain": 0.042,
+      "admitted": false,
+      "reason": "no gain, and it costs 12% more",
+      "measured": 0.018,
+      "low": -0.055,
+      "high": 0.09
+    },
+    {
+      "run": "floor",
+      "round": 5,
+      "target": "recall.min_score",
+      "value": "4.5",
+      "practice_gain": 0.026,
+      "admitted": false,
+      "reason": "no clear difference on 84 tasks",
+      "measured": 0.012,
+      "low": -0.06,
+      "high": 0.085
+    },
+    {
+      "run": "floor",
+      "round": 6,
+      "target": "recall.relative_floor",
+      "value": "0.85",
+      "practice_gain": 0.026,
+      "admitted": false,
+      "reason": "no clear difference on 84 tasks",
+      "measured": 0.006,
+      "low": -0.065,
+      "high": 0.075
+    },
+    {
+      "run": "minscore",
+      "round": 1,
+      "target": "recall.min_score",
+      "value": "8.0",
+      "practice_gain": 0.129,
+      "admitted": true,
+      "reason": "better on 84 tasks",
+      "measured": 0.119,
+      "low": 0.02,
+      "high": 0.21
+    },
+    {
+      "run": "minscore",
+      "round": 2,
+      "target": "recall.min_score",
+      "value": "4.0",
+      "practice_gain": 0.113,
+      "admitted": false,
+      "reason": "no gain, and it costs 169% more",
+      "measured": 0.113,
+      "low": -0.005,
+      "high": 0.285
+    },
+    {
+      "run": "minscore",
+      "round": 3,
+      "target": "recall.min_score",
+      "value": "6.0",
+      "practice_gain": 0.078,
+      "admitted": false,
+      "reason": "no gain, and it costs 58% more",
+      "measured": 0.059,
+      "low": -0.05,
+      "high": 0.155
+    },
+    {
+      "run": "minscore",
+      "round": 4,
+      "target": "recall.min_score",
+      "value": "7.0",
+      "practice_gain": 0.056,
+      "admitted": false,
+      "reason": "no gain, and it costs 23% more",
+      "measured": 0.018,
+      "low": -0.065,
+      "high": 0.085
+    },
+    {
+      "run": "minscore",
+      "round": 5,
+      "target": "recall.recency_floor",
+      "value": "0.9",
+      "practice_gain": 0.038,
+      "admitted": false,
+      "reason": "no gain, and it costs 23% more",
+      "measured": 0.048,
+      "low": -0.04,
+      "high": 0.125
+    },
+    {
+      "run": "minscore",
+      "round": 6,
+      "target": "recall.entity_boost",
+      "value": "1.9",
+      "practice_gain": 0.033,
+      "admitted": false,
+      "reason": "no gain, and it costs 13% more",
+      "measured": -0.024,
+      "low": -0.1,
+      "high": 0.05
+    }
+  ],
+  "pull_requests": {
+    "total": 1500,
+    "by_the_maintainer": 1393,
+    "by_automation": 72,
+    "by_others": 35,
+    "releases": 72,
+    "weeks": [
+      {
+        "week": "2026-05-25",
+        "merged": 2
+      },
+      {
+        "week": "2026-07-13",
+        "merged": 3
+      },
+      {
+        "week": "2026-07-20",
+        "merged": 4
+      },
+      {
+        "week": "2026-07-27",
+        "merged": 7
+      },
+      {
+        "week": "2026-09-07",
+        "merged": 5
+      },
+      {
+        "week": "2026-09-14",
+        "merged": 2
+      },
+      {
+        "week": "2026-09-21",
+        "merged": 10
+      },
+      {
+        "week": "2026-09-28",
+        "merged": 80
+      },
+      {
+        "week": "2026-10-05",
+        "merged": 76
+      },
+      {
+        "week": "2026-10-12",
+        "merged": 144
+      },
+      {
+        "week": "2026-10-19",
+        "merged": 104
+      },
+      {
+        "week": "2026-10-26",
+        "merged": 195
+      },
+      {
+        "week": "2026-11-02",
+        "merged": 90
+      },
+      {
+        "week": "2026-11-09",
+        "merged": 488
+      },
+      {
+        "week": "2026-11-16",
+        "merged": 139
+      },
+      {
+        "week": "2026-11-23",
+        "merged": 125
+      },
+      {
+        "week": "2026-11-30",
+        "merged": 26
+      }
+    ]
+  },
+  "installation": {
+    "rounds": 5,
+    "from": "2026-11-25",
+    "to": "2026-11-29",
+    "tasks": {
+      "recall": 199,
+      "brief": 142,
+      "coding": 126,
+      "first_move": 9
+    },
+    "kept": {
+      "target": "recall.min_score",
+      "select_tasks": 54,
+      "cheaper": 0.31
+    },
+    "sealed": {
+      "tasks": 35,
+      "shipped_score": 0.3571,
+      "now_score": 0.5,
+      "diff": 0.1429,
+      "low": -0.055,
+      "high": 0.32,
+      "shipped_tokens": 143.49,
+      "now_tokens": 121.57
+    },
+    "lead_score": {
+      "lifetime": 0.893,
+      "turns": 303,
+      "rated_weeks": 12
+    }
+  }
+}

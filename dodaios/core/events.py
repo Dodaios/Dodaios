@@ -655,6 +655,7 @@ class AnnouncementRequested(Event):
     # Raw material for a live model to phrase itself; classic TTS speaks ``text``. Never spoken
     # verbatim.
     report: str | None = None
+    voice_call_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -668,6 +669,7 @@ class DelegationResultReady(Event):
     text: str = ""
     report: str = ""
     thread_id: str = ""
+    voice_delivery_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1331,6 +1333,9 @@ class VoiceTurnCompleted(Event):
     tool_calls: tuple[str, ...] = ()
     voice: str | None = None
     voice_provider: str | None = None
+    # Continuous calls archive as one row. Preserve their utterance boundaries
+    # for learning: (user, assistant, successful remember receipt).
+    learning_turns: tuple[tuple[str, str, bool], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -11,10 +11,10 @@
 
 <h1>Dodaios</h1>
 
+<h3>A Self-Improving Agent That Sets Its Own Goals<br />and Directs Your Coding Agents</h3>
+
 <!-- the promise: word for word everywhere (docs/positioning.md) -->
 <p><b>One self-improving AI agent that manages them all.</b></p>
-
-<p>It sets its own goals, and it learns how to learn.</p>
 
 <p>
   <a href="https://github.com/Dodaios/Dodaios/releases/latest"><img src="https://img.shields.io/github/v/release/Dodaios/Dodaios?label=release&amp;labelColor=0A0A0A&amp;color=FAFAFA" alt="Latest release" /></a>
@@ -28,15 +28,18 @@
 </p>
 
 <p>
-  <a href="#what-it-does-today">What it does</a> ·
-  <a href="#how-it-learns">How it learns</a> ·
-  <a href="#what-it-has-learned-so-far">Results</a> ·
+  <a href="#abstract">Abstract</a> ·
+  <a href="#2-method">Method</a> ·
+  <a href="#3-experiments">Experiments</a> ·
+  <a href="#4-limitations-and-future-work">Limitations</a> ·
   <a href="#install">Install</a> ·
   <a href="#your-plans-and-keys">Your plans</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="https://dodaios.ai">Website</a> ·
   <a href="https://discord.gg/x7USduHxbc">Discord</a>
 </p>
+
+<p><sub>Only here to run it? <a href="#install">Install</a> is one command.</sub></p>
 
 <p>
   <a href="https://github.com/Dodaios/Dodaios/blob/main/docs/i18n/README.zh-CN.md">简体中文</a> ·
@@ -53,14 +56,273 @@
 
 </div>
 
-Dodaios is an open-source desktop app built around one assistant. You talk or
-write to it. It briefs your coding agents, follows their work and reports
-back, on your computer and on the plans and keys you already have.
+## Abstract
 
-And it improves itself while you use it. It notices the work you repeat and
-builds a skill for it. It measures on your own past work whether a change
-made it better. It takes back what did not. No model is trained for this:
-what improves is everything around the model.
+We introduce **Dodaios**, to our knowledge the first open-source desktop agent
+that improves itself by measurement on its user's own work, with nobody in
+the loop.
+
+Dodaios consists of three key components: 1) a **curriculum of its own**,
+which finds its next goal in the work you repeat and in what it cannot
+measure yet; 2) a **working loop**, which briefs coding agents side by side,
+checks what they did and corrects it; and 3) an ever-growing **skill
+library** of the skills, routines, notes and settings that held up.
+
+A judge that Dodaios cannot change stands around these three. It tests every
+change Dodaios makes to itself on tasks built from your own past work. A
+change stays only when it is better, or as good and cheaper. Dodaios uses its
+models as black boxes, on the plans and keys you already have. No model is
+trained or fine-tuned.
+
+We measure this on a benchmark that anyone can rerun with one command. There
+Dodaios cuts the memory text it adds to a prompt by 40 %, with no measured
+loss of accuracy (0.815 → 0.926 on held-out tasks). It wins its accuracy back
+each of the three times we break one of its settings on purpose. And it
+turns down 20 of the 24 changes its own learner proposed.
+
+Dodaios itself is built this way: one person directing coding agents has
+merged 1,393 pull requests into this repository, up to 488 in a single week.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/results-learning.png" alt="Two plots. Left: recall accuracy on sealed tasks over six learning rounds, from four starting points. As shipped it rises from 0.815 to 0.926; from three planted faults it rises from 0.787 to 0.917, from 0.722 to 0.852 and from 0.611 to 0.778. Right: the 24 changes the learner proposed, the gain it saw on its practice tasks against the gain measured on tasks it never saw, each with its range. Four were admitted and twenty declined." width="880" />
+</p>
+<p align="center">
+  <sub><b>Figure 1:</b> Dodaios improves itself round by round and wins accuracy back after planted faults, with no person in the loop (<b>a</b>). Its learner proposed 24 changes; the judge measured each one on tasks the learner never saw and let 4 in (<b>b</b>). Reproduce it with <code>python -m dodaios.rsi.night --sandbox --nights 6</code>.</sub>
+</p>
+
+## 1 Introduction
+
+Coding agents are good at one task. They are not lifelong learners. The
+hundredth task starts where the first one did: somebody has to say what comes
+next, and somebody has to watch the terminal until it is done.
+
+Consider how a good engineer works after joining your team. They (1) pick up
+the next piece of work from what they see, without being told; (2) check
+their own result, fix what failed, and keep what worked for the next time;
+(3) get better at the job itself, and not only at single tasks. And nobody
+takes their word for it: their work is reviewed.
+
+Towards these goals we built Dodaios. It is one assistant on your computer
+that you talk or write to. It sets its own goals, directs many coding agents
+at once, and keeps what worked. What makes it more than a wrapper is a fourth
+part: a judge that measures whether a change to Dodaios made Dodaios better,
+on tasks from your own work, before the change may stay (Fig. 2). The
+inspiration is the open-ended agent of Wang et al.,
+[Voyager](https://arxiv.org/abs/2305.16291) (2023), which explored a game
+with a curriculum, a skill library and a loop that fed errors back. A game
+says at once whether a task is done. Daily work has no scoreboard, so
+Dodaios builds one.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/method-overview.png" alt="The three key components of Dodaios side by side. Sets its own goals: its own curriculum, with example goals such as building a skill for the weekly report. Acts, checks, corrects: the working loop, with coding agents side by side. Keeps what worked: its skill library of skills, routines, notes and settings. Below them, learns to learn: a judge it cannot change measures every change to itself on your own past work." width="880" />
+</p>
+<p align="center">
+  <sub><b>Figure 2:</b> Dodaios consists of three key components: a curriculum of its own, a working loop that directs coding agents, and a skill library. A judge it cannot change measures every change it makes to itself.</sub>
+</p>
+
+## 2 Method
+
+### 2.1 A curriculum of its own
+
+Dodaios does not wait for a prompt to decide what to do next. Its goals come
+from two places.
+
+**The work you repeat.** Dodaios counts your requests: the same request on
+three days, the same habit on the same weekday for three weeks, the same
+correction twice. When a need crosses its threshold, Dodaios decides by
+itself what would take that work off you, and builds the smallest thing that
+does: a note, a skill, a routine or an agent. "Build nothing" is a valid
+answer. Dodaios does not ask you first. What it builds goes live on trial,
+and one click takes it back.
+
+**What it cannot measure yet.** While you are away, Dodaios runs a learning
+round. It looks for the places where it still lacks evidence, and sets
+itself a goal that fills the gap. It builds more tasks where a part of its
+benchmark is too thin. It tries a setting that nobody has tried. It checks
+last week's change again.
+
+### 2.2 A working loop that directs many agents
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/method-orchestration.png" alt="A pipeline from left to right. You say what you want. Dodaios writes a brief for each agent. Three coding agents work in parallel. A verdict follows: tests, checks, landed. The result is a pull request and a report. Dodaios follows every run, so you do not have to watch a terminal." width="880" />
+</p>
+<p align="center">
+  <sub><b>Figure 3:</b> From one sentence to a pull request. Dodaios writes the brief, runs coding agents in parallel, follows every run and gives each one a verdict.</sub>
+</p>
+
+You say what you want. Dodaios writes a brief for each coding agent, starts
+them side by side and follows their work, so you do not have to watch a
+terminal. It runs Claude Code, Codex, Cursor CLI and six more, as chat
+threads and terminals in one window, in teams of two to eight, on your
+computer or on your own servers.
+
+Every order Dodaios gives a coding agent gets a verdict: how the run ended,
+whether it weakened a check, whether the change landed, and what the
+repository's checks say. Dodaios can also wait for those checks and order
+fixes. It switches this on for a kind of work only after it has measured
+that more runs pass with it.
+
+This is how your product gets built while you decide what it should be.
+
+### 2.3 A skill library that grows
+
+What held up is kept and used again.
+
+- **Skills, routines and agents** that Dodaios built go live on trial, marked
+  as built by Dodaios. They stay when you use them and are archived when you
+  do not. One click takes any of them back.
+- **Notes to itself.** When a tool failed and a later call worked, Dodaios
+  writes down how, and the note rides along in later prompts.
+- **Settings that passed the judge**: how much of its memory a message brings
+  up, which fixed instructions its prompt carries, and how it steers coding
+  agents.
+- **A memory of you** that you can read and edit, learned from what you said
+  and backed by a quote of your own words.
+
+### 2.4 Learning to learn
+
+An agent that judges its own work can talk itself into anything. So the part
+of Dodaios that decides is a kernel that Dodaios cannot edit.
+
+- **A benchmark from your own work.** Dodaios makes tasks with a known answer
+  from your merged pull requests, your memory and your messages. Each task
+  falls into one of four fixed groups: 40 % to practise on, 25 % to decide
+  on, 15 % to check a change again, 20 % sealed and only reported. A task a
+  learner has seen is never a task Dodaios is graded on.
+- **A gate with fixed rules.** A change goes in only when it is better on the
+  deciding tasks, or as good and at least 5 % cheaper. With fewer than 30
+  tasks, nothing is decided. One group of tasks may be used for twelve
+  decisions. After that it needs new tasks, so Dodaios cannot fit itself to
+  the tasks it is judged on.
+- **A second look.** Every change that went in is checked again in later
+  rounds on other tasks, and taken back when it no longer pays.
+- **A registry.** It keeps the exact text from before each change and the
+  evidence that let the change in.
+
+"Better" has one meaning: Dodaios as it is now against Dodaios as it ships,
+on the same tasks, with the same model. A new model moves both sides alike,
+so it cannot pass as learning. A change that can be measured needs nobody's
+approval, and no approval can replace a measurement. You keep two controls:
+**Stop** and **Take back**.
+
+## 3 Experiments
+
+### 3.1 Setup
+
+**The reproducible benchmark.** The repository ships a seed suite: the memory
+of one invented person (150 memories) and 330 messages she might send. Of
+those, 60 need no memory, 40 ask for the newer of two facts, and 62 share
+more words with a wrong memory than with the right one. A message scores by
+how many of the memories it needs reach the model. A message that needs no
+memory scores 1 only when none is shown. The suite calls no model, so every
+number below is the same on every computer:
+
+```bash
+python -m dodaios.rsi.bench                        # Dodaios as it ships
+python -m dodaios.rsi.night --sandbox --nights 6   # six learning rounds in a throwaway installation
+python -m dodaios.rsi.night --sandbox --plant recall.min_score=12 --nights 6   # start from a planted fault
+```
+
+**A real installation.** We also report the maintainer's own installation of
+release 5.7.0: five learning rounds from 25 to 29 November 2026, on tasks
+Dodaios built there from the maintainer's memory, messages and merged pull
+requests.
+
+### 3.2 Results
+
+**It improves itself.** Starting from the settings it ships with, Dodaios
+proposed a stricter match for its memory recall in the first round. The gate
+admitted it as "as good on 84 tasks, and 51 % cheaper". On the 54 sealed
+tasks, accuracy went from 0.815 to 0.926 and the memory text added to a
+prompt fell from 116 to 70 tokens (Fig. 1a). The saving is certain. The gain
+of 11.1 points has a range of -4.0 to +29.5, so on a suite this small we
+claim "no loss", not "better".
+
+**It recovers from faults.** We planted three faults. Each one is a setting
+pushed to the bad end of its allowed range. Then we let Dodaios run alone
+(Table 1). Accuracy
+came back within one or two rounds every time, and in two of the three
+cases it ended above Dodaios as it ships. From the worst fault, the first
+repair was proven better on 84 tasks: +11.9 points, range +2.0 to +21.0.
+
+<p align="center"><sub><b>Table 1:</b> Recall accuracy on 54 sealed tasks before and after six learning rounds. Dodaios as it ships scores 0.815.</sub></p>
+
+| Starting point | Before | After | Change | Memory text per message |
+| --- | --- | --- | --- | --- |
+| As shipped | 0.815 | **0.926** | +11.1 points | 116 → 70 tokens |
+| Fault: at most two memories per message | 0.787 | **0.917** | +13.0 points | 73 → 52 tokens |
+| Fault: only near-best matches are shown | 0.722 | **0.852** | +13.0 points | 61 → 45 tokens |
+| Fault: almost nothing is recalled | 0.611 | **0.778** | +16.7 points | 20 → 32 tokens |
+
+**The judge is what makes it safe.** Across the four runs the learner
+proposed 24 changes, each of which looked like a gain or a saving on its
+practice tasks. The gate let in 4 and turned down 20 (Fig. 1b). When we
+remove the judge and apply every proposal of the first run, sealed accuracy
+is 0.889 instead of 0.926 (a difference that is itself within the range of a
+suite this small). Taking everything the learner likes was not better than
+taking what was measured, and it is how a fault gets in. A proposal that is
+turned down is not asked again for 30 days.
+
+**It holds on real data.** On the maintainer's installation Dodaios built 476
+tasks by itself (199 for recall, 142 for briefs, 126 for coding, 9 for the
+first move); nobody wrote one by hand. One change passed the gate and stayed:
+as good on 54 tasks and 31 % cheaper, and it held again on 21 new tasks. On
+35 sealed tasks the memory text per message fell from 143 to 122 tokens, and
+accuracy stood at 0.500 against 0.357 as shipped (range -5.5 to +32.0 points,
+so not proven yet). Five further proposals were turned down.
+
+**It serves the person it works for.** Dodaios scores every turn of its lead
+conversation from what happened next: did the turn finish, did a tool fail,
+did the person correct it, ask again or undo it. Over 303 real turns in 12
+rated weeks the lifetime score is 89.3 %. When Dodaios states how sure it is,
+it is right about as often as it claims: 29 scored predictions, Brier score
+0.065.
+
+**It ships.** Dodaios is built with coding agents that one person directs.
+Since 31 May 2026 this repository has merged 1,500 pull requests and cut 72
+releases; 1,393 of the pull requests came from the maintainer's account, up
+to 488 in one week (Fig. 4). Every one passed the same checks and the same
+merge queue.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/results-shipping.png" alt="A bar chart of pull requests merged into Dodaios per week from 21 September to 30 November 2026: 10, 80, 76, 144, 104, 195, 90, 488, 139, 125 and 26 in the last, unfinished week. 1,500 in total, 1,393 of them by one person directing coding agents." width="880" />
+</p>
+<p align="center">
+  <sub><b>Figure 4:</b> Pull requests merged into this repository per week. One person directs the coding agents that write them.</sub>
+</p>
+
+## 4 Limitations and future work
+
+**Small benchmarks prove only large effects.** On 54 sealed tasks a gain of
+11 points still has a range that includes zero. To show "as good and
+cheaper" when the true difference is zero, a real installation needs about
+120 tasks to decide on. One person's use builds tasks slowly.
+
+**One area has decided so far.** The first move on a request and the brief
+for a coding agent have a check and tasks, but too few tasks from real use
+to decide on. Coding tasks from past pull requests are stored; nothing runs
+them yet.
+
+**The learners are fixed code.** Dodaios tunes its settings, its prompt
+lines and its steering. It does not yet write lessons from failed runs,
+revise a skill by measurement, improve its own learners, or change its own
+code. Its goals come from your repeated work and from what its benchmark
+lacks, not yet from a view of its own abilities.
+
+**Cost.** A learning round spends model calls. It runs only while you are
+away, only on a subscription or a local model, never on a key that bills per
+token, and never more than 20 % of a usage window.
+
+The work is tracked in
+[issue #1921](https://github.com/Dodaios/Dodaios/issues/1921). The method is
+described in full in
+[Self-improvement](https://github.com/Dodaios/Dodaios/blob/main/docs/self-improvement.md),
+[Self-building loop](https://github.com/Dodaios/Dodaios/blob/main/docs/self-build.md),
+[Safe self-improvement](https://github.com/Dodaios/Dodaios/blob/main/docs/self-change.md)
+and
+[Coding run verification](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md).
+
+## 5 Getting started
 
 https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
 
@@ -68,147 +330,7 @@ https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
   <sub>A real recording at 60 frames a second, played at the speed it was filmed; the waits for the models are cut out. It was recorded with Claude Fable 5.2 and Claude Opus 5.5 through Claude Code. The code change, test runs and commit are real. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>Watch the video</b></a> (MP4, 42 s, 2.5 MB)</sub>
 </p>
 
-## What it does today
-
-Everything in this section is in the release you install.
-
-**It works for you**
-
-| What | How it works today |
-| --- | --- |
-| **Runs your coding agents** | Claude Code, Codex, Cursor CLI and six more, as chat threads and terminals in one window. Four threads side by side, teams of two to eight, on your computer or on your own servers. The assistant writes the brief, follows the work and reports back. |
-| **Talks and listens** | A wake word you choose, spoken conversation, and dictation into any app. |
-| **Uses your computer** | Its own browser, a terminal, computer use, 48 plugins and any MCP server. |
-| **Makes documents** | Docs, slides, sheets, analytics, whiteboards and clips, made from a sentence and edited by hand. |
-| **Remembers** | A memory of you, your people and your projects that you can read and edit. |
-| **Goes with you** | The same conversation in the phone app, in Telegram and in Slack. |
-
-**It improves itself**
-
-| What | How it works today |
-| --- | --- |
-| **It sets its own goals** | It counts what you ask for again and again, for example the same request on three days. Then it decides by itself what would take that work off you, and builds it: a note, a skill, a routine or an agent. Nobody has to ask, and no card waits for your approval. |
-| **It tries what it built** | A build goes live on trial, marked as built by Dodaios. It stays only when you use it. One click takes it back. |
-| **It learns to learn** | While you are away, a learning round runs, also with the window closed. It makes tasks with a known answer from your merged pull requests, your memory and your messages. Then it tries changes to itself: 13 settings of its memory recall, the standing lines of its prompt, and the way it steers coding agents. |
-| **It measures before it changes** | A change goes in only when it is better, or as good and cheaper, on tasks that no learner has seen. Later rounds check it again on other tasks and take it back when it no longer pays. |
-| **It corrects its mistakes** | When a tool failed and a later call worked, it writes itself a note for the next time. Every order it gives a coding agent gets a verdict: how the run ended, whether it weakened a check, whether the change landed. |
-| **It shows its work** | The **Self-improvement** page lists every change it made to itself, with the measurement that let it in. You have two controls: **Stop** and **Take back**. |
-
-## How it learns
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/learning-loop.png" alt="The goal and learning loop of Dodaios. Five steps in a circle: set a goal, act, check, correct, keep what worked. In the middle the outer loop, learn to learn, reaches every step. Below it the judge, a kernel the assistant cannot change." width="880" />
-</p>
-
-1. **Set a goal.** The assistant picks its next piece of work from what it
-   sees: a request you keep repeating, an area with too few tasks to decide
-   on, a setting that has not been tried.
-2. **Act.** It works with tools, plugins and skills, and it hands longer work
-   to coding agents.
-3. **Check.** Tests, a judge and its own benchmark say whether it worked. The
-   benchmark has a check for memory recall, for the first move on a request,
-   and for the brief a coding agent gets.
-4. **Correct.** It can wait for a coding agent's checks and order fixes. It
-   turns that on for a kind of work only after it measured that more runs
-   pass. A learned change that stops paying is taken back by itself.
-5. **Keep what worked.** A solution that held up stays as a skill, a routine,
-   a note or a setting, and the next goal builds on it.
-
-**Learn to learn** is the loop around these steps. It does not solve a task.
-It changes how the assistant works on every later task: how much of its
-memory it brings up, which lines its prompt carries, how long it waits for a
-coding agent's checks.
-
-## How the parts fit
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/readme/system-overview.png" alt="How the parts of Dodaios fit. You ask the assistant, it hands work to coding agents and tools, every turn and run is recorded, a benchmark is built from your own past work, learners propose changes, a gate measures them, a registry applies them on trial with an undo, and the assistant runs on what it learned. Benchmark, gate and registry are a kernel the assistant cannot change." width="880" />
-</p>
-
-- **Learners propose, the kernel decides.** The assistant cannot edit the
-  benchmark, the gate or the registry, and it cannot edit what they read
-  their evidence from.
-- **"Better" has one meaning.** The assistant as it is now runs against the
-  assistant as it ships, on the same tasks, with the same model. The
-  difference is the *learned advantage*. A new model moves both sides alike,
-  so it cannot pass as learning.
-- **The tasks come from your own work.** Each task falls into one of four
-  fixed groups: one to practise on, one to decide on, one to check again, and
-  one that is only reported. A task a learner has seen is never a task the
-  assistant is graded on.
-- **A measurement, not an approval.** A change that can be measured needs
-  nobody's yes, and no yes can replace a measurement. A change that cannot be
-  measured is not applied. Changes to who the assistant is, or to how it is
-  judged, wait for you.
-- **Every change can be undone.** The registry keeps the exact text from
-  before each change, and the evidence it was let in on.
-- **On your computer, and it survives updates.** What it learned is in SQLite
-  files in the data directory. Tasks from your memory are made with the model
-  your assistant already answers on, on its subscription or a local model,
-  never on a key that bills per token.
-
-The details are in
-[Self-improvement](https://github.com/Dodaios/Dodaios/blob/main/docs/self-improvement.md),
-[Self-building loop](https://github.com/Dodaios/Dodaios/blob/main/docs/self-build.md),
-[Safe self-improvement](https://github.com/Dodaios/Dodaios/blob/main/docs/self-change.md)
-and
-[Coding run verification](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md).
-
-## What it has learned so far
-
-The numbers are from the maintainer's own installation, five learning rounds
-from 25 to 29 November 2026:
-
-- The rounds built the tasks themselves, from the maintainer's memory,
-  messages and merged pull requests.
-- One change passed the gate and stayed: the memory recall now needs a
-  minimum match before it shows a memory. It was as good on 54 tasks and
-  31 % cheaper.
-- On 35 tasks that are only reported, the assistant as it is now scored
-  14.3 points above the assistant as it ships. The range is -5.5 to +32.0, so
-  a gain in quality is not proven yet. The saving is: on the same tasks the
-  memory text added to a message fell from 143 to 122 tokens.
-- The first move and the brief have a check, but too few tasks from real use
-  to decide on yet.
-
-You can run the loop yourself, without the app, from a source checkout:
-
-```bash
-python -m dodaios.rsi.bench                        # the seed benchmark, the same numbers on every computer
-python -m dodaios.rsi.night --sandbox --nights 3   # three learning rounds in a throwaway installation
-```
-
-## Where the idea comes from
-
-The impulse is the paper
-[Voyager: An Open-Ended Embodied Agent with Large Language Models](https://arxiv.org/abs/2305.16291)
-(2023). Its agent explored a game world with no fixed end, and no model was
-trained for it. It had a curriculum that proposed the next task, a library
-that kept every solution that worked, and a loop that fed errors back into
-the next attempt.
-
-Dodaios takes these three ideas out of the game and into daily work on a
-computer, and adds two things. A game says at once whether a task is done;
-daily work has no scoreboard. So Dodaios has a judge: a benchmark built from
-your own past work, and a gate the assistant cannot change. And the loop
-itself is something to improve, which is what "learning to learn" means here.
-
-## Not built yet
-
-- Goals for its own abilities. Today its goals come from your repeated work
-  and from what its benchmark lacks.
-- Lessons from failed runs, each one measured before it stays.
-- A measurement for coding tasks. The tasks from your past pull requests are
-  stored; nothing runs them yet.
-- Skills that are revised by a measurement. Today a skill stays by use.
-- Learners that improve themselves. Today the learners are fixed code.
-- Changes to its own code. That part only watches until a code change can be
-  measured.
-
-The work is tracked in
-[issue #1921](https://github.com/Dodaios/Dodaios/issues/1921).
-
-## Install
+### Install
 
 macOS and Linux:
 
@@ -270,6 +392,24 @@ is optional. So far only Windows 11 has a recorded live sign-off.
 
 </details>
 
+### See it learn
+
+Open **Self-improvement** in the app. The page shows what Dodaios changed in
+itself, the measurement that let each change in, and the two controls,
+**Stop** and **Take back**.
+
+### What else is in the app
+
+| Part | What it does |
+| --- | --- |
+| **Voice** | A wake word you choose, spoken conversation, and dictation into any app. |
+| **Your computer** | Its own browser, a terminal, computer use, 48 plugins and any MCP server. |
+| **Documents** | Docs, slides, sheets, analytics, whiteboards and clips, made from a sentence and edited by hand. |
+| **On the way** | The same conversation in the phone app, in Telegram and in Slack. |
+
+The [feature tour](https://github.com/Dodaios/Dodaios/blob/main/docs/feature-tour.md)
+shows every part on one page, with pictures.
+
 ## Your plans and keys
 
 Dodaios costs nothing: no Dodaios account, no paid tier. It sells no model
@@ -281,11 +421,11 @@ Claude plan. Your use of each service follows that service's own terms.
 
 ## Good to know
 
-- **Your data.** Chats, memory, documents, settings and everything the
-  assistant learned are files on the computer that runs Dodaios. A model or a
-  connected service gets what it needs for its part of a request. Signing in
-  to the Google, Slack or Figma plugin goes through a small token service
-  that the project runs.
+- **Your data.** Chats, memory, documents, settings and everything Dodaios
+  learned are files on the computer that runs it. A model or a connected
+  service gets what it needs for its part of a request. Signing in to the
+  Google, Slack or Figma plugin goes through a small token service that the
+  project runs.
   [Privacy and local data](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)
 - **Asking first.** A new chat starts at Bypass permissions, where nothing
   asks. In an asking mode, moving money, handling credentials, permanent
@@ -298,9 +438,7 @@ Claude plan. Your use of each service follows that service's own terms.
 
 ## Documentation
 
-The [feature tour](https://github.com/Dodaios/Dodaios/blob/main/docs/feature-tour.md)
-shows every part on one page, with pictures. The same guides are in the app
-under **Docs**, with search.
+The same guides are in the app under **Docs**, with search.
 [First-run setup](https://github.com/Dodaios/Dodaios/blob/main/docs/product/start-here/first-run-setup.md) ·
 [Troubleshooting](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/troubleshooting.md) ·
 [Architecture](https://github.com/Dodaios/Dodaios/blob/main/docs/architecture-overview.md) ·

@@ -19,11 +19,10 @@ three places, and none knows what happened in the others.
 
 > **One self-improving AI agent that manages them all.**
 
-Use it word for word, and never alone: the vision line and a short intro, or
-the definition, always follow. The vision line is "It sets its own goals,
-and it learns how to learn." The README uses the vision line and the short
-intro (two paragraphs, about 100 words); longer texts such as a launch post
-can use the definition.
+Use it word for word, and never alone: what Dodaios is always follows. In the
+README the paper title stands above it ("A Self-Improving Agent That Sets Its
+Own Goals and Directs Your Coding Agents") and the abstract follows it;
+longer texts such as a launch post can use the definition.
 
 > Dodaios is a locally installed, open-source Python program that runs as a
 > desktop app or as a headless server with a browser UI on Windows, macOS and
@@ -58,8 +57,7 @@ it. "Manages them all" names the role Dodaios takes: like a chief of staff,
 it takes the request, writes the brief for each coding agent, keeps watch
 while they work and reports back, so the person decides and does not
 babysit. "Self-improving" names what it does to itself while it is used; the
-section "What the README says about self-improvement" says what that word
-may claim.
+section "How the README is built" says what that word may claim.
 A few places in the definition were
 adjusted so that each sentence is true in the code on main: phone calls are a
 preview, the coding agents (not the assistant) reach servers over SSH, life
@@ -69,13 +67,6 @@ the hard limits do not hold in a chat set to Bypass permissions
 agents" is a figure of speech for what the app coordinates. Do not use it to
 say that Dodaios is an operating system, and do not name another product as
 the comparison.
-
-The README is built on it: the one-liner and the vision line, a two-paragraph
-intro, one recording that shows the assistant at work, what it does today in
-two tables, two figures on how it learns and how the parts fit, the first
-measured results, where the idea comes from, a short list of what is not
-built, then the install commands and a few lines on plans and keys, data
-and approvals. Everything else is in `docs/`.
 
 Earlier promises:
 
@@ -123,41 +114,54 @@ maker's own app does not offer:
 3. **One assistant, and you can talk to it.** It can look up what every agent
    did.
 
-## What the README says about self-improvement
+## How the README is built
 
-Asked for by the maintainer on 30 November 2026. The README leads with
-Dodaios as a system that sets its own goals and learns to learn, and it says
-what exists, in the present tense. Nobody installs an idea: a reader must be
-able to tell from the page what the release does today. So every sentence
-about self-improvement names something the code on main does, and says it
-exactly: what it counts, when it runs, what decides, what the person can
-undo.
+Asked for by the maintainer on 30 November 2026. The README is built and written
+like a research paper that introduces an agent, after "Voyager: An Open-Ended
+Embodied Agent with Large Language Models" (Wang et al., 2023), because that
+paper makes a reader understand at once what the thing is and then proves that
+it is good. What the README takes from it:
 
-Three pillars carry it, in this order:
+1. **One opening sentence that says what it is and why it is new**: "We
+   introduce Dodaios, to our knowledge the first ...". The claim of being first
+   is narrow on purpose (an open-source desktop agent whose changes to itself
+   are decided by measurement on its user's own work) and always carries "to
+   our knowledge".
+2. **Three key components, numbered and named**: a curriculum of its own, a
+   working loop that directs coding agents, a skill library. The judge that
+   measures every change stands around them.
+3. **Numbers in the abstract.** Each one is measured and can be measured again.
+4. **The result before the mechanism**: Figure 1 is a plot of results, Figure 2
+   the method.
+5. **An objection removed early**: no model is trained; it runs on the plans
+   and keys a person already has.
+6. **A picture from daily life that sets the bar** (how a good engineer works),
+   then the three abilities that meet it.
+7. **Experiments with a setup anyone can rerun**, results under bold lead-ins,
+   tables with before and after, and one comparison without the judge.
+8. **Limitations said plainly**, in their own section. This is where what is
+   not built goes.
 
-1. **It sets its own goals.** What it works on next comes from what it sees:
-   the work a person repeats, and what its benchmark still lacks.
-2. **It learns to learn.** It changes how it works (settings, prompt lines,
-   the steering of coding agents), and a measurement decides.
-3. **It keeps what worked and corrects its mistakes.** Skills, routines and
-   notes that held up stay; a change that stops paying is taken back.
+The sections are: Abstract, 1 Introduction, 2 Method (2.1 to 2.4), 3
+Experiments, 4 Limitations and future work, 5 Getting started, then plans and
+keys, good to know, documentation, contributing and the license.
 
-What is not built has one short section near the end of the README, as a
-plain list. Do not write the page as a plan, and do not mark sentences with
-"today", "partly" or "vision".
+The voice of a paper, in plain sentences. One idea to a sentence; the
+abstract is several short paragraphs, not one block. A term of the method
+("sealed tasks", "gate", "learning round") is explained before it is used, and
+the abstract does without such terms. No word from the app's screens stands
+without what it means. A reader who only wants to run the app finds the way
+to Install in the first screen.
 
-The impulse is the paper "Voyager: An Open-Ended Embodied Agent with Large
-Language Models" (2023): a curriculum that proposes the next task, a library
-of skills that worked, and a loop that feeds errors back. Name the paper as
-the impulse, after the page has said what Dodaios does, and never as a
-comparison of results.
-
-The sources are the table "What exists today" in
+Every sentence about what Dodaios does is in the present tense and names
+something the code on main does. Nobody installs an idea. A number names its
+measure and its count of tasks; a gain whose range includes zero is written
+with its range and called "no loss" or "not proven", never "better". The
+sources are the table "What exists today" in
 [self-improvement.md](self-improvement.md), together with
 [self-change.md](self-change.md), [self-build.md](self-build.md) and
-[coding-run-verification.md](coding-run-verification.md). A number names its
-measure, its count of tasks, its range and its date; a gain whose range
-includes zero is called not proven.
+[coding-run-verification.md](coding-run-verification.md). How each figure is
+made is in [readme-figures.md](readme-figures.md).
 
 ## Updating the README
 
@@ -169,16 +173,17 @@ is the contributors block, which its workflow rewrites.
 When an update is asked for:
 
 1. Read the sources named above and what has landed since the last update.
-   A part moves out of "Not built yet" only when the code on main does it.
-2. Bring in the new concepts or decisions the maintainer names. What exists
-   goes into the tables; what does not goes into "Not built yet".
-3. Make the two figures in `assets/readme/` again when a part or a mark changed:
-   `learning-loop.png` and `system-overview.png`. An image model makes them from
-   the prompts in [readme-figures.md](readme-figures.md), in the look of a figure
-   in a research paper. Never draw them by hand as boxes. Read every label in
-   the result against the prompt, and look at the figure at 880 pixels wide.
-4. Keep the two tables, the list of what is not built and the numbers in
-   step with the figures.
+   A part moves out of "Limitations and future work" only when the code on
+   main does it.
+2. Measure again: run the commands in [readme-figures.md](readme-figures.md),
+   write the new values into `assets/readme/results.json` and draw the plots
+   with `python scripts/readme_figures.py`. The abstract, the tables and the
+   plots must show the same numbers.
+3. Make a figure that explains again when a component changed, from its
+   prompt in [readme-figures.md](readme-figures.md). Never draw one by hand as
+   boxes. Read every label in the result against the prompt.
+4. Bring in the new concepts or decisions the maintainer names, as a part of
+   the method when the code does it, else as a limitation.
 5. Run `python scripts/ci/check_readme_absolute_urls.py`.
 
 The translations in `docs/i18n/` follow only when the maintainer asks for

@@ -75,7 +75,7 @@ class SpeechPipelineHostState:
     _deferred_announcements: list[AnnouncementRequested]
     _deferred_warmup_task: asyncio.Task | None
     _delegation_inbox: ResultInbox
-    _delegation_result_task: asyncio.Task[None]
+    _delegation_result_task: asyncio.Task[None] | None
     _detached_publishes: set[asyncio.Task[None]]
     _dictate_early_pending: bool
     _dictate_hotkeys: list[str]

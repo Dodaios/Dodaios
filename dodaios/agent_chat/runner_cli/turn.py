@@ -623,7 +623,7 @@ async def run_cli_turn(
                 ),
             )
     from dodaios.agent_chat.surface_kits import kit_for
-    from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL
+    from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
 
     if (
         runner not in _CLAUDE_CODE_RUNNERS
@@ -635,7 +635,7 @@ async def run_cli_turn(
         # thread also draws pictures, which a terminal CLI cannot know.
         from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
 
-        user_text = ASK_PROTOCOL + VISUALS_GUIDE + "\n\n" + user_text
+        user_text = PROGRESS_GUIDE + ASK_PROTOCOL + VISUALS_GUIDE + "\n\n" + user_text
     if runner not in _CLAUDE_CODE_RUNNERS:
         from dodaios.briefs import standing
 

@@ -60,6 +60,7 @@ __all__ = [
     "CEILING_CALLS",
     "FIRST_MOVE_CALLS",
     "FULL_PERCENT",
+    "MAX_FAILED",
     "REPLAY_CALLS",
     "USAGE_FRESH_S",
     "Budget",
@@ -82,6 +83,11 @@ CEILING_CALLS: Final[int] = 200
 REPLAY_CALLS: Final[int] = 40
 #: The same cap under the name it had while only ``first_move`` replayed.
 FIRST_MOVE_CALLS: Final[int] = REPLAY_CALLS
+#: Replays in a row that may fail before the round starts no more. A failed one
+#: says nothing, may have been paid for, and can take the replay's whole time
+#: limit. On a machine at 100 % CPU the low-priority CLI may get no time at all,
+#: so without this every replay of the round could fail that way.
+MAX_FAILED: Final[int] = 3
 #: A usage reading older than this is a snapshot, not a reading: the round then
 #: counts the windows as unreadable, since a number that does not move could
 #: never stop it.
@@ -140,6 +146,8 @@ class Budget:
         #: The cap that held at the last question: the ceiling, or the fallback.
         self._limit = self.fallback
         self.calls = 0
+        #: Replays that failed since the last one that worked.
+        self._failed = 0
         #: Why the last refusal happened ("" while calls are allowed).
         self.stopped = ""
         #: The most of one usage window this round has used so far, in percent points.
@@ -212,6 +220,17 @@ class Budget:
                 return f"the round's {limit} model calls are nearly spent"
             self.calls += calls
             return ""
+
+    def outcome(self, error: str) -> None:
+        """How a replay that was allowed ended: ``""`` when it worked, else why it failed.
+
+        After :data:`MAX_FAILED` failures in a row no call starts in this round.
+        The tasks that are left say "budget", so the next round goes on with them.
+        """
+        with self._lock:
+            self._failed = self._failed + 1 if error else 0
+            if self._failed >= MAX_FAILED and not self.stopped:
+                self.stopped = f"{self._failed} replays in a row failed, the last: {error[:120]}"
 
     def public(self) -> dict[str, object]:
         """What the round's report keeps of it (``NightReport.calls``)."""

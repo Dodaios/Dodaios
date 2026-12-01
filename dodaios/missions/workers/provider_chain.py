@@ -36,7 +36,7 @@ Workspace isolation (empirically confirmed 2026-05-13):
 The state-dir env var diverts agent persona / session / tasks state to
 the mission directory so parallel missions don't collide. `cwd` makes
 sure `file_write` / `edit` tools land inside the git worktree so
-`Kontrollierer._capture_diff(worktree)` (which runs `git add -N . && git
+`Controller._capture_diff(worktree)` (which runs `git add -N . && git
 diff HEAD` after the worker exits) sees the changes. The CLI's
 `workspaceDir` (`~/.openclaw/workspace`) is the persona-md location and
 is intentionally not redirected — it holds AGENTS.md / SOUL.md etc.
@@ -93,7 +93,7 @@ _DEFAULT_TIMEOUT_S: float = 600.0
 
 # Model-id sentinels that look like a real "Step.model" value but are in
 # fact Claude-aliases the Phase-6 Decomposer emits as a default
-# (`kontrollierer/decomposer.py:138 model="sonnet"`). The Decomposer is
+# (`controller/decomposer.py:138 model="sonnet"`). The Decomposer is
 # Claude-centric by history; SubJarvisWorker is provider-agnostic, so any
 # of these strings coming in as `requested_model` must be ignored and
 # resolved from the `[brain.sub_jarvis]` config chain instead.

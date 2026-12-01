@@ -738,8 +738,8 @@ class LifecycleMixin(_HostBase):
         # opaque crash_recovery/ERROR cards (live missions 019eb27f/019eb288,
         # 2026-06-10 19:24). cancel_all_running flips each to an honest
         # CANCELLED('app_shutdown') and awaits the dying run tasks briefly.
-        kontrollierer = getattr(self.app.state, "kontrollierer", None)
-        cancel_all = getattr(kontrollierer, "cancel_all_running", None)
+        controller = getattr(self.app.state, "kontrollierer", None)
+        cancel_all = getattr(controller, "cancel_all_running", None)
         if cancel_all is not None:
             try:
                 await cancel_all(reason="app_shutdown")
