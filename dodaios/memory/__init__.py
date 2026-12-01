@@ -6,7 +6,12 @@ Workspace (new, Jarvis-Agent-inspired):
 - `PersonStore` for people/<name>.md (people around the user — kept separate from the user)
 - `Curator` for LLM-driven extraction + validation + merge
 """
+
 from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from dodaios import lazy_attr, lazy_names
 
 from .bootstrap_runner import BootstrapRunner
 from .core_memory import CORE_MEMORY_FILENAME, CoreMemory, default_core_memory
@@ -30,4 +35,29 @@ __all__ = [
     "Workspace",
     "default_core_memory",
     "person_slug",
+    "active",
+    "changed",
+    "contains_secret",
+    "hidden_characters",
+    "turn_block",
 ]
+
+if TYPE_CHECKING:
+    from dodaios.memory.learning.guard import contains_secret, hidden_characters
+    from dodaios.memory.vault.runtime import active, changed, turn_block
+
+_LAZY: dict[str, str] = {
+    "active": "vault.runtime",
+    "changed": "vault.runtime",
+    "contains_secret": "learning.guard",
+    "hidden_characters": "learning.guard",
+    "turn_block": "vault.runtime",
+}
+
+
+def __getattr__(name: str) -> Any:
+    return lazy_attr(__name__, _LAZY, name)
+
+
+def __dir__() -> list[str]:
+    return lazy_names(__name__, _LAZY)
