@@ -915,6 +915,8 @@ export interface WorkspacePaneRow {
   activity_since: number;
   /** Has anything ever been asked of this pane? Separates "done" from "idle". */
   worked: boolean;
+  /** What its agent waits for while it neither works nor is done. Absent on an older backend. */
+  waiting_on?: string[];
   started_at: number | null;
   last_output_at: number | null;
   /** The opening of the last prompt — a terminal's closest thing to a title. */

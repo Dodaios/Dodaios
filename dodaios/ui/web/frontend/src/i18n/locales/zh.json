@@ -9363,12 +9363,10 @@
       },
       "columns": {
         "building": "构建中",
-        "checks": "检查",
-        "review": "评审中",
+        "waiting": "等待中",
+        "needs": "需要你",
         "ready": "就绪"
       },
-      "active_count": "{count} 个工作中",
-      "resting": "空闲 · {count}",
       "view": {
         "aria": "代理的显示方式",
         "board": "看板",
@@ -9380,10 +9378,10 @@
         "unavailable": "这台电脑无法绘制 3D 视图。看板显示相同的代理。"
       },
       "column_empty": {
-        "building": "没有智能体在构建。",
-        "checks": "没有正在运行的检查。",
-        "review": "没有等待评审的内容。",
-        "ready": "没有可合并的内容。"
+        "building": "没有智能体在工作。",
+        "waiting": "没有智能体在等待。",
+        "needs": "没有需要你处理的内容。",
+        "ready": "还没有智能体完成工作。"
       },
       "status": {
         "working": "工作中",
@@ -9400,7 +9398,14 @@
         "mergeable": "可合并",
         "queued": "在合并队列中",
         "merged": "已合并",
-        "closed": "已关闭"
+        "closed": "已关闭",
+        "waiting": "等待中",
+        "waiting_for": "等待中：{task}",
+        "waiting_for_many": "正在等待 {count} 项任务",
+        "needs_plan": "计划待审阅",
+        "needs_access": "需要访问权限",
+        "auto_merge": "将自动合并",
+        "open": "拉取请求已打开"
       },
       "finished": "已完成",
       "show_older": "显示较早的 {count} 个",

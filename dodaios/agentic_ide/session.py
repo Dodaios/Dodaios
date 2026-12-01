@@ -1522,6 +1522,8 @@ class Terminal:
         reading is the same one the grid's badge uses (:mod:`.activity`), so a
         pane cannot say "working" in one place and "done" in the other.
         """
+        from .task_state import waiting_on
+
         reading = self.reading()
         return {
             "key": self.key,
@@ -1538,6 +1540,9 @@ class Terminal:
             "activity": reading.activity,
             "activity_since": reading.since,
             "worked": has_work_behind_it(self),
+            # What its agent waits for (background tasks, one long command)
+            # while it neither works nor is done; see ``task_state``.
+            "waiting_on": waiting_on(self, reading.activity),
             "started_at": self.started_at,
             "last_output_at": self.last_output_at,
             # The opening of what was last asked of it — the closest thing a

@@ -9363,12 +9363,10 @@
       },
       "columns": {
         "building": "Building",
-        "checks": "Checks",
-        "review": "In review",
+        "waiting": "Waiting",
+        "needs": "Needs you",
         "ready": "Ready"
       },
-      "active_count": "{count} working",
-      "resting": "Idle · {count}",
       "view": {
         "aria": "Show the agents as",
         "board": "Board",
@@ -9380,10 +9378,10 @@
         "unavailable": "This computer cannot draw the 3D view. The board shows the same agents."
       },
       "column_empty": {
-        "building": "No agent is building.",
-        "checks": "No checks are running.",
-        "review": "Nothing waits for a review.",
-        "ready": "Nothing is ready to merge."
+        "building": "No agent is working.",
+        "waiting": "No agent is waiting.",
+        "needs": "Nothing needs you.",
+        "ready": "No agent is done yet."
       },
       "status": {
         "working": "Working",
@@ -9400,7 +9398,14 @@
         "mergeable": "Mergeable",
         "queued": "In merge queue",
         "merged": "Merged",
-        "closed": "Closed"
+        "closed": "Closed",
+        "waiting": "Waiting",
+        "waiting_for": "Waiting: {task}",
+        "waiting_for_many": "Waiting for {count} tasks",
+        "needs_plan": "Plan to review",
+        "needs_access": "Needs access",
+        "auto_merge": "Merges by itself",
+        "open": "Pull request open"
       },
       "finished": "Finished",
       "show_older": "Show {count} older",

@@ -12,11 +12,14 @@ import json
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
 from . import agent_transcript
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from .claude_waits import ClaudeWaits
 
 MAX_TAIL_BYTES = 512_000
 FRESH_S = 6.0
@@ -32,6 +35,8 @@ class Evidence:
     # no turn (an empty Enter, a slash command) after a finished one apart
     # from a pane with no history at all.
     before: str = ""
+    # What the agent has open, for a CLI whose record tells (Claude Code).
+    waits: ClaudeWaits | None = None
 
 
 _readings: dict[tuple, Evidence] = {}
@@ -54,6 +59,25 @@ def evidence(term: Any, *, now: float | None = None) -> Evidence | None:
         return None
     moment = time.time() if now is None else now
     return item if 0 <= moment - item.checked_at <= FRESH_S else Evidence(checked_at=moment)
+
+
+def waiting_on(term: Any, activity: str, *, now: float | None = None) -> list[str]:
+    """What the pane's agent waits for while it neither works nor is done.
+
+    ``activity`` is the pane's reading. A pane at rest can have background
+    tasks that wake its agent again; a pane at work can sit out one long
+    command. Empty for a CLI whose record tells neither.
+    """
+    moment = time.time() if now is None else now
+    item = evidence(term, now=moment)
+    if item is None or item.waits is None:
+        return []
+    now_ms = int(moment * 1000)
+    if activity == "waiting" and item.state == "completed":
+        return item.waits.background(now_ms)
+    if activity == "working" and item.state == "working":
+        return item.waits.commands(now_ms)
+    return []
 
 
 def transition(agent: str, row: dict) -> tuple[str, float] | None:
@@ -133,6 +157,11 @@ def _read(key: tuple, now: float) -> Evidence:
             return replace(cached[1], checked_at=now)
         result = Evidence(checked_at=now)
         before = ""
+        waits: ClaudeWaits | None = None
+        if agent == "claude":
+            from .claude_waits import ClaudeWaits as Waits
+
+            waits = Waits()
         # A bounded tail is enough: tool progress keeps a task working even
         # when its start marker lies outside the window. No marker -> unknown.
         with path.open("rb") as handle:
@@ -148,6 +177,8 @@ def _read(key: tuple, now: float) -> Evidence:
                     continue  # The writer may not have completed its last JSON line.
                 if not isinstance(row, dict):
                     continue
+                if waits is not None:
+                    waits.feed(row)
                 if (
                     agent == "claude" and row.get("type") == "system"
                     and row.get("subtype") == "turn_duration"
@@ -166,7 +197,7 @@ def _read(key: tuple, now: float) -> Evidence:
                     and before in {"stopped", "failed", "asking"}
                 ):
                     before = change[0]
-        result = replace(result, before=before)
+        result = replace(result, before=before, waits=waits)
         _files[key] = (signature, result)
         return result
     except (OSError, ValueError, TypeError):
