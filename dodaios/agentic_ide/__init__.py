@@ -19,6 +19,41 @@ Nothing here is imported at boot; the REST layer
 (``dodaios.ui.web.agentic_ide_routes``) pulls it in on first use, and the PTY
 stack itself is imported lazily inside the registry (AP-26).
 """
+
 from __future__ import annotations
 
-__all__ = ["context", "folders", "names", "session", "transcript"]
+from typing import TYPE_CHECKING, Any
+
+from dodaios import lazy_attr, lazy_names
+
+__all__ = [
+    "context",
+    "folders",
+    "names",
+    "session",
+    "transcript",
+    "SessionError",
+    "get_orchestrator",
+    "get_registry",
+    "git_out",
+]
+
+if TYPE_CHECKING:
+    from dodaios.agentic_ide.git_local import git_out
+    from dodaios.agentic_ide.orchestration import get_orchestrator
+    from dodaios.agentic_ide.session import SessionError, get_registry
+
+_LAZY: dict[str, str] = {
+    "SessionError": "session",
+    "get_orchestrator": "orchestration",
+    "get_registry": "session",
+    "git_out": "git_local",
+}
+
+
+def __getattr__(name: str) -> Any:
+    return lazy_attr(__name__, _LAZY, name)
+
+
+def __dir__() -> list[str]:
+    return lazy_names(__name__, _LAZY)
