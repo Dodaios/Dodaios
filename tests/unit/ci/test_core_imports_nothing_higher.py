@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import ast
 import importlib.util
-import json
 import sys
 from pathlib import Path
 
@@ -190,6 +189,6 @@ def test_the_indirect_scan_finds_planted_links(tmp_path: Path) -> None:
 
 
 def test_layers_config_still_puts_only_the_foundation_below_core() -> None:
-    cfg = json.loads((_REPO / "scripts" / "ci" / "layers.json").read_text(encoding="utf-8"))
+    cfg = gate.load_config()
     assert cfg["layers"][0] == ["platform", "i18n", "assets"]
     assert cfg["layers"][1] == ["core"]
