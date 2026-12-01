@@ -1185,7 +1185,7 @@
   "worker_allowed": false,
   "ui_section": "agentic-ide",
   "description_sha256": "f3ac8df41be7f5aa87dda44bccffe54791a265228eae1f6951217acba454dfb7",
-  "params_sha256": "5210f8d508d01fa2c08bfefe2f71f9e9d64dc6ee3cdd13a10f005ec9a432d8d2",
+  "params_sha256": "d079fc70f647f0b19aaf443557acbe0d8207c18565d109408aa0bc5ac1a35a0d",
   "voice_aliases": {
    "de": "0bc1e8b046af052969a382241a140a9feae315057ddde50e3b030a77f56618c3",
    "en": [
@@ -1205,7 +1205,7 @@
   "worker_allowed": false,
   "ui_section": "agentic-ide",
   "description_sha256": "250ba20f815331c9b59939e0669492718f5006173b83088596abf631d3abf8a7",
-  "params_sha256": "4e25faace212e273a5f10e49174514647fff0b53517cc69981cf147d4a86aa03",
+  "params_sha256": "a5d7663c4c63b5a995e86b2a014284f93072d615c5ae4e9cb5845a29205718db",
   "voice_aliases": {
    "de": "88ecfe310a75764ccc43e159afd64e26fd35c0c7cbe637371cbdb4c941870837",
    "en": [
@@ -1271,7 +1271,7 @@
   "worker_allowed": false,
   "ui_section": "agentic-ide",
   "description_sha256": "8de15408f3b337b2792ab03e0ba5506adf2e8d95b31955df53c5fc3ab071f6f6",
-  "params_sha256": "c12db9285e493f98772614bddcafc2a4cdcc8433d2f2820b9e0964fd03c565ad",
+  "params_sha256": "4d8883f98ac81748642119ed6c5a98948b7febd18055d229cbb9e4d071503c66",
   "voice_aliases": {
    "de": "0611ccc8525b845f897ad425fb2595377b4a1f64efd281fa6b9ceaa3b548b8c4",
    "en": [
