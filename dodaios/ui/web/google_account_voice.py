@@ -9,6 +9,7 @@ from pathlib import Path
 from dodaios.agent_runtimes.base import write_json_if_changed
 from dodaios.core.config import DATA_DIR
 from dodaios.core.interactive_terminal import launch_interactive_terminal
+from dodaios.core.runtime_refs import get_api_base_url
 from dodaios.google_cli.auth_service import GoogleCliAuthService
 from dodaios.google_cli.isolated_home import real_gemini_dir
 from dodaios.google_cli.resolver import voice_cli_path
@@ -34,11 +35,14 @@ def open_voice_terminal() -> None:
             raise PermissionError("google_account_required")
 
     workspace = DATA_DIR / "antigravity-voice"
+    base_url = get_api_base_url()
+    if not base_url:
+        raise RuntimeError("The voice tool bridge is still starting.")
     plugin = workspace / ".agents" / "plugins" / "dodaios"
     with _plugin_lock:
         write_json_if_changed(plugin / "plugin.json", {"name": "dodaios"})
         write_json_if_changed(
-            plugin / "mcp_config.json", {"mcpServers": {"dodaios": stdio_entry()}}
+            plugin / "mcp_config.json", {"mcpServers": {"dodaios": stdio_entry(base_url=base_url)}}
         )
     launch_interactive_terminal(
         [cli, "--prompt-interactive", "/voice live"],
