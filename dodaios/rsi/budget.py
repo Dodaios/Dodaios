@@ -127,11 +127,11 @@ def plan_usage(platform: str, *, now: Callable[[], float] = time.time) -> Usage 
 
 def _still_full(window: Any, as_of: float | None, now: float) -> bool:
     """Whether a window an old reading shows as full cannot have reset since."""
-    from dodaios.agent_usage import _epoch_of_iso  # noqa: PLC2701 - how its readings say a time
+    from dodaios.agent_usage import epoch_of_iso
 
     if window.percent < FULL_PERCENT:
         return False
-    ends = _epoch_of_iso(window.resets_at)
+    ends = epoch_of_iso(window.resets_at)
     if ends is None and as_of is not None and window.window_minutes:
         ends = as_of + window.window_minutes * 60  # it resets at the latest by then
     return ends is not None and now < ends

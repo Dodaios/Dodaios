@@ -805,7 +805,8 @@ def _skipped(window: UsageWindow) -> bool:
     return window.kind == "other" and (window.raw_label or "") in _CLAUDE_STREAM_SKIPPED
 
 
-def _epoch_of_iso(value: str | None) -> float | None:
+def epoch_of_iso(value: str | None) -> float | None:
+    """The moment an ISO time in a usage reading names, in seconds; ``None`` without one."""
     if not value:
         return None
     try:
@@ -830,7 +831,7 @@ def _remembered_usage(account: AgentAccount, plan: str | None) -> AccountUsage |
     for window in (_window_from_dict(d) for d in entry.get("windows") or []):
         if window is None or _skipped(window):
             continue
-        resets = _epoch_of_iso(window.resets_at)
+        resets = epoch_of_iso(window.resets_at)
         if resets is not None and resets <= now:
             continue
         by_key[_window_key(window)] = window
@@ -1101,10 +1102,14 @@ def _codex_answer_limits(payload: Any) -> Any:
         if not isinstance(window, dict):
             continue
         seconds = window.get("limit_window_seconds")
-        known = isinstance(seconds, (int, float)) and not isinstance(seconds, bool)
+        minutes = (
+            seconds / 60
+            if isinstance(seconds, (int, float)) and not isinstance(seconds, bool)
+            else None
+        )
         limits[slot] = {
             "used_percent": window.get("used_percent"),
-            "window_minutes": seconds / 60 if known else None,
+            "window_minutes": minutes,
             "resets_at": window.get("reset_at"),
             "resets_in_seconds": window.get("reset_after_seconds"),
         }
