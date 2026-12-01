@@ -892,8 +892,8 @@ async def _switch_subagent(
                 "ok": False,
                 "error_kind": "missing_credential",
                 "error": (
-                    "Grok Build is not connected — sign in with SuperGrok or "
-                    f"X Premium+ (install grok and run grok login), then "
+                    "Grok Build is not connected. Sign in with your Grok or "
+                    f"Cursor account on the API Keys page, then "
                     f"switch the {brand}."
                 ),
             }

@@ -72,6 +72,8 @@ export interface AgentChatProvider {
    * picker and the IDE's pane picker draw one CLI the same way.
    */
   agent?: string;
+  /** The provider id of the product this CLI was merged into; "" or absent = still current. */
+  successor?: string;
   /**
    * The characters that open the composer's typeahead on this seat — a
    * subset of "/", "@", "$" decided by the runner (dodaios/agent_chat/typeahead.py).

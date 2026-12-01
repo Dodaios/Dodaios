@@ -1,4 +1,5 @@
 import { create, type StoreApi, type UseBoundStore } from "zustand";
+import { SUBSCRIPTION_CHANGED } from "@/lib/providerFamilies";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
 
@@ -547,6 +548,8 @@ interface StorePeer {
   noteRows: (rows: AgentChatSession[]) => void;
   /** The window came back (focus, visible, online): resync the open session now. */
   wake: () => void;
+  /** A subscription was signed in or out: read again what can be picked. */
+  credentialsChanged: () => void;
   refresh: () => void;
 }
 
@@ -564,6 +567,9 @@ function joinPeers(peer: StorePeer): void {
   wakeListening = true;
   window.addEventListener("focus", wakePeers);
   window.addEventListener("online", wakePeers);
+  window.addEventListener(SUBSCRIPTION_CHANGED, () => {
+    for (const peer of [...storePeers]) peer.credentialsChanged();
+  });
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", wakePeers);
 }
 
@@ -870,6 +876,11 @@ export function createAgentChatStore(
         lastWakeMs = now;
         resync();
         void st.loadSessions();
+      },
+      credentialsChanged: () => {
+        if (!get().catalog) return;
+        // The sweep kept its answer from before the sign-in: read it fresh.
+        void get().loadCatalog().then(() => (surface === "society" ? undefined : get().loadHealth(true)));
       },
       refresh: () => {
         void get().loadSessions();

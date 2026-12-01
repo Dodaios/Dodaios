@@ -443,6 +443,7 @@ export function useProviders(options: UseProvidersOptions = {}) {
       void load(join);
     };
     const events = [
+      "jarvis:subscription-changed",
       "jarvis:secret-configured",
       "jarvis:brain-switched",
       "jarvis:tts-switched",
@@ -604,6 +605,7 @@ export function useSectionHealth() {
     };
     window.addEventListener("jarvis:provider-health-changed", onHealthRecorded);
     const events = [
+      "jarvis:subscription-changed",
       "jarvis:secret-configured",
       "jarvis:brain-switched",
       "jarvis:tts-switched",

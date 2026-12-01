@@ -10,6 +10,7 @@ import { installPreloadRecovery } from "./lib/preloadRecovery";
 import { POLL_MS, bundleFingerprint, installBundleWatch } from "./lib/bundleWatch";
 import { reloadHeld, setReloadHold } from "./lib/reloadHold";
 import { useEventStore } from "./store/events";
+import { SUBSCRIPTION_CHANGED } from "./lib/providerFamilies";
 import { browserSafeReloadDeps, reloadWhenServable } from "./lib/safeReload";
 import { loadUiLocale, useI18nStore } from "./i18n";
 import { installDomMutationGuard } from "./lib/domMutationGuard";
@@ -141,6 +142,13 @@ const queryClient = new QueryClient({
       retry: 1,
     },
   },
+});
+
+// A subscription signed in or out changes which models every picker offers.
+window.addEventListener(SUBSCRIPTION_CHANGED, () => {
+  for (const queryKey of [["agent-chat"], ["society", "providers"], ["society", "model-menu"]]) {
+    void queryClient.invalidateQueries({ queryKey });
+  }
 });
 
 // The appshot editor's own desktop window (a click on the corner card) loads

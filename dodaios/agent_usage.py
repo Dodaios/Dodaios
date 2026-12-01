@@ -1256,13 +1256,28 @@ def _grok_build_usage(account: AgentAccount) -> AccountUsage:
     Wire source: xai-grok-shell/src/extensions/billing.rs and
     agent/remote_config/endpoint.rs in xai-org/grok-build.
     """
-    from dodaios.grok_build_auth import _auth_record, _derive_auth
+    from dodaios.grok_build_auth import (
+        _auth_record,
+        _derive_auth,
+        installed_grok_major,
+        uses_unified_login,
+    )
 
     auth = _read_json_file(account.config_dir / "auth.json") or {}
-    connected, mode = _derive_auth(auth)
+    major = installed_grok_major()
+    connected, mode = _derive_auth(auth, major)
     if not connected or mode != "subscription":
         return AccountUsage(account.id, account.platform, "signed_out")
-    token = _auth_record(auth).get("key")
+    if uses_unified_login(auth, major):
+        # The unified login is a token for another service. It must never be
+        # sent to the xAI proxy below, which is the 1.x login's own host.
+        return AccountUsage(
+            account.id,
+            account.platform,
+            "unsupported",
+            message="Grok Build 2 does not share its plan usage with Dodaios yet.",
+        )
+    token = _auth_record(auth, major).get("key")
     payload = None
     if isinstance(token, str) and token:
         payload = _http_get_json(

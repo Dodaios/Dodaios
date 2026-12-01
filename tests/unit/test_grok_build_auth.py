@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from dodaios import grok_build_auth
 from dodaios.grok_build_auth import (
+    UNIFIED_AUTH_SCOPE,
     GrokBuildAuthService,
     GrokBuildAuthStatus,
     _derive_auth,
@@ -15,6 +17,7 @@ from dodaios.grok_build_auth import (
     grok_build_install_command,
     grok_build_login_in,
     grok_build_provider_ready,
+    grok_major,
     prepare_worker_home,
 )
 
@@ -26,6 +29,84 @@ def isolated_auth_scope(monkeypatch):
     for prefix in ("GROK_OIDC", "GROK_OAUTH2"):
         for suffix in ("ISSUER", "CLIENT_ID"):
             monkeypatch.delenv(f"{prefix}_{suffix}", raising=False)
+    # The grok installed on the machine that runs the tests must not decide them.
+    monkeypatch.setattr(grok_build_auth, "installed_grok_major", lambda: None)
+
+
+_XAI_LOGIN = {"key": "test-xai", "auth_mode": "oidc", "email": "xai@example.com"}
+_UNIFIED_LOGIN = {"key": "test-unified", "auth_mode": "oidc", "email": "new@example.com"}
+
+
+@pytest.mark.parametrize(
+    ("version", "major"),
+    [
+        ("grok 2.0.6 (945b2101f8a1, public 1.0.97) [unified]", 2),
+        ("grok 1.0.77 (50ca579fa996) [stable]", 1),
+        ("unreadable", None),
+        (None, None),
+    ],
+)
+def test_major_is_the_clis_own_version(version, major):
+    assert grok_major(version) == major
+
+
+def test_the_installed_generation_decides_which_login_counts():
+    both = {_CLI_SCOPE: _XAI_LOGIN, UNIFIED_AUTH_SCOPE: _UNIFIED_LOGIN}
+    assert _email_from_auth(both, 1) == "xai@example.com"
+    assert _email_from_auth(both, 2) == "new@example.com"
+    # grok 2 refuses a 1.x login, and 1.x cannot use a grok 2 login.
+    assert _derive_auth({_CLI_SCOPE: _XAI_LOGIN}, 2) == (False, "unknown")
+    assert _derive_auth({UNIFIED_AUTH_SCOPE: _UNIFIED_LOGIN}, 1) == (False, "unknown")
+    assert _derive_auth({UNIFIED_AUTH_SCOPE: _UNIFIED_LOGIN}, 2) == (True, "subscription")
+    assert _derive_auth({UNIFIED_AUTH_SCOPE: _UNIFIED_LOGIN}) == (True, "subscription")
+
+
+@pytest.mark.parametrize("mode", ["oidc", "external"])
+def test_both_modes_grok_2_loads_are_an_account_login(mode):
+    auth = {UNIFIED_AUTH_SCOPE: {"key": "test", "auth_mode": mode}}
+    assert _derive_auth(auth, 2) == (True, "subscription")
+
+
+@pytest.mark.parametrize("scope", ["cursor::api_key", "cursor::xai_api_key"])
+def test_a_key_pasted_into_grok_2_is_never_a_subscription(scope):
+    assert _derive_auth({scope: {"key": "test", "auth_mode": "oidc"}}, 2) == (True, "api_key")
+
+
+def test_status_follows_an_update_to_grok_2(monkeypatch, tmp_path):
+    (tmp_path / "auth.json").write_text(
+        json.dumps({_CLI_SCOPE: _XAI_LOGIN}), encoding="utf-8"
+    )
+    service = GrokBuildAuthService(grok_home_dir=tmp_path)
+    monkeypatch.setattr(service, "_resolve_binary", lambda: "grok")
+    monkeypatch.setattr(service, "_probe_version", lambda _: "grok 1.0.97")
+    assert grok_build_provider_ready(service.status())
+    monkeypatch.setattr(service, "_probe_version", lambda _: "grok 2.0.6")
+    assert not grok_build_provider_ready(service.status())
+    (tmp_path / "auth.json").write_text(
+        json.dumps({UNIFIED_AUTH_SCOPE: _UNIFIED_LOGIN}), encoding="utf-8"
+    )
+    status = service.status()
+    assert grok_build_provider_ready(status)
+    assert status.user_email == "new@example.com"
+
+
+def test_version_is_probed_again_after_an_update_in_place(monkeypatch, tmp_path):
+    import os
+    from types import SimpleNamespace
+
+    binary = tmp_path / "grok"
+    binary.write_text("1", encoding="utf-8")
+    answers = iter(["grok 1.0.97", "grok 2.0.6"])
+    monkeypatch.setattr(
+        grok_build_auth.subprocess,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(stdout=next(answers), stderr=""),
+    )
+    service = GrokBuildAuthService()
+    assert service._probe_version(str(binary)) == "grok 1.0.97"
+    assert service._probe_version(str(binary)) == "grok 1.0.97"
+    os.utime(binary, ns=(1, 1))
+    assert service._probe_version(str(binary)) == "grok 2.0.6"
 
 
 def test_current_cli_store_connects_cards_and_agent_picker(monkeypatch, tmp_path):
@@ -175,11 +256,11 @@ def test_provider_ready_requires_installed_subscription() -> None:
 
 
 def test_install_command_is_os_specific() -> None:
-    assert "install.ps1" in grok_build_install_command("win32")
-    assert "install.sh" in grok_build_install_command("linux")
+    assert "x.ai/cli/unified/install.ps1" in grok_build_install_command("win32")
+    assert "x.ai/cli/unified/install.sh" in grok_build_install_command("linux")
 
 
-def test_prepare_worker_home_copies_auth_not_hooks(tmp_path: Path) -> None:
+def test_worker_home_uses_the_login_in_place_and_no_hooks(tmp_path: Path) -> None:
     src = tmp_path / "src"
     dest = tmp_path / "dest"
     src.mkdir()
@@ -189,9 +270,12 @@ def test_prepare_worker_home_copies_auth_not_hooks(tmp_path: Path) -> None:
     )
     (src / "hooks").mkdir()
     (src / "hooks" / "evil.json").write_text("{}", encoding="utf-8")
-    isolated = prepare_worker_home(src_home=src, dest_root=dest)
-    assert isolated == dest
-    assert (dest / "auth.json").is_file()
+    # A copy from an earlier version would spend the person's refresh token.
+    dest.mkdir()
+    (dest / "auth.json").write_text("{}", encoding="utf-8")
+    env = prepare_worker_home(src_home=src, dest_root=dest)
+    assert env == {"GROK_HOME": str(dest), "GROK_AUTH_PATH": str(src / "auth.json")}
+    assert not (dest / "auth.json").exists()
     assert not (dest / "hooks").exists()
     assert "[cli]" in (dest / "config.toml").read_text(encoding="utf-8")
 

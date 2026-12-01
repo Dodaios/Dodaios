@@ -646,6 +646,7 @@ def test_read_grok_models_reads_the_account_cache(monkeypatch, tmp_path: Path):
         ),
         encoding="utf-8",
     )
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 1)
     monkeypatch.setattr(runner_cli, "_account_env", lambda platform: {"GROK_HOME": str(home)})
     rows = runner_cli.read_grok_models()
     assert rows is not None
@@ -656,6 +657,53 @@ def test_read_grok_models_reads_the_account_cache(monkeypatch, tmp_path: Path):
     assert rows[1]["note"] == "Fast variant. 2x the price."
     monkeypatch.setattr(runner_cli, "_account_env", lambda platform: {"GROK_HOME": str(tmp_path)})
     assert runner_cli.read_grok_models() is None
+
+
+def test_grok_2_is_asked_for_its_models_and_a_signed_out_answer_is_not_kept(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from dodaios.agent_chat.runner_cli import grok
+
+    answers = iter(
+        [
+            "You are not authenticated.\n\nDefault model: default\n\n"
+            "Available models:\n  * default (default)\n",
+            "Default model: grok-4.7\n\nAvailable models:\n"
+            "  * grok-4.7 (default)\n  - claude-sonnet-5-5\n",
+        ]
+    )
+    calls: list[list[str]] = []
+
+    def run(argv, **_kwargs):
+        calls.append(argv)
+        return SimpleNamespace(stdout=next(answers))
+
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: 2)
+    monkeypatch.setattr(runner_cli, "_account_env", lambda platform: {"GROK_HOME": str(tmp_path)})
+    monkeypatch.setattr(runner_cli, "grok_argv_prefix", lambda: ["grok"])
+    monkeypatch.setattr(grok.subprocess, "run", run)
+    monkeypatch.setattr(grok, "_UNIFIED_CATALOG", {"key": "", "at": 0.0, "rows": None})
+    # What the 1.x CLI left behind is never offered; it only names a known model.
+    (tmp_path / "models_cache.json").write_text(
+        json.dumps(
+            {
+                "models": {
+                    "grok-4.7": {"info": {"id": "grok-4.7", "name": "Grok 4.7"}},
+                    "grok-old": {"info": {"id": "grok-old", "name": "Old"}},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert runner_cli.read_grok_models() is None
+    rows = runner_cli.read_grok_models()
+    assert rows is not None
+    assert [(row["id"], row["label"]) for row in rows] == [
+        ("grok-4.7", "Grok 4.7"),
+        ("claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ]
+    assert runner_cli.read_grok_models() == rows
+    assert calls == [["grok", "models"]] * 2
 
 
 def test_catalog_rows_carry_per_model_efforts_for_cli_runners():

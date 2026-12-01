@@ -580,6 +580,20 @@ def test_grok_build_reads_live_credit_usage_for_its_own_account(tmp_path, monkey
     assert "grok-test-bearer" not in json.dumps(usage.to_dict())
 
 
+@pytest.mark.parametrize("major", [2, None])
+def test_grok_2_login_is_never_sent_to_the_xai_proxy(tmp_path, monkeypatch, major):
+    (tmp_path / "auth.json").write_text(
+        json.dumps({"cursor::session": {"auth_mode": "oidc", "key": "grok-2-test-bearer"}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("dodaios.grok_build_auth.installed_grok_major", lambda: major)
+    monkeypatch.setattr(
+        agent_usage, "_http_get_json", lambda *_args: pytest.fail("the token left the machine")
+    )
+    usage = agent_usage.read_usage(_account("grok-build", tmp_path))
+    assert usage.status == "unsupported" and usage.windows == ()
+
+
 def test_grok_missing_usage_does_not_invent_zero(tmp_path, monkeypatch):
     scope = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828"
     (tmp_path / "auth.json").write_text(
