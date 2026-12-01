@@ -1,19 +1,25 @@
 /**
- * A project's proposals, each one a leaf: what the assistant wants to do and
+ * A project's proposals, each one a card: what the assistant wants to do and
  * why, the claim it would test and how that would be measured, the critic's
- * objection in red ink in the margin, and the order the coding agent would
- * get. The person seals a leaf (the work is queued) or discards it. Above the
- * list: look for new work now, and add an idea of one's own.
+ * objection beside it, and the order the coding agent would get. The person
+ * approves a proposal (the work is queued) or discards it. Above the list:
+ * look for new work now, and add an idea of one's own.
  */
 import { useId, useState } from "react";
+import { Check, ChevronRight, Plus, Search, TriangleAlert } from "lucide-react";
 import { fill, useT } from "@/i18n";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import type { FolioActions } from "@/hooks/useFolio";
 import { aboveLevel, folioApi, type FolioProject, type FolioProposal } from "@/lib/folioApi";
+import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
-import { WaxSeal } from "./ink";
+import { CARD, Empty, ErrorLine, Label, Section, TextLink } from "./parts";
 import { word } from "./words";
 
-export function ProposalLeaf({
+export function ProposalCard({
   proposal,
   project,
   actions,
@@ -35,139 +41,165 @@ export function ProposalLeaf({
   const above = aboveLevel(proposal, project);
   // Work above the project's level always waits for the person, whatever the mode says.
   const waits = !queued && (proposal.needs_seal || above);
+  const claim = Boolean(proposal.hypothesis || proposal.measure);
 
   return (
     <li
-      className="folio-leaf"
+      className={cn(CARD, "flex flex-col gap-4 p-5")}
       data-testid="folio-proposal"
       data-proposal={proposal.id}
       data-state={proposal.state}
       data-objection={proposal.objection ? "true" : "false"}
     >
-      <div className="folio-leaf__body">
-        <p className="folio-leaf__kind">
-          <span className="folio-chip folio-chip--ink">{word(t, "kind", proposal.kind)}</span>
-          <span className="folio-quiet">{word(t, "source", proposal.source)}</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge>{word(t, "kind", proposal.kind)}</Badge>
+        <Badge variant="outline">{word(t, "size", proposal.size)}</Badge>
+        <Badge variant={above ? "warning" : "outline"} data-testid="folio-proposal-level" data-above={above ? "true" : "false"}>
+          {fill(t("folio.proposal.level"), { level: proposal.level })}
+        </Badge>
+        <p className="ml-auto flex flex-wrap gap-x-2 text-sm text-muted-foreground">
+          <span>{word(t, "source", proposal.source)}</span>
           {proposal.created_ms > 0 && (
-            <span className="folio-quiet" title={new Date(proposal.created_ms).toLocaleString(locale)}>
+            <span title={new Date(proposal.created_ms).toLocaleString(locale)}>
               {fill(t("folio.proposal.written"), { when: relativeTime(proposal.created_ms, locale) })}
             </span>
           )}
         </p>
-        <h4 className="folio-script folio-leaf__title">{proposal.title}</h4>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <h4 className="text-lg font-semibold text-foreground-strong">{proposal.title}</h4>
         {proposal.why && (
-          <p className="folio-leaf__why">
-            <span className="folio-label folio-label--inline">{t("folio.proposal.why")}</span> {proposal.why}
-          </p>
+          <div className="max-w-[100ch]">
+            <Label>{t("folio.proposal.why")}</Label>
+            <p className="text-base text-foreground-secondary">{proposal.why}</p>
+          </div>
         )}
+      </div>
 
-        {(proposal.hypothesis || proposal.measure) && (
-          <div className="folio-claim" data-testid="folio-hypothesis">
-            {proposal.hypothesis && (
-              <>
-                <p className="folio-label">{t("folio.proposal.hypothesis")}</p>
-                <p className="folio-script folio-claim__text">{proposal.hypothesis}</p>
-              </>
-            )}
-            {proposal.measure && (
-              <p className="folio-claim__measure">
-                <span className="folio-label folio-label--inline">{t("folio.proposal.measure")}</span> {proposal.measure}
+      {(claim || proposal.objection) && (
+        <div
+          className={cn(
+            "grid gap-3",
+            claim && proposal.objection && "[@container_(min-width:900px)]:grid-cols-2",
+          )}
+        >
+          {claim && (
+            <div className="flex flex-col gap-3 rounded-md bg-secondary p-4" data-testid="folio-hypothesis">
+              {proposal.hypothesis && (
+                <div>
+                  <Label>{t("folio.proposal.hypothesis")}</Label>
+                  <p className="text-base text-foreground">{proposal.hypothesis}</p>
+                </div>
+              )}
+              {proposal.measure && (
+                <div>
+                  <Label>{t("folio.proposal.measure")}</Label>
+                  <p className="text-base text-foreground-secondary">{proposal.measure}</p>
+                </div>
+              )}
+            </div>
+          )}
+          {proposal.objection && (
+            <aside
+              className="rounded-md bg-warning/[0.1] p-4"
+              data-testid="folio-objection"
+              aria-label={t("folio.proposal.objection")}
+            >
+              <p className="flex items-center gap-1.5 text-sm font-medium text-warning">
+                <TriangleAlert aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                {t("folio.proposal.objection")}
               </p>
-            )}
-          </div>
-        )}
+              <p className="mt-1 text-base text-foreground">{proposal.objection}</p>
+            </aside>
+          )}
+        </div>
+      )}
 
-        {proposal.evidence.length > 0 && (
-          <div className="folio-leaf__evidence">
-            <p className="folio-label">{t("folio.proposal.evidence")}</p>
-            <ul>
-              {proposal.evidence.map((ref, index) => (
-                <li key={`${ref}-${index}`} className="folio-mono">
-                  {ref}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+      {proposal.evidence.length > 0 && (
+        <div>
+          <Label>{t("folio.proposal.evidence")}</Label>
+          <ul className="mt-1 flex flex-col gap-0.5">
+            {proposal.evidence.map((ref, index) => (
+              <li key={`${ref}-${index}`} className="break-all font-mono text-sm text-foreground-secondary">
+                {ref}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
-        <button
-          type="button"
+      {proposal.note && <p className="text-sm text-muted-foreground">{proposal.note}</p>}
+
+      <div className="flex flex-col gap-2">
+        <TextLink
           aria-expanded={promptOpen}
           aria-controls={promptId}
           data-testid="folio-prompt-toggle"
           onClick={() => setPromptOpen((open) => !open)}
-          className="folio-link folio-leaf__prompt-toggle"
+          className="self-start"
         >
-          <span aria-hidden="true" className="folio-caret" data-open={promptOpen ? "true" : "false"} />
+          <ChevronRight aria-hidden="true" className={cn("transition-transform", promptOpen && "rotate-90")} />
           {t(promptOpen ? "folio.proposal.prompt_hide" : "folio.proposal.prompt_show")}
-        </button>
+        </TextLink>
         {promptOpen && (
-          <pre id={promptId} className="folio-inlay" data-testid="folio-prompt">
+          <pre
+            id={promptId}
+            className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-secondary p-4 font-mono text-sm text-foreground-secondary"
+            data-testid="folio-prompt"
+          >
             {proposal.prompt || t("folio.proposal.prompt_none")}
           </pre>
         )}
-
-        <p className="folio-leaf__facts">
-          <span>{word(t, "size", proposal.size)}</span>
-          <span data-testid="folio-proposal-level" data-above={above ? "true" : "false"}>
-            {fill(t("folio.proposal.level"), { level: proposal.level })}
-          </span>
-        </p>
-        {above && (
-          <p className="folio-leaf__above" data-testid="folio-above-level">
-            {fill(t("folio.proposal.above"), { now: project.level.now })}
-          </p>
-        )}
-        {proposal.note && <p className="folio-quiet folio-leaf__note">{proposal.note}</p>}
       </div>
 
-      {proposal.objection && (
-        <aside className="folio-margin" data-testid="folio-objection" aria-label={t("folio.proposal.objection")}>
-          <p className="folio-margin__label">{t("folio.proposal.objection")}</p>
-          <p>{proposal.objection}</p>
-        </aside>
-      )}
-
-      <div className="folio-leaf__foot">
-        {queued ? (
-          <p className="folio-leaf__sealed" data-testid="folio-sealed">
-            <WaxSeal state="sealed" size={30} className="folio-press" />
-            {t("folio.proposal.queued")}
-          </p>
-        ) : (
-          <>
-            {waits ? (
-              <button
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t border-border pt-4">
+        <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+          {queued ? (
+            <p className="flex items-center gap-1.5 text-base text-success" data-testid="folio-sealed">
+              <Check aria-hidden="true" className="h-4 w-4 shrink-0" />
+              {t("folio.proposal.queued")}
+            </p>
+          ) : (
+            <>
+              {above && (
+                <p className="text-sm text-muted-foreground" data-testid="folio-above-level">
+                  {fill(t("folio.proposal.above"), { now: project.level.now })}
+                </p>
+              )}
+              {!waits && (
+                <p className="text-sm text-muted-foreground" data-testid="folio-starts-itself">
+                  {t("folio.proposal.auto")}
+                </p>
+              )}
+            </>
+          )}
+          {error && <ErrorLine>{error}</ErrorLine>}
+        </div>
+        {!queued && (
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              data-testid="folio-discard"
+              onClick={() => void actions.run(discardKey, () => folioApi.discard(proposal.id))}
+            >
+              {t("folio.proposal.discard")}
+            </Button>
+            {waits && (
+              <Button
                 type="button"
                 disabled={busy}
                 title={t("folio.proposal.seal_title")}
                 data-testid="folio-seal"
                 onClick={() => void actions.run(sealKey, () => folioApi.seal(proposal.id))}
-                className="folio-wax-button"
               >
-                <WaxSeal state="open" size={20} />
+                <Check aria-hidden="true" />
                 {t("folio.proposal.seal")}
-              </button>
-            ) : (
-              <p className="folio-quiet" data-testid="folio-starts-itself">
-                {t("folio.proposal.auto")}
-              </p>
+              </Button>
             )}
-            <button
-              type="button"
-              disabled={busy}
-              data-testid="folio-discard"
-              onClick={() => void actions.run(discardKey, () => folioApi.discard(proposal.id))}
-              className="folio-ink-button"
-            >
-              {t("folio.proposal.discard")}
-            </button>
-          </>
-        )}
-        {error && (
-          <p role="alert" className="folio-error">
-            {error}
-          </p>
+          </div>
         )}
       </div>
     </li>
@@ -197,51 +229,49 @@ function OwnIdea({ project, actions, onClose }: { project: FolioProject; actions
 
   return (
     <form
-      className="folio-idea"
+      className={cn(CARD, "flex flex-col gap-3 p-5")}
       data-testid="folio-idea-form"
       onSubmit={(event) => {
         event.preventDefault();
         void send();
       }}
     >
-      <label htmlFor={titleId} className="folio-label">
-        {t("folio.idea.title_label")}
-      </label>
-      <input
-        id={titleId}
-        value={title}
-        maxLength={160}
-        autoFocus
-        data-testid="folio-idea-title"
-        onChange={(event) => setTitle(event.target.value)}
-        placeholder={t("folio.idea.title_placeholder")}
-        className="folio-field"
-      />
-      <label htmlFor={promptId} className="folio-label">
-        {t("folio.idea.prompt_label")}
-      </label>
-      <textarea
-        id={promptId}
-        value={prompt}
-        rows={4}
-        data-testid="folio-idea-prompt"
-        onChange={(event) => setPrompt(event.target.value)}
-        placeholder={t("folio.idea.prompt_placeholder")}
-        className="folio-field folio-field--area"
-      />
-      <div className="folio-row">
-        <button type="submit" disabled={actions.busy(key)} data-testid="folio-idea-send" className="folio-wax-button">
-          {t("folio.idea.send")}
-        </button>
-        <button type="button" onClick={onClose} className="folio-ink-button">
-          {t("folio.idea.cancel")}
-        </button>
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={titleId} className="text-sm font-medium text-muted-foreground">
+          {t("folio.idea.title_label")}
+        </label>
+        <Input
+          id={titleId}
+          value={title}
+          maxLength={160}
+          autoFocus
+          data-testid="folio-idea-title"
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder={t("folio.idea.title_placeholder")}
+        />
       </div>
-      {error && (
-        <p role="alert" className="folio-error">
-          {error}
-        </p>
-      )}
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={promptId} className="text-sm font-medium text-muted-foreground">
+          {t("folio.idea.prompt_label")}
+        </label>
+        <Textarea
+          id={promptId}
+          value={prompt}
+          rows={4}
+          data-testid="folio-idea-prompt"
+          onChange={(event) => setPrompt(event.target.value)}
+          placeholder={t("folio.idea.prompt_placeholder")}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" disabled={actions.busy(key)} data-testid="folio-idea-send">
+          {t("folio.idea.send")}
+        </Button>
+        <Button type="button" variant="ghost" onClick={onClose}>
+          {t("folio.idea.cancel")}
+        </Button>
+      </div>
+      {error && <ErrorLine>{error}</ErrorLine>}
     </form>
   );
 }
@@ -264,38 +294,38 @@ export function ProposalsSection({
   const scoutError = actions.error(scoutKey);
 
   return (
-    <section className="folio-section" data-testid="folio-proposals" aria-labelledby="folio-proposals-title">
-      <div className="folio-section__head">
-        <h3 id="folio-proposals-title" className="folio-script folio-section__title">
-          {t("folio.proposals.title")}
-          {proposals.length > 0 && <span className="folio-section__count">{proposals.length}</span>}
-        </h3>
-        <div className="folio-row">
-          <button
+    <Section
+      id="folio-proposals-title"
+      testid="folio-proposals"
+      title={t("folio.proposals.title")}
+      count={proposals.length}
+      actions={
+        <>
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             disabled={actions.busy(scoutKey)}
             data-testid="folio-scout"
-            onClick={() =>
-              void actions.run(scoutKey, () => folioApi.scout(project.key)).then((done) => setAsked(done))
-            }
-            className="folio-ink-button"
+            onClick={() => void actions.run(scoutKey, () => folioApi.scout(project.key)).then((done) => setAsked(done))}
           >
+            <Search aria-hidden="true" />
             {t("folio.scout.button")}
-          </button>
+          </Button>
           {!ideaOpen && (
-            <button type="button" data-testid="folio-idea-open" onClick={() => setIdeaOpen(true)} className="folio-ink-button">
+            <Button type="button" variant="outline" size="sm" data-testid="folio-idea-open" onClick={() => setIdeaOpen(true)}>
+              <Plus aria-hidden="true" />
               {t("folio.idea.open")}
-            </button>
+            </Button>
           )}
-        </div>
-      </div>
+        </>
+      }
+    >
       {scoutError ? (
-        <p role="alert" className="folio-error">
-          {scoutError}
-        </p>
+        <ErrorLine>{scoutError}</ErrorLine>
       ) : (
         asked && (
-          <p role="status" className="folio-quiet" data-testid="folio-scout-sent">
+          <p role="status" className="text-sm text-muted-foreground" data-testid="folio-scout-sent">
             {t("folio.scout.sent")}
           </p>
         )
@@ -303,16 +333,16 @@ export function ProposalsSection({
       {ideaOpen && <OwnIdea project={project} actions={actions} onClose={() => setIdeaOpen(false)} />}
 
       {proposals.length === 0 ? (
-        <p className="folio-empty" data-testid="folio-proposals-empty">
+        <Empty data-testid="folio-proposals-empty">
           {t(project.blocked ? "folio.proposals.empty_blocked" : "folio.proposals.empty")}
-        </p>
+        </Empty>
       ) : (
-        <ul className="folio-leaves">
+        <ul className="flex flex-col gap-3">
           {proposals.map((proposal) => (
-            <ProposalLeaf key={proposal.id} proposal={proposal} project={project} actions={actions} locale={locale} />
+            <ProposalCard key={proposal.id} proposal={proposal} project={project} actions={actions} locale={locale} />
           ))}
         </ul>
       )}
-    </section>
+    </Section>
   );
 }
