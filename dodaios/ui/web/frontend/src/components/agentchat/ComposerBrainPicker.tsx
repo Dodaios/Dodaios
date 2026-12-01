@@ -34,6 +34,8 @@ export interface BrainSection {
   muted?: boolean;
   /** A CLI's installation status is independent of its login or thread lock. */
   installed?: boolean | null;
+  /** Drawn above the provider's models while it is not connected: how to connect it. */
+  connect?: ReactNode;
 }
 
 // "Use a free local model" — loaded only when the panel offers it.
@@ -170,6 +172,7 @@ export function ComposerBrainPicker({
   }, [agentRail, families, showHidden, favoritesOnly, preferences.hidden, preferences.favorites]);
   const activeFamily = railFamilies.find((entry) => entry.entries.some((s) => s.id === section)) ?? railFamilies[0];
   const activeSection = activeFamily?.selected.id;
+  const activeConnect = activeFamily?.selected.connect;
   // The one-click local model: on the local provider's own page, or anywhere
   // while nothing at all is connected (every row greyed).
   const offerLocal =
@@ -227,9 +230,17 @@ export function ComposerBrainPicker({
       return options.length ? [{ id: FAVORITES, options }] : [];
     }
     const own = railGroups.find((group) => group.id === activeSection) ?? railGroups[0];
+    if (!own) return [];
+    // The connect row above says why these rows are off; a search result still says it itself.
+    const plain = (option: ComboboxOption): ComboboxOption => (activeConnect ? { ...option, hint: undefined } : option);
     // The rail already names the provider, so its group needs no heading.
-    return own ? [{ ...own, label: undefined }] : [];
-  }, [agentRail, section, activeSection, starred, railGroups, favorites]);
+    return [{
+      ...own,
+      label: undefined,
+      options: own.options.map(plain),
+      more: own.more && { ...own.more, options: own.more.options.map(plain) },
+    }];
+  }, [agentRail, section, activeSection, activeConnect, starred, railGroups, favorites]);
 
   const onOpenChange = useCallback(
     (open: boolean) => {
@@ -365,6 +376,7 @@ export function ComposerBrainPicker({
           <ModelAccessSwitch
             options={activeFamily.options} value={activeFamily.selected.kind}
             onChange={(kind) => rememberAccess(activeFamily.family, kind)} />
+          {activeConnect}
           {offerLocal && (
             <Suspense fallback={null}>
               <LocalModelQuickstart compact className="m-2" onReady={(plan) => onLocalModelReady?.(plan.model)} />

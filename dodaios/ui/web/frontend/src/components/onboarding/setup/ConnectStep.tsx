@@ -96,7 +96,7 @@ export const PROVIDER_ROWS: readonly ProviderRowSpec[] = [
     subscription: {
       statusUrl: "/api/grok-build/status",
       loginUrl: "/api/grok-build/login",
-      plans: "SuperGrok · X Premium+",
+      plans: "Grok · Cursor",
       isReady: (s) => Boolean(s.connected && s.mode === "subscription"),
     },
   },
