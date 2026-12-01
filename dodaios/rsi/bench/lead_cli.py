@@ -209,13 +209,14 @@ class Replay:
         return os.pathsep.join(p for p in (code, self.env.get("PYTHONPATH", "")) if p)
 
     def _popen(self, argv: list[str], stdin: Any) -> subprocess.Popen[bytes]:
-        from dodaios.core.process_utils import child_argv, child_creationflags
+        from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
-        # A replay runs while the person is away; it yields the CPU when they need it,
-        # and the CLI's own children (its tool server) inherit the lower priority.
-        flags = child_creationflags(background=True)
+        # Normal priority, unlike the round's intake: a replay is a paid call with a
+        # time limit and needs little CPU. Below normal, a busy machine gave the CLI
+        # no time at all (docs/self-improvement.md, "A round stays light").
+        flags = NO_WINDOW_CREATIONFLAGS
         return subprocess.Popen(  # noqa: S603 - the CLI's own argv, built by the subclass
-            child_argv(argv, background=True),
+            argv,
             cwd=self.cwd,
             env=self.env,
             stdin=stdin,

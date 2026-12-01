@@ -62,7 +62,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from dodaios.codex_auth import OPENAI_BILLING_ENV_NAMES
-from dodaios.core.process_utils import child_argv, child_creationflags
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 from . import replay_tools
 from .first_move import Move
@@ -102,7 +102,7 @@ def still_on(prefix: Sequence[str], env: dict[str, str]) -> str:
     """
     try:
         done = subprocess.run(  # noqa: S603 - the CLI's own argv
-            child_argv([*prefix, *_off(), "features", "list"], background=True),
+            [*prefix, *_off(), "features", "list"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -110,7 +110,8 @@ def still_on(prefix: Sequence[str], env: dict[str, str]) -> str:
             timeout=60,
             env=env,
             check=False,
-            creationflags=child_creationflags(background=True),
+            # Normal priority: below it, a busy machine does not answer in time.
+            creationflags=NO_WINDOW_CREATIONFLAGS,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         log.info("replay: codex features list could not run", exc_info=True)

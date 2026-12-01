@@ -1,8 +1,9 @@
 """A learning round stays light on the person's machine.
 
 It reads a repository at a commit without writing a file, answers the lead's
-folder tools there as the tools answer on a checkout, starts its children at
-low priority, and stops starting heavy work when the person comes back.
+folder tools there as the tools answer on a checkout, starts the git processes
+of its intake at low priority and a replay at normal priority, and stops
+starting heavy work when the person comes back.
 """
 
 from __future__ import annotations
@@ -139,7 +140,7 @@ def test_the_kit_reads_the_commit_as_it_reads_a_checkout_of_it(repo: tuple[Path,
 # ------------------------------------------------------------------ priority
 
 
-def test_every_child_of_a_round_runs_at_low_priority(
+def test_a_replays_git_reads_run_at_normal_priority_and_the_intakes_at_low(
     repo: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder, commit = repo
@@ -157,14 +158,16 @@ def test_every_child_of_a_round_runs_at_low_priority(
     monkeypatch.setattr(at_commit.subprocess, "run", run)
     monkeypatch.setattr(at_commit.subprocess, "Popen", popen)
     files = CommitFiles(folder, commit)
-    try:
-        assert files.exists() and files.read("README.md")
-        assert files.files_with("flicker", float("inf"))
-    finally:
-        files.close()
+    # Inside a round: a paid replay waits for these answers, so they do not yield.
+    with process_utils.background_children():
+        try:
+            assert files.exists() and files.read("README.md")
+            assert files.files_with("flicker", float("inf"))
+        finally:
+            files.close()
     assert len(seen) >= 3
     for argv, flags in seen:
-        _assert_low(argv, flags)
+        _assert_normal(argv, flags)
     # A shared git helper (the intake of past work, the repository's id) is low only
     # inside a round, and as before everywhere else.
     from dodaios.agentic_ide import git_local
@@ -186,9 +189,15 @@ def _assert_low(argv: list[str], flags: int) -> None:
         assert Path(argv[0]).name == "nice" and argv[1:3] == ["-n", "10"], argv
 
 
-def test_the_replay_cli_starts_at_low_priority(
+def _assert_normal(argv: list[str], flags: int) -> None:
+    assert flags == process_utils.NO_WINDOW_CREATIONFLAGS, argv
+    assert Path(argv[0]).name != "nice", argv
+
+
+def test_the_replay_cli_starts_at_normal_priority_inside_a_round(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Below normal, a machine at 100 % CPU gave the CLI no time at all (2026-12-01)."""
     import json
 
     from dodaios.rsi.bench import lead_cli
@@ -214,9 +223,32 @@ def test_the_replay_cli_starts_at_low_priority(
         argv_prefix=[sys.executable, str(fake), "text", str(out)],
         timeout_s=30.0,
     )
-    driver(LeadInput("S", "hi"), Platform("claude-cli", "opus"))
+    with process_utils.background_children():
+        driver(LeadInput("S", "hi"), Platform("claude-cli", "opus"))
     assert started
-    _assert_low(*started[0])
+    _assert_normal(*started[0])
+
+
+def test_the_checks_before_a_replay_start_at_normal_priority_inside_a_round(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A check that gets no CPU time runs out of time, and the round replays nothing."""
+    from dodaios.rsi.bench import lead_codex, lead_world
+
+    started: list[tuple[list[str], int]] = []
+
+    def run(argv: Any, *args: Any, **kwargs: Any) -> Any:
+        started.append((list(argv), int(kwargs.get("creationflags") or 0)))
+        return subprocess.CompletedProcess(argv, 0, stdout="1.0\n", stderr="")
+
+    monkeypatch.setattr(lead_world.subprocess, "run", run)
+    monkeypatch.setattr(lead_codex.subprocess, "run", run)
+    with process_utils.background_children():
+        assert lead_world._version(["cli"], {}) == "1.0"
+        lead_codex.still_on(["cli"], {})
+    assert [argv[-1] for argv, _ in started] == ["--version", "list"]
+    for argv, flags in started:
+        _assert_normal(argv, flags)
 
 
 # ---------------------------------------------------------------- the yield

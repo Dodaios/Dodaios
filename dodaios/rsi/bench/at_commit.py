@@ -11,10 +11,10 @@ starved the person's disk. This module reads the commit itself instead:
 * a file's text from one ``git cat-file --batch`` process;
 * a search with ``git grep ... <commit>``.
 
-Every git process runs at low priority (``process_utils.child_argv`` and
-``child_creationflags``, below normal on Windows, ``nice`` on Unix), never
-takes a lock (``GIT_OPTIONAL_LOCKS=0``), and only reads the person's clone: its
-working tree, index, branches and worktrees stay as they are.
+No git process takes a lock (``GIT_OPTIONAL_LOCKS=0``), and each only reads the
+person's clone: its working tree, index, branches and worktrees stay as they
+are. Each runs at normal priority, because a replay that is paid for waits for
+its answer (docs/self-improvement.md, "A round stays light").
 
 :class:`CommitFiles` answers what the brief kit asks (``repo_facts.RepoFiles``).
 :func:`look` answers the app's read-only folder tools (``Read``, ``Ls``,
@@ -40,7 +40,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Final
 
-from dodaios.core.process_utils import child_argv, child_creationflags
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 __all__ = ["CommitFiles", "look"]
 
@@ -79,9 +79,7 @@ class CommitFiles:
     def _git(
         self, args: list[str], *, timeout: float = _TIMEOUT_S
     ) -> subprocess.CompletedProcess[bytes] | None:
-        argv = child_argv(
-            ["git", "-C", str(self.root), "-c", "core.quotePath=false", *args], background=True
-        )
+        argv = ["git", "-C", str(self.root), "-c", "core.quotePath=false", *args]
         try:
             return subprocess.run(  # noqa: S603 - fixed git argv, read only
                 argv,
@@ -89,7 +87,7 @@ class CommitFiles:
                 timeout=timeout,
                 env=_env(),
                 check=False,
-                creationflags=child_creationflags(background=True),
+                creationflags=NO_WINDOW_CREATIONFLAGS,
             )
         except (OSError, subprocess.SubprocessError):  # no git, or too slow: no answer
             log.debug("self-improvement: git %s did not answer", args[:1], exc_info=True)
@@ -126,14 +124,12 @@ class CommitFiles:
         with self._lock:
             if self._batch is None or self._batch.poll() is not None:
                 self._batch = subprocess.Popen(  # noqa: S603 - fixed git argv, read only
-                    child_argv(
-                        ["git", "-C", str(self.root), "cat-file", "--batch"], background=True
-                    ),
+                    ["git", "-C", str(self.root), "cat-file", "--batch"],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     env=_env(),
-                    creationflags=child_creationflags(background=True),
+                    creationflags=NO_WINDOW_CREATIONFLAGS,
                 )
             proc = self._batch
             stdin: IO[bytes] | None = proc.stdin

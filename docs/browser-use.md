@@ -119,9 +119,11 @@ network.
   address, Back, Forward or Reload holds the next input for at most a second;
   a slow page goes on loading by itself. A new picture goes out when the page
   drew it, not on a fixed beat: up to 30 a second while the person holds
-  control, up to 15 while the page is only watched. In the IDE's Browser tab
-  the wheel scrolls the page under the pointer without a click on it first,
-  unless the assistant is working in the browser.
+  control, up to 15 while the page is only watched. The IDE's Browser tab has a separate Chromium
+  profile in `ide-browser/profile` under the data directory. Typing a public
+  address or search opens that browser on demand. History, page selection,
+  typing and scrolling stay inside the panel. Local development previews
+  load on the viewing device. The assistant retains its own browser.
 - **Agent request.** The lead's `request_browser_takeover(reason)` tool posts
   ONE written card in the lead conversation (never spoken), adds a desktop
   notification and a status-light "needs you" row, shows the reason in the
