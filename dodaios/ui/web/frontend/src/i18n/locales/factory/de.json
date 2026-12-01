@@ -1,0 +1,225 @@
+{
+  "factory": {
+    "machine": {
+      "caster": "Gießstand",
+      "press": "Presse",
+      "press_code": "Presse",
+      "press_image": "Belichtungskopf",
+      "press_model": "Modellbett",
+      "inspection": "Prüfbrücke",
+      "gripper": "Transfergreifer",
+      "bench": "Prüfstand"
+    },
+    "console": {
+      "no_order": "Kein Auftrag",
+      "idle_line": "Diese Linie steht still.",
+      "live": "Live · {time}",
+      "recorded": "Aufgezeichnet · {time}",
+      "staged": "Der Guss ist Inszenierung. Der Auftrag ist echt.",
+      "question": "Der Agent wartet auf deine Antwort.",
+      "caster": {
+        "ordered": "Auftrag {n} eingegangen"
+      },
+      "press": {
+        "produced": "Ausgabe erzeugt",
+        "file_exists": "Die Datei existiert · {kb} KB",
+        "image_note": "Die Platte zeigt die echten Pixel des Bildes.",
+        "model_note": "Sichtbar seit dem Export. Davor war nichts zu sehen.",
+        "stamped": "Änderung {n} geprägt",
+        "files": "{n} Dateien in diesem Auftrag geändert",
+        "waiting": "Wartet auf die erste Ausgabe",
+        "no_change": "Noch keine Änderung aufgezeichnet",
+        "from_command": "Per Kommando geschrieben · Zeilen aus Git"
+      },
+      "inspection": {
+        "none": "Keine aufgezeichnete Prüfung",
+        "none_line": "Für diesen Auftrag ist kein Test-, Typ- oder Lint-Lauf aufgezeichnet.",
+        "stale": "Prüfung ist älter als die Arbeit",
+        "stale_line": "Sie lief bei Änderung {n}; der Auftrag steht bei Änderung {now}.",
+        "passed": "Prüfung bestanden",
+        "failed": "Prüfung fehlgeschlagen",
+        "unread": "Prüfung lief, Ergebnis unlesbar",
+        "unread_line": "Der Lauf hat keine Ergebniszeile ausgegeben."
+      },
+      "check_kind": {
+        "test": "Testlauf",
+        "types": "Typprüfung",
+        "lint": "Lint-Lauf",
+        "build": "Build",
+        "gate": "Gate-Lauf"
+      },
+      "gripper": {
+        "released": "Zur Auslieferung freigegeben",
+        "turn_done": "Der Agent hat seinen Zug beendet.",
+        "holding": "Hält das Werkstück",
+        "until_done": "Es geht weiter, sobald der Agent seinen Zug beendet."
+      },
+      "bench": {
+        "ready": "Ergebnis bereit",
+        "waiting": "Noch nichts ausgeliefert"
+      }
+    },
+    "plate": {
+      "revision": "Änderung {n} · {files} Dateien",
+      "ordered": "Beauftragt",
+      "model": "Exportiertes Modell",
+      "model_note": "{kb} KB · exportiert {time}",
+      "no_file": "Keine Datei genannt",
+      "no_lines": "Die Änderung enthält keine Zeilen.",
+      "more_lines": "{n} weitere geänderte Zeilen",
+      "awaiting_output": "Noch keine Ausgabe",
+      "check_passed": "Bestanden",
+      "check_failed": "Fehlgeschlagen",
+      "check_unread": "Gelaufen, Ergebnis unlesbar"
+    },
+    "bench": {
+      "title": "Prüfstand",
+      "empty": "Kein Auftrag auf dieser Linie",
+      "delivered": "Ausgeliefert",
+      "state": {
+        "question": "Wartet auf deine Antwort",
+        "working": "In Arbeit",
+        "delivered": "Ausgeliefert",
+        "failed": "Fehlgeschlagen",
+        "stopped": "Angehalten",
+        "idle": "Noch kein Auftrag"
+      },
+      "agent": "Agent: {agent}",
+      "changes": "{n} Änderungen in {files} Dateien",
+      "finished_at": "beendet {time}",
+      "no_check": "Keine aufgezeichnete Prüfung",
+      "open_hint": "An der Konsole E drücken, um das Ergebnis zu öffnen"
+    },
+    "stop": {
+      "name": "Halt {n}",
+      "idle": "Ruhende Linie"
+    },
+    "hud": {
+      "title": "Fabrik",
+      "exit": "Verlassen",
+      "handheld": "Handgerät",
+      "fixture": "Beispielaufträge",
+      "offline": "Keine Verbindung zur App",
+      "asks": "{agent} fragt · #{code}",
+      "tram_at": "Werksbahn · an Halt {n}",
+      "tram_to": "Werksbahn · nächster Halt: {n}",
+      "level": {
+        "first": "Guss und Presse",
+        "inspection": "Prüfebene",
+        "bench": "Prüfstandhalle"
+      },
+      "hint": "Klicken zum Umsehen · W A S D gehen · Umschalt laufen · V Ansicht wechseln · Tab für das Handgerät",
+      "hint_looking": "W A S D gehen · Umschalt laufen · V Ansicht wechseln · Tab für das Handgerät · Esc gibt den Zeiger frei",
+      "view_first": "Erste Person",
+      "view_third": "Dritte Person"
+    },
+    "prompt": {
+      "alight": "An Halt {n} aussteigen",
+      "ride_down": "Weiterfahren, den Schacht hinab",
+      "ride_up": "Weiterfahren, den Schacht hinauf",
+      "board": "In die Bahn einsteigen",
+      "call": "Die Bahn rufen",
+      "open": "Ergebnis von #{code} öffnen",
+      "talk": "Mit {agent} sprechen",
+      "replay": "Den aufgezeichneten Auftrag erneut durchlaufen lassen"
+    },
+    "handheld": {
+      "title": "Werks-Handgerät",
+      "close": "Handgerät wegstecken",
+      "foot": "Jede Nachricht geht an den Thread mit dem genannten Code und an keinen anderen.",
+      "tab": {
+        "orders": "Aufträge",
+        "ask": "Rückfragen",
+        "new": "Neuer Auftrag",
+        "settings": "Einstellungen"
+      },
+      "no_line": "Keine Linie",
+      "no_orders": "Gerade hat kein Coding-Agent einen Auftrag.",
+      "no_questions": "Kein Agent wartet auf eine Antwort.",
+      "approval": "Möchte ausführen: {tool}",
+      "allow": "Erlauben",
+      "decline": "Ablehnen",
+      "plan_ready": "Ein Plan wartet auf deine Durchsicht. Öffne den Thread, um ihn zu lesen.",
+      "recommended": "empfohlen",
+      "send_answers": "Antworten senden",
+      "reply_placeholder": "Deine Antwort an #{code}",
+      "send": "Senden",
+      "send_failed": "Das ist nicht angekommen. Versuch es noch einmal.",
+      "fact": {
+        "order": "Auftrag",
+        "order_value": "Nr. {n}, erteilt {time}",
+        "output": "Ausgabe",
+        "check": "Prüfung",
+        "where": "Ort"
+      },
+      "follow": "Verfolgen",
+      "following": "Wird verfolgt",
+      "tram_to": "Bahn zu Halt {n}",
+      "replay": "Erneut durchlaufen",
+      "open_thread": "Thread öffnen",
+      "message_placeholder": "Nachricht an #{code}",
+      "sent_to": "An #{code} gesendet.",
+      "new": {
+        "agents": "Wer daran arbeitet",
+        "no_agents": "Kein Coding-Agent ist eingerichtet.",
+        "folder": "Ordner",
+        "other_folder": "Anderer Ordner",
+        "request": "Was gewünscht ist",
+        "placeholder": "Beschreibe das Ergebnis, das du haben möchtest.",
+        "place": "{n} Aufträge erteilen",
+        "ask_assistant": "{name} entscheiden lassen",
+        "placed": "Erteilt. Die neue Linie beginnt an ihrem Gießstand.",
+        "asked": "Übergeben. Ein Auftrag erscheint, sobald ein Agent gestartet ist.",
+        "note": "Jeder gewählte Agent beginnt mit dieser Anfrage einen eigenen Thread. Das ist echte Arbeit auf deinen Konten.",
+        "note_fixture": "Beispielmodus: Ein neuer Auftrag läuft hier als Skript und erreicht keinen echten Agenten."
+      }
+    },
+    "settings": {
+      "graphics": "Grafik",
+      "quality": {
+        "high": "Hoch",
+        "balanced": "Ausgewogen",
+        "reduced": "Reduziert"
+      },
+      "quality_note": {
+        "high": "Sechs Linien, Glühen, der ganze Schacht.",
+        "balanced": "Vier Linien, Glühen, weniger Kulisse.",
+        "reduced": "Zwei Linien, kein Glühen, kleine Texturen. Für langsame Grafikhardware."
+      },
+      "calm": "Weniger Kamerabewegung",
+      "calm_note": "Kein Wippen beim Gehen und keine schwankenden Figuren; die Bahn wartet am ersten Halt.",
+      "sound_note": "Die Fabrik hat keinen Ton.",
+      "start_over": "Den Besuch neu beginnen"
+    },
+    "viewer": {
+      "title": "Ergebnis am Prüfstand",
+      "close": "Schließen",
+      "results": "Was der Auftrag erzeugt hat",
+      "nothing": "Dieser Auftrag hat keine Datei geändert und keine erzeugt.",
+      "loading": "Lädt",
+      "file_unavailable": "Die Datei konnte nicht gelesen werden.",
+      "file_gone": "Die Datei ist nicht mehr da.",
+      "file_now": "Die Datei, wie sie jetzt ist, zuletzt geschrieben {time}. Zeilen aus dieser Änderung sind markiert.",
+      "truncated": "gekürzt",
+      "model_unavailable": "Dieses Modell konnte nicht geladen werden.",
+      "model_hint": "Ziehen zum Drehen · Mausrad zum Zoomen",
+      "page_note": "Dieser Auftrag hat eine lauffähige Seite geschrieben. Sie läuft abgeschottet: Ihre Skripte arbeiten, aber sie erreicht nichts außerhalb ihres Rahmens.",
+      "page_run": "Ausführen",
+      "kind": {
+        "image": "Bild",
+        "model": "3D-Modell",
+        "page": "Seite"
+      },
+      "recorded": "Änderung {n} · {tool} · {time}",
+      "mode": {
+        "change": "Die Änderung",
+        "file": "Die Datei jetzt"
+      },
+      "recorded_disk": "Änderung {n} · per {tool}-Kommando geschrieben · {time}"
+    },
+    "fallback": {
+      "title": "Die Fabrik braucht 3D-Grafik",
+      "body": "Dieser Computer oder dieses Fenster hat gerade keine 3D-Grafik. Deine Aufträge stehen weiterhin im Handgerät, und du kannst Agenten von dort antworten."
+    }
+  }
+}

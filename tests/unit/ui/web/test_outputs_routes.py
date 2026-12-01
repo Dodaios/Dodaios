@@ -3,7 +3,7 @@
 Focus: H1 bug — `_mission_status_lookup` previously used the names of
 ``tasks/<task_id>/`` subdirectories as the ``WHERE id LIKE 'prefix%'``
 input. Those names are ``Step.task_id`` UUIDs (a fresh UUIDv7 minted per
-step by the Kontrollierer), not the ``mission_id`` the
+step by the Controller), not the ``mission_id`` the
 Mission-Manager persists in ``missions.id``. The lookup therefore never
 matched and every ``mission_<short>/`` directory rendered as
 ``status="unknown"`` in the UI.
@@ -118,7 +118,7 @@ def app(tmp_path: Path, db_conn: aiosqlite.Connection) -> FastAPI:
 
 
 def _make_mission_dir(root: Path, mission_id: str) -> Path:
-    """Create a ``mission_<mission_id[:13]>`` dir as the Kontrollierer does."""
+    """Create a ``mission_<mission_id[:13]>`` dir as the Controller does."""
     d = root / f"mission_{mission_id[:13]}"
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -937,7 +937,7 @@ async def test_list_outputs_mission_dir_ignores_task_subdir_names(
     """
     mission_id = "019e3600-d000-7000-8000-000000000020"
     mission_dir = _make_mission_dir(tmp_path, mission_id)
-    # Mimic the Kontrollierer task tree: ``tasks/<task_id[:13]>/``. The
+    # Mimic the Controller task tree: ``tasks/<task_id[:13]>/``. The
     # task_id is intentionally a completely different UUID prefix.
     task_id_prefix = "feedface-cafe"
     (mission_dir / "tasks" / task_id_prefix).mkdir(parents=True)

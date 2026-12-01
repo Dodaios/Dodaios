@@ -26,6 +26,8 @@ import providersEn from "./locales/providers/en.json";
 import providersPt from "./locales/providers/pt.json";
 import selfBuildEn from "./locales/self_build/en.json";
 import selfBuildPt from "./locales/self_build/pt.json";
+import factoryEn from "./locales/factory/en.json";
+import factoryPt from "./locales/factory/pt.json";
 import selfImprovementEn from "./locales/self_improvement/en.json";
 import selfImprovementPt from "./locales/self_improvement/pt.json";
 import societyEn from "./locales/society/en.json";
@@ -46,6 +48,7 @@ const PAIRS: [string, Tree, Tree][] = [
   ["society", societyEn, societyPt],
   ["self_build", selfBuildEn, selfBuildPt],
   ["self_improvement", selfImprovementEn, selfImprovementPt],
+  ["factory", factoryEn, factoryPt],
 ];
 
 function leaves(tree: Tree, prefix = ""): Map<string, unknown> {

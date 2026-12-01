@@ -18,11 +18,17 @@ without the package installed); a parity test
 
 Static analysis only — never boots the app. Run from pre-push and CI.
 """
+
 from __future__ import annotations
 
+import itertools
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _route_sources  # noqa: E402
 
 _REPO = Path(__file__).resolve().parents[2]
 _WEB = _REPO / "dodaios" / "ui" / "web"
@@ -42,7 +48,6 @@ DANGEROUS_MARKERS: tuple[str, ...] = (
 FLAG = "x-jarvis-dangerous"
 
 _MUTATING_DECORATOR = re.compile(r"@\w+\.(post|put|patch)\(")
-_ROUTER_PREFIX = re.compile(r"APIRouter\([^)]*prefix\s*=\s*[\"']([^\"']+)[\"']")
 _FIRST_STRING = re.compile(r"[\"']([^\"']*)[\"']")
 
 
@@ -66,7 +71,12 @@ def _decorator_blocks(src: str) -> list[tuple[str, str]]:
 
 
 def _matches_marker(path: str, prefixes: list[str]) -> bool:
-    candidates = [path] + [prefix + path for prefix in prefixes]
+    # A route can sit under several prefixes at once (an APIRouter's own, an include_router
+    # prefix on the facade or on the server), so try every ordered join of up to three of them.
+    unique = list(dict.fromkeys(prefixes))
+    candidates = [path]
+    for size in range(1, min(3, len(unique)) + 1):
+        candidates += ["".join(combo) + path for combo in itertools.permutations(unique, size)]
     low = [c.lower() for c in candidates]
     return any(marker in c for c in low for marker in DANGEROUS_MARKERS)
 
@@ -75,17 +85,47 @@ def unflagged_dangerous_routes() -> list[str]:
     """'file:METHOD path' for every marker-matching mutating route without
     the x-jarvis-dangerous flag."""
     offenders: list[str] = []
-    for module in sorted(_WEB.glob("*_routes.py")):
-        src = module.read_text(encoding="utf-8")
-        prefixes = _ROUTER_PREFIX.findall(src)
-        for method, block in _decorator_blocks(src):
-            path_match = _FIRST_STRING.search(block)
-            if not path_match:
-                continue
-            path = path_match.group(1)
-            if _matches_marker(path, prefixes) and FLAG not in block:
-                offenders.append(f"{module.name}: {method.upper()} {path}")
+    for entry in mutating_routes():
+        if entry.dangerous and not entry.flagged:
+            offenders.append(f"{entry.file}: {entry.method.upper()} {entry.path}")
     return offenders
+
+
+class RouteEntry(NamedTuple):
+    file: str
+    method: str
+    path: str
+    dangerous: bool
+    flagged: bool
+
+
+def mutating_routes() -> list[RouteEntry]:
+    """Every POST/PUT/PATCH route decorator of the web surface, marker-matching or not.
+
+    Route code is a module or a package (``_route_sources``). The URL prefixes of an area are
+    resolved across the whole area and through ``include_router(prefix=...)``, so a marker that
+    appears only in a prefix set in another module still counts.
+    """
+    prefixes = _route_sources.router_prefixes(_WEB)
+    entries: list[RouteEntry] = []
+    for stem, files in _route_sources.route_units(_WEB).items():
+        for module in files:
+            src = module.read_text(encoding="utf-8")
+            for method, block in _decorator_blocks(src):
+                path_match = _FIRST_STRING.search(block)
+                if not path_match:
+                    continue
+                path = path_match.group(1)
+                entries.append(
+                    RouteEntry(
+                        module.relative_to(_WEB).as_posix(),
+                        method,
+                        path,
+                        _matches_marker(path, prefixes[stem]),
+                        FLAG in block,
+                    )
+                )
+    return entries
 
 
 def main() -> int:

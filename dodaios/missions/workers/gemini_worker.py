@@ -35,7 +35,7 @@ Spawn discipline:
   GEMINI_API_KEY / GOOGLE_API_KEY to be injected by the caller.
 - `cwd=worktree` — Gemini CLI writes/reads files relative to cwd, so
   hello.py-style tasks land inside the git worktree and the
-  Kontrollierer's `_capture_diff` picks them up (`git add -N .` + `git
+  Controller's `_capture_diff` picks them up (`git add -N .` + `git
   diff HEAD`).
 """
 
@@ -274,7 +274,7 @@ class GeminiWorker:
 
     Mirrors the `WorkerProtocol` contract — same async-iterator
     spawn(), same event shape consumed by
-    `Kontrollierer._spawn_worker_collect`.
+    `Controller._spawn_worker_collect`.
 
     `cli` is declared as `"claude"` rather than a new literal so the
     Phase-6 telemetry surfaces (WorkerSpawned.cli, missions UI) don't
@@ -372,7 +372,7 @@ class GeminiWorker:
         """Spawn the Gemini CLI and emit a synthetic init + result.
 
         Returns events shaped like ClaudeSystemInit / ClaudeResult so
-        the Kontrollierer's collector logic stays generic. The diff is
+        the Controller's collector logic stays generic. The diff is
         NOT extracted from stream events — `_capture_diff(worktree)`
         runs `git diff` after this generator exits.
         """

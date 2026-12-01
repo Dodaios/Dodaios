@@ -3,7 +3,7 @@
 The test deliberately keeps the production orchestration seams intact:
 Realtime transcript planning, the single ``jarvis_action`` facade,
 ``BrainManager``, ``ToolExecutor``, ``SpawnWorkerTool``, ``MissionManager``,
-and ``Kontrollierer`` all run normally. Only the external worker and critic
+and ``Controller`` all run normally. Only the external worker and critic
 model calls are replaced with deterministic in-process fakes.
 """
 
@@ -22,13 +22,13 @@ from dodaios.brain.manager import BrainManager
 from dodaios.core.bus import EventBus
 from dodaios.core.config import BrainTierConfig, JarvisConfig
 from dodaios.missions.budget import BudgetTracker
+from dodaios.missions.controller.decomposer import MissionPlan, Step
+from dodaios.missions.controller.orchestrator import Controller
 from dodaios.missions.critic.verdict import (
     REQUIRED_AXES,
     CriticAxis,
     CriticVerdict,
 )
-from dodaios.missions.kontrollierer.decomposer import MissionPlan, Step
-from dodaios.missions.kontrollierer.orchestrator import Kontrollierer
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
 from dodaios.plugins.tool.spawn_worker import SpawnWorkerTool
@@ -39,7 +39,7 @@ from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
 
 @dataclass(slots=True)
 class _WorkerResult:
-    """Minimal successful stream event consumed by ``Kontrollierer``."""
+    """Minimal successful stream event consumed by ``Controller``."""
 
     type: str = "result"
     cost_usd: float = 0.0
@@ -290,7 +290,7 @@ async def test_realtime_delegate_reaches_supervised_mission_without_legacy_revie
     await manager.start()
     worker = _FakeWorker()
     critic = _FakeCritic()
-    kontrollierer = Kontrollierer(
+    controller = Controller(
         manager=manager,
         decomposer=_FakeDecomposer(),
         critic_runner=critic,
@@ -311,7 +311,7 @@ async def test_realtime_delegate_reaches_supervised_mission_without_legacy_revie
     spawn_tool = SpawnWorkerTool(
         bus=bus,
         manager=manager,
-        kontrollierer=kontrollierer,
+        controller=controller,
     )
     brain = BrainManager(
         config=config,

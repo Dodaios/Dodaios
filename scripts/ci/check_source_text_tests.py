@@ -30,8 +30,8 @@ def count_python(path: Path) -> int:
         return 0
     try:
         tree = ast.parse(text)
-    except SyntaxError:
-        return 0
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        raise RuntimeError(f"{r.rel(path)} cannot be parsed ({exc!r}).") from exc
     module_hit = bool(_POINTS_AT_PRODUCT.search(text))
     n = 0
     for node in ast.walk(tree):

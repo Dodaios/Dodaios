@@ -9,7 +9,7 @@ the maintainer's name. Hard cap of 280 characters per voice output (TTS latency
 Action/Observation invariant (ADR-0009 §1):
 - Templates must **NEVER** read the raw LLM narrative directly.
 - `summary_de` from `MissionApproved` payload is OK because it is signed
-  by the **Kontrollierer** (source_actor=kontrollierer), not the LLM worker.
+  by the **Controller** (source_actor=controller), not the LLM worker.
 - `correction_instruction` from `WorkerCorrectionRequired` is NEVER
   read aloud — only "Iteration N running." as an acknowledgement.
 
@@ -478,7 +478,7 @@ class MissionReadback:
         ``summary_de`` from the overridden verdict instead of a success
         message.  This is a last-resort defence — the gate in
         ``runner.py:enforce_capability_honesty`` should already have
-        overridden the verdict before the Kontrollierer signed the approval.
+        overridden the verdict before the Controller signed the approval.
         """
         # --- Capability-Honesty last-resort check ---
         if honesty_check is not None and honesty_check.honesty_overridden:

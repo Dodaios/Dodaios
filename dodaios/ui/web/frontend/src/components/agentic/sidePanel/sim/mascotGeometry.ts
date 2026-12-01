@@ -1,7 +1,7 @@
 import { BoxGeometry, BufferAttribute, ExtrudeGeometry, type BufferGeometry } from "three";
 import { SVGLoader } from "three/examples/jsm/loaders/SVGLoader.js";
 
-import type { MascotSpec } from "./mascotSpecs";
+import { mascotSpecFor, type MascotSpec } from "./mascotSpecs";
 
 /**
  * Turns a mark's file into the solid the simulation draws.
@@ -112,4 +112,23 @@ export function buildPlainMascot(): MascotSolid {
   const geometry = new BoxGeometry(side, side, DEPTH * (MASCOT_HEIGHT_M / VIEW));
   geometry.translate(0, side / 2, 0);
   return { parts: [{ geometry, fill: null, eye: false }], widthM: side, depthM: DEPTH * (MASCOT_HEIGHT_M / VIEW) };
+}
+
+const solids = new Map<string, MascotSolid>();
+
+/** The solid for an agent, built once per page: its mark, or the plain block when it has none. */
+export function mascotSolidFor(agent: string): MascotSolid {
+  const known = solids.get(agent);
+  if (known) return known;
+  const spec = mascotSpecFor(agent);
+  let solid: MascotSolid;
+  try {
+    solid = spec ? buildMascot(spec) : buildPlainMascot();
+  } catch {
+    // A mark that cannot be turned into a solid still gets a figure: the plain block.
+    solid = buildPlainMascot();
+  }
+  if (solid.parts.length === 0) solid = buildPlainMascot();
+  solids.set(agent, solid);
+  return solid;
 }
