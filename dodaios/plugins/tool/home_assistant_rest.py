@@ -52,7 +52,7 @@ _SPOKEN_ATTRS = (
 
 def _default_connection() -> tuple[str | None, str | None]:
     """Return ``(base_url, token)`` for the connected Home Assistant."""
-    from dodaios.marketplace.token_store import TokenStore
+    from dodaios.core.plugin_token_store import TokenStore
 
     tokens = TokenStore().load("home_assistant")
     if tokens is None:

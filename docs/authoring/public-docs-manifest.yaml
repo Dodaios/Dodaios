@@ -807,8 +807,8 @@ pages:
     authoritative_sources:
       - dodaios/core/config.py
       - dodaios/core/control_key.py
+      - dodaios/core/plugin_token_store.py
       - dodaios/core/redact.py
-      - dodaios/marketplace/token_store.py
       - dodaios/memory/secret_guard.py
     related:
       - providers-and-api-keys

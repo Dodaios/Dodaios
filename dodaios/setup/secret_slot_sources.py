@@ -106,8 +106,8 @@ def _oauth_client_keys() -> Iterable[str]:
 
 
 def _plugin_token_keys() -> Iterable[str]:
+    from dodaios.core.plugin_token_store import _keyring_key
     from dodaios.marketplace.catalog_data import load_catalog
-    from dodaios.marketplace.token_store import _keyring_key
 
     # The head entry of each plugin's token blob. A long blob continues in
     # chunk entries named after the head; those are read through the legacy
@@ -149,7 +149,7 @@ _SOURCES: dict[str, SlotSource] = {
         "<family>_oauth_client_id/_secret, publisher_<family>_oauth_client_id/_secret",
         _oauth_client_keys,
     ),
-    "dodaios.marketplace.token_store": SlotSource(
+    "dodaios.core.plugin_token_store": SlotSource(
         "plugin_<id>_tokens, plus chunk entries <head>__<n> / <head>__b<bank>_<n>",
         _plugin_token_keys,
     ),
