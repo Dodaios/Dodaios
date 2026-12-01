@@ -44,6 +44,13 @@ ORIGINS: dict[str, str] = {
     "dodaios/core/paste_chords.py": "dodaios/dictation/insert.py",
     "dodaios/core/ollama_endpoint.py": "dodaios/brain/ollama_pull.py",
     "dodaios/core/instance.py": "dodaios/ui/desktop_log.py",
+    # The plugin token store and its locks moved into core; the old modules re-export
+    # them. A change to either half can break the callers of the other, so each is
+    # judged as both.
+    "dodaios/core/plugin_token_store.py": "dodaios/marketplace/token_store.py",
+    "dodaios/marketplace/token_store.py": "dodaios/core/plugin_token_store.py",
+    "dodaios/core/credential_lock.py": "dodaios/marketplace/credential_lock.py",
+    "dodaios/marketplace/credential_lock.py": "dodaios/core/credential_lock.py",
 }
 
 

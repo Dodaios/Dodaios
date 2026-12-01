@@ -22,15 +22,7 @@ sys.modules.setdefault("check_layers", gate)
 _spec.loader.exec_module(gate)
 
 #: ``(importing core module, imported package) -> why it is still there``.
-UNDONE: dict[tuple[str, str], str] = {
-    ("dodaios.core.music_service", "dodaios.marketplace"): (
-        "connected_music_services reads the plugin token store inside a cached core function. "
-        "Its callers sit in the plugin layer (which may not import the marketplace) and in "
-        "settings_routes (forget_connected_music_services), so the function can neither move "
-        "up nor take the store as an argument without a registered callback that no entry "
-        "point can be proven to set."
-    ),
-}
+UNDONE: dict[tuple[str, str], str] = {}
 
 
 def core_upward_sites(root: Path, cfg: dict) -> list[tuple[str, str, int, bool]]:
