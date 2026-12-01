@@ -51,7 +51,9 @@ class HotkeyDispatchMixin(_HostBase):
             # also the gesture that may ask macOS for the microphone: the first
             # press of an undecided microphone raises the dialog and starts
             # nothing ("allowed - press again").
-            if self._state == _pl.PipelineState.IDLE and self._activation_state_allows():
+            if self._state != _pl.PipelineState.IDLE:
+                return  # A repeated Call press must not queue a redial on hangup.
+            if self._activation_state_allows():
                 refusal = self._ensure_microphone("voice")
                 if refusal is not None:
                     _pl.log.info("Call key ignored: %s", refusal)

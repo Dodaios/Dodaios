@@ -1290,6 +1290,7 @@ class BrowserVoiceRequested(Event):
 
     action: Literal["start", "stop"] = "start"
     request_id: str = ""
+    ringback_volume: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)

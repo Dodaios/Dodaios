@@ -189,7 +189,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
   // A wake that lands while the tab is hidden must not be consumed: the
   // desktop is already waiting for this call, and dropping the request
   // leaves it waiting out the full handshake budget for nothing.
-  const pendingStart = useRef<{ id: string; ts: number; requestId: string | null } | null>(null);
+  const pendingStart = useRef<{ id: string; ts: number; requestId: string | null; ringbackVolume: number } | null>(null);
   const nativeRequestRef = useRef<string | null>(null);
   // A wake request that arrived while the voice engine reported "not ready".
   const unavailableStart = useRef<{ id: string; timer: number } | null>(null);
@@ -257,7 +257,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
     await client?.disconnect();
   }, [setVoice]);
 
-  const start = useCallback(async (options?: { fromGesture?: boolean; local?: boolean; requestId?: string | null }) => {
+  const start = useCallback(async (options?: { fromGesture?: boolean; local?: boolean; requestId?: string | null; ringbackVolume?: number }) => {
     // A local start does not wait for the availability probe: on a host with
     // no speech pipeline the server answers with a realtime session, or ends
     // the call with an error frame when none can start.
@@ -464,6 +464,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
         webRtcStartEventRequired,
         startBudgetMs,
         browserAudio: callBrowserAudio,
+        ringbackVolume: nativeRequestId ? options?.ringbackVolume : undefined,
       },
     );
     clientRef.current = client;
@@ -548,7 +549,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
       }
       pendingStart.current = null;
       handledRequest.current = pending.id;
-      void start({ requestId: pending.requestId });
+      void start(pending);
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
@@ -563,6 +564,8 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
     const action = (event.payload as { action?: string })?.action;
     const requestId = startupRequestId(event.payload);
     if (action === "start") {
+      const volume = (event.payload as { ringback_volume?: unknown })?.ringback_volume;
+      const ringbackVolume = typeof volume === "number" && volume > 0 && volume <= 1 ? volume : 0;
       if (!realtimeAvailable) {
         // The desktop is already waiting for this call. Give provider
         // discovery a moment, then answer: a request this page silently
@@ -601,11 +604,11 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
       if (canStartInBackground || document.visibilityState === "visible") {
         handledRequest.current = event.id;
         pendingStart.current = null;
-        void start({ requestId });
+        void start({ requestId, ringbackVolume });
       } else {
         // Parked, not handled: firing when the tab returns keeps a
         // background wake from dying silently on the desktop side.
-        pendingStart.current = { id: event.id, ts: event.ts, requestId };
+        pendingStart.current = { id: event.id, ts: event.ts, requestId, ringbackVolume };
       }
       return;
     }

@@ -37,15 +37,25 @@ class SessionLoopMixin(_HostBase):
     # State-Loop
     # ------------------------------------------------------------------
 
+    _outgoing_voice_session_id: str | None = None
+
+    async def _next_call_request(self) -> bool:
+        # A hangup can retract the press after waking this task.
+        while not self._call_event.is_set():
+            await self._call_event.wait()
+        self._call_event.clear()
+        explicit = bool(getattr(self, "_explicit_call_pending", False))
+        self._explicit_call_pending = False
+        return explicit
+
+    def _start_call_identity(self, session_id: str, explicit: bool) -> None:
+        self._current_voice_session_id = session_id
+        self._outgoing_voice_session_id = session_id if explicit else None
+
     async def _state_loop(self) -> None:
         while True:
-            await self._call_event.wait()
-            self._call_event.clear()
+            explicit_call = await self._next_call_request()
             now = time.time()
-            # Consume the explicit-edge marker for THIS call before any gate
-            # decides.
-            explicit_call = bool(getattr(self, "_explicit_call_pending", False))
-            self._explicit_call_pending = False
             allowed = (
                 self._gesture_activation_allowed()
                 if explicit_call
@@ -113,7 +123,7 @@ class SessionLoopMixin(_HostBase):
             self._last_user_activity_monotonic = None
             self._last_answer_floor_monotonic = None
             self._previous_turn_state = None
-            self._current_voice_session_id = session_id
+            self._start_call_identity(session_id, explicit_call)
             self._restore_agent_replies()
             self._active_realtime_provider = ""
             self._active_realtime_model = ""
@@ -181,6 +191,7 @@ class SessionLoopMixin(_HostBase):
                 self._reopen_after_engine_change = False
                 self._engine_change_reason = ""
                 self._current_voice_session_id = None
+                self._outgoing_voice_session_id = None
                 self._active_realtime_provider = ""
                 self._active_realtime_model = ""
                 self._voice_engine_transitioning = False
