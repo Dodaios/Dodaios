@@ -79,7 +79,10 @@ def dispatch_context(utterance: str, config: dict, trace_id: str) -> dict:
     # A host-owned turn ID takes precedence over wording and model call IDs.
     turn = config.get("task_revision", config.get("turn_id", trace_id))
     seed = json.dumps([conversation, turn], ensure_ascii=False)
-    return {
-        "_dispatch_scope": hashlib.sha256(seed.encode()).hexdigest(),
-        "_requires_new": requires_new,
-    }
+    scopes = {"_dispatch_scope": hashlib.sha256(seed.encode()).hexdigest()}
+    # A chat's MCP calls each have a trace of their own. What the turn was last
+    # told recognises its repeated creations; it must not widen the guards on
+    # existing agents, which read the dispatch scope only.
+    if order := str(config.get("creation_order") or ""):
+        scopes["_creation_scope"] = hashlib.sha256(f"chat:{order}".encode()).hexdigest()
+    return {**scopes, "_requires_new": requires_new}

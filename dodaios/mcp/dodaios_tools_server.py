@@ -74,6 +74,16 @@ def approval_snapshot() -> dict[str, Any]:
     }
 
 
+def _call_snapshot(task_scope: Any) -> dict[str, Any]:
+    """The snapshot of one call, with what its chat turn was last told.
+
+    A granted task already has one trace for all its calls, so one scope.
+    """
+    from dodaios.agent_chat.tool_context import creation_order
+
+    return approval_snapshot() | (creation_order() if task_scope is None else {})
+
+
 #: Tools never offered to a chat session, by name. A spawn vehicle would let the
 #: session start a background worker that starts another one — the recursion the
 #: router tiers exist to prevent (AP-5/AP-14). A coding thread or a society seat
@@ -330,16 +340,22 @@ def _render(result: Any) -> str:
         return "The tool returned nothing."
     output = getattr(result, "output", None)
     error = getattr(result, "error", None)
+    prefix = ""
     if not getattr(result, "success", False):
-        return bound_text(f"Tool failed: {error or 'no reason given'}", limit)
+        if error or not output:
+            return bound_text(f"Tool failed: {error or 'no reason given'}", limit)
+        # A refusal that explains itself in its output ("the agent exists, do not
+        # start it again"). Without it the model only sees a failure to retry.
+        prefix = "Tool failed: "
+        limit -= len(prefix)
     if output is None:
         return "Done."
     if isinstance(output, str):
-        return bound_text(output, limit)
+        return prefix + bound_text(output, limit)
     try:
-        return bound_json(output, limit)
+        return prefix + bound_json(output, limit)
     except (TypeError, ValueError):
-        return bound_text(str(output), limit)
+        return prefix + bound_text(str(output), limit)
 
 
 # Per-image byte budget for images handed back over MCP. Matches the
@@ -460,7 +476,7 @@ def build_server() -> Any:
                     trace_id=trace_id,
                     origin=CHAT_ORIGIN,
                     user_utterance=turn.user_text if turn else "",
-                    config_snapshot=approval_snapshot(),
+                    config_snapshot=_call_snapshot(task_scope),
                 )
                 result = await gateway.execute(name, dict(arguments or {}), request)
         except Exception as exc:  # noqa: BLE001 — a tool failure is data for the model, not a crash
