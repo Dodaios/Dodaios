@@ -60,7 +60,7 @@ def _entry_key(runner: str) -> str:
             # Nothing pinned, or another CLI's login: this CLI runs on its active one.
             pinned = agent_accounts.active_account(platform)  # type: ignore[arg-type]
         account = pinned.id
-    except Exception as exc:  # noqa: BLE001 — a CLI without account support has one login
+    except Exception as exc:  # noqa: BLE001 # broad-except: an optional account layer must not hide a list
         log.debug("model lists: no account for %s (%s)", runner, type(exc).__name__)
         account = ""
     folder = str(base._catalog_cwd()) if runner in _PER_FOLDER else ""

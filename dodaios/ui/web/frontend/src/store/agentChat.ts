@@ -56,6 +56,8 @@ import { jitteredDelay, requestConnect } from "../lib/connectBudget";
 import { HISTORY_CHANGED, reuseHistoryRows } from "@/lib/historyRequests";
 import { outboxEntry, recordedEntries, type OutboxEntry } from "@/components/agentchat/outbox";
 import { bestModelId } from "@/lib/modelRanking";
+import { onLadder } from "@/lib/effortLadder";
+import { catalogRereads } from "@/lib/catalogRereads";
 
 /**
  * The agent chat's store — one per SURFACE (`createAgentChatStore`).
@@ -447,7 +449,6 @@ function draftFromSession(session: AgentChatSession): ComposerDraft {
  * its own session list, so the front page's chat and an IDE's coding
  * sessions can be open at the same time without sharing a connection.
  */
-/** `value` when the ladder offers it (or the ladder is unknown), else `fallback`. */
 /**
  * The mode an approved plan goes on in, as the permission pill shows it: the
  * draft's pick when the ladder offers it, else the ladder's first mode that is
@@ -461,18 +462,6 @@ export function planReturnMode(draft: Pick<ComposerDraft, "buildMode">, provider
   if (offered.length === 0) return picked;
   return picked && offered.includes(picked) ? picked : offered[0];
 }
-
-function onLadder(value: string, ladder: readonly string[], fallback: string): string {
-  if (!value) return fallback;
-  if (ladder.length === 0) return value;
-  return ladder.includes(value) ? value : fallback;
-}
-
-/** Opening a model picker reads the catalog again once it is this old. */
-const CATALOG_FRESH_MS = 60_000;
-/** A CLI's model list can take over a minute (`agy models`): ask again every 5 s for two. */
-const CATALOG_RETRY_MS = 5_000;
-const CATALOG_RETRIES = 24;
 
 /** How many left-behind transcripts the store keeps for an instant switch-back. */
 const TIMELINE_CACHE_LIMIT = 24;
@@ -636,10 +625,7 @@ export function createAgentChatStore(
   };
 
   let catalogRequest = 0;
-  // When the catalog last arrived, and the re-reads while a CLI still lists its models.
-  let catalogAt = 0;
-  let catalogRetry: ReturnType<typeof setTimeout> | null = null;
-  let catalogRetries = 0;
+  const rereads = catalogRereads(() => void chatStore.getState().loadCatalog());
   const patchQueues = new Map<string, Promise<void>>();
   const patchRevisions = new Map<string, number>();
   type SendLane = { tail: Promise<unknown>; pending: number; sessionId: string | null; draftTarget?: ComposerDraftTarget };
@@ -911,6 +897,7 @@ export function createAgentChatStore(
       outbox: [],
       lastError: null,
 
+      refreshCatalog: rereads.refresh,
       loadCatalog: async () => {
         const requestId = ++catalogRequest;
         const revision = selectionRevision;
@@ -945,14 +932,7 @@ export function createAgentChatStore(
             })),
           };
           set({ catalog, connections, catalogStale: false, catalogError: null, backendOutdated });
-          catalogAt = Date.now();
-          if (catalogRetry !== null) clearTimeout(catalogRetry);
-          catalogRetry = null;
-          if (!raw.models_loading) catalogRetries = 0;
-          else if (catalogRetries < CATALOG_RETRIES) {
-            catalogRetries += 1;
-            catalogRetry = setTimeout(() => void get().loadCatalog(), CATALOG_RETRY_MS);
-          }
+          rereads.loaded(Boolean(raw.models_loading));
           if (!backendOutdated) writeCatalogSnapshot(surface, { catalog, connections });
           // Deliberately not awaited: the sweep reads CLI logins and can take
           // a moment. It never sends a request to a provider — the dots show
@@ -1027,12 +1007,6 @@ export function createAgentChatStore(
             set({ catalogError: errorText(err), catalogStale: false });
           }
         }
-      },
-
-      refreshCatalog: () => {
-        if (Date.now() - catalogAt < CATALOG_FRESH_MS) return;
-        catalogRetries = 0;
-        void get().loadCatalog();
       },
 
       loadSessions: async () => {
@@ -1627,8 +1601,7 @@ export function createAgentChatStore(
         storePeers.delete(peer);
         if (listRetry !== null) clearTimeout(listRetry);
         listRetry = null;
-        if (catalogRetry !== null) clearTimeout(catalogRetry);
-        catalogRetry = null;
+        rereads.stop();
         set({ socketState: "idle" });
       },
     };

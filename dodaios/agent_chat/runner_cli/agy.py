@@ -183,26 +183,27 @@ def agy_model_args(
         # Default model: agy accepts ``--effort`` alone. Which model that is
         # (and so whether it goes above high) is not known here.
         return ["--effort", _common_effort(effort)] if effort in _AGY_EFFORT_SUFFIXES else []
-    row = by_id.get(model)
-    if row is None and _split_effort(model)[1]:
-        # A suffixed id already names its level.
-        return ["--model", model]
-    if (row is None or not row.get("efforts")) and _is_base_gemini_id(model):
-        # A newer Gemini base id still requires --effort when discovery failed
-        # or returned a bare id without its suffixed variants.
-        level = _common_effort(effort) if effort in _AGY_EFFORT_SUFFIXES else _AGY_DEFAULT_EFFORT
-        return ["--model", model, "--effort", level]
-    if row is None:
-        # A non-Gemini unknown id: pass it through untouched.
-        return ["--model", model]
-    ladder = list(row.get("efforts") or [])
+    ladder = list((by_id.get(model) or {}).get("efforts") or [])
     if not ladder:
-        return ["--model", model]
+        return ["--model", model, *_effort_without_ladder(model, effort)]
     if ladder == ["medium"] and model.startswith("gpt-oss"):
         # gpt-oss-120b: the bare id runs; ``-medium`` is the only suffix.
         return ["--model", model]
     level = effort if effort in ladder else _nearest_lower(effort, ladder)
     return ["--model", model, "--effort", level]
+
+
+def _effort_without_ladder(model: str, effort: str) -> list[str]:
+    """The ``--effort`` pair for a model no list gives levels for.
+
+    A Gemini base id newer than the list still requires one on older agy
+    versions (discovery failed, or listed the bare id without its levels). A
+    suffixed id already names its level, and any other id takes none.
+    """
+    if not _is_base_gemini_id(model):
+        return []
+    level = _common_effort(effort) if effort in _AGY_EFFORT_SUFFIXES else _AGY_DEFAULT_EFFORT
+    return ["--effort", level]
 
 
 #: The level a base Gemini id newer than the catalog runs at when nobody chose
@@ -357,30 +358,60 @@ def read_agy_models(
     read: a list from the last day answers at once unless ``required_model``
     is missing from it.
     """
-    import subprocess
-
     env = _rc._account_env("antigravity")
     argv = _rc.agy_argv_prefix()
     key = _agy_catalog_key(argv, env)
-    now = time.monotonic()
+    rows = _agy_rows_on_hand(key, required_model, prefer_known)
+    if rows is None:
+        raw = _ask_agy(argv, env, timeout_s)
+        if raw:
+            rows = agy_model_catalog(raw)
+            model_lists.remember("agy-cli", rows)
+        else:
+            rows = model_lists.recall("agy-cli") or agy_model_catalog(None)
+        # Stamped when the read ENDS: a 27 s read must not use up its own lifetime.
+        _rc._AGY_CATALOG.update(rows=rows, at=time.monotonic(), key=key, live=bool(raw))
+    _remember_models("agy-cli", rows)
+    return list(rows)
+
+
+def read_agy_models_for_turn(model: str) -> list[dict[str, Any]]:
+    """The catalog a starting turn on ``model`` is planned with (see ``prefer_known``)."""
+    return _rc.read_agy_models(
+        timeout_s=AGY_TURN_TIMEOUT_S, required_model=model, prefer_known=True
+    )
+
+
+def _agy_rows_on_hand(
+    key: str, required_model: str, prefer_known: bool
+) -> list[dict[str, Any]] | None:
+    """A list that answers without asking agy, or ``None`` when it has to be asked."""
+
+    def enough(rows: list[dict[str, Any]] | None) -> bool:
+        return rows is not None and (not required_model or agy_lists(rows, required_model))
+
     cache = _rc._AGY_CATALOG
     cached = cache.get("rows") if cache.get("key") == key else None
-    if cached is not None and (not required_model or agy_lists(cached, required_model)):
-        ttl = _AGY_CATALOG_TTL_S if cache.get("live") else _AGY_RETRY_S
-        if now - cache["at"] < ttl:
-            _remember_models("agy-cli", cached)
-            return list(cached)
+    ttl = _AGY_CATALOG_TTL_S if cache.get("live") else _AGY_RETRY_S
+    if enough(cached) and time.monotonic() - cache["at"] < ttl:
+        return cached
     if prefer_known:
         known = model_lists.recall("agy-cli", max_age_s=_AGY_KNOWN_FOR_TURN_S)
-        if known and (not required_model or agy_lists(known, required_model)):
-            _remember_models("agy-cli", known)
+        if enough(known):
             return known
-    raw: list[dict[str, Any]] | None = None
+    return None
+
+
+def _ask_agy(
+    argv: list[str], env: dict[str, str], timeout_s: float
+) -> list[dict[str, Any]] | None:
+    """What ``agy models`` answers, unfolded; ``None`` when it does not answer."""
+    import subprocess
+
+    env.setdefault("AGY_CLI_HIDE_LOGO", "1")
     try:
-        argv = [*argv, "--output-format", "json", "models"]
-        env.setdefault("AGY_CLI_HIDE_LOGO", "1")
         proc = subprocess.run(  # noqa: S603 — fixed argv, no shell
-            argv,
+            [*argv, "--output-format", "json", "models"],
             capture_output=True,
             timeout=timeout_s,
             env=env,
@@ -397,19 +428,10 @@ def read_agy_models(
             data = ((obj.get("command") or {}).get("data") or {}) if isinstance(obj, dict) else {}
             models = data.get("models") if isinstance(data, dict) else None
             if isinstance(models, list):
-                raw = [m for m in models if isinstance(m, dict) and m.get("id")]
-                break
+                return [m for m in models if isinstance(m, dict) and m.get("id")]
     except (CliUnavailable, OSError, ValueError, subprocess.SubprocessError) as exc:
         log.info("agent chat: agy models unavailable (%s)", type(exc).__name__)
-    if raw:
-        rows = agy_model_catalog(raw)
-        model_lists.remember("agy-cli", rows)
-    else:
-        rows = model_lists.recall("agy-cli") or agy_model_catalog(None)
-    # Stamped when the read ENDS: a 27 s read must not use up its own lifetime.
-    cache.update(rows=rows, at=time.monotonic(), key=key, live=bool(raw))
-    _remember_models("agy-cli", rows)
-    return list(rows)
+    return None
 
 
 # ------------------------------------------------------------ agy translation

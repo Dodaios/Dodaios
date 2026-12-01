@@ -294,6 +294,26 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
         # log its failure instead of letting asyncio warn about it.
         _BACKGROUND_READS.add(task)
         task.add_done_callback(_finish_background_read)
+    for runner, rows in (await _answers(tasks, done)).items():
+        if runner == "codex-cli":
+            # Codex answered: an empty list means "nothing confirmed" for it.
+            out[runner] = rows or []
+        elif runner == "opencode-cli":
+            # No list is an empty picker, not an error.
+            out[runner] = rows or []
+        elif rows:
+            out[runner] = rows
+    return out
+
+
+async def _answers(
+    tasks: Mapping[str, Any], done: set[Any]
+) -> dict[str, list[dict[str, Any]] | None]:
+    """What each read in ``tasks`` gave, or else that CLI's last list.
+
+    A read still running has no entry when there is no last list either; one
+    that failed has ``None``.
+    """
     answers: dict[str, list[dict[str, Any]] | None] = {}
     for runner, task in tasks.items():
         if task not in done:
@@ -309,16 +329,7 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
 
         known = await _off_loop(lambda: {r: model_lists.recall(r) for r in missing})
         answers.update({runner: rows for runner, rows in known.items() if rows})
-    for runner, rows in answers.items():
-        if runner == "codex-cli":
-            # Codex answered: an empty list means "nothing confirmed" for it.
-            out[runner] = rows or []
-        elif runner == "opencode-cli":
-            # No list is an empty picker, not an error.
-            out[runner] = rows or []
-        elif rows:
-            out[runner] = rows
-    return out
+    return answers
 
 
 #: How long a catalog request waits for the CLIs' own model lists.

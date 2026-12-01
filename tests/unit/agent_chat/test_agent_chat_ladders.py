@@ -555,14 +555,10 @@ def test_a_starting_agy_turn_does_not_wait_for_a_fresh_list(monkeypatch):
     calls = _agy_answers(monkeypatch, [["gemini-9-xenon-high"], ["gemini-9-radon-high"]])
     runner_cli.read_agy_models()
     monkeypatch.setattr(runner_cli, "_AGY_CATALOG", {"at": 0.0, "rows": None})
-    rows = runner_cli.read_agy_models(
-        timeout_s=8.0, required_model="gemini-9-xenon", prefer_known=True
-    )
+    rows = runner_cli.read_agy_models_for_turn("gemini-9-xenon")
     assert rows[0]["id"] == "gemini-9-xenon" and len(calls) == 1
     # A model the saved list does not have is worth asking for, briefly.
-    rows = runner_cli.read_agy_models(
-        timeout_s=8.0, required_model="gemini-9-radon", prefer_known=True
-    )
+    rows = runner_cli.read_agy_models_for_turn("gemini-9-radon")
     assert rows[0]["id"] == "gemini-9-radon" and calls[1] == 8.0
 
 
