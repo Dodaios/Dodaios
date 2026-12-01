@@ -169,14 +169,19 @@ describe("ThreadBranchBar", () => {
 });
 
 describe("ThreadTree", () => {
+  // The thread view is what the main area shows, and the store holds the projects
+  // (the list reads them itself only while no coding view does).
+  beforeEach(() => useEventStore.setState({ activeSection: "agentic-ide" }));
+  afterEach(() => useEventStore.setState({ activeSection: "chats" }));
+
   it("opens a folded project when the new thread moves into it", async () => {
-    localStorage.setItem("jarvis.ide.threadExpansion.v1", JSON.stringify({ p2: false }));
-    useIdeProjectsStore.setState({ projects: [app, notes], activeWorkspaceId: null });
+    localStorage.setItem("jarvis.ide.threadExpansion.v2", JSON.stringify({ p2: false }));
+    useIdeProjectsStore.setState({ projects: [app, notes], activeWorkspaceId: null, viewLive: true });
     useIdeThreadsStore.setState({ layout: "threads", selection: { projectId: "p1", sessionId: null }, projectOf: {}, seen: {}, archived: {}, focusNonce: 0 });
     render(<ThreadTree />);
     expect(screen.getAllByText("New thread").filter((node) => node.closest("[aria-current=page]"))).toHaveLength(1);
     act(() => useIdeThreadsStore.getState().newThread("p2"));
-    await waitFor(() => expect(JSON.parse(localStorage.getItem("jarvis.ide.threadExpansion.v1") ?? "{}")).toEqual({ p2: true }));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem("jarvis.ide.threadExpansion.v2") ?? "{}")).toEqual({ p2: true }));
     expect(screen.getAllByText("New thread").filter((node) => node.closest("[aria-current=page]"))).toHaveLength(1);
   });
 
@@ -184,7 +189,7 @@ describe("ThreadTree", () => {
     const session = { session_id: "s1", title: "Fix login", provider: "claude", model: "", effort: "", cwd: app.path,
       permission_mode: "", vendor_session: null, created_ms: 0, updated_ms: Date.now() - 5 * 60_000,
       message_count: 1, preview: "" } as AgentChatSession;
-    useIdeProjectsStore.setState({ projects: [app], activeWorkspaceId: null });
+    useIdeProjectsStore.setState({ projects: [app], activeWorkspaceId: null, viewLive: true });
     useIdeThreadsStore.setState({ layout: "threads", selection: { projectId: "p1", sessionId: null }, projectOf: {}, seen: {}, archived: {}, focusNonce: 0 });
     useThreadChatStore.setState({ sessions: [session], loadSessions: vi.fn().mockResolvedValue(undefined), loadCatalog: vi.fn().mockResolvedValue(undefined) });
     render(<ThreadTree />);

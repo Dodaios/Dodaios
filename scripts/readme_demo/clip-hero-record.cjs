@@ -448,8 +448,8 @@ const PAGE_HELPERS = `(() => {
   // To the conversation with Dodaios: by the section rail, or from the Agentic
   // IDE, which has no rail, by the switch in the window's caption.
   async function toChat() {
-    const rail = page.locator('[data-testid="sidebar-shortcut-chats"]:visible').first();
-    await click((await rail.isVisible().catch(() => false)) ? rail : '[data-testid="surface-dodaios"]', { post: 900 });
+    const rail = page.locator('[data-testid="sidebar-assistant"]:visible').first();
+    await click((await rail.isVisible().catch(() => false)) ? rail : '[data-testid="sidebar-assistant"]', { post: 900 });
     await chatInput().waitFor({ state: 'visible' });
   }
   const onArtifact = () => page.locator('iframe[src*="/api/outputs/"]:visible').first();
@@ -549,7 +549,7 @@ const PAGE_HELPERS = `(() => {
       }
       const intro = page.getByText('Skip introduction').first();
       if (await intro.waitFor({ state: 'visible', timeout: 2500 }).then(() => true, () => false)) await click(intro, { post: 500 });
-      await click('[data-testid="surface-ide"]', { post: 1200 });
+      await click('[data-testid="thread-tree-new-thread"]', { post: 1200 });
       // The project with the pull requests first: the thread list shows the
       // projects in this order, and its threads must not fall below the window.
       if (PR_PROJECT) await connectProject(PR_PROJECT);
@@ -561,7 +561,7 @@ const PAGE_HELPERS = `(() => {
     // ---- warm-up: a morning's work, not recorded ------------------------------
     if (PARTS.includes('warmup')) {
       log('warm-up: two threads in the Agentic IDE');
-      await click('[data-testid="surface-ide"]', { post: 1200 });
+      await click('[data-testid="thread-tree-new-thread"]', { post: 1200 });
       for (const [project, model, prompt] of WARM_THREADS) {
         await click(`[aria-label="New thread in ${project}"]`, { post: 900 });
         await pick('[aria-label="Coding agent and model"]', model);
@@ -937,7 +937,7 @@ const PAGE_HELPERS = `(() => {
     // chosen one beside them. The pointer goes down the agents, looks into
     // one of them and comes back.
     if (PARTS.includes('picker')) {
-      await click('[data-testid="surface-ide"]', { post: 1200 });
+      await click('[data-testid="thread-tree-new-thread"]', { post: 1200 });
       await first('[data-testid^="thread-project-"]').waitFor({ state: 'visible', timeout: 20000 });
       await click(page.locator('[data-testid^="thread-row-"]:visible').last(), { post: 1200 });
       await threadInput().waitFor({ state: 'visible' });
@@ -970,7 +970,7 @@ const PAGE_HELPERS = `(() => {
 
     // ---- the new hero clip: one request, one coding agent, the report ----------------
     if (PARTS.includes('onehero')) {
-      await click('[data-testid="surface-ide"]', { post: 800 });
+      await click('[data-testid="thread-tree-new-thread"]', { post: 800 });
       await first('[data-testid^="thread-project-"]').waitFor({ state: 'visible', timeout: 20000 });
       await sleep(1500);
       await openChat();
@@ -1046,7 +1046,7 @@ const PAGE_HELPERS = `(() => {
       await sleep(1600);
       // 4. Back in the chat: the assistant reports.
       await film('to-chat', FPS);
-      await go('[data-testid="surface-dodaios"]', { post: 500 });
+      await go('[data-testid="sidebar-assistant"]', { post: 500 });
       await chatInput().waitFor({ state: 'visible' });
       await drift(W * 0.45, H * 0.55, 700);
       await film('report', FPS);
@@ -1066,7 +1066,7 @@ const PAGE_HELPERS = `(() => {
 
     // ---- the new agents clip: three threads side by side ------------------------------
     if (PARTS.includes('agents')) {
-      await click('[data-testid="surface-ide"]', { post: 1000 });
+      await click('[data-testid="thread-tree-new-thread"]', { post: 1000 });
       await first('[data-testid^="thread-project-"]').waitFor({ state: 'visible', timeout: 20000 });
       await sleep(800);
       await clear();
@@ -1168,7 +1168,7 @@ const PAGE_HELPERS = `(() => {
       if (!PR_PROJECT) throw new Error('the hero clip needs DEMO_PR_PROJECT, the folder of the project with open pull requests');
       // The Agentic IDE loads its projects when it is first opened in a window:
       // open it once before the film, so the clip does not show it filling up.
-      await click('[data-testid="surface-ide"]', { post: 800 });
+      await click('[data-testid="thread-tree-new-thread"]', { post: 800 });
       await first('[data-testid^="thread-project-"]').waitFor({ state: 'visible', timeout: 20000 });
       await sleep(1500);
       await openChat();
@@ -1302,7 +1302,7 @@ const PAGE_HELPERS = `(() => {
 
       // 6. Back to the assistant, which reads the reviews and makes the deck.
       await film('to-chat', FPS);
-      await go('[data-testid="surface-dodaios"]', { post: 600 });
+      await go('[data-testid="sidebar-assistant"]', { post: 600 });
       await chatInput().waitFor({ state: 'visible' });
       await drift(W * 0.4, H * 0.6);
       await sleep(300);

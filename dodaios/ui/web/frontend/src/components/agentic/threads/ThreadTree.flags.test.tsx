@@ -29,7 +29,8 @@ beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   useThreadFlagsStore.setState({ flags: {}, names: {} });
-  useIdeProjectsStore.setState({ projects: [project], activeWorkspaceId: null });
+  // The store holds the projects; the list reads them itself only while no view does.
+  useIdeProjectsStore.setState({ projects: [project], activeWorkspaceId: null, viewLive: true });
   useIdeThreadsStore.setState({ layout: "threads", selection: { projectId: "p1", sessionId: null }, projectOf: {}, seen: {}, archived: {} });
   useThreadChatStore.setState({ sessions: [session("s1", "Fix login"), session("s2", "Ship docs")],
     loadSessions: vi.fn().mockResolvedValue(undefined), loadCatalog: vi.fn().mockResolvedValue(undefined) });
@@ -41,7 +42,7 @@ afterEach(() => {
 });
 
 const flagMenu = (id: string) => {
-  fireEvent.contextMenu(screen.getByTestId(`thread-row-${id}`));
+  fireEvent.contextMenu(screen.getByTestId(`thread-recent-row-${id}`));
   return screen.getByTestId("thread-flag-menu");
 };
 

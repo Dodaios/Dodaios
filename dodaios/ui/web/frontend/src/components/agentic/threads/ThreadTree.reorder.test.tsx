@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
+import { useEventStore } from "@/store/events";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { ThreadTree } from "./ThreadTree";
@@ -60,7 +61,11 @@ function drag(source: string, target: string, before: boolean) {
 
 beforeEach(() => {
   localStorage.clear();
-  useIdeProjectsStore.setState({ projects: [project("p1"), project("p2")], activeWorkspaceId: null });
+  // These are about a project's own rows: its folder is open, the thread view is on screen,
+  // and the store holds the projects (the list reads them itself only while no view does).
+  localStorage.setItem("jarvis.ide.threadExpansion.v2", JSON.stringify({ p1: true, p2: true, p3: true }));
+  useEventStore.setState({ activeSection: "agentic-ide" });
+  useIdeProjectsStore.setState({ projects: [project("p1"), project("p2")], activeWorkspaceId: null, viewLive: true });
   useIdeThreadsStore.setState({
     layout: "threads", selection: { projectId: "p1", sessionId: null },
     projectOf: {}, seen: {}, archived: {}, threadOrder: {}, split: [],
@@ -105,7 +110,8 @@ it("leaves no-op drops and drops across projects alone", () => {
 
 it("moves a focused chat and restores activity order from the row menu", () => {
   render(<ThreadTree />);
-  fireEvent.keyDown(screen.getByRole("button", { name: "third" }), { altKey: true, key: "ArrowUp" });
+  // A thread takes a new place among its project's own rows; its row under "Recent" keeps the order of activity.
+  fireEvent.keyDown(within(screen.getByTestId("thread-project-p1")).getByRole("button", { name: "third" }), { altKey: true, key: "ArrowUp" });
   expect(rows()).toEqual(["first", "third", "second"]);
   fireEvent.contextMenu(screen.getByTestId("thread-row-third"));
   fireEvent.click(screen.getByRole("menuitem", { name: "Move up" }));

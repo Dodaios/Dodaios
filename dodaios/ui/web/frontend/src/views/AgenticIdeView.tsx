@@ -225,6 +225,12 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     void fetchIdeAgents(true).then((response) => setAgents(response.agents)).catch((error) => pushToast("error", (error as Error).message));
   }, [refresh, pushToast]);
 
+  // While this view is on screen it reads the project list itself; the sidebar reads it otherwise.
+  useEffect(() => {
+    useIdeProjectsStore.getState().setViewLive(onScreen);
+    return () => useIdeProjectsStore.getState().setViewLive(false);
+  }, [onScreen]);
+
   useEffect(() => {
     if (!onScreen) return;
     void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
@@ -306,7 +312,9 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   }, [pushToast, refresh]);
 
   useEffect(() => {
-    if (!action || handledAction.current === action.nonce) return;
+    // An action asked for before this view had read its projects waits for them
+    // (the sidebar can ask from any page, and the view then loads for it).
+    if (state === null || !action || handledAction.current === action.nonce) return;
     handledAction.current = action.nonce;
     if (action.kind === "connect-project") { setProjectDialog(true); return; }
     if (action.kind === "workspace-options") { if (action.workspaceId === session?.id) setOptionsOpen(true); return; }
@@ -330,7 +338,7 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       return;
     }
     void activateFromTree(action.workspaceId);
-  }, [action, activateFromTree, installed, projects, session?.id]);
+  }, [action, activateFromTree, installed, projects, session?.id, state === null]);
 
   const connect = async (projectPath: string, projectName?: string) => {
     if (!projectPath) throw new Error(t("ide_view.choose_folder"));

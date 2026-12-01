@@ -102,14 +102,15 @@ describe("NavRail", () => {
     act(() => useEventStore.setState({ activeSection: "mcps" }));
     renderRail();
     expect(screen.getByTestId("sidebar-shortcut-plugins").getAttribute("aria-current")).toBe("page");
-    expect(screen.getByTestId("sidebar-shortcut-chats").getAttribute("aria-current")).toBeNull();
+    expect(screen.getByTestId("sidebar-shortcut-dictation").getAttribute("aria-current")).toBeNull();
+    // The conversation is not a page of the rail: the assistant leads the list beside it.
+    expect(screen.queryByTestId("sidebar-shortcut-chats")).toBeNull();
   });
 
   test("Folio stands on the rail with the other pages, named, and opens its page", () => {
     renderRail();
     const ids = [...screen.getByTestId("sidebar-shortcuts").querySelectorAll("button")].map((button) => button.dataset.testid);
     expect(ids).toEqual([
-      "sidebar-shortcut-chats",
       "sidebar-search-row",
       "sidebar-shortcut-plugins",
       "sidebar-shortcut-dictation",

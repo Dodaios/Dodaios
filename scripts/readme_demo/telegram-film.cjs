@@ -238,10 +238,10 @@ const now = () => Date.now() / 1000;
     await page.goto(URL, { waitUntil: 'domcontentloaded' });
     await sleep(3000);
     await skipIntro(2500);
-    const rail = page.locator('[data-testid="sidebar-shortcut-chats"]:visible').first();
+    const rail = page.locator('[data-testid="sidebar-assistant"]:visible').first();
     if (await rail.isVisible().catch(() => false)) await rail.click();
     else {
-      const surface = page.locator('[data-testid="surface-dodaios"]:visible').first();
+      const surface = page.locator('[data-testid="sidebar-assistant"]:visible').first();
       if (await surface.isVisible().catch(() => false)) await surface.click();
     }
     await page.locator('[data-testid="composer-row"]').first().waitFor({ state: 'visible', timeout: 30000 });

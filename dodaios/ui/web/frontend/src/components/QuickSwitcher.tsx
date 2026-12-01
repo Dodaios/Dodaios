@@ -6,7 +6,7 @@
  * screen over a frosted panel, results directly underneath with the first one
  * already selected, the app still visible behind it (no dimming scrim). The
  * results themselves are `QuickSwitchList`, the same list the sidebar search
- * field drops down under itself (`InlineQuickSwitch`).
+ * field drops down under itself.
  *
  * Radix Dialog owns Escape, the focus trap and handing focus back to the pane
  * or field you came from.

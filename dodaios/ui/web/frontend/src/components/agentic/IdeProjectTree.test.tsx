@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IdeProjectTree, resetLauncherCacheForTests } from "./IdeProjectTree";
+import { useEventStore } from "@/store/events";
 import { useIdeProjectsStore } from "@/store/ideProjects";
+import { useIdeThreadsStore } from "@/store/ideThreads";
 import { IdeApiError, type IdeProject } from "@/lib/agenticIdeApi";
 import { ChatLibraryError } from "@/lib/chatLibraryApi";
 
@@ -95,8 +97,12 @@ it("opens the first new project and keeps its plus independent", () => {
   fireEvent.click(screen.getByRole("button", { name: "New workspace in App" }));
   expect(screen.queryByTestId("ide-workspace-p1-w1")).toBeNull();
   expect(useIdeProjectsStore.getState().action?.kind).toBe("new-workspace");
-  fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
-  expect(useIdeProjectsStore.getState().action?.kind).toBe("connect-project");
+  // Whatever the tree starts shows in the terminal grid, from any page.
+  expect(useIdeThreadsStore.getState().layout).toBe("grid");
+  expect(useEventStore.getState().activeSection).toBe("agentic-ide-classic");
+  // Connecting a folder and the voice bubble are rows of the list above this group.
+  expect(screen.queryByRole("button", { name: "Connect project" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Dodaios Live" })).toBeNull();
 });
 
 it("expands a manually collapsed project when its first workspace becomes active", () => {
@@ -153,7 +159,7 @@ it("marks a queued workspace before the active workspace changes", () => {
   expect(menu.className).toContain("group-hover/space:opacity-100");
 });
 
-it("gives every workspace row a ⋯ menu and dispatches Dodaios Live", () => {
+it("gives every workspace row a ⋯ menu", () => {
   const base = project();
   useIdeProjectsStore.setState({ projects: [{ ...base, workspaces: [...base.workspaces, { ...base.workspaces[0], id: "p1-w2", name: "Other" }] }] });
   render(<IdeProjectTree />);
@@ -162,8 +168,6 @@ it("gives every workspace row a ⋯ menu and dispatches Dodaios Live", () => {
   expect(screen.getByRole("menu", { name: "Workspace actions for Other" })).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Workspace actions for Other" }));
   expect(screen.queryByRole("menu")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Dodaios Live" }));
-  expect(useIdeProjectsStore.getState().action?.kind).toBe("toggle-voice");
 });
 
 it("pins and renames via the project API, then requests a guarded refresh", async () => {

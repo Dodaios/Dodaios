@@ -8,7 +8,7 @@ order: 4
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-01
 phase: "-"
 audience: end-user
 tags: [desktop-app, navigation, chats, agents, tools, settings, help]
@@ -24,10 +24,18 @@ tabs instead of separate sidebar entries.
 
 ## Read the Shared App Frame
 
-The sidebar shows your assistant name and voice state: **Starting**, **Voice
-starting**, **Ready**, **Listening**, **Thinking**, **Speaking**, **Error**, or
-**Offline**. The box below follows the latest transcript. Text can work while
-voice warms.
+The sidebar is the same on every page. Its first row is your assistant, with
+the name you gave it and its voice state: **Starting**, **Voice starting**,
+**Ready**, **Listening**, **Thinking**, **Speaking**, **Error**, or
+**Offline**. A dot on its face shows the state at a glance. Text can work
+while voice warms.
+
+Below the assistant the sidebar lists your coding chats: **Pinned**,
+**Projects**, **Recent**, and the **Terminals** group. Select the assistant to
+open its conversation, or a chat to open that coding session. Only the main
+area changes. A spinner marks a session that is working, and a blue dot marks
+one with something new. Sessions, terminals, and calls keep running when you
+select another row, and text you have not sent stays in its chat.
 
 The Agents area, personal instructions file, and Voice hub adapt to your chosen
 name. This guide calls them **Agents**, **Instructions**, and **Voice**.
@@ -36,8 +44,8 @@ The bottom card shows the realtime voice provider and model. Select it to open
 **API Keys**; during a call it follows the provider actually serving the
 session.
 
-Drag the sidebar divider to resize it. When it becomes an icon rail, hover for
-labels; double-click the divider to restore its width.
+Drag the sidebar divider to resize the list. Dragged shut, only the icon rail
+remains: hover for labels, and double-click the divider to restore the list.
 
 The top bar provides **Restart** and, when available, an update action. Restart
 needs confirmation and warns about active missions. Unlike navigation, it can
@@ -142,7 +150,7 @@ These checks do not send a provider request or change a setting.
 
 | What you see | What it means | What to do |
 |---|---|---|
-| Sidebar labels disappeared | The sidebar snapped to its icon rail | Hover for labels, drag the divider right, or double-click it. |
+| The chat list disappeared | The sidebar's list was dragged shut and only the icon rail remains | Drag the divider right, or double-click it. |
 | **Voice starting** remains for a long time | The local service is connected, but voice did not finish warming | Keep using text; open Settings for device status, then restart if it never becomes ready. |
 | **Offline** | The window lost its local backend connection | Wait briefly, then use the confirmed **Restart** action or reopen the app. |
 | A feature is missing from the sidebar | It may now be a tab in Voice, Extensions, CLI, API Keys, or Settings | Open the matching consolidated hub and inspect its top tabs. |

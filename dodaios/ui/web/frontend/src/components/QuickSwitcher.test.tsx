@@ -168,7 +168,7 @@ describe("QuickSwitcher", () => {
       fireEvent.change(screen.getByTestId("quick-switcher-input"), { target: { value: "mobile pages" } });
       const row = await screen.findByTestId("quick-switch-pane-ws-2-codex-3");
       fireEvent.click(row);
-      expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+      expect(useEventStore.getState().activeSection).toBe("agentic-ide-classic");
       expect(useIdeProjectsStore.getState().action).toMatchObject({
         kind: "activate-workspace",
         workspaceId: "ws-2",

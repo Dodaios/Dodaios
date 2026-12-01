@@ -9,6 +9,7 @@ import { useAssistantNameSeed } from "@/hooks/useAssistantNameSeed";
 import { useCodingMode } from "@/hooks/useCodingMode";
 import { useFileDropGuard } from "@/hooks/useFileDropGuard";
 import { useSectionUrlMemory } from "@/hooks/useSectionUrlMemory";
+import { useGridSectionLayout } from "@/components/agentic/threads/openCodingThread";
 import { useSocietyWarmup } from "@/hooks/useSocietyWarmup";
 import {
   Sidebar,
@@ -18,7 +19,6 @@ import {
 } from "@/components/layout/Sidebar";
 import { PaneResizer } from "@/components/layout/PaneResizer";
 import { NodePeekHost } from "@/components/nodes/peek/NodePeekHost";
-import { IDE_SECTIONS } from "@/lib/ideSections";
 import { useResizablePane } from "@/hooks/useResizablePane";
 import { TopBar } from "@/components/layout/TopBar";
 import { InputIsolationBanner } from "@/components/layout/InputIsolationBanner";
@@ -188,6 +188,8 @@ export default function App() {
    * reload carries over. See hooks/useSectionUrlMemory.
    */
   useSectionUrlMemory();
+  // The grid's own section id (an older link, a reload on the grid) shows the grid.
+  useGridSectionLayout();
   // The Agents section opens with its roster and teams already loaded.
   useSocietyWarmup();
 
@@ -204,18 +206,18 @@ export default function App() {
   useEffect(() => installDictationFocusTracker(), []);
 
   /*
-   * The sidebar is draggable, app-wide.
+   * The sidebar's list is draggable, on every page.
    *
-   * It matters most in the Agentic IDE — every pixel taken from the nav is a
+   * It matters most over a coding thread — every pixel taken from the list is a
    * pixel of agent output — but the seam belongs to the shell rather than to
-   * one view: a width that snapped back the moment you left the IDE would be a
-   * different bug.
+   * one view: the sidebar is the same on every page, so its width is too.
    *
-   * The lower bound is the icon RAIL, not the narrowest width labels survive at.
-   * Stopping at 200 px meant a workspace of a dozen terminals still gave a fifth
-   * of the window to a nav list nobody was reading; the sidebar now collapses to
-   * its icons instead (see `SIDEBAR_RAIL_AT_WIDTH`), and a double-click on the
-   * seam brings the designed width back (`SIDEBAR_DEFAULT_WIDTH`).
+   * The lower bound is no list at all, not the narrowest width labels survive
+   * at. Stopping at 200 px meant a workspace of a dozen terminals still gave a
+   * fifth of the window to a list nobody was reading; dragged past
+   * `SIDEBAR_RAIL_AT_WIDTH` the list folds away and the rail of icons stands
+   * alone, and a double-click on the seam brings the designed width back
+   * (`SIDEBAR_DEFAULT_WIDTH`).
    */
   const sidebar = useResizablePane({
     storageKey: SIDEBAR_WIDTH_STORAGE_KEY,
@@ -225,11 +227,10 @@ export default function App() {
   });
 
   /*
-   * The sidebar starts EXPANDED (2026-08-23 — it used to start as the icon
-   * rail). The front page's own controls live in it now: the Voice | Chat
-   * switch, "New chat", the recent runs and chats. A rail would hide the one
-   * switch the page is built around. A rail left by an earlier version is
-   * still honored until the seam is dragged.
+   * The sidebar starts EXPANDED: the assistant, the projects and the chats
+   * are its list, and a rail alone would hide all of them. A list folded away
+   * on purpose (a thread's maximize button) stays so until the seam is
+   * dragged or the button is pressed again.
    *
    * Persisted separately from the drag width on purpose: expanding restores the
    * column the user sized, not the designed default. A storage read that throws
@@ -325,19 +326,16 @@ export default function App() {
             collapsed={navCollapsed}
           />
 
-          {/* Only the IDE's column has a width to drag: beside the conversation
-              the sidebar is a rail of icons at one fixed width. */}
-          {IDE_SECTIONS.includes(activeSection) && (
-            <PaneResizer
-              showLine={false}
-              orientation="vertical"
-              onPointerDown={startSidebarResize}
-              onDoubleClick={sidebar.reset}
-              onNudge={sidebar.nudge}
-              active={sidebar.isResizing}
-              title={t("sidebar.resize_hint")}
-            />
-          )}
+          {/* The seam between the sidebar's list and the main area, on every page. */}
+          <PaneResizer
+            showLine={false}
+            orientation="vertical"
+            onPointerDown={startSidebarResize}
+            onDoubleClick={sidebar.reset}
+            onNudge={sidebar.nudge}
+            active={sidebar.isResizing}
+            title={t("sidebar.resize_hint")}
+          />
         </>
       )}
 

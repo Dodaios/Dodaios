@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TopBar } from "./TopBar";
 import { useEventStore } from "@/store/events";
+import { useAssistantPanelStore } from "@/store/assistantPanel";
+import { useHomeStore } from "@/store/home";
 import { resetSectionHistory } from "@/hooks/useSectionHistory";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeThreadsStore } from "@/store/ideThreads";
@@ -171,22 +173,65 @@ describe("TopBar caption on every section", () => {
   });
 });
 
-describe("TopBar place switch", () => {
-  afterEach(() => cleanup());
+describe("TopBar carries no place switch", () => {
+  afterEach(() => {
+    cleanup();
+    useEventStore.setState({ activeSection: "chats", solo: false });
+  });
 
-  it("centres Dodaios / IDE in the caption on every section", () => {
+  it("offers no Dodaios / IDE switch on any section: the sidebar picks what the main area shows", () => {
     for (const section of ["chats", "agentic-ide", "dictation"] as const) {
       useEventStore.setState({ activeSection: section });
       render(<TopBar />);
-      expect(screen.getByTestId("surface-switch")).toBeTruthy();
+      expect(screen.queryByTestId("surface-switch")).toBeNull();
+      expect(screen.queryByTestId("surface-dodaios")).toBeNull();
+      expect(screen.queryByTestId("surface-ide")).toBeNull();
       expect(screen.queryByTestId("ide-layout-switch")).toBeNull();
       cleanup();
     }
   });
+});
 
-  it("is not offered in a tool window, which shows one view only", () => {
-    useEventStore.setState({ activeSection: "chats", solo: true });
+describe("TopBar assistant panel toggle", () => {
+  beforeEach(() => {
+    useEventStore.setState({ activeSection: "chats", solo: false });
+    useHomeStore.setState({ agentChatId: null });
+    useAssistantPanelStore.setState({ open: true });
+  });
+  afterEach(() => {
+    cleanup();
+    useAssistantPanelStore.setState({ open: true });
+    useHomeStore.setState({ agentChatId: null });
+  });
+
+  it("shuts and opens the assistant's panel from the caption, where the thread's side panel has its button", () => {
     render(<TopBar />);
-    expect(screen.queryByTestId("surface-switch")).toBeNull();
+    const toggle = screen.getByTestId("assistant-panel-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(useAssistantPanelStore.getState().open).toBe(false);
+    expect(screen.getByTestId("assistant-panel-toggle").getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(screen.getByTestId("assistant-panel-toggle"));
+    expect(useAssistantPanelStore.getState().open).toBe(true);
+    // The coding thread's toggles belong to the coding thread.
+    expect(screen.queryByTestId("ide-side-panel-toggle")).toBeNull();
+  });
+
+  it("gives its place to the thread's toggles over a coding thread, and stands on no other page", () => {
+    useEventStore.setState({ activeSection: "agentic-ide" });
+    render(<TopBar />);
+    expect(screen.queryByTestId("assistant-panel-toggle")).toBeNull();
+    expect(screen.getByTestId("ide-side-panel-toggle")).toBeTruthy();
+    cleanup();
+    useEventStore.setState({ activeSection: "visualization" });
+    render(<TopBar />);
+    expect(screen.queryByTestId("assistant-panel-toggle")).toBeNull();
+    expect(screen.queryByTestId("ide-side-panel-toggle")).toBeNull();
+  });
+
+  it("is not offered beside an agent's own chat, which has no panel", () => {
+    useHomeStore.setState({ agentChatId: "agent-1" });
+    render(<TopBar />);
+    expect(screen.queryByTestId("assistant-panel-toggle")).toBeNull();
   });
 });
