@@ -16,11 +16,20 @@ from dodaios.agent_chat.store import (
     DEFAULT_SURFACE,
     AgentChatSession,
 )
+from dodaios.agent_chat.tool_context import note_input
 
 if TYPE_CHECKING:
     from dodaios.agent_chat.service_parts._host_state import AgentChatHostState as _HostBase
 else:
     _HostBase = object
+
+
+def _note_order(session_id: str, turn_id: str) -> None:
+    """A steered message is a new order, unless the watchdog only nudged the turn."""
+    from dodaios.safety.reversibility import unattended_origin
+
+    if unattended_origin(None) != "watchdog":
+        note_input(session_id, turn_id)
 
 
 class SessionsMixin(_HostBase):
@@ -176,6 +185,7 @@ class SessionsMixin(_HostBase):
         if not attached:
             if not await writer(body):
                 return False
+            _note_order(session_id, turn_id)
             await self._emit(
                 session_id,
                 _s.make_event("user_message", {"text": body, "turn_id": turn_id, "steered": True}),
@@ -192,6 +202,7 @@ class SessionsMixin(_HostBase):
         prompt = _s.chat_attachments.compose(body, attached)
         if self._steerers.get(session_id) is not entry or not await writer(prompt, images):
             return False
+        _note_order(session_id, turn_id)
         await self._emit(
             session_id,
             _s.make_event(

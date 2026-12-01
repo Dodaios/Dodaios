@@ -334,7 +334,7 @@ async def test_every_created_agent_keeps_its_own_delivery(rig, runnable):
     assert len(rig[2].calls) == 2
 
 
-async def test_a_workspace_and_single_agents_still_do_not_mix_in_one_request(rig, runnable):
+async def test_a_task_given_out_in_a_folder_does_not_also_open_it_as_a_workspace(rig, runnable):
     tool = WorkspaceOrchestrationTool(rig[0])
     project = next(
         p for p in rig[0].graph()["projects"] if p["name"] == "Personal Jarvis"

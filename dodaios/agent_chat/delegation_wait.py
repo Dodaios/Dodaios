@@ -24,6 +24,7 @@ from typing import Any
 from dodaios.core.delegated_work import DelegatedWork, collect_delegated_work
 
 from .events import make_event
+from .tool_context import note_input
 
 log = logging.getLogger(__name__)
 POLL_SECONDS = 2.0
@@ -404,6 +405,7 @@ async def run_with_delegates(service: Any, handle: Any, prompt: str, run_attempt
                 gate.finish["payload"].update(status="error", error="delegation_continuation_limit")
                 break
             prompt = continuation_prompt(rows, original)
+            note_input(handle.session.session_id, handle.turn_id)
             stored = service.store.get_session(handle.session.session_id)
             active = replace(
                 active,
