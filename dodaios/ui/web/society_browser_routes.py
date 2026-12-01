@@ -373,9 +373,12 @@ async def _serve_live_browser(websocket: WebSocket, agent_id: str | None) -> Non
     if agent is None:
         await websocket.close(code=4404)
         return
+    await _stream_browser(websocket, rt.browser.live, agent)
+
+
+async def _stream_browser(websocket: WebSocket, live: Any, agent: Any) -> None:
     await websocket.accept()
     owner = uuid4().hex
-    live = rt.browser.live
     session = None
     queue = None
     sender = None
@@ -457,7 +460,7 @@ async def _serve_live_browser(websocket: WebSocket, agent_id: str | None) -> Non
                 # Invalid controls are visibly rejected without closing a healthy stream.
                 await send({"kind": "control", "ok": False, "error": str(exc)[:500]})
     except Exception as exc:
-        log.debug("Browser view disconnected for %s", agent_id, exc_info=True)
+        log.debug("Browser view disconnected for %s", agent.agent_id, exc_info=True)
         with contextlib.suppress(Exception):
             if session is None:
                 payload = {
