@@ -2,10 +2,11 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw } from "lucide-react";
 import { useT } from "@/i18n";
 import { openExternalUrl } from "@/lib/openExternal";
+import { BrandedSelect } from "@/components/ui/select";
 import { BrowserCanvas } from "@/components/society/card/BrowserCanvas";
 import { useBrowserView } from "@/components/society/card/useBrowserView";
 import { SidePanelOnScreen } from "../sidePanelOnScreen";
-import { browserFrameSandbox, isLocalBrowserAddress, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
+import { browserFrameSandbox, isLocalBrowserAddress, localPreviewUrl, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
 import { pageSizeFor, useOnScreen, useSettledSize } from "./browserViewport";
 import { useIdeBrowserLinkStore } from "./ideBrowserLinks";
 
@@ -14,7 +15,8 @@ const button = "shrink-0 rounded-md p-1.5 hover:bg-secondary disabled:opacity-40
 
 function restoredAddress() {
   try {
-    return localStorage.getItem(URL_KEY) || "";
+    const value = localStorage.getItem(URL_KEY) || "";
+    return /^https?:\/\//i.test(value) ? value : "";
   } catch {
     return "";
   }
@@ -40,7 +42,8 @@ export function BrowserTab() {
   const [reloadId, setReloadId] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const stage = useRef<HTMLDivElement>(null);
-  const local = isLocalBrowserAddress(url);
+  const localPage = localPreviewUrl(url);
+  const local = localPage !== null;
   const visible = useOnScreen(stage);
   const active = useContext(SidePanelOnScreen);
   const { state, canvas, control, repaint } = useBrowserView("ide-browser-panel", active && visible && !!url && !local, true);
@@ -114,9 +117,10 @@ export function BrowserTab() {
       <button type="button" className={button} disabled={!url} aria-label={t("ide_side_panel.browser.open_external")}
         onClick={() => void openExternalUrl(local ? url : state.url || url)}><ExternalLink size={15} /></button>
     </form>
-    {!local && state.tabs.length > 1 && <select value={state.target} aria-label={title} onChange={(event) => control("tab", { target: event.target.value })}>
-      {state.tabs.map((tab) => <option key={tab.id} value={tab.id}>{tab.url}</option>)}
-    </select>}
+    {!local && state.tabs.length > 1 && <BrandedSelect value={state.target}
+      ariaLabel={t("society.browser_live.tabs")} disabled={!state.manual}
+      options={state.tabs.map((tab) => ({ value: tab.id, label: tab.url || "about:blank" }))}
+      onValueChange={(target) => control("tab", { target })} />}
     {!local && state.dialog && <div role="alert" className="flex items-center gap-2 p-2 text-sm">
       {state.dialog.message}
       <button onClick={() => control("dialog", { accept: true })}>{t("agent_browser.allow")}</button>
@@ -124,8 +128,8 @@ export function BrowserTab() {
     </div>}
     {!local && state.error && <p role="alert" className="p-2 text-sm">{state.error}</p>}
     <div ref={stage} className="relative min-h-0 flex-1 overflow-hidden">
-      {local ? <iframe key={reloadId} src={url} data-testid="ide-browser-frame" title={title}
-        className="h-full w-full border-0 bg-white" sandbox={browserFrameSandbox(url)} referrerPolicy="no-referrer" />
+      {localPage ? <iframe key={reloadId} src={localPage} data-testid="ide-browser-frame" title={title}
+        className="h-full w-full border-0 bg-white" sandbox={browserFrameSandbox(localPage)} referrerPolicy="no-referrer" />
         : url ? <div data-testid="ide-browser-live" className="h-full w-full">
           <BrowserCanvas canvas={canvas} control={control} state={state} live scrollOnHover ariaLabel={title} repaint={repaint} />
           {!state.ready && <div role="status" className="absolute inset-0 grid place-items-center bg-background text-sm text-muted-foreground">

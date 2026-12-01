@@ -21,10 +21,14 @@ beforeEach(() => {
   view.hook.mockClear();
   useIdeBrowserLinkStore.setState({ pending: null });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 it("opens a queued IDE link exactly once in the dedicated browser without Chrome setup", async () => {
   localStorage.setItem("jarvis.agenticIde.browserBuiltin.v1", "1");
+  vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
   await openLinkInIdeBrowser("https://example.com/");
   render(<BrowserTab />);
   expect(view.hook).toHaveBeenCalledWith("ide-browser-panel", true, true);

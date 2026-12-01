@@ -1,5 +1,6 @@
 import { create } from "zustand";
 
+import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
 import { openExternalUrl } from "@/lib/openExternal";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 
@@ -37,7 +38,7 @@ function isWebAddress(url: string): boolean {
 
 export async function openLinkInIdeBrowser(url: string): Promise<boolean> {
   if (!url) return false;
-  if (!isWebAddress(url)) {
+  if (!hasEmbeddedDesktopBridge() || !isWebAddress(url)) {
     return openExternalUrl(url);
   }
   useIdeBrowserLinkStore.getState().request(url);

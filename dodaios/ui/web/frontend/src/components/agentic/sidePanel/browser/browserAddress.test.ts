@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { browserFrameSandbox, normalizeBrowserAddress, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
+import { browserFrameSandbox, localPreviewUrl, normalizeBrowserAddress, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
 
 describe("normalizeBrowserAddress", () => {
   it("sends bare ports and local hosts over http", () => {
@@ -73,5 +73,17 @@ describe("browserFrameSandbox", () => {
       expect(tokens).not.toContain("allow-same-origin");
       expect(tokens).toContain("allow-scripts");
     }
+  });
+});
+
+describe("localPreviewUrl", () => {
+  it("preserves the port, path and fragment of loopback web previews", () => {
+    expect(localPreviewUrl("https://[::1]:8443/app?q=1#item")).toBe("https://[::1]:8443/app?q=1#item");
+  });
+
+  it("accepts only local HTTP and HTTPS documents", () => {
+    expect(localPreviewUrl("file://localhost/example")).toBeNull();
+    expect(localPreviewUrl("https://example.com/")).toBeNull();
+    expect(localPreviewUrl("localhost:5000")).toBeNull();
   });
 });

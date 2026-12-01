@@ -75,13 +75,22 @@ export function wordFromBrokenAddress(url: string): string | null {
 }
 
 /** A local address (a dev server on this machine): no site policy to ask about. */
-export function isLocalBrowserAddress(url: string): boolean {
+export function localPreviewUrl(raw: string): string | null {
   try {
-    const { hostname } = new URL(url);
-    return /^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/i.test(hostname);
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    const host = url.hostname;
+    if (!/^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/.test(host)) return null;
+    const port = url.port ? ":" + url.port : "";
+    const path = host + port + url.pathname + url.search + url.hash;
+    return url.protocol === "https:" ? "https://" + path : "http://" + path;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isLocalBrowserAddress(url: string): boolean {
+  return localPreviewUrl(url) !== null;
 }
 
 const FRAME_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals allow-downloads";
