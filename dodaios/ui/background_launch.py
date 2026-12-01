@@ -14,7 +14,7 @@ from typing import Any
 from loguru import logger
 
 from dodaios.core.background_service import (
-    _source_root,
+    source_root,
     clear_handover_request,
     keep_running_enabled,
     service_command,
@@ -78,7 +78,7 @@ def spawn_service(
         from dodaios.core.instance import current_instance
         from dodaios.ui.relauncher import fresh_user_env, restart_workdir, spawn_detached
 
-        cwd = restart_workdir(_source_root())
+        cwd = restart_workdir(source_root())
         env = current_instance().environ(fresh_user_env())
         env["PYTHONIOENCODING"] = "utf-8"
         argv = service_command(after_pid=after_pid, persistent=persistent, port=port)

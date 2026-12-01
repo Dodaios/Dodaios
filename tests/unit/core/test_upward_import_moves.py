@@ -251,7 +251,7 @@ def test_service_starts_detached_on_posix(spawn_env, monkeypatch: pytest.MonkeyP
     assert argv == bg.service_command(after_pid=7, persistent=True, port=9)
     assert cwd == "/work"
     assert env["BASE"] == "1" and env["PYTHONIOENCODING"] == "utf-8"
-    assert spawn_env["root"] == bg._source_root()
+    assert spawn_env["root"] == bg.source_root()
 
 
 def test_service_start_failure_is_reported_not_raised(

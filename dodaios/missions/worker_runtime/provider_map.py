@@ -23,15 +23,16 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final
 
-from dodaios.core.worker_provider_slugs import (
-    ANTIGRAVITY_SUBAGENT_CANONICAL,
-    ANTIGRAVITY_SUBAGENT_SLUGS,
-    CODEX_SUBAGENT_CANONICAL,
-    CODEX_SUBAGENT_SLUGS,
-    GROK_BUILD_SUBAGENT_CANONICAL,
-    GROK_BUILD_SUBAGENT_SLUGS,
-    canonical_worker_provider,
-)
+from dodaios.core import worker_provider_slugs as _slugs
+
+# Defined in core (dodaios.core.worker_provider_slugs); bound here to keep this module's names.
+CODEX_SUBAGENT_SLUGS: Final[frozenset[str]] = _slugs.CODEX_SUBAGENT_SLUGS
+CODEX_SUBAGENT_CANONICAL: Final[str] = _slugs.CODEX_SUBAGENT_CANONICAL
+ANTIGRAVITY_SUBAGENT_SLUGS: Final[frozenset[str]] = _slugs.ANTIGRAVITY_SUBAGENT_SLUGS
+ANTIGRAVITY_SUBAGENT_CANONICAL: Final[str] = _slugs.ANTIGRAVITY_SUBAGENT_CANONICAL
+GROK_BUILD_SUBAGENT_SLUGS: Final[frozenset[str]] = _slugs.GROK_BUILD_SUBAGENT_SLUGS
+GROK_BUILD_SUBAGENT_CANONICAL: Final[str] = _slugs.GROK_BUILD_SUBAGENT_CANONICAL
+canonical_worker_provider = _slugs.canonical_worker_provider
 
 __all__ = [
     "ProviderMapping",

@@ -293,7 +293,7 @@ def handover_requested(*, now: Callable[[], float] = time.time) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _source_root() -> str:
+def source_root() -> str:
     import dodaios
 
     return str(Path(dodaios.__file__).resolve().parent.parent)

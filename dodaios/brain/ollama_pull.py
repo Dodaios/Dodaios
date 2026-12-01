@@ -35,9 +35,13 @@ from typing import Any, Literal
 
 import httpx
 
-from dodaios.core.ollama_endpoint import CLIENT_TIMEOUT, server_root
+from dodaios.core import ollama_endpoint as _endpoint
+from dodaios.core.ollama_endpoint import CLIENT_TIMEOUT
 
 log = logging.getLogger(__name__)
+
+#: The configured server root. It is defined in core; bound here so this module keeps its name.
+server_root = _endpoint.server_root
 
 PullState = Literal["idle", "running", "done", "error"]
 
