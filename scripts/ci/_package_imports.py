@@ -7,7 +7,7 @@ Everything is ``ast``: the app is never imported. Rules of the scan:
 * ``if TYPE_CHECKING`` bodies and test files are left out;
 * module-level imports (top level, class bodies, ``try``/``if`` blocks) and
   function-level imports are kept apart;
-* a file that cannot be read, decoded or parsed raises ``RuntimeError``: the gate
+* a file that cannot be read, decoded or parsed (``_ratchet.parse``) raises ``RuntimeError``: the gate
   must fail loudly, never skip a file;
 * a private segment is one that starts with an underscore and is not a dunder.
 """
@@ -77,16 +77,14 @@ def known_modules(root: Path) -> set[str]:
 
 
 def parse_strict(path: Path, root: Path) -> ast.Module:
-    """Parse a file, tolerating a BOM; raise ``RuntimeError`` on anything else."""
-    shown = path.relative_to(root).as_posix()
+    """Parse a file with ``_ratchet.parse``; any failure names it relative to ``root``."""
     try:
-        text = path.read_bytes().decode("utf-8-sig")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise RuntimeError(f"{shown} cannot be read as UTF-8 ({exc}).") from exc
-    try:
-        return ast.parse(text)
-    except (SyntaxError, ValueError) as exc:
-        raise RuntimeError(f"{shown} cannot be parsed ({exc}).") from exc
+        tree = r.parse(path)
+    except RuntimeError as exc:
+        shown = path.relative_to(root).as_posix()
+        raise RuntimeError(f"{shown} cannot be parsed ({exc.__cause__!r}).") from exc
+    assert isinstance(tree, ast.Module)
+    return tree
 
 
 def _absolute(node: ast.ImportFrom, module: str, is_pkg: bool) -> str:

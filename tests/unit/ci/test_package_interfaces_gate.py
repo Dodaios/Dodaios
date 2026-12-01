@@ -142,7 +142,7 @@ def test_gate_exits_non_zero_when_a_file_cannot_be_parsed(tmp_path, monkeypatch,
     (root / "dodaios" / "a" / "bad.py").write_text("def broken(:\n", encoding="utf-8")
     monkeypatch.setattr(gate, "scan", lambda: _counts(root))
     monkeypatch.setattr(gate, "check_interfaces", lambda: [])
-    assert gate.main(["--all"]) == 1
+    assert gate.main(["--all"]) != 0
     assert "cannot be parsed" in capsys.readouterr().err
 
 

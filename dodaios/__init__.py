@@ -2,7 +2,35 @@
 
 __version__ = "5.7.0"
 
-import os as _os
+# Helpers for a package's PEP 562 lazy exports (``dodaios/<pkg>/__init__.py``).
+# They live here, not in a module of their own, because ``dodaios`` is always
+# loaded: ``import dodaios.<pkg>`` then loads no extra module.
+
+
+def lazy_attr(package: str, table: dict[str, str], name: str) -> object:
+    """Body of a package ``__getattr__``: ``table`` maps an exported name to the
+    submodule (relative to ``package``) that defines it.
+
+    The value is looked up again on every call and never stored on the package,
+    so a test that patches the source module is seen and nothing keeps a stale
+    object. A submodule is never listed here: the import system sets it itself.
+    """
+    module = table.get(name)
+    if module is None:
+        raise AttributeError(f"module {package!r} has no attribute {name!r}")
+    import importlib
+
+    return getattr(importlib.import_module(f"{package}.{module}"), name)
+
+
+def lazy_names(package: str, table: dict[str, str]) -> list[str]:
+    """Body of a package ``__dir__``: what is loaded plus the lazy exports."""
+    import sys
+
+    return sorted({*vars(sys.modules[package]), *table})
+
+
+import os as _os  # noqa: E402
 
 # loguru's "diagnose" mode prints every local variable of every frame in a
 # logged traceback, tokens and API keys included, and it is on by default for
