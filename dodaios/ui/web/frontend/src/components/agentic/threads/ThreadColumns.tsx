@@ -5,6 +5,7 @@ import { useTeamThreads } from "@/lib/teamThreadsApi";
 import { cn } from "@/lib/utils";
 import { createAgentChatStore } from "@/store/agentChat";
 import { MAX_THREAD_COLUMNS, threadColumns, useIdeThreadsStore, type SplitThread, type ThreadColumn } from "@/store/ideThreads";
+import { PaneColumn } from "./PaneColumn";
 import { ThreadView } from "./ThreadView";
 import {
   THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, ThreadChatContext, draggedThread, setDraggedThread, threadTitle, useThreadChatStore,
@@ -21,12 +22,23 @@ interface DropSpot {
  * thread dragged from the sidebar onto it opens in its own column next to it,
  * left or right of the column it is dropped on. Each side column has its own
  * chat store, so every column holds its own live conversation and composer.
+ *
+ * A terminal agent picked on the Agents board shows over the main column's
+ * thread. The thread stays mounted and laid out underneath, so its draft and
+ * its place in the conversation are there again when the agent is closed.
  */
-export function ThreadColumns({ onScreen }: { onScreen: boolean }) {
+export function ThreadColumns({ onScreen, covered = false, appearance }: {
+  onScreen: boolean;
+  /** A maximized side panel lies over the columns: a terminal must not size itself to what is left. */
+  covered?: boolean;
+  /** The terminals' own light or dark look; absent, the app's theme. */
+  appearance?: "light" | "dark";
+}) {
   const t = useT();
   const split = useIdeThreadsStore((state) => state.split);
   const mainAt = useIdeThreadsStore((state) => state.mainAt);
   const selection = useIdeThreadsStore((state) => state.selection);
+  const pane = useIdeThreadsStore((state) => state.pane);
   const placeColumn = useIdeThreadsStore((state) => state.placeColumn);
   const columns = useMemo(() => threadColumns(split, mainAt), [split, mainAt]);
   const [spot, setSpot] = useState<DropSpot | null>(null);
@@ -91,9 +103,12 @@ export function ThreadColumns({ onScreen }: { onScreen: boolean }) {
     {columns.map((column, index) => <div key={column?.sessionId ?? "main"} data-thread-column
       data-testid={column ? `thread-column-${column.sessionId}` : "thread-column-main"}
       className={cn("relative flex h-full min-w-[300px] flex-1 basis-0 flex-col", index > 0 && "border-l border-border")}>
-      {multi && <ColumnHeader column={column} />}
-      <div className="min-h-0 flex-1">
-        {column ? <SideColumn thread={column} onScreen={onScreen} /> : <ThreadView onScreen={onScreen} />}
+      {/* An agent in the main column brings its own title bar. */}
+      {multi && (column || !pane) && <ColumnHeader column={column} />}
+      <div className="relative min-h-0 flex-1">
+        {column ? <SideColumn thread={column} onScreen={onScreen} />
+        : <div className={cn("h-full", pane && "invisible")}><ThreadView onScreen={onScreen && !pane} /></div>}
+        {!column && pane && <div className="absolute inset-0 z-20"><PaneColumn pane={pane} onScreen={onScreen && !covered} appearance={appearance} /></div>}
       </div>
       {spot?.cell === index && <div aria-hidden className={cn(
         "pointer-events-none absolute inset-y-1 z-30 flex items-center justify-center rounded-lg border-2 border-primary/60 bg-primary/10",

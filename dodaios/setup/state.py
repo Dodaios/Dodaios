@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import secrets
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -75,7 +76,7 @@ def setup_complete_marker_path(path: Path | None = None) -> Path:
     """Location of the legacy ``.setup-complete`` marker.
 
     Lives next to the setup-state file (the ``data/`` dir) so the fast-boot
-    onboarding path and ``dodaios.core.config.is_first_run`` agree on ONE file
+    onboarding path and ``is_first_run`` below agree on ONE file
     without importing the heavy config module. ``path`` is the state-file
     override used by tests.
     """
@@ -93,6 +94,15 @@ def write_setup_complete_marker(content: str, path: Path | None = None) -> None:
     target = setup_complete_marker_path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
+
+
+def is_first_run() -> bool:
+    """True when the legacy ``.setup-complete`` marker is absent (not in-app onboarding)."""
+    return not setup_complete_marker_exists()
+
+
+def mark_setup_complete() -> None:
+    write_setup_complete_marker(f"Setup completed on Python {sys.version.split()[0]}\n")
 
 
 def remove_setup_complete_marker(path: Path | None = None) -> bool:

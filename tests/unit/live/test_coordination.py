@@ -8,6 +8,7 @@ import re
 from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.live_config import LiveConfig
 from dodaios.live import native
+from dodaios.live.config import build_session_config
 from dodaios.live.coordination import (
     NAMED_TOOLS,
     ON_SCREEN_RULE,
@@ -36,8 +37,10 @@ def test_the_rules_spell_out_the_argument_a_small_model_has_to_pass():
 
 
 def _wire(**profile) -> dict:
-    return LiveConfig(configured=True, backend_model="chosen-model", **profile).session_config(
-        language="en", tools=[]
+    return build_session_config(
+        LiveConfig(configured=True, backend_model="chosen-model", **profile),
+        language="en",
+        tools=[],
     )
 
 
@@ -119,8 +122,8 @@ def test_every_live_engine_is_told_how_to_talk():
 def test_one_misheard_utterance_does_not_move_the_call_to_another_language():
     from dodaios.live.coordination import LANGUAGE_RULE_AUTO
 
-    wire = LiveConfig(configured=True, backend_model="chosen-model").session_config(
-        language="auto", tools=[]
+    wire = build_session_config(
+        LiveConfig(configured=True, backend_model="chosen-model"), language="auto", tools=[]
     )
     assert LANGUAGE_RULE_AUTO in wire["instructions"]
     assert "does not change it" in LANGUAGE_RULE_AUTO

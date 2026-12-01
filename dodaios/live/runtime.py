@@ -166,6 +166,7 @@ async def run_browser_call(
     input_buffer: Any = None,
     session_id: str = "",
     outcome: dict[str, str] | None = None,
+    ringback_volume: float = 0.0,
 ) -> str:
     """Wake hands media to the WebView; the desktop never feeds speaker echo back.
 
@@ -214,7 +215,9 @@ async def run_browser_call(
             return "hotkey"
         if input_buffer is not None and session_id:
             startup.offer(session_id, input_buffer)
-        await bus.publish(BrowserVoiceRequested(action="start", request_id=request_id))
+        await bus.publish(BrowserVoiceRequested(
+            action="start", request_id=request_id, ringback_volume=ringback_volume,
+        ))
         # UI permission and device setup can take time. No idle billed connection.
         async with asyncio.timeout(timeout_s):
             while (not pending.registered and not own_sessions()

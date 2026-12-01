@@ -235,7 +235,7 @@ class SendMixin(_HostBase):
             session = await self.bind_society_session(session_id, routine_run=routine_run)
         selected_runner = None
         if session.surface == "jarvis":
-            from dodaios.core.task_agent import subscription_seat_off_loop
+            from dodaios.brain.task_seats import subscription_seat_off_loop
 
             # The saved chat pick is authoritative. Global worker preferences
             # supply defaults when creating chats, never replace a user's

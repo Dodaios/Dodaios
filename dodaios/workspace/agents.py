@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from dodaios.clis.prober import CliStatusProber
 from dodaios.clis.spec import AuthConfig, CliSpec, CliStatus, InstallMethods, RiskConfig
+from dodaios.core.path_augment import set_agent_path_dirs
 from dodaios.terminal.shells import default_shell
 from dodaios.workspace.launch_picks import VALUE as picks_value
 from dodaios.workspace.launch_picks import LaunchPicks, RuntimePicks, flag_modes
@@ -827,6 +828,8 @@ def _sync_custom_agents() -> None:
             )
             continue
         _CUSTOM_AGENTS[entry.id] = _custom_agent(entry)
+    for name in _AGENTS:
+        _publish_path_dirs(name)
     _forget_command_catalog()
 
 
@@ -852,6 +855,19 @@ def _registry() -> dict[str, WorkspaceAgent]:
     return merged
 
 
+def _publish_path_dirs(name: str) -> None:
+    """Tell ``path_augment`` the install dirs the registry now holds for ``name``.
+
+    Only a coding agent counts, and a user entry with the same name wins over a
+    registered one (as in :func:`_registry`), so the answer is what the registry
+    would give. An agent that is not a coding agent publishes no folders but keeps
+    its place in the order.
+    """
+    agent = _CUSTOM_AGENTS.get(name) or _AGENTS.get(name)
+    coding = agent is not None and agent.is_coding_agent
+    set_agent_path_dirs(name, agent.extra_path_dirs if agent is not None and coding else ())
+
+
 def register_agent(agent: WorkspaceAgent, *, replace: bool = False) -> WorkspaceAgent:
     """Add ``agent`` to the registry; refuses an existing name unless ``replace``."""
     if not agent.name:
@@ -859,8 +875,13 @@ def register_agent(agent: WorkspaceAgent, *, replace: bool = False) -> Workspace
     if agent.name in _AGENTS and not replace:
         raise ValueError(f"A workspace agent called {agent.name!r} is already registered.")
     _AGENTS[agent.name] = agent
+    _publish_path_dirs(agent.name)
     _forget_command_catalog()
     return agent
+
+
+for _shipped in _AGENTS:
+    _publish_path_dirs(_shipped)
 
 
 def _forget_command_catalog() -> None:

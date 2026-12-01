@@ -24,7 +24,7 @@ def _load(name: str):
 
 
 gate = _load("check_package_interfaces")
-imports = sys.modules["_package_imports"]
+imports = gate.p
 
 
 def _tree(root: Path, files: dict[str, str]) -> Path:
@@ -147,8 +147,7 @@ def test_gate_exits_non_zero_when_a_file_cannot_be_parsed(tmp_path, monkeypatch,
 
 
 def test_baseline_key_survives_line_shifts_and_new_imports_fail(tmp_path, monkeypatch) -> None:
-    ratchet = sys.modules["_ratchet"]
-    monkeypatch.setattr(ratchet, "CI_DIR", tmp_path)
+    monkeypatch.setattr(gate.r, "CI_DIR", tmp_path)
     root = _tree(
         tmp_path / "t",
         {"a/_impl.py": "x = 1\n", "b/mod.py": "from dodaios.a._impl import x\n"},
@@ -166,8 +165,7 @@ def test_baseline_key_survives_line_shifts_and_new_imports_fail(tmp_path, monkey
 
 
 def test_update_refuses_to_add_a_private_import(tmp_path, monkeypatch) -> None:
-    ratchet = sys.modules["_ratchet"]
-    monkeypatch.setattr(ratchet, "CI_DIR", tmp_path)
+    monkeypatch.setattr(gate.r, "CI_DIR", tmp_path)
     (tmp_path / gate._BASELINE).write_text('{"files": {"x.py::private-name::module::a:_b": 1}}')
     root = _tree(
         tmp_path / "t", {"a/_impl.py": "x = 1\n", "b/mod.py": "from dodaios.a._impl import x\n"}
@@ -175,6 +173,24 @@ def test_update_refuses_to_add_a_private_import(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(gate, "check_interfaces", lambda: [])
     monkeypatch.setattr(gate, "scan", lambda: _counts(root))
     assert gate.main(["--update"]) == 1
+
+
+def test_the_gate_keeps_its_ratchet_when_another_test_reloads_the_module(
+    tmp_path, monkeypatch
+) -> None:
+    """Other test files load ``_ratchet`` again; patching that copy would miss the gate."""
+    monkeypatch.setitem(sys.modules, "_ratchet", gate.r)
+    real = _CI / gate._BASELINE
+    before = real.read_bytes()
+    assert _load("_ratchet") is not gate.r
+    monkeypatch.setattr(gate.r, "CI_DIR", tmp_path)
+    (tmp_path / gate._BASELINE).write_text('{"files": {"x.py": 2}}', encoding="utf-8")
+    monkeypatch.setattr(gate, "check_interfaces", lambda: [])
+    monkeypatch.setattr(gate, "scan", lambda: {"x.py": 1})
+    assert gate.main(["--update"]) == 0
+    written = json.loads((tmp_path / gate._BASELINE).read_text(encoding="utf-8"))
+    assert written["files"] == {"x.py": 1}
+    assert real.read_bytes() == before
 
 
 # ---- declared interfaces ---------------------------------------------------------

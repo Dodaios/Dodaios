@@ -46,3 +46,13 @@ def default_server_root() -> str:
     so a user who moved their server declares it exactly once.
     """
     return normalize_server_root(os.environ.get("OLLAMA_HOST") or DEFAULT_SERVER_ROOT)
+
+
+def server_root() -> str:
+    """The configured Ollama server root (override → OLLAMA_HOST → localhost)."""
+    from dodaios.core import config as cfg
+
+    endpoint = cfg.resolve_provider_endpoint(
+        "ollama", vendor_default_base_url=default_server_root()
+    )
+    return normalize_server_root(endpoint.base_url or default_server_root())

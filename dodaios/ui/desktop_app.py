@@ -5558,7 +5558,7 @@ class DesktopApp:
         state = getattr(getattr(server, "app", None), "state", None)
         if state is None:
             return
-        from dodaios.core.background_service import hand_off_on_quit
+        from dodaios.ui.background_launch import hand_off_on_quit
 
         hand_off_on_quit(state, getattr(server, "cfg", None) or self.cfg)
 

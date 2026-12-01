@@ -33,7 +33,7 @@ def build_session_config(
     """
     if cfg.auth_mode == "chatgpt_subscription":
         effective = cfg.for_session().model_copy(update={"auth_mode": "api_key"})
-        session = effective.session_config(language=language, tools=tools, identity=identity)
+        session = build_session_config(effective, language=language, tools=tools, identity=identity)
         session["delegation"] = {"type": "client"}
         return session
     if not cfg.configured or not cfg.backend_model.strip():
@@ -123,3 +123,13 @@ def build_session_config(
         "audio": {"output": {"voice": cfg.voice}},
         "delegation": {"type": "responses", "responses": backend},
     }
+
+
+def build_backend_config(
+    cfg: LiveConfig, *, language: str, tools: list[dict], identity: str = ""
+) -> dict:
+    """Use the same Jarvis instructions and tools for client-managed reasoning."""
+    effective = cfg.for_session().model_copy(update={"auth_mode": "api_key"})
+    return build_session_config(effective, language=language, tools=tools, identity=identity)[
+        "delegation"
+    ]["responses"]

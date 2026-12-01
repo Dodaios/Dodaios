@@ -1,12 +1,12 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw } from "lucide-react";
+import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw, Search, ArrowUpRight } from "lucide-react";
 import { useT } from "@/i18n";
 import { openExternalUrl } from "@/lib/openExternal";
 import { BrandedSelect } from "@/components/ui/select";
 import { BrowserCanvas } from "@/components/society/card/BrowserCanvas";
 import { useBrowserView } from "@/components/society/card/useBrowserView";
 import { SidePanelOnScreen } from "../sidePanelOnScreen";
-import { browserFrameSandbox, isLocalBrowserAddress, localPreviewUrl, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
+import { browserFrameSandbox, browserShortcuts, isLocalBrowserAddress, localPreviewUrl, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
 import { pageSizeFor, useOnScreen, useSettledSize } from "./browserViewport";
 import { useIdeBrowserLinkStore } from "./ideBrowserLinks";
 
@@ -97,26 +97,32 @@ export function BrowserTab() {
   }, [size, state.ready, local, control]);
 
   const title = t("ide_side_panel.tabs.browser");
+  const addressField = <input ref={input} data-testid="ide-browser-address"
+    className="h-full min-w-0 flex-1 rounded-md bg-transparent px-2 text-sm outline-none"
+    value={address} onChange={(event) => setAddress(event.target.value)} onFocus={(event) => event.target.select()}
+    aria-label={t("ide_side_panel.browser.address")} placeholder={t("ide_side_panel.browser.placeholder")}
+    autoComplete="off" spellCheck={false} />;
+  function navigate(event: React.FormEvent) {
+    event.preventDefault();
+    const entry = readBrowserInput(address);
+    if (entry) {
+      input.current?.blur();
+      open(entry.url);
+    }
+  }
+
   return <section data-testid="ide-browser-tab" className="flex h-full min-h-0 flex-col">
-    <form className="flex h-10 shrink-0 items-center gap-1 border-b border-border/60 px-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const entry = readBrowserInput(address);
-        if (entry) { input.current?.blur(); open(entry.url); }
-      }}>
+    {url && <form className="flex h-10 shrink-0 items-center gap-1 border-b border-border/60 px-2" onSubmit={navigate}>
       {([["back", ArrowLeft, t("topbar.nav_back")], ["forward", ArrowRight, t("topbar.nav_forward")],
         ["reload", RotateCw, t("ide_side_panel.browser.reload")]] as const).map(([op, Icon, label]) =>
         <button key={op} type="button" className={button} aria-label={label} title={label}
           disabled={local ? op !== "reload" : !state.manual} onClick={() => local ? setReloadId((id) => id + 1) : control(op)}>
           <Icon size={15} />
         </button>)}
-      <input ref={input} data-testid="ide-browser-address" className="h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"
-        value={address} onChange={(event) => setAddress(event.target.value)} onFocus={(event) => event.target.select()}
-        aria-label={t("ide_side_panel.browser.address")} placeholder={t("ide_side_panel.browser.placeholder")}
-        autoComplete="off" spellCheck={false} />
+      <div className="flex h-7 min-w-0 flex-1 rounded-md border bg-background focus-within:ring-1 focus-within:ring-ring">{addressField}</div>
       <button type="button" className={button} disabled={!url} aria-label={t("ide_side_panel.browser.open_external")}
         onClick={() => void openExternalUrl(local ? url : state.url || url)}><ExternalLink size={15} /></button>
-    </form>
+    </form>}
     {!local && state.tabs.length > 1 && <BrandedSelect value={state.target}
       ariaLabel={t("society.browser_live.tabs")} disabled={!state.manual}
       options={state.tabs.map((tab) => ({ value: tab.id, label: tab.url || "about:blank" }))}
@@ -135,8 +141,23 @@ export function BrowserTab() {
           {!state.ready && <div role="status" className="absolute inset-0 grid place-items-center bg-background text-sm text-muted-foreground">
             {t("agent_browser.connecting")}
           </div>}
-        </div> : <div className="grid h-full place-content-center justify-items-center gap-2 text-sm text-muted-foreground">
-          <Globe size={20} />{t("ide_side_panel.browser.empty_title")}
+        </div> : <div className="flex h-full flex-col overflow-y-auto bg-gradient-to-b from-muted/40 to-background p-4">
+          <div className="mx-auto my-auto w-full max-w-lg py-5">
+            <h2 className="mb-5 flex items-center gap-3 text-2xl font-semibold tracking-tight">
+              <Globe aria-hidden size={26} className="text-muted-foreground" />{title}
+            </h2>
+            <form onSubmit={navigate} className="flex h-12 items-center rounded-xl border border-border bg-background px-3 shadow-sm focus-within:ring-2 focus-within:ring-ring">
+              <Search size={16} aria-hidden className="shrink-0 text-muted-foreground" />
+              {addressField}
+              <button type="submit" className={button} disabled={!address.trim()} aria-label={t("ide_side_panel.browser.address")}><ArrowRight size={16} /></button>
+            </form>
+            <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(7rem,1fr))] gap-2">
+              {browserShortcuts.map((site) => <button key={site.name} type="button" onClick={() => open(site.url)}
+                title={site.url} className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background px-3 py-2 text-sm hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring">
+                {site.name}<ArrowUpRight size={14} aria-hidden className="text-muted-foreground" />
+              </button>)}
+            </div>
+          </div>
         </div>}
     </div>
   </section>;

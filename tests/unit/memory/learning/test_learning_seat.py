@@ -79,9 +79,9 @@ async def test_a_subscription_selection_reviews_on_that_subscription(registry):
 async def test_the_claude_slot_follows_the_front_page_chat(
     registry, monkeypatch, signed_in, expected
 ):
-    from dodaios.core import task_agent
+    from dodaios.brain import task_seats
 
-    monkeypatch.setattr(task_agent, "_claude_subscription_ready", lambda: signed_in)
+    monkeypatch.setattr(task_seats, "_claude_subscription_ready", lambda: signed_in)
     await ModelReviewer(_config(worker="claude-api", model="claude-sonnet-5-5"))("{}")
     assert [(b.name, b.kwargs.get("model")) for b in registry.built] == [
         (expected, "claude-sonnet-5-5")

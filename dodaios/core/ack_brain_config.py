@@ -84,7 +84,7 @@ class OllamaAckProviderConfig(_ProviderBase):
         own = (self.endpoint or "").strip().rstrip("/")
         if own:
             return own
-        from dodaios.brain.ollama_pull import server_root  # lazy: config must not import it
+        from dodaios.core.ollama_endpoint import server_root  # lazy: config must not import it
 
         return server_root().rstrip("/")
 

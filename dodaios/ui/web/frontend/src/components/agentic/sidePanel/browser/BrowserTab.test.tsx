@@ -45,3 +45,13 @@ it("uses Chromium's own browsing history and reload", () => {
   for (const name of ["Go back", "Go forward", "Reload"]) fireEvent.click(screen.getByRole("button", { name }));
   expect(view.control.mock.calls.slice(-3)).toEqual([["back"], ["forward"], ["reload"]]);
 });
+
+
+it("shows a local start page and opens a shortcut without a search round trip", () => {
+  render(<BrowserTab />);
+  expect(screen.getByRole("heading", { name: "Browser" })).toBeTruthy();
+  expect(view.hook).toHaveBeenLastCalledWith("ide-browser-panel", false, true);
+  fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
+  expect(view.control).toHaveBeenCalledWith("navigate", { url: "https://github.com/" });
+  expect(screen.queryByRole("heading", { name: "Browser" })).toBeNull();
+});

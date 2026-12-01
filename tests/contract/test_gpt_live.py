@@ -13,6 +13,7 @@ from dodaios.live.coordination import NAMED_TOOLS
 from dodaios.live.session import LiveVoiceSession
 from dodaios.live.state import LiveLedger, TranscriptFragment
 from dodaios.live.tools import LiveTools
+from dodaios.live.config import build_session_config
 
 
 class Gateway:
@@ -50,9 +51,9 @@ def ledger(tmp_path):
 
 def test_explicit_selection_and_single_backend():
     with pytest.raises(ValueError, match="Choose"):
-        LiveConfig().session_config(language="en", tools=[])
+        build_session_config(LiveConfig(), language="en", tools=[])
     config = LiveConfig(configured=True, backend_model="chosen-model")
-    wire = config.session_config(language="en", tools=[])
+    wire = build_session_config(config, language="en", tools=[])
     assert wire["delegation"]["responses"]["model"] == "chosen-model"
     assert wire["store"] is False
     assert "turn_detection" not in wire
