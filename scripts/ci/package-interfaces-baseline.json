@@ -118,7 +118,7 @@
     "dodaios/setup/secret_slot_sources.py::private-name::function::dodaios.computers.service:_passphrase_slot": 1,
     "dodaios/setup/secret_slot_sources.py::private-name::function::dodaios.computers.service:_password_slot": 1,
     "dodaios/setup/secret_slot_sources.py::private-name::function::dodaios.computers.service:_private_key_slot": 1,
-    "dodaios/setup/secret_slot_sources.py::private-name::function::dodaios.marketplace.token_store:_keyring_key": 1,
+    "dodaios/setup/secret_slot_sources.py::private-name::function::dodaios.core.plugin_token_store:_keyring_key": 1,
     "dodaios/skills/cron_routines.py::private-name::function::dodaios.agent_chat.proactive_checks:_seat_for_checks": 1,
     "dodaios/skills/cron_routines.py::private-name::function::dodaios.society.routines:_tags_of": 1,
     "dodaios/society/learning.py::private-name::function::dodaios.skills.registry:_rewrite_state_in_frontmatter": 3,
