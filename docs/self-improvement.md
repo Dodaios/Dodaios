@@ -328,8 +328,8 @@ with what it was.
 file is written (`dodaios/rsi/bench/at_commit.py`). The commit is read from the
 person's clone's own git objects: the paths and sizes from `git ls-tree`, a
 file's text from one `git cat-file --batch` process, a search from
-`git grep <commit>`. Every git process runs at low priority and without a lock,
-and the clone's working tree, index, branches and worktrees stay as they are.
+`git grep <commit>`. Every git process runs without a lock, and the clone's
+working tree, index, branches and worktrees stay as they are.
 The brief kit reads through the same seam the app uses (`repo_facts.RepoFiles`:
 in the app the folder on disk, here the commit), so it builds the same starting
 points and checks it would build on a checkout of that commit. What differs
@@ -380,8 +380,8 @@ the default mode, and also goes without the CLI's own reading tools: they would
 read the person's clone as it is today, merged change included. Only a call of
 the app's own server is ever answered; everything else stays refused and
 unrun. The replay's tool server runs the replay's own code (`PYTHONPATH`), not
-an installed copy of the app. The CLI starts at low priority, and its tool
-server inherits it.
+an installed copy of the app. The CLI and its tool server run at normal
+priority ("A round stays light" says why).
 
 **Cost and budget.** A task's cost is the lead's message and the brief, in
 tokens: the line under test rides in every message, the brief is what the
@@ -571,10 +571,7 @@ first_move and brief replays):
 - after **three failed replays in a row** (`budget.MAX_FAILED`, both kinds
   counted together) no replay starts in that round. The tasks that are left
   wait for the next one, and the report says why. A failed replay says
-  nothing, may have been paid for, and can take up to 180 seconds. On
-  2026-11-30, with the CPU at 100 %, a Python that imports two modules took
-  1.3 seconds at normal priority and was not done after 90 seconds at the
-  lower priority a replay runs at;
+  nothing, may have been paid for, and can take up to 180 seconds;
 - and never more than **200 calls of one kind** in a round
   (`budget.CEILING_CALLS`), whatever the plan says. This is a guard against a
   fault, not the limit in practice: the first decision on the person's own
@@ -930,10 +927,20 @@ result of each task that asks a model is stored at once, not at the end of the
 comparison, so a backend that ends during a round loses at most the replay in
 flight.
 
-**A round stays light.** Every process a round starts (git, the replayed CLI
-and its tool server) runs at low priority: below normal on Windows, under
-`nice` on Unix (`process_utils.background_children`; the shared git helper
-honours it inside a round and nowhere else). Before each heavy step (the
+**A round stays light.** The git processes that read the person's past work
+into tasks run at low priority: below normal on Windows, under `nice` on Unix
+(`process_utils.background_children`; the shared git helper honours it inside
+a round and nowhere else). A replay does not. The replayed CLI, its tool
+server, the two checks before it (the CLI's version and its switches) and the
+git reads that answer the replay's look-ups run at normal priority. A replay
+is a paid call with a time limit and needs little CPU itself, and at low
+priority a busy machine gives it no time at all. Measured with the CPU at
+100 %: on 2026-11-30 a Python that imports two modules took 1.3 seconds at
+normal priority and was not done after 90 seconds below it. On 2026-12-01 the
+CLI listed its switches in 1.4 seconds at normal priority and had not answered
+after 150 seconds below it, so the check before a replay gave up after its 60
+seconds and a round at that moment would have replayed nothing. Before each
+heavy step (the
 replay world, the memory copy and task building, every check, proposal,
 decision and advantage measurement) the round asks whether it may go on. Once
 the person is back (input again) or the backend lets go, it starts nothing
@@ -1145,7 +1152,7 @@ There is no other control on purpose: the person only stops or undoes
 | `BRIEF_LINE` learnable as one of three fixed wordings, measured by the brief domain | built |
 | A brief replay asks in the default mode and has none of the CLI's own file or shell tools; only the app's own server is answered | built |
 | A brief replay reads the repository at the task's commit from git's objects: nothing checked out, no file written | built |
-| A round's children at low priority; a round stops starting heavy work when the person comes back, and carries on next time | built |
+| The intake's git processes at low priority, a replay at normal priority; a round stops starting heavy work when the person comes back, and carries on next time | built |
 | A learned note's track in the person's requests: shown in how many, how many went through, beside the requests without it; a share from 30 on | built; observed, decides nothing |
 | The track on the page: a phrase in the note's row, the sentence and its caveat in the note's sheet | built |
 | Whether a brief said what the person had to add afterwards (a judge) | later |
