@@ -13,9 +13,9 @@ import { HUB_GROUPS } from "@/views/settings/hubNav";
 import { isSectionId, useEventStore } from "@/store/events";
 import { useQuickSwitcher } from "@/store/quickSwitcher";
 import { useQuickSwitchSettings } from "@/store/quickSwitchSettings";
+import { useAgentChatStore } from "@/store/agentChat";
+import { useHomeStore } from "@/store/home";
 import { useIdeChatStore } from "@/store/ideChat";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useStatusLightStore } from "@/components/layout/statusLightStore";
 import { sectionPrefetch } from "@/lib/sectionPrefetch";
 import { SECTION_PREFETCH_DELAY_MS } from "@/hooks/useSectionPrefetch";
@@ -41,49 +41,50 @@ test.each([SIDEBAR_DEFAULT_WIDTH, SIDEBAR_RAIL_WIDTH])(
   },
 );
 
-test("IDE rail keeps workspace options and Dodaios Live reachable", () => {
-  act(() => {
-    useEventStore.setState({ activeSection: "agentic-ide" });
-    useIdeProjectsStore.setState({ activeWorkspaceId: null, action: null });
-  });
-  renderSidebar(SIDEBAR_RAIL_WIDTH);
-  expect(screen.queryByTestId("ide-project-tree")).toBeNull();
-  const options = screen.getByRole("button", { name: "Workspace options" }) as HTMLButtonElement;
-  expect(options.disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Dodaios Live" }));
-  expect(useIdeProjectsStore.getState().action?.kind).toBe("toggle-voice");
-  act(() => useIdeProjectsStore.setState({ activeWorkspaceId: "w1" }));
-  expect(options.disabled).toBe(false);
-  fireEvent.click(options);
-  expect(useIdeProjectsStore.getState().action).toMatchObject({ kind: "workspace-options", workspaceId: "w1" });
-  cleanup();
+// The list itself (threads, projects, terminals) has its own tests; here it is a
+// stand-in, so these stay about the sidebar around it and read no network.
+vi.mock("@/components/agentic/LazyIdeProjectTree", () => ({
+  LazyIdeProjectTree: () => <div data-testid="ide-thread-tree" />,
+}));
+
+// The assistant's row opens its conversation when nothing has; here one is open.
+beforeEach(() => {
+  useAgentChatStore.setState({ activeSessionId: "lead", opening: false });
+  useHomeStore.setState({ agentChatId: null });
 });
 
-test("the IDE lists its folders; beside the conversation the column stays empty", async () => {
-  act(() => {
-    useIdeThreadsStore.setState({ layout: "grid" });
-    useEventStore.setState({ activeSection: "agentic-ide" });
-  });
+test("one sidebar on every page: beside the conversation and beside a coding thread it is the same", () => {
+  act(() => useEventStore.setState({ activeSection: "chats" }));
   try {
     renderSidebar();
-    // The project tree is a lazy chunk: a cold CI runner can take longer than the default second to load it.
-    expect(await screen.findByTestId("ide-project-tree", undefined, { timeout: 10_000 })).toBeDefined();
-    // The IDE's column opens with how it reads; the place itself is picked in the caption.
-    expect(screen.getByTestId("ide-layout-switch")).toBeTruthy();
-    expect(screen.queryByTestId("surface-switch")).toBeNull();
+    const aside = screen.getByTestId("sidebar");
+    expect(aside.dataset.railed).toBe("false");
+    expect(aside.style.width).toBe(`${SIDEBAR_RAIL_WIDTH + SIDEBAR_DEFAULT_WIDTH}px`);
+    const parts = ["sidebar-rail", "nav-rail", "sidebar-list", "sidebar-assistant", "ide-thread-tree"];
+    for (const id of parts) expect(screen.getByTestId(id), id).toBeTruthy();
+    // What the sidebar is made of, part by part, in order.
+    const shape = () => [...screen.getByTestId("sidebar").querySelectorAll("[data-testid]")].map((node) => node.getAttribute("data-testid")).join(" ");
+    const before = shape();
+
+    act(() => useEventStore.setState({ activeSection: "agentic-ide" }));
+    expect(shape()).toBe(before);
+    expect(screen.getByTestId("sidebar").style.width).toBe(`${SIDEBAR_RAIL_WIDTH + SIDEBAR_DEFAULT_WIDTH}px`);
+    // Only "you are here" moves: the assistant's row is no longer the page on screen.
+    expect(screen.getByTestId("sidebar-assistant").getAttribute("aria-current")).toBeNull();
     act(() => useEventStore.setState({ activeSection: "chats" }));
-    // Beside the conversation nothing is listed: the assistant's own panel
-    // stands to the right of the conversation (views/HomeView).
-    expect(screen.queryByTestId("ide-project-tree")).toBeNull();
-    expect(screen.queryByTestId("assistant-panel")).toBeNull();
-    expect(screen.queryByTestId("earlier-chats")).toBeNull();
-    expect(screen.queryByTestId("ide-layout-switch")).toBeNull();
+    expect(shape()).toBe(before);
+    expect(screen.getByTestId("sidebar-assistant").getAttribute("aria-current")).toBe("page");
+
+    // No switch of any kind: neither the two places nor the coding view's two faces.
+    for (const id of ["surface-switch", "ide-layout-switch", "home-surface-switch", "sidebar-mode-switch"]) {
+      expect(screen.queryByTestId(id), id).toBeNull();
+    }
   } finally {
-    // A failure here must not leave the IDE section and its sidebar behind for the next test.
+    // A failure here must not leave the coding section behind for the next test.
     cleanup();
     act(() => useEventStore.setState({ activeSection: "chats" }));
   }
-}, 30_000);
+});
 
 // The sidebar header avatar must mirror the chosen on-screen display style:
 // the ghost mascot ONLY when the user explicitly picked "mascot"; the slim bar
@@ -191,7 +192,7 @@ describe("Sidebar voice header", () => {
   });
 
   test("carries no place switch and no duplicate voice controls", () => {
-    // Dodaios or IDE is picked in the window caption (AppSurfaceSwitch).
+    // There are no two places to pick from: what the main area shows is picked in the list.
     renderSidebar();
     expect(screen.queryByTestId("home-surface-switch")).toBeNull();
     expect(screen.queryByTestId("surface-switch")).toBeNull();
@@ -253,65 +254,87 @@ describe("Sidebar settings-hub entry", () => {
   });
 });
 
-describe("Sidebar assistant name header", () => {
+describe("Sidebar assistant row", () => {
   beforeEach(() => {
-    // The field stands atop the IDE's workspace list; beside the
-    // conversation search is one of the shortcut rows instead.
-    useIdeThreadsStore.setState({ layout: "grid" });
     useEventStore.setState({
       voiceState: "idle",
       transcription: "",
       transcriptionFinal: true,
       connected: true,
       voiceReady: true,
-      activeSection: "agentic-ide",
+      activeSection: "chats",
     });
   });
 
   afterEach(() => {
     cleanup();
+    act(() => useEventStore.setState({ activeSection: "chats" }));
   });
 
-  test("renders the resolved assistant name (not a hardcoded 'Jarvis')", () => {
-    // The header wordmark must follow the configured assistant name so a user
-    // who renames the assistant (e.g. to "Ruben") never sees a stale "Jarvis".
+  test("renders the name the person gave the assistant (never a fixed one)", () => {
+    // A user who renames the assistant (e.g. to "Ruben") never sees a stale name.
     useEventStore.setState({ assistantName: "Ruben" });
 
     renderSidebar();
 
-    // The name lives in the search bar's accessible name now.
-    const bar = screen.getByTestId("sidebar-search");
-    expect(bar.getAttribute("aria-label")).toContain("Ruben");
-    expect(bar.getAttribute("aria-label")).not.toContain("Jarvis");
+    const name = screen.getByTestId("sidebar-assistant-name").textContent ?? "";
+    expect(name).toBe("Ruben");
+    expect(screen.getByTestId("sidebar").textContent).not.toContain("Jarvis");
+    expect(screen.getByTestId("sidebar").textContent).not.toContain("Alfred");
   });
 
   test("follows a live assistant-name change", () => {
     useEventStore.setState({ assistantName: "Nova" });
     renderSidebar();
-    const bar = () => screen.getByTestId("sidebar-search").getAttribute("aria-label") ?? "";
-    expect(bar()).toContain("Nova");
+    const name = () => screen.getByTestId("sidebar-assistant-name").textContent ?? "";
+    expect(name()).toBe("Nova");
 
     act(() => {
       useEventStore.setState({ assistantName: "Athena" });
     });
 
-    expect(bar()).toContain("Athena");
-    expect(bar()).not.toContain("Nova");
+    expect(name()).toBe("Athena");
   });
 
-  test("the search bar is a field you type into, not a door to a window", () => {
+  test("says the product's word until a name is known", () => {
+    useEventStore.setState({ assistantName: "Assistant" });
     renderSidebar();
-    const bar = screen.getByTestId("sidebar-search") as HTMLInputElement;
-    fireEvent.change(bar, { target: { value: "agen" } });
-    expect(bar.value).toBe("agen");
-    // Typing here never opens the Spotlight window in the middle.
-    expect(useQuickSwitcher.getState().open).toBe(false);
+    expect(screen.getByTestId("sidebar-assistant-name").textContent).toBe("Dodaios");
   });
 
-  test("switching the quick switcher off takes the field away", () => {
+  test("stands first, above the list, and is the page on screen beside the conversation", () => {
+    renderSidebar();
+    const row = screen.getByTestId("sidebar-assistant");
+    expect(row.getAttribute("aria-current")).toBe("page");
+    const list = screen.getByTestId("ide-thread-tree");
+    expect(row.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Set apart from the chats under it: it does not scroll away with them.
+    expect(list.parentElement?.contains(row)).toBe(false);
+  });
+
+  test("a click opens the conversation from another page, and nothing else changes", () => {
+    act(() => useEventStore.setState({ activeSection: "agentic-ide" }));
+    renderSidebar();
+    const width = screen.getByTestId("sidebar").style.width;
+    fireEvent.click(screen.getByTestId("sidebar-assistant"));
+    expect(useEventStore.getState().activeSection).toBe("chats");
+    expect(screen.getByTestId("sidebar").style.width).toBe(width);
+    expect(screen.getByTestId("sidebar-assistant").getAttribute("aria-current")).toBe("page");
+  });
+
+  test("the voice path's dot stays on the assistant's face", () => {
+    renderSidebar();
+    const dot = screen.getByTestId("assistant-voice-dot");
+    expect(dot.className).toContain("bg-success");
+    expect(dot.getAttribute("aria-label")).toBe("Ready");
+    act(() => useEventStore.setState({ voiceState: "error" }));
+    expect(screen.getByTestId("assistant-voice-dot").className).toContain("bg-destructive");
+  });
+
+  test("switching the quick switcher off takes search off the rail", () => {
     useQuickSwitchSettings.setState({ enabled: false });
     renderSidebar();
-    expect(screen.queryByTestId("sidebar-search")).toBeNull();
+    expect(screen.queryByTestId("sidebar-search-row")).toBeNull();
     useQuickSwitchSettings.setState({ enabled: true });
   });
 });
@@ -371,8 +394,10 @@ describe("Sidebar voice-boot indicator", () => {
 
     renderSidebar();
 
-    // The spinner itself is drawn in the caption's Dodaios switch (AppSurfaceSwitch.test).
+    // Spelled out under the name, with a spinner on the assistant's face in place of the dot.
     expect(screen.getByText("Voice starting…")).toBeTruthy();
+    expect(screen.getByTestId("voice-starting-spinner")).toBeTruthy();
+    expect(screen.queryByTestId("assistant-voice-dot")).toBeNull();
     // The normal idle voice label must NOT be shown during warmup.
     expect(screen.queryByText("Ready")).toBeNull();
   });
@@ -382,7 +407,7 @@ describe("Sidebar voice-boot indicator", () => {
 
     renderSidebar();
 
-    // At rest the caption's dot alone says "fine"; no line of text here.
+    // At rest the dot on the assistant's face alone says "fine"; no line of text here.
     expect(screen.queryByText("Ready")).toBeNull();
     expect(screen.queryByText("Voice starting…")).toBeNull();
     expect(screen.queryByTestId("sidebar-voice-label")).toBeNull();
@@ -413,18 +438,16 @@ describe("Sidebar voice-boot indicator", () => {
 });
 
 /*
- * The icon rail — what the sidebar becomes when it is dragged in.
+ * The rail alone — what is left of the sidebar when its list is dragged shut.
  *
  * The seam used to stop at 200 px, which is still wide enough to read every
- * label; in the Agentic IDE that meant a fifth of the window stayed spent on a
- * nav list nobody was reading while a dozen terminals fought over the rest. Two
- * things have to hold for the rail to be a sidebar rather than a broken one:
- * every destination is still REACHABLE, and every icon still SAYS what it is.
- * A refactor that quietly drops either turns the rail into a column of mystery
- * glyphs, and nothing else on screen would look wrong.
+ * label; over a workspace of a dozen terminals that meant a fifth of the window
+ * stayed spent on a list nobody was reading. Two things have to hold for the
+ * rail to be a sidebar rather than a broken one: every destination is still
+ * REACHABLE, and every icon still SAYS what it is.
  *
- * Anchored on the row's test id rather than its text: the label is translated,
- * so asserting on it would make these pass or fail with the active locale.
+ * Anchored on test ids rather than text: labels are translated, so asserting
+ * on them would make these pass or fail with the active locale.
  */
 describe("Sidebar icon rail", () => {
   beforeEach(() => {
@@ -433,9 +456,10 @@ describe("Sidebar icon rail", () => {
       transcription: "",
       transcriptionFinal: true,
       connected: true,
+      voiceReady: true,
+      assistantName: "George",
       activeSection: "agentic-ide",
     });
-    useIdeThreadsStore.setState({ layout: "threads" });
   });
 
   afterEach(() => {
@@ -443,57 +467,52 @@ describe("Sidebar icon rail", () => {
     act(() => useEventStore.setState({ activeSection: "chats" }));
   });
 
-  test("shows its labels at the designed width", () => {
+  test("shows its list at the designed width", () => {
     renderSidebar(SIDEBAR_DEFAULT_WIDTH);
 
     expect(screen.getByTestId("sidebar").dataset.railed).toBe("false");
-    expect(screen.getByTestId("ide-layout-threads").textContent).toContain("Chat");
-    expect(screen.getByTestId("ide-layout-grid").textContent).toContain("Grid");
+    expect(screen.getByTestId("sidebar-list")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-assistant-name").textContent).toBe("George");
   });
 
-  test("drops to icons once dragged past the snap point", () => {
+  test("folds the list away once dragged past the snap point", () => {
     renderSidebar(SIDEBAR_RAIL_AT_WIDTH - 1);
 
     const aside = screen.getByTestId("sidebar");
     expect(aside.dataset.railed).toBe("true");
-    // Snapped, not clipped: the band between the rail and a readable sidebar
+    // Snapped, not clipped: the band between the rail and a readable list
     // shows half a word per row and reads as a rendering fault, so it is
     // skipped rather than rendered at the dragged width.
     expect(aside.style.width).toBe(`${SIDEBAR_RAIL_WIDTH}px`);
-    expect(screen.getByTestId("ide-layout-grid").textContent).toBe("");
+    expect(screen.queryByTestId("sidebar-list")).toBeNull();
+    expect(screen.queryByTestId("ide-thread-tree")).toBeNull();
   });
 
-  test("keeps both faces named once their labels are off the screen", () => {
+  test("keeps the assistant on the rail, named, once the list is gone", () => {
     renderSidebar(SIDEBAR_RAIL_WIDTH);
 
-    for (const id of ["ide-layout-threads", "ide-layout-grid"]) {
-      const half = screen.getByTestId(id);
-      expect(half.getAttribute("aria-label")).toBeTruthy();
-      expect(half.getAttribute("title")).toBe(half.getAttribute("aria-label"));
-    }
+    const assistant = screen.getByTestId("sidebar-assistant");
+    expect(assistant.getAttribute("aria-label")).toBe("George");
+    // An icon only: it says its name to a screen reader and on hover, and prints none.
+    expect(assistant.textContent).toBe("");
+    expect(screen.getByTestId("assistant-voice-dot")).toBeTruthy();
+    fireEvent.click(assistant);
+    expect(useEventStore.getState().activeSection).toBe("chats");
   });
 
-  test("still switches face on a click", () => {
-    renderSidebar(SIDEBAR_RAIL_WIDTH);
-
-    act(() => {
-      screen.getByTestId("ide-layout-grid").click();
-    });
-
-    expect(useIdeThreadsStore.getState().layout).toBe("grid");
-  });
-
-  test("keeps the rail canvas transparent and lists no folders", () => {
+  test("keeps the rail canvas transparent and every page icon on it", () => {
     renderSidebar(SIDEBAR_RAIL_WIDTH);
 
     const sidebar = screen.getByTestId("sidebar");
     expect(sidebar.querySelector(".jarvis-shell-surface")).toBeNull();
-    expect(screen.getByTestId("ide-layout-switch")).toBeTruthy();
+    for (const id of ["sidebar-search-row", "sidebar-shortcut-plugins", "sidebar-profile-toggle", "nav-row-marketplace"]) {
+      expect(screen.getByTestId(id), id).toBeTruthy();
+    }
     expect(screen.queryByTestId("earlier-chats")).toBeNull();
   });
 
-  test("keeps the wake-word hint and realtime control off the rail", () => {
-    // Both are label-shaped controls that cannot say anything useful in 64 px.
+  test("keeps the spoken words and the voice label off the rail", () => {
+    // Both are label-shaped and cannot say anything useful in 64 px.
     // They step aside rather than being clipped into unreadable stubs.
     useEventStore.setState({
       voiceState: "listening",
@@ -505,8 +524,8 @@ describe("Sidebar icon rail", () => {
 
     expect(screen.queryByText("auflegen")).toBeNull();
     expect(screen.queryByTestId("sidebar-voice-label")).toBeNull();
-    // …and the switch, which is the reason the rail exists, is still there.
-    expect(screen.getByTestId("ide-layout-switch")).toBeTruthy();
+    // …and the state itself is still on the assistant's face.
+    expect(screen.getByTestId("assistant-voice-dot").getAttribute("aria-label")).toBe("Listening");
   });
 });
 
@@ -520,10 +539,8 @@ describe("Sidebar icon rail", () => {
  * while it holds, and the drag stays as the finer way in.
  */
 describe("Sidebar collapse state", () => {
-  // The IDE's column is the one with two faces; beside the conversation it is always the rail.
   beforeEach(() => {
     useEventStore.setState({ activeSection: "agentic-ide", connected: true });
-    useIdeThreadsStore.setState({ layout: "grid" });
   });
 
   afterEach(() => {
@@ -574,15 +591,17 @@ describe("Sidebar collapse state", () => {
     expect(screen.getByTestId("sidebar").dataset.railed).toBe("false");
   });
 
-  test("beside the conversation the column is the rail at any width", () => {
+  test("beside the conversation the list shows as it does on every page", () => {
+    // Until 2026-12-01 the column was the rail alone here, at any width.
     act(() => useEventStore.setState({ activeSection: "chats" }));
     renderCollapsed(false);
 
     const aside = screen.getByTestId("sidebar");
-    expect(aside.dataset.railed).toBe("true");
-    expect(aside.style.width).toBe(`${SIDEBAR_RAIL_WIDTH}px`);
+    expect(aside.dataset.railed).toBe("false");
+    expect(aside.style.width).toBe(`${SIDEBAR_RAIL_WIDTH + SIDEBAR_DEFAULT_WIDTH}px`);
     expect(screen.getByTestId("nav-rail")).toBeTruthy();
-    // No line of text: the person's name is the button's hover bubble.
+    expect(screen.getByTestId("sidebar-list")).toBeTruthy();
+    // No line of text at the foot: the person's name is the button's hover bubble.
     expect(screen.queryByTestId("sidebar-profile-name")).toBeNull();
   });
 
@@ -597,7 +616,7 @@ describe("Sidebar collapse state", () => {
   });
 });
 
-describe("the sidebar holds the two places and nothing else", () => {
+describe("the sidebar's rail holds the pages reached most and what needs the person", () => {
   // The rail's tiles are a lazy chunk; fetching it once here keeps its first load out of a test's own time limit.
   beforeAll(async () => { await import("@/components/layout/RailNoticeTiles"); });
   beforeEach(() => {
@@ -616,9 +635,11 @@ describe("the sidebar holds the two places and nothing else", () => {
     expect(screen.queryByTestId("earlier-chats")).toBeNull();
   });
 
-  test("offers the conversation, search and the four pages reached most, in the maintainer's order", () => {
+  test("offers search and the pages reached most, in the maintainer's order", () => {
     renderSidebar();
-    const rows = ["sidebar-shortcut-chats", "sidebar-search-row", "sidebar-shortcut-plugins", "sidebar-shortcut-dictation", "sidebar-shortcut-visualization", "sidebar-shortcut-appshots"]
+    // The conversation is not one of them: the assistant leads the list beside the rail.
+    expect(screen.queryByTestId("sidebar-shortcut-chats")).toBeNull();
+    const rows = ["sidebar-search-row", "sidebar-shortcut-plugins", "sidebar-shortcut-dictation", "sidebar-shortcut-visualization", "sidebar-shortcut-appshots"]
       .map((id) => screen.getByTestId(id));
     for (let i = 1; i < rows.length; i++) {
       expect(rows[i - 1].compareDocumentPosition(rows[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -628,14 +649,14 @@ describe("the sidebar holds the two places and nothing else", () => {
       expect(row.getAttribute("aria-label")).toBeTruthy();
       expect(row.textContent).toBe("");
     }
-    expect(rows[0].getAttribute("aria-current")).toBe("page");
     expect(screen.queryByTestId("sidebar-search")).toBeNull();
     fireEvent.click(screen.getByTestId("sidebar-search-row"));
     expect(useQuickSwitcher.getState().open).toBe(true);
     act(() => useQuickSwitcher.getState().hide());
     fireEvent.click(screen.getByTestId("sidebar-shortcut-appshots"));
     expect(useEventStore.getState().activeSection).toBe("appshots");
-    fireEvent.click(screen.getByTestId("sidebar-shortcut-chats"));
+    expect(screen.getByTestId("sidebar-shortcut-appshots").getAttribute("aria-current")).toBe("page");
+    fireEvent.click(screen.getByTestId("sidebar-assistant"));
     expect(useEventStore.getState().activeSection).toBe("chats");
   });
 
@@ -704,7 +725,7 @@ describe("the sidebar holds the two places and nothing else", () => {
     for (const item of [...LISTED_NAV_GROUPS.flat(), ...NAV_FOOTER_ITEMS]) {
       // Hub tabs are one profile-button click away; the hub selects them itself.
       if ((SETTINGS_HUB_IDS as readonly string[]).includes(item.id)) continue;
-      // The two places are the caption's switch (AppSurfaceSwitch.test).
+      // The conversation is the assistant's row; coding threads and terminals are the list under it.
       if (item.id === "chats" || item.id === "agentic-ide") continue;
       // Every other page is a link inside the Settings hub.
       else expect(hubLinks.has(item.id), item.id).toBe(true);

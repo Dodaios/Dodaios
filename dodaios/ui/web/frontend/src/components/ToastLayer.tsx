@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEventStore, type Toast } from "@/store/events";
 import { useNodePeek } from "@/store/nodePeek";
+import { useAssistantPanelStore } from "@/store/assistantPanel";
 import { toastPlacement, useNativeBrowserArea } from "@/components/agentic/sidePanel/browser/nativeBrowserArea";
 import { cn } from "@/lib/utils";
 import { openDownloadedFile, revealInFolder } from "@/lib/fileActions";
@@ -46,7 +47,8 @@ export function ToastLayer({ children }: { children?: ReactNode } = {}) {
   const dismiss = useEventStore((s) => s.dismissToast);
   // On wide windows the conversation has the assistant's panel on its right
   // (320 px). The stack stands beside it rather than over its head.
-  const besidePanel = useEventStore((s) => s.activeSection === "chats");
+  const panelOpen = useAssistantPanelStore((s) => s.open);
+  const besidePanel = useEventStore((s) => s.activeSection === "chats") && panelOpen;
   // The node window (components/nodes/peek) has its buttons in its top right
   // corner, where this stack stands. While it is open the toasts move under
   // the window's title row, inside its margin, and the standing notices wait

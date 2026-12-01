@@ -78,6 +78,7 @@ const SELECTION_KEY = "jarvis.agenticIde.threadSelection.v1";
 const PROJECT_OF_KEY = "jarvis.agenticIde.threadProjects.v1";
 const SEEN_KEY = "jarvis.agenticIde.threadSeen.v1";
 const ARCHIVED_KEY = "jarvis.agenticIde.threadArchived.v1";
+const PINNED_KEY = "jarvis.agenticIde.threadPinned.v1";
 const ORDER_KEY = "jarvis.agenticIde.threadOrder.v1";
 const SPLIT_KEY = "jarvis.agenticIde.threadSplit.v1";
 /** Bounds on the two maps kept in storage — oldest entries go first. */
@@ -177,6 +178,8 @@ interface IdeThreadsState {
   seen: Record<string, number>;
   /** Threads moved out of the list, with when; each project shows them under "Archived". */
   archived: Record<string, number>;
+  /** Threads the person pinned to the top of the sidebar, with when; newest pin first. */
+  pinned: Record<string, number>;
   /** The manual row order, stored only for projects whose list has been rearranged. */
   threadOrder: Record<string, string[]>;
   /** Bumped to ask the thread view to focus its composer. */
@@ -216,6 +219,8 @@ interface IdeThreadsState {
   archiveThread: (sessionId: string) => void;
   /** Bring an archived thread back into its project's list. */
   restoreThread: (sessionId: string) => void;
+  /** Keep a thread under "Pinned" at the top of the sidebar, or let it go again. */
+  setPinned: (sessionId: string, pinned: boolean) => void;
   setThreadOrder: (projectId: string, ids: string[] | null) => void;
   /**
    * Show a thread in its own column at `index` among all columns, the main one
@@ -244,6 +249,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
   projectOf: read(PROJECT_OF_KEY, parseStringMap, {}),
   seen: read(SEEN_KEY, parseNumberMap, {}),
   archived: read(ARCHIVED_KEY, parseNumberMap, {}),
+  pinned: read(PINNED_KEY, parseNumberMap, {}),
   threadOrder: read(ORDER_KEY, parseThreadOrder, {}),
   focusNonce: 0,
   beforeTeamDraft: null,
@@ -312,9 +318,11 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     const { [sessionId]: _project, ...projectOf } = get().projectOf;
     const { [sessionId]: _seen, ...seen } = get().seen;
     const { [sessionId]: _archived, ...archived } = get().archived;
+    const { [sessionId]: _pinned, ...pinned } = get().pinned;
     write(PROJECT_OF_KEY, projectOf);
     write(SEEN_KEY, seen);
     write(ARCHIVED_KEY, archived);
+    write(PINNED_KEY, pinned);
     for (const [projectId, ids] of Object.entries(get().threadOrder)) {
       if (ids.includes(sessionId)) {
         const remaining = ids.filter((id) => id !== sessionId);
@@ -325,7 +333,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
       ? { projectId: get().selection.projectId, sessionId: null }
       : get().selection;
     write(SELECTION_KEY, selection);
-    set({ projectOf, seen, archived, selection, ...withoutSplit(get(), sessionId) });
+    set({ projectOf, seen, archived, pinned, selection, ...withoutSplit(get(), sessionId) });
   },
   setThreadOrder: (projectId, ids) => set((state) => {
     const { [projectId]: _previous, ...rest } = state.threadOrder;
@@ -337,6 +345,8 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     const { [sessionId]: _previous, ...rest } = get().archived;
     const archived = bounded({ ...rest, [sessionId]: Date.now() }, MAX_ARCHIVED);
     write(ARCHIVED_KEY, archived);
+    // Out of the list means out of "Pinned" too.
+    get().setPinned(sessionId, false);
     const selection = get().selection.sessionId === sessionId
       ? { projectId: get().selection.projectId, sessionId: null }
       : get().selection;
@@ -348,6 +358,13 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     const { [sessionId]: _archived, ...archived } = get().archived;
     write(ARCHIVED_KEY, archived);
     set({ archived });
+  },
+  setPinned: (sessionId, pin) => {
+    if (pin === sessionId in get().pinned) return;
+    const { [sessionId]: _previous, ...rest } = get().pinned;
+    const pinned = pin ? bounded({ ...rest, [sessionId]: Date.now() }) : rest;
+    write(PINNED_KEY, pinned);
+    set({ pinned });
   },
   placeColumn: (thread, index, replace = false) => {
     const state = get();

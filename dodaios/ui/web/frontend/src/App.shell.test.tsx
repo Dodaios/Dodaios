@@ -86,13 +86,18 @@ describe("App shell", () => {
     expect(screen.getByTestId("sidebar")).toBeTruthy();
   });
 
-  it("offers the drag seam only beside the IDE's column", () => {
+  it("offers the same sidebar and the same drag seam on every page", () => {
     render(<App />);
-    // Beside the conversation the sidebar is a rail of icons at one width.
-    expect(screen.queryByTestId("sidebar-resizer")).toBeNull();
-
-    act(() => useEventStore.setState({ activeSection: "agentic-ide" }));
-    expect(screen.getByTestId("sidebar-resizer")).toBeTruthy();
+    // One sidebar: beside the conversation, a coding thread and a page alike.
+    const width = screen.getByTestId("sidebar").style.width;
+    for (const section of ["chats", "agentic-ide", "visualization", "chats"] as const) {
+      act(() => useEventStore.setState({ activeSection: section }));
+      expect(screen.getByTestId("sidebar-resizer"), section).toBeTruthy();
+      expect(screen.getByTestId("sidebar").style.width, section).toBe(width);
+    }
+    // And no switch between two places anywhere in the window.
+    expect(screen.queryByTestId("surface-switch")).toBeNull();
+    expect(screen.queryByTestId("ide-layout-switch")).toBeNull();
   });
 
   it("paints the sections on the flat theme ground, with no wallpaper layer", () => {

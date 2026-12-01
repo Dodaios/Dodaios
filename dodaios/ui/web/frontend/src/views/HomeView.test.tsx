@@ -25,6 +25,7 @@ vi.mock("@/components/home/AssistantPanel", () => ({
 vi.mock("@/lib/newChat", () => ({ startNewTextChat: vi.fn() }));
 
 import { useAgentChatStore } from "@/store/agentChat";
+import { useAssistantPanelStore } from "@/store/assistantPanel";
 import { useNodePeek } from "@/store/nodePeek";
 import { HomeView } from "@/views/HomeView";
 
@@ -73,6 +74,22 @@ describe("HomeView's conversation and the node window", () => {
 });
 
 describe("HomeView assistant panel", () => {
+  it("is the person's to shut: the conversation stays, is still lent to the node window, and the panel comes back", async () => {
+    render(<HomeView />);
+    expect(await screen.findByTestId("assistant-panel")).toBeTruthy();
+    expect(screen.getByTestId("assistant-panel-frame").id).toBe("assistant-panel");
+
+    act(() => useAssistantPanelStore.getState().setOpen(false));
+    expect(screen.queryByTestId("assistant-panel")).toBeNull();
+    expect(screen.queryByTestId("assistant-panel-frame")).toBeNull();
+    expect(screen.getByTestId("assistant-chat")).toBeTruthy();
+    expect(useNodePeek.getState().lender?.element).toBe(screen.getByTestId("home-conversation"));
+    expect(localStorage.getItem("jarvis.home.assistantPanel.v1")).toBe("false");
+
+    act(() => useAssistantPanelStore.getState().setOpen(true));
+    expect(await screen.findByTestId("assistant-panel")).toBeTruthy();
+  });
+
   it("stands to the right of the conversation", async () => {
     render(<HomeView />);
     expect(await screen.findByTestId("assistant-panel")).toBeTruthy();

@@ -1,13 +1,19 @@
 # Agentic IDE: thread layout
 
-The Agentic IDE has two layouts, switched with the rounded switch in the
-middle of the window caption:
+Coding work shows in the main area in one of two layouts:
 
-- **Terminal grid** — workspaces of terminal panes, each running a coding CLI.
 - **Threads** — one conversation with a coding agent at a time.
+- **Terminal grid** — workspaces of terminal panes, each running a coding CLI.
 
-Switching never stops anything: the grid stays mounted behind the thread view,
-so its terminals keep running and come back exactly as they were.
+There is no switch between them, and none between the assistant and the
+coding agents. The app has one sidebar, the same on every page, and what is
+clicked in it decides what the main area shows: the assistant's row opens its
+conversation, a thread row opens that thread, a workspace row in the
+**Terminals** group opens the grid. Nothing stops when the main area changes:
+the grid stays mounted behind the thread view, both stay mounted behind the
+assistant's conversation, so terminals, running turns and a call go on and
+come back exactly as they were. What was typed and not sent is kept per
+conversation.
 
 ## What a thread is
 
@@ -23,10 +29,36 @@ connected project folder that holds the thread's folder.
 
 ## Sidebar
 
-On top, three start rows: New thread, New team thread (both in the project in
-view, else the first one) and Dodaios Live. Below, "Pinned" and "Projects"
-(its folder icon connects another folder), each project with its threads,
-newest first. A thread is named by the title its
+The sidebar has two columns. The rail on the left carries search, the pages
+reached most (Extensions, Voice, Nodes, Folio, Appshots), what needs the
+person, and at its foot the marketplace, the update button and the person's
+own button. The list beside it can be dragged wider or shut; shut, the rail
+stands alone with the assistant on top of it.
+
+The list, top to bottom:
+
+- **The assistant**, set apart and not scrolling with the rest: its face, the
+  name the person gave it, a dot for the voice path (green ready, amber
+  starting, red broken) and a mark for the conversation (a spinner while a
+  turn runs, a blue dot for what arrived while another page was on screen).
+- **Start rows:** New thread, Search, New team thread (both in the project in
+  view, else the first one) and Dodaios Live.
+- **Pinned:** the threads pinned from their row menu ("Pin chat"). The
+  heading is absent while nothing is pinned.
+- **Projects:** every connected folder (the folder icon connects another).
+  A project is shut until opened; open, it lists its own threads, newest
+  first, with day lines, and its archive. A shut project with a working
+  thread shows a spinner.
+- **Recent:** the threads and team threads of all projects by their last
+  activity, twelve at first.
+- **Terminals:** the terminal grid's workspaces, project by project, folded
+  until opened (the heading then says how many are open). Its `⋯` opens the
+  options of the workspace on screen.
+
+Pins and the archive are kept in this browser profile (`localStorage`), like
+the flags.
+
+A thread is named by the title its
 CLI gave the conversation (Claude Code's session title, Codex's thread name —
 `cli_title` on `GET /api/agent-chat/sessions?surface=agent`), until the person
 renames it; before the CLI names it, the first message is the name. The row
@@ -40,8 +72,8 @@ news since it was last opened.
   to build in the project; the project name is a picker.
 - **Title bar:** an open thread has the same controls as a grid pane's
   header: review the changes in the thread's folder, show them in the Git
-  tab, more actions (rename, new thread, archive), fold the app sidebar to
-  its rail for more room, a new thread in the project, and close — which
+  tab, more actions (rename, new thread, archive), fold the sidebar's list
+  away for more room, a new thread in the project, and close — which
   moves the thread to the archive (not while it works or waits for an
   approval). After the title stands the thread's code (`#3f9a2c`); a click
   copies it for Dodaios (see "Pointing Dodaios at a coding agent").
@@ -178,7 +210,8 @@ news since it was last opened.
 - **Caption buttons:** at the right end of the window caption, beside the
   window buttons. In threads there are two: the terminal drawer, then the side
   panel. The grid has only the side panel button, since its panes are
-  terminals already. A shut side panel leaves no rail on the window edge. Its
+  terminals already. Over the assistant's conversation the same place holds
+  the button of the assistant's own panel. A shut side panel leaves no rail on the window edge. Its
   button gets an amber dot while an agent of the active workspace waits for
   the person.
 - **Terminal drawer:** plain shells under the conversation, in the open

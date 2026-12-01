@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { Search, type LucideIcon } from "lucide-react";
 
-import { NodesIcon, CaptureIcon, ChatIcon, ExtensionsIcon, FolioIcon, SpeechIcon } from "@/components/icons/sectionIcons";
+import { NodesIcon, CaptureIcon, ExtensionsIcon, FolioIcon, SpeechIcon } from "@/components/icons/sectionIcons";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -13,9 +13,8 @@ import { useRailNotices } from "./railNotices";
 // Logos, faces and the reconnect sign-in: fetched when the first notice shows.
 const RailNoticeTiles = lazy(() => import("./RailNoticeTiles"));
 
-/** The conversation and the pages reached most from beside it, in the maintainer's order. */
+/** The pages reached most, in the maintainer's order. The assistant and the chats stand in the list beside the rail. */
 const SHORTCUTS: readonly { id: SectionId; labelKey: string; Icon: LucideIcon; also: readonly SectionId[] }[] = [
-  { id: "chats", labelKey: "sidebar.surface_chat", Icon: ChatIcon, also: [] },
   { id: "plugins", labelKey: "nav.plugins", Icon: ExtensionsIcon, also: ["skills", "mcps"] },
   { id: "dictation", labelKey: "nav.dictation", Icon: SpeechIcon, also: ["dictionary", "voice-language", "voice-api-keys"] },
   { id: "visualization", labelKey: "nav.visualization", Icon: NodesIcon, also: [] },
@@ -26,10 +25,10 @@ const SHORTCUTS: readonly { id: SectionId; labelKey: string; Icon: LucideIcon; a
 
 /** One round button of the rail: the shape every icon on it shares. */
 export const RAIL_BUTTON =
-  "relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors " +
+  "relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors " +
   "hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 export const RAIL_BUTTON_ON = "bg-secondary text-foreground-strong";
-export const RAIL_GLYPH = "h-6 w-6 shrink-0";
+export const RAIL_GLYPH = "h-[22px] w-[22px] shrink-0";
 
 function Divider() {
   return <span aria-hidden className="my-1.5 h-px w-6 shrink-0 bg-border" />;
@@ -59,10 +58,9 @@ function RailNotices() {
 }
 
 /**
- * The column beside the conversation: a rail of round icons. On top the
- * conversation, search and the pages reached most; under them only what needs
- * the person right now. Every icon says its name on hover, so the rail needs
- * no words of its own.
+ * The sidebar's rail of round icons, on every page. On top search and the
+ * pages reached most; under them only what needs the person right now. Every
+ * icon says its name on hover, so the rail needs no words of its own.
  *
  * The rail lists no artifacts and no running work (both did until 2026-11-13):
  * tiles that change by themselves and ask for nothing read as noise, and the
@@ -83,11 +81,22 @@ export function NavRail({ searchOn }: {
     <div data-testid="nav-rail" className="flex min-h-0 flex-1 flex-col items-center gap-1.5 pb-3 pt-1">
       <nav aria-label={t("sidebar.sections")} data-testid="sidebar-shortcuts">
         <ul className="m-0 flex list-none flex-col items-center gap-1.5 p-0">
-          {SHORTCUTS.map((item, index) => {
+          {/* Search leads the rail: it reaches every page, pane and workspace. */}
+          {searchOn && (
+            <li key="search">
+              <Named name={searchLabel}>
+                <button type="button" data-testid="sidebar-search-row" aria-label={searchLabel}
+                  onClick={() => useQuickSwitcher.getState().show()} className={RAIL_BUTTON}>
+                  <Search aria-hidden strokeWidth={1.6} className={RAIL_GLYPH} />
+                </button>
+              </Named>
+            </li>
+          )}
+          {SHORTCUTS.map((item) => {
             const { id, labelKey, Icon, also } = item;
             const here = active === id || also.includes(active);
             const label = t(labelKey);
-            return [
+            return (
               <li key={id}>
                 <Named name={label}>
                   <button type="button" data-testid={`sidebar-shortcut-${id}`} data-tour={`nav-${item.id}`} onClick={() => setActive(id)}
@@ -96,19 +105,8 @@ export function NavRail({ searchOn }: {
                     <Icon aria-hidden strokeWidth={1.6} className={RAIL_GLYPH} />
                   </button>
                 </Named>
-              </li>,
-              // Search stands second, right under the conversation.
-              index === 0 && searchOn && (
-                <li key="search">
-                  <Named name={searchLabel}>
-                    <button type="button" data-testid="sidebar-search-row" aria-label={searchLabel}
-                      onClick={() => useQuickSwitcher.getState().show()} className={RAIL_BUTTON}>
-                      <Search aria-hidden strokeWidth={1.6} className={RAIL_GLYPH} />
-                    </button>
-                  </Named>
-                </li>
-              ),
-            ];
+              </li>
+            );
           })}
         </ul>
       </nav>

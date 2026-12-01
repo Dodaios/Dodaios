@@ -99,10 +99,10 @@ const WAIT = 8 * 60 * 1000;
     if (await intro.waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false)) await click(intro, { post: 800 });
     // The Agentic IDE loads its projects when it is first opened in a window:
     // open it once before the film, so the clip does not show it filling up.
-    await click('[data-testid="surface-ide"]', { post: 800 });
+    await click('[data-testid="thread-tree-new-thread"]', { post: 800 });
     await page.locator('[data-testid^="thread-project-"]').first().waitFor({ state: 'visible', timeout: 20000 });
     await sleep(1500);
-    await click('[data-testid="surface-dodaios"]', { post: 900 });
+    await click('[data-testid="sidebar-assistant"]', { post: 900 });
     await rig.chatInput().waitFor({ state: 'visible' });
     await rig.toEnd();
     await rig.moveTo(W * 0.42, H * 0.62, 400);
@@ -233,7 +233,7 @@ const WAIT = 8 * 60 * 1000;
 
     // ---- to-chat ------------------------------------------------------------------------
     await rig.film('to-chat');
-    await rig.point('[data-testid="surface-dodaios"]', { top: 0 });
+    await rig.point('[data-testid="sidebar-assistant"]', { top: 0 });
     await sleep(200);
     await rig.press();
     rig.moment('chat');

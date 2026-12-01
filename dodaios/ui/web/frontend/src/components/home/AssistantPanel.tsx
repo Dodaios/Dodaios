@@ -67,7 +67,7 @@ function useConversation(): { id: string | null; computerId: string } {
  * says who it is, what it is doing, and what it has to show for it.
  *
  * On top its face (the pet the person chose in My Pets, the same one the
- * caption switch and the chat draw), the name the person gave it (from the
+ * sidebar's first row and the chat draw), the name the person gave it (from the
  * wake phrase) and one line for what it is doing right now; the pet plays
  * the row that line describes (`usePanelNow`). Face and name lead back to the conversation. Under
  * them the ways to reach it: a call, Slack and Telegram.

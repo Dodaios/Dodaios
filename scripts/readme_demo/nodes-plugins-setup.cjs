@@ -82,11 +82,11 @@ const WARMUP = [
         await click(btn(/Use this folder/), { post: 450 });
         await click(btn(/^Connect project$/), { post: 1200 });
       };
-      await click('[data-testid="surface-ide"]', { post: 1200 });
+      await click('[data-testid="thread-tree-new-thread"]', { post: 1200 });
       await connectProject('ledger');
       await connectProject('trailhead');
       await look('setup-3-projects');
-      await click('[data-testid="surface-dodaios"]', { post: 900 });
+      await click('[data-testid="sidebar-assistant"]', { post: 900 });
       await rig.chatInput().waitFor({ state: 'visible' });
       const again = page.getByText('Skip introduction').first();
       if (await again.waitFor({ state: 'visible', timeout: 6000 }).then(() => true, () => false)) {

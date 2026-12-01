@@ -93,7 +93,7 @@ describe("agent vector identities", () => {
 describe("the lead's face", () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  it("is the pet the person chose, the same as the caption switch and the panel", async () => {
+  it("is the pet the person chose, the same as the sidebar's first row and the panel", async () => {
     const pet = (id: string) => ({ id, name: id, sheet_url: `/pets/${id}.png`, frame_size: 64, animations: {} });
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ active: "otto", pets: [pet("gigi"), pet("otto")] }))));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
