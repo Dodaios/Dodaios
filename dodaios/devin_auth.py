@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
@@ -21,6 +22,7 @@ from dodaios.core.interactive_terminal import (
     InteractiveTerminalLaunch,
     launch_interactive_terminal,
 )
+from dodaios.core.path_augment import ensure_cli_paths
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger(__name__)
@@ -77,9 +79,8 @@ class DevinAuthService:
     """Status, sign-in and sign-out of the installed ``devin`` program."""
 
     def _binary(self) -> str | None:
-        from dodaios.agent_chat.runner_cli import CLI_BINARIES, _which
-
-        return _which(*CLI_BINARIES["devin-cli"])
+        ensure_cli_paths()
+        return shutil.which("devin")
 
     def _run(self, *args: str) -> subprocess.CompletedProcess[str] | None:
         binary = self._binary()

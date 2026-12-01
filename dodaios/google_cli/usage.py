@@ -128,15 +128,15 @@ def _reset_time(raw: str, now: float) -> str | None:
 
 def windows_from_table(text: str, *, now: float | None = None) -> tuple[UsageWindow, ...]:
     """The table as usage windows, in percent *used*. A limit of unknown length is left out."""
-    from dodaios.agent_usage import UsageWindow, _clamp_percent, _severity
+    from dodaios.agent_usage import UsageWindow, usage_severity
 
     stamp = time.time() if now is None else now
     windows: list[UsageWindow] = []
     for row in parse_table(text):
         minutes = _window_minutes(row["label"])
-        percent = _clamp_percent(100.0 - row["remaining"])
-        if minutes is None or percent is None:
+        if minutes is None:
             continue
+        percent = min(100.0, max(0.0, 100.0 - row["remaining"]))
         weekly = minutes == _WEEKLY_MINUTES
         group = row["group"]
         scope = raw = None
@@ -150,7 +150,7 @@ def windows_from_table(text: str, *, now: float | None = None) -> tuple[UsageWin
             UsageWindow(
                 kind=kind,
                 percent=percent,
-                severity=_severity(percent),
+                severity=usage_severity(percent),
                 resets_at=_reset_time(row["resets_at"], stamp),
                 window_minutes=minutes,
                 scope_label=scope,

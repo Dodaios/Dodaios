@@ -59,6 +59,12 @@ def test_a_reset_time_of_1970_is_no_reset_time() -> None:
     assert next(w for w in windows if w.kind == "weekly").resets_at == "2026-12-08T09:24:50Z"
 
 
+def test_a_percentage_stays_between_0_and_100() -> None:
+    table = "Gemini Models\tWeekly Limit Remaining\t104%\t2026-12-08T09:24:50Z\n"
+    (window,) = usage.windows_from_table(table, now=NOW)
+    assert window.percent == 0.0
+
+
 @pytest.mark.parametrize(
     "text",
     [

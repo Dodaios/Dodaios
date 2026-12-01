@@ -229,7 +229,7 @@ def clear_cache() -> None:
         _REMEMBERED_LOADED[0] = False
 
 
-def _severity(percent: float) -> str:
+def usage_severity(percent: float) -> str:
     """One scale for every provider — see :data:`WARNING_PERCENT`."""
     if percent >= CRITICAL_PERCENT:
         return "critical"
@@ -502,7 +502,7 @@ def _claude_windows(utilization: Any) -> tuple[UsageWindow, ...]:
                     severity=(
                         severity
                         if severity in ("normal", "warning", "critical")
-                        else _severity(percent)
+                        else usage_severity(percent)
                     ),
                     resets_at=_iso_or_none(entry.get("resets_at")),
                     window_minutes=_CLAUDE_WINDOW_MINUTES.get(kind),
@@ -524,7 +524,7 @@ def _claude_windows(utilization: Any) -> tuple[UsageWindow, ...]:
             UsageWindow(
                 kind=kind,
                 percent=percent,
-                severity=_severity(percent),
+                severity=usage_severity(percent),
                 resets_at=_iso_or_none(block.get("resets_at")),
                 window_minutes=window_minutes,
             )
@@ -634,7 +634,7 @@ def _window_from_dict(raw: Any) -> UsageWindow | None:
     return UsageWindow(
         kind=kind,
         percent=percent,
-        severity=str(raw.get("severity") or _severity(percent)),
+        severity=str(raw.get("severity") or usage_severity(percent)),
         resets_at=_iso_or_none(raw.get("resets_at")),
         window_minutes=minutes if isinstance(minutes, int) else None,
         scope_label=scope if isinstance(scope, str) else None,
@@ -882,7 +882,7 @@ def _claude_stream_windows(info: Any) -> tuple[UsageWindow, ...]:
             UsageWindow(
                 kind=kind,
                 percent=round(percent, 1),
-                severity=_severity(percent),
+                severity=usage_severity(percent),
                 resets_at=_iso_from_epoch(block.get("resetsAt")),
                 window_minutes=_CLAUDE_WINDOW_MINUTES.get(kind),
                 scope_label=scope,
@@ -1071,7 +1071,7 @@ def _codex_rate_limit_windows(rate_limits: Any) -> tuple[UsageWindow, ...]:
             UsageWindow(
                 kind=_kind_for_window(window_minutes),
                 percent=percent,
-                severity=_severity(percent),
+                severity=usage_severity(percent),
                 resets_at=resets,
                 window_minutes=window_minutes,
             )
@@ -1302,7 +1302,7 @@ def _grok_build_usage(account: AgentAccount) -> AccountUsage:
                     UsageWindow(
                         kind=_kind_for_window(minutes),
                         percent=percent,
-                        severity=_severity(percent),
+                        severity=usage_severity(percent),
                         resets_at=_iso_or_none(period.get("end") or config.get("billingPeriodEnd")),
                         window_minutes=minutes,
                     ),
@@ -1426,4 +1426,5 @@ __all__ = [
     "note_claude_rate_limit",
     "read_usage",
     "supports_usage",
+    "usage_severity",
 ]
