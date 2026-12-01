@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 
 from dodaios.agent_chat import dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
+from dodaios.agent_chat.cli_catalog import catalog_key
 from dodaios.agent_chat.effort import (
     ORDER,
 )
@@ -25,7 +29,12 @@ from dodaios.agent_chat.runner_cli.base import (
     log,
 )
 from dodaios.agent_chat.runner_cli.claude import identity_turn_flags
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.response_style import KEEP_GOING_ON_TOOL_FAILURE
+
+#: The unified CLI's account list, kept as long as the other CLIs' lists.
+_UNIFIED_CATALOG_TTL_S = 600.0
+_UNIFIED_CATALOG: dict[str, Any] = {"key": "", "at": 0.0, "rows": None}
 
 
 def grok_argv_prefix() -> list[str]:
@@ -92,7 +101,116 @@ def plan_grok(
     return CliPlan(argv, env, None, "claude", sid)
 
 
+def parse_grok_models(text: str) -> list[str] | None:
+    """Model ids from ``grok models``, or ``None`` when it named no account's.
+
+    The command prints ``Available models:`` and one bulleted id per line. Signed
+    out it still prints a placeholder list under "You are not authenticated.",
+    which is not what any account can pick.
+    """
+    if "not authenticated" in text.lower():
+        return None
+    _, found, listed = text.partition("Available models:")
+    if not found:
+        return None
+    ids = re.findall(r"^\s*[*-]\s+(\S+)", listed, flags=re.MULTILINE)
+    return list(dict.fromkeys(ids)) or None
+
+
+def _read_unified_models(timeout_s: float = 20.0) -> list[dict[str, Any]] | None:
+    """The unified CLI's own list: Grok plus the third-party models of the plan.
+
+    Asked from the CLI, because ``models_cache.json`` may still hold the list
+    the 1.x CLI left behind. Blocking: call it off the event loop.
+    """
+    try:
+        argv = [*_rc.grok_argv_prefix(), "models"]
+    except CliUnavailable as exc:
+        log.debug("agent chat: grok models unavailable: %s", exc)
+        return None
+    env = _rc._account_env("grok-build")
+    key = catalog_key(argv, env, Path.home())
+    now = time.monotonic()
+    if _UNIFIED_CATALOG["key"] == key and now - _UNIFIED_CATALOG["at"] < _UNIFIED_CATALOG_TTL_S:
+        return _UNIFIED_CATALOG["rows"]
+    ids: list[str] | None = None
+    try:
+        proc = subprocess.run(  # noqa: S603 — fixed argv, no shell
+            argv,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+            env=env,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+        ids = parse_grok_models(proc.stdout or "")
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.debug("agent chat: grok models failed: %s", exc)
+    if not ids:
+        # Not kept: the next read must see a sign-in that just finished.
+        return None
+    rows = [{"id": model, "label": model} for model in ids]
+    _UNIFIED_CATALOG.update(key=key, at=now, rows=rows)
+    return rows
+
+
 def read_grok_models() -> list[dict[str, Any]] | None:
+    """The models the signed-in Grok Build account can pick.
+
+    The unified CLI (2.x) is asked for its list; 1.x publishes a file. Names
+    and effort levels of models the file also knows are taken from there.
+    """
+    from dodaios.grok_build_auth import UNIFIED_MAJOR, installed_grok_major
+
+    cached = _read_grok_models_file()
+    major = installed_grok_major()
+    if major is None or major < UNIFIED_MAJOR:
+        return cached
+    known = {row["id"]: row for row in cached or []}
+    listed = _read_unified_models()
+    return [known.get(row["id"], row) for row in listed] if listed else None
+
+
+def _effort_choices(levels: Any) -> list[str]:
+    """The efforts a model accepts, weakest first, after "" (the CLI's own)."""
+    seen: list[str] = []
+    for level in levels or []:
+        if isinstance(level, dict):
+            value = str(level.get("value") or level.get("id") or "")
+        else:
+            value = str(level)
+        value = value.strip().lower()
+        if value and value not in seen:
+            seen.append(value)
+    ordered = [level for level in ORDER if level in seen]
+    ordered += [level for level in seen if level not in ordered]
+    return ["", *ordered] if ordered else []
+
+
+def _cached_model_row(entry: Any) -> dict[str, Any] | None:
+    """One ``models_cache.json`` entry as a picker row; ``None`` when not offered."""
+    if not isinstance(entry, dict):
+        return None
+    info = entry.get("info")
+    if not isinstance(info, dict):
+        info = entry
+    slug = str(info.get("id") or info.get("model") or "").strip()
+    if not slug or info.get("hidden") is True:
+        return None
+    row: dict[str, Any] = {
+        "id": slug,
+        "label": str(info.get("name") or slug),
+        "efforts": _effort_choices(info.get("reasoning_efforts")),
+    }
+    note = str(info.get("description") or "").strip()
+    if note:
+        row["note"] = note
+    return row
+
+
+def _read_grok_models_file() -> list[dict[str, Any]] | None:
     """Grok Build's account catalog from ``$GROK_HOME/models_cache.json``.
 
     The CLI refreshes that file itself. It is the same list the Grok Build
@@ -116,37 +234,5 @@ def read_grok_models() -> list[dict[str, Any]] | None:
         entries = models
     else:
         return None
-    rows: list[dict[str, Any]] = []
-    for entry in entries:
-        info = entry.get("info") if isinstance(entry, dict) else None
-        if not isinstance(info, dict):
-            info = entry if isinstance(entry, dict) else None
-        if not isinstance(info, dict) or info.get("hidden") is True:
-            continue
-        slug = str(info.get("id") or info.get("model") or "").strip()
-        if not slug:
-            continue
-        seen: list[str] = []
-        for level in info.get("reasoning_efforts") or []:
-            if isinstance(level, dict):
-                value = str(level.get("value") or level.get("id") or "")
-            else:
-                value = str(level)
-            value = value.strip().lower()
-            if value and value not in seen:
-                seen.append(value)
-        ordered = [level for level in ORDER if level in seen]
-        ordered += [level for level in seen if level not in ordered]
-        # "" stays the "leave the CLI's own effort alone" choice. The levels
-        # after it are the ones this model actually accepts.
-        efforts = [""] + ordered if ordered else []
-        row: dict[str, Any] = {
-            "id": slug,
-            "label": str(info.get("name") or slug),
-            "efforts": efforts,
-        }
-        note = str(info.get("description") or "").strip()
-        if note:
-            row["note"] = note
-        rows.append(row)
+    rows = [row for row in map(_cached_model_row, entries) if row is not None]
     return rows or None

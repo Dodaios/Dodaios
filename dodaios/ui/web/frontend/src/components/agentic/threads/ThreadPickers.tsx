@@ -6,6 +6,7 @@ import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/ui/combobox";
 import { useT } from "@/i18n";
+import { ConnectAgentRow, canConnect } from "./ConnectAgentRow";
 import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChatApi";
 import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder } from "@/lib/effortLadder";
@@ -66,8 +67,13 @@ function modelName(id: string, models: CuratedModel[]): string {
   return models.find((model) => model.id === base)?.label || id;
 }
 
+/** A retired CLI stays listed for whoever has it installed or a thread on it. */
+function isOffered(provider: ProviderOption, pick: string): boolean {
+  return !provider.successor || provider.cli_installed !== false || provider.id === pick;
+}
+
 export function AgentModelPicker({
-  providers,
+  providers: listed,
   liveModels,
   draft,
   lockedProvider,
@@ -92,6 +98,7 @@ export function AgentModelPicker({
   const notInstalledHint = t("agent_chat.provider_not_installed");
   const connectFirstHint = t("ide_threads.hint_connect_first");
   const saved = useSavedHiddenModels((state) => state.hidden);
+  const providers = useMemo(() => listed.filter((provider) => isOffered(provider, draft.provider)), [listed, draft.provider]);
   const groups = useMemo<ComboboxGroup[]>(() => providers.map((provider) => {
     const locked = lockedProvider !== null && provider.id !== lockedProvider;
     const disabled = !provider.connected || locked;
@@ -135,7 +142,10 @@ export function AgentModelPicker({
     icon: <ProviderMark provider={provider} />,
     muted: !provider.connected || (lockedProvider !== null && provider.id !== lockedProvider),
     installed: provider.cli_installed,
-  })), [providers, lockedProvider]);
+    // A thread on another computer runs on that computer's login, not on this one's.
+    connect: !draft.computerId && canConnect(provider)
+      ? <ConnectAgentRow provider={provider} name={agentName(provider)} /> : undefined,
+  })), [providers, lockedProvider, draft.computerId]);
   const picked = providers.find((provider) => provider.id === draft.provider);
   if (subagentModel) {
     return <span data-testid="thread-model-picker-subagent" role="status" aria-label={t("ide_threads.agent_model_aria")}

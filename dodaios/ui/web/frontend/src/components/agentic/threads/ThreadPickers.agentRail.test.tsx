@@ -4,7 +4,7 @@ import { useAgentRailPreferences } from "@/components/agentchat/agentRailPrefere
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 import { AgentModelPicker } from "./ThreadPickers";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true }));
 
 afterEach(() => {
   cleanup();

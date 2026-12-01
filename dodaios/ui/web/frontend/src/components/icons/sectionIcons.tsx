@@ -143,6 +143,16 @@ export const MeasureIcon = defineIcon(
   </>,
 );
 
+/** A quill with its nib on the page: the Folio, where work is proposed and signed off. */
+export const FolioIcon = defineIcon(
+  "FolioIcon",
+  <>
+    <path d="M20.5 3.5c-6.5.5-11.5 4-13 10.5l-1 4 4-1c6.5-1.5 9.5-6.5 10-13.5Z" />
+    <path d="M15.5 8.5 4 20" />
+    <path d="M9 20.5h8" />
+  </>,
+);
+
 /** A works with a saw-tooth roof and a stack: where orders are made. */
 export const FactoryIcon = defineIcon(
   "FactoryIcon",

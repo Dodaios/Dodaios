@@ -142,6 +142,9 @@ class ProviderRow:
     #: row only while the IDE still has that entry, and the UI draws the row
     #: with the same mark the IDE's pane picker uses.
     agent: str = ""
+    #: The row this CLI's vendor merged it into. Pickers keep such a row only
+    #: for someone who still has the CLI or a thread on it.
+    successor: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -155,6 +158,7 @@ class ProviderRow:
             "keyless": self.keyless,
             "native_resume": self.native_resume,
             "agent": self.agent,
+            "successor": self.successor,
             # A custom CLI has no effort knob: its command line is the user's.
             "effort_levels": [] if self.runner == CUSTOM_RUNNER else list(effort_levels(self.id)),
             "default_effort": "" if self.runner == CUSTOM_RUNNER else default_effort(self.id),
@@ -304,6 +308,8 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         default_model="",
         native_resume=True,
         agent="cursor",
+        # Merged into Grok Build on 2026-11-30. The earlier CLI still runs.
+        successor="grok-build",
     ),
     ProviderRow(
         id="opencode",
