@@ -618,5 +618,56 @@
       "retired": "He archivado los agentes con nombre que habías creado antes: {names}. No se ha borrado nada. Dodaios ahora trabaja con un solo asistente y puedo asumir lo que hacían por ti.",
       "retired_routines": "He archivado los agentes con nombre que habías creado antes: {names}. Sus {n} rutina(s) están desactivadas y ya no se ejecutan; no se ha borrado nada. Dodaios ahora trabaja con un solo asistente: dime cuáles debo asumir yo."
     }
+  },
+  "folio": {
+    "blocked": {
+      "not_git": "Esta carpeta no es un repositorio git, así que no hay de dónde crear una rama.",
+      "no_commit": "Este repositorio todavía no tiene ningún commit."
+    },
+    "scout": {
+      "issue_why": "La incidencia #{number} está abierta, nadie trabaja en ella y encaja con el trabajo sin supervisión ({signal}).",
+      "untested_title": "Añadir pruebas para {path}",
+      "untested_why": "Ninguna prueba nombra {path}, y lo cambiaste {changes} veces en los últimos 30 días.",
+      "setup_title": "Configurar un comando de pruebas",
+      "setup_why": "Este proyecto no tiene comando de pruebas. Sin él no se puede comprobar nada aquí, así que va primero.",
+      "todo_title": "Resolver las {count} notas abiertas en {path}",
+      "todo_why": "{path} contiene {count} notas TODO o FIXME, más que ningún otro archivo aquí.",
+      "person_why": "Tu propia idea."
+    },
+    "journal": {
+      "worktree": "Se creó un worktree propio en la rama {branch}.",
+      "coding": "{agent} empezó con la tarea.",
+      "answer_question": "El agente hizo una pregunta. Respuesta: decide tú mismo y continúa.",
+      "answer_plan": "El agente se detuvo en un plan. Respuesta: constrúyelo todo.",
+      "nudge": "El agente se detuvo antes de tiempo y volvió al trabajo. Motivo: {reason}",
+      "judge_failed": "Las comprobaciones fallaron y volvieron al agente. {detail}",
+      "judge_passed": "Las comprobaciones pasaron ({count} archivos cambiados).",
+      "critic_object": "La revisión independiente planteó {count} puntos; volvieron al agente.",
+      "critic_pass": "La revisión independiente no encontró nada que objetar.",
+      "critic_none": "No hubo revisión independiente: ningún modelo estaba libre.",
+      "local_review": "El cambio espera tu revisión en la rama local {branch}.",
+      "pull_opened": "Se abrió el pull request #{number}.",
+      "pull_adopted": "El agente abrió el pull request #{number} por su cuenta; adoptado.",
+      "pull_held": "El pull request se mantiene como borrador y sin fusión automática, para que nada se fusione sin verlo.",
+      "ci_failed": "Fallaron comprobaciones del pull request ({checks}); de vuelta al agente.",
+      "merge_refused": "No fusionado: {reason}",
+      "merged": "Fusionado tal como se construyó.",
+      "merged_corrected": "Fusionado después de que lo cambiaras.",
+      "closed": "Cerrado sin fusionar.",
+      "approved": "Lo aprobaste.",
+      "rejected": "Lo rechazaste. La rama se eliminó.",
+      "changes_asked": "Pediste cambios; enviados al agente.",
+      "failed": "La ejecución falló: {reason}",
+      "held": "La ejecución se pospuso: {reason}"
+    },
+    "status": {
+      "paused": "En pausa: no empieza nada nuevo.",
+      "holding": "En espera tras un límite de uso o porque no había ningún agente de código libre. El próximo intento llega en media hora.",
+      "idle": "Nada espera para empezar."
+    },
+    "note": {
+      "refused": "Aún no fusionado. El motivo está escrito en el diario de esta ejecución.",
+      "waits_for_checks": "Aprobado. Se fusiona en cuanto pasen sus comprobaciones."
+    }
   }
 }

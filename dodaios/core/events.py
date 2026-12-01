@@ -1621,6 +1621,11 @@ class SelfBuildChanged(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class FolioChanged(Event):
+    """Something on the Folio page changed: a project, a proposal or a run."""
+
+
+@dataclass(frozen=True, slots=True)
 class SelfChangeChanged(Event):
     """A self-change was recorded or changed state (candidate, trial, live, reverted)."""
 

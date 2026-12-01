@@ -1,0 +1,341 @@
+"""After the run: holding a change for review, landing it, and learning from its end.
+
+For every run in ``review`` the loop looks again on each pass:
+
+* **A pull request.** Merged: the run is settled as ``merged`` (and as
+  *corrected* when the merged commit is not the one Folio pushed). Closed: the
+  run is ``closed``. Still open: in modes 1 and 2 it is held (a draft, with
+  auto-merge off) until the person approves it; in mode 3, or once approved,
+  it is marked ready and merged when its checks pass. A branch protection rule
+  that refuses the merge is never bypassed: the refusal is written down and
+  the pull request waits for whoever the rule asks for.
+* **A failing check on the pull request** goes back to the coding agent as a
+  follow-up order, at most :data:`MAX_CI_FIXES` times.
+* **A local branch** (a project that is not on GitHub, or one the person
+  cannot push to): merged once it is an ancestor of the default branch,
+  closed when the branch is gone.
+
+The person's actions on the page are here too: :func:`approve`,
+:func:`reject` and :func:`diff`. A request for changes is a follow-up order
+the loop starts (``Folio.changes``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any, Final
+
+from loguru import logger
+
+from dodaios.self_build.code import gitcmd
+
+from . import builder
+from .context import BuildError, Deps
+from .store import Run, now_ms
+
+MAX_CI_FIXES: Final[int] = 2
+#: A pull request with no check at all after this long is landed on its local proof.
+NO_CI_GRACE_MS: Final[int] = 15 * 60_000
+PATCH_CHARS: Final[int] = 400_000
+_RED: Final[frozenset[str]] = frozenset({"FAILURE", "ERROR"})
+_STATUS: Final[dict[str, str]] = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed"}
+
+
+def ci_order(failing: tuple[str, ...]) -> str:
+    names = ", ".join(failing) or "a check"
+    return (
+        f"The checks on the pull request of this branch fail: {names}. Find out why (read the "
+        "check's log with the tools you have), fix the cause on this branch, run the checks "
+        "you can run here, commit, and end with a summary of what was wrong."
+    )
+
+
+# ------------------------------------------------------------------ settling
+
+
+async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -> None:
+    """The run reached its end: ``merged`` or ``closed``."""
+    store = deps.store
+    proposal = store.proposal(run.proposal)
+    store.save_run(run, state=state, stage="done", corrected=corrected)
+    if state == "merged":
+        store.promote_checks(run.id)
+        store.update_proposal(run.proposal, state="merged")
+        if corrected and proposal is not None:
+            store.add_lesson(
+                run.project,
+                f"{proposal.title}: the person changed the result before merging it",
+                run=run.id,
+            )
+        key = "journal.merged_corrected" if corrected else "journal.merged"
+        builder._note(deps, run, "review", deps.say(key))
+    else:
+        store.update_proposal(run.proposal, state="closed")
+        if proposal is not None:
+            store.add_lesson(run.project, f"{proposal.title}: closed without a merge", run=run.id)
+        builder._note(deps, run, "review", deps.say("journal.closed"))
+    await builder.cleanup(deps, run, force=state != "merged", remote=state != "merged")
+
+
+# ------------------------------------------------------------------ one look
+
+
+async def look(deps: Deps, run: Run) -> str:
+    """One look at a run in ``review``. Returns a follow-up order to start, or ``""``."""
+    if run.data.get("host") == "github" and run.data.get("pr"):
+        return await _look_pull(deps, run)
+    await _look_local(deps, run)
+    return ""
+
+
+def _corrected(run: Run, pull: Any) -> bool:
+    """Was the pull request changed after Folio (or its agent) pushed it?"""
+    head = str(run.data.get("pr_head") or run.data.get("head") or "")
+    return bool(head) and pull.head_oid != head
+
+
+def refusal_reason(exc: Exception) -> str:
+    """Why a merge was refused, as the person may read it.
+
+    GitHub's and git's own refusals are sentences written for people (a
+    required review, uncommitted changes). Any other error is named by its
+    type only: its text may hold paths or internals.
+    """
+    from dodaios.agentic_ide.git_ops import GitError
+    from dodaios.agentic_ide.github_link import GitHubError
+
+    if isinstance(exc, GitHubError | GitError):
+        return " ".join(str(exc).split())[:240] or type(exc).__name__
+    return f"the merge failed ({type(exc).__name__})"
+
+
+def _note_refusal(deps: Deps, run: Run, exc: Exception) -> str:
+    """Write down why a merge was refused, once per reason; the reason."""
+    reason = refusal_reason(exc)
+    if run.data.get("merge_refused") != reason:
+        deps.store.save_run(run, merge_refused=reason)
+        builder._note(deps, run, "review", deps.say("journal.merge_refused", reason=reason))
+    return reason
+
+
+async def _keep_held(deps: Deps, run: Run, host: Any, pull: Any, released: bool) -> Any:
+    """Hold a pull request that may not merge yet, and keep the page's copy current."""
+    if not released and (not pull.draft or pull.auto_merge):
+        pull = await asyncio.to_thread(host.hold, pull)
+        if not run.data.get("hold_noted"):
+            deps.store.save_run(run, hold_noted=True)
+            builder._note(deps, run, "review", deps.say("journal.pull_held"))
+    if builder.pull_json(pull) != run.data.get("pr"):
+        deps.store.save_run(run, pr=builder.pull_json(pull))
+        deps.changed()
+    return pull
+
+
+def _ci_follow_up(deps: Deps, run: Run, pull: Any) -> str:
+    """The order for a failing check, while the run has follow-ups left; else ``""``."""
+    fixes = int(run.data.get("ci_fixes") or 0)
+    if fixes >= MAX_CI_FIXES or not run.data.get("session_id"):
+        return ""
+    deps.store.save_run(run, ci_fixes=fixes + 1)
+    failing = ", ".join(pull.failing)
+    builder._note(deps, run, "nudge", deps.say("journal.ci_failed", checks=failing))
+    return ci_order(pull.failing)
+
+
+def _green(run: Run, pull: Any) -> bool:
+    if pull.checks == "SUCCESS":
+        return True
+    age = now_ms() - int(run.data.get("opened_ms") or run.updated_ms)
+    return not pull.checks and age >= NO_CI_GRACE_MS
+
+
+async def _land(deps: Deps, run: Run, host: Any, pull: Any) -> None:
+    """Mark the pull request ready and merge it; a refusal is written down, never bypassed."""
+    try:
+        await asyncio.to_thread(host.release, pull)
+        await asyncio.to_thread(host.merge, pull)
+    except Exception as exc:  # noqa: BLE001  # broad-except: a repository rule refuses: wait
+        _note_refusal(deps, run, exc)
+        return
+    await settle(deps, run, "merged", corrected=_corrected(run, pull))
+
+
+async def _look_pull(deps: Deps, run: Run) -> str:
+    host = deps.host()
+    if host is None:
+        return ""
+    number = int((run.data.get("pr") or {}).get("number") or 0)
+    pull = await asyncio.to_thread(host.get, str(run.data.get("repo") or ""), number)
+    if pull.state == "MERGED":
+        await settle(deps, run, "merged", corrected=_corrected(run, pull))
+        return ""
+    if pull.state == "CLOSED":
+        await settle(deps, run, "closed")
+        return ""
+    released = bool(run.data.get("released")) or run.mode >= 3
+    pull = await _keep_held(deps, run, host, pull, released)
+    if pull.checks in _RED:
+        return _ci_follow_up(deps, run, pull)
+    if released and _green(run, pull):
+        await _land(deps, run, host, pull)
+    return ""
+
+
+async def _look_local(deps: Deps, run: Run) -> None:
+    folder = str(run.data.get("folder") or "")
+    branch, base = str(run.data.get("branch") or ""), str(run.data.get("base") or "")
+    if not folder or not branch:
+        return
+    tip = await asyncio.to_thread(
+        gitcmd.out, ["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], folder
+    )
+    if not tip:
+        await settle(deps, run, "closed")
+        return
+    merged = await asyncio.to_thread(
+        gitcmd.git, ["merge-base", "--is-ancestor", tip, f"refs/heads/{base}"], folder
+    )
+    if merged.ok and tip != str(run.data.get("base_sha") or ""):
+        head = str(run.data.get("head") or "")
+        await settle(deps, run, "merged", corrected=bool(head) and tip != head)
+    elif run.mode >= 3:
+        await merge_local(deps, run)
+
+
+async def hold_building(deps: Deps, run: Run) -> None:
+    """A run that is still coding: a pull request its agent opened by itself is held too."""
+    if run.mode >= 3 or run.data.get("host") != "github" or not run.data.get("branch"):
+        return
+    host = deps.host()
+    if host is None:
+        return
+    pull = await asyncio.to_thread(
+        host.find, str(run.data.get("repo") or ""), str(run.data["branch"])
+    )
+    if pull is not None and pull.state == "OPEN" and (not pull.draft or pull.auto_merge):
+        await asyncio.to_thread(host.hold, pull)
+        builder._note(deps, run, "review", deps.say("journal.pull_held"))
+
+
+# ------------------------------------------------------------------ the person's actions
+
+
+async def merge_local(deps: Deps, run: Run) -> bool:
+    """Merge the run's local branch into the default branch; False when git refused."""
+    from dodaios.agentic_ide import git_ops
+
+    worktree = str(run.data.get("worktree") or "")
+
+    def merge() -> None:
+        if not worktree or not Path(worktree).is_dir():
+            raise git_ops.GitError("the run's worktree is gone")
+        git_ops.merge_back(worktree, into=str(run.data.get("base") or ""))
+
+    try:
+        await asyncio.to_thread(merge)
+    except git_ops.GitError as exc:  # said on the page; the branch waits as it is
+        _note_refusal(deps, run, exc)
+        return False
+    await settle(deps, run, "merged")
+    return True
+
+
+async def approve(deps: Deps, run: Run) -> str:
+    """The person approves a run in review.
+
+    Returns ``""`` when it is merged, else why not yet: ``waits_for_checks``
+    or ``refused`` (the reason is in the run's journal, not in the answer).
+    """
+    if run.state != "review":
+        raise BuildError("this run is not waiting for a review")
+    if run.data.get("host") != "github":
+        return "" if await merge_local(deps, run) else "refused"
+    host = deps.host()
+    if host is None:
+        raise BuildError("GitHub is not connected")
+    store = deps.store
+    store.save_run(run, released=True, stage="landing")
+    builder._note(deps, run, "review", deps.say("journal.approved"))
+    number = int((run.data.get("pr") or {}).get("number") or 0)
+    pull = await asyncio.to_thread(host.get, str(run.data.get("repo") or ""), number)
+    try:
+        await asyncio.to_thread(host.release, pull)
+        if pull.checks in ("SUCCESS", ""):
+            await asyncio.to_thread(host.merge, pull)
+            head = str(run.data.get("pr_head") or run.data.get("head") or "")
+            await settle(deps, run, "merged", corrected=bool(head) and pull.head_oid != head)
+            return ""
+    except Exception as exc:  # noqa: BLE001  # broad-except: GitHub refused; the next pass tries again
+        _note_refusal(deps, run, exc)
+        return "refused"
+    return "waits_for_checks"
+
+
+async def reject(deps: Deps, run: Run) -> None:
+    """The person rejects a run: its pull request is closed, its branch and worktree go."""
+    store = deps.store
+    if run.state == "review" and run.data.get("host") == "github" and run.data.get("pr"):
+        host = deps.host()
+        if host is None:
+            raise BuildError("GitHub is not connected")
+        number = int((run.data.get("pr") or {}).get("number") or 0)
+        pull = await asyncio.to_thread(host.get, str(run.data.get("repo") or ""), number)
+        if pull.state == "MERGED":
+            raise BuildError("the pull request is merged already; revert it in the repository")
+        if pull.state == "OPEN":
+            await asyncio.to_thread(host.close, pull)
+    proposal = store.proposal(run.proposal)
+    store.save_run(run, state="closed", stage="done", note="rejected")
+    store.update_proposal(run.proposal, state="rejected")
+    if proposal is not None:
+        lesson = f"{proposal.title}: the person rejected the result"
+        store.add_lesson(run.project, lesson, run=run.id)
+    builder._note(deps, run, "review", deps.say("journal.rejected"))
+    await builder.cleanup(deps, run, force=True, remote=True)
+
+
+def diff(run: Run) -> dict[str, Any]:
+    """The run's change as a file list and a unified diff (blocking)."""
+    base, head = str(run.data.get("base_sha") or ""), str(run.data.get("head") or "")
+    worktree, folder = str(run.data.get("worktree") or ""), str(run.data.get("folder") or "")
+    where = worktree if worktree and Path(worktree).is_dir() else folder
+    if not where or not base:
+        return {"files": [], "patch": "", "truncated": False}
+    span = f"{base}..{head or 'HEAD'}"
+    files: dict[str, dict[str, Any]] = {}
+    for line in gitcmd.out(["diff", "--numstat", span, "--"], where).splitlines():
+        added, _, rest = line.partition("\t")
+        removed, _, path = rest.partition("\t")
+        if path:
+            files[path] = {
+                "path": path,
+                "status": "modified",
+                "additions": int(added) if added.isdigit() else 0,
+                "deletions": int(removed) if removed.isdigit() else 0,
+            }
+    for line in gitcmd.out(["diff", "--name-status", span, "--"], where).splitlines():
+        code, _, path = line.partition("\t")
+        path = path.rpartition("\t")[2]
+        if path in files:
+            files[path]["status"] = _STATUS.get(code[:1], "modified")
+    patch = gitcmd.git(["diff", "--no-color", span, "--"], where).out
+    return {
+        "files": list(files.values()),
+        "patch": patch[:PATCH_CHARS],
+        "truncated": len(patch) > PATCH_CHARS,
+    }
+
+
+async def watch(deps: Deps) -> list[tuple[str, str]]:
+    """Look at every run in review. Returns ``(run id, follow-up order)`` to start."""
+    orders: list[tuple[str, str]] = []
+    for run in deps.store.runs(states=("review",), limit=50):
+        try:
+            order = await look(deps, run)
+        except Exception:  # noqa: BLE001  # broad-except: one unreadable pull request must not stop the rest
+            logger.opt(exception=True).info("folio: look at run {} failed", run.id)
+            continue
+        if order:
+            orders.append((run.id, order))
+    return orders

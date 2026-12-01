@@ -47,6 +47,7 @@ export const SECTION_LABEL_KEYS: Record<SectionId, string> = {
   marketplace: "nav.marketplace",
   "self-build": "nav.self_build",
   "self-improvement": "nav.self_improvement",
+  folio: "nav.folio",
   factory: "nav.factory",
   trust: "trust.nav",
 };
