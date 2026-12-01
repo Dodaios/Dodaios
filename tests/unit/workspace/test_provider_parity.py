@@ -172,11 +172,15 @@ def test_the_rest_payload_lists_the_same_platforms_as_the_backend() -> None:
     The UI now renders whatever this payload contains, so a platform missing
     here is a section that is simply never drawn — with no error anywhere.
     """
+    from dodaios.google_cli.usage import GEMINI_PLATFORM
     from dodaios.ui.web.agent_accounts_routes import _collect
 
     payload = _collect()
     listed = {group["platform"] for group in payload["platforms"]}
-    assert listed == set(agent_accounts.platforms())
+    # The Gemini row is the one deliberate extra: a read-only group that exists
+    # only to show the Google plan's limits (Antigravity has no switchable
+    # seats, so it is not an account platform). See dodaios/google_cli/usage.py.
+    assert listed - {GEMINI_PLATFORM} == set(agent_accounts.platforms())
     for group in payload["platforms"]:
         # The name the UI shows comes from here, so it must never be blank.
         assert group["display_name"]
