@@ -9365,12 +9365,10 @@
       },
       "columns": {
         "building": "Em construção",
-        "checks": "Verificações",
-        "review": "Em revisão",
+        "waiting": "À espera",
+        "needs": "Precisa de ti",
         "ready": "Pronto"
       },
-      "active_count": "{count} trabalhando",
-      "resting": "Inativos · {count}",
       "view": {
         "aria": "Mostrar os agentes como",
         "board": "Quadro",
@@ -9382,10 +9380,10 @@
         "unavailable": "Este computador não consegue desenhar a vista 3D. O quadro mostra os mesmos agentes."
       },
       "column_empty": {
-        "building": "Nenhum agente está a construir.",
-        "checks": "Não há verificações a correr.",
-        "review": "Nada espera uma revisão.",
-        "ready": "Nada está pronto para fundir."
+        "building": "Nenhum agente está a trabalhar.",
+        "waiting": "Nenhum agente está à espera.",
+        "needs": "Nada precisa de ti.",
+        "ready": "Nenhum agente terminou ainda."
       },
       "status": {
         "working": "A trabalhar",
@@ -9402,7 +9400,14 @@
         "mergeable": "Pode ser fundido",
         "queued": "Na fila de fusão",
         "merged": "Fundido",
-        "closed": "Fechado"
+        "closed": "Fechado",
+        "waiting": "À espera",
+        "waiting_for": "À espera: {task}",
+        "waiting_for_many": "À espera de {count} tarefas",
+        "needs_plan": "Plano para rever",
+        "needs_access": "Precisa de acesso",
+        "auto_merge": "Funde-se automaticamente",
+        "open": "Pull request aberto"
       },
       "finished": "Concluídos",
       "show_older": "Mostrar {count} mais antigos",

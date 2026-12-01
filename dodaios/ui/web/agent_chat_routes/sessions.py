@@ -18,6 +18,7 @@ from dodaios.agent_chat.permissions import (
     normalize_permission,
     permission_modes,
 )
+from dodaios.agent_chat.thread_state import ThreadStates
 from dodaios.agentic_ide import thread_finder
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
@@ -26,6 +27,9 @@ from dodaios.ui.web.agent_chat_routes.models import (
 )
 
 router = APIRouter()
+
+#: The state of each coding thread, kept between two reads of the list.
+_STATES = ThreadStates()
 
 
 # ------------------------------------------------------------------ sessions
@@ -49,6 +53,8 @@ def list_sessions(
             d["pending_approvals"] = svc.pending_approvals(s.session_id)
             # An open question card: the sidebar marks the thread as waiting for the person.
             d["pending_questions"] = svc.pending_questions(s.session_id)
+            # What the agent waits for, what it needs the person for, how it ended.
+            d.update(_STATES.read(svc.store, s, running=d["running"]).to_dict())
             d["cli_title"] = _r._cli_title(svc, s)
             # What the person gives Dodaios to name this thread (``thread_finder``).
             d["code"] = thread_finder.thread_code(s.session_id)

@@ -1,18 +1,18 @@
-import { BOARD_COLUMNS, type BoardActivity, type BoardColumn, type BoardPlace } from "../agentBoard";
+import { BOARD_COLUMNS, type BoardActivity, type BoardPlace } from "../agentBoard";
 
 /**
  * The pure half of the simulation: which station an agent stands at, which
  * square of it is its own, and where the camera stands to see them all.
  *
  * The floor is one path of five stations in the order work travels:
- * Building, Checks, In review, Ready, Finished. An agent walks only when its
+ * Building, Waiting, Needs you, Ready, Finished. An agent walks only when its
  * work moves to another station. Inside a station it keeps the square it
  * first took, whatever the others do, so the floor is still while nothing
  * happens.
  */
 
 /** A station of the path: the board's four columns, then the work that is done. */
-export type SimStation = BoardColumn | "finished";
+export type SimStation = BoardPlace;
 
 export const SIM_STATIONS: readonly SimStation[] = [...BOARD_COLUMNS, "finished"];
 
@@ -28,19 +28,6 @@ export interface SimAgent {
   activity: BoardActivity;
   /** The words of the card's footer, already translated. */
   stateLabel: string;
-}
-
-/**
- * The station an agent stands at.
- *
- * The board's column follows the pull request alone, so an agent that is
- * still changing a mergeable pull request stands under "Ready" there. On the
- * floor that reads as "done" while the figure is visibly at work. So an agent
- * that works stands at Building, wherever its pull request is: the later
- * stations hold only work the agent has put down.
- */
-export function stationOf(place: BoardPlace, activity: BoardActivity): SimStation {
-  return activity === "working" ? "building" : place;
 }
 
 /** The side of the square one agent stands in, in metres. */

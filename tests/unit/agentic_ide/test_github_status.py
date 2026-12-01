@@ -87,6 +87,14 @@ def test_pr_states_survive_branch_deletion(state, extra, expected):
     assert value.ci.state == "success"
 
 
+def test_a_pull_request_says_whether_it_merges_by_itself():
+    armed = pr(autoMergeRequest={"enabledAt": "2026-12-01T10:00:00Z"})
+    assert status.parse_status(TARGET, payload(armed), 1).to_dict()["auto_merge"] is True
+    by_hand = pr(autoMergeRequest=None)
+    assert status.parse_status(TARGET, payload(by_hand), 1).auto_merge is False
+    assert "autoMergeRequest" in status._FRAGMENTS
+
+
 def test_local_only_is_unpublished_and_green_checks_do_not_mean_merged():
     assert not status.parse_status(TARGET, payload(head=""), 1).published
     value = status.parse_status(TARGET, payload(checks=rollup()), 1)
