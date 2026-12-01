@@ -9,6 +9,7 @@ import {
   logoutGrokBuild,
   startCodexLogin,
 } from "@/hooks/useProviders";
+import { fetchAgentProviderPrefs, saveAgentProviderPrefs, toggled } from "@/lib/agentProviderPrefs";
 import {
   SUBSCRIPTION_CHANGED,
   pollUntilConnected,
@@ -33,15 +34,17 @@ interface SubscriptionCli {
   test: string;
   /** Where the person finishes the sign-in. */
   where: "browser" | "terminal";
+  /** The agents' rows when the plan and the company's API key have one each. */
+  rows?: { plan: string; key: string };
 }
 
 /** Each subscription login: its short name and the vendor CLI's own flows. */
 export const SUBSCRIPTION_CLI: Record<SubscriptionKind, SubscriptionCli> = {
-  codex: { name: "Codex", login: () => startCodexLogin(), logout: () => codexLogout(), test: "/api/codex/test", where: "browser" },
+  codex: { name: "Codex", login: () => startCodexLogin(), logout: () => codexLogout(), test: "/api/codex/test", where: "browser", rows: { plan: "openai-codex", key: "openai" } },
   claude_cli: { name: "Claude", login: loginClaude, logout: logoutClaude, test: "/api/claude/test", where: "terminal" },
-  antigravity: { name: "Antigravity", login: loginAntigravity, logout: logoutAntigravity, test: "/api/antigravity/test", where: "browser" },
+  antigravity: { name: "Antigravity", login: loginAntigravity, logout: logoutAntigravity, test: "/api/antigravity/test", where: "browser", rows: { plan: "antigravity", key: "gemini" } },
   // Its own sign-in menu (Grok or Cursor account) opens in the terminal first.
-  grok_build: { name: "Grok Build", login: loginGrokBuild, logout: logoutGrokBuild, test: "/api/grok-build/test", where: "terminal" },
+  grok_build: { name: "Grok Build", login: loginGrokBuild, logout: logoutGrokBuild, test: "/api/grok-build/test", where: "terminal", rows: { plan: "grok-build", key: "grok" } },
 };
 
 const KIND_OF_RUNNER: Record<string, SubscriptionKind> = {
@@ -71,6 +74,18 @@ function announceChange(kind: SubscriptionKind): void {
   window.dispatchEvent(new CustomEvent(SUBSCRIPTION_CHANGED, { detail: { kind } }));
 }
 
+/**
+ * Let the agents use the plan that was just connected. Turning a company on
+ * while only its key works switches the plan's row off; left that way, a new
+ * login would stay unused and the API Keys page would show the key alone. The
+ * key stays on, and a company that is off as a whole stays off.
+ */
+async function offerPlanToAgents(rows: { plan: string; key: string }): Promise<void> {
+  const { disabled } = await fetchAgentProviderPrefs();
+  if (!disabled.includes(rows.plan) || disabled.includes(rows.key)) return;
+  await saveAgentProviderPrefs({ disabled: toggled(disabled, [rows.plan], true) });
+}
+
 type Translate = (key: string) => string;
 
 /** Start the CLI's own sign-in and wait until it reports the login. */
@@ -85,6 +100,7 @@ export async function connectSubscription(kind: SubscriptionKind, t: Translate):
     setStep(kind, "waiting");
     if (await pollUntilConnected(subscriptionStatusUrl(kind), () => undefined, { maxMs: LOGIN_MAX_MS })) {
       pushToast("success", t("providers_page.login_done").replace("{0}", cli.name));
+      if (cli.rows) await offerPlanToAgents(cli.rows);
     }
   } catch (cause) {
     pushToast("error", (cause as Error).message);

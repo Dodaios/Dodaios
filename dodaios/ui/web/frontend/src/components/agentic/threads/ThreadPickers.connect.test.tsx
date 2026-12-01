@@ -6,7 +6,11 @@ import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { AgentModelPicker } from "./ThreadPickers";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+const chunk = vi.hoisted(() => ({ ready: true, asked: [] as string[] }));
+vi.mock("@/i18n", () => ({
+  useT: () => (key: string) => key,
+  useLocaleChunk: (name: string) => { chunk.asked.push(name); return chunk.ready; },
+}));
 
 const row = (id: string, runner: string, more: Partial<ProviderOption> = {}) => ({
   id, label: id, runner, family: id, cli_installed: true, connected: true,
@@ -27,12 +31,22 @@ const rail = (id: string) => screen.queryByTestId(`composer-model-rail-${id}`);
 
 let connected: boolean;
 let logins: number;
+let disabled: string[];
+let saved: string[][];
 
 beforeEach(() => {
   connected = false;
   logins = 0;
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  disabled = [];
+  saved = [];
+  chunk.ready = true;
+  chunk.asked = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/grok-build/login") logins += 1;
+    if (url === "/api/society/provider-prefs") {
+      if (init?.method === "PUT") saved.push((JSON.parse(String(init.body)) as { disabled: string[] }).disabled);
+      return new Response(JSON.stringify({ disabled, api_only: [], hidden_models: {} }));
+    }
     return new Response(JSON.stringify(url.endsWith("/status") ? { connected, mode: "subscription" } : { ok: true }));
   }));
 });
@@ -55,6 +69,28 @@ describe("connecting an agent from the model picker", () => {
     // A search result has no button above it, so it still says why it is off.
     fireEvent.change(screen.getByTestId("thread-model-picker-search"), { target: { value: "grok-build" } });
     expect(screen.getByRole("option", { name: /grok-build model/ }).textContent).toContain("hint_connect_first");
+  });
+
+  it("shows its words, never their keys: it loads them itself and waits for them", () => {
+    chunk.ready = false;
+    openPicker([codex, grok]);
+    fireEvent.click(rail("grok-build")!);
+    expect(chunk.asked).toContain("providers");
+    expect(screen.queryByTestId("connect-agent-grok-build")).toBeNull();
+  });
+
+  it.each([
+    ["on again when only the key was on", ["grok-build", "litellm"], [["litellm"]]],
+    ["untouched when it is already on", ["litellm"], []],
+    ["off when the whole company is off", ["grok-build", "grok"], []],
+  ])("leaves the plan for the agents %s", async (_case, before, expected) => {
+    vi.useFakeTimers();
+    disabled = before;
+    connected = true;
+    const done = connectSubscription("grok_build", (key) => key);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_600); });
+    await done;
+    expect(saved).toEqual(expected);
   });
 
   it("keeps the running sign-in while the picker is closed", async () => {
