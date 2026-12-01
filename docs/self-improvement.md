@@ -596,7 +596,8 @@ first_move and brief replays):
   (24 while too few tasks exist to decide on) and **40 replays**;
 - after **three failed replays in a row** (`budget.MAX_FAILED`, both kinds
   counted together) no replay starts in that round. The tasks that are left
-  wait for the next one, and the report says why. A failed replay says
+  wait for the next one, which then comes after two hours instead of twenty
+  (see "The learning round"), and the report says why. A failed replay says
   nothing, may have been paid for, and can take up to 180 seconds;
 - and never more than **200 calls of one kind** in a round
   (`budget.CEILING_CALLS`), whatever the plan says. This is a guard against a
@@ -943,7 +944,13 @@ that are gone.
 Nothing is announced: no notice, no sound, no voice. The backend looks two
 minutes after it starts and then every ten minutes whether a round is due: the
 person must have been away for 15 minutes, and there is at most one round in 20
-hours, at any time of day.
+hours, at any time of day. One exception: a round whose replays were stopped
+because they kept failing comes back after two hours, at most three times in a
+row (`night.RETRY_S`, `night.MAX_RETRIES`). Such a round measured nothing, and
+its cause may be gone by then (a CLI that was updating, a network that was
+down) or fixed by the app's next version. After the third early round the
+usual pause applies again, so a replay that never works costs a few failed
+calls a day.
 
 **A restart waits for a round.** An app that follows main restarts by itself
 when new code is there. While a round runs it puts that restart off, for at
