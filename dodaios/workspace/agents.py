@@ -283,9 +283,11 @@ ANTIGRAVITY_TRUST = TrustSpec(
 
 
 def _grok_build_install() -> InstallMethods:
-    """Official Grok Build installer (``install.ps1`` on Windows, ``install.sh`` elsewhere)."""
+    """Installer of the unified Grok Build CLI (2.x), the same as the API Keys page's."""
     url = (
-        "https://x.ai/cli/install.ps1" if sys.platform == "win32" else "https://x.ai/cli/install.sh"
+        "https://x.ai/cli/unified/install.ps1"
+        if sys.platform == "win32"
+        else "https://x.ai/cli/unified/install.sh"
     )
     return InstallMethods(script_url=url, recommended="script")
 
@@ -548,7 +550,7 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         runtime_picks=_CURSOR_RUNTIME,
         binary="agent",
         homepage="https://cursor.com/docs/cli/overview",
-        description="Cursor's terminal coding agent — the same models as the editor.",
+        description="The earlier Cursor CLI. It is now part of Grok Build.",
         install=_cursor_cli_install(),
         binary_aliases=("cursor-agent",),
         needs_trust=False,
@@ -635,7 +637,7 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         launch_picks=_GROK_PICKS,
         binary="grok",
         homepage="https://x.ai/cli",
-        description="xAI's terminal coding agent — SuperGrok or X Premium+.",
+        description="Grok Build in the terminal. Sign in with a Grok or Cursor account.",
         install=_grok_build_install(),
         trust=GROK_TRUST,
         account=AccountSpec(

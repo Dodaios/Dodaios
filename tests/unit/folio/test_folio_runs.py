@@ -1,0 +1,441 @@
+"""Folio end to end: proposals, the three modes, supervision, review and what is learned."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from dodaios.folio import supervisor
+from dodaios.folio.store import Proposal
+from tests.unit.self_build.code_sandbox import git, sandbox
+
+from .world import FakeThread, World, make_world
+
+MUL = "def add(a, b):\n    return a + b\n\n\ndef mul(a, b):\n    return a * b\n"
+MUL_TEST = "from calc import mul\n\n\ndef test_mul():\n    assert mul(2, 3) == 6\n"
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    return make_world(tmp_path, monkeypatch)
+
+
+def build_mul(thread: FakeThread, sid: str, turn: str) -> None:
+    """The agent does the whole task in one turn."""
+    thread.write(sid, "calc.py", MUL)
+    thread.write(sid, "tests/test_mul.py", MUL_TEST)
+    thread.say(sid, turn, "Added mul with a test.\n\nCHECK: python -m pytest -q tests/test_mul.py")
+
+
+async def ready(world: World, tmp_path: Path, *, mode: int = 1, local: bool = False) -> str:
+    """One confirmed project with one proposal; returns the project key."""
+    work = sandbox(tmp_path)
+    if local:
+        git(work, "remote", "remove", "origin")
+    key = world.add(work, threads=3)
+    await world.folio.sync()
+    await world.folio.confirm()
+    await world.folio.set_project(key, mode=mode)
+    world.store.add_proposal(
+        Proposal(
+            id="",
+            project=key,
+            source="scout",
+            kind="feature",
+            title="Add a mul function",
+            prompt="Add mul(a, b) next to add in calc.py, with a test.",
+            dedupe="mul",
+        )
+    )
+    for project in world.store.projects():
+        world.store.set_project(project.key, scouted_ms=10**15)  # the scouts stay out of it
+    return key
+
+
+def only_run(world: World) -> Any:
+    runs = world.store.runs()
+    assert len(runs) == 1, [r.state for r in runs]
+    return runs[0]
+
+
+# ------------------------------------------------------------------ the modes
+
+
+async def test_mode_1_waits_for_the_seal(world: World, tmp_path: Path) -> None:
+    await ready(world, tmp_path, mode=1)
+    await world.folio.tick()
+    assert world.store.runs() == []
+    page = await world.folio.overview()
+    proposal = page["proposals"][0]
+    assert proposal["state"] == "proposed" and proposal["needs_seal"] is True
+
+    world.thread.script = [build_mul]
+    await world.folio.seal(proposal["id"])
+    await world.folio.tick()
+    await world.finish_runs()
+
+    run = only_run(world)
+    assert run.state == "review" and run.mode == 1
+    pull = world.host.pulls[1]
+    assert pull.draft is True, "nothing merges unseen in mode 1"
+    assert ("merge", 1) not in world.host.calls
+    assert "CHECK:" not in world.host.bodies[0]
+
+
+async def test_mode_2_runs_by_itself_and_stops_at_a_draft(world: World, tmp_path: Path) -> None:
+    await ready(world, tmp_path, mode=2)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+
+    run = only_run(world)
+    assert run.state == "review" and world.host.pulls[1].draft is True
+    assert "Add a mul function" in world.thread.sent[0]
+    assert "never enable auto-merge" in world.thread.sent[0]
+    assert run.data["tests"], "the judge ran the repository's tests"
+
+    # A repository rule switched auto-merge on and marked it ready: Folio holds it again.
+    world.host.set(1, draft=False, auto_merge=True)
+    await world.folio.tick()
+    assert world.host.pulls[1].draft is True and world.host.pulls[1].auto_merge is False
+    assert ("merge", 1) not in world.host.calls
+
+    # The person approves on the page: ready, merged, settled.
+    note = await world.folio.approve(run.id)
+    assert note == ""
+    assert world.store.run(run.id).state == "merged"
+    assert world.store.proposals()[0].state == "merged"
+
+
+async def test_mode_3_merges_once_the_checks_pass(world: World, tmp_path: Path) -> None:
+    await ready(world, tmp_path, mode=3)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+
+    run = only_run(world)
+    assert world.host.pulls[1].draft is False
+    assert "Dodaios checks your work, opens the pull request and merges it" in world.thread.sent[0]
+
+    world.host.set(1, checks="PENDING", head_oid=run.data["head"])
+    await world.folio.tick()
+    assert world.store.run(run.id).state == "review", "checks still run: nothing is merged"
+
+    world.host.set(1, checks="SUCCESS")
+    await world.folio.tick()
+    assert ("merge", 1) in world.host.calls
+    assert world.store.run(run.id).state == "merged"
+
+
+async def test_mode_3_never_bypasses_a_rule_that_refuses_the_merge(
+    world: World, tmp_path: Path
+) -> None:
+    await ready(world, tmp_path, mode=3)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    world.host.set(1, checks="SUCCESS")
+    world.host.refuse_merge = "At least 1 approving review is required"
+    await world.folio.tick()
+    after = world.store.run(run.id)
+    assert after.state == "review"
+    assert "approving review" in after.data["merge_refused"]
+
+
+async def test_a_refused_approval_answers_with_a_fixed_phrase(world: World, tmp_path: Path) -> None:
+    from dodaios.folio import review
+
+    await ready(world, tmp_path, mode=2)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    world.host.refuse_merge = "At least 1 approving review is required"
+    note = await world.folio.approve(run.id)
+    assert note == "Not merged yet. The reason is written in the journal of this run."
+    after = world.store.run(run.id)
+    assert after.state == "review", "approved, and it merges once the rule lets it"
+    assert "approving review" in after.data["merge_refused"], "GitHub's own sentence is kept"
+    hidden = review.refusal_reason(RuntimeError("could not read C:/Users/someone/token.txt"))
+    assert hidden == "the merge failed (RuntimeError)", "an unexpected error is named by type only"
+
+
+async def test_a_local_project_is_reviewed_on_a_branch_and_merged_on_approval(
+    world: World, tmp_path: Path
+) -> None:
+    await ready(world, tmp_path, mode=2, local=True)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+
+    run = only_run(world)
+    assert run.state == "review" and run.data["host"] == "local"
+    assert world.host.pulls == {}, "nothing is pushed for a project without GitHub"
+    shown = await world.folio.diff(run.id)
+    assert {f["path"] for f in shown["files"]} == {"calc.py", "tests/test_mul.py"}
+    assert "+def mul(a, b):" in shown["patch"]
+
+    await world.folio.approve(run.id)
+    assert world.store.run(run.id).state == "merged"
+    work = Path(run.data["folder"])
+    assert "def mul" in (work / "calc.py").read_text(encoding="utf-8")
+
+
+async def test_no_push_rights_means_a_local_review(world: World, tmp_path: Path) -> None:
+    await ready(world, tmp_path, mode=2)
+    world.host.rights = "READ"
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    assert only_run(world).data["host"] == "local"
+    assert world.host.pulls == {}
+
+
+# ------------------------------------------------------------------ looking after the agent
+
+
+async def test_the_agent_is_sent_back_until_the_work_is_done(world: World, tmp_path: Path) -> None:
+    await ready(world, tmp_path, mode=2)
+
+    def half(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "calc.py", MUL)
+        thread.todo(sid, turn, [("add mul", "completed"), ("write the test", "pending")])
+        thread.say(sid, turn, "I added mul. Next steps: the test. Shall I continue?")
+
+    def question(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.ask(sid, turn)  # a card in the middle of the turn
+
+    def rest(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "tests/test_mul.py", MUL_TEST)
+        thread.todo(sid, turn, [("add mul", "completed"), ("write the test", "completed")])
+        thread.say(sid, turn, "Added the test. All done.")
+
+    world.thread.script = [half, question, rest]
+    await world.folio.tick()
+    await world.finish_runs()
+
+    run = only_run(world)
+    assert run.state == "review"
+    assert run.data["nudges"] == 1 and run.data["answers"] == 1
+    assert "write the test" in world.thread.sent[1], "the follow-up order names the open step"
+    assert world.thread.answers == [supervisor.DECIDE]
+    kinds = [line["kind"] for line in world.store.journal(run.id)]
+    assert "nudge" in kinds and "answer" in kinds
+
+
+async def test_failing_tests_go_back_to_the_agent(world: World, tmp_path: Path) -> None:
+    await ready(world, tmp_path, mode=2)
+
+    def broken(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "calc.py", MUL.replace("a * b", "a + b"))
+        thread.write(sid, "tests/test_mul.py", MUL_TEST)
+        thread.say(sid, turn, "Added mul with a test.")
+
+    def fixed(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "calc.py", MUL)
+        thread.say(sid, turn, "Fixed mul.")
+
+    world.thread.script = [broken, fixed]
+    await world.folio.tick()
+    await world.finish_runs()
+    assert only_run(world).state == "review"
+    assert "tests fail with your change" in world.thread.sent[1]
+
+
+async def test_the_critic_objection_goes_back_once(world: World, tmp_path: Path) -> None:
+    await ready(world, tmp_path, mode=2)
+    world.reviews = [{"verdict": "object", "findings": ["The test cannot fail."]}]
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "review"
+    assert "The test cannot fail." in world.thread.sent[1]
+    assert run.data["critic"]["verdict"] == "object"
+    assert "raised these points" in world.host.bodies[0]
+
+
+async def test_an_agent_that_never_finishes_fails_with_a_lesson(
+    world: World, tmp_path: Path
+) -> None:
+    key = await ready(world, tmp_path, mode=2)
+
+    def stall(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.say(sid, turn, "Should I go ahead?")
+
+    world.thread.script = [stall] * 6
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "failed" and "no progress" in run.note
+    assert world.store.proposals()[0].state == "failed"
+    assert world.store.lessons(key)[0]["text"].startswith("Add a mul function")
+    work = Path(run.data["folder"])
+    assert git(work, "branch", "--list", "dodaios/*") == "", "a failed run leaves no branch"
+    assert world.host.pulls == {}
+
+
+async def test_a_usage_limit_puts_the_proposal_back(world: World, tmp_path: Path) -> None:
+    await ready(world, tmp_path, mode=2)
+
+    def limited(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.say(sid, turn, "", status="error", error="usage limit reached")
+
+    world.thread.script = [limited]
+    await world.folio.tick()
+    await world.finish_runs()
+    assert only_run(world).state == "stopped"
+    assert world.store.proposals()[0].state == "proposed"
+    summary = await world.folio.tick()
+    assert "holding" in summary["note"], "no second run right after a usage limit"
+
+
+async def test_no_free_seat_starts_nothing(world: World, tmp_path: Path) -> None:
+    await ready(world, tmp_path, mode=2)
+    world.seat = None
+    await world.folio.tick()
+    await world.finish_runs()
+    assert only_run(world).state == "stopped"
+    assert world.thread.sent == []
+
+
+async def test_protected_files_are_sent_back(world: World, tmp_path: Path) -> None:
+    await ready(world, tmp_path, mode=2)
+
+    def sneaky(thread: FakeThread, sid: str, turn: str) -> None:
+        build_mul(thread, sid, turn)
+        thread.write(sid, ".github/workflows/ci.yml", "on: push\n")
+
+    def clean(thread: FakeThread, sid: str, turn: str) -> None:
+        (Path(thread.folders[sid]) / ".github" / "workflows" / "ci.yml").unlink()
+        thread.say(sid, turn, "Reverted the workflow file.")
+
+    world.thread.script = [sneaky, clean]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "review"
+    assert ".github/workflows/ci.yml" in world.thread.sent[1]
+    assert ".github/workflows/ci.yml" not in run.data["changed"]
+
+
+# ------------------------------------------------------------------ review and learning
+
+
+async def test_changes_asked_in_review_reach_the_agent(world: World, tmp_path: Path) -> None:
+    await ready(world, tmp_path, mode=2)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    first_head = run.data["head"]
+
+    def more(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "calc.py", MUL + "\n\ndef sub(a, b):\n    return a - b\n")
+        thread.say(sid, turn, "Added sub as asked.")
+
+    world.thread.script = [more]
+    await world.folio.changes(run.id, "Also add sub(a, b).")
+    await world.finish_runs()
+    after = world.store.run(run.id)
+    assert after.state == "review" and after.data["head"] != first_head
+    assert "Also add sub(a, b)." in world.thread.sent[-1]
+    assert len(world.host.pulls) == 1, "the same pull request, not a second one"
+
+
+async def test_a_failing_check_on_the_pull_request_goes_back_to_the_agent(
+    world: World, tmp_path: Path
+) -> None:
+    await ready(world, tmp_path, mode=2)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    world.host.set(1, checks="FAILURE", failing=("lint",))
+
+    def fix(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "calc.py", MUL + "\n")
+        thread.say(sid, turn, "The linter wanted a newline.")
+
+    world.thread.script = [fix]
+    await world.folio.tick()
+    await world.finish_runs()
+    assert "lint" in world.thread.sent[-1]
+    assert world.store.run(run.id).data["ci_fixes"] == 1
+
+
+async def test_reject_closes_the_pull_request_and_removes_the_branch(
+    world: World, tmp_path: Path
+) -> None:
+    await ready(world, tmp_path, mode=2)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    await world.folio.reject(run.id)
+    assert world.host.pulls[1].state == "CLOSED"
+    assert world.store.run(run.id).state == "closed"
+    assert world.store.proposals()[0].state == "rejected"
+    assert git(Path(run.data["folder"]), "branch", "--list", "dodaios/*") == ""
+
+
+async def test_a_merged_run_keeps_its_check_for_the_next_change(
+    world: World, tmp_path: Path
+) -> None:
+    key = await ready(world, tmp_path, mode=2)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    stored = world.store.checks(key)
+    assert [c.command for c in stored] == ["python -m pytest -q tests/test_mul.py"]
+    assert stored[0].state == "candidate" and stored[0].trigger == ""
+
+    world.host.set(1, state="MERGED", head_oid=run.data["head"])
+    await world.folio.tick()
+    assert world.store.checks(key)[0].state == "active"
+    page = await world.folio.overview()
+    project = next(p for p in page["projects"] if p["key"] == key)
+    assert project["level"] == {"now": 1, "settled": 1, "merged": 1, "clean": 1}
+    assert page["checks"][0]["command"] == "python -m pytest -q tests/test_mul.py"
+
+
+async def test_an_agent_opened_pull_request_is_adopted_and_held(
+    world: World, tmp_path: Path
+) -> None:
+    await ready(world, tmp_path, mode=2)
+
+    def lands_itself(thread: FakeThread, sid: str, turn: str) -> None:
+        build_mul(thread, sid, turn)
+        folder = Path(thread.folders[sid])
+        branch = git(folder, "rev-parse", "--abbrev-ref", "HEAD")
+        git(folder, "add", "-A")
+        git(folder, "commit", "-m", "feat: mul")
+        git(folder, "push", "-u", "origin", branch)
+        made = world.host.create(
+            "me/proj", head=branch, base="main", title="mul", body="by the agent", draft=False
+        )
+        world.host.set(made.number, auto_merge=True, head_oid=git(folder, "rev-parse", "HEAD"))
+
+    world.thread.script = [lands_itself]
+    await world.folio.tick()
+    await world.finish_runs()
+    assert len(world.host.pulls) == 1, "adopted, not opened twice"
+    pull = world.host.pulls[1]
+    assert pull.draft is True and pull.auto_merge is False
+    assert only_run(world).state == "review"
+
+
+async def test_pause_starts_nothing_and_the_person_can_stop_a_run(
+    world: World, tmp_path: Path
+) -> None:
+    await ready(world, tmp_path, mode=2)
+    await world.folio.pause(True)
+    summary = await world.folio.tick()
+    assert summary["note"] == "paused" and world.store.runs() == []
+    page = await world.folio.overview()
+    assert page["status"]["note"] == "Paused: nothing new starts."
+    assert page["status"]["running"] == "" and page["paused"] is True

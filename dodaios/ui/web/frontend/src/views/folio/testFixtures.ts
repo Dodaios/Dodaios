@@ -1,0 +1,521 @@
+/**
+ * Sample answers of `/api/folio`, as the backend sends them, for the Folio
+ * tests and for looking at the page without a backend. Never imported by the
+ * app itself. The projects, people and findings are invented.
+ */
+import type {
+  FolioCheck,
+  FolioDiff,
+  FolioLesson,
+  FolioOverview,
+  FolioProject,
+  FolioProposal,
+  FolioRun,
+} from "@/lib/folioApi";
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+
+export function sampleProject(overrides: Partial<FolioProject> = {}): FolioProject {
+  return {
+    key: "harbor-notes",
+    name: "Harbor Notes",
+    folder: "C:/code/harbor-notes",
+    repo: "example/harbor-notes",
+    host: "github",
+    enabled: true,
+    choice: "auto",
+    active: true,
+    activity: { commits_14d: 23, threads_14d: 6, opened_days_ago: 0, score: 82 },
+    mode: 1,
+    level: { now: 2, settled: 9, merged: 7, clean: 5 },
+    blocked: "",
+    counts: { proposed: 3, running: 1, review: 1, merged: 7, failed: 1 },
+    ...overrides,
+  };
+}
+
+/** The first answer of all: the project library is still being read, so there is no project to show yet. */
+export function readingOverview(): FolioOverview {
+  return {
+    paused: false,
+    first_visit: true,
+    syncing: true,
+    status: { at_ms: 0, note: "", running: "", seat: "" },
+    projects: [],
+    proposals: [],
+    runs: [],
+    checks: [],
+    lessons: [],
+  };
+}
+
+/** The first visit: six projects, one of them in use. */
+export function firstVisitOverview(): FolioOverview {
+  const quiet = (key: string, name: string, extra: Partial<FolioProject> = {}): FolioProject =>
+    sampleProject({
+      key,
+      name,
+      folder: `C:/code/${key}`,
+      repo: `example/${key}`,
+      enabled: false,
+      active: false,
+      activity: { commits_14d: 0, threads_14d: 0, opened_days_ago: 40, score: 3 },
+      level: { now: 1, settled: 0, merged: 0, clean: 0 },
+      counts: { proposed: 0, running: 0, review: 0, merged: 0, failed: 0 },
+      ...extra,
+    });
+  return {
+    paused: false,
+    first_visit: true,
+    syncing: false,
+    status: { at_ms: 0, note: "", running: "", seat: "" },
+    projects: [
+      sampleProject({ level: { now: 1, settled: 0, merged: 0, clean: 0 }, counts: { proposed: 0, running: 0, review: 0, merged: 0, failed: 0 } }),
+      quiet("tide-table", "Tide Table", {
+        repo: "",
+        host: "local",
+        activity: { commits_14d: 1, threads_14d: 0, opened_days_ago: 9, score: 14 },
+      }),
+      quiet("kiln", "Kiln", { activity: { commits_14d: 0, threads_14d: 0, opened_days_ago: 31, score: 4 } }),
+      quiet("loom", "Loom", { activity: { commits_14d: 0, threads_14d: 1, opened_days_ago: 18, score: 9 } }),
+      quiet("sextant", "Sextant", {
+        repo: "",
+        host: "local",
+        activity: { commits_14d: 0, threads_14d: 0, opened_days_ago: null, score: 0 },
+      }),
+      quiet("almanac", "Almanac", {
+        activity: { commits_14d: 0, threads_14d: 0, opened_days_ago: 63, score: 1 },
+        blocked: "The folder has changes that are not committed. Commit or discard them first.",
+      }),
+    ],
+    proposals: [],
+    runs: [],
+    checks: [],
+    lessons: [],
+  };
+}
+
+function proposals(now: number): FolioProposal[] {
+  const base = {
+    project: "harbor-notes",
+    hypothesis: "",
+    measure: "",
+    objection: "",
+    evidence: [] as string[],
+    note: "",
+    run: "",
+  };
+  return [
+    {
+      ...base,
+      id: "p-mic",
+      source: "signal",
+      kind: "fix",
+      title: "Keep the chosen microphone after a restart",
+      why: "Two people said in the team chat this week that the settings page shows the system microphone again after the app was closed.",
+      prompt:
+        "The settings page loses the chosen microphone after a restart.\n\nFind where the device id is written and where it is read on start. The value must be read only after the device list has loaded.\n\nAdd a test that starts with a saved id and a device list that arrives late.",
+      size: "small",
+      level: 2,
+      evidence: ["team chat, 27 Nov", "src/settings/audio.ts:88"],
+      state: "proposed",
+      needs_seal: true,
+      created_ms: now - 50 * MIN,
+      updated_ms: now - 50 * MIN,
+    },
+    {
+      ...base,
+      id: "p-sync",
+      source: "scout",
+      kind: "exploration",
+      title: "Does the retry loop hide the real sync failure?",
+      why: "Sync errors reach the log as timeouts only. The retry wrapper catches every error and tries again five times, so the first cause is never written down.",
+      prompt:
+        "Explore, do not fix yet.\n\nRecord the first error of every sync attempt before the retry wrapper swallows it. Run the sync suite twenty times and collect what the first errors are.\n\nWrite the finding into docs/findings/sync-retries.md.",
+      hypothesis: "Most sync timeouts are a rejected token on the first attempt, not a slow server.",
+      measure: "The share of failed sync runs whose first error is an auth error, over twenty runs.",
+      objection: "Twenty runs on one machine say little about slow networks. Name the limit in the finding.",
+      size: "medium",
+      level: 3,
+      evidence: ["logs/sync.log", "src/sync/retry.ts:31"],
+      state: "proposed",
+      needs_seal: true,
+      created_ms: now - 3 * HOUR,
+      updated_ms: now - 3 * HOUR,
+    },
+    {
+      ...base,
+      id: "p-export",
+      source: "idea",
+      kind: "test",
+      title: "A test for exporting an empty notebook",
+      why: "The export code has a branch for an empty notebook that no test reaches.",
+      prompt: "Add a test that exports an empty notebook and checks that the file holds the header and nothing else.",
+      size: "small",
+      level: 1,
+      evidence: ["src/export/markdown.ts:52"],
+      state: "queued",
+      needs_seal: false,
+      created_ms: now - 6 * HOUR,
+      updated_ms: now - 20 * MIN,
+    },
+    // The proposals behind the runs below.
+    {
+      ...base,
+      id: "p-search",
+      source: "scout",
+      kind: "fix",
+      title: "Search finds notes with accents",
+      why: "The search compares letters exactly, so a word with an accent is only found when it is typed with the accent.",
+      prompt: "Make the note search ignore accents on both sides of the comparison.",
+      size: "small",
+      level: 2,
+      state: "running",
+      needs_seal: false,
+      run: "r-search",
+      created_ms: now - 5 * HOUR,
+      updated_ms: now - 4 * MIN,
+    },
+    {
+      ...base,
+      id: "p-paste",
+      source: "issue",
+      kind: "fix",
+      title: "Pasting a picture keeps its file name",
+      why: "Pasted pictures are all saved as image.png, so the second one replaces the first.",
+      prompt: "Give every pasted picture a name of its own.",
+      size: "small",
+      level: 2,
+      state: "review",
+      needs_seal: false,
+      run: "r-paste",
+      created_ms: now - 9 * HOUR,
+      updated_ms: now - 35 * MIN,
+    },
+    {
+      ...base,
+      id: "p-dates",
+      source: "scout",
+      kind: "fix",
+      title: "Sort notes by the day they were written",
+      why: "The list sorts by the file's change time, so a note moves to the top when it is only opened.",
+      prompt: "Sort the note list by the date in the note, not by the file time.",
+      size: "small",
+      level: 1,
+      state: "merged",
+      needs_seal: false,
+      run: "r-dates",
+      created_ms: now - 3 * DAY,
+      updated_ms: now - 2 * DAY,
+    },
+    {
+      ...base,
+      id: "p-cache",
+      source: "scout",
+      kind: "prototype",
+      title: "Cache the rendered preview",
+      why: "Opening a long note takes two seconds because the preview is rendered again every time.",
+      prompt: "Try a cache for the rendered preview, keyed by the note's content.",
+      hypothesis: "A cache makes the second opening of a long note at least five times faster.",
+      measure: "Time to first paint of the preview, second opening, on the three longest notes.",
+      size: "medium",
+      level: 3,
+      state: "failed",
+      needs_seal: false,
+      run: "r-cache",
+      created_ms: now - 5 * DAY,
+      updated_ms: now - 4 * DAY,
+    },
+    {
+      ...base,
+      id: "p-theme",
+      source: "idea",
+      kind: "feature",
+      title: "A sepia reading theme",
+      why: "An idea from the design notes.",
+      prompt: "Add a sepia theme.",
+      size: "medium",
+      level: 2,
+      state: "discarded",
+      needs_seal: false,
+      note: "You discarded this.",
+      created_ms: now - 6 * DAY,
+      updated_ms: now - 6 * DAY,
+    },
+    // The local project.
+    {
+      ...base,
+      project: "tide-table",
+      id: "p-units",
+      source: "person",
+      kind: "feature",
+      title: "Show the tide height in feet as well",
+      why: "Your own idea.",
+      prompt: "Show the height in metres and in feet.",
+      size: "small",
+      level: 1,
+      state: "review",
+      needs_seal: false,
+      run: "r-units",
+      created_ms: now - 7 * HOUR,
+      updated_ms: now - 15 * MIN,
+    },
+  ];
+}
+
+function runs(now: number): FolioRun[] {
+  const base = {
+    project: "harbor-notes",
+    mode: 2 as const,
+    host: "github" as const,
+    pr: null,
+    provider: "pilot",
+    nudges: 0,
+    tests: "",
+    changed: [] as string[],
+    summary: "",
+    critic: { verdict: "" as const, findings: [] as string[] },
+    note: "",
+  };
+  return [
+    {
+      ...base,
+      id: "r-search",
+      proposal: "p-search",
+      state: "building",
+      stage: "coding",
+      branch: "folio/search-accents",
+      thread: "thread-search",
+      nudges: 2,
+      journal: [
+        { ts_ms: now - 41 * MIN, kind: "stage", text: "A clean copy of the project is ready." },
+        { ts_ms: now - 40 * MIN, kind: "stage", text: "The coding agent has the order." },
+        { ts_ms: now - 31 * MIN, kind: "answer", text: "It asked which locale decides the folding. Answer: none, fold by Unicode." },
+        { ts_ms: now - 22 * MIN, kind: "nudge", text: "It stopped after the first file. Told it to finish the search index too." },
+        { ts_ms: now - 9 * MIN, kind: "nudge", text: "It reported done without running the tests. Told it to run them." },
+        { ts_ms: now - 4 * MIN, kind: "note", text: "Two of 48 tests fail; the agent is reading them." },
+      ],
+      started_ms: now - 41 * MIN,
+      updated_ms: now - 4 * MIN,
+    },
+    {
+      ...base,
+      id: "r-paste",
+      proposal: "p-paste",
+      state: "review",
+      stage: "review",
+      branch: "folio/paste-names",
+      pr: { number: 231, url: "https://github.com/example/harbor-notes/pull/231", draft: true, checks: "passing" },
+      thread: "thread-paste",
+      nudges: 1,
+      tests: "52 passed, 0 failed (2 new)",
+      changed: ["src/editor/paste.ts", "src/editor/paste.test.ts", "src/files/names.ts"],
+      summary:
+        "A pasted picture is now saved under a name made of the note's title and a counter. A second picture no longer replaces the first. Two tests cover the counter.",
+      critic: { verdict: "pass", findings: [] },
+      journal: [
+        { ts_ms: now - 2 * HOUR, kind: "stage", text: "The coding agent has the order." },
+        { ts_ms: now - 80 * MIN, kind: "nudge", text: "Asked for a test of the second paste." },
+        { ts_ms: now - 50 * MIN, kind: "judge", text: "The result matches the order." },
+        { ts_ms: now - 40 * MIN, kind: "critic", text: "Nothing to object to." },
+        { ts_ms: now - 35 * MIN, kind: "stage", text: "Pull request #231 is open as a draft." },
+      ],
+      started_ms: now - 2 * HOUR,
+      updated_ms: now - 35 * MIN,
+    },
+    {
+      ...base,
+      id: "r-dates",
+      proposal: "p-dates",
+      state: "merged",
+      stage: "done",
+      branch: "folio/sort-by-day",
+      pr: { number: 226, url: "https://github.com/example/harbor-notes/pull/226", draft: false, checks: "passing" },
+      thread: "thread-dates",
+      tests: "50 passed",
+      changed: ["src/list/sort.ts"],
+      summary: "The list sorts by the date written in the note.",
+      critic: { verdict: "pass", findings: [] },
+      journal: [],
+      started_ms: now - 2 * DAY - 2 * HOUR,
+      updated_ms: now - 2 * DAY,
+    },
+    {
+      ...base,
+      id: "r-cache",
+      proposal: "p-cache",
+      state: "failed",
+      stage: "judging",
+      branch: "folio/preview-cache",
+      thread: "thread-cache",
+      nudges: 3,
+      tests: "47 passed, 3 failed",
+      critic: { verdict: "object", findings: ["The cache is never emptied, so memory grows with every note."] },
+      journal: [],
+      note: "The second opening was 1.4 times faster, not five times. The hypothesis did not hold, so nothing was merged.",
+      started_ms: now - 4 * DAY - 3 * HOUR,
+      updated_ms: now - 4 * DAY,
+    },
+    {
+      ...base,
+      project: "tide-table",
+      id: "r-units",
+      proposal: "p-units",
+      state: "review",
+      stage: "review",
+      host: "local",
+      branch: "folio/height-in-feet",
+      thread: "thread-units",
+      tests: "18 passed, 0 failed (1 new)",
+      changed: ["tide/format.py", "tests/test_format.py"],
+      summary: "The height is shown in metres and in feet. The rounding is tested.",
+      critic: {
+        verdict: "object",
+        findings: ["The factor 3.28 is rounded too early. A height of 4.57 m shows as 14.9 ft instead of 15.0 ft."],
+      },
+      journal: [
+        { ts_ms: now - 70 * MIN, kind: "stage", text: "The coding agent has the order." },
+        { ts_ms: now - 20 * MIN, kind: "critic", text: "The factor is rounded too early." },
+      ],
+      started_ms: now - 70 * MIN,
+      updated_ms: now - 15 * MIN,
+    },
+  ];
+}
+
+const CHECKS: FolioCheck[] = [
+  {
+    id: "c-tests",
+    project: "harbor-notes",
+    title: "The tests were run, not only written",
+    command: "npm test -- --run",
+    trigger: "every run that changes a file under src/",
+    passes: 6,
+    fails: 1,
+    state: "active",
+    origin: "run r-paste",
+  },
+  {
+    id: "c-lock",
+    project: "harbor-notes",
+    title: "The lock file changes only with the package list",
+    command: "git diff --stat main -- package-lock.json",
+    trigger: "every run",
+    passes: 9,
+    fails: 0,
+    state: "archived",
+    origin: "run r-dates",
+  },
+];
+
+function lessons(now: number): FolioLesson[] {
+  return [
+    {
+      id: "l-1",
+      project: "harbor-notes",
+      text: "A speed claim needs the number before and after in the order itself, or the coding agent measures something else.",
+      ts_ms: now - 4 * DAY,
+    },
+    {
+      id: "l-2",
+      project: "harbor-notes",
+      text: "This project's tests need the sample notes folder; a clean copy without it fails for the wrong reason.",
+      ts_ms: now - 8 * DAY,
+    },
+  ];
+}
+
+/**
+ * A page in use: a GitHub project in mode 1 with three waiting proposals (one
+ * an exploration with hypothesis, measure and objection), one run in work, one
+ * in review, a merged and a failed run; and a local project with a run in review.
+ */
+export function workingOverview(now = Date.now()): FolioOverview {
+  return {
+    paused: false,
+    first_visit: false,
+    syncing: false,
+    status: { at_ms: now - 12 * MIN, note: "", running: "Search finds notes with accents", seat: "pilot" },
+    projects: [
+      sampleProject(),
+      sampleProject({
+        key: "tide-table",
+        name: "Tide Table",
+        folder: "C:/code/tide-table",
+        repo: "",
+        host: "local",
+        choice: "on",
+        active: false,
+        mode: 2,
+        activity: { commits_14d: 1, threads_14d: 0, opened_days_ago: 9, score: 14 },
+        level: { now: 1, settled: 0, merged: 0, clean: 0 },
+        counts: { proposed: 0, running: 0, review: 1, merged: 0, failed: 0 },
+      }),
+      sampleProject({
+        key: "kiln",
+        name: "Kiln",
+        folder: "C:/code/kiln",
+        repo: "example/kiln",
+        enabled: false,
+        active: false,
+        activity: { commits_14d: 0, threads_14d: 0, opened_days_ago: 31, score: 4 },
+        level: { now: 1, settled: 0, merged: 0, clean: 0 },
+        counts: { proposed: 0, running: 0, review: 0, merged: 0, failed: 0 },
+      }),
+    ],
+    proposals: proposals(now),
+    runs: runs(now),
+    checks: CHECKS,
+    lessons: lessons(now),
+  };
+}
+
+/** The changes of the local run `r-units`. */
+export function localDiff(): FolioDiff {
+  return {
+    files: [
+      { path: "tide/format.py", status: "modified", additions: 6, deletions: 2 },
+      { path: "tests/test_format.py", status: "added", additions: 9, deletions: 0 },
+    ],
+    patch: [
+      "diff --git a/tide/format.py b/tide/format.py",
+      "index 3f1c2aa..9b7e4d1 100644",
+      "--- a/tide/format.py",
+      "+++ b/tide/format.py",
+      "@@ -12,9 +12,13 @@ def format_time(moment):",
+      " ",
+      " ",
+      " def format_height(metres):",
+      '-    """The height as text, in metres."""',
+      '-    return f"{metres:.2f} m"',
+      '+    """The height as text, in metres and in feet."""',
+      "+    feet = round(metres * FEET_PER_METRE, 1)",
+      '+    return f"{metres:.2f} m ({feet:.1f} ft)"',
+      "+",
+      "+",
+      "+FEET_PER_METRE = 3.28",
+      " ",
+      " ",
+      " def format_row(row):",
+      "diff --git a/tests/test_format.py b/tests/test_format.py",
+      "new file mode 100644",
+      "index 0000000..5d2a8c3",
+      "--- /dev/null",
+      "+++ b/tests/test_format.py",
+      "@@ -0,0 +1,9 @@",
+      "+from tide.format import format_height",
+      "+",
+      "+",
+      "+def test_height_is_shown_in_both_units():",
+      '+    assert format_height(1.0) == "1.00 m (3.3 ft)"',
+      "+",
+      "+",
+      "+def test_height_rounds_to_one_decimal():",
+      '+    assert format_height(2.5) == "2.50 m (8.2 ft)"',
+      "",
+    ].join("\n"),
+    truncated: false,
+  };
+}

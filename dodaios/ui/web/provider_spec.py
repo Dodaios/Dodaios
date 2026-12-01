@@ -510,14 +510,14 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         dashboard_url=None,
         login_cli=("grok", "login"),
         install_hint=(
-            "irm https://x.ai/cli/install.ps1 | iex   "
-            "(macOS/Linux: curl -fsSL https://x.ai/cli/install.sh | bash)"
+            "irm https://x.ai/cli/unified/install.ps1 | iex   "
+            "(macOS/Linux: curl -fsSL https://x.ai/cli/unified/install.sh | bash)"
         ),
         credential_path_hint="~/.grok/auth.json",
         brain_switchable=False,
         signup_url="https://grok.com/supergrok",
         credential_help=(
-            "Sign in with SuperGrok or X Premium+ to run heavy subagent tasks "
+            "Sign in with your Grok or Cursor account to run heavy subagent tasks "
             "via the Grok Build CLI — no API key, billed to your subscription. "
             "The xAI API-key path is the separate Grok card."
         ),

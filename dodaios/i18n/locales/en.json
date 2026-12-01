@@ -618,5 +618,56 @@
       "retired": "I archived the named agents you had made earlier: {names}. Nothing is deleted. Dodaios now works with one assistant, and I can take over what they did for you.",
       "retired_routines": "I archived the named agents you had made earlier: {names}. Their {n} routine(s) are switched off and run no more; nothing is deleted. Dodaios now works with one assistant, so tell me which of them I should take over."
     }
+  },
+  "folio": {
+    "blocked": {
+      "not_git": "This folder is not a git repository, so there is nothing to branch from.",
+      "no_commit": "This repository has no commit yet."
+    },
+    "scout": {
+      "issue_why": "Issue #{number} is open, nobody works on it, and it fits unattended work ({signal}).",
+      "untested_title": "Add tests for {path}",
+      "untested_why": "No test names {path}, and you changed it {changes} times in the last 30 days.",
+      "setup_title": "Set up a test command",
+      "setup_why": "This project has no test command. Without one nothing here can be checked, so this comes first.",
+      "todo_title": "Work through the {count} open notes in {path}",
+      "todo_why": "{path} holds {count} TODO or FIXME notes, more than any other file here.",
+      "person_why": "Your own idea."
+    },
+    "journal": {
+      "worktree": "Made a worktree of its own on branch {branch}.",
+      "coding": "{agent} started on the task.",
+      "answer_question": "The agent asked a question. Answered: decide yourself and carry on.",
+      "answer_plan": "The agent stopped at a plan. Answered: build all of it.",
+      "nudge": "The agent stopped early; sent it back to work. Reason: {reason}",
+      "judge_failed": "The checks failed; sent back to the agent. {detail}",
+      "judge_passed": "The checks passed ({count} files changed).",
+      "critic_object": "The independent review raised {count} points; sent back to the agent.",
+      "critic_pass": "The independent review found nothing to object to.",
+      "critic_none": "No independent review ran: no model was free for it.",
+      "local_review": "The change waits on the local branch {branch} for your review.",
+      "pull_opened": "Opened pull request #{number}.",
+      "pull_adopted": "The agent opened pull request #{number} itself; taken over.",
+      "pull_held": "Held the pull request as a draft with auto-merge off, so nothing merges unseen.",
+      "ci_failed": "Checks on the pull request failed ({checks}); sent back to the agent.",
+      "merge_refused": "Not merged: {reason}",
+      "merged": "Merged as built.",
+      "merged_corrected": "Merged after you changed it.",
+      "closed": "Closed without a merge.",
+      "approved": "You approved it.",
+      "rejected": "You rejected it. The branch is gone.",
+      "changes_asked": "You asked for changes; sent to the agent.",
+      "failed": "The run failed: {reason}",
+      "held": "The run was put back: {reason}"
+    },
+    "status": {
+      "paused": "Paused: nothing new starts.",
+      "holding": "Waiting after a usage limit, or because no coding agent was free. The next try comes within half an hour.",
+      "idle": "Nothing is waiting to start."
+    },
+    "note": {
+      "refused": "Not merged yet. The reason is written in the journal of this run.",
+      "waits_for_checks": "Approved. It merges as soon as its checks pass."
+    }
   }
 }

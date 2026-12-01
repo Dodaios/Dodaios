@@ -618,5 +618,56 @@
       "retired": "Ich habe die benannten Agenten archiviert, die du früher angelegt hast: {names}. Es wurde nichts gelöscht. Dodaios arbeitet jetzt mit einem Assistenten, und ich kann übernehmen, was sie für dich getan haben.",
       "retired_routines": "Ich habe die benannten Agenten archiviert, die du früher angelegt hast: {names}. Ihre {n} Routine(n) sind abgeschaltet und laufen nicht mehr; gelöscht wurde nichts. Dodaios arbeitet jetzt mit einem Assistenten, sag mir, welche ich übernehmen soll."
     }
+  },
+  "folio": {
+    "blocked": {
+      "not_git": "Dieser Ordner ist kein Git-Repository, es gibt also nichts, wovon ein Branch ausgehen könnte.",
+      "no_commit": "Dieses Repository hat noch keinen Commit."
+    },
+    "scout": {
+      "issue_why": "Issue #{number} ist offen, niemand arbeitet daran, und es eignet sich für unbeaufsichtigte Arbeit ({signal}).",
+      "untested_title": "Tests für {path} ergänzen",
+      "untested_why": "Kein Test nennt {path}, und du hast die Datei in den letzten 30 Tagen {changes}-mal geändert.",
+      "setup_title": "Einen Testbefehl einrichten",
+      "setup_why": "Dieses Projekt hat keinen Testbefehl. Ohne ihn lässt sich hier nichts prüfen, deshalb kommt das zuerst.",
+      "todo_title": "Die {count} offenen Notizen in {path} abarbeiten",
+      "todo_why": "{path} enthält {count} TODO- oder FIXME-Notizen, mehr als jede andere Datei hier.",
+      "person_why": "Deine eigene Idee."
+    },
+    "journal": {
+      "worktree": "Eigenen Worktree auf dem Branch {branch} angelegt.",
+      "coding": "{agent} hat mit der Aufgabe begonnen.",
+      "answer_question": "Der Agent hat eine Frage gestellt. Antwort: selbst entscheiden und weitermachen.",
+      "answer_plan": "Der Agent ist bei einem Plan stehen geblieben. Antwort: alles bauen.",
+      "nudge": "Der Agent hat zu früh aufgehört und wurde zurück an die Arbeit geschickt. Grund: {reason}",
+      "judge_failed": "Die Prüfungen sind fehlgeschlagen und gingen zurück an den Agenten. {detail}",
+      "judge_passed": "Die Prüfungen sind bestanden ({count} Dateien geändert).",
+      "critic_object": "Die unabhängige Durchsicht hat {count} Punkte gefunden; sie gingen zurück an den Agenten.",
+      "critic_pass": "Die unabhängige Durchsicht hat nichts beanstandet.",
+      "critic_none": "Es gab keine unabhängige Durchsicht: Kein Modell war dafür frei.",
+      "local_review": "Die Änderung wartet auf dem lokalen Branch {branch} auf deine Durchsicht.",
+      "pull_opened": "Pull Request #{number} eröffnet.",
+      "pull_adopted": "Der Agent hat Pull Request #{number} selbst eröffnet; übernommen.",
+      "pull_held": "Pull Request als Entwurf gehalten und Auto-Merge abgeschaltet, damit nichts ungesehen gemergt wird.",
+      "ci_failed": "Prüfungen am Pull Request sind fehlgeschlagen ({checks}); zurück an den Agenten.",
+      "merge_refused": "Nicht gemergt: {reason}",
+      "merged": "Unverändert gemergt.",
+      "merged_corrected": "Gemergt, nachdem du es geändert hast.",
+      "closed": "Ohne Merge geschlossen.",
+      "approved": "Du hast es freigegeben.",
+      "rejected": "Du hast es abgelehnt. Der Branch ist gelöscht.",
+      "changes_asked": "Du hast Änderungen verlangt; an den Agenten geschickt.",
+      "failed": "Der Lauf ist gescheitert: {reason}",
+      "held": "Der Lauf wurde zurückgestellt: {reason}"
+    },
+    "status": {
+      "paused": "Angehalten: Es startet nichts Neues.",
+      "holding": "Wartet nach einem Nutzungslimit oder weil kein Coding-Agent frei war. Der nächste Versuch folgt innerhalb einer halben Stunde.",
+      "idle": "Nichts wartet auf den Start."
+    },
+    "note": {
+      "refused": "Noch nicht gemergt. Der Grund steht im Journal dieses Laufs.",
+      "waits_for_checks": "Freigegeben. Es wird gemergt, sobald die Prüfungen bestanden sind."
+    }
   }
 }

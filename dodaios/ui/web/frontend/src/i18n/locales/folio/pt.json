@@ -1,0 +1,285 @@
+{
+  "folio": {
+    "title": "Folio",
+    "subtitle": "O que {name} propõe e constrói nos seus projetos de código. Aqui decide o que pode correr e o que é integrado.",
+    "loading": "A carregar o fólio",
+    "error": {
+      "unavailable": "O Folio ainda não está a funcionar nesta aplicação. Reinicie a aplicação. Se esta mensagem continuar, o registo da aplicação diz porquê.",
+      "load": "Não foi possível carregar o Folio ({detail}). Verifique se a aplicação está a funcionar e tente de novo.",
+      "retry": "Tentar de novo"
+    },
+    "status": {
+      "last": "Último olhar aos seus projetos: {when}.",
+      "never": "{name} ainda não olhou para os seus projetos. O primeiro olhar começa dentro de minutos.",
+      "running": "Em curso agora: {what}.",
+      "seat": "Agente de código: {seat}."
+    },
+    "pause": {
+      "stop": "Pausar tudo",
+      "resume": "Retomar",
+      "banner": "Está tudo em pausa. Nada de novo começa até retomar."
+    },
+    "spine": {
+      "label": "Os seus projetos",
+      "waiting": "À sua espera: {n}"
+    },
+    "none": {
+      "title": "Nenhum projeto está ligado",
+      "body": "Abra Projetos e ligue um. {name} começa a lê-lo dentro de minutos."
+    },
+    "projects": {
+      "open": "Projetos",
+      "title": "Projetos",
+      "body": "Ligue um projeto e {name} cuida dele: lê o código, propõe trabalho e constrói o que permitir. Desligue-o e nada de novo começa aí.",
+      "done": "Concluído"
+    },
+    "first": {
+      "title": "De que projetos devo cuidar?",
+      "body": "{name} lê os projetos que ligar, propõe trabalho e constrói o que permitir. Os projetos em que trabalhou há pouco já estão ligados. Nada corre antes de confirmar, e pode mudar a escolha quando quiser.",
+      "confirm": "Cuidar destes projetos",
+      "count": "Ligados: {n} de {total}",
+      "none": "Não foi encontrado nenhum projeto de código neste computador. Abra uma pasta de projeto no Agentic IDE; depois aparece aqui."
+    },
+    "sync": {
+      "reading": "{name} está a ler os seus projetos. Pode demorar até um minuto; a lista aparece aqui sozinha.",
+      "refreshing": "A lista está a ser atualizada."
+    },
+    "project": {
+      "switch": "Cuidar de {project}",
+      "chosen_active": "Escolhido por {name}: ativo",
+      "chosen_quiet": "Deixado de fora por {name}: parado",
+      "yours_on": "Ligado por si",
+      "yours_off": "Desligado por si",
+      "auto": "Deixar {name} decidir",
+      "activity": "Últimos 14 dias: commits {commits}, conversas de agentes {threads}",
+      "opened": "dias desde a última abertura: {days}",
+      "opened_today": "aberto hoje",
+      "never_opened": "nunca aberto na aplicação",
+      "mode": "Modo"
+    },
+    "host": {
+      "github": "GitHub · {repo}",
+      "local": "Git local, não está no GitHub"
+    },
+    "blocked": {
+      "title": "Aqui nada pode correr."
+    },
+    "mode": {
+      "1": {
+        "name": "As propostas esperam",
+        "text": "{name} escreve a ideia e a ordem para o agente de código. Nada corre até a selar."
+      },
+      "2": {
+        "name": "Até um pull request",
+        "text": "{name} constrói por si e para num pull request. Nada é integrado até o aprovar aqui.",
+        "text_local": "{name} constrói por si e para num ramo local. Nada é integrado até ter lido as alterações aqui e as ter aprovado."
+      },
+      "3": {
+        "name": "Até ao main",
+        "text": "{name} constrói, verifica e integra por si. Lê o que aconteceu na crónica."
+      },
+      "title": "Até onde {name} pode ir"
+    },
+    "level": {
+      "title": "O que mostrou aqui",
+      "now": "Nível {now} de 4",
+      "numbers": "{merged} de {settled} integrados, {clean} sem alterações",
+      "none": "Ainda não há trabalho terminado.",
+      "about": "O nível sobe com o trabalho que é integrado sem alterações. O trabalho acima do nível espera sempre pelo seu selo."
+    },
+    "review": {
+      "title": "Para a sua revisão",
+      "empty": "Nada espera pela sua revisão. O trabalho terminado aparece aqui antes de ser integrado.",
+      "empty_mode1": "Nada espera pela sua revisão. O trabalho que selou aparece aqui quando estiver construído.",
+      "empty_mode3": "Nada espera pela sua revisão. Neste modo o trabalho terminado é integrado sozinho e fica anotado na crónica.",
+      "summary": "O que foi feito",
+      "tests": "Testes",
+      "tests_none": "Não foi comunicado nenhum resultado de testes.",
+      "changed": "Ficheiros alterados: {n}",
+      "approve": "Aprovar e integrar",
+      "approve_local": "Aprovar e integrar o ramo",
+      "changes": "Pedir alterações",
+      "changes_label": "O que deve o agente de código alterar?",
+      "changes_send": "Enviar ao agente de código",
+      "reject": "Rejeitar",
+      "reject_confirm": "Rejeitar este trabalho? O pull request é fechado e o seu ramo é apagado.",
+      "reject_confirm_local": "Rejeitar este trabalho? O seu ramo é apagado.",
+      "reject_yes": "Sim, rejeitar",
+      "keep": "Manter"
+    },
+    "critic": {
+      "title": "O crítico",
+      "pass": "Leu a alteração e não encontrou nada a objetar.",
+      "object": "Levanta objeções a esta alteração:",
+      "none": "Não deu veredicto sobre esta alteração."
+    },
+    "pr": {
+      "link": "Pull request #{number}",
+      "draft": "rascunho",
+      "ready": "pronto a integrar",
+      "checks": "Verificações: {checks}",
+      "check": {
+        "success": "passaram",
+        "passing": "passaram",
+        "passed": "passaram",
+        "failure": "falharam",
+        "failing": "falharam",
+        "failed": "falharam",
+        "pending": "ainda a correr",
+        "running": "ainda a correr",
+        "none": "nenhuma"
+      }
+    },
+    "local": {
+      "note": "Não está no GitHub. O trabalho espera no ramo local"
+    },
+    "diff": {
+      "title": "As alterações",
+      "files": "Ficheiros alterados",
+      "loading": "A ler as alterações",
+      "error": "Não foi possível carregar as alterações ({detail}).",
+      "empty": "Este ramo não altera nenhum ficheiro.",
+      "truncated": "A alteração é longa. Aqui só se mostra o início.",
+      "binary": "Este ficheiro não é texto, por isso as suas linhas não podem ser mostradas.",
+      "no_lines": "Não há linhas deste ficheiro na parte que foi enviada.",
+      "more": "Mostrar mais {n} linhas",
+      "status": {
+        "added": "novo",
+        "modified": "alterado",
+        "deleted": "removido",
+        "renamed": "renomeado",
+        "A": "novo",
+        "M": "alterado",
+        "D": "removido",
+        "R": "renomeado"
+      }
+    },
+    "proposals": {
+      "title": "Propostas",
+      "empty": "{name} lê este projeto e escreve as primeiras propostas dentro de uma hora.",
+      "empty_blocked": "Não há propostas. {name} escreve algumas assim que aqui puder voltar a correr trabalho."
+    },
+    "proposal": {
+      "written": "escrita {when}",
+      "why": "Porquê",
+      "hypothesis": "Hipótese",
+      "measure": "Medido por",
+      "evidence": "Visto em",
+      "objection": "O crítico objeta",
+      "prompt_show": "Ler a ordem para o agente de código",
+      "prompt_hide": "Ocultar a ordem",
+      "prompt_none": "Ainda não foi escrita nenhuma ordem.",
+      "level": "trabalho de nível {level}",
+      "above": "Isto está acima do nível {now} do projeto, por isso espera pelo seu selo em qualquer modo.",
+      "seal": "Selar",
+      "seal_title": "Aprovar esta proposta. O trabalho entra na fila.",
+      "discard": "Descartar",
+      "auto": "Neste modo começa sozinho.",
+      "queued": "Selada. Começa assim que houver um agente de código livre."
+    },
+    "kind": {
+      "fix": "Correção",
+      "test": "Teste em falta",
+      "feature": "Funcionalidade",
+      "prototype": "Protótipo",
+      "exploration": "Exploração",
+      "chore": "Manutenção"
+    },
+    "source": {
+      "issue": "de uma issue aberta",
+      "scout": "encontrado ao ler o código",
+      "idea": "uma ideia de {name}",
+      "person": "a sua própria ideia",
+      "signal": "da conversa da equipa"
+    },
+    "size": {
+      "small": "alteração pequena",
+      "medium": "alteração média",
+      "large": "alteração grande"
+    },
+    "scout": {
+      "button": "Procurar trabalho novo agora",
+      "sent": "{name} está a ler o projeto. As propostas novas aparecem aqui."
+    },
+    "idea": {
+      "open": "Acrescentar a minha ideia",
+      "title_label": "O que deve ser feito?",
+      "title_placeholder": "Uma linha, por exemplo: o botão de exportar não faz nada com uma lista vazia",
+      "prompt_label": "A ordem para o agente de código",
+      "prompt_placeholder": "Diga o que deve ficar diferente depois. Palavras simples chegam.",
+      "send": "Acrescentar a proposta",
+      "cancel": "Cancelar",
+      "missing": "Escreva uma linha para o título e algumas palavras para a ordem."
+    },
+    "building": {
+      "title": "Em curso",
+      "empty": "Nada está a ser construído. Uma proposta selada começa dentro de minutos.",
+      "empty_paused": "Nada está a ser construído. Está tudo em pausa."
+    },
+    "loop": {
+      "title": "Em que ponto está o trabalho",
+      "observe": "Observar",
+      "hypothesize": "Supor",
+      "experiment": "Experimentar",
+      "verify": "Verificar",
+      "learn": "Aprender"
+    },
+    "stage": {
+      "worktree": "Está a ser preparada uma cópia limpa do projeto.",
+      "coding": "O agente de código está a escrever.",
+      "judging": "{name} verifica o resultado contra a ordem.",
+      "critic": "O crítico lê a alteração.",
+      "pushing": "O ramo está a ser publicado.",
+      "review": "O trabalho espera pela revisão.",
+      "landing": "O trabalho está a ser integrado.",
+      "done": "Concluído."
+    },
+    "run": {
+      "provider": "agente de código: {provider}",
+      "branch": "ramo",
+      "started": "começou {when}",
+      "nudges": "vezes que {name} fez o agente continuar: {n}",
+      "stop": "Parar este trabalho",
+      "thread": "Abrir a conversa do agente",
+      "thread_title": "Cada passo que o agente de código deu, no Agentic IDE"
+    },
+    "journal": {
+      "title": "Diário",
+      "empty": "Ainda não há linhas.",
+      "older": "Mostrar {n} linhas anteriores",
+      "kind": {
+        "nudge": "Fez continuar",
+        "answer": "Respondeu ao agente",
+        "judge": "Avaliou",
+        "critic": "Crítico",
+        "review": "Revisão"
+      }
+    },
+    "chronicle": {
+      "title": "Crónica",
+      "empty": "O trabalho terminado e o abandonado ficam registados aqui, o mais recente primeiro.",
+      "more": "Mostrar {n} entradas mais antigas"
+    },
+    "outcome": {
+      "merged": "integrado",
+      "closed": "rejeitado",
+      "failed": "falhado",
+      "stopped": "parado",
+      "rejected": "rejeitado",
+      "discarded": "descartado"
+    },
+    "checks": {
+      "title": "Verificações e lições",
+      "checks": "Verificações",
+      "empty": "Quando um erro volta, {name} escreve uma verificação para ele. As verificações aparecem aqui.",
+      "when": "aplica-se: {trigger}",
+      "tally": "passou {passes}, falhou {fails}",
+      "origin": "de: {origin}",
+      "archived": "arquivada"
+    },
+    "lessons": {
+      "title": "Lições",
+      "empty": "Aqui fica escrito o que {name} aprende com o trabalho que falhou ou que teve de ser alterado."
+    }
+  }
+}

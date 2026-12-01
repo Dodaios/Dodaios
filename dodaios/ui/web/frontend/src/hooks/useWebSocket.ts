@@ -417,6 +417,12 @@ export function useWebSocket(): void {
           void queryClient.invalidateQueries({ queryKey: ["self-improvement"] });
         }
 
+        // A proposal, a run or a project of the build loop moved: Folio reads
+        // its page again. Never a toast: the loop does not interrupt.
+        if (env.event_name === "FolioChanged") {
+          void queryClient.invalidateQueries({ queryKey: ["folio"] });
+        }
+
         // A node was created or revised: the open page or editor follows now,
         // and an agent's work plays back live (docs/node-live-build.md).
         // Its code (and the live store) is fetched on the first one, so the

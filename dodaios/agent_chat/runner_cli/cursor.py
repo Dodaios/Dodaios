@@ -29,7 +29,10 @@ def cursor_argv_prefix() -> list[str]:
 
     binary = resolve_cursor_binary()
     if not binary:
-        raise CliUnavailable("Cursor CLI (agent) is not installed or not on PATH.")
+        raise CliUnavailable(
+            "The Cursor CLI is not installed on this computer. It is now part of "
+            "Grok Build: start a new thread and pick Grok Build."
+        )
     return [binary]
 
 

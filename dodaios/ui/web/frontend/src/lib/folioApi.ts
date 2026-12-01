@@ -1,0 +1,497 @@
+/**
+ * Typed client for the Folio page (`/api/folio`).
+ *
+ * Folio is where the person steers the autonomous build loop: the assistant
+ * reads their local coding projects, proposes work, starts a coding agent,
+ * looks after it and ends with a pull request or a merge. The shapes below
+ * mirror the backend's answer; the backend stays the authority. Errors arrive
+ * as `{detail: "<sentence>"}` and are rethrown with the HTTP status, so a
+ * control can show the sentence beside itself.
+ *
+ * `normalizeOverview` fills what an answer leaves out, so a backend that is
+ * older or younger than this page never takes the page down.
+ */
+
+/** 1: proposals wait for the person. 2: runs alone up to a pull request. 3: runs alone to main. */
+export type FolioMode = 1 | 2 | 3;
+export type FolioLevel = 1 | 2 | 3 | 4;
+export type FolioHost = "github" | "local";
+/** What the person set for a project; `auto` leaves the choice to the assistant. */
+export type FolioChoice = "auto" | "on" | "off";
+
+export interface FolioActivity {
+  commits_14d: number;
+  threads_14d: number;
+  /** Days since the project was last opened; null when it never was. */
+  opened_days_ago: number | null;
+  score: number;
+}
+
+export interface FolioProjectLevel {
+  now: FolioLevel;
+  /** Runs that came to an end, however they ended. */
+  settled: number;
+  merged: number;
+  /** Merged without the person asking for a change. */
+  clean: number;
+}
+
+export interface FolioCounts {
+  proposed: number;
+  running: number;
+  review: number;
+  merged: number;
+  failed: number;
+}
+
+export interface FolioProject {
+  key: string;
+  name: string;
+  folder: string;
+  /** `owner/name` on GitHub; "" for a project that is not there. */
+  repo: string;
+  host: FolioHost;
+  /** Whether the loop looks after this project right now. */
+  enabled: boolean;
+  choice: FolioChoice;
+  /** The assistant's own reading of the activity. */
+  active: boolean;
+  activity: FolioActivity;
+  mode: FolioMode;
+  level: FolioProjectLevel;
+  /** "" or the backend's sentence for why nothing can run here. */
+  blocked: string;
+  counts: FolioCounts;
+}
+
+/**
+ * Where a proposal came from. `signal` is an idea taken from what the team said
+ * in the connected team chat; it always waits for the person's seal.
+ */
+export type ProposalSource = "issue" | "scout" | "idea" | "person" | "signal";
+export type ProposalKind = "fix" | "test" | "feature" | "prototype" | "exploration" | "chore";
+export type ProposalSize = "small" | "medium" | "large";
+export type ProposalState =
+  | "proposed"
+  | "queued"
+  | "running"
+  | "review"
+  | "merged"
+  | "rejected"
+  | "failed"
+  | "closed"
+  | "discarded";
+
+export interface FolioProposal {
+  id: string;
+  /** The project's key. */
+  project: string;
+  source: ProposalSource;
+  kind: ProposalKind;
+  title: string;
+  why: string;
+  /** The order the coding agent gets. */
+  prompt: string;
+  hypothesis: string;
+  measure: string;
+  /** The critic's objection; "" when it had none. */
+  objection: string;
+  size: ProposalSize;
+  level: FolioLevel;
+  evidence: string[];
+  state: ProposalState;
+  /** Nothing runs until the person approves it. */
+  needs_seal: boolean;
+  note: string;
+  /** The id of its run; "" before one exists. */
+  run: string;
+  created_ms: number;
+  updated_ms: number;
+}
+
+export type RunState = "building" | "review" | "merged" | "closed" | "failed" | "stopped";
+export type RunStage = "worktree" | "coding" | "judging" | "critic" | "pushing" | "review" | "landing" | "done";
+export type JournalKind = "stage" | "nudge" | "answer" | "judge" | "critic" | "review" | "note";
+
+export interface FolioPullRequest {
+  number: number;
+  url: string;
+  draft: boolean;
+  /** The checks' state in the backend's own word; "" when there are none. */
+  checks: string;
+}
+
+export interface FolioJournalLine {
+  ts_ms: number;
+  kind: JournalKind;
+  text: string;
+}
+
+export interface FolioRun {
+  id: string;
+  /** The id of the proposal it builds. */
+  proposal: string;
+  project: string;
+  mode: FolioMode;
+  state: RunState;
+  stage: RunStage;
+  branch: string;
+  host: FolioHost;
+  pr: FolioPullRequest | null;
+  /** The coding agent's chat session; "" when there is none to open. */
+  thread: string;
+  provider: string;
+  /** How often the assistant had to push the agent on. */
+  nudges: number;
+  tests: string;
+  changed: string[];
+  summary: string;
+  critic: { verdict: "pass" | "object" | ""; findings: string[] };
+  journal: FolioJournalLine[];
+  started_ms: number;
+  updated_ms: number;
+  note: string;
+}
+
+export interface FolioCheck {
+  id: string;
+  project: string;
+  title: string;
+  command: string;
+  /** When the check applies, in the backend's words. */
+  trigger: string;
+  passes: number;
+  fails: number;
+  state: "active" | "archived";
+  origin: string;
+}
+
+export interface FolioLesson {
+  id: string;
+  project: string;
+  text: string;
+  ts_ms: number;
+}
+
+export interface FolioStatus {
+  /** When the loop last looked; 0 before the first round. */
+  at_ms: number;
+  note: string;
+  /** What is being built right now; "" when nothing is. */
+  running: string;
+  /** The coding agent the loop works with; "" when none is set. */
+  seat: string;
+}
+
+export interface FolioOverview {
+  paused: boolean;
+  /** The person has not confirmed the choice of projects yet. */
+  first_visit: boolean;
+  /**
+   * The project library is still being read in the background. The answer never
+   * waits for it: `projects` may be empty or stale until `FolioChanged` arrives.
+   */
+  syncing: boolean;
+  status: FolioStatus;
+  projects: FolioProject[];
+  proposals: FolioProposal[];
+  runs: FolioRun[];
+  checks: FolioCheck[];
+  lessons: FolioLesson[];
+}
+
+export interface FolioDiffFile {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface FolioDiff {
+  files: FolioDiffFile[];
+  /** One unified diff over every file. */
+  patch: string;
+  truncated: boolean;
+}
+
+// ------------------------------------------------------------------ reading
+
+/** The five steps of one experiment, as the page draws them. */
+export const LOOP_STEPS = ["observe", "hypothesize", "experiment", "verify", "learn"] as const;
+export type LoopStep = (typeof LOOP_STEPS)[number];
+
+const STEP_OF_STAGE: Record<RunStage, LoopStep> = {
+  worktree: "experiment",
+  coding: "experiment",
+  judging: "verify",
+  critic: "verify",
+  pushing: "verify",
+  review: "verify",
+  landing: "learn",
+  done: "learn",
+};
+
+/**
+ * Where a run stands in the loop. Observing and stating the hypothesis happen
+ * before a run exists, so a run is never earlier than the experiment; an
+ * unknown stage reads as the experiment too.
+ */
+export function loopStep(stage: string): LoopStep {
+  return STEP_OF_STAGE[stage as RunStage] ?? "experiment";
+}
+
+/** Whether every step of the loop is behind this run. */
+export function loopDone(stage: string): boolean {
+  return stage === "done";
+}
+
+const SETTLED: readonly string[] = ["merged", "closed", "failed", "stopped"];
+
+/** A run that came to an end, however it ended. */
+export function isSettled(run: Pick<FolioRun, "state">): boolean {
+  return SETTLED.includes(run.state);
+}
+
+/** A proposal that asks for more than the project has shown it can carry. */
+export function aboveLevel(proposal: Pick<FolioProposal, "level">, project: Pick<FolioProject, "level">): boolean {
+  return proposal.level > project.level.now;
+}
+
+/** Proposals that ended without ever becoming a run: the person or the loop let them go. */
+const DROPPED: readonly string[] = ["rejected", "discarded", "failed", "closed"];
+
+export function isDropped(proposal: Pick<FolioProposal, "state" | "run">): boolean {
+  return DROPPED.includes(proposal.state) && !proposal.run;
+}
+
+function list<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function oneOf<T extends number>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return allowed.includes(value as T) ? (value as T) : fallback;
+}
+
+const MODES: readonly FolioMode[] = [1, 2, 3];
+const LEVELS: readonly FolioLevel[] = [1, 2, 3, 4];
+
+function normalizeProject(raw: Partial<FolioProject>): FolioProject {
+  const activity = (raw.activity ?? {}) as Partial<FolioActivity>;
+  const level = (raw.level ?? {}) as Partial<FolioProjectLevel>;
+  const counts = (raw.counts ?? {}) as Partial<FolioCounts>;
+  return {
+    key: text(raw.key),
+    name: text(raw.name) || text(raw.key),
+    folder: text(raw.folder),
+    repo: text(raw.repo),
+    host: raw.host === "github" ? "github" : "local",
+    enabled: Boolean(raw.enabled),
+    choice: raw.choice === "on" || raw.choice === "off" ? raw.choice : "auto",
+    active: Boolean(raw.active),
+    activity: {
+      commits_14d: count(activity.commits_14d),
+      threads_14d: count(activity.threads_14d),
+      opened_days_ago: typeof activity.opened_days_ago === "number" ? activity.opened_days_ago : null,
+      score: count(activity.score),
+    },
+    mode: oneOf(raw.mode, MODES, 1),
+    level: {
+      now: oneOf(level.now, LEVELS, 1),
+      settled: count(level.settled),
+      merged: count(level.merged),
+      clean: count(level.clean),
+    },
+    blocked: text(raw.blocked),
+    counts: {
+      proposed: count(counts.proposed),
+      running: count(counts.running),
+      review: count(counts.review),
+      merged: count(counts.merged),
+      failed: count(counts.failed),
+    },
+  };
+}
+
+function normalizeProposal(raw: Partial<FolioProposal>): FolioProposal {
+  return {
+    id: text(raw.id),
+    project: text(raw.project),
+    source: (text(raw.source) || "scout") as ProposalSource,
+    kind: (text(raw.kind) || "chore") as ProposalKind,
+    title: text(raw.title),
+    why: text(raw.why),
+    prompt: text(raw.prompt),
+    hypothesis: text(raw.hypothesis),
+    measure: text(raw.measure),
+    objection: text(raw.objection),
+    size: (text(raw.size) || "small") as ProposalSize,
+    level: oneOf(raw.level, LEVELS, 1),
+    evidence: list<unknown>(raw.evidence).map(text).filter(Boolean),
+    state: (text(raw.state) || "proposed") as ProposalState,
+    needs_seal: Boolean(raw.needs_seal),
+    note: text(raw.note),
+    run: text(raw.run),
+    created_ms: count(raw.created_ms),
+    updated_ms: count(raw.updated_ms),
+  };
+}
+
+function normalizeRun(raw: Partial<FolioRun>): FolioRun {
+  const critic = (raw.critic ?? {}) as Partial<FolioRun["critic"]>;
+  const pr = raw.pr && typeof raw.pr === "object" ? (raw.pr as Partial<FolioPullRequest>) : null;
+  return {
+    id: text(raw.id),
+    proposal: text(raw.proposal),
+    project: text(raw.project),
+    mode: oneOf(raw.mode, MODES, 1),
+    state: (text(raw.state) || "building") as RunState,
+    stage: (text(raw.stage) || "worktree") as RunStage,
+    branch: text(raw.branch),
+    host: raw.host === "github" ? "github" : "local",
+    pr: pr ? { number: count(pr.number), url: text(pr.url), draft: Boolean(pr.draft), checks: text(pr.checks) } : null,
+    thread: text(raw.thread),
+    provider: text(raw.provider),
+    nudges: count(raw.nudges),
+    tests: text(raw.tests),
+    changed: list<unknown>(raw.changed).map(text).filter(Boolean),
+    summary: text(raw.summary),
+    critic: {
+      verdict: critic.verdict === "pass" || critic.verdict === "object" ? critic.verdict : "",
+      findings: list<unknown>(critic.findings).map(text).filter(Boolean),
+    },
+    journal: list<Partial<FolioJournalLine>>(raw.journal).map((line) => ({
+      ts_ms: count(line.ts_ms),
+      kind: (text(line.kind) || "note") as JournalKind,
+      text: text(line.text),
+    })),
+    started_ms: count(raw.started_ms),
+    updated_ms: count(raw.updated_ms),
+    note: text(raw.note),
+  };
+}
+
+/** The overview with every list and every nested record present. */
+export function normalizeOverview(raw: unknown): FolioOverview {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Partial<FolioOverview>;
+  const status = (data.status ?? {}) as Partial<FolioStatus>;
+  return {
+    paused: Boolean(data.paused),
+    first_visit: Boolean(data.first_visit),
+    syncing: Boolean(data.syncing),
+    status: {
+      at_ms: count(status.at_ms),
+      note: text(status.note),
+      running: text(status.running),
+      seat: text(status.seat),
+    },
+    projects: list<Partial<FolioProject>>(data.projects).map(normalizeProject),
+    proposals: list<Partial<FolioProposal>>(data.proposals).map(normalizeProposal),
+    runs: list<Partial<FolioRun>>(data.runs).map(normalizeRun),
+    checks: list<Partial<FolioCheck>>(data.checks).map((check) => ({
+      id: text(check.id),
+      project: text(check.project),
+      title: text(check.title),
+      command: text(check.command),
+      trigger: text(check.trigger),
+      passes: count(check.passes),
+      fails: count(check.fails),
+      state: check.state === "archived" ? "archived" : "active",
+      origin: text(check.origin),
+    })),
+    lessons: list<Partial<FolioLesson>>(data.lessons).map((lesson) => ({
+      id: text(lesson.id),
+      project: text(lesson.project),
+      text: text(lesson.text),
+      ts_ms: count(lesson.ts_ms),
+    })),
+  };
+}
+
+export function normalizeDiff(raw: unknown): FolioDiff {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Partial<FolioDiff>;
+  return {
+    files: list<Partial<FolioDiffFile>>(data.files).map((file) => ({
+      path: text(file.path),
+      status: text(file.status),
+      additions: count(file.additions),
+      deletions: count(file.deletions),
+    })),
+    patch: text(data.patch),
+    truncated: Boolean(data.truncated),
+  };
+}
+
+// ------------------------------------------------------------------ calling
+
+export class FolioApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "FolioApiError";
+  }
+}
+
+const BASE = "/api/folio";
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    ...init,
+    headers: init?.body ? { "Content-Type": "application/json", ...init.headers } : init?.headers,
+  });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as { detail?: unknown };
+      if (typeof body.detail === "string" && body.detail.trim()) detail = body.detail;
+    } catch {
+      /* not JSON: the status line is all there is to say */
+    }
+    throw new FolioApiError(detail, res.status);
+  }
+  // An action may answer with nothing at all; that is still a success.
+  const body = await res.text();
+  return (body ? JSON.parse(body) : null) as T;
+}
+
+function send<T>(method: "POST" | "PUT", path: string, body: unknown = {}): Promise<T> {
+  return call<T>(path, { method, body: JSON.stringify(body) });
+}
+
+const id = encodeURIComponent;
+
+export const folioApi = {
+  overview: (signal?: AbortSignal) => call<unknown>("", { signal }).then(normalizeOverview),
+  /** Switch a project on or off, hand the choice back (`auto`), or set its mode. */
+  setProject: (key: string, patch: { choice?: FolioChoice; mode?: FolioMode }) =>
+    send<FolioProject>("PUT", `/projects/${id(key)}`, patch),
+  /** The person has seen the choice of projects and agrees with it. */
+  confirm: () => send<unknown>("POST", "/confirm"),
+  pause: (paused: boolean) => send<unknown>("POST", "/pause", { paused }),
+  /** The person's own idea, as a proposal of its own. */
+  propose: (project: string, title: string, prompt: string) =>
+    send<FolioProposal>("POST", "/proposals", { project, title, prompt }),
+  /** Approve a proposal: its run is queued. */
+  seal: (proposal: string) => send<unknown>("POST", `/proposals/${id(proposal)}/seal`),
+  discard: (proposal: string, note = "") =>
+    send<unknown>("POST", `/proposals/${id(proposal)}/discard`, note ? { note } : {}),
+  /** Merge a run that waits for review. */
+  approve: (run: string) => send<unknown>("POST", `/runs/${id(run)}/approve`),
+  /** A follow-up order to the coding agent. */
+  requestChanges: (run: string, order: string) => send<unknown>("POST", `/runs/${id(run)}/changes`, { text: order }),
+  /** Close the pull request and delete the branch. */
+  reject: (run: string) => send<unknown>("POST", `/runs/${id(run)}/reject`),
+  stop: (run: string) => send<unknown>("POST", `/runs/${id(run)}/stop`),
+  diff: (run: string, signal?: AbortSignal) => call<unknown>(`/runs/${id(run)}/diff`, { signal }).then(normalizeDiff),
+  /** Look for new work in a project now. */
+  scout: (project: string) => send<unknown>("POST", "/scout", { project }),
+};
