@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from dodaios.google_cli import live_voice
 from dodaios.google_cli.resolver import GoogleCli
+from dodaios.ui.web import google_account_voice as live_voice
 
 
 @pytest.mark.parametrize("kind,mode", [("gemini", "oauth-personal"), ("agy", "api_key")])

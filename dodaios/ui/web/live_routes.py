@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/live", tags=["live"])
 def open_google_account_voice() -> dict[str, bool]:
     """Hand the microphone and speaker to the signed-in official CLI."""
     from dodaios.core.interactive_terminal import InteractiveTerminalUnavailable
-    from dodaios.google_cli.live_voice import open_voice_terminal
+    from dodaios.ui.web.google_account_voice import open_voice_terminal
 
     try:
         open_voice_terminal()
