@@ -208,7 +208,8 @@ def score(check: Mapping[str, Any], move: Move, *, message: str, seat: str = "")
     expect = Expect.from_json(check.get("expect") or {})
     status, detail = verdict(expect, move)
     if status == "error":
-        return Measured(0.0, tokens, detail[:200], seat=seat, void="could not run", calls=1)
+        # The whole reason: a replay cuts its own error, and its end names the cause.
+        return Measured(0.0, tokens, detail, seat=seat, void="could not run", calls=1)
     if status != "pass":
         return Measured(0.0, tokens, f"{status}: {detail}"[:200], seat=seat, calls=1)
     if check.get("opening") and move.tool is not None and not move.opening.strip():

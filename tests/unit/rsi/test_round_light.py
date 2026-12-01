@@ -344,3 +344,87 @@ def test_a_round_that_ran_through_reports_no_stop(tmp_path: Path) -> None:
         assert not report.parked and "parked" not in report.public()
     finally:
         box.close()
+
+
+# ------------------------------------------------------------ replays that kept failing
+
+
+def _failed_budget() -> Budget:
+    budget = Budget(10)
+    for _ in range(3):
+        budget.outcome("the CLI ended before a first move (exit 1): no tool server")
+    assert budget.failed_out and budget.public()["failed"] is True
+    return budget
+
+
+def test_a_round_whose_replays_kept_failing_comes_back_after_two_hours(tmp_path: Path) -> None:
+    """Such a round measured nothing, and its cause may be gone long before a day is over."""
+    from types import SimpleNamespace
+
+    from dodaios.rsi import overview
+
+    box = nights.sandbox(tmp_path / "box")
+    try:
+        night = box.night
+        now = [1_800_000_000_000]
+        night._clock = lambda: now[0]  # noqa: SLF001
+        night._steps = lambda report, now_ms: None  # type: ignore[method-assign]  # noqa: SLF001
+        worlds = night._worlds  # noqa: SLF001
+        spent: list[Budget] = [_failed_budget()]
+        night._worlds = lambda: {**worlds(), "replays": SimpleNamespace(budget=spent[0])}  # noqa: SLF001
+        early, usual = int(nights.RETRY_S * 1000), int(nights.EVERY_S * 1000)
+
+        report = night.run()
+        assert report.calls["replays"]["failed"] is True
+        assert night.retries() == 1 and not night.due()
+        # The page is told the same time the round goes by.
+        told = overview.build(night, now_ms=now[0])["status"]
+        assert told["next_night_ms"] == night.last_ms() + early
+        now[0] += early - 1
+        assert not night.due()
+        now[0] += 1
+        assert night.due()
+
+        # Three rounds in a row come back early. The fourth waits the usual pause.
+        night.run()
+        night.run()
+        assert night.retries() == nights.MAX_RETRIES
+        night.run()
+        assert night.retries() == 0
+        now[0] += early
+        assert not night.due()
+        now[0] += usual - early
+        assert night.due()
+
+        # A round whose replays worked ends the count.
+        night.run()
+        assert night.retries() == 1
+        spent[0] = Budget(10)
+        night.run()
+        assert night.retries() == 0
+        now[0] += early
+        assert not night.due()
+    finally:
+        box.close()
+
+
+def test_a_round_stored_before_the_report_said_failed_still_comes_back_early(
+    tmp_path: Path,
+) -> None:
+    """The two live rounds of 2026-11-30 and 2026-12-01 were written without the field."""
+    box = nights.sandbox(tmp_path / "box")
+    try:
+        night = box.night
+        now = [1_800_000_000_000]
+        night._clock = lambda: now[0]  # noqa: SLF001
+        said = "3 replays in a row failed, the last: the CLI ended before a first move (exit 1)"
+        box.bench.add_night("5.7.0", {"calls": {"first_move+brief": {"calls": 3, "stopped": said}}})
+        box.bench.set_meta("loop", {"last_ms": now[0]})
+        assert night.retries() == 1 and not night.due()
+        now[0] += int(nights.RETRY_S * 1000)
+        assert night.due()
+        # A round that stopped for another reason waits the usual pause.
+        box.bench.add_night("5.7.0", {"calls": {"first_move+brief": {"stopped": "80 % full"}}})
+        assert night.retries() == 0 and not night.due()
+    finally:
+        box.close()

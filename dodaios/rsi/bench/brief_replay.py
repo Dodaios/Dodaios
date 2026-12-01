@@ -314,7 +314,7 @@ def _scored(task: Task, world: BriefWorld, ready: _Ready, move: Move, reads: _Re
         why = f"the model changed: asked {world.platform.model}, answered {move.model}"
         return Measured(0.0, 0, why, seat=seat, void="the model changed", calls=calls)
     if move.error:
-        return Measured(0.0, 0, move.error[:200], seat=seat, void="could not run", calls=calls)
+        return Measured(0.0, 0, move.error, seat=seat, void="could not run", calls=calls)
     if move.tool is None or move.tool in _ASKS:
         what = "answered in text" if move.tool is None else "asked the person first"
         return Measured(0.0, failed, f"no brief: it {what}", seat=seat, calls=calls)

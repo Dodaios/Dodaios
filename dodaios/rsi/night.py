@@ -92,6 +92,13 @@ log = logging.getLogger(__name__)
 IDLE_AFTER_S: Final[float] = 15 * 60
 #: At most one night in this time.
 EVERY_S: Final[float] = 20 * 3600
+#: A round whose replays were stopped because they kept failing comes back this
+#: soon: such a round measured nothing, and its cause may be gone (a CLI that
+#: was updating, a network that was down) or fixed by the app's next version.
+RETRY_S: Final[float] = 2 * 3600
+#: How many rounds in a row may come back early. After that the usual pause
+#: applies, so a replay that never works costs a few failed calls a day.
+MAX_RETRIES: Final[int] = 3
 #: Model calls one round may make to build tasks while the plan's usage windows
 #: cannot be read (a local model, a CLI without a usage read). Fixed. While
 #: they can be read, the gate's need, the windows and the round's ceiling decide.
@@ -259,8 +266,23 @@ class Night:
     def last_ms(self) -> int:
         return int(self.bench.get_meta(_LOOP_KEY).get("last_ms") or 0)
 
+    def retries(self) -> int:
+        """How many rounds in a row came back early because their replays failed."""
+        state = self.bench.get_meta(_LOOP_KEY)
+        if "retries" in state:
+            return int(state.get("retries") or 0)
+        # A round written before the report said so in a field of its own.
+        newest = self.bench.nights(limit=1)
+        spent = (newest[0].get("calls") or {}).values() if newest else ()
+        return int(any("replays in a row failed" in str(s.get("stopped")) for s in spent))
+
+    def pause_s(self) -> float:
+        """How long after the last round the next one may start."""
+        return RETRY_S if self.retries() else EVERY_S
+
     def due(self) -> bool:
-        return not self.paused() and self._clock() - self.last_ms() >= EVERY_S * 1000
+        waited = self._clock() - self.last_ms()
+        return not self.paused() and waited >= self.pause_s() * 1000
 
     # ---------------------------------------------------------------- steps
 
@@ -428,6 +450,7 @@ class Night:
         if self.bench.readonly:  # a newer app owns the file: this one only watches
             return report
         state = self.bench.get_meta(_LOOP_KEY)
+        tries = self.retries()  # before this round's own report is stored
         before = str(state.get("app") or "")
         if before and before != dodaios.__version__:
             report.updated_from = before
@@ -453,7 +476,11 @@ class Night:
         self.bench.add_night(dodaios.__version__, report.public())
         # A round that stopped early is not a round done: the next one may start as
         # soon as the person is away again, and it reuses every result kept so far.
-        done = {"last_ms": now_ms} if not report.parked else {}
+        failed = any(getattr(b, "failed_out", False) for b in budgets.values())
+        # Replays that kept failing measured nothing: the round comes back after
+        # RETRY_S, at most MAX_RETRIES times in a row.
+        again = tries + 1 if failed and tries < MAX_RETRIES else 0
+        done = {"last_ms": now_ms, "retries": again} if not report.parked else {}
         self.bench.set_meta(_LOOP_KEY, {**state, "app": dodaios.__version__, **done})
         return report
 
