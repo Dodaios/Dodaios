@@ -1524,8 +1524,8 @@ class UIConfig(BaseModel):
     @field_validator("orb_style", mode="before")
     @classmethod
     def _normalize_orb_style(cls, v: object) -> object:
-        # Legacy values map onto today's styles (dodaios.ui.overlay_styles.LEGACY_STYLE_ALIASES).
-        from dodaios.ui.overlay_styles import LEGACY_STYLE_ALIASES  # noqa: PLC0415
+        # Legacy values map onto today's styles (dodaios.core.overlay_style_aliases).
+        from dodaios.core.overlay_style_aliases import LEGACY_STYLE_ALIASES  # noqa: PLC0415
 
         if isinstance(v, str):
             return LEGACY_STYLE_ALIASES.get(v.strip().lower(), v)
@@ -2436,7 +2436,7 @@ class DictationConfig(BaseModel):
     @classmethod
     def _coerce_paste_chord(cls, value: object) -> str:
         """Normalize only; unusable -> ``auto`` (AP-16). REST uses ``normalize_paste_chord``."""
-        from dodaios.dictation.insert import normalize_paste_chord
+        from dodaios.core.paste_chords import normalize_paste_chord
 
         return normalize_paste_chord(str(value or ""))[0]
 

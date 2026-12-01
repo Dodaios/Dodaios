@@ -118,7 +118,6 @@ class WorkspaceAgent:
     binary_aliases: tuple[str, ...] = ()
     launch_args: tuple[str, ...] = ()
     win_shim: WinShim | None = None
-    extra_path_dirs: tuple[str, ...] = ()
     spawn_env: tuple[tuple[str, str], ...] = ()
     #: Environment resolved per spawn AND resume. ``None`` = not configured and
     #: must stop the launch (a half-set one talks to the wrong vendor).
@@ -552,7 +551,6 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         install=_cursor_cli_install(),
         binary_aliases=("cursor-agent",),
         needs_trust=False,
-        extra_path_dirs=("~/.local/bin",),
         file_reference="at",
         instruction_filename="AGENTS.md",
         input_markers=("→",),
@@ -607,7 +605,6 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         # No AccountSpec: the legacy generation ignores ``KIMI_CODE_HOME`` and config
         # shares one file with credentials (docs/os-parity.md).
         # Its installer's dir is not on the PATH a GUI-launched macOS/Linux process inherits.
-        extra_path_dirs=("~/.local/bin",),
         generation_probe=kimi_generation,
         spoken_aliases=("kimi", "kimmy", "kimmi", "kimme", "kimmie"),
     ),
@@ -644,7 +641,6 @@ _AGENTS: dict[str, WorkspaceAgent] = {
             login_markers=("auth.json",),
             login_argv=("login",),
         ),
-        extra_path_dirs=("~/.grok/bin",),
         launch_args=("--no-auto-update",),
         file_reference="at",
         instruction_filename="AGENTS.md",
@@ -660,7 +656,6 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         install=_antigravity_install(),
         trust=ANTIGRAVITY_TRUST,
         # No AccountSpec: ``GEMINI_HOME`` is shared; ``agy`` has no ``login`` subcommand.
-        extra_path_dirs=("~/.local/bin",),
         file_reference="at",
         instruction_filename="GEMINI.md",
         spoken_aliases=(

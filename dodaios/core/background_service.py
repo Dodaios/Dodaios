@@ -83,7 +83,7 @@ def handover_path() -> Path:
 
 def log_path() -> Path:
     """The service's own log, next to ``jarvis_desktop.log``."""
-    from dodaios.ui.desktop_log import desktop_log_path
+    from dodaios.core.instance import desktop_log_path
 
     return desktop_log_path().with_name("jarvis_background.log")
 
