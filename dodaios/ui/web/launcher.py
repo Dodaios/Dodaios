@@ -1882,6 +1882,7 @@ def _take_over_from_background_service(*, expected_pid: int | None = None):
             ),
             busy_error=_desktop_app.SingleInstanceError,
             find_pid=find_service,
+            terminate=lambda pid: _desktop_app._terminate_pid(pid),
         )
     except Exception:  # noqa: BLE001 — fall through to the normal lock handling
         import logging as _logging

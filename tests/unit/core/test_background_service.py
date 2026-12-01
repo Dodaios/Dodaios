@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from dodaios.core import background_service as bg
+from dodaios.ui import background_launch as launch
 
 
 @pytest.fixture(autouse=True)
@@ -260,51 +261,51 @@ def spawned(monkeypatch):
         calls.append(after_pid)
         return True
 
-    monkeypatch.setattr(bg, "spawn_service", _spawn)
+    monkeypatch.setattr(launch, "spawn_service", _spawn)
     return calls
 
 
 def test_quit_with_work_starts_the_service_and_drops_a_stale_request(spawned) -> None:
     bg.request_handover()
-    assert bg.hand_off_on_quit(_state(armed=1), _cfg(), pid=1234) is True
+    assert launch.hand_off_on_quit(_state(armed=1), _cfg(), pid=1234) is True
     assert spawned == [1234]
     assert not bg.handover_path().exists()
 
 
 def test_quit_without_work_starts_nothing(spawned) -> None:
-    assert bg.hand_off_on_quit(_state(), _cfg()) is False
+    assert launch.hand_off_on_quit(_state(), _cfg()) is False
     assert spawned == []
 
 
 def test_quit_with_setting_off_starts_nothing(spawned) -> None:
-    assert bg.hand_off_on_quit(_state(channels=("telegram",)), _cfg(keep=False)) is False
+    assert launch.hand_off_on_quit(_state(channels=("telegram",)), _cfg(keep=False)) is False
     assert spawned == []
 
 
 def test_quit_with_learning_as_the_only_work_starts_the_service(spawned) -> None:
-    assert bg.hand_off_on_quit(_state(learning=_learning()), _cfg(), pid=4321) is True
+    assert launch.hand_off_on_quit(_state(learning=_learning()), _cfg(), pid=4321) is True
     assert spawned == [4321]
 
 
 def test_quit_with_learning_stopped_by_the_person_starts_nothing(spawned) -> None:
-    assert bg.hand_off_on_quit(_state(learning=_learning(paused=True)), _cfg()) is False
+    assert launch.hand_off_on_quit(_state(learning=_learning(paused=True)), _cfg()) is False
     assert spawned == []
 
 
 def test_quit_with_learning_and_the_setting_off_starts_nothing(spawned) -> None:
-    assert bg.hand_off_on_quit(_state(learning=_learning()), _cfg(keep=False)) is False
+    assert launch.hand_off_on_quit(_state(learning=_learning()), _cfg(keep=False)) is False
     assert spawned == []
 
 
 def test_dev_instance_with_learning_never_hands_off(monkeypatch, spawned) -> None:
     monkeypatch.setenv("JARVIS_INSTANCE", "dev")
-    assert bg.hand_off_on_quit(_state(learning=_learning()), _cfg()) is False
+    assert launch.hand_off_on_quit(_state(learning=_learning()), _cfg()) is False
     assert spawned == []
 
 
 def test_dev_instance_never_hands_off(monkeypatch, spawned) -> None:
     monkeypatch.setenv("JARVIS_INSTANCE", "dev")
-    assert bg.hand_off_on_quit(_state(armed=3), _cfg()) is False
+    assert launch.hand_off_on_quit(_state(armed=3), _cfg()) is False
     assert spawned == []
 
 
@@ -312,7 +313,7 @@ def test_desktop_skips_the_hand_off_on_restart(monkeypatch) -> None:
     from dodaios.ui.desktop_app import DesktopApp
 
     seen: list[object] = []
-    monkeypatch.setattr(bg, "hand_off_on_quit", lambda state, cfg: seen.append(state))
+    monkeypatch.setattr(launch, "hand_off_on_quit", lambda state, cfg: seen.append(state))
     app = DesktopApp.__new__(DesktopApp)
     state = _state(armed=1)
     app._server = SimpleNamespace(app=SimpleNamespace(state=state), cfg=_cfg())
@@ -347,11 +348,18 @@ class _Clock:
         self.t += seconds
 
 
+def _never_stop(_pid: int) -> bool:
+    raise AssertionError("a service that hands back is never stopped")
+
+
 def test_no_service_means_no_takeover() -> None:
     def acquire():
         raise AssertionError("must not touch the lock")
 
-    assert bg.take_over_from_service(acquire, busy_error=_Busy, find_pid=lambda: None) is None
+    lock = bg.take_over_from_service(
+        acquire, busy_error=_Busy, find_pid=lambda: None, terminate=_never_stop
+    )
+    assert lock is None
 
 
 def test_service_hands_back_and_the_request_is_cleared() -> None:
@@ -365,7 +373,12 @@ def test_service_hands_back_and_the_request_is_cleared() -> None:
         return "lock"
 
     lock = bg.take_over_from_service(
-        acquire, busy_error=_Busy, find_pid=lambda: 99, sleep=clock.sleep, now=clock.now
+        acquire,
+        busy_error=_Busy,
+        find_pid=lambda: 99,
+        terminate=_never_stop,
+        sleep=clock.sleep,
+        now=clock.now,
     )
     assert lock == "lock"
     assert attempts == [True, True, True]
@@ -714,3 +727,20 @@ def test_in_app_and_switched_off_channels_are_not_work() -> None:
     assert bg.work_from_state(state).channels == ("telegram",)
     state.config.integrations.telegram.enabled = False
     assert not bg.work_from_state(state)
+
+
+def test_the_launcher_stops_a_stuck_service_with_the_desktop_killer(monkeypatch) -> None:
+    from dodaios.ui import desktop_app
+    from dodaios.ui.web import launcher
+
+    seen: dict = {}
+    monkeypatch.setattr(bg, "read_marker", lambda: {})
+    monkeypatch.setattr(
+        bg, "take_over_from_service", lambda acquire, **kwargs: seen.update(kwargs) or "lock"
+    )
+    monkeypatch.setattr(
+        desktop_app, "_terminate_pid", lambda pid: seen.setdefault("killed", []).append(pid) or True
+    )
+    assert launcher._take_over_from_background_service() == "lock"
+    assert seen["terminate"](5) is True
+    assert seen["killed"] == [5]
