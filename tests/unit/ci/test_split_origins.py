@@ -138,3 +138,14 @@ def test_select_applies_the_file_name_rule_to_the_origin_too() -> None:
     more = ["tests/unit/ui/test_desktop_app_x.py", *tests]
     _mode, chosen = select.select(["dodaios/ui/desktop_boot.py"], more, {t: "" for t in more})
     assert "tests/unit/ui/test_desktop_app_x.py" in chosen
+
+
+def test_select_matches_test_names_for_a_package_init() -> None:
+    select = _load("select_tests")
+    wanted = "tests/integration/test_settings_routes.py"
+    tests = [wanted] + [f"tests/unit/y/test_n{i}.py" for i in range(60)]
+    texts = {t: "" for t in tests}
+    _mode, chosen = select.select(["dodaios/ui/web/settings_routes/__init__.py"], tests, texts)
+    assert wanted in chosen
+    _mode, chosen = select.select(["tests/settings_routes/__init__.py"], tests, texts)
+    assert wanted not in chosen
