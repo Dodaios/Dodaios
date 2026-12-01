@@ -332,3 +332,48 @@ def test_a_failing_copy_never_escapes_the_thread(monkeypatch: pytest.MonkeyPatch
     thread.join(timeout=10)
 
     assert seen == []
+
+
+def test_the_names_are_read_in_the_copy_thread_after_the_keyring_is_ready(
+    stores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order: list[str] = []
+    real_ready = c._ensure_keyring_backend
+    monkeypatch.setattr(
+        c, "_ensure_keyring_backend", lambda: order.append("keyring") or real_ready()
+    )
+    monkeypatch.setattr(ic, "_scheduled", False)
+    reader: list[threading.Thread] = []
+
+    def names() -> list[str]:
+        order.append("names")
+        reader.append(threading.current_thread())
+        return []
+
+    thread = ic.schedule_credential_migration(
+        keys=names, delay_s=0, environ={"JARVIS_PRIMARY_INSTANCE": "1"}
+    )
+    assert thread is not None
+    thread.join(timeout=10)
+    assert order[:2] == ["keyring", "names"]
+    assert reader == [thread]
+
+
+def test_a_failing_name_reader_is_logged_and_never_escapes(
+    stores, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(ic, "_scheduled", False)
+
+    def names() -> list[str]:
+        raise ImportError("listing unavailable")
+
+    seen: list[BaseException] = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: seen.append(args.exc_value))
+    with caplog.at_level("WARNING", logger=ic.log.name):
+        thread = ic.schedule_credential_migration(
+            keys=names, delay_s=0, environ={"JARVIS_PRIMARY_INSTANCE": "1"}
+        )
+        assert thread is not None
+        thread.join(timeout=10)
+    assert seen == []
+    assert any("Credential copy failed" in r.getMessage() for r in caplog.records)

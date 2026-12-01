@@ -76,7 +76,7 @@ def setup_complete_marker_path(path: Path | None = None) -> Path:
     """Location of the legacy ``.setup-complete`` marker.
 
     Lives next to the setup-state file (the ``data/`` dir) so the fast-boot
-    onboarding path and ``dodaios.core.config.is_first_run`` agree on ONE file
+    onboarding path and ``is_first_run`` below agree on ONE file
     without importing the heavy config module. ``path`` is the state-file
     override used by tests.
     """

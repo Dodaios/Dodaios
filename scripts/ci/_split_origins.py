@@ -32,6 +32,9 @@ ORIGINS: dict[str, str] = {
     # Code that left dodaios/core so that core imports no higher package.
     "dodaios/brain/task_seats.py": "dodaios/core/task_agent.py",
     "dodaios/setup/secret_slot_sources.py": "dodaios/core/secret_slots.py",
+    # The fixed names stay in core but their listing is read through the setup module:
+    # a change to either half is judged as both.
+    "dodaios/core/secret_slots.py": "dodaios/setup/secret_slot_sources.py",
     "dodaios/ui/background_launch.py": "dodaios/core/background_service.py",
     "dodaios/live/config.py": "dodaios/core/live_config.py",
     # Code that moved down into core from a higher module.
