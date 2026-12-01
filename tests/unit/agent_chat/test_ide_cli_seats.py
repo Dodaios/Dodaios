@@ -85,6 +85,7 @@ def test_resolve_runner_names_each_clis_own_runner(surface: str) -> None:
     assert resolve_runner("glm", surface=surface) == "glm-cli"
     assert resolve_runner("deepseek-harness", surface=surface) == "dsh-cli"
     assert resolve_runner("cursor", surface=surface) == "cursor-cli"
+    assert resolve_runner("devin", surface=surface) == "devin-cli"
 
 
 def test_the_row_dict_carries_the_registry_key() -> None:
@@ -124,6 +125,10 @@ def test_every_cli_runner_has_a_permission_ladder_and_a_typeahead_answer() -> No
         ("cursor-cli", "plan", "plan"),
         ("cursor-cli", "bypassPermissions", "auto"),
         ("cursor-cli", "acceptEdits", "ask"),
+        ("devin-cli", "plan", "plan"),
+        ("devin-cli", "ask", "accept-edits"),
+        ("devin-cli", "auto", "accept-edits"),
+        ("devin-cli", "bypassPermissions", "bypass"),
     ],
 )
 def test_a_mode_from_another_ladder_folds_onto_the_new_clis(
@@ -133,7 +138,7 @@ def test_a_mode_from_another_ladder_folds_onto_the_new_clis(
 
 
 def test_the_new_clis_offer_no_effort_knob() -> None:
-    for provider in ("opencode", "kimi", "glm", "deepseek-harness", "cursor"):
+    for provider in ("opencode", "kimi", "glm", "deepseek-harness", "cursor", "devin"):
         assert effort.effort_levels(provider) == ("",)
         assert effort.default_effort(provider) == ""
         assert effort.normalize_effort(provider, "high") == ""

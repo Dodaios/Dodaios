@@ -49,6 +49,8 @@ PROTOCOL_VERSION: Final[int] = 1
 _INITIALIZE_ID: Final[int] = 1
 _SESSION_ID: Final[int] = 2
 _PROMPT_ID: Final[int] = 3
+#: Requests between the session and the prompt (model, mode) count up from here.
+_FIRST_SETUP_ID: Final[int] = 100
 
 #: Error text the CLI runner's resume-lost detection recognises
 #: (``runner_cli._RESUME_LOST_MARKERS``) so a vanished conversation is
@@ -57,6 +59,8 @@ RESUME_LOST_ERROR: Final[str] = "ACP session not found"
 
 #: JSON-RPC "method not found".
 _METHOD_NOT_FOUND: Final[int] = -32601
+#: ACP "authentication required".
+_AUTH_REQUIRED: Final[int] = -32000
 
 #: ``stopReason`` values that end a turn before its answer was complete.
 _STOPPED_EARLY: Final[dict[str, str]] = {
@@ -204,6 +208,18 @@ class AcpTurn:
     #: an interruption). The first group of a match is the reason; such a
     #: reply ends the turn as an error instead of showing as the answer.
     failure_replies: tuple[re.Pattern[str], ...] = ()
+    #: The session mode this turn must run in. It is set, and confirmed by the
+    #: agent, before the prompt is sent; otherwise nothing is sent.
+    mode: str = ""
+    #: The model picked for this turn, checked against the session's own model
+    #: option where it has one. A family name ("opus") matches its members.
+    model: str = ""
+    #: Leave out HTTP tool servers the agent did not say it can use.
+    supported_mcp_only: bool = False
+    #: False: a silent agent is never stopped once its session is open.
+    idle_limit: bool = True
+    #: Shown instead of the agent's own "authentication required".
+    sign_in_hint: str = ""
 
     # --- fields the CLI runner reads after the turn ---
     vendor_session: str | None = None
@@ -224,7 +240,11 @@ class AcpTurn:
     agent_name: str = ""
     agent_version: str = ""
     can_load: bool = False
+    can_http_mcp: bool = False
 
+    #: Requests to be confirmed before the prompt: ``(request, what failed)``.
+    _setup: list[tuple[dict[str, Any], str]] = field(default_factory=list, init=False)
+    _prompt_sent: bool = field(default=False, init=False)
     _acp_session: str = field(default="", init=False)
     _replaying: bool = field(default=False, init=False)
     _text_id: str = field(default="", init=False)
@@ -294,7 +314,10 @@ class AcpTurn:
         return any(call not in self._finished_tools for call in self._tool_started)
 
     def _session_params(self) -> dict[str, Any]:
-        return session_params(self.cwd, self.mcp_servers, self.session_meta)
+        servers = self.mcp_servers
+        if self.supported_mcp_only and not self.can_http_mcp:
+            servers = [server for server in servers if server.command]
+        return session_params(self.cwd, servers, self.session_meta)
 
     def _take_initialize(self, res: dict[str, Any]) -> None:
         info = res.get("agentInfo") if isinstance(res.get("agentInfo"), dict) else {}
@@ -304,6 +327,8 @@ class AcpTurn:
             res.get("agentCapabilities") if isinstance(res.get("agentCapabilities"), dict) else {}
         )
         self.can_load = bool(caps.get("loadSession"))
+        mcp = caps.get("mcpCapabilities")
+        self.can_http_mcp = isinstance(mcp, dict) and bool(mcp.get("http"))
 
     def _session_request(self) -> dict[str, Any] | None:
         """``session/load`` or ``session/new``; ``None`` when the turn failed instead."""
@@ -326,6 +351,77 @@ class AcpTurn:
         if self.prompt_meta:
             params["_meta"] = dict(self.prompt_meta)
         return _request(_PROMPT_ID, "session/prompt", params)
+
+    def _signed_out(self, error: dict[str, Any] | None) -> bool:
+        return bool(self.sign_in_hint) and (error or {}).get("code") == _AUTH_REQUIRED
+
+    async def _next_step(self, io: AcpIO) -> None:
+        """The next request to be confirmed, or the prompt once all are."""
+        self._prompt_sent = not self._setup
+        await io.write(self._setup[0][0] if self._setup else self._prompt_request())
+
+    def _plan_setup(self, session: dict[str, Any]) -> str:
+        """Queue what must be set before the prompt; returns why the turn cannot run.
+
+        The model comes first: changing it may reset the mode.
+        """
+        problem = self._plan_model(session) if self.model else ""
+        if problem or not self.mode:
+            return problem
+        modes = session.get("modes") if isinstance(session.get("modes"), dict) else {}
+        offered = {
+            str(mode.get("id") or "")
+            for mode in modes.get("availableModes") or []
+            if isinstance(mode, dict)
+        }
+        failed = f"The agent could not switch to the permission mode '{self.mode}'."
+        if self.mode not in offered:
+            return f"{failed} Your message was not sent."
+        if self._setup or modes.get("currentModeId") != self.mode:
+            self._add_setup("session/set_mode", {"modeId": self.mode}, failed)
+        return ""
+
+    def _plan_model(self, session: dict[str, Any]) -> str:
+        """Queue a model switch when the session runs on another one."""
+        options = session.get("configOptions")
+        option = next(
+            (
+                item
+                for item in (options if isinstance(options, list) else [])
+                if isinstance(item, dict) and item.get("category") == "model"
+            ),
+            None,
+        )
+        if option is None:
+            return ""
+        names = _option_names(option.get("options"))
+        current = str(option.get("currentValue") or "")
+        wanted = self.model.lower()
+        exact = next((value for value in names if value.lower() == wanted), None)
+        if exact is not None:
+            if exact != current:
+                self._add_setup(
+                    "session/set_config_option",
+                    {"configId": str(option.get("id") or ""), "value": exact},
+                    f"The agent could not switch to the model '{self.model}'.",
+                )
+            return ""
+        if current not in names or wanted in f"{current} {names[current]}".lower():
+            # Nothing to compare with, or already a member of the picked family.
+            return ""
+        if self.resume:
+            # A family name is resolved only when a conversation starts: the
+            # runner opens a new one with the transcript in front.
+            return f"{RESUME_LOST_ERROR}: it runs on another model"
+        return (
+            f"The model '{self.model}' is not offered by this account. "
+            "Pick another one. Your message was not sent."
+        )
+
+    def _add_setup(self, method: str, params: dict[str, Any], problem: str) -> None:
+        rid = _FIRST_SETUP_ID + len(self._setup)
+        request = _request(rid, method, {"sessionId": self._acp_session, **params})
+        self._setup.append((request, problem))
 
     # ---------------------------------------------------------------- dispatch
 
@@ -362,7 +458,9 @@ class AcpTurn:
             # spec with null or an error; a real load always describes the
             # session (models, modes, _meta).
             if error is not None or (self.resume and not result):
-                if self.resume:
+                if self._signed_out(error):
+                    self._fail(self.sign_in_hint)
+                elif self.resume:
                     detail = _error_text(error) if error else "unknown id"
                     self._fail(f"{RESUME_LOST_ERROR}: {detail}")
                 else:
@@ -374,14 +472,29 @@ class AcpTurn:
                 self._fail("ACP session/new returned no session id")
                 return
             self.vendor_session = self.report_session or self._acp_session
-            await io.write(self._prompt_request())
+            problem = self._plan_setup(res)
+            if problem:
+                self._fail(problem)
+                return
+            await self._next_step(io)
+            return
+        if self._setup and rid == self._setup[0][0]["id"]:
+            _, problem = self._setup.pop(0)
+            if error is not None:
+                self._setup.clear()
+                self._fail(f"{problem} Your message was not sent. ({_error_text(error)})")
+                return
+            await self._next_step(io)
             return
         if rid == _PROMPT_ID:
+            if self.saw_result:
+                return  # stopped already; this only answers the cancel
             await self._flush_thought(io)
             await self._flush_text(io)
             self.saw_result = True
             if error is not None:
-                self._fail(_error_text(error))
+                hint = self.sign_in_hint if self._signed_out(error) else ""
+                self._fail(hint or _error_text(error))
                 return
             res = result if isinstance(result, dict) else {}
             self.prompt_answered = True
@@ -580,6 +693,17 @@ class AcpTurn:
                 await self._tool_start(update, io)
             await self._tool_finish_if_done(update, io)
             return
+        if kind == "current_mode_update":
+            now_in = str(update.get("currentModeId") or "")
+            if self.auto_deny and self.mode and self._prompt_sent and now_in != self.mode:
+                # Plan promises that nothing changes; an agent that leaves the
+                # mode by itself is stopped before it goes on.
+                await self.cancel(io)
+                self._fail(
+                    f"The agent left the permission mode '{self.mode}' on its own, "
+                    "so Dodaios stopped it."
+                )
+            return
         if kind == "usage_update":
             self._take_usage(update)
             if self.usage:
@@ -604,7 +728,7 @@ class AcpTurn:
             ):
                 await io.emit(event)
             return
-        # available_commands_update, current_mode_update, session_info_update,
+        # available_commands_update, session_info_update,
         # user_message_chunk: nothing the timeline shows.
 
     async def _tool_start(self, update: dict[str, Any], io: AcpIO) -> None:
@@ -851,6 +975,19 @@ def _error_text(error: dict[str, Any]) -> str:
     if isinstance(data, dict) and data.get("message"):
         return f"{message}: {data['message']}"
     return message
+
+
+def _option_names(options: Any) -> dict[str, str]:
+    """``value -> name`` of a select option; ACP may put its values in groups."""
+    names: dict[str, str] = {}
+    for item in options if isinstance(options, list) else []:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("options"), list):
+            names.update(_option_names(item["options"]))
+        elif isinstance(item.get("value"), str):
+            names[item["value"]] = str(item.get("name") or "")
+    return names
 
 
 def _request(rid: int, method: str, params: dict[str, Any]) -> dict[str, Any]:

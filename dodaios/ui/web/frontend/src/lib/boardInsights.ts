@@ -189,6 +189,7 @@ const AGENT_LABELS: Record<string, string> = {
   "kimi-cli": "Kimi CLI",
   "glm-cli": "GLM CLI",
   "cursor-cli": "Cursor CLI",
+  "devin-cli": "Devin",
 };
 
 export function agentLabel(id: string): string {

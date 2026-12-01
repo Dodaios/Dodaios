@@ -114,6 +114,7 @@ class AppSetupMixin(_HostBase):
         from ..feedback_routes import router as feedback_router
         from ..friends_routes import router as friends_router
         from ..frontier_routes import router as frontier_router
+        from ..devin_routes import router as devin_router
         from ..grok_build_routes import router as grok_build_router
         from ..ide_browser_routes import router as ide_browser_router
         from ..ide_skills_routes import router as ide_skills_router
@@ -230,6 +231,7 @@ class AppSetupMixin(_HostBase):
         app.include_router(antigravity_router)
         app.include_router(claude_router)
         app.include_router(grok_build_router)
+        app.include_router(devin_router)
         # Several subscriptions per coding CLI, switchable without a logout.
         app.include_router(agent_accounts_router)
         app.include_router(control_router)

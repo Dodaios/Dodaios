@@ -70,6 +70,7 @@ _KNOWN_PRODUCTS: frozenset[str] = frozenset(
         "dsh",
         "antigravity",
         "agy",
+        "devin",
     }
 )
 

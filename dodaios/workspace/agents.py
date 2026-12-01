@@ -315,6 +315,16 @@ def _cursor_cli_install() -> InstallMethods:
     return InstallMethods(script_url=url, recommended="script")
 
 
+def _devin_install() -> InstallMethods:
+    """Official Devin installer for the OS that will run it."""
+    url = (
+        "https://static.devin.ai/cli/setup.ps1"
+        if sys.platform == "win32"
+        else "https://cli.devin.ai/install.sh"
+    )
+    return InstallMethods(script_url=url, recommended="script")
+
+
 KIMI_CURRENT = "kimi-code"
 KIMI_LEGACY = "kimi-cli"
 
@@ -487,6 +497,13 @@ _CURSOR_PICKS = LaunchPicks(
         ("plan", ("--mode", "plan")),
         ("ask", ("--mode", "ask")),
     ),
+)
+#: ``dangerous`` is the bypass mode's name in every release; the other modes
+#: are not launch flags everywhere, and an unknown one ends the pane.
+_DEVIN_PICKS = LaunchPicks(
+    provider="devin",
+    model_args=("--model", picks_value),
+    permission_args=(("bypass", ("--permission-mode", "dangerous")),),
 )
 _CURSOR_RUNTIME = RuntimePicks(model=f"/model {picks_value}")
 
@@ -700,6 +717,23 @@ _AGENTS: dict[str, WorkspaceAgent] = {
             "deep sick",
             "dsh",
         ),
+    ),
+    "devin": make_cli_agent(
+        "devin",
+        "Devin",
+        launch_picks=_DEVIN_PICKS,
+        binary="devin",
+        homepage="https://docs.devin.ai/cli",
+        description="Cognition's terminal coding agent.",
+        install=_devin_install(),
+        # Its own folder question stays with the person.
+        needs_trust=False,
+        # No AccountSpec: only XDG_DATA_HOME moves its login, which every
+        # other tool in the pane would follow too.
+        extra_path_dirs=("~/.local/bin",),
+        file_reference="at",
+        instruction_filename="AGENTS.md",
+        spoken_aliases=("devin", "devon", "deven"),
     ),
     PLAIN_TERMINAL: WorkspaceAgent(
         name=PLAIN_TERMINAL,

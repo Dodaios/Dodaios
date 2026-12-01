@@ -246,6 +246,10 @@ from dodaios.agent_chat.runner_cli.kimi import (
     plan_kimi,
     translate_kimi_line,
 )
+from dodaios.agent_chat.runner_cli.devin import (
+    devin_argv_prefix,
+    plan_devin,
+)
 from dodaios.agent_chat.runner_cli.custom import (
     dsh_argv_prefix,
     plan_custom_cli,

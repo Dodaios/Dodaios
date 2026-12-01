@@ -658,6 +658,8 @@ async def _drive_cli(
     if plan.acp is not None:
         state: Any = plan.acp
         translate: Any = None
+        # A planner does not know the turn it plans for.
+        state.turn_id = state.turn_id or handle.turn_id
         state.run = run_tag(proc)
     else:
         make_state, translate = _SHAPES[plan.shape]
@@ -1151,7 +1153,7 @@ async def _drive_cli(
                     reason = handshake_reason(runner, _rc._ACP_HANDSHAKE_TIMEOUT_S)
                     break
                 continue
-            if now - activity[0] > _rc._ACP_IDLE_TIMEOUT_S:
+            if acp.idle_limit and now - activity[0] > _rc._ACP_IDLE_TIMEOUT_S:
                 from dodaios.agent_chat.turn_errors import stall_reason
 
                 # The runtime's display name, and a hint when a local model is

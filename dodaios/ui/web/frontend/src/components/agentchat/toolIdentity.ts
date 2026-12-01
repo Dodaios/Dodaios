@@ -109,6 +109,7 @@ const BRANDS: Record<string, Brand> = {
   xai: { palette: NEUTRAL, mark: "mono", aliases: ["grok", "grok-build"] },
   cursor: { palette: NEUTRAL, mark: "mono" },
   deepseek: { palette: BLUE, mark: "mono", aliases: ["deepseek-harness"] },
+  devin: { palette: BLUE },
   kimi: { palette: BLUE, mark: "mono" },
   opencode: { palette: NEUTRAL, mark: "mono" },
   zai: { palette: NEUTRAL, mark: "mono", aliases: ["glm", "z.ai"] },

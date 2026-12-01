@@ -15,7 +15,7 @@ import type {
  * key that serves every feature, and the features it powers. Membership comes
  * from the backend (derived from the catalog), never from a list kept here.
  */
-export type SubscriptionKind = "claude_cli" | "codex" | "antigravity" | "grok_build";
+export type SubscriptionKind = "claude_cli" | "codex" | "antigravity" | "grok_build" | "devin";
 
 export interface ProviderFamily {
   id: string;
@@ -62,6 +62,7 @@ const SUBSCRIPTION_STATUS_URL: Record<SubscriptionKind, string> = {
   claude_cli: "/api/claude/status",
   antigravity: "/api/antigravity/status",
   grok_build: "/api/grok-build/status",
+  devin: "/api/devin/status",
 };
 
 export function subscriptionStatusUrl(kind: SubscriptionKind): string {

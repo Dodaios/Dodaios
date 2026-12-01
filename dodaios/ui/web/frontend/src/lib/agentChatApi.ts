@@ -46,7 +46,7 @@ export interface AgentChatProvider {
   /**
    * Which runner answers on this machine: "api" / "brain", or a vendor CLI —
    * "claude-cli" | "codex-cli" | "agy-cli" | "grok-cli" | "opencode-cli" |
-   * "kimi-cli" | "glm-cli" | "dsh-cli" | "cursor-cli"
+   * "kimi-cli" | "glm-cli" | "dsh-cli" | "cursor-cli" | "devin-cli"
    * (dodaios/agent_chat/runner_cli.py).
    */
   runner: string;
@@ -66,6 +66,8 @@ export interface AgentChatProvider {
   default_permission_mode: string;
   /** null for the API runner; else whether the vendor binary is on PATH. */
   cli_installed: boolean | null;
+  /** Whether this CLI has a login. Absent when the app cannot tell. */
+  signed_in?: boolean;
   /**
    * The Agentic IDE's registry key for the CLI this row runs ("claude",
    * "opencode", "glm", …) — "" on an API row, absent on an older backend.

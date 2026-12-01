@@ -9,6 +9,7 @@ import zaiLogo from "@/assets/agents/zai.svg?url";
 import antigravityLogo from "@/assets/providers/antigravity.svg?url";
 import claudeLogo from "@/assets/agents/claude-code.svg?url";
 import deepseekLogo from "@/assets/providers/deepseek.svg?url";
+import devinLogo from "@/assets/providers/devin.svg?url";
 import codexLogo from "@/assets/agents/codex.svg?url";
 import grokBuildLogo from "@/assets/agents/grok-build.svg?url";
 
@@ -54,6 +55,7 @@ describe("AgentMark", () => {
     ["codex", codexLogo],
     ["antigravity", antigravityLogo],
     ["deepseek-harness", deepseekLogo],
+    ["devin", devinLogo],
   ])("draws the %s mark in its own colours, untouched", (agent, file) => {
     // A full-colour mark on a transparent ground reads on both themes; it is
     // shown exactly as the vendor drew it rather than flattened to a silhouette.

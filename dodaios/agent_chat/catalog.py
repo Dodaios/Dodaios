@@ -75,6 +75,7 @@ Runner = Literal[
     "glm-cli",
     "dsh-cli",
     "cursor-cli",
+    "devin-cli",
     # A CLI the user added themselves (``dodaios.workspace.custom_clis``) that
     # declares a headless command; one generic runner serves all of them.
     "custom-cli",
@@ -260,6 +261,17 @@ CODEX_FALLBACK_MODELS: Final[tuple[CuratedModel, ...]] = (
 )
 
 
+#: Devin's family names, which it resolves to the newest model of each family
+#: (its "Models" page). Its full list depends on the account.
+DEVIN_MODELS: Final[tuple[CuratedModel, ...]] = (
+    CuratedModel("swe", "SWE", note="newest"),
+    CuratedModel("opus", "Claude Opus", note="newest"),
+    CuratedModel("sonnet", "Claude Sonnet", note="newest"),
+    CuratedModel("codex", "GPT Codex", note="newest"),
+    CuratedModel("gemini", "Gemini", note="newest"),
+)
+
+
 # Order = the order the picker shows. The coding CLIs first, in the Agentic
 # IDE registry's own order (``dodaios.workspace.agents._AGENTS``) so the two
 # pickers read alike, then the API families, then the local servers.
@@ -377,6 +389,17 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         # model flag, no session to resume, no tool stream.
         default_model="",
         agent="deepseek-harness",
+    ),
+    ProviderRow(
+        id="devin",
+        label="Devin",
+        family="devin",
+        runner="devin-cli",
+        models_source="curated",
+        curated_models=DEVIN_MODELS,
+        default_model="",
+        native_resume=True,
+        agent="devin",
     ),
     ProviderRow(id="openai", label="OpenAI", family="openai", runner="api", models_source="live"),
     ProviderRow(
