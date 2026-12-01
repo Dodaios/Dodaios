@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 const flagMenu = (id: string) => {
-  fireEvent.contextMenu(screen.getByTestId(`thread-recent-row-${id}`));
+  fireEvent.contextMenu(screen.getByTestId(`thread-row-${id}`));
   return screen.getByTestId("thread-flag-menu");
 };
 

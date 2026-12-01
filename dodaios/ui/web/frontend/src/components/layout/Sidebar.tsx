@@ -43,10 +43,11 @@ export interface SidebarProps {
 }
 
 /** Width the list column was designed at, and the one a double-click restores.
- *  240 since 2026-09-02 (v4 redesign): the Cursor / Grok column. A thread's
+ *  264 since 2026-12-01 (240 before, the v4 redesign's column): the list is
+ *  on every page now and a title shares its row with the thread's marks. A thread's
  *  title and its marks fit; a wider list is one drag away and the dragged
  *  width is remembered. */
-export const SIDEBAR_DEFAULT_WIDTH = 240;
+export const SIDEBAR_DEFAULT_WIDTH = 264;
 
 /**
  * localStorage key the dragged width is remembered under.
@@ -181,7 +182,10 @@ export function Sidebar({
       data-railed={railed ? "true" : "false"}
       className="jarvis-nav-surface relative isolate z-20 flex h-full shrink-0 pt-8"
     >
-      <div style={{ width: SIDEBAR_RAIL_WIDTH }} data-testid="sidebar-rail" className="flex h-full shrink-0 flex-col">
+      {/* The rail is the app's own navigation, the list beside it the conversations: a hairline
+          keeps the two apart, and it only stands while there is a list to set off. */}
+      <div style={{ width: SIDEBAR_RAIL_WIDTH }} data-testid="sidebar-rail"
+        className={cn("flex h-full shrink-0 flex-col", !railed && "border-r border-border/70")}>
         <div className="flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto pt-1 scrollbar-jarvis">
           {/* Two windows that look alike are the trap: the dev instance says so. */}
           {devTag && (
@@ -237,7 +241,7 @@ export function Sidebar({
         <div data-testid="sidebar-list" className="flex h-full min-w-0 flex-1 flex-col">
           {/* The assistant stands first and does not scroll away with the
               chats under it; the hairline sets it apart from them. */}
-          <div className="shrink-0 border-b border-border px-2 pb-2 pt-1">
+          <div className="shrink-0 border-b border-border/70 px-2 pb-2 pt-1">
             <AssistantRow />
           </div>
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-jarvis">

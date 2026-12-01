@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { ArchiveRestore, Check, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, GitBranch, Loader2, MoreHorizontal, Plus, SquarePen, X } from "lucide-react";
+import { ArchiveRestore, Check, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, GitBranch, Loader2, MoreHorizontal, Pin, PinOff, Plus, SquarePen, X } from "lucide-react";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { patchAgentChatSession, type AgentChatSession } from "@/lib/agentChatApi";
 import { removeWorkspace, renameWorkspace, type IdeProject } from "@/lib/agenticIdeApi";
@@ -25,32 +25,30 @@ import { ThreadFlagMark } from "./ThreadFlags";
 import { useThreadFlagsStore } from "@/store/threadFlags";
 import { ThreadSearch } from "./ThreadSearch";
 import { StartedByBadge } from "./StartedByBadge";
-import { showCodingThreads } from "./openCodingThread";
+import { showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
 import { ACTION_ICON, ACTION_ROW, DayLine, FOCUS_RING, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, ROW_HOVER_HIDDEN, ROW_HOVER_SHOWN, SectionLabel, StatusMark, TITLE_INSET, dropAbove } from "./threadTreeParts";
 import { LiveVoiceIcon, NewThreadIcon, SearchThreadsIcon, TeamThreadIcon } from "./ThreadStartIcons";
 import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThread, shortAge, threadDayBreak, threadOrderMs, threadStatus, threadTitle, threadWorktree, threadsByProject, useThreadChatStore } from "./threadModel";
 
 /**
- * Which project folders are open. `v2` with the one sidebar (2026-12-01): a
- * project used to open by itself as soon as it had threads, because its rows
- * were the only place a thread showed. "Recent" lists them now, so a folder
- * stays shut until the person opens it.
+ * Which project folders the person opened or shut by hand. A folder nobody
+ * touched is open as soon as it has threads: its rows are where a thread is
+ * found, and there is no second list of them (a "Recent" group was tried for
+ * half a day on 2026-12-01 and taken out again: it said everything twice).
  */
 const EXPANSION_KEY = "jarvis.ide.threadExpansion.v2";
 /** Threads a project shows before "Show more": enough to fill a tall sidebar. */
 const FOLDED_COUNT = 20;
-/** Folders "Projects" shows before "Show more", so a long row of folders does not push "Recent" out of sight. */
-const PROJECT_COUNT = 6;
-/** Rows "Recent" shows at first, and how many each "Show more" adds. */
-const RECENT_COUNT = 12;
+/** One group of the list, set off from the one above it by a hairline. */
+const GROUP = "mt-2.5 border-t border-border/70";
 /** How often the list asks for fresh session rows while a coding view is in the main area. */
 const POLL_MS = 4000;
 /** And while another page is: the rows only carry their marks then, so they are read less often. */
 const IDLE_POLL_MS = 10_000;
 
 /** The lists a thread row can stand in; a row's menu and rename belong to the list they were opened from. */
-type RowList = "project" | "pinned" | "recent";
+type RowList = "project" | "pinned";
 /** A row's test ids say which list it stands in; a project's own rows keep the plain ones. */
 const listTag = (list: RowList) => (list === "project" ? "" : `${list}-`);
 
@@ -94,24 +92,26 @@ function saveExpansion(value: Record<string, boolean>): void {
 }
 
 /**
- * The sidebar's list, on every page: what one starts from here, the threads
- * the person pinned, the projects, and the threads worked in last across all
- * of them. A thread is named by the title its coding CLI gave the
- * conversation and marked with that CLI's logo; its row says whether it is
- * working, waits for the person or has something new. A click opens it in the
- * main area, whatever was there.
+ * The sidebar's list, on every page, in groups set off by hairlines: what one
+ * starts from here, the threads the person pinned, the projects with their
+ * threads, and the terminal workspaces. A thread is named by the title its
+ * coding CLI gave the conversation and marked with that CLI's logo; its row
+ * says whether it is working, waits for the person or has something new. A
+ * click opens it in the main area, whatever was there.
  *
- * A project row opens and folds; opened it lists its own threads, newest
- * activity first, and its "+" starts a new thread in it. A thread dragged
- * onto the thread view opens side by side; from the row menu it is pinned,
- * or archived into a folded "Archived" list under its project, from where it
- * comes back.
+ * A project row opens and folds; open (as it is until the person shuts it) it
+ * lists its own threads, newest activity first, twenty before "Show more",
+ * and its "+" starts a new thread in it. A thread dragged onto the thread
+ * view opens side by side; dragged onto "Pinned", or with the pin on its row,
+ * it is kept atop the list; from the row menu it is archived into a folded
+ * "Archived" list under its project, from where it comes back.
  */
 export function ThreadTree() {
   const t = useT();
   // The day lines name their day in the UI language.
   const locale = useRunLocale();
   const projects = useIdeProjectsStore((state) => state.projects);
+  const projectsLoaded = useIdeProjectsStore((state) => state.loaded);
   // The coding view reads the projects only while it is on screen; until then the list reads them.
   useIdeProjectsFeed();
   // A thread row is "the one on screen" only while the main area shows threads.
@@ -145,8 +145,8 @@ export function ThreadTree() {
   const restoreThread = useIdeThreadsStore((state) => state.restoreThread);
   const [expansion, setExpansion] = useState(readExpansion);
   const [showAll, setShowAll] = useState<Record<string, boolean>>({});
-  const [recentCount, setRecentCount] = useState(RECENT_COUNT);
-  const [projectsAll, setProjectsAll] = useState(false);
+  // A thread row is over "Pinned": dropped there, it is pinned.
+  const [pinDrop, setPinDrop] = useState(false);
   const [renaming, setRenaming] = useState<{ sessionId: string; title: string; list: RowList } | null>(null);
   const [menu, setMenu] = useState<{ sessionId: string; projectId: string; list: RowList } | null>(null);
   const [archiveOpen, setArchiveOpen] = useState<Record<string, boolean>>({});
@@ -204,7 +204,7 @@ export function ThreadTree() {
   // With a terminal agent in front of it, no thread is the one on screen.
   const paneOpen = useIdeThreadsStore((state) => state.pane !== null);
   const openSessionId = onStage && !paneOpen ? selection.sessionId ?? activeSessionId : null;
-  // Which project each listed thread belongs to, for the lists that cross projects.
+  // Which project each listed thread belongs to, for the list that crosses projects.
   const projectOfRow = useMemo(() => {
     const map = new Map<string, IdeProject>();
     for (const project of visible) for (const thread of grouped.get(project.id) ?? []) map.set(thread.session_id, project);
@@ -218,13 +218,6 @@ export function ThreadTree() {
     () => listed.filter((session) => session.session_id in pinned).sort((a, b) => (pinned[b.session_id] ?? 0) - (pinned[a.session_id] ?? 0)),
     [listed, pinned],
   );
-  // Threads and team threads of every project by the last thing that happened in them.
-  const recentRows = useMemo(() => {
-    const rows: ({ at: number; session: AgentChatSession } | { at: number; team: TeamThreadRow; projectId: string })[] = [];
-    for (const session of listed) if (!(session.session_id in pinned)) rows.push({ at: threadOrderMs(session), session });
-    for (const [projectId, list] of teamsOf) for (const team of list) rows.push({ at: team.updated_ms, team, projectId });
-    return rows.sort((a, b) => b.at - a.at);
-  }, [listed, pinned, teamsOf]);
 
   const setProjectOpen = (id: string, open: boolean) => setExpansion((previous) => {
     const next = { ...previous, [id]: open };
@@ -359,6 +352,8 @@ export function ThreadTree() {
   const projectActions: ProjectMenuActions = {
     newThread: (project) => { setProjectOpen(project.id, true); newThread(project.id); },
     newTeam: (project) => { setProjectOpen(project.id, true); newTeam(project.id); },
+    // Answered by the coding view's own dialog, in front of the terminal grid.
+    newWorkspace: (project) => { showCodingGrid(); useIdeProjectsStore.getState().newWorkspace(project.id); },
     openIn: async (project, target, label) => {
       // A cold editor can take seconds to draw its first window: say at once that the click landed.
       pushToast("info", fill(t("ide_projects.opening"), { label }));
@@ -388,7 +383,7 @@ export function ThreadTree() {
     start(target.id);
   };
 
-  /** A team thread's row, in its project or under "Recent". */
+  /** A team thread's row in its project. */
   const teamRow = (team: TeamThreadRow, projectId: string, list: RowList) => {
     // A member's own thread, opened from the team, keeps its team marked.
     const selected = staged !== null && !paneOpen && (staged.team === team.team_id || staged.fromTeam === team.team_id);
@@ -423,6 +418,7 @@ export function ThreadTree() {
     const selected = session.session_id === openSessionId && staged?.sessionId != null;
     const inProject = list === "project";
     const tag = listTag(list);
+    const isPinned = session.session_id in pinned;
     const dayLine = day && <DayLine label={day} />;
     const status = threadStatus(session, seen, openSessionId);
     const mark = agentOf.get(session.provider);
@@ -548,6 +544,14 @@ export function ThreadTree() {
         "flex shrink-0 items-center overflow-hidden",
         menuOpen ? "w-auto pr-1" : ROW_HOVER_SHOWN,
       )}>
+        {/* One click keeps the thread under "Pinned" atop the list, or lets it go again. */}
+        <button type="button" data-testid={`thread-${tag}pin-${session.session_id}`}
+          aria-label={`${t(isPinned ? "sidebar.unpin_chat" : "sidebar.pin_chat")}: ${threadTitle(session)}`}
+          title={t(isPinned ? "sidebar.unpin_chat" : "sidebar.pin_chat")}
+          onClick={() => act().setPinned(session.session_id, !isPinned)}
+          className="rounded p-1 text-muted-foreground hover:bg-background/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+        </button>
         <button type="button" aria-label={fill(t("ide_threads.thread_actions_for"), { target: threadTitle(session) })} aria-haspopup="menu" aria-expanded={menuOpen}
           onClick={(event) => {
             menuAnchor.current = event.currentTarget;
@@ -573,7 +577,7 @@ export function ThreadTree() {
     const teamRows = teamsOf.get(project.id) ?? [];
     const draftHere = staged !== null && staged.sessionId === null && !staged.team && staged.projectId === project.id;
     const teamDraftHere = staged?.team === TEAM_DRAFT && staged.projectId === project.id;
-    const open = expansion[project.id] ?? (draftHere || teamDraftHere);
+    const open = expansion[project.id] ?? (threads.length > 0 || teamRows.length > 0 || draftHere || teamDraftHere);
     const shown = showAll[project.id] ? threads : threads.slice(0, FOLDED_COUNT);
     const running = threads.filter((thread) => thread.running).length;
     const dropBefore = projectDrop?.id === project.id && projectDrop.before;
@@ -683,7 +687,8 @@ export function ThreadTree() {
         </div>
         </>}
       </div>
-      {open && <div className="mb-2 flex flex-col gap-px">
+      {/* A folder's rows hang off a guide line under its icon: with every folder open it is plain where one ends. */}
+      {open && <div data-testid={`thread-project-rows-${project.id}`} className="mb-2 ml-[15px] flex flex-col gap-px border-l border-border/70 pl-1">
         {teamDraftHere && <div aria-current="page" className={cn(ROW, "bg-muted text-muted-foreground")}>
           <span className="flex h-4 w-4 shrink-0 items-center justify-center"><TeamThreadIcon className="h-3.5 w-3.5" /></span>
           <span className="min-w-0 flex-1 truncate">{t("team_threads.new")}</span>
@@ -750,11 +755,8 @@ export function ThreadTree() {
 
   const menuSession = menu ? sessions.find((session) => session.session_id === menu.sessionId) ?? null : null;
   const menuThreads = menu ? (grouped.get(menu.projectId) ?? []).filter((thread) => !(thread.session_id in archived)) : [];
-  const recentShown = recentRows.slice(0, recentCount);
-  // Pinned projects lead the folders. Past the first few a folder still shows while it is open or holds the draft on screen.
+  // Pinned projects lead the folders.
   const folders = [...visible.filter((project) => project.pinned), ...visible.filter((project) => !project.pinned)];
-  const foldersShown = projectsAll ? folders : folders.filter((project, index) =>
-    index < PROJECT_COUNT || expansion[project.id] === true || (staged !== null && staged.sessionId === null && staged.projectId === project.id));
 
   return <div data-testid="ide-thread-tree" className="flex-1 select-none px-2 pb-3 pt-2">
     {/* What one starts from here, as rows: a thread, a search, a team, a voice call. */}
@@ -778,43 +780,56 @@ export function ThreadTree() {
     </div>
     <ThreadSearch open={searchOpen} onClose={() => setSearchOpen(false)} projects={visible}
       onOpened={(projectId) => setProjectOpen(projectId, true)} />
-    {pinnedRows.length > 0 && <div data-testid="thread-tree-pinned">
+    {/* Pinned stands first, above the projects, and is always there: a thread row dropped on it is pinned. */}
+    <div data-testid="thread-tree-pinned" data-drop-active={pinDrop || undefined}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes(THREAD_DRAG_MIME)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+        setPinDrop(true);
+      }}
+      onDragLeave={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        setPinDrop(false);
+      }}
+      onDrop={(event) => {
+        const sessionId = event.dataTransfer.getData(THREAD_DRAG_MIME);
+        setPinDrop(false);
+        if (!sessionId) return;
+        event.preventDefault();
+        act().setPinned(sessionId, true);
+        clearDrag();
+      }}
+      className={cn(GROUP, "rounded-b-lg pb-1 transition-colors", pinDrop && "bg-primary/10")}>
       <SectionLabel label={t("sidebar.pinned")} />
-      <div className="flex flex-col gap-px">
-        {pinnedRows.map((session) => threadRow(session, projectOfRow.get(session.session_id)!, "pinned"))}
-      </div>
-    </div>}
-    <SectionLabel label={t("ide_threads.projects")}>
-      <button type="button" aria-label={t("ide_projects.connect_title")} title={t("ide_projects.connect_folder_title")} onClick={connectProject}
-        className={cn("flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", FOCUS_RING)}>
-        <FolderPlus aria-hidden className="h-3.5 w-3.5" strokeWidth={1.75} />
-      </button>
-    </SectionLabel>
-    <div data-testid="thread-tree-projects" data-tour="nav-agentic-ide">
-      {foldersShown.map(projectRow)}
-      {folders.length > PROJECT_COUNT && <button type="button" data-testid="thread-tree-projects-more"
-        onClick={() => setProjectsAll((all) => !all)}
-        className={cn("flex min-h-7 items-center rounded-md text-left text-sm text-muted-foreground hover:text-foreground", TITLE_INSET, FOCUS_RING)}>
-        {projectsAll ? t("ide_threads.show_less") : fill(t("ide_threads.show_more"), { count: folders.length - foldersShown.length })}
-      </button>}
-      {visible.length === 0 && <p className="px-2 py-2 text-sm text-muted-foreground">{t("ide_projects.empty")}</p>}
+      {pinnedRows.length > 0
+        ? <div className="flex flex-col gap-px">
+          {pinnedRows.map((session) => threadRow(session, projectOfRow.get(session.session_id)!, "pinned"))}
+        </div>
+        : <p data-testid="thread-tree-pinned-empty" className="flex min-h-8 items-center gap-2.5 px-2 text-sm text-muted-foreground">
+          <span className="flex h-4 w-4 shrink-0 items-center justify-center"><Pin aria-hidden className="h-3.5 w-3.5" strokeWidth={1.75} /></span>
+          <span className="min-w-0 flex-1 truncate">{t("sidebar.pinned_empty")}</span>
+        </p>}
     </div>
-    {recentRows.length > 0 && <div data-testid="thread-tree-recent">
-      <SectionLabel label={t("sidebar.recent")} />
-      <div className="flex flex-col gap-px">
-        {recentShown.map((row) => "team" in row
-          ? teamRow(row.team, row.projectId, "recent")
-          : threadRow(row.session, projectOfRow.get(row.session.session_id)!, "recent"))}
-        {recentRows.length > RECENT_COUNT && <button type="button" data-testid="thread-tree-recent-more"
-          onClick={() => setRecentCount((count) => (count >= recentRows.length ? RECENT_COUNT : count + 2 * RECENT_COUNT))}
-          className={cn("flex min-h-7 items-center rounded-md text-left text-sm text-muted-foreground hover:text-foreground", TITLE_INSET, FOCUS_RING)}>
-          {recentCount >= recentRows.length ? t("ide_threads.show_less") : fill(t("ide_threads.show_more"), { count: recentRows.length - recentCount })}
-        </button>}
+    <div className={GROUP}>
+      <SectionLabel label={t("ide_threads.projects")}>
+        <button type="button" aria-label={t("ide_projects.connect_title")} title={t("ide_projects.connect_folder_title")} onClick={connectProject}
+          className={cn("flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", FOCUS_RING)}>
+          <FolderPlus aria-hidden className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </button>
+      </SectionLabel>
+      <div data-testid="thread-tree-projects" data-tour="nav-agentic-ide">
+        {folders.map(projectRow)}
+        {/* Not read yet is not "none": a window that just started says it is loading. */}
+        {visible.length === 0 && <p role={projectsLoaded ? undefined : "status"} className="px-2 py-2 text-sm text-muted-foreground">
+          {t(projectsLoaded ? "ide_projects.empty" : "common.loading")}
+        </p>}
       </div>
-    </div>}
+    </div>
 
     {/* The terminal grid's workspaces, folded away until asked for. */}
-    <TerminalsGroup />
+    <div className={GROUP}><TerminalsGroup /></div>
 
     <ProjectMenu anchor={projectMenuAnchor} point={projectMenu?.point ?? null}
       project={projectMenu ? visible.find((project) => project.id === projectMenu.projectId) ?? null : null}

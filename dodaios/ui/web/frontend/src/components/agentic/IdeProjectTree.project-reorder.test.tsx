@@ -51,7 +51,8 @@ function folder(id: string, name: string, pinned = false): IdeProject {
     last_opened_at: 0,
     exists: true,
     chats: 0,
-    workspaces: [],
+    // The Terminals group lists the folders that have a workspace.
+    workspaces: [{ id: `${id}-w1`, name: "Work", status: "open", live_terminals: 1, terminals: 1, restorable: true }],
   } as IdeProject;
 }
 

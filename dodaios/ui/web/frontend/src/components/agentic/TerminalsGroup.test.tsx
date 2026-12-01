@@ -83,3 +83,17 @@ it("keeps the workspace options one click away", async () => {
   act(() => useIdeProjectsStore.setState({ activeWorkspaceId: null }));
   expect(screen.queryByRole("button", { name: "Workspace options" })).toBeNull();
 }, 20_000);
+
+it("lists the folders that have a workspace; the others stand under Projects only", async () => {
+  const bare = { ...project, id: "p2", name: "Notes", path: "/work/notes", workspaces: [] } as unknown as IdeProject;
+  useIdeProjectsStore.setState({ projects: [project, bare] });
+  localStorage.setItem("jarvis.sidebar.terminals.v1", "true");
+  render(<TerminalsGroup />);
+  const tree = await screen.findByTestId("ide-project-tree", undefined, { timeout: 10_000 });
+  expect(tree.querySelector('[data-testid="ide-project-p1"]')).toBeTruthy();
+  expect(tree.querySelector('[data-testid="ide-project-p2"]')).toBeNull();
+  expect(screen.queryByTestId("ide-project-tree-empty")).toBeNull();
+  // With no workspace anywhere the group says where one is started.
+  act(() => useIdeProjectsStore.setState({ projects: [bare], activeWorkspaceId: null }));
+  expect(screen.getByTestId("ide-project-tree-empty").textContent).toBe("No terminal workspace yet. Start one from a project's menu.");
+}, 20_000);

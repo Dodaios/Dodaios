@@ -42,6 +42,23 @@ export const APP_ZOOM_LEVELS: readonly number[] = [
   0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3,
 ];
 
+/** A screen at least this many CSS pixels wide starts at 125 %. */
+export const APP_ZOOM_WIDE_SCREEN_PX = 1920;
+
+/**
+ * The level a window starts at until the person picks one.
+ *
+ * At 100 % the app's type is small on a large monitor (maintainer, 2560 px
+ * wide, 2026-12-01: "looks right at 125 %"), and 125 % on a laptop screen
+ * leaves the sidebar and a conversation too little room. So the start level
+ * follows the screen: 125 % from a full-HD-wide screen up, 100 % below. The
+ * width is read in CSS pixels, which already has the system's own scaling in
+ * it, so a small screen with many physical pixels stays at 100 %.
+ */
+export function defaultAppZoomLevel(screenWidth: number = typeof window === "undefined" ? 0 : window.screen?.width ?? 0): number {
+  return screenWidth >= APP_ZOOM_WIDE_SCREEN_PX ? 1.25 : 1;
+}
+
 export function defaultAppZoomBindings(platform: ChordPlatform = hostChordPlatform()): AppZoomBindings {
   const mod = platform === "mac" ? "cmd" : "ctrl";
   return { in: `${mod}+plus`, out: `${mod}+minus`, reset: `${mod}+0` };

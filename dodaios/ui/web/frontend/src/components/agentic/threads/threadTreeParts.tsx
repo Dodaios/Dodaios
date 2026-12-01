@@ -68,7 +68,7 @@ export function StatusMark({ status }: { status: ThreadStatus }) {
 
 /** A quiet heading over a group of rows, with its own small actions on the right. */
 export function SectionLabel({ label, children }: { label: string; children?: ReactNode }) {
-  return <div className="flex min-h-8 items-end justify-between gap-2 pb-1 pl-2 pr-1 pt-4 text-sm text-muted-foreground">
+  return <div className="flex min-h-8 items-end justify-between gap-2 pb-1 pl-2 pr-1 pt-3 text-sm text-muted-foreground">
     <span className="truncate">{label}</span>
     {children && <div className="flex items-center gap-0.5">{children}</div>}
   </div>;

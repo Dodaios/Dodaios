@@ -29,13 +29,13 @@ connected project folder that holds the thread's folder.
 
 ## Sidebar
 
-The sidebar has two columns. The rail on the left carries search, the pages
-reached most (Extensions, Voice, Nodes, Folio, Appshots), what needs the
-person, and at its foot the marketplace, the update button and the person's
-own button. The list beside it can be dragged wider or shut; shut, the rail
-stands alone with the assistant on top of it.
+The sidebar has two columns, set apart by a hairline. The rail on the left
+carries search, the pages reached most (Extensions, Voice, Nodes, Folio,
+Appshots), what needs the person, and at its foot the marketplace, the update
+button and the person's own button. The list beside it can be dragged wider
+or shut; shut, the rail stands alone with the assistant on top of it.
 
-The list, top to bottom:
+The list, top to bottom, each group set off from the one above by a hairline:
 
 - **The assistant**, set apart and not scrolling with the rest: its face, the
   name the person gave it, a dot for the voice path (green ready, amber
@@ -43,17 +43,22 @@ The list, top to bottom:
   turn runs, a blue dot for what arrived while another page was on screen).
 - **Start rows:** New thread, Search, New team thread (both in the project in
   view, else the first one) and Dodaios Live.
-- **Pinned:** the threads pinned from their row menu ("Pin chat"). The
-  heading is absent while nothing is pinned.
-- **Projects:** every connected folder (the folder icon connects another).
-  A project is shut until opened; open, it lists its own threads, newest
-  first, with day lines, and its archive. A shut project with a working
-  thread shows a spinner.
-- **Recent:** the threads and team threads of all projects by their last
-  activity, twelve at first.
-- **Terminals:** the terminal grid's workspaces, project by project, folded
-  until opened (the heading then says how many are open). Its `⋯` opens the
-  options of the workspace on screen.
+- **Pinned:** always there, above the projects. A thread gets in with the pin
+  on its row (shown on hover), from its row menu ("Pin chat"), or by being
+  dragged onto the group. Empty, the group says so in one line. A pinned
+  thread still stands in its project.
+- **Projects:** every connected folder (the folder icon connects another). A
+  folder with threads is open until the person shuts it; it lists twenty of
+  its threads, newest first, with day lines, then "Show more", and its
+  archive. Its rows hang off a guide line under the folder's icon, so it is
+  plain where one project ends. A shut project with a working thread shows a
+  spinner. The folder's menu also starts a terminal workspace in it.
+- **Terminals:** the terminal grid's workspaces, under the projects that have
+  one, folded until opened (the heading then says how many are open). Its `⋯`
+  opens the options of the workspace on screen.
+
+There is no "Recent" group: one was tried for half a day (2026-12-01) and
+listed every thread a second time.
 
 Pins and the archive are kept in this browser profile (`localStorage`), like
 the flags.
