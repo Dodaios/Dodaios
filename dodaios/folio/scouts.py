@@ -38,7 +38,9 @@ _FEATURE_LABELS: Final[frozenset[str]] = frozenset({"enhancement", "feature", "f
 #: A candidate file smaller than this is not worth a test proposal.
 _MIN_BYTES: Final[int] = 1_500
 MAX_UNTESTED: Final[int] = 2
-_TODO: Final[str] = r"\b(TODO|FIXME|XXX|HACK)\b"
+#: Searched as whole words with git's own ``-w``: a word-boundary escape in the pattern
+#: is read by the system's regex library, and the one on macOS does not know it.
+_TODO: Final[str] = "TODO|FIXME|XXX|HACK"
 MIN_TODOS: Final[int] = 3
 
 
@@ -227,7 +229,7 @@ def test_setup(*, project: str, say: Say) -> Proposal:
 
 
 def todos(folder: str | Path, *, project: str, say: Say) -> list[Proposal]:
-    listing = gitcmd.git(["grep", "-n", "-I", "-E", _TODO], folder)
+    listing = gitcmd.git(["grep", "-n", "-I", "-w", "-E", _TODO], folder)
     if not listing.ok:
         return []
     counted: Counter[str] = Counter()
