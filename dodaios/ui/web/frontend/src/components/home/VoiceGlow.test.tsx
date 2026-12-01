@@ -25,4 +25,12 @@ describe("VoiceGlow", () => {
       expect(pool.style.transform).toBe("translateX(-50%)");
     }
   });
+
+  it("supports the Dodaios gold brand palette", () => {
+    render(<VoiceGlow active palette="brand" />);
+    const glow = screen.getByTestId("voice-glow");
+    expect(glow.getAttribute("data-palette")).toBe("brand");
+    const firstPool = glow.children[0] as HTMLElement;
+    expect(firstPool.style.background).toContain("--call-brand-rgb");
+  });
 });

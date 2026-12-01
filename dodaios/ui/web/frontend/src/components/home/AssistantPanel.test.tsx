@@ -356,7 +356,7 @@ describe("AssistantPanel", () => {
     expect(screen.getByTestId("pet").getAttribute("data-state")).toBe("sleeping");
   });
 
-  it("starts and ends a call from its button", () => {
+  it("starts a call from its button and keeps the calm panel head with live voice status during a call", () => {
     mount([]);
     const button = screen.getByTestId("assistant-panel-call");
     expect(button.textContent).toBe("Call");
@@ -364,13 +364,15 @@ describe("AssistantPanel", () => {
     expect(call.toggle).toHaveBeenCalledTimes(1);
     cleanup();
     call.live = true;
+    useEventStore.setState({ voiceState: "listening" });
     mount([]);
-    expect(screen.getByTestId("assistant-panel-call").getAttribute("aria-label")).toBe("Hang up");
-    expect(screen.getByTestId("panel-call-time").textContent).toBe("00:00");
-    fireEvent.click(screen.getByTestId("assistant-panel-call"));
-    expect(call.toggle).toHaveBeenCalledTimes(2);
-    // On a call the pet follows the voice: it talks while the assistant speaks.
+    // The normal panel header stays — no phone-call widget or duplicate hang-up button.
+    expect(screen.getByTestId("assistant-panel-conversation")).toBeTruthy();
+    expect(screen.queryByTestId("assistant-panel-call")).toBeNull();
+    expect(screen.getByTestId("assistant-panel-status").textContent).toBe("Listening…");
+    // On a call the pet and status follow the voice: it talks while the assistant speaks.
     act(() => useEventStore.setState({ voiceState: "speaking" }));
+    expect(screen.getByTestId("assistant-panel-status").textContent).toBe("Speaking");
     expect(screen.getByTestId("pet").getAttribute("data-state")).toBe("talking");
   });
 

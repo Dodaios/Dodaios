@@ -56,6 +56,8 @@ uniform float uThink;
 uniform float uSweep;
 uniform float uSweepVel;
 uniform vec3 uColor;
+uniform vec3 uSecondary;
+uniform vec3 uHighlight;
 
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -172,9 +174,12 @@ void main() {
     0.0,
     1.0
   );
-  vec3 deep = uColor * (0.75 + 0.25 * uLight);
-  // Highlights go toward a cool white, so the hottest light stays blue-born.
-  vec3 bright = mix(uColor, vec3(0.82, 0.93, 1.0), 0.6 - 0.4 * uLight);
+  // Blend between secondary (amber/warm edge) and primary (brand gold/accent)
+  // across the aurora curtains so multi-tonal brand glows stay rich and dimensional.
+  float toneMix = clamp(0.35 + 0.5 * crest + 0.25 * rays, 0.0, 1.0);
+  vec3 baseCol = mix(uSecondary, uColor, toneMix);
+  vec3 deep = baseCol * (0.75 + 0.25 * uLight);
+  vec3 bright = mix(uColor, uHighlight, 0.6 - 0.4 * uLight);
   vec3 col = mix(deep, bright, lift);
 
   a = a * (0.55 - 0.2 * uLight);
@@ -201,8 +206,12 @@ export interface GlowFrame {
   power: number;
   /** True on a light theme. */
   light: boolean;
-  /** The accent, as 0..255 channels. */
+  /** The primary glow colour, as 0..255 channels. */
   color: readonly [number, number, number];
+  /** Optional secondary curtain colour (0..255); defaults to `color`. */
+  secondary?: readonly [number, number, number];
+  /** Optional highlight lift colour (0..255); defaults to cool white [209, 237, 255]. */
+  highlight?: readonly [number, number, number];
 }
 
 export interface GlowRenderer {
@@ -293,6 +302,8 @@ export function createGlowRenderer(canvas: HTMLCanvasElement): GlowRenderer | nu
   const uLight = u("uLight");
   const uSpan = u("uSpan");
   const uColor = u("uColor");
+  const uSecondary = u("uSecondary");
+  const uHighlight = u("uHighlight");
   const uThink = u("uThink");
   const uSweep = u("uSweep");
   const uSweepVel = u("uSweepVel");
@@ -329,7 +340,11 @@ export function createGlowRenderer(canvas: HTMLCanvasElement): GlowRenderer | nu
       gl.uniform1f(uSweepVel, frame.sweepVel);
       gl.uniform1f(uLight, frame.light ? 1 : 0);
       gl.uniform1f(uSpan, Math.min(0.45, SPAN_PX / cssWidth));
+      const sec = frame.secondary ?? frame.color;
+      const hi = frame.highlight ?? [209, 237, 255];
       gl.uniform3f(uColor, frame.color[0] / 255, frame.color[1] / 255, frame.color[2] / 255);
+      gl.uniform3f(uSecondary, sec[0] / 255, sec[1] / 255, sec[2] / 255);
+      gl.uniform3f(uHighlight, hi[0] / 255, hi[1] / 255, hi[2] / 255);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.drawArrays(gl.TRIANGLES, 0, 3);

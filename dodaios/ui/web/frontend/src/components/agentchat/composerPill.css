@@ -96,23 +96,3 @@
   height: 2.25rem;
   width: 2.25rem;
 }
-
-/* A call is on: a small live light inside the "Hang up" pill. */
-.composer-call-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 9999px;
-  background: hsl(var(--success));
-  animation: composer-call-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes composer-call-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .composer-call-dot {
-    animation: none;
-  }
-}

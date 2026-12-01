@@ -30,8 +30,12 @@ import { createVoiceFollower } from "@/components/home/voiceFollower";
  *
  * Purely decorative: no pointer events, hidden from screen readers.
  */
-export function VoiceGlow({ active, thinking = false, className }: {
+export type VoiceGlowPalette = "accent" | "brand";
+
+export function VoiceGlow({ active, thinking = false, palette = "accent", className }: {
   active: boolean; thinking?: boolean;
+  /** `"accent"` uses the theme signal hue; `"brand"` uses Dodaios gold & amber. */
+  palette?: VoiceGlowPalette;
   /** Overrides the light's height where it is not a page's lower edge (the call window). */
   className?: string;
 }) {
@@ -41,12 +45,13 @@ export function VoiceGlow({ active, thinking = false, className }: {
       aria-hidden
       data-testid="voice-glow"
       data-renderer={webgl ? "webgl" : "css"}
+      data-palette={palette}
       className={cn("pointer-events-none absolute inset-x-0 bottom-0 h-[38vh] overflow-hidden", className)}
     >
       {webgl ? (
-        <ShaderGlow active={active} thinking={thinking} onUnavailable={() => setWebgl(false)} />
+        <ShaderGlow active={active} thinking={thinking} palette={palette} onUnavailable={() => setWebgl(false)} />
       ) : (
-        <CssGlow active={active} thinking={thinking} />
+        <CssGlow active={active} thinking={thinking} palette={palette} />
       )}
     </div>
   );
@@ -89,18 +94,29 @@ function thinkingLevel(think: number, breath: number): number {
  */
 const pendingReleases = new Map<HTMLCanvasElement, number>();
 
+function readRgbVar(style: CSSStyleDeclaration, name: string, fallback: [number, number, number]): [number, number, number] {
+  const channels = style.getPropertyValue(name).trim().split(/[\s,]+/).map(Number);
+  if (channels.length >= 3 && channels.slice(0, 3).every(Number.isFinite)) {
+    return [channels[0], channels[1], channels[2]];
+  }
+  return fallback;
+}
+
 function ShaderGlow({
   active,
   thinking,
+  palette,
   onUnavailable,
 }: {
   active: boolean;
   thinking: boolean;
+  palette: VoiceGlowPalette;
   onUnavailable: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeRef = useRef(active);
   const thinkingRef = useRef(thinking);
+  const paletteRef = useRef(palette);
   const wakeRef = useRef<() => void>(() => {});
   const unavailableRef = useRef(onUnavailable);
 
@@ -111,8 +127,9 @@ function ShaderGlow({
   useEffect(() => {
     activeRef.current = active;
     thinkingRef.current = thinking;
+    paletteRef.current = palette;
     wakeRef.current();
-  }, [active, thinking]);
+  }, [active, thinking, palette]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -140,6 +157,8 @@ function ShaderGlow({
     let sweepPhase = 0;
     let breathPhase = 0;
     let color: [number, number, number] = [61, 139, 255];
+    let secondary: [number, number, number] = [61, 139, 255];
+    let highlight: [number, number, number] = [209, 237, 255];
     let light = false;
     let sinceTheme = 0;
     let last = -1;
@@ -147,15 +166,17 @@ function ShaderGlow({
     let running = false;
 
     const readTheme = () => {
-      const channels = getComputedStyle(canvas)
-        .getPropertyValue("--accent-rgb")
-        .trim()
-        .split(/[\s,]+/)
-        .map(Number);
-      if (channels.length >= 3 && channels.slice(0, 3).every(Number.isFinite)) {
-        color = [channels[0], channels[1], channels[2]];
-      }
+      const style = getComputedStyle(canvas);
       light = canvas.closest(".dark") === null;
+      if (paletteRef.current === "brand") {
+        color = readRgbVar(style, "--call-brand-rgb", light ? [217, 152, 0] : [255, 214, 10]);
+        secondary = readRgbVar(style, "--call-brand-warm-rgb", light ? [194, 112, 10] : [245, 158, 11]);
+        highlight = readRgbVar(style, "--call-brand-hi-rgb", [255, 240, 148]);
+      } else {
+        color = readRgbVar(style, "--accent-rgb", [61, 139, 255]);
+        secondary = color;
+        highlight = [209, 237, 255];
+      }
     };
     const draw = () =>
       renderer.render({
@@ -169,6 +190,8 @@ function ShaderGlow({
         power,
         light,
         color,
+        secondary,
+        highlight,
       });
 
     const tick = (now: number) => {
@@ -277,8 +300,8 @@ function ShaderGlow({
   return <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />;
 }
 
-/** The fallback: three pools of accent light that move with the same signals. */
-function CssGlow({ active, thinking }: { active: boolean; thinking: boolean }) {
+/** The fallback: three pools of accent (or brand gold) light that move with the same signals. */
+function CssGlow({ active, thinking, palette }: { active: boolean; thinking: boolean; palette: VoiceGlowPalette }) {
   const blobRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   useEffect(() => {
@@ -347,7 +370,7 @@ function CssGlow({ active, thinking }: { active: boolean; thinking: boolean }) {
             height: b.height,
             transform: "translateX(-50%)",
             opacity: 0.3,
-            background: glowGradient(b.alpha),
+            background: glowGradient(b.alpha, palette, i),
           }}
         />
       ))}
@@ -367,7 +390,10 @@ const BLOBS = [
  * bright core and a hard stop the ellipse's rim showed as an arc and the
  * pools read as shapes; many gently decaying stops blend into a haze.
  */
-function glowGradient(alpha: number): string {
+function glowGradient(alpha: number, palette: VoiceGlowPalette, index: number): string {
+  const token = palette === "brand"
+    ? (index === 0 ? "var(--call-brand-rgb, 255 214 10)" : index === 1 ? "var(--call-brand-warm-rgb, 245 158 11)" : "var(--call-brand-deep-rgb, 184 134 11)")
+    : "var(--accent-rgb)";
   const stops = [
     [1, 0],
     [0.86, 12],
@@ -379,7 +405,7 @@ function glowGradient(alpha: number): string {
     [0.02, 78],
     [0, 88],
   ]
-    .map(([k, at]) => `rgb(var(--accent-rgb) / ${(alpha * k).toFixed(3)}) ${at}%`)
+    .map(([k, at]) => `rgb(${token} / ${(alpha * k).toFixed(3)}) ${at}%`)
     .join(", ");
   return `radial-gradient(ellipse 50% 70% at 50% 100%, ${stops})`;
 }
