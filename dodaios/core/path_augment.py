@@ -178,7 +178,7 @@ def _registered_agent_dirs() -> list[str]:
         groups = list(_AGENT_DIRS.values())
     try:
         return [os.path.expanduser(d) for group in groups for d in group]
-    except (TypeError, ValueError, AttributeError, OSError):
+    except (TypeError, ValueError, AttributeError, OSError):  # best-effort PATH lookup, see docstring
         return []
 
 
