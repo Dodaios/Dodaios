@@ -24,6 +24,7 @@ import {
   FeedbackIcon,
   AssistantIcon,
   MarketplaceIcon,
+  FactoryIcon,
   MeasureIcon,
   MicrophoneIcon,
   PetsIcon,
@@ -144,6 +145,14 @@ export const NAV_GROUPS: NavItem[][] = [
       labelKey: "nav.self_improvement",
       icon: MeasureIcon,
       fallbackLabel: "Self-improvement",
+    },
+    // Factory — a walkable works where each coding thread's order is a piece
+    // on a production line (docs/factory.md).
+    {
+      id: "factory",
+      labelKey: "nav.factory",
+      icon: FactoryIcon,
+      fallbackLabel: "Factory",
     },
     // The compact catalog opens on Plugins; direct section navigation selects
     // its corresponding tab and keeps this shared row highlighted.
