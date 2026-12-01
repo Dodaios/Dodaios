@@ -39,12 +39,16 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _route_sources  # noqa: E402
+
 _REPO = Path(__file__).resolve().parents[2]
 _BASELINE = Path(__file__).resolve().parent / "async-routes-baseline.json"
 
-#: Where route handlers live. Deliberately narrow: this gate is about the web
-#: surface whose event loop is shared with voice and every other request.
-_GLOB = "dodaios/ui/web/*_routes.py"
+#: Where route handlers live: the ``*_routes.py`` modules and the ``*_routes/`` packages of the
+#: web surface (``_route_sources``). Deliberately narrow: this gate is about the web surface
+#: whose event loop is shared with voice and every other request.
+_WEB_DIR = ("dodaios", "ui", "web")
 
 _ROUTE_VERBS = {
     "get",
@@ -112,7 +116,7 @@ def blocking_routes(path: Path) -> list[tuple[int, str]]:
 def scan() -> dict[str, int]:
     """Per-file count of blocking async routes, keyed by repo-relative path."""
     counts: dict[str, int] = {}
-    for path in sorted(_REPO.glob(_GLOB)):
+    for path in _route_sources.route_sources(_REPO.joinpath(*_WEB_DIR)):
         found = blocking_routes(path)
         if found:
             counts[path.relative_to(_REPO).as_posix()] = len(found)
