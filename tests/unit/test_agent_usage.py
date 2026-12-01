@@ -474,7 +474,7 @@ def test_no_reading_ever_carries_a_credential(tmp_path: Path) -> None:
 )
 def test_one_severity_scale_serves_every_provider(percent: float, expected: str) -> None:
     """Two rows at the same percentage must never be coloured differently."""
-    assert agent_usage._severity(percent) == expected
+    assert agent_usage.usage_severity(percent) == expected
 
 
 def test_an_unreachable_host_is_left_alone_but_an_http_error_is_retried(

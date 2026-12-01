@@ -36,6 +36,13 @@ interface SubscriptionCli {
   rows?: { plan: string; key: string };
 }
 
+/** Runs a login route and turns a refusal into its own words. */
+async function postLogin(url: string): Promise<void> {
+  const res = await fetch(url, { method: "POST" });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail ?? `HTTP ${res.status}`);
+}
+
 /** Starts the interactive Grok Build sign-in (POST /api/grok-build/login). */
 async function loginGrokBuild(): Promise<void> {
   const res = await fetch("/api/grok-build/login", { method: "POST" });
@@ -66,6 +73,7 @@ export const SUBSCRIPTION_CLI: Record<SubscriptionKind, SubscriptionCli> = {
   antigravity: { name: "Antigravity", login: loginAntigravity, logout: logoutAntigravity, test: "/api/antigravity/test", where: "browser", rows: { plan: "antigravity", key: "gemini" } },
   // Its own sign-in menu (Grok or Cursor account) opens in the terminal first.
   grok_build: { name: "Grok Build", login: loginGrokBuild, logout: logoutGrokBuild, test: "/api/grok-build/test", where: "terminal", rows: { plan: "grok-build", key: "grok" } },
+  devin: { name: "Devin", login: () => postLogin("/api/devin/login"), logout: () => postLogin("/api/devin/logout"), test: "/api/devin/test", where: "terminal" },
 };
 
 const KIND_OF_RUNNER: Record<string, SubscriptionKind> = {
@@ -73,6 +81,7 @@ const KIND_OF_RUNNER: Record<string, SubscriptionKind> = {
   "codex-cli": "codex",
   "agy-cli": "antigravity",
   "grok-cli": "grok_build",
+  "devin-cli": "devin",
 };
 
 /** The subscription a seat's runner signs in with; null when it has none here. */

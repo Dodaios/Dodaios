@@ -224,6 +224,26 @@ _CURSOR: Final[tuple[PermissionMode, ...]] = (
     ),
 )
 
+#: Devin's own ACP session modes. It has none that asks before file edits.
+_DEVIN: Final[tuple[PermissionMode, ...]] = (
+    PermissionMode(
+        "accept-edits",
+        "Auto-accept edits",
+        "File edits in the working folder run. Commands wait for an approval card "
+        "here in the chat.",
+    ),
+    PermissionMode(
+        "plan",
+        "Plan",
+        "Reads and plans, changes nothing.",
+    ),
+    PermissionMode(
+        "bypass",
+        "Bypass permissions",
+        "Nothing asks, except what your organization's Devin rules require.",
+    ),
+)
+
 _API: Final[tuple[PermissionMode, ...]] = (
     PermissionMode(
         "ask",
@@ -306,6 +326,7 @@ _LADDERS: Final[dict[str, tuple[tuple[PermissionMode, ...], str]]] = {
     "dsh-cli": (_DSH, "auto"),
     "custom-cli": (_CUSTOM, "auto"),
     "cursor-cli": (_CURSOR, "auto"),
+    "devin-cli": (_DEVIN, "bypass"),
     "api": (_API, "auto"),
     JARVIS_LADDER: (_JARVIS, "bypass"),
     "society": (_SOCIETY, "bypass"),

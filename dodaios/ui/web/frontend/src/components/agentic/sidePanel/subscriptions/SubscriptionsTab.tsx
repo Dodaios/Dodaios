@@ -32,6 +32,8 @@ import {
  */
 const MIN_POLL_MS = 60_000;
 const POLL_JITTER_MS = 10_000;
+/** The next poll while the server still works on a first reading. */
+const PENDING_POLL_MS = 8_000;
 
 const BAR_TONE: Record<string, string> = {
   normal: "bg-primary",
@@ -67,7 +69,7 @@ function useSubscriptions() {
         try {
           const [nextAccounts, nextUsage] = await Promise.all([fetchAgentAccounts(), fetchAgentUsage(refresh)]);
           refresh = false;
-          if (nextUsage) pollMs = Math.max(MIN_POLL_MS, nextUsage.ttl_seconds * 1000);
+          if (nextUsage) pollMs = nextUsage.pending ? PENDING_POLL_MS : Math.max(MIN_POLL_MS, nextUsage.ttl_seconds * 1000);
           if (alive) {
             const nextIdentities = new Map(nextAccounts.platforms.flatMap((group) => group.accounts.map((account) =>
               [account.id, JSON.stringify([account.email, account.config_dir, account.mode])] as const)));

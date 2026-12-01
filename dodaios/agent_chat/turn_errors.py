@@ -39,6 +39,7 @@ _RUNNER_LABELS: Final[dict[str, str]] = {
     "dsh-cli": "DeepSeek Harness",
     "custom-cli": "The CLI",
     "cursor-cli": "Cursor CLI",
+    "devin-cli": "Devin",
     "api": "The model",
     "brain": "The model",
 }

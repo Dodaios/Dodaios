@@ -154,6 +154,22 @@ describe("SubscriptionsTab", () => {
     expect(within(row).getByText("Resets in 1 h 30 min")).toBeTruthy();
   });
 
+  it("asks again soon while a first reading is under way, then at the normal pace", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fetchAgentUsage).mockResolvedValueOnce({ ...USAGE, pending: true });
+      render(<SubscriptionsTab />);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchAgentUsage).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(19_000);
+      expect(fetchAgentUsage).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(39_000);
+      expect(fetchAgentUsage).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("says so when a tool reports no usage", async () => {
     render(<SubscriptionsTab />);
     const groups = await screen.findAllByTestId("subscription-group");

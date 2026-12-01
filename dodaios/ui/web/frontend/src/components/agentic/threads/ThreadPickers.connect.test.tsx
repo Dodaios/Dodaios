@@ -71,6 +71,15 @@ describe("connecting an agent from the model picker", () => {
     expect(screen.getByRole("option", { name: /grok-build model/ }).textContent).toContain("hint_connect_first");
   });
 
+  it("signs in to Devin right here", async () => {
+    const devin = row("devin", "devin-cli", { connected: false });
+    openPicker([codex, devin]);
+    fireEvent.click(rail("devin")!);
+    fireEvent.click(screen.getByTestId("subscription-connect"));
+    await waitFor(() => expect(useSubscriptionLogins.getState().steps.devin).toBe("waiting"));
+    expect(fetch).toHaveBeenCalledWith("/api/devin/login", { method: "POST" });
+  });
+
   it("shows its words, never their keys: it loads them itself and waits for them", () => {
     chunk.ready = false;
     openPicker([codex, grok]);

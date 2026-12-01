@@ -65,6 +65,7 @@ const RUNNER_LABELS: Record<string, string> = {
   "glm-cli": "GLM Coding Plan",
   "dsh-cli": "DeepSeek Harness",
   "cursor-cli": "Cursor CLI",
+  "devin-cli": "Devin",
 };
 
 const DETAILS_MAX = 2000;
