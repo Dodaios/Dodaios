@@ -10964,6 +10964,12 @@
         "autocompact": "Reserve for summarizing",
         "free": "Free"
       }
+    },
+    "pane": {
+      "label": "Terminal agent: {agent}",
+      "show_in_grid": "Show in the grid",
+      "close": "Back to the chat (the agent keeps running)",
+      "gone": "This terminal agent was closed."
     }
   },
   "plan_review": {

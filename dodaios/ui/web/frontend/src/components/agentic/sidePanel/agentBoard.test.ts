@@ -93,8 +93,12 @@ describe("boardVerdict", () => {
     expect(verdict(merged)).toMatchObject({ place: "ready", label: "status.merged", tone: "merged" });
     expect(verdict(merged, "idle", { restedMs: REST_MS })).toMatchObject({ place: "finished", label: "status.merged" });
     expect(verdict(github({ state: "closed" }), "idle", { restedMs: REST_MS })).toMatchObject({ place: "finished", label: "status.closed", tone: "quiet" });
-    // Nobody has looked at it yet: it stays.
-    expect(verdict(merged, "idle", { restedMs: REST_MS, news: true }).place).toBe("ready");
+    // Looked at or not makes no difference: a click must not be what makes a card disappear.
+    for (const restedMs of [0, REST_MS]) {
+      for (const status of [null, merged]) {
+        expect(verdict(status, "idle", { restedMs, news: true }).place).toBe(verdict(status, "idle", { restedMs }).place);
+      }
+    }
     // Work without a pull request, or with one still open, is not put away.
     expect(verdict(null, "idle", { restedMs: 5 * REST_MS }).place).toBe("ready");
     expect(verdict(github({ ci: ci("failure") }), "idle", { restedMs: 5 * REST_MS }).place).toBe("needs");
@@ -102,19 +106,18 @@ describe("boardVerdict", () => {
 
   it("puts a failure away after a day, but never a question", () => {
     expect(verdict(null, "failed", { restedMs: REST_MS })).toMatchObject({ place: "finished", label: "status.failed", tone: "danger" });
-    expect(verdict(null, "failed", { restedMs: REST_MS, news: true }).place).toBe("needs");
     expect(verdict(null, "attention", { restedMs: 5 * REST_MS }).place).toBe("needs");
   });
 });
 
 describe("sortBoardItems", () => {
-  it("leads with what asks for the person, then work, then news, then the newest", () => {
+  it("leads with what asks for the person, then work, then the newest, looked at or not", () => {
     const item = (id: string, activity: BoardActivity, atMs: number, news = false) => ({ id, activity, atMs, news });
     const sorted = sortBoardItems([
       item("old", "idle", 1), item("new", "idle", 9), item("news", "idle", 2, true),
       item("wait", "waiting", 8), item("work", "working", 3), item("ask", "attention", 0), item("fail", "failed", 5),
     ]);
-    expect(sorted.map((entry) => entry.id)).toEqual(["ask", "fail", "work", "wait", "news", "new", "old"]);
+    expect(sorted.map((entry) => entry.id)).toEqual(["ask", "fail", "work", "wait", "new", "news", "old"]);
   });
 });
 

@@ -145,12 +145,12 @@ export function boardVerdict(
 ): BoardVerdict {
   const { activity, activityKey, status } = item;
   const requests = pullRequestsOf(status);
-  // Never put away: what the person has not looked at yet, or what has no known age.
-  const rested = !item.news && item.movedMs > 0 && now - item.movedMs >= REST_MS;
+  // By time alone: a look at a card must not be what makes it disappear. No known age is no rest.
+  const rested = item.movedMs > 0 && now - item.movedMs >= REST_MS;
   const stand: Stand = activity === "working" ? { place: "building", label: activityKey, tone: "building" }
     : activity === "waiting" ? { place: "waiting", label: activityKey, tone: "waiting" }
     : activity === "attention" ? { place: "needs", label: activityKey, tone: "needs" }
-    // A failure the person saw and left alone for a day is put away.
+    // A failure left alone for a day is put away.
     : activity === "failed" ? { place: rested ? "finished" : "needs", label: activityKey, tone: "danger" }
     : restingStand(item, requests, rested);
 
@@ -168,10 +168,13 @@ export function isActive(item: Pick<BoardItem, "activity">): boolean {
 
 const ACTIVITY_RANK: Record<BoardActivity, number> = { attention: 0, failed: 1, working: 2, waiting: 3, idle: 4 };
 
-/** A column's order: what asks for the person first, then work in progress, then the newest. */
-export function sortBoardItems<T extends Pick<BoardItem, "activity" | "news" | "atMs">>(items: T[]): T[] {
-  return [...items].sort((a, b) =>
-    ACTIVITY_RANK[a.activity] - ACTIVITY_RANK[b.activity] || Number(b.news) - Number(a.news) || b.atMs - a.atMs);
+/**
+ * A column's order: what asks for the person first, then work in progress,
+ * then the newest. Whether a card was looked at does not count, so a click
+ * never moves it.
+ */
+export function sortBoardItems<T extends Pick<BoardItem, "activity" | "atMs">>(items: T[]): T[] {
+  return [...items].sort((a, b) => ACTIVITY_RANK[a.activity] - ACTIVITY_RANK[b.activity] || b.atMs - a.atMs);
 }
 
 /**

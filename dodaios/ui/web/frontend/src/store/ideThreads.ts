@@ -40,6 +40,14 @@ export interface ThreadSelection {
   fromTeam?: string;
 }
 
+/** A terminal agent shown in the main column, over the thread that was open there. */
+export interface OpenPane {
+  /** Its lifetime id: stable across a rename and a move to another workspace. */
+  historyId: string;
+  workspaceId: string;
+  name: string;
+}
+
 /** `ThreadSelection.team` of a team thread that has not started yet. */
 export const TEAM_DRAFT = "new";
 
@@ -155,6 +163,12 @@ interface IdeThreadsState {
   layout: IdeLayout;
   selection: ThreadSelection;
   /**
+   * The terminal agent in front of the main column's thread, or null. The
+   * thread stays open underneath, so closing the agent leads back to it;
+   * opening any thread closes the agent. Not kept across a reload.
+   */
+  pane: OpenPane | null;
+  /**
    * Which project a thread was started in. A thread in a fresh worktree runs
    * in a folder outside the project's own, so its folder alone cannot say.
    */
@@ -175,6 +189,10 @@ interface IdeThreadsState {
   mainAt: number;
 
   setLayout: (layout: IdeLayout) => void;
+  /** Show a terminal agent where the main column's thread is; nothing else on screen changes. */
+  openPane: (pane: OpenPane) => void;
+  /** Back to the thread underneath; the agent keeps running. */
+  closePane: () => void;
   /** Open an existing thread. */
   openThread: (sessionId: string, projectId: string) => void;
   /** Open an empty draft in a project; its first message starts the thread. */
@@ -222,6 +240,7 @@ function withoutSplit(state: Pick<IdeThreadsState, "split" | "mainAt">, sessionI
 export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
   layout: "threads",
   selection: read(SELECTION_KEY, parseSelection, { projectId: "", sessionId: null }),
+  pane: null,
   projectOf: read(PROJECT_OF_KEY, parseStringMap, {}),
   seen: read(SEEN_KEY, parseNumberMap, {}),
   archived: read(ARCHIVED_KEY, parseNumberMap, {}),
@@ -234,27 +253,29 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     if (get().layout === layout) return;
     set({ layout });
   },
+  openPane: (pane) => set({ pane }),
+  closePane: () => set({ pane: null }),
   openThread: (sessionId, projectId) => {
     const selection = { projectId, sessionId };
     write(SELECTION_KEY, selection);
     // A thread shows in one column only: picked for the main one, it leaves its side column.
-    set({ selection, ...withoutSplit(get(), sessionId) });
+    set({ selection, pane: null, ...withoutSplit(get(), sessionId) });
   },
   newThread: (projectId) => {
     const selection = { projectId, sessionId: null };
     write(SELECTION_KEY, selection);
-    set((state) => ({ selection, focusNonce: state.focusNonce + 1 }));
+    set((state) => ({ selection, pane: null, focusNonce: state.focusNonce + 1 }));
   },
   openTeam: (teamId, projectId) => {
     const selection = { projectId, sessionId: null, team: teamId };
     write(SELECTION_KEY, selection);
-    set({ selection });
+    set({ selection, pane: null });
   },
   newTeam: (projectId) => {
     const selection = { projectId, sessionId: null, team: TEAM_DRAFT };
     const current = get().selection;
     const beforeTeamDraft = current.team === TEAM_DRAFT ? get().beforeTeamDraft : current;
-    set((state) => ({ selection, beforeTeamDraft, focusNonce: state.focusNonce + 1 }));
+    set((state) => ({ selection, pane: null, beforeTeamDraft, focusNonce: state.focusNonce + 1 }));
   },
   cancelTeamDraft: () => {
     if (get().selection.team !== TEAM_DRAFT) return;
@@ -266,7 +287,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
   openMemberThread: (sessionId, projectId, teamId) => {
     const selection = { projectId, sessionId, fromTeam: teamId };
     write(SELECTION_KEY, selection);
-    set({ selection, ...withoutSplit(get(), sessionId) });
+    set({ selection, pane: null, ...withoutSplit(get(), sessionId) });
   },
   adoptThread: (sessionId, projectId) => {
     const selection = { projectId, sessionId };

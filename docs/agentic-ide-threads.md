@@ -213,10 +213,16 @@ news since it was last opened.
   another CLI shows Building until its turn ends.
 
   Merged or closed work folds into **Finished** at the foot once it has rested
-  for a day and the person has seen it. So does a failed turn. A card that
-  works again comes back to the columns. In a column, the agent that asks
-  comes first, then the ones at work, then the newest. A click on a card opens its thread or brings its
-  terminal forward. A click on a pull request opens it. A thread at rest can
+  for a day. So does a failed turn. A card that works again comes back to the
+  columns. In a column, the agent that asks comes first, then the ones at
+  work, then the newest. Whether a card was looked at does not count, so a
+  click never moves a card. A click on a card opens its thread. A terminal
+  agent opens, live, in the same place (`PaneColumn.tsx`): it lies over the
+  open thread, which keeps its draft and its scroll position underneath. The
+  title bar's close button or a click on any thread leads back, and the agent
+  keeps running. The bar's grid button shows the agent in the grid. With the
+  grid on screen, a click on a terminal agent's card brings its pane forward
+  there. A click on a pull request opens it. A thread at rest can
   be archived from its card. The board starts with the 40 newest threads;
   "Show older" lists the rest. A switch picks the project in view or all
   projects. GitHub is not asked again about a resting thread whose pull

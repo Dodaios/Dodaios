@@ -10964,6 +10964,12 @@
         "autocompact": "Reserve fürs Zusammenfassen",
         "free": "Frei"
       }
+    },
+    "pane": {
+      "label": "Terminal-Agent: {agent}",
+      "show_in_grid": "Im Grid anzeigen",
+      "close": "Zurück zum Chat (der Agent läuft weiter)",
+      "gone": "Dieser Terminal-Agent wurde geschlossen."
     }
   },
   "plan_review": {

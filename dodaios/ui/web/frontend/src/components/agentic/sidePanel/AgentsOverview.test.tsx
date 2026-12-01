@@ -147,7 +147,7 @@ beforeEach(() => {
     action: null,
   });
   useIdeThreadsStore.setState({
-    layout: "threads", selection: { projectId: "p1", sessionId: null }, projectOf: {}, seen: {}, archived: {}, split: [], mainAt: 0,
+    layout: "threads", selection: { projectId: "p1", sessionId: null }, pane: null, projectOf: {}, seen: {}, archived: {}, split: [], mainAt: 0,
   });
   useThreadChatStore.setState({
     sessions: [],
@@ -477,7 +477,46 @@ describe("AgentsOverview terminal agents", () => {
     expect(cardOf("pane:T2@w1").querySelector('[data-testid="ide-agent-state"]')?.textContent).toBe("Waiting: Watch the merge queue");
   });
 
-  it("brings a clicked terminal forward and counts the click as a look", () => {
+  it("opens a clicked terminal where the thread is, without leaving the thread layout", () => {
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "a" } });
+    useThreadChatStore.setState({ sessions: [thread("a", { last_message_ms: 1 })] });
+    render(<AgentsOverview />);
+    const current = () => cards().filter((card) => card.querySelector('[aria-current="true"]')).map((card) => card.getAttribute("data-item"));
+    expect(current()).toEqual(["thread:a"]);
+    for (const name of ["T1", "T2", "T3"]) {
+      const before = cards().map((card) => card.getAttribute("data-item"));
+      open(`pane:${name}@w1`);
+      expect(useIdeThreadsStore.getState().layout).toBe("threads");
+      expect(useIdeThreadsStore.getState().pane).toEqual({ historyId: `${name}@w1`, workspaceId: "w1", name });
+      expect(useIdeChatStore.getState().paneRequest).toBeNull();
+      // One card is marked as open, and no card moved or disappeared.
+      expect(current()).toEqual([`pane:${name}@w1`]);
+      expect(cards().map((card) => card.getAttribute("data-item"))).toEqual(before);
+    }
+    open("thread:a");
+    expect(useIdeThreadsStore.getState().pane).toBeNull();
+    expect(current()).toEqual(["thread:a"]);
+  });
+
+  it("keeps every card in its place when one with news is clicked", () => {
+    useWorkspacePanesStore.setState({ panes: [
+      pane("T1", "w1", { activity: "waiting", last_output_at: 100 }),
+      pane("T2", "w1", { activity: "waiting", last_output_at: 300, worked: false }),
+    ] });
+    useIdeThreadsStore.setState({ seen: { a: 500 } });
+    useThreadChatStore.setState({ sessions: [thread("a", { updated_ms: 900, last_message_ms: 200_000 })] });
+    render(<AgentsOverview />);
+    const order = ["pane:T2@w1", "thread:a", "pane:T1@w1"];
+    expect(idsIn("ready")).toEqual(order);
+    open("pane:T1@w1");
+    expect(idsIn("ready")).toEqual(order);
+    open("thread:a");
+    act(() => useIdeThreadsStore.getState().markSeen("a", 900));
+    expect(idsIn("ready")).toEqual(order);
+  });
+
+  it("brings a clicked terminal forward in the grid and counts the click as a look", () => {
+    useIdeThreadsStore.setState({ layout: "grid" });
     render(<AgentsOverview />);
     const state = () => cardOf("pane:T3@w1").querySelector('[data-testid="ide-agent-state"]')!;
     expect(state().getAttribute("data-tone")).toBe("ready");
@@ -489,6 +528,7 @@ describe("AgentsOverview terminal agents", () => {
   });
 
   it("marks the card whose terminal is spotlit, and a failed one red", () => {
+    useIdeThreadsStore.setState({ layout: "grid" });
     useIdeSidePanelStore.setState({ spotlight: { workspaceId: "w1", pane: "T2" } });
     useWorkspacePanesStore.setState({
       // It never started, so it has no time of its own: it must not read as an old failure.
@@ -567,7 +607,7 @@ describe("AgentsOverview hybrid search", () => {
     expect(cards()).toHaveLength(1);
     expect(screen.getByRole("status").textContent).toContain("Word search still works");
     open("pane:T1@w1");
-    expect(useIdeChatStore.getState().paneRequest).toMatchObject({ workspaceId: "w1", pane: "T1" });
+    expect(useIdeThreadsStore.getState().pane).toMatchObject({ workspaceId: "w1", name: "T1" });
   });
 
   it("searches task text within the chosen scope and ranks the best match first", () => {
@@ -618,7 +658,7 @@ describe("AgentsOverview hybrid search", () => {
     expect(worker.messages.at(-1)).toMatchObject({ documents: expect.arrayContaining([expect.objectContaining({ id: "pane:T1@w3" })]) });
     act(() => worker.reply({ type: "result", matches: [{ id: "pane:T1@w3", score: 0.9 }] }));
     open("pane:T1@w3");
-    expect(useIdeChatStore.getState().paneRequest).toMatchObject({ workspaceId: "w3", pane: "T1" });
+    expect(useIdeThreadsStore.getState().pane).toMatchObject({ workspaceId: "w3", name: "T1" });
   });
 });
 
