@@ -21,10 +21,12 @@ after a restart.
 from __future__ import annotations
 
 import os
+from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 
 from .editor_backups import folder_state_dir, read_json, write_json
 from .file_editing import EditError, is_outside_key
+from .folders import list_workspace_dir
 
 __all__ = [
     "MAX_GRANTS",
@@ -32,6 +34,7 @@ __all__ = [
     "granted_target",
     "is_outside_key",
     "key_of",
+    "open_clicked_path",
 ]
 
 #: Older entries drop off; a tab for one of them simply fails to load.
@@ -74,6 +77,36 @@ def grant(folder: str | os.PathLike[str], target: Path) -> str:
     paths.append(key)
     write_json(_store(folder), {"paths": paths[-MAX_GRANTS:]})
     return key
+
+
+def open_clicked_path(
+    folder: str, candidate: Path, *, browse_directory: bool = False
+) -> dict[str, object]:
+    """Resolve a clicked editor path, optionally listing one directory level."""
+    root = Path(folder).expanduser().resolve(strict=True)
+    if not candidate.is_absolute():
+        # A bare home-relative file is accepted when the workspace has no match.
+        local = root / candidate
+        home = Path.home() / candidate
+        candidate = local if local.exists() or not home.is_file() else home
+    target = candidate.resolve(strict=True)
+    inside = target.is_relative_to(root)
+    if target.is_dir():
+        if browse_directory:
+            listing = list_workspace_dir(target)
+            return {
+                "path": target.as_posix(),
+                "kind": "directory",
+                "entries": [asdict(entry) for entry in listing.entries],
+                "truncated": listing.truncated,
+                "error": listing.error,
+            }
+        if inside and target != root:
+            return {"path": target.relative_to(root).as_posix(), "kind": "directory"}
+    if not target.is_file():
+        raise EditError("That file does not exist.")
+    path = target.relative_to(root).as_posix() if inside else grant(folder, target)
+    return {"path": path, "kind": "file"}
 
 
 def granted_target(folder: str | os.PathLike[str], path: str) -> Path:

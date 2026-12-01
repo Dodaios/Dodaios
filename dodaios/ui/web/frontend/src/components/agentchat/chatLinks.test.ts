@@ -33,6 +33,16 @@ describe("chat file links", () => {
   });
 
   it.each([
+    ["../other%20checkout/", "../other checkout/"],
+    ["./docs", "./docs"],
+    ["docs/", "docs/"],
+    ["C:/demo/other%20checkout", "C:/demo/other checkout"],
+    ["../other%20checkout/README.md#L4", "../other checkout/README.md#L4"],
+  ])("keeps explicitly linked local paths such as %s", (raw, expected) => {
+    expect(chatUrlTransform(raw)).toBe("#jarvis-local=" + encodeURIComponent(expected));
+  });
+
+  it.each([
     ["src/app.ts#L42", "src/app.ts"],
     ["notes.md:3", "notes.md"],
     ["/Users/me/repo/app.py:12", "/Users/me/repo/app.py"],

@@ -129,10 +129,11 @@ function onChatLinkClick(event: { preventDefault(): void }, href: string, label 
 
 /** A local link opens beside the conversation when a thread offers that, else on the computer. */
 function openLocal(event: { preventDefault(): void }, href: string, label: string, openBeside: ((path: string, line?: number) => void) | null) {
-  const local = openBeside ? localPathFromChatHref(href) : null;
-  if (!local || !openBeside) return onChatLinkClick(event, href, label);
+  if (!openBeside) return onChatLinkClick(event, href, label);
+  const action = chatLinkAction(href, label);
+  if (action.type !== "local") return onChatLinkClick(event, href, label);
   event.preventDefault();
-  const { path, line } = splitLocation(local);
+  const { path, line } = splitLocation(localPathFromChatHref(href) ?? action.path);
   if (line) openBeside(path, line);
   else openBeside(path);
 }
