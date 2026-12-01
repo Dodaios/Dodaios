@@ -24,6 +24,23 @@ export type BoardPlace = BoardColumn | "finished";
 
 export const BOARD_COLUMNS: readonly BoardColumn[] = ["building", "waiting", "needs", "ready"];
 
+/** A column's least width side by side, and the width from which its cards have room to spare. */
+export const MIN_COLUMN_PX = 160;
+export const ROOMY_COLUMN_PX = 208;
+
+/** How the columns stand: one below the other, or side by side with tight or roomy cards. */
+export type BoardFit = "stacked" | "tight" | "roomy";
+
+/**
+ * How the board fits a panel of this width. Every column is always in view:
+ * side by side they share the width there is, so none is cut off at the edge,
+ * and once that leaves one too narrow to read they are stacked.
+ */
+export function boardFit(width: number): BoardFit {
+  const column = width / BOARD_COLUMNS.length;
+  return column >= ROOMY_COLUMN_PX ? "roomy" : column >= MIN_COLUMN_PX ? "tight" : "stacked";
+}
+
 /** What the agent itself is doing. `waiting`: its turn is open, but it does nothing itself. */
 export type BoardActivity = "working" | "waiting" | "attention" | "failed" | "idle";
 

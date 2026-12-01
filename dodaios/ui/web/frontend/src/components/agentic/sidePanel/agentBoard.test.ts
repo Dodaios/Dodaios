@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionGitHubStatus } from "../useSessionGitHub";
-import { REST_MS, boardVerdict, gitHubSettled, sortBoardItems, type BoardActivity } from "./agentBoard";
+import { BOARD_COLUMNS, MIN_COLUMN_PX, REST_MS, boardFit, boardVerdict, gitHubSettled, sortBoardItems, type BoardActivity } from "./agentBoard";
 
 function github(overrides: Partial<SessionGitHubStatus> = {}): SessionGitHubStatus {
   return {
@@ -107,6 +107,18 @@ describe("boardVerdict", () => {
   it("puts a failure away after a day, but never a question", () => {
     expect(verdict(null, "failed", { restedMs: REST_MS })).toMatchObject({ place: "finished", label: "status.failed", tone: "danger" });
     expect(verdict(null, "attention", { restedMs: 5 * REST_MS }).place).toBe("needs");
+  });
+});
+
+describe("boardFit", () => {
+  it("stands the columns side by side only where every one of them fits", () => {
+    const least = BOARD_COLUMNS.length * MIN_COLUMN_PX;
+    expect(boardFit(least - 1)).toBe("stacked");
+    expect(boardFit(least)).toBe("tight");
+    // The width at which the last column used to be cut off.
+    expect(boardFit(695)).toBe("tight");
+    expect(boardFit(831)).toBe("tight");
+    expect(boardFit(832)).toBe("roomy");
   });
 });
 
