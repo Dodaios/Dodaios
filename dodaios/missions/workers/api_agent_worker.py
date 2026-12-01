@@ -7,7 +7,7 @@ to the Claude worker (they silently ran on Claude). This worker
 closes that gap: it drives the selected provider's own chat API
 (`dodaios.plugins.brain.*`) in a tool-use loop, writing real files into the git
 worktree via :mod:`api_agent_tools`, and emits the same claude-shaped stream the
-Kontrollierer + Critic already read (so NO orchestrator change is needed).
+Controller + Critic already read (so NO orchestrator change is needed).
 
 Provider-agnostic by design (multi-provider mandate / AP-21): the provider slug
 selects the Brain class via a capability-style map; nothing branches on a model

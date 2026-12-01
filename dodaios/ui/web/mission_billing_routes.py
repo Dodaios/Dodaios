@@ -40,10 +40,10 @@ class MissionBillingBody(BaseModel):
 
 
 def _policy(request: Request) -> Any:
-    """The running Kontrollierer's capacity policy (shares the in-memory
+    """The running Controller's capacity policy (shares the in-memory
     daily reservations), else a fresh one on the same persisted ledger."""
-    kontrollierer = getattr(request.app.state, "kontrollierer", None)
-    policy = getattr(kontrollierer, "capacity_policy", None)
+    controller = getattr(request.app.state, "kontrollierer", None)
+    policy = getattr(controller, "capacity_policy", None)
     if policy is not None:
         return policy
     from dodaios.missions.capacity import CapacityPolicy
@@ -54,8 +54,8 @@ def _policy(request: Request) -> Any:
 def _paid_provider(request: Request) -> dict[str, Any] | None:
     """The key a paid fallback would use first (same order as the offer),
     or None when no priced key is usable."""
-    kontrollierer = getattr(request.app.state, "kontrollierer", None)
-    option = getattr(kontrollierer, "paid_option", None)
+    controller = getattr(request.app.state, "kontrollierer", None)
+    option = getattr(controller, "paid_option", None)
     if option is None:
         from dodaios.missions.init import ApiKeyPaidOption
 

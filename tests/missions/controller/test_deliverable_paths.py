@@ -18,11 +18,10 @@ from __future__ import annotations
 
 import pytest
 
-from dodaios.missions.kontrollierer.deliverable_paths import (
+from dodaios.missions.controller.deliverable_paths import (
     find_generator_scripts,
     is_nondeliverable_scratch,
 )
-
 
 # Real junk paths copied verbatim from mission_019eeb34-bb67's archive — every
 # one of these must be recognised as scratch (NOT a deliverable).

@@ -345,6 +345,27 @@ jobs:
           [ -n "$BASE" ] && args+=(--base "$BASE")
           [ "$PR_MODE" = "true" ] && args+=(--pr)
           python scripts/ci/run_gates.py "${args[@]}"
+      # Report only: the numbers go to the job summary and nothing here can fail
+      # the job (continue-on-error, and the script ends with exit 0). check_workflow_policy
+      # keeps it that way. It reads tracked files only: no secrets, no network.
+      - name: Repo health report (summary only, never fails)
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          rc=0
+          python scripts/health_report.py > "$RUNNER_TEMP/health.md" 2> "$RUNNER_TEMP/health.err" || rc=$?
+          {
+            cat "$RUNNER_TEMP/health.md"
+            if [ "$rc" -ne 0 ]; then
+              echo
+              echo "The health report stopped with exit code $rc (not blocking):"
+              echo '```'
+              cat "$RUNNER_TEMP/health.err"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
       - name: Validate workflow syntax, expressions and action inputs
         if: always()
         env:

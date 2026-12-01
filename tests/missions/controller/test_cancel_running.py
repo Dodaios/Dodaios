@@ -1,7 +1,7 @@
 """Tests for externally cancelling an in-flight ``run_mission`` task.
 
 The REST cancel endpoint flips the DB state to CANCELLED, but historically
-the Kontrollierer's ``run_mission`` background task kept running — workers
+the Controller's ``run_mission`` background task kept running — workers
 kept burning tokens until they slammed into the (now terminal)
 state-transition wall. ``cancel_running_mission`` cancels the tracked
 asyncio task; the TaskGroup propagates the cancellation and the per-worker
@@ -18,17 +18,17 @@ from typing import Any
 import pytest
 
 from dodaios.missions.budget import BudgetTracker
+from dodaios.missions.controller.orchestrator import Controller
 from dodaios.missions.events import now_ms
-from dodaios.missions.kontrollierer.orchestrator import Kontrollierer
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
-from tests.missions.kontrollierer.test_loop import (
+from tests.missions.controller.test_loop import (
     FakeCriticRunner,
     FakeJobObject,
     FakeWorker,
     FakeWorktreeManager,
     _make_approve_verdict,
-    _make_kontrollierer,
+    _make_controller,
 )
 
 
@@ -53,10 +53,10 @@ class HangingDecomposer:
         raise AssertionError("unreachable — decompose must be cancelled")
 
 
-def _make_hanging_kontrollierer(
+def _make_hanging_controller(
     *, manager: MissionManager, tmp_path: Path, decomposer: HangingDecomposer
-) -> Kontrollierer:
-    return Kontrollierer(
+) -> Controller:
+    return Controller(
         manager=manager,
         decomposer=decomposer,  # type: ignore[arg-type]
         critic_runner=FakeCriticRunner(_make_approve_verdict()),  # type: ignore[arg-type]
@@ -75,7 +75,7 @@ async def test_cancel_running_mission_returns_false_when_idle(
 ) -> None:
     """No in-flight task for this mission — cancel reports False."""
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(manager=manager, tmp_path=tmp_path, critic=critic)
+    k = _make_controller(manager=manager, tmp_path=tmp_path, critic=critic)
     mid = await manager.dispatch(prompt="never started")
     assert k.cancel_running_mission(mid) is False
 
@@ -86,7 +86,7 @@ async def test_cancel_running_mission_cancels_inflight_task(
 ) -> None:
     """A running mission's task is cancelled and untracked afterwards."""
     decomposer = HangingDecomposer()
-    k = _make_hanging_kontrollierer(
+    k = _make_hanging_controller(
         manager=manager, tmp_path=tmp_path, decomposer=decomposer
     )
     mid = await manager.dispatch(prompt="hang forever")
@@ -120,7 +120,7 @@ async def test_tracking_cleared_after_normal_completion(
 ) -> None:
     """After a normal run the mission is untracked — cancel is a no-op."""
     critic = FakeCriticRunner(_make_approve_verdict())
-    k = _make_kontrollierer(manager=manager, tmp_path=tmp_path, critic=critic)
+    k = _make_controller(manager=manager, tmp_path=tmp_path, critic=critic)
     mid = await manager.dispatch(prompt="quick run")
     end_state = await k.run_mission(mid)
     assert end_state == MissionState.APPROVED
@@ -140,7 +140,7 @@ async def test_running_mission_ids_lists_only_inflight_missions(
     finished mission never spuriously blocks a restart.
     """
     decomposer = HangingDecomposer()
-    k = _make_hanging_kontrollierer(
+    k = _make_hanging_controller(
         manager=manager, tmp_path=tmp_path, decomposer=decomposer
     )
     # Idle: nothing in flight.
@@ -174,7 +174,7 @@ async def test_cancel_all_running_finalizes_inflight_missions(
     (honest UI card with a real reason), then cancel the run task.
     """
     decomposer = HangingDecomposer()
-    k = _make_hanging_kontrollierer(
+    k = _make_hanging_controller(
         manager=manager, tmp_path=tmp_path, decomposer=decomposer
     )
     mid = await manager.dispatch(prompt="hang forever")

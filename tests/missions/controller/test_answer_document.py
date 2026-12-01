@@ -10,7 +10,7 @@ left no real file deliverable, the worker's text answer is written as a Markdown
 report into the canonical deliverable subtree, so EVERY successful mission shows
 a document.
 
-The archive layout (laid down by ``Kontrollierer._archive_task_artifacts``):
+The archive layout (laid down by ``Controller._archive_task_artifacts``):
 
     <mission_dir>/tasks/<task_id[:13]>/artifacts/files/<rel-path>
 """
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dodaios.missions.kontrollierer.deliverable import (
+from dodaios.missions.controller.deliverable import (
     build_deliverable_summary,
     materialize_answer_document,
 )
