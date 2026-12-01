@@ -136,8 +136,9 @@ def select(changed: list[str], tests: list[str], texts: dict[str, str]) -> tuple
         if path.startswith("dodaios/"):
             touches_product = True
         facades = _facade_paths(path)
-        own = Path(path).stem
-        for named in [path if own != "__init__" else None, *facades]:
+        # Only a product package's __init__.py stands for its package name.
+        own = path.startswith("dodaios/") or Path(path).stem != "__init__"
+        for named in [path if own else None, *facades]:
             stem = _name_stem(named) if named else None
             if stem:
                 pattern = re.compile(rf"(^|/)test_{re.escape(stem)}(_[^/]*)?\.py$")

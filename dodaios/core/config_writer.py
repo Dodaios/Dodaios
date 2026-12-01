@@ -669,7 +669,7 @@ def set_codex_binary_path(binary_path: str, *, path: Path = DEFAULT_CONFIG_FILE)
 
 
 # Voice-keybind action vocabulary. Shared with the keybinds API
-# (dodaios/ui/web/settings_routes.py) and the TS type KeybindAction in the
+# (dodaios/ui/web/settings_routes/) and the TS type KeybindAction in the
 # frontend (dodaios/ui/web/frontend/src/hooks/useHotkey.ts). Keep these layers in
 # sync. The mapped value is BOTH the jarvis.toml key under [trigger] AND the
 # TriggerConfig field name (they are intentionally identical).

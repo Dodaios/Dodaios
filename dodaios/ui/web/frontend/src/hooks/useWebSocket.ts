@@ -623,7 +623,7 @@ export function useWebSocket(): void {
           };
           if (typeof p.terminal === "string" && p.terminal.length > 0) {
             // Three states, exactly as the backend reports them (see
-            // `terminal_prompt` in agentic_ide_routes.py): true — the agent
+            // `terminal_prompt` in agentic_ide_routes/terminal_io.py): true — the agent
             // took it; false — the text is provably still in its input box;
             // null — the pane never visibly showed it arriving and no claim
             // can be made either way. Null used to be read as false and told

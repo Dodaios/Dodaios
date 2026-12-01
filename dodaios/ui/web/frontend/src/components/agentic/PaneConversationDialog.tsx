@@ -5,7 +5,7 @@
  * buffer modes mid-session, so no rail over the live terminal can honestly
  * show "where am I in the history". This dialog can: it renders the
  * conversation the CLI itself recorded on disk (see terminal_conversation in
- * agentic_ide_routes.py), which Jarvis owns end-to-end — so the scrollbar
+ * agentic_ide_routes/terminal_views.py), which Jarvis owns end-to-end — so the scrollbar
  * here is a normal, accurate browser scrollbar over real content, identical
  * for every provider. Opened from the pane scroll rail.
  *

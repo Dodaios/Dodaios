@@ -392,7 +392,7 @@ pages:
       - dodaios/ui/web/frontend/src/views/settings/AppSettingsGroup.tsx
       - dodaios/ui/web/frontend/src/views/settings/OverlayTaskbarGroup.tsx
       - dodaios/ui/web/frontend/src/views/settings/KeyboardMap.tsx
-      - dodaios/ui/web/settings_routes.py
+      - dodaios/ui/web/settings_routes
     related:
       - desktop-app-tour
       - audio-and-wake-word
@@ -714,7 +714,7 @@ pages:
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/AgenticIdeView.tsx
       - dodaios/ui/web/frontend/src/components/agentic/FolderPicker.tsx
-      - dodaios/ui/web/agentic_ide_routes.py
+      - dodaios/ui/web/agentic_ide_routes
       - dodaios/agentic_ide/session.py
       - dodaios/agentic_ide/github_clone.py
       - dodaios/agentic_ide/resume_store.py
@@ -962,7 +962,7 @@ pages:
       - dodaios/core/config.py
       - dodaios/core/config_writer.py
       - pyproject.toml
-      - dodaios/ui/web/settings_routes.py
+      - dodaios/ui/web/settings_routes
       - dodaios/ui/web/provider_spec.py
     related:
       - settings-and-appearance

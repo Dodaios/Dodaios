@@ -39,7 +39,7 @@ import { isAutopilotToastsEnabled, setAutopilotToastsEnabled } from "@/lib/autop
 // deliberately independent of both the app display language and the general
 // STT recognition language (maintainer mandate 2026-07-21: app in English +
 // wake word spoken in German must be possible, with neither following the
-// other). Mirrors dodaios/ui/web/settings_routes.py::_WAKE_LANGUAGES minus
+// other). Mirrors dodaios/ui/web/settings_routes/voice_language.py::_WAKE_LANGUAGES minus
 // "auto".
 type WakeLanguage = "en" | "de" | "es" | "pt";
 
@@ -60,7 +60,7 @@ interface WakeSelfTestResult {
   mic_ok: boolean;
   message: string;
   hint: string;
-  // Stable codes for `message` / `hint` (dodaios/ui/web/settings_routes.py
+  // Stable codes for `message` / `hint` (dodaios/ui/web/settings_routes/wake_keybinds.py
   // WAKE_MESSAGE_CODES / WAKE_HINT_CODES, plus the wake plan's codes); the UI
   // translates them and falls back to the English sentences above.
   message_code?: string;
@@ -371,7 +371,7 @@ function WakeWordPanel() {
 
   // Recovers the "stt_match only, unreliable" degrade in-app: provisions the
   // per-language Vosk model via POST /api/settings/wake-word/download-model
-  // (dodaios/ui/web/settings_routes.py), then re-runs Save so the plan
+  // (dodaios/ui/web/settings_routes/wake_keybinds.py), then re-runs Save so the plan
   // re-resolves to vosk_kws now that the model is present. Never throws — a
   // failed fetch or a still-absent model surfaces an honest retry message.
   async function onDownloadWakeModel() {

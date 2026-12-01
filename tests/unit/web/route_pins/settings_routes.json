@@ -1,0 +1,2028 @@
+[
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_reply_language",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_reply_language",
+  "openapi_extra": null,
+  "path": "/api/settings/reply-language",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_reply_language",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_reply_language",
+  "openapi_extra": null,
+  "path": "/api/settings/reply-language",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_voice_mode",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_voice_mode",
+  "openapi_extra": null,
+  "path": "/api/settings/voice-mode",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_team_proxy",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_team_proxy",
+  "openapi_extra": null,
+  "path": "/api/settings/team-proxy",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_team_proxy",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_team_proxy",
+  "openapi_extra": null,
+  "path": "/api/settings/team-proxy",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_ui_language",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_ui_language",
+  "openapi_extra": null,
+  "path": "/api/settings/ui-language",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_ui_language",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_ui_language",
+  "openapi_extra": null,
+  "path": "/api/settings/ui-language",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_appearance",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_appearance",
+  "openapi_extra": null,
+  "path": "/api/settings/appearance",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_appearance",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_appearance",
+  "openapi_extra": null,
+  "path": "/api/settings/appearance",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_music_settings",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_music_settings",
+  "openapi_extra": null,
+  "path": "/api/settings/music",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_music_settings",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_music_settings",
+  "openapi_extra": null,
+  "path": "/api/settings/music",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_stt_language",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_stt_language",
+  "openapi_extra": null,
+  "path": "/api/settings/stt-language",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_stt_language",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_stt_language",
+  "openapi_extra": null,
+  "path": "/api/settings/stt-language",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_wake_language",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_wake_language",
+  "openapi_extra": null,
+  "path": "/api/settings/wake-language",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_wake_language",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_wake_language",
+  "openapi_extra": null,
+  "path": "/api/settings/wake-language",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "enable_local_speech",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "enable_local_speech",
+  "openapi_extra": null,
+  "path": "/api/settings/wake-word/enable-local-speech",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "enable_local_speech_status",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "enable_local_speech_status",
+  "openapi_extra": null,
+  "path": "/api/settings/wake-word/enable-local-speech/status",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_wake_word",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_wake_word",
+  "openapi_extra": null,
+  "path": "/api/settings/wake-word",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_wake_word",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_wake_word",
+  "openapi_extra": null,
+  "path": "/api/settings/wake-word",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "set_wake_activation",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "set_wake_activation",
+  "openapi_extra": null,
+  "path": "/api/settings/wake-word/activation",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "download_wake_model",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "download_wake_model",
+  "openapi_extra": null,
+  "path": "/api/settings/wake-word/download-model",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "wake_word_self_test",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "wake_word_self_test",
+  "openapi_extra": null,
+  "path": "/api/settings/wake-word/self-test",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "wake_mic_level",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "wake_mic_level",
+  "openapi_extra": null,
+  "path": "/api/settings/wake-word/mic-level",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_keybinds",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_keybinds",
+  "openapi_extra": null,
+  "path": "/api/settings/keybinds",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_keybind_held",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_keybind_held",
+  "openapi_extra": null,
+  "path": "/api/settings/keybinds/held",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_keybind",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_keybind",
+  "openapi_extra": null,
+  "path": "/api/settings/keybinds",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_assistant_name",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_assistant_name",
+  "openapi_extra": null,
+  "path": "/api/settings/assistant-name",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_autostart",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_autostart",
+  "openapi_extra": null,
+  "path": "/api/settings/autostart",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_autostart",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_autostart",
+  "openapi_extra": null,
+  "path": "/api/settings/autostart",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_background",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_background",
+  "openapi_extra": null,
+  "path": "/api/settings/background",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_background",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_background",
+  "openapi_extra": null,
+  "path": "/api/settings/background",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_overlay_style",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_overlay_style",
+  "openapi_extra": null,
+  "path": "/api/settings/overlay-style",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_overlay_style",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_overlay_style",
+  "openapi_extra": null,
+  "path": "/api/settings/overlay-style",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_system_prompt",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_system_prompt",
+  "openapi_extra": null,
+  "path": "/api/settings/system-prompt",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_system_prompt",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_system_prompt",
+  "openapi_extra": null,
+  "path": "/api/settings/system-prompt",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "delete_system_prompt",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "delete_system_prompt",
+  "openapi_extra": null,
+  "path": "/api/settings/system-prompt",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_agent_instructions",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_agent_instructions",
+  "openapi_extra": null,
+  "path": "/api/settings/agent-instructions",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_agent_instructions",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_agent_instructions",
+  "openapi_extra": null,
+  "path": "/api/settings/agent-instructions",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "delete_agent_instructions",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "delete_agent_instructions",
+  "openapi_extra": null,
+  "path": "/api/settings/agent-instructions",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_agent_briefs",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_agent_briefs",
+  "openapi_extra": null,
+  "path": "/api/settings/agent-briefs",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_agent_briefs",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_agent_briefs",
+  "openapi_extra": null,
+  "path": "/api/settings/agent-briefs",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "delete_agent_briefs",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "DELETE"
+  ],
+  "name": "delete_agent_briefs",
+  "openapi_extra": null,
+  "path": "/api/settings/agent-briefs",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "unlearn_brief_glossary_word",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "unlearn_brief_glossary_word",
+  "openapi_extra": null,
+  "path": "/api/settings/agent-briefs/glossary/unlearn",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": [
+    "force"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "restart_app",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "restart_app",
+  "openapi_extra": {
+   "x-jarvis-dangerous": true
+  },
+  "path": "/api/settings/restart-app",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_input_isolation",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_input_isolation",
+  "openapi_extra": null,
+  "path": "/api/settings/input-isolation",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Can other apps type into this window?",
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": [
+    "force"
+   ]
+  },
+  "deprecated": null,
+  "endpoint": "restart_unelevated",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "restart_unelevated",
+  "openapi_extra": {
+   "x-jarvis-dangerous": true
+  },
+  "path": "/api/settings/restart-unelevated",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Restart the app without administrator rights",
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "open_external",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "open_external",
+  "openapi_extra": null,
+  "path": "/api/settings/open-external",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "open_local_path",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "open_local_path",
+  "openapi_extra": null,
+  "path": "/api/settings/open-path",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_bar_persistent",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_bar_persistent",
+  "openapi_extra": null,
+  "path": "/api/settings/bar-persistent",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_bar_persistent",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_bar_persistent",
+  "openapi_extra": null,
+  "path": "/api/settings/bar-persistent",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_bar_follow_cursor",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_bar_follow_cursor",
+  "openapi_extra": null,
+  "path": "/api/settings/bar-follow-cursor",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_bar_follow_cursor",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_bar_follow_cursor",
+  "openapi_extra": null,
+  "path": "/api/settings/bar-follow-cursor",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_bar_size",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_bar_size",
+  "openapi_extra": null,
+  "path": "/api/settings/bar-size",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_bar_size",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_bar_size",
+  "openapi_extra": null,
+  "path": "/api/settings/bar-size",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_mute_music",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_mute_music",
+  "openapi_extra": null,
+  "path": "/api/settings/mute-music",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_mute_music",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_mute_music",
+  "openapi_extra": null,
+  "path": "/api/settings/mute-music",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_approval_modes",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_approval_modes",
+  "openapi_extra": null,
+  "path": "/api/settings/approval-modes",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_approval_modes",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_approval_modes",
+  "openapi_extra": null,
+  "path": "/api/settings/approval-modes",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_sound_effects",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_sound_effects",
+  "openapi_extra": null,
+  "path": "/api/settings/sound-effects",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_sound_effects",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_sound_effects",
+  "openapi_extra": null,
+  "path": "/api/settings/sound-effects",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_browser_login",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_browser_login",
+  "openapi_extra": null,
+  "path": "/api/settings/browser-login",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_browser_login",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_browser_login",
+  "openapi_extra": null,
+  "path": "/api/settings/browser-login",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_silence_window",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_silence_window",
+  "openapi_extra": null,
+  "path": "/api/settings/silence-window",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_silence_window",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_silence_window",
+  "openapi_extra": null,
+  "path": "/api/settings/silence-window",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_speaker_mute",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_speaker_mute",
+  "openapi_extra": null,
+  "path": "/api/settings/speaker-mute",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Read the assistant speaker mute and volume",
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "toggle_speaker_mute",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "POST"
+  ],
+  "name": "toggle_speaker_mute",
+  "openapi_extra": null,
+  "path": "/api/settings/speaker-mute",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": "Toggle assistant output; keep microphone and volume unchanged",
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_tts_volume",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_tts_volume",
+  "openapi_extra": null,
+  "path": "/api/settings/tts-volume",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_tts_volume",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_tts_volume",
+  "openapi_extra": null,
+  "path": "/api/settings/tts-volume",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "get_audio_devices",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "GET"
+  ],
+  "name": "get_audio_devices",
+  "openapi_extra": null,
+  "path": "/api/settings/audio-devices",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ },
+ {
+  "dependant": {
+   "body": [
+    "body"
+   ],
+   "calls": [],
+   "cookie": [],
+   "header": [],
+   "path": [],
+   "query": []
+  },
+  "deprecated": null,
+  "endpoint": "put_audio_devices",
+  "include_in_schema": true,
+  "kind": "http",
+  "methods": [
+   "PUT"
+  ],
+  "name": "put_audio_devices",
+  "openapi_extra": null,
+  "path": "/api/settings/audio-devices",
+  "response_class": "JSONResponse",
+  "response_model": "dict[str, object]",
+  "router_dependencies": [],
+  "status_code": null,
+  "summary": null,
+  "tags": [
+   "settings"
+  ]
+ }
+]

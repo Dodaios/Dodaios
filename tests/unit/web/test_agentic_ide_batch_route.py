@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fastapi.routing import iter_route_contexts
 
 from dodaios.agentic_ide.session import SessionError
 from dodaios.ui.web import agentic_ide_routes as routes
@@ -203,7 +204,7 @@ async def test_close_batch_without_a_bus_still_closes(
 def test_close_batch_route_is_marked_dangerous() -> None:
     route = next(
         route
-        for route in routes.router.routes
+        for route in iter_route_contexts(routes.router.routes)
         if getattr(route, "path", "") == "/api/agentic-ide/terminals/close-batch"
     )
     assert route.openapi_extra == {"x-jarvis-dangerous": True}

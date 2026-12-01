@@ -12,7 +12,7 @@ Endpoints:
     POST /api/window/reattach {view}  → close the detached window
 
 Dispatch follows the ``app.state.desktop_app`` pattern (see
-``settings_routes.py::open_external``): when no desktop shell is attached —
+``settings_routes/system.py::open_external``): when no desktop shell is attached —
 headless server, Docker, degraded Linux desktop — the answer is an honest
 ``{"ok": false, "reason": "no_desktop_shell", "fallback_url": ...}`` so the
 caller can open the solo URL in a real browser tab instead. Every pywebview

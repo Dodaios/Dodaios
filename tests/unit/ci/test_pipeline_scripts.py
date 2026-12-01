@@ -99,7 +99,7 @@ def test_unrelated_python_change_leaves_the_updater_lane_off():
         # the fakes and contract tests the macOS lane runs.
         "dodaios/speech/pipeline.py",
         "dodaios/speech/diagnose.py",
-        "dodaios/ui/web/settings_routes.py",
+        "dodaios/ui/web/settings_routes/wake_keybinds.py",
         "dodaios/core/events.py",
         # Consumers that capture, type or relay: tools, appshot, routes, CLI, bundle ids.
         "dodaios/plugins/tool/screen_snapshot.py",

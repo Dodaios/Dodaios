@@ -104,7 +104,7 @@ own app.
   `file-list`, `search`, `search/replace`, `python/{action}`,
   `editor-state`, `entries`,
   `entries/copy`, `entries/move` and `entries/delete` in
-  `dodaios/ui/web/agentic_ide_routes.py`.
+  `dodaios/ui/web/agentic_ide_routes/`.
 - Frontend: `components/agentic/editor/`, `store/codeEditor.ts`, the Folder
   and Changes tabs in `components/agentic/sidePanel/explorer/ExplorerPanel.tsx`
   and the Search tab in `components/agentic/sidePanel/search/`.
