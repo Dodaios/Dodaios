@@ -211,8 +211,9 @@ def test_the_budget_stops_after_three_failed_replays_in_a_row() -> None:
         assert budget.take() == ""
         budget.outcome(error)  # one that works starts the count again
     assert budget.take() == "" and budget.stopped == ""
-    budget.outcome("no first move within 180 s")
-    assert "3 replays in a row failed" in budget.take() and "180 s" in budget.stopped
+    budget.outcome("the CLI ended before a first move (exit 1): what it said itself")
+    assert "3 replays in a row failed" in budget.take() and "(exit 1)" in budget.stopped
+    assert "itself" not in budget.stopped  # the reason is logged, the CLI's words are not
     assert budget.held() == budget.stopped == budget.public()["stopped"]
     assert budget.calls == 6  # the refused one is not counted
     budget.outcome("")  # it stays stopped for the rest of the round
@@ -277,14 +278,39 @@ def test_an_old_usage_snapshot_counts_as_unreadable(monkeypatch) -> None:
     from dodaios import agent_accounts, agent_usage
     from dodaios.rsi import budget as budgets
 
-    window = SimpleNamespace(kind="session", percent=12.0, scope_label=None, raw_label=None)
+    def window_of(percent: float, resets_at: str | None = None, minutes: int | None = None) -> Any:
+        return SimpleNamespace(
+            kind="session",
+            percent=percent,
+            scope_label=None,
+            raw_label=None,
+            resets_at=resets_at,
+            window_minutes=minutes,
+        )
+
+    window = window_of(12.0)
     found = SimpleNamespace(status="ok", windows=(window,), source="cached", as_of=1000.0)
     account = SimpleNamespace(id="a1")
     monkeypatch.setattr(agent_usage, "supports_usage", lambda platform: True)
     monkeypatch.setattr(agent_accounts, "active_account", lambda platform: account)
     monkeypatch.setattr(agent_usage, "collect", lambda accounts: {"a1": found})
     assert budgets.plan_usage("claude", now=lambda: 1000.0 + 60) == {"session:": 12.0}
-    assert budgets.plan_usage("claude", now=lambda: 1000.0 + budgets.USAGE_FRESH_S + 1) is None
+    old = 1000.0 + budgets.USAGE_FRESH_S + 1
+    assert budgets.plan_usage("claude", now=lambda: old) is None
+    # It cannot say there is room, but a window it shows as full is full until it resets.
+    for full, stops in (
+        (window_of(85.0, resets_at="1970-01-01T01:00:00+00:00"), True),  # at 3600 s
+        (window_of(85.0, resets_at="1970-01-01T00:20:00+00:00"), False),  # reset at 1200 s
+        (window_of(85.0, minutes=300), True),  # no time, but it lasts five hours
+        (window_of(85.0, minutes=10), False),
+        (window_of(85.0), False),  # nothing says when it resets
+        (window_of(79.0, minutes=300), False),
+    ):
+        found.windows = (window, full)
+        read = budgets.plan_usage("claude", now=lambda: old)
+        assert read == ({"session:": 85.0} if stops else None)
+        assert bool(Budget(40, usage=lambda read=read: read).take()) is stops
+    found.windows = (window,)
     live = SimpleNamespace(status="ok", windows=(window,), source="live", as_of=None)
     monkeypatch.setattr(agent_usage, "collect", lambda accounts: {"a1": live})
     assert budgets.plan_usage("claude") == {"session:": 12.0}
