@@ -79,7 +79,7 @@ async def _settle() -> None:
 
 async def test_create_artifact_writes_a_job_and_names_it_in_the_result(ledger) -> None:
     manager = FakeMissions()
-    tool = CreateArtifactTool(EventBus(), manager=manager, kontrollierer=FakeRunner())
+    tool = CreateArtifactTool(EventBus(), manager=manager, controller=FakeRunner())
     accepted: list = []
     token = current_chat_turn.set(ORIGIN)
     try:
@@ -113,7 +113,7 @@ async def test_create_artifact_writes_a_job_and_names_it_in_the_result(ledger) -
 
 
 async def test_a_classic_voice_ack_stays_spoken_text_but_the_marker_has_the_id(ledger) -> None:
-    tool = CreateArtifactTool(EventBus(), manager=FakeMissions(), kontrollierer=FakeRunner())
+    tool = CreateArtifactTool(EventBus(), manager=FakeMissions(), controller=FakeRunner())
     result = await tool.execute({"title": "Plan", "request": "A plan."}, _ctx())
     await _settle()
     assert "job_id" not in result.output
@@ -121,7 +121,7 @@ async def test_a_classic_voice_ack_stays_spoken_text_but_the_marker_has_the_id(l
 
 
 async def test_a_dispatch_that_dies_before_a_mission_exists_fails_the_job(ledger) -> None:
-    tool = CreateArtifactTool(EventBus(), manager=FakeMissions(fail=True), kontrollierer=None)
+    tool = CreateArtifactTool(EventBus(), manager=FakeMissions(fail=True), controller=None)
     result = await tool.execute({"title": "Plan", "request": "A plan."}, _ctx())
     await _settle()
     job = ledger.get(result.artifacts[0]["job_id"])
@@ -134,7 +134,7 @@ async def test_spawn_worker_writes_a_mission_job_and_follows_the_mission(ledger)
     tool = SpawnWorkerTool(
         bus=EventBus(),
         manager=manager,
-        kontrollierer_resolver=lambda: FakeRunner(),
+        controller_resolver=lambda: FakeRunner(),
         announcer=FakeAnnouncer(),
     )
     accepted: list = []

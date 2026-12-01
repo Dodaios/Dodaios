@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.missions.kontrollierer.deliverable_paths import (
+from dodaios.missions.controller.deliverable_paths import (
     is_nondeliverable_scratch,
 )
 

@@ -8,7 +8,7 @@ hold, so this tool never writes the page itself. It composes the brief
 (:mod:`dodaios.artifacts.brief`) and hands it to the mission stack — the same
 sub-agent path ``spawn_worker`` uses — then returns within the voice budget
 with a spoken promise. The worker writes the file into its worktree, the
-Kontrollierer archives it as the run's deliverable, and the mission voice
+Controller archives it as the run's deliverable, and the mission voice
 listener reads the completion back; the Artifacts section shows the page the
 moment it lands, because it reads the very archive the worker wrote into.
 
@@ -70,7 +70,7 @@ ARTIFACTS_SECTION: Final = "visualization"
 #: bootstrapped AFTER the brain is built (AD-OC1, the same lazy-resolver
 #: pattern ``spawn_worker`` uses).
 ManagerResolver = Callable[[], Any | None]
-KontrolliererResolver = Callable[[], Any | None]
+ControllerResolver = Callable[[], Any | None]
 #: The router's built tool set by name — read at fetch time, so the dict the
 #: factory is still filling when this tool is constructed is seen complete.
 ToolsResolver = Callable[[], Mapping[str, Any]]
@@ -211,8 +211,8 @@ class CreateArtifactTool:
         *,
         manager: Any | None = None,
         manager_resolver: ManagerResolver | None = None,
-        kontrollierer: Any | None = None,
-        kontrollierer_resolver: KontrolliererResolver | None = None,
+        controller: Any | None = None,
+        controller_resolver: ControllerResolver | None = None,
         executor: Any | None = None,
         tools_resolver: ToolsResolver | None = None,
     ) -> None:
@@ -230,8 +230,8 @@ class CreateArtifactTool:
         self._bus = bus
         self._manager = manager
         self._manager_resolver = manager_resolver
-        self._kontrollierer = kontrollierer
-        self._kontrollierer_resolver = kontrollierer_resolver
+        self._controller = controller
+        self._controller_resolver = controller_resolver
         self._executor = executor
         self._tools_resolver = tools_resolver
 
@@ -244,11 +244,11 @@ class CreateArtifactTool:
             return self._manager_resolver()
         return None
 
-    def _resolve_kontrollierer(self) -> Any | None:
-        if self._kontrollierer is not None:
-            return self._kontrollierer
-        if self._kontrollierer_resolver is not None:
-            return self._kontrollierer_resolver()
+    def _resolve_controller(self) -> Any | None:
+        if self._controller is not None:
+            return self._controller
+        if self._controller_resolver is not None:
+            return self._controller_resolver()
         return None
 
     # -- execute ------------------------------------------------------------
@@ -313,7 +313,7 @@ class CreateArtifactTool:
         # The brief without facts names the file and the title now; the one
         # the worker reads is composed in the background, after the facts.
         brief = build(None)
-        kontrollierer = self._resolve_kontrollierer()
+        controller = self._resolve_controller()
         utterance = _utterance(ctx) or request
         # A page about the user's own mail or calendar is built from what
         # Jarvis reads there — fetched in the background, past the voice
@@ -362,7 +362,7 @@ class CreateArtifactTool:
                 needs,
                 utterance,
                 manager,
-                kontrollierer,
+                controller,
                 trace_id=ctx.trace_id,
                 mission_language=mission_language,
                 readback_language=language,
@@ -451,7 +451,7 @@ class CreateArtifactTool:
         needs: tuple[SourceNeed, ...],
         utterance: str,
         manager: Any,
-        kontrollierer: Any | None,
+        controller: Any | None,
         *,
         trace_id: UUID,
         mission_language: str,
@@ -487,10 +487,10 @@ class CreateArtifactTool:
                 source_actor="system" if background else "hauptjarvis",
             )
             mission_jobs.linked(job_id, mission_id)
-            if kontrollierer is None:
+            if controller is None:
                 mission_jobs.failed(job_id, "No mission runner is available.")
                 log.warning(
-                    "create_artifact: mission %s dispatched but no Kontrollierer "
+                    "create_artifact: mission %s dispatched but no Controller "
                     "available — it stays PENDING until the next app start",
                     mission_id,
                 )
@@ -499,7 +499,7 @@ class CreateArtifactTool:
                         utterance, action_phrase("spawn_no_runner", readback_language)
                     )
                 return
-            await kontrollierer.run_mission(mission_id)
+            await controller.run_mission(mission_id)
             if card is not None:
                 await _post_page_card(*card, since=began)
         except asyncio.CancelledError:

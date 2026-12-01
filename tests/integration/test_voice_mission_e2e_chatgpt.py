@@ -2,9 +2,9 @@
 
 This test drives a real Personal Jarvis mission through the entire
 Phase-6 stack -- ``bootstrap_missions`` boots the MissionManager,
-WorktreeManager, BudgetTracker, CriticRunner, and Kontrollierer; the
+WorktreeManager, BudgetTracker, CriticRunner, and Controller; the
 mission is dispatched through ``manager.dispatch`` and then executed
-via ``kontrollierer.run_mission``. Both the Worker (``CodexDirectWorker``)
+via ``controller.run_mission``. Both the Worker (``CodexDirectWorker``)
 and the Critic (``_invoke_via_codex_direct``) spawn the real ``codex``
 CLI as subprocesses and authenticate against the user's
 ChatGPT-subscription OAuth bearer in ``~/.codex/auth.json``.
@@ -189,7 +189,7 @@ async def test_chatgpt_mission_writes_proof_file_and_reaches_approved(
         daily_usd=10.0,
     )
     manager = services["manager"]
-    kontrollierer = services["kontrollierer"]
+    controller = services["kontrollierer"]
 
     # ---------- Subscribe to CriticVerdictReady events ----------
     verdicts: list[CriticVerdictReady] = []
@@ -216,7 +216,7 @@ async def test_chatgpt_mission_writes_proof_file_and_reaches_approved(
         # test patience cap is generous (600 s) so the goal's terminal
         # proof has room to land green.
         final_state = await asyncio.wait_for(
-            kontrollierer.run_mission(mission_id),
+            controller.run_mission(mission_id),
             timeout=600.0,
         )
 
@@ -232,7 +232,7 @@ async def test_chatgpt_mission_writes_proof_file_and_reaches_approved(
         )
 
         # Assertion 2: proof file exists with the exact expected
-        # content. The Kontrollierer's `_archive_task_artifacts` copies
+        # content. The Controller's `_archive_task_artifacts` copies
         # the worker's untracked files into
         # ``<mission_dir>/tasks/<short_task_id>/artifacts/files/`` so
         # the artefact survives the worktree teardown. Walk both that
@@ -242,7 +242,7 @@ async def test_chatgpt_mission_writes_proof_file_and_reaches_approved(
         proof_candidates = list(mission_dir.rglob(_PROOF_FILENAME))
         proof_candidates += list(isolation_root.rglob(_PROOF_FILENAME))
         # Worktrees survive only on the success path AND if the
-        # Kontrollierer's archive step copies untracked files into
+        # Controller's archive step copies untracked files into
         # `artifacts/files/`. Live repro 2026-05-18 shows that copy
         # does not happen reliably for fresh files; however, the
         # captured diff.patch DOES contain the file content as a

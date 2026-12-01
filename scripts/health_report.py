@@ -18,6 +18,7 @@ import json
 import re
 import subprocess
 import sys
+import warnings
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -38,6 +39,7 @@ IMPORT_GRAPH_METHOD = (
 ENV_RE = re.compile(r"\b(JARVIS|DODAIOS)_[A-Z0-9_]+\b")
 TYPE_IGNORE_RE = re.compile(r"#\s*type:\s*ignore")
 SOURCE_READ_RE = re.compile(r"read_text\(|getsource\(")
+warnings.filterwarnings("ignore", category=SyntaxWarning)  # tracked files hold odd escapes
 FUNC_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
@@ -58,10 +60,27 @@ def read_text(path: Path) -> str | None:
     return text[1:] if text.startswith("﻿") else text
 
 
+class ScanError(RuntimeError):
+    """Tracked Python files the scan could not read or parse; the report would be wrong."""
+
+    def __init__(self, problems: list[tuple[str, str]]) -> None:
+        self.problems = problems
+        super().__init__("; ".join(f"{path}: {why}" for path, why in problems))
+
+
+def parse_error(text: str) -> str | None:
+    """None when ``text`` parses, else the reason."""
+    try:
+        ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
+        return repr(exc)
+    return None
+
+
 def parse(text: str) -> ast.AST | None:
     try:
         return ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
 
 
@@ -309,6 +328,10 @@ def analyze_file(args: tuple[str, str, frozenset[str]]) -> dict:
     text = read_text(Path(root) / rel)
     if text is None:
         return {"path": rel, "missing": True}
+    if rel.endswith(".py"):
+        why = parse_error(text)
+        if why is not None:
+            return {"path": rel, "missing": False, "unparsed": why, "lines": count_lines(text)}
     res: dict = {"path": rel, "missing": False, "lines": count_lines(text)}
     if not rel.endswith(".py"):
         return res
@@ -351,6 +374,19 @@ def collect(root: Path, workers: int = 0) -> dict:
     else:
         with ProcessPoolExecutor(max_workers=workers or None) as pool:
             results = list(pool.map(analyze_file, jobs, chunksize=32))
+    # A Python file the scan cannot read or parse would silently drop its functions and
+    # imports from every number below (an earlier scan missed one of the largest
+    # functions this way), so the run stops and names each one.
+    problems = [
+        (r["path"], "cannot be read")
+        for r in results
+        if r["missing"] and r["path"].endswith(".py")
+    ]
+    problems += [
+        (r["path"], f"cannot be parsed ({r['unparsed']})") for r in results if r.get("unparsed")
+    ]
+    if problems:
+        raise ScanError(sorted(problems))
     results = [r for r in results if not r["missing"]]
 
     big_files = [(r["path"], r["lines"]) for r in results if r["lines"] > BIG_FILE_LINES]
@@ -496,8 +532,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", metavar="PATH", help="also write the numbers as JSON")
     args = ap.parse_args(argv)
     root = Path(__file__).resolve().parent.parent
-    report = collect(root)
     sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        report = collect(root)
+    except ScanError as exc:
+        count = len(exc.problems)
+        print(f"health_report: {count} tracked Python file(s) not scanned:", file=sys.stderr)
+        for path, why in exc.problems:
+            print(f"  {path}: {why}", file=sys.stderr)
+        return 1
     print(to_markdown(report))
     if args.json:
         Path(args.json).write_text(

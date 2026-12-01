@@ -474,7 +474,7 @@ def _load_tools_for_tier(
                 # docs/jarvis-agents-bridge.md AD-OC1 + the regression in
                 # tests/integration/test_worker_lazy_bootstrap.py.
                 #
-                # The Kontrollierer-Resolver mirrors the manager-resolver:
+                # The Controller-Resolver mirrors the manager-resolver:
                 # without it the voice path would only persist a PENDING
                 # mission and never trigger run_mission, leaving the user
                 # in silence (BUG-016 — voice silent after spawn_worker).
@@ -486,7 +486,7 @@ def _load_tools_for_tier(
                     bus=bus,
                     manager=mission_manager,
                     manager_resolver=_resolve_mission_manager,
-                    kontrollierer_resolver=_resolve_kontrollierer,
+                    controller_resolver=_resolve_controller,
                     announcer=build_spawn_announcer(config),
                 )
             elif ep.name in ("delegate-to-agent", "society-status", "message-agent"):
@@ -539,7 +539,7 @@ def _load_tools_for_tier(
                     bus=bus,
                     manager=mission_manager,
                     manager_resolver=_resolve_mission_manager,
-                    kontrollierer_resolver=_resolve_kontrollierer,
+                    controller_resolver=_resolve_controller,
                     executor=executor,
                     tools_resolver=lambda: tools,
                 )
@@ -734,13 +734,13 @@ def _resolve_mission_manager() -> Any:
     return _MISSION_MANAGER_REF[0] if _MISSION_MANAGER_REF else None
 
 
-def _resolve_kontrollierer() -> Any:
-    """Resolves the Kontrollierer (mission orchestrator) for ``spawn_worker``.
+def _resolve_controller() -> Any:
+    """Resolves the Controller (mission orchestrator) for ``spawn_worker``.
 
     Mirrors ``_resolve_mission_manager`` — same lazy-resolver pattern,
     same bootstrap-order rationale. Without this the voice path would
     only ``manager.dispatch()`` (which persists a PENDING mission) but
-    never trigger ``kontrollierer.run_mission()``, so the mission would
+    never trigger ``controller.run_mission()``, so the mission would
     sit untouched until the next app restart marked it as
     ``OrchestratorCrash`` via the recovery sweep.
 
@@ -748,17 +748,17 @@ def _resolve_kontrollierer() -> Any:
     The caller logs and skips the run-trigger; the mission will then be
     picked up by the recovery path or a manual ``/missions/{id}/run``.
     """
-    return _KONTROLLIERER_REF[0] if _KONTROLLIERER_REF else None
+    return _CONTROLLER_REF[0] if _CONTROLLER_REF else None
 
 
 _MISSION_MANAGER_REF: list[Any] = []
-_KONTROLLIERER_REF: list[Any] = []
+_CONTROLLER_REF: list[Any] = []
 # Sentinel that distinguishes "bootstrap not yet attempted" (default,
 # transient) from "bootstrap attempted and crashed" (permanent for this
 # process). spawn_worker checks this so the user gets an honest
 # "Jarvis-Agent konnte nicht initialisiert werden" instead of the misleading  # i18n-allow
 # "noch nicht bereit, bitte einen Moment warten" returned during boot.  # i18n-allow
-# returns when both the manager and kontrollierer singletons are None
+# returns when both the manager and controller singletons are None
 # but the server is still booting.
 _WORKER_BOOTSTRAP_FAILED: list[bool] = [False]
 
@@ -776,18 +776,18 @@ def set_mission_manager(manager: Any) -> None:
         _MISSION_MANAGER_REF.append(manager)
 
 
-def set_kontrollierer(kontrollierer: Any) -> None:
-    """Singleton setter for the Kontrollierer (mission orchestrator).
+def set_controller(controller: Any) -> None:
+    """Singleton setter for the Controller (mission orchestrator).
 
     Called by the server bootstrap (``_init_mission_stack``). Without this
     setter the voice path would dispatch a mission but nothing would trigger
     ``run_mission()`` — the mission would remain PENDING and the user would
     never hear a response.
     """
-    if _KONTROLLIERER_REF:
-        _KONTROLLIERER_REF[0] = kontrollierer
+    if _CONTROLLER_REF:
+        _CONTROLLER_REF[0] = controller
     else:
-        _KONTROLLIERER_REF.append(kontrollierer)
+        _CONTROLLER_REF.append(controller)
 
 
 def set_worker_bootstrap_failed(flag: bool) -> None:

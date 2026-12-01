@@ -25,7 +25,7 @@ from dodaios.core.protocols import (
     SupervisorToolRequest,
     ToolResult,
 )
-from dodaios.missions.kontrollierer.decomposer import MissionPlan, Step
+from dodaios.missions.controller.decomposer import MissionPlan, Step
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
 from dodaios.missions.workers.capabilities import WorkerCapabilityInventory
@@ -34,7 +34,7 @@ from .test_loop import (
     FakeCriticRunner,
     _FakeWorkerEvent,
     _make_approve_verdict,
-    _make_kontrollierer,
+    _make_controller,
 )
 
 
@@ -148,7 +148,7 @@ async def test_observed_tool_error_reaches_critic_with_refusal_note(
     runtime_refs.set_supervisor_tool_gateway(gateway)
     worker = _BrokerCallingWorker()
     critic = FakeCriticRunner(_make_approve_verdict())
-    kontrollierer = _make_kontrollierer(
+    controller = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
@@ -156,7 +156,7 @@ async def test_observed_tool_error_reaches_critic_with_refusal_note(
     )
     mission_id = await manager.dispatch(prompt="Perform an external action")
 
-    state = await kontrollierer.run_mission(mission_id)
+    state = await controller.run_mission(mission_id)
 
     assert state == MissionState.APPROVED
     assert gateway.calls == 1
@@ -180,7 +180,7 @@ async def test_denied_tool_call_reaches_critic_and_is_named(
     runtime_refs.set_supervisor_tool_gateway(gateway)
     worker = _BrokerCallingWorker()
     critic = FakeCriticRunner(_make_approve_verdict())
-    kontrollierer = _make_kontrollierer(
+    controller = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
@@ -188,7 +188,7 @@ async def test_denied_tool_call_reaches_critic_and_is_named(
     )
     mission_id = await manager.dispatch(prompt="Perform an external action")
 
-    state = await kontrollierer.run_mission(mission_id)
+    state = await controller.run_mission(mission_id)
 
     assert state == MissionState.APPROVED
     assert len(critic.calls) == 1
@@ -237,7 +237,7 @@ async def test_pending_tool_call_is_cancelled_and_blocks_critic(
     runtime_refs.set_supervisor_tool_gateway(gateway)
     worker = _BrokerCallingWorker(leave_pending=True)
     critic = FakeCriticRunner(_make_approve_verdict())
-    kontrollierer = _make_kontrollierer(
+    controller = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
@@ -245,7 +245,7 @@ async def test_pending_tool_call_is_cancelled_and_blocks_critic(
     )
     mission_id = await manager.dispatch(prompt="Perform an external action")
 
-    state = await kontrollierer.run_mission(mission_id)
+    state = await controller.run_mission(mission_id)
     await asyncio.gather(*worker.pending_tasks, return_exceptions=True)
 
     assert state == MissionState.FAILED
@@ -262,7 +262,7 @@ async def test_clean_tool_certificate_allows_normal_critic_approval(
     runtime_refs.set_supervisor_tool_gateway(gateway)
     worker = _BrokerCallingWorker()
     critic = FakeCriticRunner(_make_approve_verdict())
-    kontrollierer = _make_kontrollierer(
+    controller = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
@@ -270,7 +270,7 @@ async def test_clean_tool_certificate_allows_normal_critic_approval(
     )
     mission_id = await manager.dispatch(prompt="Perform an external action")
 
-    state = await kontrollierer.run_mission(mission_id)
+    state = await controller.run_mission(mission_id)
 
     assert state == MissionState.APPROVED
     assert len(critic.calls) == 1
@@ -283,7 +283,7 @@ async def test_cancelled_state_wins_without_a_late_approved_event(
     tmp_path: Path,
 ) -> None:
     critic = FakeCriticRunner(_make_approve_verdict())
-    kontrollierer = _make_kontrollierer(
+    controller = _make_controller(
         manager=manager,
         tmp_path=tmp_path,
         critic=critic,
@@ -301,7 +301,7 @@ async def test_cancelled_state_wins_without_a_late_approved_event(
         expected_output="artifact",
     )
 
-    await kontrollierer._approve_mission(mission_id, plan)
+    await controller._approve_mission(mission_id, plan)
 
     view = await manager.mission(mission_id)
     assert view is not None and view.state == MissionState.CANCELLED

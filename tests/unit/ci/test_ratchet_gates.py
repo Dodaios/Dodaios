@@ -185,3 +185,57 @@ def test_touched_only_judges_changed_files(tmp_path, monkeypatch, capsys) -> Non
     assert "touched.py" in capsys.readouterr().out
     # Without a base the whole tree is judged.
     assert r.run("t", scan, "x.json", "u", "rule", "fix", []) == 1
+
+
+def _tree_with(tmp_path, monkeypatch, files: dict[str, bytes]):
+    r = _load("_ratchet")
+    monkeypatch.setattr(r, "REPO", tmp_path)
+    for name, data in files.items():
+        path = tmp_path / "dodaios" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return r
+
+
+def test_parse_accepts_a_bom(tmp_path, monkeypatch) -> None:
+    r = _tree_with(tmp_path, monkeypatch, {"bom.py": b"\xef\xbb\xbfdef f():\n    return 1\n"})
+    assert r.parse(tmp_path / "dodaios" / "bom.py") is not None
+
+
+def test_parse_names_a_file_it_cannot_parse(tmp_path, monkeypatch) -> None:
+    import pytest
+
+    bad = {
+        "syntax.py": b"def f(:\n",
+        "nul.py": b"x = 1\x00\n",
+    }
+    r = _tree_with(tmp_path, monkeypatch, bad)
+    for name in bad:
+        with pytest.raises(RuntimeError, match=f"dodaios/{name} cannot be parsed"):
+            r.parse(tmp_path / "dodaios" / name)
+
+
+def test_function_size_gate_fails_loudly_on_an_unparsable_file(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    _tree_with(tmp_path, monkeypatch, {"ok.py": b"x = 1\n", "broken.py": b"def f(:\n"})
+    gate = _load("check_function_size")
+    assert gate.main(["--all"]) == 2
+    err = capsys.readouterr().err
+    assert "dodaios/broken.py cannot be parsed" in err
+
+
+def test_function_size_gate_counts_a_big_function_in_a_bom_file(tmp_path, monkeypatch) -> None:
+    body = "def big():\n" + "    pass\n" * 300
+    _tree_with(tmp_path, monkeypatch, {"big.py": b"\xef\xbb\xbf" + body.encode()})
+    gate = _load("check_function_size")
+    assert gate.scan()["dodaios/big.py::big"] == 301
+
+
+def test_broad_except_gate_fails_loudly_on_an_unparsable_file(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    _tree_with(tmp_path, monkeypatch, {"broken.py": b"try:\n"})
+    gate = _load("check_broad_except")
+    assert gate.main(["--all"]) == 2
+    assert "dodaios/broken.py cannot be parsed" in capsys.readouterr().err

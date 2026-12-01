@@ -1,6 +1,6 @@
-"""Deliverable-summary builder for the Kontrollierer's voice readback.
+"""Deliverable-summary builder for the Controller's voice readback.
 
-After a mission completes successfully the Kontrollierer publishes a
+After a mission completes successfully the Controller publishes a
 ``MissionApproved`` event whose ``summary_de`` is spoken to the user. For
 read-only / informational tasks the worker's plain-text answer is already the
 right thing to say. For CODE tasks (tasks that produce file changes) the
@@ -10,7 +10,7 @@ heard a confirmation but had no idea WHERE the generated file landed.
 Live regression 2026-05-26: two real HTML deliverables existed on disk that
 day (``Personal-Jarvis-Landing.html`` 33 KB, ``werbung.html`` 14 KB) and the
 user heard about neither. This helper scans the archive directory laid down by
-:func:`Kontrollierer._archive_task_artifacts` and produces a TTS-friendly
+:func:`Controller._archive_task_artifacts` and produces a TTS-friendly
 German sentence that names the file(s) so the user can act on them.
 
 Archive layout the helper reads:
@@ -37,10 +37,9 @@ import unicodedata
 from pathlib import Path
 from typing import Final
 
-from dodaios.i18n import catalog as i18n_catalog
-
 from dodaios.core.branding import DELIVERABLES_DIR_NAME, LEGACY_DELIVERABLES_DIR_NAMES
 from dodaios.core.identity_boot import resolve_named_dir
+from dodaios.i18n import catalog as i18n_catalog
 
 from ..stream_evidence import clean_request_body
 from .deliverable_paths import is_nondeliverable_scratch
@@ -143,7 +142,7 @@ def build_deliverable_summary(mission_dir: Path, *, language: str = "en") -> str
         * 2..3 files:       ``"Fertig. <n> Dateien gespeichert: A, B."``
         * 4+ files:         ``"Fertig. <n> Dateien gespeichert."``
 
-        Caller (``Kontrollierer._approve_mission``) ``or``-fallbacks to
+        Caller (``Controller._approve_mission``) ``or``-fallbacks to
         ``"Mission abgeschlossen."`` / ``"Mission completed."`` when empty.
     """
     tasks_root = mission_dir / "tasks"

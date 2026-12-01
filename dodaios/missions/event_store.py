@@ -233,7 +233,7 @@ class MissionEventStore:
     ) -> tuple[str, str, str, int, float] | None:
         """Returns `(prompt, state, language, iteration, cost_usd)` or None.
 
-        Convenience API for the Kontrollierer orchestrator (needs everything at once).
+        Convenience API for the Controller orchestrator (needs everything at once).
         The existing `get_mission_state()` remains unchanged — no breaking change.
         """
         cur = await self.conn.execute(
