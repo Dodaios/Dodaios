@@ -97,3 +97,41 @@ def test_the_prompts_leave_room_for_tools_and_history_on_small_wires():
     wire = _wire()
     prompts = wire["instructions"] + wire["delegation"]["responses"]["instructions"]
     assert len(prompts.encode("utf-8")) < 20_000
+
+
+def test_every_live_engine_is_told_how_to_talk():
+    from dodaios.live.coordination import CALL_MANNER
+
+    assert CALL_MANNER in conversation_rules("the backend")
+    assert CALL_MANNER in conversation_rules("your tools")
+    for behaviour in (
+        "no recap of earlier talk and no menu",
+        "Answer what was asked in your first sentence",
+        "never a tally of everything you can see",
+        "gets a fresh look before you answer",
+        "requested until a receipt says it runs",
+        "never the internal error text",
+        "never ask whether to continue, wait or go deeper",
+    ):
+        assert behaviour in CALL_MANNER, behaviour
+
+
+def test_one_misheard_utterance_does_not_move_the_call_to_another_language():
+    from dodaios.live.coordination import LANGUAGE_RULE_AUTO
+
+    wire = LiveConfig(configured=True, backend_model="chosen-model").session_config(
+        language="auto", tools=[]
+    )
+    assert LANGUAGE_RULE_AUTO in wire["instructions"]
+    assert "does not change it" in LANGUAGE_RULE_AUTO
+    assert "LANGUAGE_RULE_AUTO" in inspect.getsource(native.NativeLiveVoiceSession)
+    # A pinned language still wins over the rule.
+    assert LANGUAGE_RULE_AUTO not in _wire()["instructions"]
+
+
+def test_the_executing_model_answers_the_question_not_the_status_board():
+    from dodaios.live.coordination import SPOKEN_RESULT_RULE
+
+    backend = _wire()["delegation"]["responses"]["instructions"]
+    assert SPOKEN_RESULT_RULE in backend
+    assert "not everything a tool returned" in SPOKEN_RESULT_RULE
