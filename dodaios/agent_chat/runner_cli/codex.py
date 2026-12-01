@@ -110,6 +110,38 @@ def codex_effort(model: str, effort: str) -> str:
     return effort
 
 
+def _parse_codex_review(prompt: str) -> tuple[list[str], str] | None:
+    """Split ``/review [args]`` into ``codex exec review`` flags and optional prompt."""
+    stripped = prompt.lstrip()
+    if not stripped.startswith("/"):
+        return None
+    parts = stripped.split(None, 1)
+    if parts[0].lower() != "/review":
+        return None
+    rest = parts[1].strip() if len(parts) > 1 else ""
+    if not rest:
+        return ["--uncommitted"], ""
+    tokens = rest.split()
+    flags: list[str] = []
+    prompt_parts: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--uncommitted":
+            flags.append(tok)
+            i += 1
+        elif tok in {"--base", "--commit", "--title"} and i + 1 < len(tokens):
+            flags.extend([tok, tokens[i + 1]])
+            i += 2
+        else:
+            prompt_parts.append(tok)
+            i += 1
+    custom = " ".join(prompt_parts).strip()
+    if not flags and not custom:
+        flags = ["--uncommitted"]
+    return flags, custom
+
+
 def plan_codex(
     *,
     prompt: str,
@@ -121,6 +153,30 @@ def plan_codex(
     identity: dodaios_harness.Identity | None = None,
 ) -> CliPlan:
     mode = normalize_permission("codex-cli", permission_mode)
+    review = _parse_codex_review(prompt) if identity is None else None
+    if review is not None:
+        review_flags, review_prompt = review
+        base = _rc.codex_argv_prefix()
+        argv = [*base, "exec", "review", "--json", "--skip-git-repo-check"]
+        if model:
+            effort = codex_effort(model, effort)
+        if effort:
+            argv += ["-c", f"model_reasoning_effort={effort}"]
+        argv += ["-c", "model_reasoning_summary=detailed"]
+        if model:
+            argv += ["--model", model]
+        argv += review_flags
+        stdin_text: str | None = None
+        if review_prompt:
+            argv += ["-"]
+            stdin_text = review_prompt
+        return CliPlan(
+            argv,
+            dodaios_harness.apply_env(_rc._account_env("codex")),
+            stdin_text,
+            "codex",
+            resume,
+        )
     # Codex reads the prompt from stdin, which has no length limit: the
     # identity rides in front of it on a fresh conversation. (Its
     # ``model_instructions_file`` REPLACES the CLI's own instructions rather
@@ -184,7 +240,8 @@ def plan_codex(
     if model:
         argv += ["--model", model]
     argv += ["-"]  # prompt on stdin
-    text = _PLAN_PREAMBLE + prompt if mode == "plan" else prompt
+    is_slash = prompt.lstrip().startswith("/")
+    text = _PLAN_PREAMBLE + prompt if mode == "plan" and not is_slash else prompt
     return CliPlan(
         argv, dodaios_harness.apply_env(_rc._account_env("codex")), text, "codex", resume
     )
@@ -585,3 +642,78 @@ async def _deliver_codex_images(
             )
         )
     return True
+
+
+def _existing_dir(cwd: Path | None) -> str | None:
+    return str(cwd) if cwd and cwd.is_dir() else None
+
+
+async def compact_codex_thread(
+    thread_id: str, cwd: Path | None = None, *, timeout_s: float = 45.0
+) -> tuple[bool, str]:
+    """Compact a Codex conversation via ``codex app-server`` ``thread/compact/start``."""
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    try:
+        base = _rc.codex_argv_prefix()
+    except CliUnavailable as exc:
+        log.debug("agent chat: codex compact skipped (%s)", exc)
+        return False, str(exc)
+    env = dodaios_harness.apply_env(_rc._account_env("codex"))
+    work = _existing_dir(cwd)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *base,
+            "app-server",
+            env=env,
+            cwd=work,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            limit=4 * 1024 * 1024,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+    except OSError as exc:
+        log.debug("agent chat: codex app-server launch failed (%s)", exc)
+        return False, str(exc)
+    assert proc.stdin is not None and proc.stdout is not None
+
+    async def send(payload: dict[str, Any]) -> None:
+        assert proc.stdin is not None
+        proc.stdin.write((json.dumps(payload) + "\n").encode("utf-8"))
+        await proc.stdin.drain()
+
+    async def call(request_id: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        await send({"id": request_id, "method": method, "params": params})
+        assert proc.stdout is not None
+        while True:
+            line = await proc.stdout.readline()
+            if not line:
+                raise ValueError("Codex app-server ended before replying")
+            reply = json.loads(line.decode("utf-8", errors="replace"))
+            if not isinstance(reply, dict) or reply.get("id") != request_id:
+                continue
+            if "error" in reply:
+                err = reply["error"]
+                msg = err.get("message") if isinstance(err, dict) else str(err)
+                raise ValueError(msg or "Codex app-server rejected the request")
+            result = reply.get("result")
+            return result if isinstance(result, dict) else {}
+
+    try:
+        async with asyncio.timeout(timeout_s):
+            await call(1, "initialize", {"clientInfo": {"name": "dodaios", "version": "1.0.0"}})
+            await send({"method": "initialized"})
+            await call(2, "thread/compact/start", {"threadId": thread_id})
+        return True, "Conversation compacted."
+    except (TimeoutError, ValueError, OSError) as exc:
+        log.debug("agent chat: codex compact failed: %s", exc)
+        return False, str(exc) or "Codex app-server did not complete compaction."
+    finally:
+        if proc.returncode is None:
+            proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+            except TimeoutError:
+                log.debug("agent chat: codex app-server did not exit after terminate; killing")
+                proc.kill()

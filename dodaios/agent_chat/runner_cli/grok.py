@@ -236,3 +236,82 @@ def _read_grok_models_file() -> list[dict[str, Any]] | None:
         return None
     rows = [row for row in map(_cached_model_row, entries) if row is not None]
     return rows or None
+
+
+def _extract_grok_entries(
+    raw: Any, *, prefix: str, skip_non_invocable: bool = False
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for entry in raw or []:
+        if not isinstance(entry, dict):
+            continue
+        if skip_non_invocable and entry.get("userInvocable") is False:
+            continue
+        name = str(entry.get("name") or "").strip().lstrip(prefix)
+        if name:
+            out.append({"name": name, "description": str(entry.get("description") or "").strip()})
+    return out
+
+
+def read_grok_inspect(
+    folder: Path | None = None, *, timeout_s: float = 10.0
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """Ask ``grok inspect --json`` for this folder's user-invocable skills and agents.
+
+    Runs locally with no model call (under a second). Returns ``(skills, agents)``
+    where each row is ``{"name", "description"}``, or ``None`` when the CLI is
+    unavailable or returns invalid output so callers fall back to disk.
+    """
+    try:
+        argv = [*_rc.grok_argv_prefix(), "--no-auto-update", "inspect", "--json"]
+    except CliUnavailable as exc:
+        log.debug("agent chat: grok inspect skipped (%s)", exc)
+        return None
+    env = dodaios_harness.apply_env(_rc._account_env("grok-build"))
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    cwd = str(folder) if folder and folder.is_dir() else None
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            timeout=timeout_s,
+            env=env,
+            cwd=cwd,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.debug("agent chat: grok inspect unavailable (%s)", type(exc).__name__)
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        data = json.loads(proc.stdout.decode("utf-8", errors="replace"))
+    except ValueError as exc:
+        log.debug("agent chat: grok inspect returned invalid JSON (%s)", exc)
+        return None
+    if not isinstance(data, dict):
+        return None
+    skills = _extract_grok_entries(data.get("skills"), prefix="/", skip_non_invocable=True)
+    agents = _extract_grok_entries(data.get("agents"), prefix="@")
+    return skills, agents
+
+
+def read_grok_usage(folder: Path | None = None, *, timeout_s: float = 10.0) -> str:
+    """Run ``grok usage`` read-only and return its plain-text summary."""
+    argv = [*_rc.grok_argv_prefix(), "--no-auto-update", "usage"]
+    env = dodaios_harness.apply_env(_rc._account_env("grok-build"))
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    cwd = str(folder) if folder and folder.is_dir() else None
+    proc = subprocess.run(
+        argv,
+        capture_output=True,
+        timeout=timeout_s,
+        env=env,
+        cwd=cwd,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+    out = proc.stdout.decode("utf-8", errors="replace").strip()
+    err = proc.stderr.decode("utf-8", errors="replace").strip()
+    if proc.returncode != 0 and not out:
+        return err or f"grok usage exited with status {proc.returncode}."
+    return out or err or "No usage data returned."

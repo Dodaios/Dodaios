@@ -661,6 +661,12 @@ async def _drive_cli(
         # A planner does not know the turn it plans for.
         state.turn_id = state.turn_id or handle.turn_id
         state.run = run_tag(proc)
+        if state.on_commands is None:
+            from dodaios.agent_chat import typeahead as _typeahead
+
+            state.on_commands = lambda cmds, _r=runner, _cwd=handle.session.cwd: (
+                _typeahead.remember_cli_commands(_r, _cwd, cmds)
+            )
     else:
         make_state, translate = _SHAPES[plan.shape]
         state = make_state(handle.turn_id, vendor_session)

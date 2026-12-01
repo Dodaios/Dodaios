@@ -1239,7 +1239,7 @@ function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTur
     if (isModelFallback(item)) return <ModelFallbackLine item={item} />;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;
     if (item.kind === CONVERSATION_CLEARED) return <ClearedLine />;
-    return <p className="text-center text-xs text-muted-foreground">{item.agentName ? `${item.agentName}: ` : ""}{item.text}</p>;
+    return <p data-testid={item.kind === "thread_command" && item.text.includes("\n") ? "thread-command-notice" : undefined} className={item.kind === "thread_command" && item.text.includes("\n") ? "overflow-x-auto whitespace-pre-wrap rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 font-mono text-xs leading-5 text-foreground/90" : "text-center text-xs text-muted-foreground"}>{item.agentName ? `${item.agentName}: ` : ""}{item.text}</p>;
   }
   return <div className="rounded-xl border border-border px-3 py-2 text-sm">
     <p className="mb-1 text-xs text-muted-foreground">Message from {item.message.sender_name}</p>

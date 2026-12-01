@@ -78,7 +78,8 @@ def plan_kimi(
         # Long form on purpose: the two Kimi generations disagree on the short
         # flag (``agent_sessions``).
         argv += ["--session", resume]
-    text = _PLAN_PREAMBLE + prompt if mode == "plan" else prompt
+    is_slash = prompt.lstrip().startswith("/")
+    text = _PLAN_PREAMBLE + prompt if mode == "plan" and not is_slash else prompt
     argv += ["--prompt", _argv_prompt(argv, text)]
     env = _rc._registry_env("kimi", _rc._account_env("kimi"))
     return CliPlan(
