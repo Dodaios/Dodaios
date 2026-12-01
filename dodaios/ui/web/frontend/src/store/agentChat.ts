@@ -221,8 +221,7 @@ export interface AgentChatStore {
   locks?: Partial<Record<"provider" | "model" | "effort" | "permissionMode", string>>;
 
   loadCatalog: () => Promise<void>;
-  /** Read the catalog again unless it was just read: a model picker was opened. */
-  refreshCatalog: () => void;
+  refreshCatalog: () => void; // a picker was opened: `loadCatalog`, unless it just ran
   loadSessions: () => Promise<void>;
   loadModels: (providerId: string) => Promise<void>;
   providerOptions: () => ProviderOption[];
