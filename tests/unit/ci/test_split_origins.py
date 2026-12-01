@@ -72,13 +72,6 @@ def test_every_mapped_path_and_origin_exists() -> None:
     assert _split_origins.missing_entries(ROOT) == []
 
 
-def test_only_a_not_yet_merged_entry_may_be_absent() -> None:
-    absent = {key for key in _split_origins.ORIGINS if not (ROOT / key).exists()}
-    assert absent <= _split_origins.NOT_MERGED_YET
-    # an entry whose pull request is in must be dropped from NOT_MERGED_YET
-    assert {k for k in _split_origins.NOT_MERGED_YET if (ROOT / k).exists()} == set()
-
-
 def test_a_missing_mapped_path_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(_split_origins.ORIGINS, "dodaios/a/part.py", "dodaios/a/whole.py")
     gone = _split_origins.missing_entries(tmp_path)

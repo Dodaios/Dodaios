@@ -31,10 +31,6 @@ ORIGINS: dict[str, str] = {
     "dodaios/cu/loop_steps.py": "dodaios/cu/engine.py",
 }
 
-#: Listed paths that may be absent because the pull request that adds them is not merged yet.
-#: Remove an entry once its pull request is in; never add one for any other reason.
-NOT_MERGED_YET: frozenset[str] = frozenset({"dodaios/cu/loop_steps.py"})  # #2108
-
 
 def _norm(path: str) -> str:
     return path.strip().replace("\\", "/")
@@ -67,12 +63,12 @@ def with_origins(paths: Iterable[str], repo: Path = REPO) -> list[str]:
 
 
 def missing_entries(repo: Path = REPO) -> list[str]:
-    """Mapped paths or origins that do not exist (apart from a not-yet-merged pull request)."""
+    """Mapped paths or origins that do not exist."""
     gone: list[str] = []
     for key, origin in ORIGINS.items():
         target = repo / key
         exists = target.is_dir() if key.endswith("/") else target.is_file()
-        if not exists and key not in NOT_MERGED_YET:
+        if not exists:
             gone.append(key)
         if not (repo / origin).is_file():
             gone.append(origin)
