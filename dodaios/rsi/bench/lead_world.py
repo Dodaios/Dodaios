@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from dodaios.core.paths import replay_workspace_dir
-from dodaios.core.process_utils import child_argv, child_creationflags
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.rsi.budget import CEILING_CALLS, REPLAY_CALLS, Budget, plan_usage
 
 from . import brief_world
@@ -149,7 +149,7 @@ CLIS: Final[dict[str, LeadCli]] = {
 def _version(prefix: list[str], env: dict[str, str]) -> str:
     try:
         done = subprocess.run(  # noqa: S603 - the CLI's own argv
-            child_argv([*prefix, "--version"], background=True),
+            [*prefix, "--version"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -157,7 +157,7 @@ def _version(prefix: list[str], env: dict[str, str]) -> str:
             timeout=30,
             env=env,
             check=False,
-            creationflags=child_creationflags(background=True),
+            creationflags=NO_WINDOW_CREATIONFLAGS,  # normal priority, as the replay
         )
     except (OSError, subprocess.SubprocessError):  # a version we cannot read is named as such
         return "unknown"

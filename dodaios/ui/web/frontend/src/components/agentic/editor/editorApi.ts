@@ -1,6 +1,7 @@
 /** The code editor's file reads and writes against an open workspace. */
 
 import { fill, translate } from "@/i18n";
+import type { WorkspaceFileItem } from "@/lib/agenticIdeApi";
 
 /** A Python codec name: utf-8, utf-8-sig, utf-16-le, cp1252, … (see encodings.ts). */
 export type TextEncoding = string;
@@ -85,15 +86,24 @@ export function isOutsidePath(path: string): boolean {
  * the workspace. Answers the path the editor names it by (relative inside
  * the workspace, absolute outside) and whether it is a file or a folder.
  */
+export interface OpenedPath {
+  path: string;
+  kind: "file" | "directory";
+  entries?: WorkspaceFileItem[];
+  truncated?: boolean;
+  error?: string | null;
+}
+
 export async function openOutsideFile(
   workspaceId: string,
   printed: string,
-): Promise<{ path: string; kind: "file" | "directory" }> {
-  const answer = await send<{ path: string; kind?: "file" | "directory" }>(
+  browseDirectory = false,
+): Promise<OpenedPath> {
+  const answer = await send<Omit<OpenedPath, "kind"> & { kind?: OpenedPath["kind"] }>(
     `${base(workspaceId)}/outside-files`,
-    json("POST", { path: printed }),
+    json("POST", browseDirectory ? { path: printed, browse_directory: true } : { path: printed }),
   );
-  return { path: answer.path, kind: answer.kind ?? "file" };
+  return { ...answer, kind: answer.kind ?? "file" };
 }
 
 /** `encoding` forces how the bytes are read ("Reopen with encoding"). */
