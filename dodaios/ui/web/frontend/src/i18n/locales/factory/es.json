@@ -161,6 +161,7 @@
       "sent_to": "Enviado a #{code}.",
       "new": {
         "agents": "Quién trabaja en ello",
+        "agents_loading": "Leyendo los agentes de programación…",
         "no_agents": "No hay ningún agente de programación configurado.",
         "folder": "Carpeta",
         "other_folder": "Otra carpeta",
