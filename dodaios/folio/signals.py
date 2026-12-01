@@ -44,9 +44,9 @@ async def team_talk(name: str, *, search: Any = None) -> list[str]:
         return []
     try:
         if search is None:
-            from dodaios.plugins.tool.slack_rest import SlackRestTool, _default_token_provider
+            from dodaios.plugins.tool.slack_rest import SlackRestTool, is_connected
 
-            if not _default_token_provider():
+            if not is_connected():
                 return []
             search = SlackRestTool().search_messages
         found = await search(query=f'"{name}"', limit=MAX_MESSAGES)

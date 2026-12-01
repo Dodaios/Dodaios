@@ -5,10 +5,13 @@ the safety layer may still be initializing. Eagerly importing the dispatcher,
 manager, and tool loop here creates a safety/config/brain cycle, so public
 objects are resolved only when callers request them.
 """
+
 from __future__ import annotations
 
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from dodaios import lazy_attr, lazy_names
 
 __all__ = [
     "BrainDispatcher",
@@ -20,6 +23,22 @@ __all__ = [
     "ToolUseLoop",
     "aggregate",
     "tee_text",
+    "BackgroundDeferred",
+    "DroppedItem",
+    "HARNESS_NAME",
+    "LOCAL_PROVIDERS",
+    "UNREACHABLE",
+    "agent_brand",
+    "calculate_cost_usd",
+    "classify_provider_error",
+    "get_tier_default_model",
+    "is_hidden_alias",
+    "resolve_assistant_name",
+    "resolve_rates",
+    "resolve_subscription_brain",
+    "same_model",
+    "scrub_for_voice",
+    "server_root",
 ]
 
 _EXPORTS: dict[str, tuple[str, str]] = {
@@ -38,8 +57,46 @@ _EXPORTS: dict[str, tuple[str, str]] = {
 def __getattr__(name: str) -> Any:
     target = _EXPORTS.get(name)
     if target is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        return lazy_attr(__name__, _LAZY, name)
     module_name, attribute = target
     value = getattr(import_module(module_name, __name__), attribute)
     globals()[name] = value
     return value
+
+
+if TYPE_CHECKING:
+    from dodaios.brain.app_control import LOCAL_PROVIDERS
+    from dodaios.brain.assistant_name import agent_brand, resolve_assistant_name
+    from dodaios.brain.background_policy import BackgroundDeferred
+    from dodaios.brain.cost import calculate_cost_usd, resolve_rates
+    from dodaios.brain.drop_context import DroppedItem
+    from dodaios.brain.local_action_gate import HARNESS_NAME
+    from dodaios.brain.manager import get_tier_default_model
+    from dodaios.brain.ollama_inventory import is_hidden_alias, same_model
+    from dodaios.brain.ollama_pull import server_root
+    from dodaios.brain.output_filter import scrub_for_voice
+    from dodaios.brain.provider_test import UNREACHABLE, classify_provider_error
+    from dodaios.brain.resolver import resolve_subscription_brain
+
+_LAZY: dict[str, str] = {
+    "BackgroundDeferred": "background_policy",
+    "DroppedItem": "drop_context",
+    "HARNESS_NAME": "local_action_gate",
+    "LOCAL_PROVIDERS": "app_control",
+    "UNREACHABLE": "provider_test",
+    "agent_brand": "assistant_name",
+    "calculate_cost_usd": "cost",
+    "classify_provider_error": "provider_test",
+    "get_tier_default_model": "manager",
+    "is_hidden_alias": "ollama_inventory",
+    "resolve_assistant_name": "assistant_name",
+    "resolve_rates": "cost",
+    "resolve_subscription_brain": "resolver",
+    "same_model": "ollama_inventory",
+    "scrub_for_voice": "output_filter",
+    "server_root": "ollama_pull",
+}
+
+
+def __dir__() -> list[str]:
+    return sorted({*lazy_names(__name__, _LAZY), *_EXPORTS})

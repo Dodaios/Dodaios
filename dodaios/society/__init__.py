@@ -25,4 +25,63 @@ is the scheduler's privilege.
 
 from __future__ import annotations
 
-__all__: list[str] = []
+from typing import TYPE_CHECKING, Any
+
+from dodaios import lazy_attr, lazy_names
+
+__all__ = [
+    "LEAD_AGENT_ID",
+    "MsgType",
+    "RosterError",
+    "agent_id_of",
+    "build_task_spec",
+    "create_routine",
+    "current_runtime",
+    "current_vault",
+    "is_agent_routine",
+    "is_routine_session",
+    "last_turn",
+    "manage_routine",
+    "open_plan",
+    "open_question",
+]
+
+if TYPE_CHECKING:
+    from dodaios.society.coding_threads import last_turn, open_plan, open_question
+    from dodaios.society.credentials import current_vault
+    from dodaios.society.events import MsgType
+    from dodaios.society.roster import LEAD_AGENT_ID, RosterError
+    from dodaios.society.routine_runner import is_routine_session
+    from dodaios.society.routines import (
+        build_task_spec,
+        create_routine,
+        is_agent_routine,
+        manage_routine,
+    )
+    from dodaios.society.runtime import current_runtime
+    from dodaios.society.surface import agent_id_of
+
+_LAZY: dict[str, str] = {
+    "LEAD_AGENT_ID": "roster",
+    "MsgType": "events",
+    "RosterError": "roster",
+    "agent_id_of": "surface",
+    "build_task_spec": "routines",
+    "create_routine": "routines",
+    "current_runtime": "runtime",
+    "current_vault": "credentials",
+    "is_agent_routine": "routines",
+    "is_routine_session": "routine_runner",
+    "last_turn": "coding_threads",
+    "manage_routine": "routines",
+    "open_plan": "coding_threads",
+    "open_question": "coding_threads",
+}
+
+
+def __getattr__(name: str) -> Any:
+    return lazy_attr(__name__, _LAZY, name)
+
+
+def __dir__() -> list[str]:
+    return lazy_names(__name__, _LAZY)

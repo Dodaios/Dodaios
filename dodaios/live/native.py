@@ -20,6 +20,7 @@ from dodaios.core.runtime_refs import get_supervisor_tool_gateway
 from dodaios.core.tool_budget import VOICE_TOOL_BUDGET_S
 from dodaios.cu.direct import COMPUTER_CONTROL_RULES
 from dodaios.live.coordination import (
+    LANGUAGE_RULE_AUTO,
     NAMED_TOOLS,
     ON_SCREEN_RULE,
     TEAM_TALK_RULE,
@@ -238,7 +239,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             model = getattr(settings, "model", "") or ""
             self._active_model = model
             language_rule = (
-                "Use the user's language and follow explicit language changes. "
+                LANGUAGE_RULE_AUTO
                 if getattr(self._config.brain, "reply_language", "auto") == "auto"
                 else f"Speak {self._language}. "
             )

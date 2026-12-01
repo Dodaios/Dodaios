@@ -1522,7 +1522,8 @@ class Terminal:
         reading is the same one the grid's badge uses (:mod:`.activity`), so a
         pane cannot say "working" in one place and "done" in the other.
         """
-        reading = self.reading()
+        from .task_state import row_activity
+
         return {
             "key": self.key,
             # The pane's LIFETIME id, not its call-sign: T1 is handed on to a
@@ -1535,9 +1536,7 @@ class Terminal:
             "accepts_prompts": accepts_prompts(self.agent),
             "status": self.status,
             "exit_code": self.exit_code,
-            "activity": reading.activity,
-            "activity_since": reading.since,
-            "worked": has_work_behind_it(self),
+            **row_activity(self),
             "started_at": self.started_at,
             "last_output_at": self.last_output_at,
             # The opening of what was last asked of it — the closest thing a
