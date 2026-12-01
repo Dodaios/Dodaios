@@ -77,7 +77,8 @@ Kinds (``payload`` keys in brackets):
 ``turn_finished``      [turn_id, status, duration_ms, usage, error, cost_usd]
                         status: done | cancelled | error
 ``session_updated``    [title?, provider?, model?, effort?, cwd?, permission_mode?,
-                        build_mode?]
+                        build_mode?, reported?] — ``reported``: the CLI named the model it
+                        already runs on (``thread_model.py``); the thread did not switch
 ``conversation_cleared`` []                            — ``/clear`` in a coding thread: the
                         conversation starts over here. The events before it stay stored,
                         but no reader gets them any more (``store.list_events``), and the

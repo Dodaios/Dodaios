@@ -1,6 +1,6 @@
 """AU-11 — a dispatched mission with nobody to run it must still reach the user.
 
-The tool creates the mission, finds no Kontrollierer, and used to return after
+The tool creates the mission, finds no Controller, and used to return after
 a bare ``log.warning``. By then the user had already heard the spoken
 acknowledgement, so the promise stood and the answer never came: the mission
 sat PENDING until the next app start quietly marked it crash-recovered.
@@ -53,14 +53,14 @@ async def _drain() -> None:
     await asyncio.sleep(0.05)
 
 
-async def test_missing_kontrollierer_publishes_a_failed_completion() -> None:
+async def test_missing_controller_publishes_a_failed_completion() -> None:
     bus = EventBus()
     seen: list[JarvisAgentBackgroundCompleted] = []
     bus.subscribe(JarvisAgentBackgroundCompleted, seen.append)
 
     manager = _FakeMissionManager()
     tool = SpawnWorkerTool(
-        bus=bus, manager=manager, kontrollierer=None, announcer=_FakeAnnouncer()
+        bus=bus, manager=manager, controller=None, announcer=_FakeAnnouncer()
     )
 
     result = await tool.execute(
@@ -90,7 +90,7 @@ async def test_the_reason_is_plain_language_in_the_turn_language() -> None:
         tool = SpawnWorkerTool(
             bus=bus,
             manager=_FakeMissionManager(),
-            kontrollierer=None,
+            controller=None,
             announcer=_FakeAnnouncer(),
         )
         await tool.execute(

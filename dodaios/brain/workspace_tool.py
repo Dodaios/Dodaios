@@ -346,6 +346,7 @@ class WorkspaceOrchestrationTool:
 
         token = current_delegation_origin.set(origin_metadata(
             language=str(ctx.config.get("output_language") or ""),
+            voice_call_id=str(ctx.config.get("live_session_id") or ""),
         ))
         try:
             result = await self.gateway.run(

@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     pass
 
 from dodaios import __version__
+from dodaios.codex_auth import OPENAI_BILLING_ENV_NAMES
 from dodaios.core.branding import PRODUCT_NAME
 from dodaios.core.process_tree import ProcessTree, make_process_tree
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
@@ -332,19 +333,7 @@ _OFFICIAL_CHATGPT_BASE: Final = "https://chatgpt.com/backend-api/"
 _OFFICIAL_CHATGPT_CODEX_BASE: Final = "https://chatgpt.com/backend-api/codex"
 _MISSING = object()
 
-# A ChatGPT-authenticated Codex process must not inherit any OpenAI key that
-# could make the CLI select a usage-billed path.  Include Jarvis's per-feature
-# aliases as well as historical Codex aliases seen in existing installations.
-_OPENAI_BILLING_ENV_NAMES: Final = frozenset(
-    {
-        "CODEX_API_KEY",
-        "CODEX_OPENAI_API_KEY",
-        "JARVIS_AGENT_OPENAI_API_KEY",
-        "JARVIS_REALTIME_OPENAI_API_KEY",
-        "LOCAL_OPENAI_API_KEY",
-        "OPENAI_API_KEY",
-    }
-)
+_OPENAI_BILLING_ENV_NAMES: Final = OPENAI_BILLING_ENV_NAMES
 
 _DECLINE_REQUEST_METHODS: Final = frozenset(
     {

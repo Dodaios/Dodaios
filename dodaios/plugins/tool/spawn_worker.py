@@ -3,7 +3,7 @@
 Welle-4-Migration: vorher ``SpawnSubJarvisTool`` mit eigenem
 ``SubJarvisManager``. Sub-Jarvis-Tier wurde durch Jarvis-Agent-Bridge ersetzt
 (siehe docs/jarvis-agents-bridge.md §11). Das Tool dispatched jetzt eine Mission
-an den ``MissionManager`` aus ``dodaios.missions.manager``; der Kontrollierer
+an den ``MissionManager`` aus ``dodaios.missions.manager``; der Controller
 + Worker uebernehmen Worktree-Setup, Subprocess-Spawn (Jarvis-Agent-Bridge in
 ``dodaios/missions/worker_runtime/``) und Voice-Readback.
 
@@ -14,7 +14,7 @@ Ablauf (Fire-and-Forget):
     1. ``JarvisAgentAnnouncement`` auf den Bus publishen fuer UI/Telemetry.
     2. ``MissionManager.dispatch(prompt=<utterance>, ...)`` Background-
        Task anstossen — Mission-Manager erzeugt PENDING-Mission, der
-       Kontrollierer pickt sie auf und scheduled einen Worker.
+       Controller pickt sie auf und scheduled einen Worker.
     3. Tool-Call kehrt SOFORT mit leerem Output zurueck. Der Router-Brain
        ist sofort wieder frei fuer neue User-Utterances.
     4. Wenn die Mission im Hintergrund fertig ist, publisht der Voice-
@@ -74,11 +74,11 @@ def _readback_lang(turn_language: str | None) -> str:
 # docs/jarvis-agents-bridge.md and the regression in
 # tests/integration/test_worker_lazy_bootstrap.py.
 MissionManagerResolver = Callable[[], "MissionManager | None"]
-# Same lazy-resolver pattern for the Kontrollierer (mission orchestrator).
-# The Kontrollierer is what actually executes a mission after dispatch.
+# Same lazy-resolver pattern for the Controller (mission orchestrator).
+# The Controller is what actually executes a mission after dispatch.
 # Without it the voice path persists a PENDING mission but never triggers
 # run_mission, so the user hears nothing (BUG-016).
-KontrollierersResolver = Callable[[], "Any | None"]
+ControllersResolver = Callable[[], "Any | None"]
 
 
 # Per-tool spawn cooldown. After a dispatched spawn, subsequent ``execute``
@@ -389,8 +389,8 @@ class SpawnWorkerTool:
         bus: EventBus,
         manager: MissionManager | None = None,
         manager_resolver: MissionManagerResolver | None = None,
-        kontrollierer: Any | None = None,
-        kontrollierer_resolver: KontrollierersResolver | None = None,
+        controller: Any | None = None,
+        controller_resolver: ControllersResolver | None = None,
         announcer: Any | None = None,
         agent_brand: str | None = None,
     ) -> None:
@@ -401,9 +401,9 @@ class SpawnWorkerTool:
         and exists because the Mission stack bootstraps after the BrainManager
         is built. ``manager`` is kept for tests that inject a fake directly.
 
-        ``kontrollierer`` / ``kontrollierer_resolver`` are optional. When
+        ``controller`` / ``controller_resolver`` are optional. When
         present, the background dispatch will call ``run_mission`` on the
-        kontrollierer after persisting the mission. Without them the
+        controller after persisting the mission. Without them the
         mission stays in PENDING — the legacy behaviour kept for tests
         that don't care about execution.
 
@@ -424,8 +424,8 @@ class SpawnWorkerTool:
         self._bus = bus
         self._manager = manager
         self._manager_resolver = manager_resolver
-        self._kontrollierer = kontrollierer
-        self._kontrollierer_resolver = kontrollierer_resolver
+        self._controller = controller
+        self._controller_resolver = controller_resolver
         self._announcer = (
             announcer if announcer is not None else SpawnAnnouncementComposer()
         )
@@ -490,12 +490,12 @@ class SpawnWorkerTool:
             return self._manager_resolver()
         return None
 
-    def _resolve_kontrollierer(self) -> Any | None:
-        """Returns the active Kontrollierer or None if not yet bootstrapped."""
-        if self._kontrollierer is not None:
-            return self._kontrollierer
-        if self._kontrollierer_resolver is not None:
-            return self._kontrollierer_resolver()
+    def _resolve_controller(self) -> Any | None:
+        """Returns the active Controller or None if not yet bootstrapped."""
+        if self._controller is not None:
+            return self._controller
+        if self._controller_resolver is not None:
+            return self._controller_resolver()
         return None
 
     async def execute(
@@ -665,7 +665,7 @@ class SpawnWorkerTool:
         mission_prompt = _build_mission_prompt(
             utterance, raw_action, target, context_hints
         )
-        kontrollierer = self._resolve_kontrollierer()
+        controller = self._resolve_controller()
 
         # Arm the liveness gate BEFORE the first await (the announce publish).
         # `bus.publish` suspends when subscribers are active (live UI/telemetry
@@ -705,7 +705,7 @@ class SpawnWorkerTool:
             #    Listener als JarvisAgentBackgroundCompleted.
             asyncio.create_task(
                 self._background_dispatch(
-                    mission_prompt, utterance, manager, kontrollierer,
+                    mission_prompt, utterance, manager, controller,
                     mission_language=mission_language,
                     # Full turn language (not the coerced mission_language):
                     # a failure readback the background task renders itself
@@ -759,7 +759,7 @@ class SpawnWorkerTool:
         prompt: str,
         utterance: str,
         manager: MissionManager,
-        kontrollierer: Any | None,
+        controller: Any | None,
         *,
         mission_language: str = "en",
         readback_language: str | None = None,
@@ -772,7 +772,7 @@ class SpawnWorkerTool:
         ``utterance`` is the raw user words, kept only for the completion
         event's echo field.
 
-        The manager and kontrollierer are captured at execute-time and
+        The manager and controller are captured at execute-time and
         passed in to avoid a TOCTOU window where the resolver could yield
         a different (or None) value between execute() and the background
         task running.
@@ -781,13 +781,13 @@ class SpawnWorkerTool:
         ``dodaios/ui/web/missions_routes.py:249-252``):
         1. ``manager.dispatch()`` persists the mission as PENDING and
            publishes ``MissionDispatched``.
-        2. ``kontrollierer.run_mission()`` plans + executes it and
+        2. ``controller.run_mission()`` plans + executes it and
            publishes ``MissionApproved`` / ``MissionFailed``, which the
            Voice-Listener turns into a ``JarvisAgentBackgroundCompleted``
            event for TTS readback.
 
         Without step 2 the mission stays PENDING forever and the user
-        gets no voice feedback (BUG-016). When no Kontrollierer is
+        gets no voice feedback (BUG-016). When no Controller is
         available the dispatch still happens — the next app start's
         recovery sweep will mark it as crash-recovered, which is at
         least visible in the UI instead of silently lost. That UI trace
@@ -809,10 +809,10 @@ class SpawnWorkerTool:
                 source_actor="hauptjarvis",
             )
             mission_jobs.linked(job_id, mission_id)
-            if kontrollierer is None:
+            if controller is None:
                 mission_jobs.failed(job_id, "No mission runner is available.")
                 log.warning(
-                    "spawn_worker: mission %s dispatched but no Kontrollierer "
+                    "spawn_worker: mission %s dispatched but no Controller "
                     "available — mission stays PENDING until next app start "
                     "(recovery will mark it crash_recovered)",
                     mission_id,
@@ -829,7 +829,7 @@ class SpawnWorkerTool:
                 return
             # Run the mission. This blocks until APPROVED / FAILED;
             # the Voice-Listener will then publish JarvisAgentBackgroundCompleted.
-            await kontrollierer.run_mission(mission_id)
+            await controller.run_mission(mission_id)
         except asyncio.CancelledError:
             log.info("Agent background dispatch cancelled (app shutdown)")
             mission_jobs.interrupted(job_id, "The dispatch was cancelled.")
@@ -842,7 +842,7 @@ class SpawnWorkerTool:
             )
         finally:
             # Release the liveness gate on EVERY terminal state — success,
-            # kontrollierer-None early return, failure, or shutdown cancel.
+            # controller-None early return, failure, or shutdown cancel.
             # A fast failure must re-open the gate so the user's next request
             # is not falsely suppressed as "already running" (#3). Floor at 0
             # defends against any unpaired decrement.
@@ -852,7 +852,7 @@ class SpawnWorkerTool:
         """Tell the user a promised background task will not deliver.
 
         The ONE exit for every dead end in ``_background_dispatch`` — the crash
-        path and the no-Kontrollierer path alike — so neither can regress into a
+        path and the no-Controller path alike — so neither can regress into a
         bare log line again (AU-11). ``error`` rides the completion event the
         Voice-Listener already publishes for a finished mission, so the readback
         goes through the established path instead of a second mechanism.

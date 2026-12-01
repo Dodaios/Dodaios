@@ -204,18 +204,9 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
         row = provider_row(body.provider)
         if account is None or row is None or account.platform != row.agent:
             raise HTTPException(400, "This subscription account does not belong to the provider")
-    ladder = ladder_key(body.surface, _r.resolve_runner(body.provider, surface=body.surface))
-    if body.permission_mode and not is_permission_mode(ladder, body.permission_mode):
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "permission_mode must be one of "
-                + ", ".join(m.id for m in permission_modes(ladder))
-            ),
-        )
     if body.surface == "jarvis":
-        # Dodaios keeps ONE endless conversation: "new chat" returns it with
-        # the picked model on its seat instead of opening a second chat.
+        # Reopening the lead changes its seat only. A cached composer draft
+        # can carry an old mode, but the lead keeps its stored permissions.
         from dodaios.agent_chat.lead import adopt_seat
 
         try:
@@ -240,6 +231,15 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
             d["running"] = svc.is_running(lead.session_id)
             d["lead"] = True
             return d
+    ladder = ladder_key(body.surface, _r.resolve_runner(body.provider, surface=body.surface))
+    if body.permission_mode and not is_permission_mode(ladder, body.permission_mode):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "permission_mode must be one of "
+                + ", ".join(m.id for m in permission_modes(ladder))
+            ),
+        )
     cwd = _r._folder_for(body.surface, body.cwd)
     computer_id = _r._validate_computer(body.computer_id, body.surface)
     try:

@@ -68,6 +68,9 @@ KNOWN: frozenset[str] = frozenset(
         # grid" an unknown section to the brain.
         "agentic-ide-classic",
         "chat-workspace",
+        # Factory: each coding thread's current order drawn as a workpiece
+        # that moves through machines.
+        "factory",
         # The marketplace, in the app: community plugins and skills in one
         # storefront.
         "marketplace",
@@ -136,6 +139,16 @@ _ALIASES: dict[str, str] = {
     "coding terminals": "agentic-ide",
     "terminal grid": "agentic-ide",
     "coding clis": "agentic-ide",
+    # Factory. The bare word is the section id already. The phrases name the
+    # app's own factory, and its word in the other supported languages.
+    "agent factory": "factory",
+    "coding factory": "factory",
+    "factory view": "factory",
+    "factory floor": "factory",
+    "fabrik": "factory",  # i18n-allow: input vocab
+    "agenten-fabrik": "factory",  # i18n-allow: input vocab
+    "fábrica": "factory",  # i18n-allow: input vocab
+    "fábrica de agentes": "factory",  # i18n-allow: input vocab
     "chat": "chats",
     "skill": "skills",
     "fähigkeiten": "skills",

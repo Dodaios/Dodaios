@@ -26,7 +26,16 @@ from dodaios.rsi.bench import first_move, lead_replay, run, seedsuite
 from dodaios.rsi.bench.first_move import Expect, Move
 from dodaios.rsi.bench.lead_cli import ClaudeReplay
 from dodaios.rsi.bench.lead_replay import FirstMoveWorld, LeadInput, Platform
-from dodaios.rsi.bench.model import Domain, Result, Role, Source, Split, Task, task_id
+from dodaios.rsi.bench.model import (
+    Domain,
+    Measured,
+    Result,
+    Role,
+    Source,
+    Split,
+    Task,
+    task_id,
+)
 from dodaios.rsi.bench.own import lead as own_lead
 from dodaios.rsi.bench.store import BenchStore
 from dodaios.rsi.budget import BUDGET_SHARE, CEILING_CALLS, FIRST_MOVE_CALLS, Budget
@@ -194,6 +203,46 @@ def test_the_budget_stops_when_the_person_comes_back() -> None:
     assert budget.take() == ""
     here["away"] = False
     assert budget.take() == "the person is back"
+
+
+def test_the_budget_stops_after_three_failed_replays_in_a_row() -> None:
+    budget = Budget(40)
+    for error in ("no first move", "no first move", "", "no first move", "no first move"):
+        assert budget.take() == ""
+        budget.outcome(error)  # one that works starts the count again
+    assert budget.take() == "" and budget.stopped == ""
+    budget.outcome("no first move within 180 s")
+    assert "3 replays in a row failed" in budget.take() and "180 s" in budget.stopped
+    assert budget.held() == budget.stopped == budget.public()["stopped"]
+    assert budget.calls == 6  # the refused one is not counted
+    budget.outcome("")  # it stays stopped for the rest of the round
+    assert budget.take() == budget.stopped
+
+
+def test_failing_replays_of_a_comparison_end_after_three_and_the_rest_waits() -> None:
+    asked: list[str] = []
+
+    def failing(lead: LeadInput, platform: Platform) -> Move:
+        asked.append(lead.message)
+        return Move(error="no first move within 180 s")
+
+    said = dodaios_harness.lead_message(
+        "Ask Scout", continuation=False, brief=lambda: dodaios_harness.BRIEF_LINE
+    )
+    world = FirstMoveWorld(
+        platform=Platform("claude-cli", "opus"),
+        driver=failing,
+        budget=Budget(40),
+        recorded={n: _row(n, f"t{n}", kind="text", message=said) for n in range(10)}.get,
+    )
+    tasks = [
+        Task(f"t{n}", Domain.FIRST_MOVE, Source.MINED, f"g{n}", {"turn": {"seq": n}}, _check(()))
+        for n in range(10)
+    ]
+    found = [lead_replay.run(task, world) for task in tasks]
+    assert len(asked) == world.budget.calls == 3
+    assert [r.void for r in found[:3]] == ["could not run"] * 3
+    assert all(r.void.startswith("budget: 3 replays in a row failed") for r in found[3:])
 
 
 def test_the_budget_starts_no_call_once_the_backend_lets_go() -> None:
@@ -466,6 +515,43 @@ def seed_box(tmp_path: Path):
     yield build
     for box in made:
         box.close()
+
+
+def test_a_result_that_was_paid_for_is_kept_when_the_backend_ends_in_the_middle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class BackendEnds(BaseException):
+        """What no handler of a run catches, like the end of the process."""
+
+    asked: list[str] = []
+
+    def runner(task: Task, worlds: Any) -> Measured:
+        if len(asked) == 2:
+            raise BackendEnds
+        asked.append(task.id)
+        return Measured(1.0, 10, seat="claude-cli:opus", calls=1)
+
+    monkeypatch.setitem(run._RUNNERS, Domain.FIRST_MOVE, runner)
+    tasks = [
+        Task(f"t{n}", Domain.FIRST_MOVE, Source.MINED, f"g{n}", {"turn": {"seq": n}}, _check(()))
+        for n in range(4)
+    ]
+    path = tmp_path / "bench.db"
+    bench = BenchStore(path)
+    arm = run.arm_of(overlays.Overlay())
+    with pytest.raises(BackendEnds):
+        run.measure(tasks, overlays.Overlay(), {}, arm=arm, store=bench)
+    bench.close()
+
+    again = BenchStore(path)  # the next start reads them and asks only for the rest
+    monkeypatch.setitem(
+        run._RUNNERS,
+        Domain.FIRST_MOVE,
+        lambda task, worlds: asked.append(task.id) or Measured(1.0, 10, seat="claude-cli:opus"),
+    )
+    found = run.measure(tasks, overlays.Overlay(), {}, arm=arm, store=again)
+    again.close()
+    assert [r.task_id for r in found] == [t.id for t in tasks] == asked
 
 
 def test_an_unchanged_arm_is_never_paid_for_twice(seed_box) -> None:

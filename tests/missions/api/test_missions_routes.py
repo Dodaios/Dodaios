@@ -5,10 +5,10 @@ Pattern: FastAPI ``TestClient`` + a fresh ``MissionManager`` per test
 - 503 when ``app.state.mission_manager`` is not set.
 - Listing empty / with entries / with a state filter.
 - Detail with events + verdicts.
-- Dispatch without a Kontrollierer (mission lands in PENDING, ``started=false``).
-- Dispatch with a stub Kontrollierer (BackgroundTask gets scheduled).
+- Dispatch without a Controller (mission lands in PENDING, ``started=false``).
+- Dispatch with a stub Controller (BackgroundTask gets scheduled).
 - Cancel happy + 404 + 409 (terminal state).
-- Kill 503 without a Kontrollierer.
+- Kill 503 without a Controller.
 """
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ def test_dispatch_then_list_contains_mission(
         )
         assert d.status_code == 201
         mission_id = d.json()["mission_id"]
-        # Without a Kontrollierer, it doesn't start
+        # Without a Controller, it doesn't start
         assert d.json()["started"] == "false"
 
         r = client.get("/api/missions")
@@ -289,16 +289,16 @@ async def test_result_returns_signed_summary_and_actual_artifact_contents(
 # ---------------------------------------------------------------------------
 
 
-def test_dispatch_with_kontrollierer_schedules_background_task(
+def test_dispatch_with_controller_schedules_background_task(
     app_with_manager: FastAPI,
 ) -> None:
     calls: list[str] = []
 
-    class StubKontrollierer:
+    class StubController:
         async def run_mission(self, mission_id: str) -> None:
             calls.append(mission_id)
 
-    app_with_manager.state.kontrollierer = StubKontrollierer()
+    app_with_manager.state.kontrollierer = StubController()
     with TestClient(app_with_manager) as client:
         r = client.post("/api/missions/dispatch", json={"prompt": "go"})
     assert r.status_code == 201
@@ -353,7 +353,7 @@ def test_cancel_already_cancelled_returns_409(
 # ---------------------------------------------------------------------------
 
 
-class _CancelStubKontrollierer:
+class _CancelStubController:
     """``run_mission`` no-op + records ``cancel_running_mission`` calls."""
 
     def __init__(self, *, cancel_result: bool = True) -> None:
@@ -368,12 +368,12 @@ class _CancelStubKontrollierer:
         return self._cancel_result
 
 
-def test_cancel_invokes_kontrollierer_task_kill(
+def test_cancel_invokes_controller_task_kill(
     app_with_manager: FastAPI,
 ) -> None:
     """POST /cancel must also kill the in-flight run_mission task —
     flipping the DB state alone leaves the worker burning tokens."""
-    stub = _CancelStubKontrollierer(cancel_result=True)
+    stub = _CancelStubController(cancel_result=True)
     app_with_manager.state.kontrollierer = stub
     with TestClient(app_with_manager) as client:
         d = client.post("/api/missions/dispatch", json={"prompt": "abort me"})
@@ -385,7 +385,7 @@ def test_cancel_invokes_kontrollierer_task_kill(
     assert stub.cancel_calls == [mid]
 
 
-def test_cancel_reports_worker_killed_false_without_kontrollierer(
+def test_cancel_reports_worker_killed_false_without_controller(
     app_with_manager: FastAPI,
 ) -> None:
     with TestClient(app_with_manager) as client:
@@ -416,7 +416,7 @@ def test_cancel_appends_mission_cancelled_event(
 # ---------------------------------------------------------------------------
 
 
-def test_kill_returns_503_without_kontrollierer(
+def test_kill_returns_503_without_controller(
     app_with_manager: FastAPI,
 ) -> None:
     with TestClient(app_with_manager) as client:
@@ -424,17 +424,17 @@ def test_kill_returns_503_without_kontrollierer(
     assert r.status_code == 503
 
 
-def test_kill_invokes_kontrollierer_method_when_present(
+def test_kill_invokes_controller_method_when_present(
     app_with_manager: FastAPI,
 ) -> None:
     killed: list[str] = []
 
-    class StubKontrollierer:
+    class StubController:
         async def kill_worker(self, worker_id: str) -> bool:
             killed.append(worker_id)
             return True
 
-    app_with_manager.state.kontrollierer = StubKontrollierer()
+    app_with_manager.state.kontrollierer = StubController()
     with TestClient(app_with_manager) as client:
         r = client.post("/api/missions/kill/abc-123")
     assert r.status_code == 200
@@ -569,12 +569,12 @@ async def _drive_to(
         raise ValueError(f"unhandled target {target}")
 
 
-def _app_for(manager: MissionManager, kontrollierer: Any | None = None):
+def _app_for(manager: MissionManager, controller: Any | None = None):
     app = FastAPI()
     app.include_router(missions_router)
     app.state.mission_manager = manager
-    if kontrollierer is not None:
-        app.state.kontrollierer = kontrollierer
+    if controller is not None:
+        app.state.kontrollierer = controller
     return app
 
 
@@ -593,7 +593,7 @@ async def test_rerun_continue_from_cancelled(manager: MissionManager) -> None:
     assert body["parent_mission_id"] == src
     new_id = body["mission_id"]
     assert new_id != src
-    # No kontrollierer wired → created but not started.
+    # No controller wired → created but not started.
     assert body["started"] is False
 
     # Source unchanged, new mission PENDING with the same prompt + language.
@@ -656,20 +656,20 @@ def test_rerun_unknown_returns_404(app_with_manager: FastAPI) -> None:
     assert r.status_code == 404
 
 
-async def test_rerun_starts_run_with_kontrollierer(
+async def test_rerun_starts_run_with_controller(
     manager: MissionManager,
 ) -> None:
-    """With a Kontrollierer wired, the re-run schedules run_mission on the
+    """With a Controller wired, the re-run schedules run_mission on the
     NEW mission id and reports started=true."""
     calls: list[str] = []
 
-    class StubKontrollierer:
+    class StubController:
         async def run_mission(self, mission_id: str) -> None:
             calls.append(mission_id)
 
     src = await manager.dispatch(prompt="again")
     await _drive_to(manager, src, MissionState.CANCELLED)
-    with TestClient(_app_for(manager, StubKontrollierer())) as client:
+    with TestClient(_app_for(manager, StubController())) as client:
         r = client.post(f"/api/missions/{src}/rerun", json={})
     assert r.status_code == 200
     body = r.json()

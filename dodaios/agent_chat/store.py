@@ -790,6 +790,25 @@ class AgentChatStore:
             )
             self._conn.commit()
 
+    def adopt_model(self, session_id: str, provider: str, model: str) -> bool:
+        """Keep the model the CLI said it runs on; True when the thread is on it.
+
+        Only for a thread without one: a pick made meanwhile stays. Leaves
+        ``updated_ms`` alone, so no thread moves in the list.
+        """
+        with self._lock:
+            self._conn.execute(
+                "UPDATE agent_chat_sessions SET model = ? "
+                "WHERE session_id = ? AND provider = ? AND model = ''",
+                (model, session_id, provider),
+            )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT provider, model FROM agent_chat_sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return row is not None and (row["provider"], row["model"]) == (provider, model)
+
     def reseat_session(self, session_id: str, *, provider: str, model: str) -> None:
         """Move a session onto another provider, leaving ``updated_ms`` alone.
 
@@ -1424,6 +1443,44 @@ class AgentChatStore:
                 (session_id,),
             ).fetchone()
         return int(row["seq"] or 0) if row else 0
+
+    def latest_turn_window(self, session_id: str) -> tuple[int, int]:
+        """Where a reader of the newest turn starts: ``(floor_seq, turns_before)``.
+
+        A long thread holds thousands of events before its newest turn. A
+        reader that only needs that turn reads ``list_events(after_seq=floor_seq)``:
+        the message that started the turn (the last ``user_message`` before
+        the last ``turn_started``) is the first event it gets. ``turns_before``
+        counts the turns at or below the floor, so the reader can still number
+        the turn.
+
+        A cleared conversation starts at its ``conversation_cleared`` event,
+        as for :meth:`list_events`: nothing before it is counted, and without
+        a turn after it the floor is the event before the clear. A session
+        that was never cleared and has no turn answers ``(0, 0)``.
+        """
+        with self._lock:
+            start = max(0, self._cleared_seq(session_id) - 1)
+            turn = self._conn.execute(
+                "SELECT seq FROM agent_chat_events WHERE session_id = ? AND seq > ? "
+                "AND kind = 'turn_started' ORDER BY seq DESC LIMIT 1",
+                (session_id, start),
+            ).fetchone()
+            if turn is None:
+                return start, 0
+            message = self._conn.execute(
+                "SELECT seq FROM agent_chat_events WHERE session_id = ? AND seq > ? "
+                "AND seq < ? AND kind = 'user_message' ORDER BY seq DESC LIMIT 1",
+                (session_id, start, int(turn[0])),
+            ).fetchone()
+            floor = int(message[0] if message is not None else turn[0]) - 1
+            before = self._conn.execute(
+                "SELECT COUNT(DISTINCT json_extract(payload, '$.turn_id')) "
+                "FROM agent_chat_events WHERE session_id = ? AND seq > ? AND seq <= ? "
+                "AND kind = 'turn_started'",
+                (session_id, start, floor),
+            ).fetchone()
+        return floor, int(before[0] or 0)
 
     # ------------------------------------------------------------- helpers
 

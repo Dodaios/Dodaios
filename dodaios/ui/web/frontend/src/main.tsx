@@ -151,7 +151,9 @@ const AppshotEditorWindow = React.lazy(() =>
 // "Select all" outside a text field selects the conversation, not the window.
 installSelectAllScope();
 
-const isEditorWindow = new URLSearchParams(window.location.search).get("view") === "appshot-editor";
+const toolView = new URLSearchParams(window.location.search).get("view");
+const isEditorWindow = toolView === "appshot-editor";
+const CallTranscriptWindow = React.lazy(() => import("./views/CallTranscriptWindow"));
 
 function renderApp(): void {
   ReactDOM.createRoot(document.getElementById("root")!).render(
@@ -163,7 +165,7 @@ function renderApp(): void {
             resetKey="root"
             onRecover={() => window.location.reload()}
           >
-            <AuthGate quiet={isEditorWindow}>
+            <AuthGate quiet={isEditorWindow || toolView === "call-transcript"}>
               {isEditorWindow ? (
                 <React.Suspense
                   fallback={
@@ -172,6 +174,8 @@ function renderApp(): void {
                 >
                   <AppshotEditorWindow />
                 </React.Suspense>
+              ) : toolView === "call-transcript" ? (
+                <React.Suspense fallback={null}><CallTranscriptWindow /></React.Suspense>
               ) : (
                 <>
                   <App />

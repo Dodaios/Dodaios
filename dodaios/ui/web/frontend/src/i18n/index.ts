@@ -128,6 +128,7 @@ export type LocaleChunk =
   | "self_build"
   | "self_improvement"
   | "folio"
+  | "factory"
   | "trust"
   | "voice"
   | "node_editors";
@@ -260,6 +261,14 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     es: () => import("./locales/self_build/es.json"),
     zh: () => import("./locales/self_build/zh.json"),
     pt: () => import("./locales/self_build/pt.json"),
+  },
+  // Factory: the walkable works. Its signs, consoles and handheld are all in this chunk.
+  factory: {
+    en: () => import("./locales/factory/en.json"),
+    de: () => import("./locales/factory/de.json"),
+    es: () => import("./locales/factory/es.json"),
+    zh: () => import("./locales/factory/zh.json"),
+    pt: () => import("./locales/factory/pt.json"),
   },
   // Self-improvement: what the assistant measured and changed in itself, opened from its nav row.
   self_improvement: {
