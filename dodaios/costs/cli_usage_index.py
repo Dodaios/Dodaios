@@ -1151,7 +1151,7 @@ class _FileScan:
 _AGY_MODEL_RE = re.compile(
     r"^(gemini-[\w.-]+|claude-[\w.-]+|gpt-oss-[\w.-]+)$", re.IGNORECASE
 )
-_AGY_EFFORT_SUFFIXES = ("-low", "-medium", "-high")
+_AGY_EFFORT_SUFFIXES = ("-low", "-medium", "-high", "-xhigh", "-max")
 
 
 def _agy_model_id(raw: str) -> str:

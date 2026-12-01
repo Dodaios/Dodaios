@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import CatalogCache, catalog_key
 from dodaios.agent_chat.effort import (
@@ -71,6 +71,8 @@ def read_codex_models(*, required_model: str = "") -> list[dict[str, Any]] | Non
         lambda: _rc.discover_codex_models(argv, env, cwd),
         required_model=required_model,
     )
+    if rows:
+        model_lists.remember("codex-cli", rows)
     _remember_models("codex-cli", rows)
     return rows
 

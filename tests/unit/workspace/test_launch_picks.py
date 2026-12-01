@@ -128,8 +128,34 @@ def test_an_unknown_permission_mode_is_rejected_never_widened() -> None:
 
 def test_an_effort_off_the_ladder_snaps_down_never_up() -> None:
     """A level this CLI has no word for must not become a stronger one."""
-    assert launch_picks.normalize_effort("antigravity", "max") == "high"
+    assert launch_picks.normalize_effort("antigravity", "ultra") == "max"
     assert launch_picks.normalize_effort("claude", "ultra") == "max"
+
+
+def _effort_of(argv: tuple[str, ...]) -> str:
+    return argv[argv.index("--effort") + 1] if "--effort" in argv else ""
+
+
+def test_an_antigravity_pane_starts_on_a_level_its_model_has() -> None:
+    """agy refuses a level the model lacks, and any level on an Orchestrator."""
+    launch = launch_picks.launch_argv
+    assert _effort_of(launch("antigravity", model="gemini-4-neon", effort="xhigh")) == "xhigh"
+    assert _effort_of(launch("antigravity", model="gemini-4-carbon", effort="xhigh")) == "high"
+    orchestrator = launch("antigravity", model="gemini-pro-orchestrator", effort="high")
+    assert "gemini-pro-orchestrator" in orchestrator and _effort_of(orchestrator) == ""
+    # No model chosen: which one agy runs is unknown, so never above high.
+    assert _effort_of(launch("antigravity", effort="max")) == "high"
+
+
+def test_a_pane_keeps_a_model_only_the_cli_itself_knows() -> None:
+    """The picker offers the CLI's own list; a pane start must not check the
+    pick against the older list shipped with the app and drop it."""
+    from dodaios.agent_chat import model_lists
+
+    assert launch_picks.normalize_model("antigravity", "gemini-9-xenon") == ""
+    model_lists.remember("agy-cli", [{"id": "gemini-9-xenon", "label": "X", "efforts": ["max"]}])
+    argv = launch_picks.launch_argv("antigravity", model="gemini-9-xenon", effort="high")
+    assert argv[:4] == ("--model", "gemini-9-xenon", "--effort", "max")
 
 
 def test_a_cli_that_needs_an_effort_with_its_model_gets_one() -> None:
@@ -209,7 +235,7 @@ async def test_live_models_answers_within_budget_while_a_slow_cli_keeps_loading(
     import asyncio
     import threading
 
-    from dodaios.agent_chat import runner_cli
+    from dodaios.agent_chat import model_lists, runner_cli
 
     release = threading.Event()
 
@@ -230,6 +256,12 @@ async def test_live_models_answers_within_budget_while_a_slow_cli_keeps_loading(
     try:
         out = await asyncio.wait_for(launch_picks.live_models(), 30.0)
         assert out == {"codex-cli": [{"id": "gpt"}], "opencode-cli": []}
+        # The picker is told to ask again, and meanwhile an earlier answer
+        # beats the shipped list.
+        assert launch_picks.reads_running()
+        model_lists.remember("agy-cli", [{"id": "last-time"}])
+        again = await asyncio.wait_for(launch_picks.live_models(), 30.0)
+        assert again["agy-cli"] == [{"id": "last-time"}]
     finally:
         release.set()
 
