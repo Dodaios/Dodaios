@@ -69,6 +69,7 @@ TRIGGERS_BY_RUNNER: Final[dict[str, tuple[str, ...]]] = {
     "opencode-cli": (MENTION,),
     "kimi-cli": (MENTION,),
     "cursor-cli": (MENTION,),
+    "devin-cli": (MENTION,),
     # One task in, one answer out — nothing to complete against.
     "dsh-cli": (),
     "custom-cli": (),

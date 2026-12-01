@@ -26,6 +26,8 @@ __all__ = ["Check", "DelegateRecord", "Verification", "verify_record"]
 log = logging.getLogger(__name__)
 
 Verdict = Literal["verified", "unverified", "failed"]
+#: ``(git arguments, folder) -> stdout`` of a read-only git call, ``None`` when it did not work.
+GitReader = Callable[[list[str], Path], str | None]
 
 _MAX_ARTIFACT_BYTES = 16_000_000
 _MAGIC: dict[str, bytes] = {
@@ -94,13 +96,7 @@ def _verdict(checks: list[Check], *, proven: bool) -> Verdict:
     return "unverified"
 
 
-def _git(args: list[str], cwd: Path) -> str | None:
-    from dodaios.agentic_ide.git_local import git_out
-
-    return git_out(args, cwd)
-
-
-def _check_coding(record: DelegateRecord) -> Verification:
+def _check_coding(record: DelegateRecord, git_out: GitReader) -> Verification:
     checks: list[Check] = []
     folder = Path(record.cwd) if record.cwd else None
     if folder is None or not folder.is_dir():
@@ -108,14 +104,14 @@ def _check_coding(record: DelegateRecord) -> Verification:
         return Verification(
             record.job_id, "coding", "unverified", "The job's folder cannot be read.", checks
         )
-    stat = _git(["diff", "--stat", "HEAD"], folder)
-    status = _git(["status", "--porcelain"], folder)
+    stat = git_out(["diff", "--stat", "HEAD"], folder)
+    status = git_out(["status", "--porcelain"], folder)
     if stat is None and status is None:
         checks.append(Check("git", None, "not a git repository or git is unavailable"))
         return Verification(
             record.job_id, "coding", "unverified", "The folder's changes cannot be read.", checks
         )
-    ahead = (_git(["rev-list", "--count", "origin/main..HEAD"], folder) or "0").strip()
+    ahead = (git_out(["rev-list", "--count", "origin/main..HEAD"], folder) or "0").strip()
     untracked = [ln for ln in (status or "").splitlines() if ln.startswith("??")]
     has_ahead = ahead not in ("", "0")
     changed = bool((stat or "").strip() or untracked or has_ahead)
@@ -260,10 +256,14 @@ def _check_society(record: DelegateRecord) -> Verification:
     return Verification(record.job_id, "society", verdict, summary, checks)
 
 
-def verify_record(record: DelegateRecord) -> Verification:
-    """Run the checks for the job's kind. Blocking: call it off the event loop."""
+def verify_record(record: DelegateRecord, *, git_out: GitReader) -> Verification:
+    """Run the checks for the job's kind. Blocking: call it off the event loop.
+
+    ``git_out`` runs one read-only git command in a folder and returns its output,
+    or ``None`` when git is missing or the command fails; only a coding job uses it.
+    """
     if record.kind == "coding":
-        return _check_coding(record)
+        return _check_coding(record, git_out)
     if record.kind == "artifact":
         return _check_artifact(record)
     return _check_society(record)

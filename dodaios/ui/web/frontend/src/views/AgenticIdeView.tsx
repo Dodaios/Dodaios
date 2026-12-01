@@ -588,7 +588,7 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       {/* The thread over its terminal drawer. The drawer stays mounted in the
           grid too, so its shells keep running while the layout switches. */}
       <div className={cn("h-full min-h-0 flex-col", threads ? "flex" : "hidden")}>
-        {threads && <div className="min-h-0 flex-1"><ThreadColumns onScreen={onScreen && !editorShown} /></div>}
+        {threads && <div className="min-h-0 flex-1"><ThreadColumns onScreen={onScreen && !editorShown} covered={panelCoversGrid} appearance={appearance ?? undefined} /></div>}
         <ThreadTerminalDrawer onScreen={onScreen && threads && !editorShown && !panelCoversGrid} />
       </div>
       {/* The grid stays mounted behind the threads: its terminals keep running

@@ -23,7 +23,7 @@ class FakePort {
 class FakeAudioNode {
   static instances: FakeAudioNode[] = [];
   port = new FakePort();
-  connect = vi.fn(() => this);
+  connect = vi.fn((_destination?: unknown) => this);
   disconnect = vi.fn();
 
   constructor(_context?: unknown, readonly name?: string) {
@@ -45,9 +45,13 @@ class FakeAudioContext {
   resume = vi.fn(async () => undefined);
   suspend = vi.fn(async () => { this.state = "suspended"; });
   close = vi.fn(async () => undefined);
+  decodeAudioData = vi.fn(async () => ({ duration: 0.45 }));
+  createBufferSource = vi.fn(() => Object.assign(new FakeAudioNode(), {
+    start: vi.fn(), stop: vi.fn(), onended: null as (() => void) | null,
+  }));
   createMediaStreamSource = vi.fn(() => new FakeAudioNode());
   createGain = vi.fn(() => Object.assign(new FakeAudioNode(), { gain: {
-    value: 1, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(),
+    value: 1, cancelScheduledValues: vi.fn(), setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(),
   } }));
   createOscillator = vi.fn(() => {
     const voice = { frequency: { value: 0 }, connect: vi.fn(), disconnect: vi.fn(),
@@ -159,6 +163,58 @@ describe("realtime audio client", () => {
     socket.receive({ type: "audio_ready", sound_effects: true, ...state });
     await connecting;
     expect(FakeAudioContext.voices).toHaveLength(0);
+    await client.disconnect();
+  });
+
+  it.each(["ready", "cancel", "error", "mute"])("stops local outgoing ringback on %s", async end => {
+    installVoiceBrowserFakes();
+    vi.stubGlobal("fetch", vi.fn(async () => ({
+      ok: true, arrayBuffer: async () => new ArrayBuffer(8), json: async () => ({ enabled: true }),
+    })));
+    const client = new RealtimeAudioClient({}, { ringbackVolume: 0.5 });
+    const connecting = client.connect();
+    // Observe the possible rejection immediately, including a close before ready.
+    const result = connecting.catch(() => undefined);
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    const ctx = FakeAudioContext.instances.at(-1)!;
+    await vi.waitFor(() => expect(ctx.createBufferSource).toHaveBeenCalledTimes(1));
+    const pulse = ctx.createBufferSource.mock.results[0].value;
+    expect(pulse.start).toHaveBeenCalledOnce();
+    const [micGate] = ctx.createMediaStreamSource.mock.results[0].value.connect.mock.calls[0];
+    expect(micGate).toBe(ctx.createGain.mock.results[0].value);
+    expect(ctx.createGain.mock.results[0].value.gain.setValueAtTime).toHaveBeenCalledWith(0, 0);
+    expect(pulse.connect).toHaveBeenCalledWith(ctx.createGain.mock.results[1].value);
+    expect(ctx.createGain.mock.results[1].value.connect).toHaveBeenCalledWith(ctx.destination);
+    expect(socket.sent.filter(frame => frame instanceof ArrayBuffer)).toHaveLength(0);
+    if (end === "ready") socket.receive({ type: "audio_ready", sound_effects: true });
+    if (end === "cancel") await client.disconnect();
+    if (end === "error") socket.close();
+    if (end === "mute") socket.receive({ type: "output_state", muted: true, revision: 1 });
+    await vi.waitFor(() => expect(pulse.stop).toHaveBeenCalledOnce());
+    expect(pulse.onended).toBeNull();
+    await client.disconnect();
+    await result;
+  });
+
+  it("never starts a recording decoded after pickup or cancellation", async () => {
+    installVoiceBrowserFakes();
+    let release!: (bytes: ArrayBuffer) => void;
+    const bytes = new Promise<ArrayBuffer>(resolve => { release = resolve; });
+    const fetchFile = vi.fn(async () => ({ ok: true, arrayBuffer: () => bytes }));
+    vi.stubGlobal("fetch", fetchFile);
+    const client = new RealtimeAudioClient({}, { ringbackVolume: 1 });
+    const connecting = client.connect();
+    await vi.waitFor(() => expect(fetchFile).toHaveBeenCalledOnce());
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.receive({ type: "audio_ready" });
+    await connecting;
+    release(new ArrayBuffer(8));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(FakeAudioContext.instances.at(-1)!.createBufferSource).not.toHaveBeenCalled();
     await client.disconnect();
   });
 

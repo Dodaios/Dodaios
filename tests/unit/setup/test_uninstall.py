@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.core import secret_slots
 from dodaios.core.identity_migration import create_directory_link, keyring_marker_key
 from dodaios.core.keychain_bundle import VAULT_ACCOUNT
+from dodaios.setup import secret_slot_sources as secret_slots
 from dodaios.setup import uninstall
 from dodaios.setup.uninstall import UninstallPlan
 

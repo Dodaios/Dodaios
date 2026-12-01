@@ -43,6 +43,7 @@ CLI_BINARIES: Final[dict[str, tuple[str, ...]]] = {
     # (``dodaios.workspace.agents``), so its seat stands on Claude Code's.
     "glm-cli": ("claude", "claude.cmd", "claude.exe"),
     "dsh-cli": ("dsh", "dsh.cmd", "dsh.exe"),
+    "devin-cli": ("devin", "devin.exe"),
     # Documented command is ``agent``; the Windows installer also drops
     # ``cursor-agent`` so the generic name does not collide with another
     # product. Prefer the unambiguous name when both are present.

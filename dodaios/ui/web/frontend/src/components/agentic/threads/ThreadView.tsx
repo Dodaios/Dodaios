@@ -51,6 +51,8 @@ export function ThreadView({ onScreen, column }: {
     () => (column ? { projectId: column.projectId, sessionId: column.sessionId } : picked),
     [column?.projectId, column?.sessionId, picked],
   );
+  // A terminal agent in front of this thread: the side panel and the drawer are on its folder.
+  const covered = useIdeThreadsStore((state) => state.pane !== null);
   const projectOf = useIdeThreadsStore((state) => state.projectOf);
   const sidebarFocus = useIdeThreadsStore((state) => state.focusNonce);
   // A side column never takes the focus a sidebar click asks for.
@@ -105,15 +107,15 @@ export function ThreadView({ onScreen, column }: {
   }, [originatingProject]);
 
   // The terminal drawer and its caption toggle open shells in this folder.
-  useEffect(() => { if (!column) useThreadTerminalsStore.getState().setFolder(folder); }, [column, folder]);
+  useEffect(() => { if (!column && !covered) useThreadTerminalsStore.getState().setFolder(folder); }, [column, covered, folder]);
   // The side panel (Folder, Changes, Search, Git, editor) shows this thread's
   // folder, not whatever workspace the grid has in front.
   const openWorkspaces = useIdeChatStore((state) => state.workspaces);
   const projectName = project?.name ?? "";
   useEffect(() => {
-    if (column) return;
+    if (column || covered) return;
     useIdeChatStore.getState().setThreadWorkspace(threadPanelWorkspace(folder, projectName, openWorkspaces));
-  }, [column, folder, projectName, openWorkspaces]);
+  }, [column, covered, folder, projectName, openWorkspaces]);
   useEffect(() => (column ? undefined : () => useIdeChatStore.getState().setThreadWorkspace(null)), [column]);
 
   // Keep the store on what the sidebar picked. A draft's first message

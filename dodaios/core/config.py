@@ -1524,8 +1524,8 @@ class UIConfig(BaseModel):
     @field_validator("orb_style", mode="before")
     @classmethod
     def _normalize_orb_style(cls, v: object) -> object:
-        # Legacy values map onto today's styles (dodaios.ui.overlay_styles.LEGACY_STYLE_ALIASES).
-        from dodaios.ui.overlay_styles import LEGACY_STYLE_ALIASES  # noqa: PLC0415
+        # Legacy values map onto today's styles (dodaios.core.overlay_style_aliases).
+        from dodaios.core.overlay_style_aliases import LEGACY_STYLE_ALIASES  # noqa: PLC0415
 
         if isinstance(v, str):
             return LEGACY_STYLE_ALIASES.get(v.strip().lower(), v)
@@ -2436,7 +2436,7 @@ class DictationConfig(BaseModel):
     @classmethod
     def _coerce_paste_chord(cls, value: object) -> str:
         """Normalize only; unusable -> ``auto`` (AP-16). REST uses ``normalize_paste_chord``."""
-        from dodaios.dictation.insert import normalize_paste_chord
+        from dodaios.core.paste_chords import normalize_paste_chord
 
         return normalize_paste_chord(str(value or ""))[0]
 
@@ -4450,17 +4450,3 @@ def ensure_project_root_cwd() -> Path:
                 "Could not pin CWD to project root %s: %s", PROJECT_ROOT, exc
             )
     return Path.cwd()
-
-
-def is_first_run() -> bool:
-    """True when the legacy ``.setup-complete`` marker is absent (not in-app onboarding)."""
-    from dodaios.setup.state import setup_complete_marker_exists
-
-    return not setup_complete_marker_exists()
-
-
-def mark_setup_complete() -> None:
-    # The marker lives in dodaios.setup.state so its location cannot desync.
-    from dodaios.setup.state import write_setup_complete_marker
-
-    write_setup_complete_marker(f"Setup completed on Python {sys.version.split()[0]}\n")

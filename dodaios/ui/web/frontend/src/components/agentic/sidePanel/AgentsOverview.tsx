@@ -204,8 +204,9 @@ function RequestChip({ request }: { request: ThreadPullRequest }) {
  * in, and a footer with its state and when it last moved. The cards stand in
  * four columns that say what the agent does right now (see `agentBoard`):
  * Building, Waiting, Needs you, Ready; merged work folds into "Finished" at
- * the foot after a day. A click on a card opens its thread or brings its
- * terminal forward; a click on a pull request opens it. A switch at the top
+ * the foot after a day. A click on a card opens its thread or its terminal
+ * where the open thread is, and moves no card; in the grid it brings the
+ * terminal forward. A click on a pull request opens it. A switch at the top
  * picks the project in view (the default) or every project.
  */
 export function AgentsOverview() {
@@ -240,6 +241,7 @@ export function AgentsOverview() {
   const activeSessionId = useThreadChatStore((state) => state.activeSessionId);
   const layout = useIdeThreadsStore((state) => state.layout);
   const selection = useIdeThreadsStore((state) => state.selection);
+  const openPane = useIdeThreadsStore((state) => state.pane);
   const projectOf = useIdeThreadsStore((state) => state.projectOf);
   const seen = useIdeThreadsStore((state) => state.seen);
   const archived = useIdeThreadsStore((state) => state.archived);
@@ -290,7 +292,8 @@ export function AgentsOverview() {
   };
   const scopedPanes = panesIn[scope];
   const scopedThreads = threadsIn[scope];
-  const openSessionId = selection.sessionId ?? activeSessionId;
+  // With a terminal agent in front of it, no thread is the one on screen.
+  const openSessionId = openPane ? null : selection.sessionId ?? activeSessionId;
   const waitingOn = (session: AgentChatSession) =>
     Boolean(session.pending_questions?.length) || Boolean(session.pending_approvals?.length);
   // A card the last turn left open: an end-of-turn question or a plan to decide on.
@@ -413,10 +416,24 @@ export function AgentsOverview() {
       useIdeThreadsStore.getState().setLayout("threads");
       useIdeThreadsStore.getState().openThread(item.thread.sessionId, item.thread.projectId);
     } else if (item.pane) {
-      markReviewed(item.pane.history_id);
-      setSpotlight({ workspaceId: item.pane.workspace_id, pane: item.pane.name });
-      requestPane(item.pane.workspace_id, item.pane.name);
+      const { history_id: historyId, workspace_id: workspaceId, name } = item.pane;
+      markReviewed(historyId);
+      if (layout === "threads") {
+        // It opens where the thread is; the layout stays as it is.
+        useIdeThreadsStore.getState().openPane({ historyId, workspaceId, name });
+      } else {
+        setSpotlight({ workspaceId, pane: name });
+        requestPane(workspaceId, name);
+      }
     }
+  };
+  /** The card of what is on screen: one card at most in the thread layout. */
+  const isOpen = (item: BoardItem): boolean => {
+    if (layout !== "threads") {
+      return spotlight !== null && spotlight.workspaceId === item.pane?.workspace_id && spotlight.pane === item.pane?.name;
+    }
+    if (openPane) return item.pane?.history_id === openPane.historyId;
+    return item.thread !== undefined && item.thread.sessionId === selection.sessionId;
   };
   /** The footer's words; a card that waits says what for. */
   const stateWords = ({ item, verdict }: Row) =>
@@ -439,9 +456,7 @@ export function AgentsOverview() {
       stateLabel: stateWords(row),
     }];
   });
-  const selectedId = rows.find(({ item }) => item.thread
-    ? layout === "threads" && selection.sessionId === item.thread.sessionId
-    : spotlight !== null && spotlight.workspaceId === item.pane?.workspace_id && spotlight.pane === item.pane?.name)?.item.id ?? null;
+  const selectedId = rows.find(({ item }) => isOpen(item))?.item.id ?? null;
   const openById = (id: string) => {
     const row = rows.find((entry) => entry.item.id === id);
     if (row) open(row);
@@ -455,9 +470,7 @@ export function AgentsOverview() {
 
   const card = (row: Row) => {
     const { item, verdict } = row;
-    const selected = item.thread
-      ? layout === "threads" && selection.sessionId === item.thread.sessionId
-      : spotlight !== null && spotlight.workspaceId === item.pane?.workspace_id && spotlight.pane === item.pane?.name;
+    const selected = isOpen(item);
     const stateLabel = stateWords(row);
     const requests = verdict.requests.slice(0, SHOWN_REQUESTS);
     const branch = verdict.branch || (item.kind === "thread" ? item.place : "");

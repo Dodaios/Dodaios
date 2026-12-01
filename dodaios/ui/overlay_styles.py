@@ -5,8 +5,8 @@ listening?". It is a value that crosses Python, the REST payload, TypeScript and
 four user-visible surfaces (Settings, onboarding, the config file, the CLI), so
 it is exactly the five-layer enum this repo has been bitten by four times
 (AP-4 / BUG-008). Same remedy as ``dodaios.ui.dodaiosbar.modes``: the tuple lives
-in a module with NO imports at all, every layer imports these names instead of
-restating them, and ``tests/unit/ui/test_overlay_style_parity.py`` fails the
+in a module with no imports beyond the core alias table, every layer imports these
+names instead of restating them, and ``tests/unit/ui/test_overlay_style_parity.py`` fails the
 build when a layer drifts — including the TypeScript union and the i18n labels.
 
 Adding a style = add it here, teach the surface factory
@@ -15,8 +15,7 @@ locale, and give it a preview graphic. Nothing else needs touching.
 """
 from __future__ import annotations
 
-#: The slim always-available bar (the default).
-BAR_STYLE = "jarvis_bar"
+from dodaios.core.overlay_style_aliases import BAR_STYLE, LEGACY_STYLE_ALIASES
 
 #: Styles drawn by the floating orb window (``ui.orb.overlay.OrbOverlay``):
 #: ``voice_orb``, the procedural weather sphere, the desktop twin of the
@@ -29,18 +28,6 @@ HIDDEN_STYLE = "none"
 
 #: Every style the settings axis offers, in the order the pickers show them.
 OVERLAY_STYLES: tuple[str, ...] = (BAR_STYLE, *ORB_STYLES, HIDDEN_STYLE)
-
-#: Values older installs may still carry in ``jarvis.toml`` (or an old frontend
-#: bundle may still PUT), mapped onto what they mean today. ``whisper_bar`` was
-#: renamed to drop a trademarked word; ``orb`` was the removed procedural
-#: renderer. ``pet`` and ``mascot`` were the desktop pet styles: pets live in
-#: the app only now (docs/pets.md), so those installs get the bar.
-LEGACY_STYLE_ALIASES: dict[str, str] = {
-    "whisper_bar": BAR_STYLE,
-    "orb": BAR_STYLE,
-    "pet": BAR_STYLE,
-    "mascot": BAR_STYLE,
-}
 
 
 def normalize_overlay_style(style: object) -> str | None:

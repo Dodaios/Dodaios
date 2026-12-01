@@ -782,6 +782,7 @@ class LiveVoiceSession:
         self._adopt_desktop_session()
         started_at = time.monotonic()
         from dodaios.core.runtime_refs import get_speech_pipeline
+        from dodaios.live.config import build_session_config
 
         anchor = (
             getattr(get_speech_pipeline(), "_voice_start_monotonic", None)
@@ -792,7 +793,7 @@ class LiveVoiceSession:
         profile = getattr(self._config, "live", LiveConfig())
         self._active_model = profile.model
         # Validate before acquiring devices, a durable store or a billed connection.
-        profile.session_config(language=self._language, tools=[])
+        build_session_config(profile, language=self._language, tools=[])
         gateway = get_supervisor_tool_gateway()
         if gateway is None:
             starting = "Dodaios tools are still starting. Try voice again shortly."
@@ -825,10 +826,9 @@ class LiveVoiceSession:
         )
         self._tools.ask_hangup = self._ask_voice_hangup
         prompt_language = getattr(self._config.brain, "reply_language", "auto")
-        config = profile.session_config(
-            language=prompt_language,
-            tools=self._tools.declarations(defer_catalog=True),
-            identity=_identity(self._config),
+        config = build_session_config(
+            profile, language=prompt_language,
+            tools=self._tools.declarations(defer_catalog=True), identity=_identity(self._config),
         )
         self._base_session_config = config
         offer = str(message.get("webrtc_offer_sdp", ""))

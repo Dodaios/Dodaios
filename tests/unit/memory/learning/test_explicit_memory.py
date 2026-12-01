@@ -27,6 +27,7 @@ from dodaios.memory.learning.notebook import (
 from dodaios.memory.learning.review import Turn
 from dodaios.plugins.tool.remember import RememberTool
 from dodaios.society.memory_intent import requested_memory
+from dodaios.live.config import build_session_config
 
 
 @pytest.fixture
@@ -182,8 +183,11 @@ def test_a_gpt_live_call_carries_the_memory(book: JarvisNotebook) -> None:
     notebook_module.set_active(book)
     book.keep_explicit("The user's dog is called Bruno.")
 
-    wire = LiveConfig(configured=True, backend_model="m").session_config(
-        language="de", tools=[], identity="You are George." + live_memory()
+    wire = build_session_config(
+        LiveConfig(configured=True, backend_model="m"),
+        language="de",
+        tools=[],
+        identity="You are George." + live_memory(),
     )
 
     for instructions in (wire["instructions"], wire["delegation"]["responses"]["instructions"]):

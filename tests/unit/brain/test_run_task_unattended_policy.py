@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from dodaios.brain import background_policy
+from dodaios.brain import background_policy, task_seats
 from dodaios.brain.background_policy import BackgroundDeferred
 from dodaios.brain.manager import BrainManager
 from dodaios.core import task_agent
@@ -81,7 +81,7 @@ async def _no_seat(_provider: str) -> None:
 def mgr(monkeypatch: pytest.MonkeyPatch) -> BrainManager:
     m = _manager()
     # No subscription CLI seat answers off the loop; the chain decides.
-    monkeypatch.setattr("dodaios.core.task_agent.subscription_seat_off_loop", _no_seat)
+    monkeypatch.setattr("dodaios.brain.task_seats.subscription_seat_off_loop", _no_seat)
     return m
 
 
@@ -177,7 +177,7 @@ async def test_run_now_by_the_person_keeps_the_existing_chain(
 
 def _dual_slot() -> str:
     """A slot that is a subscription seat while signed in, else a per-token row."""
-    return next(iter(task_agent._DUAL_SEATS))  # noqa: SLF001 - the table under test
+    return next(iter(task_seats._DUAL_SEATS))  # noqa: SLF001 - the table under test
 
 
 async def test_dual_slot_never_bills_its_api_row_unattended_once_a_subscription_was_connected(
@@ -187,7 +187,7 @@ async def test_dual_slot_never_bills_its_api_row_unattended_once_a_subscription_
     nobody picked that row, so an unattended turn waits instead of billing it."""
     turns = _Turns(mgr, monkeypatch)
     slot = _dual_slot()
-    background_policy.note_connected(task_agent.dual_seat_subscription(slot))
+    background_policy.note_connected(task_seats.dual_seat_subscription(slot))
 
     with use_operation_model(ModelSelection(slot, "some-model", "")):
         with pytest.raises(BackgroundDeferred):
@@ -236,11 +236,11 @@ async def test_a_dual_slot_run_on_its_seat_remembers_the_subscription(
     slot = _dual_slot()
     ready = {"value": True}
     monkeypatch.setitem(
-        task_agent._DUAL_SEATS,  # noqa: SLF001 - scripted login, no vendor CLI
+        task_seats._DUAL_SEATS,  # noqa: SLF001 - scripted login, no vendor CLI
         slot,
-        task_agent.DualSeat(
-            seat=task_agent._DUAL_SEATS[slot].seat,  # noqa: SLF001
-            subscription=task_agent.dual_seat_subscription(slot),
+        task_seats.DualSeat(
+            seat=task_seats._DUAL_SEATS[slot].seat,  # noqa: SLF001
+            subscription=task_seats.dual_seat_subscription(slot),
             ready=lambda: ready["value"],
         ),
     )
@@ -268,7 +268,7 @@ async def test_no_provider_name_decides_the_unattended_chain() -> None:
     import inspect
 
     source = inspect.getsource(BrainManager._unattended_task_chain)  # noqa: SLF001
-    for slot in task_agent._DUAL_SEATS:  # noqa: SLF001
+    for slot in task_seats._DUAL_SEATS:  # noqa: SLF001
         assert slot not in source
 
 

@@ -5,7 +5,7 @@ Covers:
   (b) _is_noninteractive() returns True when sys.stdin.isatty() is False.
   (c) _is_noninteractive() returns False when stdin is a real TTY.
   (d) run() in non-interactive mode skips all prompts, calls
-      cfg.mark_setup_complete(), and returns 0 — without ever reaching
+      dodaios.setup.state.mark_setup_complete(), and returns 0 — without ever reaching
       builtins.input() (any accidental call to input() raises, failing the test).
 """
 
@@ -73,7 +73,7 @@ class TestRunNoninteractive:
     ) -> None:
         """run() in non-interactive mode must:
         - not call input() at all (any call raises AssertionError)
-        - call cfg.mark_setup_complete() exactly once
+        - call dodaios.setup.state.mark_setup_complete() exactly once
         - return 0
         """
         # Force non-interactive mode via env var.
@@ -90,7 +90,7 @@ class TestRunNoninteractive:
 
         with (
             patch.object(builtins, "input", side_effect=_input_must_not_be_called),
-            patch("dodaios.setup.wizard.cfg.mark_setup_complete", mark_complete),
+            patch("dodaios.setup.state.mark_setup_complete", mark_complete),
         ):
             rc = run()
 

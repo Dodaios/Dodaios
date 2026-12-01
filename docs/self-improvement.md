@@ -537,6 +537,20 @@ measured. There the checks above hold, and they ask about the switches only:
 `--strict-config` refuses `agents.max_depth` when a version no longer knows it,
 but nothing notices if it comes to mean something else.
 
+**The first live round with it** (2026-11-30, 20:56) made three replays, all for
+briefs. Each ended after two to four seconds without a move, and the stop after
+three failures ended the round's replays. The cause is not known: the replay did
+not keep what the CLI said. The failure did not come back on 2026-12-01, neither
+against the stand-in (with the round's tool list, programs, environment, folders
+and the input of the first failed replay) nor in one real brief replay with a
+made-up request. That one asked for the kit, got it, and handed over a brief in
+37 seconds. A result without a move now holds the exit code and the last error the
+CLI gave. The app's log gets only the part before the first colon.
+
+That round could not read the plan's usage either, so the 80 % and 20 % limits
+did not apply and only the fixed caps did. The usage endpoint answers in a shape
+the app did not read, and the older reading it fell back to was too old.
+
 What differs from the lead's own turn: the lead may have a shell, depending on
 the chat's permission mode, and the model is told about the read-only sandbox.
 Both arms of a comparison have the same limits, and a task whose right first
@@ -566,6 +580,9 @@ first_move and brief replays):
   stop a round): no call while any window is 80 % full, and no more than 20 %
   of a window spent in one round (`budget.BUDGET_SHARE`, measured from where
   the window stood at the round's first call);
+- an older reading never says that there is room, but it can say that there is
+  none: a window it shows at 80 % or more stops the round until that window
+  resets;
 - while they cannot be read: the fixed caps of before, 8 calls to build tasks
   (24 while too few tasks exist to decide on) and **40 replays**;
 - after **three failed replays in a row** (`budget.MAX_FAILED`, both kinds
@@ -1144,7 +1161,7 @@ There is no other control on purpose: the person only stops or undoes
 | Coding policy changes in `GET /api/self-improvement`, with the measurement that let them in | built |
 | The first_move domain's check, shared with the routing eval; its 226 seed tasks packaged and pinned to the YAML | built |
 | first_move tasks from the person's lead turns: corrected-then-accepted (can show a gain), accepted (guards) | built; taken in every round |
-| The replay of a lead turn on Claude Code or Codex: tools offered, none run, stopped at the first move; results reused per arm | built; not yet run in a learning round; other lead CLIs wait |
+| The replay of a lead turn on Claude Code or Codex: tools offered, none run, stopped at the first move; results reused per arm | built; in the one live round so far (Codex) all three replays failed; other lead CLIs wait |
 | The budget of a round: as many calls as the work needs, 20 % of a usage window, never above 80 %, the old caps (8/24 to build, 40 replays) without a usage reading, a ceiling of 200 calls of one kind, only on the plan, only while away | built |
 | The line learner, and `FIRST_LINE` as the one learnable standing line | built |
 | The brief replay: a mined request in the pinned lead input, the kit and the folder look-ups answered from the repository at the task's commit, the hand-off scored | built |

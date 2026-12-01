@@ -39,7 +39,7 @@ Exactly one of desktop app and service runs at a time. Both go through the
 single-instance lock (`data/jarvis.lock`):
 
 1. **Hand-off on quit** (`DesktopApp._hand_off_to_background_service` →
-   `dodaios.core.background_service.hand_off_on_quit`). On a real quit, if
+   `dodaios.ui.background_launch.hand_off_on_quit`). On a real quit, if
    `[background] keep_agents_running` is on and `work_from_state` finds an
    armed routine, a run in flight, a started channel or learning (the backend
    has a self-improvement loop, `app.state.self_improvement`, and

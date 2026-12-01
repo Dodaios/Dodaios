@@ -24,8 +24,8 @@ describe("normalizeBrowserAddress", () => {
 
 describe("readBrowserInput", () => {
   it("searches for a single word and for text with spaces, as a browser bar does", () => {
-    expect(readBrowserInput("github")).toEqual({
-      kind: "search", query: "github", url: "https://www.google.com/search?q=github",
+    expect(readBrowserInput("weather")).toEqual({
+      kind: "search", query: "weather", url: "https://www.google.com/search?q=weather",
     });
     expect(readBrowserInput("  flüge münchen dubai ")).toEqual({ // i18n-allow: a typed search
       kind: "search", query: "flüge münchen dubai", // i18n-allow: a typed search
@@ -35,6 +35,7 @@ describe("readBrowserInput", () => {
   });
 
   it("keeps addresses, local hosts and bare ports as addresses", () => {
+    expect(readBrowserInput("  GiThUb ")).toEqual({ kind: "address", url: "https://github.com/" });
     expect(readBrowserInput("github.com")).toEqual({ kind: "address", url: "https://github.com/" });
     expect(readBrowserInput("localhost")).toEqual({ kind: "address", url: "http://localhost/" });
     expect(readBrowserInput("5173")).toEqual({ kind: "address", url: "http://localhost:5173/" });

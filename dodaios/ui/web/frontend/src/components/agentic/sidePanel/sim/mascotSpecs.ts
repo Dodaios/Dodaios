@@ -1,5 +1,6 @@
 import antigravitySvg from "@/assets/providers/antigravity.svg?raw";
 import deepseekSvg from "@/assets/providers/deepseek.svg?raw";
+import devinSvg from "@/assets/providers/devin.svg?raw";
 import claudeCodeSvg from "@/assets/agents/claude-code.svg?raw";
 import codexSvg from "@/assets/agents/codex.svg?raw";
 import cursorSvg from "@/assets/agents/cursor.svg?raw";
@@ -73,6 +74,8 @@ export const MASCOT_SPECS: Record<string, MascotSpec> = {
   codex: { svg: codexSvg, paint: "picture", body: WHOLE, relief: [1] },
   cursor: { svg: cursorSvg, paint: "ink", body: WHOLE },
   "deepseek-harness": { svg: deepseekSvg, paint: "flat", body: WHOLE },
+  // Three interlocking shapes, one colour each.
+  devin: { svg: devinSvg, paint: "flat", body: [0, 1, 2] },
   glm: { svg: zaiSvg, paint: "ink", body: WHOLE },
   "grok-build": { svg: grokBuildSvg, paint: "ink", body: WHOLE },
   kimi: { svg: kimiSvg, paint: "ink", body: WHOLE },

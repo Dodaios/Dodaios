@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -253,6 +254,46 @@ def test_codex_recognises_a_thirty_day_window_as_monthly() -> None:
     assert window.kind == "monthly"
 
 
+def test_codex_reads_the_usage_endpoints_current_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its shape on 2026-12-01. Unread, the app fell back to an older transcript."""
+    _codex_signed_in(tmp_path)
+    answer: dict[str, Any] = {
+        "plan_type": "pro_plan",
+        "rate_limit": {
+            "allowed": True,
+            "limit_reached": False,
+            "primary_window": {
+                "used_percent": 53,
+                "limit_window_seconds": 604800,
+                "reset_after_seconds": 529393,
+                "reset_at": 1796640000,
+            },
+            "secondary_window": None,
+        },
+        "additional_rate_limits": None,
+        "credits": {"has_credits": False},
+    }
+    monkeypatch.setattr(agent_usage, "_http_get_json", lambda url, headers: answer)
+    usage = agent_usage.read_usage(_account("codex", tmp_path))
+    assert (usage.status, usage.source, usage.plan) == ("ok", "live", "Pro Plan")
+    (weekly,) = usage.windows
+    assert (weekly.kind, weekly.percent, weekly.window_minutes) == ("weekly", 53.0, 10080)
+    assert weekly.resets_at is not None and weekly.resets_at.endswith("+00:00")
+
+    answer["rate_limit"]["secondary_window"] = {"used_percent": 81, "limit_window_seconds": 18000}
+    usage = agent_usage.read_usage(_account("codex", tmp_path))
+    assert [(w.kind, w.percent) for w in usage.windows] == [("session", 81.0), ("weekly", 53.0)]
+    # The shapes read before still work.
+    old = {"primary": {"used_percent": 7, "window_minutes": 300}}
+    for shape in (old, {"rate_limits": old}):
+        (session,) = agent_usage._codex_rate_limit_windows(agent_usage._codex_answer_limits(shape))
+        assert (session.kind, session.percent) == ("session", 7.0)
+    for odd in (None, [], {}, {"rate_limit": {}}, {"rate_limit": {"primary_window": {}}}):
+        assert not agent_usage._codex_rate_limit_windows(agent_usage._codex_answer_limits(odd))
+
+
 def test_codex_reads_the_newest_rate_limits_out_of_a_session_transcript(
     tmp_path: Path,
 ) -> None:
@@ -433,7 +474,7 @@ def test_no_reading_ever_carries_a_credential(tmp_path: Path) -> None:
 )
 def test_one_severity_scale_serves_every_provider(percent: float, expected: str) -> None:
     """Two rows at the same percentage must never be coloured differently."""
-    assert agent_usage._severity(percent) == expected
+    assert agent_usage.usage_severity(percent) == expected
 
 
 def test_an_unreachable_host_is_left_alone_but_an_http_error_is_retried(

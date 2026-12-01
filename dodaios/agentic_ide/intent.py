@@ -40,6 +40,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .cli_near_miss import POSITION_NOISE, closest_clis
 from .names import CALL_SIGN_WORD_RE, canonical_positions, resolve, spoken_positions
 
 # Kinds of turn this module recognises.
@@ -2136,78 +2137,6 @@ def _unsupported_clis(text: str) -> tuple[str, ...]:
     return tuple(out)
 
 
-#: How close a word must come to a CLI's name to be worth asking about.
-#:
-#: The same floor the pane-name question uses (``names._NEAR_MISS_FLOOR``), and
-#: deliberately the same NUMBER rather than a second opinion about closeness:
-#: two thresholds for one notion is how a word ends up uncertain to one path and
-#: certain to another, which is the gap that produced turns with neither an
-#: action nor a question.
-_CLI_NEAR_MISS_FLOOR = 0.55
-
-#: Words that stand between a count and a CLI name without being either.
-#:
-#: They occupy the same position a garbled product name would, so without this
-#: every one of them would be held up as "did you mean Claude Code?".
-_CLI_POSITION_NOISE = frozenset(
-    {
-        "neue",  # i18n-allow: input vocab
-        "neuen",  # i18n-allow: input vocab
-        "weitere",  # i18n-allow: input vocab
-        "weiteren",  # i18n-allow: input vocab
-        "zusätzliche",  # i18n-allow: input vocab
-        "zusaetzliche",  # i18n-allow: input vocab
-        "new",
-        "more",
-        "extra",
-        "additional",
-        "other",
-        "another",
-        "otros",
-        "otras",
-        "más",
-        "mas",
-        "nuevos",
-        "nuevas",  # i18n-allow: input vocab
-        "de",
-        "del",
-        "von",
-        "vom",
-        "of",
-        "the",
-        "a",
-        "an",  # i18n-allow: input vocab
-        "und",
-        "and",
-        "y",  # i18n-allow: input vocab
-        "bitte",
-        "please",
-        "por",
-        "favor",
-        "mir",
-        "me",
-        "uns",
-        "us",  # i18n-allow: input vocab
-        "novo",
-        "nova",
-        "novos",
-        "novas",
-        "outro",
-        "outra",
-        "outros",
-        "outras",
-        "mais",
-        "do",
-        "dos",
-        "o",
-        "os",
-        "um",
-        "uma",
-        "e",  # i18n-allow: input vocab
-    }
-)
-
-
 def _cli_display_names() -> dict[str, str]:
     """CLI key → the name a question should say out loud."""
     try:
@@ -2219,22 +2148,8 @@ def _cli_display_names() -> dict[str, str]:
 
 
 def _closest_clis(word: str) -> tuple[tuple[str, float], ...]:
-    """The CLIs ``word`` almost names, best first, or ``()``.
-
-    Scored against every accepted SPELLING of every CLI and reduced to the best
-    per CLI, because the spellings are what speech actually produces — "Klaudi"
-    is nowhere near the string "claude code" but sits right next to "klaude".
-    """
-    from .names import similarity
-
-    best: dict[str, float] = {}
-    for agent, spellings in _agent_spellings().items():
-        for spelling in spellings:
-            score = similarity(word, spelling)
-            if score > best.get(agent, 0.0):
-                best[agent] = score
-    scored = [(agent, score) for agent, score in best.items() if score >= _CLI_NEAR_MISS_FLOOR]
-    return tuple(sorted(scored, key=lambda item: (-item[1], item[0])))
+    """The CLIs ``word`` almost names, best first, or ``()``."""
+    return closest_clis(word, _agent_spellings())
 
 
 #: Punctuation or coordination that ends one fleet group and starts the next.
@@ -2287,7 +2202,7 @@ def _uncertain_clis(text: str) -> tuple[UncertainCli, ...]:
     for match in re.finditer(r"\b[^\W\d_]{3,}\b", text, re.UNICODE):
         word = match.group(0)
         folded = word.casefold()
-        if folded in _CLI_POSITION_NOISE or folded in seen:
+        if folded in POSITION_NOISE or folded in seen:
             continue
         if _count_of(word) is not None or _canonical_agent(word) is not None:
             continue

@@ -210,6 +210,8 @@ class CodexReplay(Replay):
                 found.move = Move(text=found.opening[:_TEXT_KEEP])
             elif obj.get("type") == "turn.failed":
                 found.move = Move(error=(state.error or "the turn failed")[:300])
+            elif obj.get("type") == "error":
+                found.note_error(str(obj.get("message") or ""))  # the CLI may still retry
 
         return self._follow(proc, found, read, begin)
 

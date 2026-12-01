@@ -7,10 +7,15 @@ import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, setDraggedThread, useThread
 
 // Each column shows which thread its own store would open; the real view is tested on its own.
 vi.mock("./ThreadView", () => ({
-  ThreadView: ({ column }: { column?: { sessionId: string } }) => {
+  ThreadView: ({ column, onScreen }: { column?: { sessionId: string }; onScreen: boolean }) => {
     const store = useThreadChat();
-    return <div data-testid="view" data-thread={column?.sessionId ?? "main"} data-store={String(Boolean(store))} />;
+    return <div data-testid="view" data-thread={column?.sessionId ?? "main"} data-store={String(Boolean(store))} data-on-screen={String(onScreen)} />;
   },
+}));
+
+vi.mock("./PaneColumn", () => ({
+  PaneColumn: ({ pane, onScreen }: { pane: { name: string }; onScreen: boolean }) =>
+    <div data-testid="pane" data-name={pane.name} data-on-screen={String(onScreen)} />,
 }));
 
 /** A drag that carries a thread, the way a sidebar row starts one. */
@@ -54,9 +59,50 @@ const shown = () => screen.getAllByTestId("view").map((view) => view.dataset.thr
 describe("ThreadColumns", () => {
   beforeEach(() => {
     localStorage.clear();
-    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, split: [], mainAt: 0 });
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, pane: null, split: [], mainAt: 0 });
   });
   afterEach(() => setDraggedThread(null));
+
+  it("shows a terminal agent over the main thread, which stays mounted underneath", () => {
+    useIdeThreadsStore.setState({ split: [{ sessionId: "s2", projectId: "p1" }], mainAt: 0 });
+    renderColumns();
+    const main = screen.getAllByTestId("view")[0];
+    act(() => useIdeThreadsStore.getState().openPane({ historyId: "h1", workspaceId: "w1", name: "T1" }));
+    const pane = screen.getByTestId("pane");
+    expect(screen.getByTestId("thread-column-main").contains(pane)).toBe(true);
+    expect(pane.dataset).toMatchObject({ name: "T1", onScreen: "true" });
+    // The same thread view, hidden and off screen; the side column is untouched.
+    expect(screen.getAllByTestId("view")[0]).toBe(main);
+    expect(main.parentElement?.classList.contains("invisible")).toBe(true);
+    expect(screen.getAllByTestId("view").map((view) => view.dataset.onScreen)).toEqual(["false", "true"]);
+
+    act(() => useIdeThreadsStore.getState().closePane());
+    expect(screen.queryByTestId("pane")).toBeNull();
+    expect(screen.getAllByTestId("view")[0]).toBe(main);
+    expect(main.parentElement?.classList.contains("invisible")).toBe(false);
+    expect(main.dataset.onScreen).toBe("true");
+  });
+
+  it("leads to the thread again whenever one is opened, also the one underneath", () => {
+    const store = useIdeThreadsStore.getState;
+    const ways: [string, () => void][] = [
+      ["the thread underneath", () => store().openThread("s1", "p1")],
+      ["another thread", () => store().openThread("s3", "p1")],
+      ["a new thread", () => store().newThread("p1")],
+      ["a team", () => store().openTeam("team", "p1")],
+      ["a new team", () => store().newTeam("p1")],
+      ["a member's thread", () => store().openMemberThread("s4", "p1", "team")],
+    ];
+    for (const [name, go] of ways) {
+      store().openPane({ historyId: "h1", workspaceId: "w1", name: "T1" });
+      go();
+      expect(store().pane, name).toBeNull();
+    }
+    // A thread that finishes being created in the background does not close what was opened since.
+    store().openPane({ historyId: "h1", workspaceId: "w1", name: "T1" });
+    store().adoptThread("s5", "p1");
+    expect(store().pane).not.toBeNull();
+  });
 
   it("opens a thread dropped on the right half next to the main one, and on the left half before it", () => {
     renderColumns();

@@ -11,7 +11,9 @@ plays a turn with the lines codex-cli 0.172 writes:
 * ``own``: runs a command of its own, named like one of the app's folder tools;
 * ``text``: a text answer and the end of the turn;
 * ``failed``: a turn that fails;
-* ``gone``: ends before a first move.
+* ``gone``: ends before a first move and says why on its error output;
+* ``refused``: reports an error in its stream and ends;
+* ``noisy``: like ``text``, after more error output than a pipe holds.
 
 After a call it waits and, if nobody stopped it, writes ``ran-on.txt``.
 """
@@ -56,12 +58,21 @@ def main() -> int:
     item("completed", 0, {"type": "error", "message": "a feature is deprecated"})
     emit({"type": "turn.started"})
     if mode == "gone":
+        print("a first line", file=sys.stderr)
+        print("Error: the tool server did not start", file=sys.stderr)
         return 3
+    if mode == "refused":
+        emit({"type": "error", "message": "unexpected status 400"})
+        return 1
+    if mode == "noisy":
+        for _ in range(6000):
+            print("a warning that says nothing about the turn, over and over", file=sys.stderr)
+        sys.stderr.flush()
     if mode == "failed":
         emit({"type": "turn.failed", "error": {"message": "the plan's limit is reached"}})
         return 1
     item("completed", 1, {"type": "agent_message", "text": "On it."})
-    if mode == "text":
+    if mode in ("text", "noisy"):
         emit({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}})
         return 0
     if mode == "own":

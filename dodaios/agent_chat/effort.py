@@ -83,6 +83,7 @@ _LADDERS: Final[dict[str, tuple[tuple[str, ...], str]]] = {
     "deepseek-harness": (("",), ""),
     "deepseek": (("",), ""),
     "cursor": (("",), ""),
+    "devin": (("",), ""),
     "nvidia": (("", "none", "low", "medium", "high"), ""),
     "ollama": (("", "none", "low", "medium", "high", "max"), ""),
     "local-openai": (("", "none", "low", "medium", "high"), ""),
