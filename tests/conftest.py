@@ -270,12 +270,10 @@ def _no_saved_cli_model_lists():
     """A test's fake CLI answer is not the next test's saved model list.
 
     ``dodaios.agent_chat.model_lists`` keeps each CLI's last answer in the data
-    dir, which the whole session shares.
+    dir, which the whole session shares. Removed before each test only: after
+    one, its patches (a ``Path.unlink`` that fails) can still be in place.
     """
-    saved = _TEST_DATA_DIR / "agent_chat" / "cli_models.json"
-    saved.unlink(missing_ok=True)
-    yield
-    saved.unlink(missing_ok=True)
+    (_TEST_DATA_DIR / "agent_chat" / "cli_models.json").unlink(missing_ok=True)
 
 
 @pytest.fixture(autouse=True)
