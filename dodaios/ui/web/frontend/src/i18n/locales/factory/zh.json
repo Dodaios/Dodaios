@@ -161,6 +161,7 @@
       "sent_to": "已发送到 #{code}。",
       "new": {
         "agents": "由谁来做",
+        "agents_loading": "正在读取编程代理…",
         "no_agents": "尚未设置任何编程代理。",
         "folder": "文件夹",
         "other_folder": "其他文件夹",

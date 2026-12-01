@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { NewOrder, OrderSource } from "../data/source";
 import { Handheld } from "./Handheld";
@@ -11,11 +11,12 @@ import { Handheld } from "./Handheld";
  */
 
 vi.mock("@/components/agentic/AgentMark", () => ({ AgentMark: () => null }));
+/** What the next reads of the agent list give; the last entry repeats. */
+const reads = vi.hoisted(() => ({ next: [] as (() => Promise<unknown>)[] }));
+const CATALOG = { providers: [{ id: "provider-a", label: "Agent A", agent: "agent-a" }], default_cwd: "C:\\work\\scratch\\" };
+
 vi.mock("@/lib/agentChatApi", () => ({
-  fetchAgentChatCatalog: async () => ({
-    providers: [{ id: "provider-a", label: "Agent A", agent: "agent-a" }],
-    default_cwd: "C:\\work\\scratch\\",
-  }),
+  fetchAgentChatCatalog: () => (reads.next.length > 1 ? reads.next.shift()! : reads.next[0])(),
   pickAgentChatFolder: async () => "D:\\elsewhere\\picked",
 }));
 vi.mock("@/lib/agenticIdeApi", () => ({
@@ -27,7 +28,8 @@ vi.mock("@/lib/agenticIdeApi", () => ({
   }),
 }));
 
-afterEach(cleanup);
+beforeEach(() => { reads.next = [async () => CATALOG]; });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 function open(kind: OrderSource["kind"] = "live") {
   const placed: NewOrder[] = [];
@@ -69,6 +71,26 @@ it("adds a folder picked from the disk to the list and selects it", async () => 
   await waitFor(() => expect(folders()).toHaveLength(2));
   fireEvent.click(screen.getByTestId("factory-pick-folder"));
   await waitFor(() => expect(folders()).toEqual(["picked:true", "scratch:false", "Site:false"]));
+});
+
+it("says the agents are being read until the list is there, and reads again after a failure", async () => {
+  vi.useFakeTimers();
+  reads.next = [async () => { throw new Error("starting"); }, async () => CATALOG];
+  open();
+  await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+  expect(screen.getByTestId("factory-agents-note").textContent).toBe("handheld.new.agents_loading");
+  expect(screen.queryByTestId("factory-agent-choice")).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(4100); });
+  expect(screen.getByTestId("factory-agent-choice").textContent).toContain("Agent A");
+  expect(screen.queryByTestId("factory-agents-note")).toBeNull();
+});
+
+it("says no agent is set up only of a list that was read, and places nothing without a folder", async () => {
+  reads.next = [async () => ({ providers: [], default_cwd: "" })];
+  open();
+  await waitFor(() => expect(screen.getByTestId("factory-agents-note").textContent).toBe("handheld.new.no_agents"));
+  fireEvent.change(screen.getByTestId("factory-new-text"), { target: { value: "Build the page" } });
+  expect((screen.getByTestId("factory-place-order") as HTMLButtonElement).disabled).toBe(true);
 });
 
 it("has no folder dialog on the sample orders", async () => {
