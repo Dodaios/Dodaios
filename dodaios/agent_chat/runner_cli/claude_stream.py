@@ -17,6 +17,13 @@ from dodaios.agent_chat.model_fallback import (
     limit_from_claude_line,
 )
 from dodaios.agent_chat.runner_cli.base import _cli_tool_summary
+from dodaios.agent_chat.subagent_events import (
+    is_spawn_tool,
+    make_subagent_finished,
+    make_subagent_started,
+    parse_launch_receipt,
+    unwrap_tool_text,
+)
 from dodaios.agent_chat.turn_host import claude_result_without_model_turn
 
 # ------------------------------------------------------------ translation
@@ -100,6 +107,9 @@ class _ClaudeState:
     #: Grok Build: the calls whose tool can start background work; only
     #: their results are read for a task id.
     background_calls: set[str] = field(default_factory=set)
+    #: Grok Build: spawn_subagent / task call ids and sub-agents already closed.
+    grok_spawn_calls: set[str] = field(default_factory=set)
+    grok_ended_agents: set[str] = field(default_factory=set)
     #: The model a sub-agent's messages last reported (sub-agent states only).
     reported_model: str = ""
     #: Task notices that arrived before the turn's first ``result``. On resume
@@ -354,7 +364,11 @@ def _claude_track_task(obj: dict[str, Any], st: _ClaudeState) -> None:
 #: and a ``monitor``.
 _GROK_TASK_STARTED: Final = (
     re.compile(r"<task-id>\s*([\w-]+)\s*</task-id>"),
-    re.compile(r"Subagent started in background\.\s*subagent_id:\s*([\w-]+)"),
+    re.compile(
+        r"(?:Subagent started in background\.|moved to the background[^\n]*)"
+        r"\s*subagent_id:\s*([\w-]+)",
+        re.DOTALL | re.IGNORECASE,
+    ),
     re.compile(r"Monitor started \(task ([\w-]+)"),
 )
 
@@ -362,7 +376,7 @@ _GROK_TASK_STARTED: Final = (
 #: result, and the status block of ``get_command_or_subagent_output``.
 _GROK_TASK_ENDED: Final = (
     re.compile(
-        r"Background task \"([\w-]+)\" (?:completed|failed|was killed|killed|"
+        r"Background task \"([\w-]+)\" (completed|failed|was killed|killed|"
         r"cancelled|canceled|stopped|timed out|exited)"
     ),
 )
@@ -382,35 +396,105 @@ _GROK_BACKGROUND_TOOLS: Final = frozenset(
 GROK_BACKGROUND_WORK: Final = "background work"
 
 
-def _grok_track_tasks(text: str, st: _ClaudeState, call_id: str = "") -> None:
-    """Keep Grok Build's open background tasks from what its tool results say.
+def _grok_finish_agent(
+    task_id: str,
+    raw_status: str,
+    st: _ClaudeState,
+    *,
+    summary: str = "",
+    duration_ms: int | None = None,
+) -> list[dict[str, Any]]:
+    """Close a tracked Grok sub-agent once when its task id reports a terminal state."""
+    st.open_tasks.pop(task_id, None)
+    agent_id = st.agent_tasks.get(task_id)
+    if not agent_id or agent_id in st.grok_ended_agents:
+        return []
+    st.grok_ended_agents.add(agent_id)
+    return [
+        make_subagent_finished(
+            st.turn_id,
+            agent_id,
+            status=subagent_status(raw_status),
+            summary=summary,
+            duration_ms=duration_ms,
+        )
+    ]
+
+
+def _grok_json_task_output(text: str, st: _ClaudeState) -> list[dict[str, Any]]:
+    """Parse Grok's structured ``TaskOutput`` JSON from ``get_command_or_subagent_output``."""
+    stripped = text.strip()
+    if not (stripped.startswith("{") and stripped.endswith("}")):
+        return []
+    try:
+        obj = json.loads(stripped)
+    except ValueError:  # non-JSON output is treated as plain text
+        return []
+    if not isinstance(obj, dict) or obj.get("type") != "TaskOutput":
+        return []
+    raw_result = obj.get("Result")
+    result: dict[str, Any] = raw_result if isinstance(raw_result, dict) else {}
+    task_id = str(result.get("task_id") or "").strip()
+    status = str(result.get("status") or "").strip().lower()
+    if not task_id or not status or status in _GROK_TASK_LIVE:
+        return []
+    dur_secs = result.get("duration_secs")
+    duration_ms = int(float(dur_secs) * 1000) if isinstance(dur_secs, int | float) else None
+    return _grok_finish_agent(
+        task_id, status, st, summary=str(result.get("output") or ""), duration_ms=duration_ms
+    )
+
+
+def _grok_track_tasks(
+    text: str, st: _ClaudeState, call_id: str = "", *, is_error: bool = False
+) -> list[dict[str, Any]]:
+    """Keep Grok Build's open background tasks and emit sub-agent lifecycle events.
 
     Grok's ``streaming-messages-json`` has no task lines (Claude Code's
     ``system`` ``task_*``): a background shell, sub-agent or monitor shows
-    only as the tool result that started it, and its end only as words in a
-    later result. These are read here. What they miss — a task whose end the
-    model never reads back — is covered by Grok itself: a print-mode run
-    holds its ``result`` line until every background task ended, so that
-    line clears whatever is left (``translate_claude_line``), and a turn
-    that went quiet before it gets a generic wait (``grok_idle_wait``).
+    only as the tool result that started it, and its end only as words or
+    ``TaskOutput`` JSON in a later result. These are read here. What they miss
+    — a task whose end the model never reads back — is covered by Grok itself:
+    a print-mode run holds its ``result`` line until every background task
+    ended, so that line clears whatever is left (``translate_claude_line``),
+    and a turn that went quiet before it gets a generic wait (``grok_idle_wait``).
     """
     if not text:
-        return
+        return []
+    out: list[dict[str, Any]] = []
+    plain = unwrap_tool_text(text)
+    if call_id in st.grok_spawn_calls:
+        is_receipt, sub_id = parse_launch_receipt(text)
+        if is_receipt:
+            if sub_id:
+                st.agent_tasks[sub_id] = call_id
+            out.append(
+                make_subagent_started(
+                    st.turn_id, call_id, background=True, thread_id=sub_id, task_id=sub_id
+                )
+            )
+        elif call_id not in st.grok_ended_agents:
+            st.grok_ended_agents.add(call_id)
+            out.append(
+                make_subagent_finished(st.turn_id, call_id, is_error=is_error, summary=plain)
+            )
     for pattern in _GROK_TASK_STARTED if call_id in st.background_calls else ():
-        for match in pattern.finditer(text):
+        for match in pattern.finditer(plain):
             task_id = match.group(1)
             what = ""
             if pattern is _GROK_TASK_STARTED[1]:
-                described = re.search(r"description:\s*(.+)", text[match.end() :])
+                described = re.search(r"description:\s*(.+)", plain[match.end() :])
                 what = described.group(1).strip() if described else ""
             what = what or st.call_notes.get(call_id, "")
             st.open_tasks[task_id] = (what.splitlines() or ["background task"])[0][:120]
+    out.extend(_grok_json_task_output(text, st))
     for pattern in _GROK_TASK_ENDED:
-        for match in pattern.finditer(text):
-            st.open_tasks.pop(match.group(1), None)
-    for match in _GROK_TASK_STATUS.finditer(text):
+        for match in pattern.finditer(plain):
+            out.extend(_grok_finish_agent(match.group(1), match.group(2), st))
+    for match in _GROK_TASK_STATUS.finditer(plain):
         if match.group(2).lower() not in _GROK_TASK_LIVE:
-            st.open_tasks.pop(match.group(1), None)
+            out.extend(_grok_finish_agent(match.group(1), match.group(2), st))
+    return out
 
 
 def grok_idle_wait(st: Any) -> list[dict[str, Any]]:
@@ -628,6 +712,55 @@ def _claude_system_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str,
     return out + _claude_wait_events(st)
 
 
+def _claude_tool_result_block(block: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]]:
+    """Translate one ``tool_result`` content block (with Grok sub-agent tracking)."""
+    output = _content_text(block.get("content"))
+    call_id = str(block.get("tool_use_id") or "")
+    is_error = bool(block.get("is_error"))
+    if is_error and output.strip():
+        st.last_tool_error = output.strip()
+    grok_events = _grok_track_tasks(output, st, call_id, is_error=is_error) if st.grok else []
+    # Emit subagent_started (e.g. promotion to background) BEFORE tool_result so
+    # the reducer keeps the agent running rather than closing it on the receipt.
+    out = [e for e in grok_events if e["kind"] == "subagent_started"]
+    out.append(
+        make_event(
+            "tool_result",
+            {
+                "turn_id": st.turn_id,
+                "call_id": call_id,
+                "output": output,
+                "is_error": is_error,
+                "duration_ms": None,
+            },
+        )
+    )
+    out.extend(e for e in grok_events if e["kind"] != "subagent_started")
+    return out
+
+
+def _claude_user_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]]:
+    """Translate a Claude/Grok ``user`` line (tool results and background task notices)."""
+    out: list[dict[str, Any]] = []
+    message = obj.get("message") or {}
+    content = message.get("content") or []
+    if isinstance(content, list):
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            btype = block.get("type")
+            if st.grok and btype == "text":
+                # A reminder Grok adds as its own user text (a task's end).
+                out.extend(_grok_track_tasks(str(block.get("text") or ""), st))
+            elif btype == "tool_result":
+                out.extend(_claude_tool_result_block(block, st))
+    elif st.grok and isinstance(content, str):
+        out.extend(_grok_track_tasks(content, st))
+    if st.grok:
+        out.extend(_claude_wait_events(st))
+    return out
+
+
 def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]]:
     """One Claude-shaped NDJSON object -> zero or more agent-chat events."""
     out: list[dict[str, Any]] = []
@@ -840,6 +973,9 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
                         },
                     )
                 )
+                if st.grok and is_spawn_tool(name):
+                    st.grok_spawn_calls.add(call_id)
+                    out.append(make_subagent_started(st.turn_id, call_id, args))
         if text_blocks:
             joined = "".join(str(b.get("text") or "") for b in text_blocks)
             if snapshot:
@@ -857,37 +993,7 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
         return out
 
     if kind == "user":
-        message = obj.get("message") or {}
-        content = message.get("content") or []
-        if isinstance(content, list):
-            for block in content:
-                if st.grok and isinstance(block, dict) and block.get("type") == "text":
-                    # A reminder Grok adds as its own user text (a task's end).
-                    _grok_track_tasks(str(block.get("text") or ""), st)
-                if isinstance(block, dict) and block.get("type") == "tool_result":
-                    output = _content_text(block.get("content"))
-                    if st.grok:
-                        _grok_track_tasks(output, st, str(block.get("tool_use_id") or ""))
-                    is_error = bool(block.get("is_error"))
-                    if is_error and output.strip():
-                        st.last_tool_error = output.strip()
-                    out.append(
-                        make_event(
-                            "tool_result",
-                            {
-                                "turn_id": st.turn_id,
-                                "call_id": str(block.get("tool_use_id") or ""),
-                                "output": output,
-                                "is_error": is_error,
-                                "duration_ms": None,
-                            },
-                        )
-                    )
-        elif st.grok and isinstance(content, str):
-            _grok_track_tasks(content, st)
-        if st.grok:
-            out.extend(_claude_wait_events(st))
-        return out
+        return _claude_user_line(obj, st)
 
     if kind == "result":
         out.extend(_claude_compaction_close(st, {}))

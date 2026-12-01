@@ -27,6 +27,12 @@ from dodaios.agent_chat.runner_cli.base import (
     log,
 )
 from dodaios.agent_chat.runner_cli.claude_stream import _content_text
+from dodaios.agent_chat.subagent_events import (
+    is_spawn_tool,
+    make_subagent_finished,
+    make_subagent_started,
+    parse_launch_receipt,
+)
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 
@@ -168,6 +174,8 @@ class _OpenCodeState:
     result_text: str = ""
     #: callIDs already announced as tool rows
     tool_calls: set[str] = field(default_factory=set)
+    #: callIDs of spawn calls (sub-agent lifecycle emitted alongside tool events)
+    spawn_calls: set[str] = field(default_factory=set)
     started_at: dict[str, float] = field(default_factory=dict)
 
 
@@ -190,6 +198,124 @@ def _part_duration_ms(part: dict[str, Any]) -> int | None:
     return None
 
 
+def _opencode_spawn_meta(state: dict[str, Any]) -> tuple[str, str]:
+    """Return ``(child_session_id, model_id)`` from an OpenCode ``task`` state's metadata."""
+    raw_meta = state.get("metadata")
+    meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+    child_id = str(meta.get("sessionId") or meta.get("session_id") or "").strip()
+    model_raw = meta.get("model")
+    if isinstance(model_raw, dict):
+        model = str(model_raw.get("modelID") or model_raw.get("model_id") or "").strip()
+    elif isinstance(model_raw, str):
+        model = model_raw.strip()
+    else:
+        model = ""
+    return child_id, model
+
+
+def _opencode_tool_finish(
+    call_id: str,
+    state: dict[str, Any],
+    args: dict[str, Any],
+    child_id: str,
+    model: str,
+    st: _OpenCodeState,
+) -> list[dict[str, Any]]:
+    """Build ``tool_result`` and sub-agent events for a finished OpenCode tool."""
+    is_error = str(state.get("status") or "") == "error"
+    output = _content_text(state.get("output"))
+    err = state.get("error")
+    if is_error and err:
+        output = (output.rstrip() + ("\n" if output else "") + str(err)).strip()
+    started = st.started_at.get(call_id)
+    duration_ms = _part_duration_ms(state) or (
+        int((time.perf_counter() - started) * 1000) if started else None
+    )
+    out: list[dict[str, Any]] = []
+    sub_events: list[dict[str, Any]] = []
+    if call_id in st.spawn_calls:
+        is_receipt, receipt_id = parse_launch_receipt(output)
+        if is_receipt:
+            out.append(
+                make_subagent_started(
+                    st.turn_id,
+                    call_id,
+                    args,
+                    background=True,
+                    thread_id=receipt_id or child_id,
+                    model=model,
+                )
+            )
+        else:
+            sub_events.append(
+                make_subagent_finished(
+                    st.turn_id,
+                    call_id,
+                    is_error=is_error,
+                    summary=output,
+                    duration_ms=duration_ms,
+                )
+            )
+    out.append(
+        make_event(
+            "tool_result",
+            {
+                "turn_id": st.turn_id,
+                "call_id": call_id,
+                "output": output or ("failed" if is_error else "done"),
+                "is_error": is_error,
+                "duration_ms": duration_ms,
+            },
+        )
+    )
+    out.extend(sub_events)
+    return out
+
+
+def _opencode_tool_events(part: dict[str, Any], st: _OpenCodeState) -> list[dict[str, Any]]:
+    """Translate one OpenCode ``tool_use`` part into ``tool_*`` and ``subagent_*`` events."""
+    out: list[dict[str, Any]] = []
+    name = str(part.get("tool") or "tool")
+    call_id = str(part.get("callID") or part.get("id") or uuid.uuid4().hex)
+    raw_state = part.get("state")
+    state: dict[str, Any] = raw_state if isinstance(raw_state, dict) else {}
+    raw_args = state.get("input")
+    args: dict[str, Any] = raw_args if isinstance(raw_args, dict) else {}
+    child_id, model = _opencode_spawn_meta(state)
+    title = str(state.get("title") or "").strip()
+    if call_id not in st.tool_calls:
+        st.tool_calls.add(call_id)
+        st.started_at[call_id] = time.perf_counter()
+        out.append(
+            make_event(
+                "tool_call",
+                {
+                    "turn_id": st.turn_id,
+                    "call_id": call_id,
+                    "name": name,
+                    "input": args,
+                    "summary": _cli_tool_summary(name, args) or title[:200],
+                },
+            )
+        )
+        if is_spawn_tool(name):
+            st.spawn_calls.add(call_id)
+            out.append(
+                make_subagent_started(
+                    st.turn_id, call_id, args, thread_id=child_id, description=title, model=model
+                )
+            )
+    elif call_id in st.spawn_calls and (child_id or model):
+        out.append(
+            make_subagent_started(
+                st.turn_id, call_id, args, thread_id=child_id, description=title, model=model
+            )
+        )
+    if str(state.get("status") or "") in {"completed", "error"}:
+        out.extend(_opencode_tool_finish(call_id, state, args, child_id, model, st))
+    return out
+
+
 def translate_opencode_line(obj: dict[str, Any], st: _OpenCodeState) -> list[dict[str, Any]]:
     """One ``opencode run --format json`` object -> agent-chat events.
 
@@ -207,7 +333,8 @@ def translate_opencode_line(obj: dict[str, Any], st: _OpenCodeState) -> list[dic
     sid = obj.get("sessionID")
     if sid and not st.vendor_session:
         st.vendor_session = str(sid)
-    part = obj.get("part") if isinstance(obj.get("part"), dict) else {}
+    raw_part = obj.get("part")
+    part: dict[str, Any] = raw_part if isinstance(raw_part, dict) else {}
 
     if kind == "text":
         text = str(part.get("text") or "")
@@ -243,50 +370,7 @@ def translate_opencode_line(obj: dict[str, Any], st: _OpenCodeState) -> list[dic
         return out
 
     if kind == "tool_use":
-        name = str(part.get("tool") or "tool")
-        call_id = str(part.get("callID") or part.get("id") or uuid.uuid4().hex)
-        state = part.get("state") if isinstance(part.get("state"), dict) else {}
-        args = state.get("input") if isinstance(state.get("input"), dict) else {}
-        if call_id not in st.tool_calls:
-            st.tool_calls.add(call_id)
-            st.started_at[call_id] = time.perf_counter()
-            out.append(
-                make_event(
-                    "tool_call",
-                    {
-                        "turn_id": st.turn_id,
-                        "call_id": call_id,
-                        "name": name,
-                        "input": args,
-                        "summary": _cli_tool_summary(name, args)
-                        or str(state.get("title") or "")[:200],
-                    },
-                )
-            )
-        status = str(state.get("status") or "")
-        if status in {"completed", "error"}:
-            is_error = status == "error"
-            output = _content_text(state.get("output"))
-            err = state.get("error")
-            if is_error and err:
-                output = (output.rstrip() + ("\n" if output else "") + str(err)).strip()
-            started = st.started_at.get(call_id)
-            duration_ms = _part_duration_ms(state) or (
-                int((time.perf_counter() - started) * 1000) if started else None
-            )
-            out.append(
-                make_event(
-                    "tool_result",
-                    {
-                        "turn_id": st.turn_id,
-                        "call_id": call_id,
-                        "output": output or ("failed" if is_error else "done"),
-                        "is_error": is_error,
-                        "duration_ms": duration_ms,
-                    },
-                )
-            )
-        return out
+        return _opencode_tool_events(part, st)
 
     if kind == "step_finish":
         tokens = part.get("tokens") if isinstance(part.get("tokens"), dict) else {}

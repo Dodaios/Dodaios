@@ -59,6 +59,11 @@ export interface AgentChatProvider {
    */
   typeahead?: string[];
   /**
+   * Whether this runner writes sub-agent transcripts on disk that the thread
+   * polls via `/sessions/{id}/subagents` (Codex, Antigravity, OpenCode, Grok).
+   */
+  subagent_discovery?: boolean;
+  /**
    * The agents' surface only (`surface=society`): whether the API Keys page
    * has this provider on for the agents. Absent elsewhere and on an older
    * backend: on.

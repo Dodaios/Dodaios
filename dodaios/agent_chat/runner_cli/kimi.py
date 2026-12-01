@@ -27,6 +27,12 @@ from dodaios.agent_chat.runner_cli.base import (
     log,
 )
 from dodaios.agent_chat.runner_cli.claude_stream import _content_text
+from dodaios.agent_chat.subagent_events import (
+    is_spawn_tool,
+    make_subagent_finished,
+    make_subagent_started,
+    parse_launch_receipt,
+)
 
 
 def kimi_argv_prefix() -> list[str]:
@@ -102,6 +108,7 @@ class _KimiState:
     #: assistant lines seen — each is one message on the timeline
     messages: int = 0
     started_at: dict[str, float] = field(default_factory=dict)
+    spawn_calls: set[str] = field(default_factory=set)
 
 
 def _kimi_arguments(raw: Any) -> dict[str, Any]:
@@ -164,6 +171,9 @@ def translate_kimi_line(obj: dict[str, Any], st: _KimiState) -> list[dict[str, A
                     },
                 )
             )
+            if is_spawn_tool(name):
+                st.spawn_calls.add(call_id)
+                out.append(make_subagent_started(st.turn_id, call_id, args))
         return out
 
     if role == "tool":
@@ -171,6 +181,7 @@ def translate_kimi_line(obj: dict[str, Any], st: _KimiState) -> list[dict[str, A
         content = obj.get("content")
         output = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
         started = st.started_at.get(call_id)
+        duration_ms = int((time.perf_counter() - started) * 1000) if started else None
         out.append(
             make_event(
                 "tool_result",
@@ -180,10 +191,22 @@ def translate_kimi_line(obj: dict[str, Any], st: _KimiState) -> list[dict[str, A
                     "output": output,
                     # Kimi's record does not say; a failure reads in the text.
                     "is_error": False,
-                    "duration_ms": int((time.perf_counter() - started) * 1000) if started else None,
+                    "duration_ms": duration_ms,
                 },
             )
         )
+        if call_id in st.spawn_calls:
+            is_receipt, child_id = parse_launch_receipt(output)
+            if is_receipt:
+                out.append(
+                    make_subagent_started(st.turn_id, call_id, background=True, thread_id=child_id)
+                )
+            else:
+                out.append(
+                    make_subagent_finished(
+                        st.turn_id, call_id, summary=output, duration_ms=duration_ms
+                    )
+                )
         return out
 
     return out

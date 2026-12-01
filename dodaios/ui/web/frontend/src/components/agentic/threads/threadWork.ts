@@ -19,7 +19,7 @@
  */
 
 import { joinPlanViews, type PlanView } from "@/components/agentchat/agentPlan";
-import type { ReasoningBlock, TextBlock, ToolBlock, TurnBlock, TurnStatus } from "@/components/agentchat/reduce";
+import { STEER_PREFIX, type ReasoningBlock, type TextBlock, type ToolBlock, type TurnBlock, type TurnStatus } from "@/components/agentchat/reduce";
 import { buildTimeline, summarize, type Call, type CallKind, type Translate } from "@/components/agentchat/traceEntries";
 import { isSubagentCall } from "./subagents";
 import { isCompaction } from "@/components/agentchat/compaction";
@@ -64,12 +64,106 @@ export type ThreadRow =
   | { kind: "compaction"; id: string; block: ToolBlock };
 
 /**
+ * Tools that only manage the agent's own background tasks, shells, sub-agents
+ * or step checklist: running them after an answer is cleanup, not new work.
+ */
+const HOUSEKEEPING_TOOLS: ReadonlySet<string> = new Set([
+  "managetask", "managesubagents", "taskstop", "taskoutput", "killshell", "stopprocess", "updatesteps",
+]);
+
+function isHousekeepingCall(call: Call): boolean {
+  const raw = call.block.name.trim();
+  const cut = Math.max(raw.lastIndexOf("__"), raw.lastIndexOf("/"), raw.lastIndexOf("."));
+  const bare = cut >= 0 ? raw.slice(raw[cut] === "_" ? cut + 2 : cut + 1) : raw;
+  return HOUSEKEEPING_TOOLS.has(bare.toLowerCase().replace(/[-_\s]/g, ""));
+}
+
+/**
  * A row that is bookkeeping, not work: a thought, the to-do list, a
- * compaction, or a line whose only steps are list calls.
+ * compaction, or a line whose only steps are list or housekeeping calls.
  */
 export function isBookkeeping(row: ThreadRow): boolean {
   return row.kind === "thought" || row.kind === "plan" || row.kind === "compaction"
-    || (row.kind === "work" && row.items.every((item) => item.kind === "plan"));
+    || (row.kind === "work" && row.items.every((item) => item.kind === "plan" || (item.kind === "call" && isHousekeepingCall(item.call))));
+}
+
+/**
+ * Count of non-housekeeping calls in a work row that made no file edits or
+ * writes; null if the row is not work or touched files.
+ */
+export function readOnlyWorkCalls(row: ThreadRow): number | null {
+  if (row.kind !== "work" || row.added > 0 || row.removed > 0) return null;
+  let count = 0;
+  for (const item of row.items) {
+    if (item.kind !== "call") continue;
+    if (item.call.kind === "edit" || item.call.kind === "write") return null;
+    if (!isHousekeepingCall(item.call)) count += 1;
+  }
+  return count;
+}
+
+/** The person's own message sent into the running turn, drawn between the agent's steps. */
+export function isSteerRow(row: ThreadRow): boolean {
+  return row.kind === "text" && row.block.id.startsWith(STEER_PREFIX);
+}
+
+/**
+ * Split a finished turn's rows into the folded work log and the visible answer.
+ *
+ * The answer is the last run of prose, plus earlier prose separated only by
+ * bookkeeping (thoughts, plan updates, compaction, task/sub-agent cleanup).
+ * When a brief closing addendum follows a few read-only checks after a
+ * substantial answer, the substantial answer stays visible too.
+ */
+export function foldFinished(rows: ThreadRow[]): { work: ThreadRow[]; answer: ThreadRow[] } {
+  const prose = (row: ThreadRow): row is Extract<ThreadRow, { kind: "text" }> => row.kind === "text" && !isSteerRow(row);
+  let lastStep = -1;
+  let lastText = -1;
+  rows.forEach((row, index) => {
+    if (row.kind === "work" || row.kind === "thought" || row.kind === "plan" || row.kind === "compaction") lastStep = index;
+    if (prose(row)) lastText = index;
+  });
+  if (lastText < 0) return { work: rows.slice(0, lastStep + 1), answer: rows.slice(lastStep + 1) };
+  let start = lastText;
+  let end = lastText;
+  if (lastText > lastStep) {
+    start = lastStep + 1;
+    end = rows.length - 1;
+  } else {
+    while (start > 0 && prose(rows[start - 1])) start -= 1;
+  }
+  for (;;) {
+    let before = start - 1;
+    while (before >= 0 && isBookkeeping(rows[before])) before -= 1;
+    if (before < 0 || !prose(rows[before])) break;
+    start = before;
+    while (start > 0 && prose(rows[start - 1])) start -= 1;
+  }
+  const proseLen = (from: number, to: number) =>
+    rows.slice(from, to + 1).reduce((sum, row) => sum + (prose(row) ? row.text.trim().length : 0), 0);
+  const tailLen = proseLen(start, end);
+  if (tailLen > 0 && tailLen <= 350) {
+    let before = start - 1;
+    let calls = 0;
+    while (before >= 0) {
+      if (isBookkeeping(rows[before])) { before -= 1; continue; }
+      const n = readOnlyWorkCalls(rows[before]);
+      if (n == null || calls + n > 4) break;
+      calls += n;
+      before -= 1;
+    }
+    if (calls > 0 && before >= 0 && prose(rows[before])) {
+      let prevStart = before;
+      while (prevStart > 0 && prose(rows[prevStart - 1])) prevStart -= 1;
+      const prevLen = proseLen(prevStart, before);
+      if (prevLen >= 500 && prevLen >= 3 * tailLen) start = prevStart;
+    }
+  }
+  const kept = (row: ThreadRow, index: number) => index >= start && index <= end && !isBookkeeping(row) && row.kind !== "work";
+  return {
+    work: rows.filter((row, index) => !kept(row, index)),
+    answer: rows.filter(kept),
+  };
 }
 
 export function isFailed(call: Call): boolean {

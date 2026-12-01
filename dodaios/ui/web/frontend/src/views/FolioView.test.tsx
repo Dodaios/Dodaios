@@ -195,7 +195,7 @@ describe("while the project library is still being read", () => {
     const reading = await screen.findByTestId("folio-reading");
     expect(reading.getAttribute("role")).toBe("status");
     expect(reading.textContent).toContain("Nova is reading your projects.");
-    // Still the first-visit sheet, with its question; no list, no error, nothing to confirm yet.
+    // Still the first-visit page, with its question; no list, no error, nothing to confirm yet.
     expect(screen.getByRole("heading", { name: "Which projects shall I look after?" })).toBeTruthy();
     expect(screen.queryAllByTestId("folio-choice-row")).toEqual([]);
     expect(screen.queryByTestId("folio-choice-empty")).toBeNull();
@@ -247,7 +247,7 @@ describe("a project's page", () => {
     // Two seals to give and one review; the queued proposal waits for nobody.
     expect(within(tabs[0]).getByTestId("folio-tab-waiting").textContent).toBe("3");
     expect(within(page).getByTestId("folio-mode-1").getAttribute("aria-checked")).toBe("true");
-    expect(within(page).getByTestId("folio-modes").textContent).toContain("Nothing runs until you seal it.");
+    expect(within(page).getByTestId("folio-modes").textContent).toContain("Nothing runs until you approve it.");
     const level = within(page).getByTestId("folio-level");
     expect(level.textContent).toContain("Level 2 of 4");
     expect(within(level).getByTestId("folio-level-numbers").textContent).toBe("7 of 9 merged, 5 unchanged");
@@ -255,7 +255,7 @@ describe("a project's page", () => {
     expect(screen.getByTestId("folio-status").textContent).toContain("In work now: Search finds notes with accents.");
   });
 
-  it("changes the mode with a click on its seal", async () => {
+  it("changes the mode with a click on its option", async () => {
     renderView();
     fireEvent.click(await screen.findByTestId("folio-mode-3"));
     await waitFor(() => expect(screen.getByTestId("folio-mode-3").getAttribute("aria-checked")).toBe("true"));
@@ -299,7 +299,7 @@ describe("a project's page", () => {
 });
 
 describe("proposals", () => {
-  it("shows each as a leaf; the exploration carries its hypothesis, its measure and the critic's objection", async () => {
+  it("shows each as a card; the exploration carries its hypothesis, its measure and the critic's objection", async () => {
     renderView();
     const section = await screen.findByTestId("folio-proposals");
     const leaves = within(section).getAllByTestId("folio-proposal");
@@ -324,8 +324,8 @@ describe("proposals", () => {
     expect(within(exploration).queryByTestId("folio-prompt")).toBeNull();
     fireEvent.click(within(exploration).getByTestId("folio-prompt-toggle"));
     expect(within(exploration).getByTestId("folio-prompt").textContent).toContain("Explore, do not fix yet.");
-    // A sealed proposal shows its seal instead of the controls.
-    expect(within(leaves[2]).getByTestId("folio-sealed").textContent).toContain("Sealed.");
+    // An approved proposal says so instead of showing the controls.
+    expect(within(leaves[2]).getByTestId("folio-sealed").textContent).toContain("Approved.");
     expect(within(leaves[2]).queryByTestId("folio-seal")).toBeNull();
   });
 
@@ -350,7 +350,7 @@ describe("proposals", () => {
     expect(useEventStore.getState().toasts).toEqual([]);
   });
 
-  it("discards a proposal, which then stands struck through in the chronicle", async () => {
+  it("discards a proposal, which then stands struck through in the history", async () => {
     renderView();
     const section = await screen.findByTestId("folio-proposals");
     fireEvent.click(within(within(section).getAllByTestId("folio-proposal")[0]).getByTestId("folio-discard"));
@@ -532,9 +532,9 @@ describe("a run in review", () => {
     expect(lines.filter((line) => line.dataset.kind === "del")).toHaveLength(2);
     // A removed line carries its old number, an added line its new one.
     const removed = lines.find((line) => line.dataset.kind === "del")!;
-    expect([...removed.querySelectorAll(".folio-diff__no")].map((cell) => cell.textContent)).toEqual(["15", ""]);
+    expect([...removed.querySelectorAll('[data-cell="no"]')].map((cell) => cell.textContent)).toEqual(["15", ""]);
     const added = lines.find((line) => line.dataset.kind === "add")!;
-    expect([...added.querySelectorAll(".folio-diff__no")].map((cell) => cell.textContent)).toEqual(["", "15"]);
+    expect([...added.querySelectorAll('[data-cell="no"]')].map((cell) => cell.textContent)).toEqual(["", "15"]);
     // The second file opens on a click.
     fireEvent.click(files[1]);
     expect(within(diff).getByTestId("folio-diff-code").textContent).toContain("def test_height_rounds_to_one_decimal():");

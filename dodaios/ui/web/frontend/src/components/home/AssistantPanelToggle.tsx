@@ -11,10 +11,9 @@ export const ASSISTANT_PANEL_ID = "assistant-panel";
  * Opens and shuts the assistant's panel, to the right of its conversation.
  *
  * It stands at the right end of the window caption, where the coding thread's
- * side panel has its button, so the right-hand panel is opened from one place
- * whatever the main area shows. The panel needs a wide window (the front page
- * hides it below that), and so does its button. Kept free of the panel's own
- * module: the caption is in the startup chunk.
+ * side panel has its button, so the right-hand panel is reachable from the
+ * caption in addition to the top-center pet badge. Kept free of the panel's
+ * own module: the caption is in the startup chunk.
  */
 export function AssistantPanelToggle({ className }: { className?: string }) {
   const t = useT();
@@ -31,7 +30,7 @@ export function AssistantPanelToggle({ className }: { className?: string }) {
       aria-controls={ASSISTANT_PANEL_ID}
       data-testid="assistant-panel-toggle"
       className={cn(
-        "hidden h-8 w-8 shrink-0 items-center justify-center rounded-md lg:inline-flex",
+        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md",
         "text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         open && "bg-secondary text-foreground",

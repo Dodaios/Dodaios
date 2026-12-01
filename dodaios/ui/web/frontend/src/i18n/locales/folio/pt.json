@@ -2,7 +2,7 @@
   "folio": {
     "title": "Folio",
     "subtitle": "O que {name} propõe e constrói nos seus projetos de código. Aqui decide o que pode correr e o que é integrado.",
-    "loading": "A carregar o fólio",
+    "loading": "A carregar o Folio",
     "error": {
       "unavailable": "O Folio ainda não está a funcionar nesta aplicação. Reinicie a aplicação. Se esta mensagem continuar, o registo da aplicação diz porquê.",
       "load": "Não foi possível carregar o Folio ({detail}). Verifique se a aplicação está a funcionar e tente de novo.",
@@ -67,7 +67,7 @@
     "mode": {
       "1": {
         "name": "As propostas esperam",
-        "text": "{name} escreve a ideia e a ordem para o agente de código. Nada corre até a selar."
+        "text": "{name} escreve a ideia e a ordem para o agente de código. Nada corre até a aprovar."
       },
       "2": {
         "name": "Até um pull request",
@@ -76,7 +76,7 @@
       },
       "3": {
         "name": "Até ao main",
-        "text": "{name} constrói, verifica e integra por si. Lê o que aconteceu na crónica."
+        "text": "{name} constrói, verifica e integra por si. Lê o que aconteceu no histórico."
       },
       "title": "Até onde {name} pode ir"
     },
@@ -85,13 +85,13 @@
       "now": "Nível {now} de 4",
       "numbers": "{merged} de {settled} integrados, {clean} sem alterações",
       "none": "Ainda não há trabalho terminado.",
-      "about": "O nível sobe com o trabalho que é integrado sem alterações. O trabalho acima do nível espera sempre pelo seu selo."
+      "about": "O nível sobe com o trabalho que é integrado sem alterações. O trabalho acima do nível espera sempre pela sua aprovação."
     },
     "review": {
       "title": "Para a sua revisão",
       "empty": "Nada espera pela sua revisão. O trabalho terminado aparece aqui antes de ser integrado.",
-      "empty_mode1": "Nada espera pela sua revisão. O trabalho que selou aparece aqui quando estiver construído.",
-      "empty_mode3": "Nada espera pela sua revisão. Neste modo o trabalho terminado é integrado sozinho e fica anotado na crónica.",
+      "empty_mode1": "Nada espera pela sua revisão. O trabalho que aprovou aparece aqui quando estiver construído.",
+      "empty_mode3": "Nada espera pela sua revisão. Neste modo o trabalho terminado é integrado sozinho e fica anotado no histórico.",
       "summary": "O que foi feito",
       "tests": "Testes",
       "tests_none": "Não foi comunicado nenhum resultado de testes.",
@@ -170,12 +170,12 @@
       "prompt_hide": "Ocultar a ordem",
       "prompt_none": "Ainda não foi escrita nenhuma ordem.",
       "level": "trabalho de nível {level}",
-      "above": "Isto está acima do nível {now} do projeto, por isso espera pelo seu selo em qualquer modo.",
-      "seal": "Selar",
+      "above": "Isto está acima do nível {now} do projeto, por isso espera pela sua aprovação em qualquer modo.",
+      "seal": "Construir",
       "seal_title": "Aprovar esta proposta. O trabalho entra na fila.",
       "discard": "Descartar",
       "auto": "Neste modo começa sozinho.",
-      "queued": "Selada. Começa assim que houver um agente de código livre."
+      "queued": "Aprovada. Começa assim que houver um agente de código livre."
     },
     "kind": {
       "fix": "Correção",
@@ -213,7 +213,7 @@
     },
     "building": {
       "title": "Em curso",
-      "empty": "Nada está a ser construído. Uma proposta selada começa dentro de minutos.",
+      "empty": "Nada está a ser construído. Uma proposta aprovada começa dentro de minutos.",
       "empty_paused": "Nada está a ser construído. Está tudo em pausa."
     },
     "loop": {
@@ -256,7 +256,7 @@
       }
     },
     "chronicle": {
-      "title": "Crónica",
+      "title": "Histórico",
       "empty": "O trabalho terminado e o abandonado ficam registados aqui, o mais recente primeiro.",
       "more": "Mostrar {n} entradas mais antigas"
     },

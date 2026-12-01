@@ -6,9 +6,11 @@ import { useHomeStore } from "@/store/home";
 import { useNodePeek } from "@/store/nodePeek";
 import { useAssistantPanelStore } from "@/store/assistantPanel";
 import { ASSISTANT_PANEL_ID } from "@/components/home/AssistantPanelToggle";
+import { AssistantPetBadge } from "@/components/home/AssistantPetBadge";
 import { moveKeepingPlace } from "@/components/nodes/peek/moveKeepingPlace";
 import { AssistantChat } from "@/components/home/AssistantChat";
 import { startNewTextChat } from "@/lib/newChat";
+import { cn } from "@/lib/utils";
 import { useAgentBrowserStaged } from "@/components/home/chatBrowser/slot";
 
 // Not needed for first paint.
@@ -85,15 +87,27 @@ export function HomeView() {
     useHomeStore.getState().setSurface("chat");
     startNewTextChat();
   };
+  const closePanel = () => useAssistantPanelStore.getState().setOpen(false);
   return (
-    <div className="home-view flex h-full min-h-0" data-testid="home-view">
-      <div ref={home} className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid="home-conversation-column">
-        {placed && createPortal(<AssistantChat />, conversation)}
+    <div className="home-view relative flex h-full min-h-0" data-testid="home-view">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {ownConversation && <AssistantPetBadge className={showPanel ? "max-lg:hidden" : undefined} />}
+        <div ref={home} className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid="home-conversation-column">
+          {placed && createPortal(<AssistantChat />, conversation)}
+        </div>
       </div>
       {showPanel && (
-        <div id={ASSISTANT_PANEL_ID} data-testid="assistant-panel-frame" className="hidden lg:flex">
+        <div
+          id={ASSISTANT_PANEL_ID}
+          data-testid="assistant-panel-frame"
+          className={cn(
+            "flex h-full shrink-0",
+            "animate-in slide-in-from-right-4 fade-in duration-150 motion-reduce:animate-none",
+            "max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-float",
+          )}
+        >
           <Suspense fallback={null}>
-            <AssistantPanel onConversation={backToConversation} />
+            <AssistantPanel onConversation={backToConversation} onClose={closePanel} />
           </Suspense>
         </div>
       )}

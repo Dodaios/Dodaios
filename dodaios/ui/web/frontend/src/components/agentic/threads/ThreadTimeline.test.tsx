@@ -192,6 +192,44 @@ describe("thread work log", () => {
     expect(screen.queryByText("The PR waits in the merge queue.")).toBeNull();
   });
 
+  it("keeps the answer in view when post-answer cleanup kills leftover tasks and sub-agents", () => {
+    show(turn([
+      { kind: "text", id: "pre", text: "Running CI gates now." },
+      tool("c1", "python scripts/agent_land.py"),
+      tool("c2", "", { name: "update_steps", input: { steps: [{ title: "Land PR", status: "done" }] } }),
+      { kind: "text", id: "main", text: "Done! PR #2145 is open with all 31 gates green." },
+      tool("c3", "", { name: "manage_task", input: { Action: "kill", TaskId: "t1" } }),
+      tool("c4", "", { name: "manage_subagents", input: { Action: "kill_all" } }),
+      { kind: "text", id: "cleanup", text: "Leftover background tasks were cleaned up." },
+    ]));
+    expect(screen.getByText("Done! PR #2145 is open with all 31 gates green.")).toBeTruthy();
+    expect(screen.getByText("Leftover background tasks were cleaned up.")).toBeTruthy();
+    expect(screen.queryByText("Running CI gates now.")).toBeNull();
+  });
+
+  it("keeps a substantial answer when a brief addendum follows a small read-only check", () => {
+    const detailed = "Detailed root-cause analysis and summary of all five findings across the codebase. ".repeat(8).trim();
+    show(turn([
+      tool("c1", "git status"),
+      { kind: "text", id: "main", text: detailed },
+      tool("c2", "", { name: "mcp__dodaios__job_status", input: { job: "scan" } }),
+      { kind: "text", id: "note", text: "Addendum: PR #1765 is already merged." },
+    ]));
+    expect(screen.getByText(detailed)).toBeTruthy();
+    expect(screen.getByText("Addendum: PR #1765 is already merged.")).toBeTruthy();
+  });
+
+  it("still folds an earlier long analysis when file edits happen before the final summary", () => {
+    const plan = "Long intermediate analysis of the files we are about to refactor in detail. ".repeat(8).trim();
+    show(turn([
+      { kind: "text", id: "plan", text: plan },
+      tool("e1", "", { name: "Edit", input: { file_path: "src/app.ts", old_string: "a", new_string: "b\nc" } }),
+      { kind: "text", id: "done", text: "Done, src/app.ts is updated." },
+    ]));
+    expect(screen.getByText("Done, src/app.ts is updated.")).toBeTruthy();
+    expect(screen.queryByText(plan)).toBeNull();
+  });
+
   it("shows wordless live thinking as one Thinking step", () => {
     show(turn([thought("r1", "", true)], "running"));
     expect(screen.getByText("Thinking")).toBeTruthy();

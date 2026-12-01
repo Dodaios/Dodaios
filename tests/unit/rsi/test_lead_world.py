@@ -66,3 +66,101 @@ def test_the_cli_runs_in_the_folder_it_is_given(tmp_path: Path) -> None:
     assert not move.error
     assert Path((out / "cwd.txt").read_text(encoding="utf-8")).resolve() == folder.resolve()
     assert not list(folder.iterdir())  # nothing of the run is left where the next one works
+
+
+# ------------------------------------------------- a data folder named relative to the app
+
+
+def test_a_replay_names_its_files_in_full_when_the_data_folder_is_relative(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app's data folder is ``data`` by default: relative to the app's own folder."""
+    from dodaios.rsi.bench.lead_codex import CodexReplay
+
+    monkeypatch.chdir(tmp_path)
+    for kind in (ClaudeReplay, CodexReplay):
+        driver = kind(
+            tools_file=Path("data/rsi/replay/tools.json"),
+            scratch=Path("data/rsi/replay"),
+            env={},
+            argv_prefix=["cli"],
+            cwd=Path("work"),
+        )
+        assert driver.tools_file == tmp_path / "data" / "rsi" / "replay" / "tools.json"
+        assert driver.scratch == tmp_path / "data" / "rsi" / "replay"
+        assert driver.cwd == tmp_path / "work"
+        assert str(driver.tools_file) in driver._server_args(None)
+
+
+def test_the_tool_server_starts_in_another_folder_than_the_apps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What ended every live replay until 2026-12-01.
+
+    The CLI starts the tool server in the replay's folder, and the tool list was
+    named relative to the app's folder. The server found no list and ended.
+    """
+    import json
+    import os
+    import subprocess
+    import threading
+
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+    from dodaios.rsi.bench.lead_codex import CodexReplay
+
+    app = tmp_path / "app"
+    (app / "data" / "rsi" / "replay").mkdir(parents=True)
+    monkeypatch.chdir(app)
+    tools = Path("data/rsi/replay/tools.json")
+    tools.write_text(json.dumps([{"name": "delegate", "description": "x"}]), encoding="utf-8")
+    driver = CodexReplay(
+        tools_file=tools, scratch=Path("data/rsi/replay"), env={}, argv_prefix=["cli"]
+    )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    hello = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"},
+        },
+    }
+    proc = subprocess.Popen(  # noqa: S603 - the replay's own server command
+        [driver.server[0], *driver._server_args(None)],
+        cwd=elsewhere,
+        env={**os.environ, "PYTHONPATH": driver._server_path()},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+    out = proc.stdout
+    answer: list[bytes] = []
+    reader = threading.Thread(target=lambda: answer.append(out.readline()), daemon=True)
+    reader.start()
+    try:
+        proc.stdin.write((json.dumps(hello) + "\n").encode())
+        proc.stdin.flush()
+        reader.join(timeout=120)
+    finally:
+        proc.kill()
+    said = proc.stderr.read().decode("utf-8", errors="replace")
+    assert answer and b'"result"' in answer[0], said[-600:]
+
+
+def test_a_cut_error_keeps_its_end_where_the_cli_names_the_cause() -> None:
+    from dodaios.rsi.bench import lead_cli
+
+    found = lead_cli._FirstMove(lead_cli._Served(None, None))
+    found.note_error("Error: thread/start failed: " + "x" * 400 + ": dodaios: connection closed")
+    move = found.ended(1)
+    assert len(move.error) <= 300
+    assert move.error.startswith("the CLI ended before a first move (exit 1): Error: thread/")
+    assert move.error.endswith(": dodaios: connection closed")
+    short = lead_cli._FirstMove(lead_cli._Served(None, None))
+    short.note_error("no room left")
+    assert short.ended(2).error == "the CLI ended before a first move (exit 2): no room left"

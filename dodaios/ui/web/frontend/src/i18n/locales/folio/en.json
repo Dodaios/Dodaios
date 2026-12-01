@@ -2,7 +2,7 @@
   "folio": {
     "title": "Folio",
     "subtitle": "What {name} proposes and builds in your coding projects. You decide here what may run and what is merged.",
-    "loading": "Loading the folio",
+    "loading": "Loading Folio",
     "error": {
       "unavailable": "Folio is not running in this app yet. Restart the app. If this message stays, the app log says why.",
       "load": "Folio could not be loaded ({detail}). Check that the app is running, then try again.",
@@ -67,7 +67,7 @@
     "mode": {
       "1": {
         "name": "Proposals wait",
-        "text": "{name} writes the idea and the order for the coding agent. Nothing runs until you seal it."
+        "text": "{name} writes the idea and the order for the coding agent. Nothing runs until you approve it."
       },
       "2": {
         "name": "Up to a pull request",
@@ -76,7 +76,7 @@
       },
       "3": {
         "name": "All the way to main",
-        "text": "{name} builds, checks and merges by itself. You read what happened in the chronicle."
+        "text": "{name} builds, checks and merges by itself. You read what happened in the history."
       },
       "title": "How far {name} may go"
     },
@@ -85,13 +85,13 @@
       "now": "Level {now} of 4",
       "numbers": "{merged} of {settled} merged, {clean} unchanged",
       "none": "No finished work yet.",
-      "about": "The level rises with work that is merged unchanged. Work above the level always waits for your seal."
+      "about": "The level rises with work that is merged unchanged. Work above the level always waits for your approval."
     },
     "review": {
       "title": "For your review",
       "empty": "Nothing waits for your review. Finished work appears here before it is merged.",
-      "empty_mode1": "Nothing waits for your review. Work you have sealed appears here when it is built.",
-      "empty_mode3": "Nothing waits for your review. In this mode finished work is merged by itself and listed in the chronicle.",
+      "empty_mode1": "Nothing waits for your review. Work you have approved appears here when it is built.",
+      "empty_mode3": "Nothing waits for your review. In this mode finished work is merged by itself and listed in the history.",
       "summary": "What was done",
       "tests": "Tests",
       "tests_none": "No test result was reported.",
@@ -170,12 +170,12 @@
       "prompt_hide": "Hide the order",
       "prompt_none": "No order was written yet.",
       "level": "level {level} work",
-      "above": "This is above the project's level {now}, so it waits for your seal in every mode.",
-      "seal": "Seal",
+      "above": "This is above the project's level {now}, so it waits for your approval in every mode.",
+      "seal": "Build it",
       "seal_title": "Approve this proposal. The work is queued.",
       "discard": "Discard",
       "auto": "Starts by itself in this mode.",
-      "queued": "Sealed. It starts as soon as a coding agent is free."
+      "queued": "Approved. It starts as soon as a coding agent is free."
     },
     "kind": {
       "fix": "Fix",
@@ -213,7 +213,7 @@
     },
     "building": {
       "title": "In work",
-      "empty": "Nothing is being built. A sealed proposal starts within a few minutes.",
+      "empty": "Nothing is being built. An approved proposal starts within a few minutes.",
       "empty_paused": "Nothing is being built. Everything is paused."
     },
     "loop": {
@@ -256,7 +256,7 @@
       }
     },
     "chronicle": {
-      "title": "Chronicle",
+      "title": "History",
       "empty": "Finished and abandoned work is recorded here, the newest first.",
       "more": "Show {n} older entries"
     },

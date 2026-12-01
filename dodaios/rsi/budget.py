@@ -165,6 +165,8 @@ class Budget:
         self.calls = 0
         #: Replays that failed since the last one that worked.
         self._failed = 0
+        #: The round's replays were stopped because they kept failing.
+        self.failed_out = False
         #: Why the last refusal happened ("" while calls are allowed).
         self.stopped = ""
         #: The most of one usage window this round has used so far, in percent points.
@@ -251,6 +253,7 @@ class Budget:
             if self._failed >= MAX_FAILED and not self.stopped:
                 why = error.partition(":")[0][:120]
                 self.stopped = f"{self._failed} replays in a row failed, the last: {why}"
+                self.failed_out = True
 
     def public(self) -> dict[str, object]:
         """What the round's report keeps of it (``NightReport.calls``)."""
@@ -259,6 +262,7 @@ class Budget:
             "cap": self.cap,
             "fallback": self.fallback,
             "stopped": self.stopped,
+            "failed": self.failed_out,
             "share": round(self.share, 2),
             "usage_read": self.read,
         }
