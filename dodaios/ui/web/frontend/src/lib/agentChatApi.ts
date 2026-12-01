@@ -21,6 +21,8 @@ export interface CuratedModel {
   efforts?: string[];
   /** A short note for the picker's hint ("retires 2026-08-31"). */
   note?: string;
+  /** The model's family on a CLI that offers several vendors' models (Antigravity). */
+  vendor?: string;
   /**
    * The speed tiers this model offers on the signed-in account (Claude
    * Code's fast mode, Codex's Fast / Ultrafast). Absent = no speed pick.
@@ -97,6 +99,8 @@ export interface AgentChatCatalog {
   default_cwd: string;
   shell: string;
   selection?: ChatSelection | null;
+  /** A coding CLI is still listing its models: read the catalog again shortly. */
+  models_loading?: boolean;
   /**
    * The backend takes a plan's review (edits, comments) with the card's
    * answer. Absent on a backend older than this window: the plan is then read

@@ -184,6 +184,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   const send = useAgentChat((s) => s.send);
   const cancel = useAgentChat((s) => s.cancel);
   const loadCatalog = useAgentChat((s) => s.loadCatalog);
+  const refreshCatalog = useAgentChat((s) => s.refreshCatalog);
   const loadHealth = useAgentChat((s) => s.loadHealth);
   // Not an aliased narrowing: the IDE branch below still names the surface.
   const minimal: boolean = String(surface) === "jarvis";
@@ -897,6 +898,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
               sections={brainSections}
               currentSection={draft.provider}
               onBrowse={(id) => void loadModels(id)}
+              onOpen={refreshCatalog}
               onChange={(v) => {
                 const [nextProvider, nextModel] = splitBrainValue(v);
                 void setDraft(

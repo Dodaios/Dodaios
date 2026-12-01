@@ -230,10 +230,12 @@ def normalize_model(agent: str, model: str | None) -> str:
 async def live_models() -> dict[str, list[dict[str, Any]]]:
     """The model lists the installed CLIs publish, keyed by runner.
 
-    ``agy`` answers ``agy models`` and OpenCode ``opencode models`` (each a
-    ~2 s subprocess, cached ten minutes in the runner module); Codex and
-    Grok Build keep ``models_cache.json`` in their home. All are read off
-    the event loop, and a failure simply leaves the curated fallback standing.
+    ``agy`` answers ``agy models`` and OpenCode ``opencode models`` (a
+    subprocess each, cached ten minutes in the runner module), Codex its
+    app-server's ``model/list``; Grok Build keeps ``models_cache.json`` in its
+    home. All are read off the event loop. A CLI that is still answering, or
+    could not, shows the list it gave last (:mod:`dodaios.agent_chat.
+    model_lists`); the curated fallback stands only if it never gave one.
 
     One reader for both surfaces on purpose: the chat composer and a workspace
     pane offer the same CLI, so a list either of them read alone would be a
@@ -272,9 +274,10 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
     # minute on a real box, and summing the readers one after another kept the
     # picker empty for ten seconds and more. A reader still running when the
     # budget ends keeps going in its thread and fills its runner-module cache,
-    # so the next catalog request answers from it; this one leaves that
-    # runner's curated fallback standing (its key stays absent, never an empty
-    # list that would blank the picker).
+    # so the next catalog request answers from it (``reads_running`` tells the
+    # picker to ask again); this one answers with that runner's last list, or
+    # leaves the curated fallback standing (its key stays absent, never an
+    # empty list that would blank the picker).
     installed = [r for r in found if r in readers]
     reads = {runner: _shared_read(runner, readers[runner]) for runner in installed}
     tasks = {runner: task for runner, (task, _) in reads.items()}
@@ -291,14 +294,22 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
         # log its failure instead of letting asyncio warn about it.
         _BACKGROUND_READS.add(task)
         task.add_done_callback(_finish_background_read)
+    answers: dict[str, list[dict[str, Any]] | None] = {}
     for runner, task in tasks.items():
         if task not in done:
-            _log.debug("launch picks: %s model list still loading; fallback stands", runner)
+            _log.debug("launch picks: %s model list still loading; the last one stands", runner)
             continue
         failure = task.exception()
         if failure is not None:
             _log.debug("launch picks: %s model list unavailable: %s", runner, failure)
-        rows = None if failure is not None else task.result()
+        answers[runner] = None if failure is not None else task.result()
+    missing = [runner for runner in tasks if answers.get(runner) is None]
+    if missing:
+        from dodaios.agent_chat import model_lists
+
+        known = await _off_loop(lambda: {r: model_lists.recall(r) for r in missing})
+        answers.update({runner: rows for runner, rows in known.items() if rows})
+    for runner, rows in answers.items():
         if runner == "codex-cli":
             # Codex answered: an empty list means "nothing confirmed" for it.
             out[runner] = rows or []
@@ -350,10 +361,11 @@ def _shared_read(runner: str, read: Any) -> tuple[Any, bool]:
 
     from dodaios.agent_chat import runner_cli
 
+    # agy lists the same models in every folder: one read serves them all.
     key = (
         runner,
         runner_cli.ACCOUNT_OVERRIDE.get(),
-        runner_cli._CATALOG_CWD.get(),
+        None if runner == "agy-cli" else runner_cli._CATALOG_CWD.get(),
         runner_cli._CATALOG_IGNORE_CONFIG.get(),
     )
     task = _IN_FLIGHT.get(key)
@@ -363,6 +375,11 @@ def _shared_read(runner: str, read: Any) -> tuple[Any, bool]:
     _IN_FLIGHT[key] = task
     task.add_done_callback(functools.partial(_forget_read, key))
     return task, True
+
+
+def reads_running() -> bool:
+    """Whether a CLI is still answering, so asking again soon brings more."""
+    return any(not task.done() for task in _IN_FLIGHT.values())
 
 
 #: The CLI model-list reads get their own threads. A cold ``agy models`` can
@@ -435,6 +452,16 @@ def offered_models(
     # What THIS account can actually pick, when the CLI was asked and answered.
     if live is not None and row.runner in live:
         return list(live[row.runner])
+    # Without a fresh answer (a pane starting, a saved pick being checked) the
+    # last one counts: the curated list does not know a newer model and would
+    # drop a pick the picker just offered. A CLI without a curated list is
+    # checked by the id's shape alone, so it must not gain one here.
+    if row.curated_models:
+        from dodaios.agent_chat import model_lists
+
+        known = model_lists.recall(row.runner)
+        if known:
+            return known
     # Claude Code takes its own ids and aliases rather than the Anthropic
     # API's catalog — the same exception the chat catalog route makes.
     if picks.provider == "claude-api":
@@ -474,6 +501,10 @@ def _in_a_pane(mode: dict[str, str]) -> dict[str, str]:
     return {**mode, "description": text}
 
 
+#: The levels any model takes on a CLI that checks them per model.
+_COMMON_EFFORTS: Final[tuple[str, ...]] = ("low", "medium", "high")
+
+
 def launch_argv(
     agent: str,
     *,
@@ -499,6 +530,14 @@ def launch_argv(
         # and rejects half of it — see ``effort_required``. Its own default
         # level is a pane that opens; no level is a pane that never starts.
         level = default_effort(agent)
+    if level and picks.effort_required:
+        # Such a CLI refuses a level its model does not have, and any level on
+        # a model without them. Without a model on its list, only the levels
+        # every model has are safe.
+        from dodaios.agent_chat.effort import snap_to_ladder
+
+        own = next((m.get("efforts") for m in offered_models(agent) if m["id"] == chosen), None)
+        level = snap_to_ladder(level, _COMMON_EFFORTS if own is None else own)
     if level and picks.effort_args:
         argv += _fill(picks.effort_args, level)
     if mode := normalize_permission(agent, permission_mode):

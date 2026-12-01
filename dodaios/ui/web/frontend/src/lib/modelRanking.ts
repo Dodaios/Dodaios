@@ -7,7 +7,9 @@ import type { CuratedModel } from "@/lib/agentChatApi";
  * newest version in the lineup; earlier versions of that line, and named
  * aliases without a version, move to an "older models" fold. The lineup is
  * sorted strongest first (see `TIER`), then newest version, ties keeping the
- * catalog's own order.
+ * catalog's own order. A CLI that offers several vendors' models names each
+ * model's `vendor`: those are ranked vendor by vendor, in the CLI's order,
+ * because Claude 5.5 is not newer than Gemini 4.
  *
  * Nothing is folded when the list carries no versions at all (Cursor's
  * "Auto", a user's own aliases): there is no evidence of what is older.
@@ -24,8 +26,8 @@ interface Parsed {
 }
 
 const VERSION = /(\d+(?:[.-]\d+)*)/;
-/** Snapshot dates in ids (`-20251001`) and context sizes (`[1m]`) are not versions. */
-const NOISE = /(?:[-_]?\d{8}\b)|\[[^\]]*\]|\(\s*[^)]*\)/g;
+/** Snapshot dates (`-20251001`), context sizes (`[1m]`) and model sizes (`120B`) are not versions. */
+const NOISE = /(?:[-_]?\d{8}\b)|\[[^\]]*\]|\(\s*[^)]*\)|\b\d+(?:\.\d+)?b\b/gi;
 
 function parse(model: CuratedModel): Parsed | null {
   for (const source of [model.label, model.id.split("/").pop() ?? model.id]) {
@@ -59,9 +61,12 @@ function compareVersions(a: number[], b: number[]): number {
  */
 const TIER: Record<string, number> = {
   fable: 0, mythos: 0,
-  opus: 1, sol: 1, pro: 1, heavy: 1,
-  sonnet: 2, terra: 2, astra: 2,
-  flash: 3, luna: 3, fast: 3,
+  opus: 1, sol: 1, pro: 1, heavy: 1, carbon: 1,
+  // Gemini 4: Google calls Carbon its strongest. Argon is the cheaper
+  // frontier model, and Neon sits between Carbon and Hydrogen.
+  argon: 1.5,
+  sonnet: 2, terra: 2, astra: 2, neon: 2,
+  flash: 3, luna: 3, fast: 3, hydrogen: 3,
   haiku: 4, mini: 4,
   lite: 5, nano: 5,
 };
@@ -90,14 +95,20 @@ export function rankModels<T extends CuratedModel>(models: T[]): RankedModels<T>
 
   const byVersion = (a: (typeof parsed)[number], b: (typeof parsed)[number]) =>
     compareVersions(b.info?.version ?? [], a.info?.version ?? []);
+  const vendors = [...new Set(models.map((model) => model.vendor ?? ""))];
   const byStrength = (a: (typeof parsed)[number], b: (typeof parsed)[number]) =>
-    // Aliases without a version ("opusplan") have no evidence of strength: last.
-    (a.info ? tierOf(a.info.line) : 99) - (b.info ? tierOf(b.info.line) : 99) || byVersion(a, b);
+    vendors.indexOf(a.model.vendor ?? "") - vendors.indexOf(b.model.vendor ?? "")
+    // Names without a version ("opusplan", "Orchestrator") have no evidence of strength: last.
+    || (a.info ? tierOf(a.info.line) : 99) - (b.info ? tierOf(b.info.line) : 99) || byVersion(a, b);
   const current: typeof parsed = [];
   const older: typeof parsed = [];
   for (const entry of parsed) {
-    if (entry.info && compareVersions(entry.info.version, newest.get(entry.info.line)!) === 0) current.push(entry);
-    else older.push(entry);
+    const latest = entry.info
+      ? compareVersions(entry.info.version, newest.get(entry.info.line)!) === 0
+      // A vendor is named only on a CLI's own list of what it runs now, so
+      // "Orchestrator" there is a current model, not an alias of an older one.
+      : Boolean(entry.model.vendor);
+    (latest ? current : older).push(entry);
   }
   return {
     // Array.prototype.sort is stable, so equal rank keeps catalog order.

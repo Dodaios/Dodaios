@@ -303,7 +303,14 @@ async def _run_cli_once(
                 # A chat can start before the model picker has loaded its catalog.
                 # Resolve the installed CLI's effort ladder off the event loop so
                 # newly available models keep the required model/effort pairing.
-                await asyncio.to_thread(_rc.read_agy_models, required_model=session.model)
+                # A list from the last day is enough for that; a fresh read
+                # would hold the turn's start for up to half a minute.
+                await asyncio.to_thread(
+                    _rc.read_agy_models,
+                    timeout_s=_rc.AGY_TURN_TIMEOUT_S,
+                    required_model=session.model,
+                    prefer_known=True,
+                )
             plan: CliPlan
             if planner is None:
                 from dodaios.agent_chat.runner_acp import plan_runtime_turn

@@ -219,6 +219,8 @@ export interface AgentChatStore {
   locks?: Partial<Record<"provider" | "model" | "effort" | "permissionMode", string>>;
 
   loadCatalog: () => Promise<void>;
+  /** Read the catalog again unless it was just read: a model picker was opened. */
+  refreshCatalog: () => void;
   loadSessions: () => Promise<void>;
   loadModels: (providerId: string) => Promise<void>;
   providerOptions: () => ProviderOption[];
@@ -466,6 +468,12 @@ function onLadder(value: string, ladder: readonly string[], fallback: string): s
   return ladder.includes(value) ? value : fallback;
 }
 
+/** Opening a model picker reads the catalog again once it is this old. */
+const CATALOG_FRESH_MS = 60_000;
+/** A CLI's model list can take over a minute (`agy models`): ask again every 5 s for two. */
+const CATALOG_RETRY_MS = 5_000;
+const CATALOG_RETRIES = 24;
+
 /** How many left-behind transcripts the store keeps for an instant switch-back. */
 const TIMELINE_CACHE_LIMIT = 24;
 /** Threads read ahead at once (`preloadSession`). */
@@ -628,6 +636,10 @@ export function createAgentChatStore(
   };
 
   let catalogRequest = 0;
+  // When the catalog last arrived, and the re-reads while a CLI still lists its models.
+  let catalogAt = 0;
+  let catalogRetry: ReturnType<typeof setTimeout> | null = null;
+  let catalogRetries = 0;
   const patchQueues = new Map<string, Promise<void>>();
   const patchRevisions = new Map<string, number>();
   type SendLane = { tail: Promise<unknown>; pending: number; sessionId: string | null; draftTarget?: ComposerDraftTarget };
@@ -933,6 +945,14 @@ export function createAgentChatStore(
             })),
           };
           set({ catalog, connections, catalogStale: false, catalogError: null, backendOutdated });
+          catalogAt = Date.now();
+          if (catalogRetry !== null) clearTimeout(catalogRetry);
+          catalogRetry = null;
+          if (!raw.models_loading) catalogRetries = 0;
+          else if (catalogRetries < CATALOG_RETRIES) {
+            catalogRetries += 1;
+            catalogRetry = setTimeout(() => void get().loadCatalog(), CATALOG_RETRY_MS);
+          }
           if (!backendOutdated) writeCatalogSnapshot(surface, { catalog, connections });
           // Deliberately not awaited: the sweep reads CLI logins and can take
           // a moment. It never sends a request to a provider — the dots show
@@ -1007,6 +1027,12 @@ export function createAgentChatStore(
             set({ catalogError: errorText(err), catalogStale: false });
           }
         }
+      },
+
+      refreshCatalog: () => {
+        if (Date.now() - catalogAt < CATALOG_FRESH_MS) return;
+        catalogRetries = 0;
+        void get().loadCatalog();
       },
 
       loadSessions: async () => {
@@ -1601,6 +1627,8 @@ export function createAgentChatStore(
         storePeers.delete(peer);
         if (listRetry !== null) clearTimeout(listRetry);
         listRetry = null;
+        if (catalogRetry !== null) clearTimeout(catalogRetry);
+        catalogRetry = null;
         set({ socketState: "idle" });
       },
     };
