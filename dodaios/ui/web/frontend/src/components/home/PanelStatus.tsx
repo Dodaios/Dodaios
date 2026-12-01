@@ -127,7 +127,16 @@ export function usePanelNow(leadId: string | null, onCall: boolean): PanelNow {
       ? { state: "starting", tone: "quiet", text: t("sidebar.status_starting"), pet: "idle" }
       : { state: "offline", tone: "quiet", text: t("sidebar.status_offline"), pet: "sleeping" };
   }
-  if (onCall) return { state: "call", tone: "life", text: t("sidebar.status_call"), pet: petStateForVoice(voiceState) };
+  if (onCall) {
+    const callLabel =
+      voiceState === "connecting" ? t("voice_state.connecting")
+      : voiceState === "listening" ? t("agentic_grid.voice_bubble.listening")
+      : voiceState === "thinking" ? t("agentic_grid.voice_bubble.thinking")
+      : voiceState === "speaking" ? t("agentic_grid.voice_bubble.speaking")
+      : voiceState === "paused" ? t("agentic_grid.voice_bubble.paused")
+      : t("sidebar.status_call");
+    return { state: "call", tone: "life", text: callLabel, pet: petStateForVoice(voiceState) };
+  }
   if (now.kind === "waiting") return { state: "waiting", tone: "attention", text: t("sidebar.status_waiting"), pet: "listening" };
   if (now.kind === "working") {
     // Before the first step arrives the turn is thinking about its answer.

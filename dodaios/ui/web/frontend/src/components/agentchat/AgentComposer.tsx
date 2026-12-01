@@ -9,8 +9,6 @@ import {
   FolderOpen,
   Gauge,
   Hammer,
-  Mic,
-  MicOff,
   NotebookPen,
   Paperclip,
   ShieldCheck,
@@ -51,7 +49,6 @@ import { captureComposerDraftTarget, readComposerDraft, useComposerDraft, writeC
 import { useAppshotClaim } from "@/components/agentchat/useAppshotClaim";
 import { PetMark } from "@/components/pets/PetMark";
 import { useVoiceModeSwitch } from "@/components/home/assistantStatus";
-import { useCallMute } from "@/components/home/useCallMute";
 import { fill, useT } from "@/i18n";
 import { attachFilePasteBridge } from "@/lib/editActions";
 import { cn } from "@/lib/utils";
@@ -188,7 +185,6 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   // Not an aliased narrowing: the IDE branch below still names the surface.
   const minimal: boolean = String(surface) === "jarvis";
   const voiceMode = useVoiceModeSwitch();
-  const callMute = useCallMute(minimal && voiceMode.live);
 
   // A copy from before paints the picks at once; the fresh read still runs.
   useEffect(() => {
@@ -951,23 +947,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                 if (picked.length > 0) files.attachFiles(picked);
               }}
             />
-            {voiceMode.live ? (
-              // On a call the microphone button is the call's: off and on again.
-              <button
-                type="button"
-                onClick={callMute.toggleMute}
-                aria-pressed={callMute.muted}
-                aria-label={callMute.muted ? t("home.call.unmute") : t("home.call.mute")}
-                title={callMute.muted ? t("home.call.unmute") : t("home.call.mute")}
-                data-testid="composer-call-mute"
-                className={cn(
-                  "composer-live-call-control inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong",
-                  callMute.muted ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary hover:text-foreground",
-                )}
-              >
-                {callMute.muted ? <MicOff className="h-[18px] w-[18px]" aria-hidden /> : <Mic className="h-[18px] w-[18px]" aria-hidden />}
-              </button>
-            ) : (
+            {!voiceMode.live && (
               <DictationButton
                 dictating={dictating}
                 transcribing={transcribingDictation}
@@ -980,10 +960,10 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                 idleClassName="h-9 w-9 [&>svg]:h-[18px] [&>svg]:w-[18px]"
               />
             )}
-            {/* One round action, last in the row: the call while the box is
-                empty ("Hang up" while one is on), Send the moment there is
-                something to send (maintainer, 2026-11-13). No Stop here: the
-                word "stop" stops. */}
+            {/* One round action, last in the row: Send while there is a draft,
+                Start Call when idle. While a call runs, the docked call card
+                directly above the composer carries the call controls so nothing
+                is duplicated here. */}
             {hasDraft ? (
               <button
                 type="button"
@@ -1001,20 +981,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
               >
                 <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2.5} />
               </button>
-            ) : voiceMode.live ? (
-              <button
-                type="button"
-                onClick={voiceMode.exit}
-                disabled={voiceMode.busy}
-                aria-label={t("agentic_grid.voice_bubble.hang_up_title")}
-                title={t("agentic_grid.voice_bubble.hang_up_title")}
-                data-testid="composer-hang-up"
-                className="composer-live-call-control ml-1 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-foreground pl-3 pr-3.5 text-sm font-medium text-background transition-colors hover:bg-foreground/85 disabled:opacity-60"
-              >
-                <span aria-hidden className="composer-call-dot" />
-                {t("agentic_grid.voice_bubble.hang_up")}
-              </button>
-            ) : (
+            ) : !voiceMode.live ? (
               <button
                 type="button"
                 onClick={voiceMode.enter}
@@ -1030,7 +997,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
               >
                 <AudioLines className="h-[18px] w-[18px]" />
               </button>
-            )}
+            ) : null}
           </div>
         </div>
       ) : (

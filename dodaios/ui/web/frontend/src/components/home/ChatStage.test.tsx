@@ -286,23 +286,21 @@ describe("ChatStage (agent chat)", () => {
     expect(composer.getAttribute("data-shape")).toBe("line");
   });
 
-  it("turns the round action into Hang up while a call runs", () => {
+  it("keeps the composer free of duplicate call controls while a call runs, and still sends typed notes", () => {
     useEventStore.setState({ voiceState: "listening" });
     try {
       render(<ChatStage />);
       expect(screen.queryByTestId("composer-voice-mode")).toBeNull();
-      expect(screen.getByTestId("composer-hang-up").textContent).toContain("Hang up");
-      // No Send while there are no words.
+      expect(screen.queryByTestId("composer-hang-up")).toBeNull();
+      expect(screen.queryByTestId("composer-call-mute")).toBeNull();
+      // No Send while there are no words, and dictation yields the mic to the call.
       expect(screen.queryByTestId("composer-send")).toBeNull();
-      // The microphone button is the call's mute switch, not dictation.
       expect(screen.queryByTestId("dictation-button")).toBeNull();
-      expect(screen.getByTestId("composer-call-mute").getAttribute("aria-pressed")).toBe("false");
       // Typed words during a call still go out as a message.
       const box = screen.getByRole("textbox");
       box.textContent = "a note";
       fireEvent.input(box);
       expect(screen.getByTestId("composer-send")).toBeTruthy();
-      expect(screen.queryByTestId("composer-hang-up")).toBeNull();
     } finally {
       useEventStore.setState({ voiceState: "idle" });
     }
@@ -984,12 +982,14 @@ describe("ChatStage (agent chat)", () => {
     const call = await screen.findByTestId("call-window");
     // It stands on the composer: same wrapper, before it.
     expect(call.parentElement?.querySelector("[data-testid='agent-composer'], textarea, [contenteditable]")).toBeTruthy();
-    // Running, however it was started.
+    // Running, however it was started: the docked call card carries all call controls.
     act(() => { useHomeStore.setState({ callPending: false }); useEventStore.setState({ voiceState: "listening" }); });
-    expect(screen.getByTestId("call-window").getAttribute("data-state")).toBe("listening");
-    // One set of call controls: the composer's, none in the window.
-    expect(within(screen.getByTestId("call-window")).queryByTestId("call-hang-up")).toBeNull();
-    expect(screen.getByTestId("composer-hang-up")).toBeTruthy();
+    const liveCall = screen.getByTestId("call-window");
+    expect(liveCall.getAttribute("data-state")).toBe("listening");
+    expect(within(liveCall).getByTestId("call-hang-up")).toBeTruthy();
+    expect(within(liveCall).getByTestId("call-mute")).toBeTruthy();
+    expect(within(liveCall).getByTestId("call-speaker")).toBeTruthy();
+    expect(screen.queryByTestId("composer-hang-up")).toBeNull();
     // Ended on a problem: the window stays with the reason.
     act(() => { useEventStore.setState({ voiceState: "idle" }); useHomeStore.setState({ callProblem: { message: "refused", at: Date.now() } }); });
     expect(screen.getByTestId("call-window").getAttribute("data-state")).toBe("failed");
