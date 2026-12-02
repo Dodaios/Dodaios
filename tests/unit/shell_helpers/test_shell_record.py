@@ -12,6 +12,7 @@ folder, run this module, and copy the files from there after reading them.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,17 @@ from tests.unit.shell_helpers import record, scen_callers, scen_other, scen_wind
 
 #: Importing the modules is what registers their scenarios.
 SCENARIO_MODULES = (scen_callers, scen_other, scen_windows)
+
+#: The code the scenarios exercise. Naming the modules here is what makes the test
+#: selector run this file whenever one of them changes.
+WATCHED = (
+    "dodaios.desktop_shell.icon_utils",
+    "dodaios.desktop_shell.msix_redirection",
+    "dodaios.platform.foreground_grant",
+    "dodaios.autostart.windows",
+    "dodaios.notify.desktop",
+    "dodaios.setup.desktop_integration",
+)
 
 #: First part of a scenario name -> the file that holds its observation.
 FILES = {
@@ -40,6 +52,11 @@ FILES = {
 
 def _file(name: str) -> str:
     return FILES[name.split(".", 1)[0]]
+
+
+def test_the_watched_modules_exist() -> None:
+    for name in WATCHED:
+        assert importlib.import_module(name).__name__ == name
 
 
 def test_every_scenario_has_a_file() -> None:
