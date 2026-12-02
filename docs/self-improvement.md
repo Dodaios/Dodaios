@@ -453,6 +453,20 @@ The runner (`dodaios/rsi/bench/lead_replay.py`) gives the lead's CLI what a turn
 gave it, with the change under test applied. `lead_cli.py` starts Claude Code,
 as described here; what differs on Codex follows below.
 
+**A lead on a CLI without a replay.** Replays exist for Claude Code and Codex.
+When the lead runs on another CLI, the round replays on a stand-in: the CLI,
+model and effort of the newest recorded turn on a CLI that has a replay
+(`lead_world._replayed_turn`). The stand-in must pass every check the lead's own
+CLI would (signed in to its plan, no key, its switches working). Both arms of a
+comparison run on it, so each pair stays on one model, and its results are kept
+apart from those of other platforms (the platform is part of the arm). What is
+learned this way applies to the lead on any CLI; that a change that helps on the
+stand-in also helps there is not shown. The round's report names the stand-in
+(`made.lead_replay`). Antigravity has no replay because its print mode loads
+every MCP server of the person's own configuration, so a replay could not be
+held to the app's tool server alone. Recorded turns of another CLI than the
+replays run on are void ("recorded on ...").
+
 - a task from the person's turns: the recorded system prompt and message, with
   the standing lines switched as the run's overlay says (`dodaios/rsi/lines.py`);
 - a seed task: its request as the lead's message (`lead_message`, built under
@@ -1304,6 +1318,7 @@ There is no other control on purpose: the person stops, undoes or locks
 | The first_move domain's check, shared with the routing eval; its 226 seed tasks packaged and pinned to the YAML | built |
 | first_move tasks from the person's lead turns: corrected-then-accepted (can show a gain), accepted (guards) | built; taken in every round |
 | The replay of a lead turn on Claude Code or Codex: tools offered, none run, stopped at the first move; results reused per arm | built; in the two live rounds so far (Codex) every replay ended on a relative path of the tool list, fixed 2026-12-01; no replay has finished in a live round yet; other lead CLIs wait |
+| A lead on a CLI without a replay is replayed on the newest CLI that has one, with that turn's model and effort; the report names it | built 2026-12-02; transfer to the lead's own CLI not shown |
 | The budget of a round: as many calls as the work needs, 20 % of a usage window, never above 80 %, the old caps (8/24 to build, 40 replays) without a usage reading, a ceiling of 200 calls of one kind, only on the plan, only while away | built |
 | The line learner, and `FIRST_LINE` as the one learnable standing line | built |
 | The brief replay: a mined request in the pinned lead input, the kit and the folder look-ups answered from the repository at the task's commit, the hand-off scored | built |

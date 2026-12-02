@@ -982,6 +982,8 @@ def _lead(
         return made
     if built.world is not None:
         tonight[lead_replay.WORLD] = built.world
+        if built.stand_in:  # the report says the replays ran on another CLI, and which
+            made["lead_replay"] = built.stand_in
     else:
         made["lead_replay"] = built.reason
     if built.brief is not None:
