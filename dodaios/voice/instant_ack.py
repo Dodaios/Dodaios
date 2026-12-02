@@ -1462,7 +1462,7 @@ CONTEXTUAL_BUDGET_MS = 700
 def language_name(language: str) -> str:
     from dodaios.i18n.locales import language_name as _locale_language_name  # noqa: PLC0415
 
-    return _locale_language_name(language)
+    return _locale_language_name(language) or "English"
 
 
 async def compose_contextual_ack(
