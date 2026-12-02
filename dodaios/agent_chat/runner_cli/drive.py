@@ -272,6 +272,47 @@ async def _turn_model_ladder(
     return model_ladder
 
 
+async def _maybe_run_async_cloud_turn(
+    handle: TurnHandle,
+    *,
+    runner: str,
+    prompt: str,
+    cwd: Path,
+    effort: str,
+    resume: str | None,
+    computer_id: str,
+) -> tuple[bool, str, _Outcome | None]:
+    """Run an async provider-cloud turn or report ``(cloud_mode, cloud_env, None)``."""
+    from dodaios.agent_chat.runner_cli.cloud import (
+        cloud_capability,
+        cloud_env_from_target,
+        is_cloud_target,
+    )
+
+    if not is_cloud_target(computer_id):
+        return False, "", None
+    cloud_env = cloud_env_from_target(computer_id)
+    cap = cloud_capability(runner)
+    if cap is None:
+        msg = f"Provider cloud execution is not supported by {runner}."
+        return True, cloud_env, _Outcome("error", msg, {}, None, None)
+    if cap.mode not in ("session", "task"):
+        return True, cloud_env, None
+    from dodaios.agent_chat.runner_cli.cloud_runner import run_async_cloud_turn
+
+    status, err, sid = await run_async_cloud_turn(
+        handle,
+        runner=runner,
+        prompt=prompt,
+        cwd=cwd,
+        model=handle.session.model,
+        effort=effort,
+        resume=resume,
+        cloud_env=cloud_env,
+    )
+    return True, cloud_env, _Outcome(status, err, {}, sid, None)
+
+
 async def _run_cli_once(
     handle: TurnHandle,
     user_text: str,
@@ -290,6 +331,17 @@ async def _run_cli_once(
     # The picked model's own levels when the catalog knows them (``None`` =
     # the provider ladder applies); see ``effort_for_model``.
     model_ladder: list[str] | tuple[str, ...] | None = None
+    cloud_mode, cloud_env, cloud_outcome = await _maybe_run_async_cloud_turn(
+        handle,
+        runner=runner,
+        prompt=user_text,
+        cwd=cwd,
+        effort=effort,
+        resume=resume,
+        computer_id=str(getattr(session, "computer_id", "") or ""),
+    )
+    if cloud_outcome is not None:
+        return cloud_outcome
     # ``None`` = an external agent runtime, planned asynchronously (runner_acp).
     planner = _PLANNERS.get(runner)
     vendor_session: str | None = None
@@ -366,6 +418,8 @@ async def _run_cli_once(
                 custom_kwargs: dict[str, Any] = (
                     {"provider": session.provider, "session_id": session.session_id}
                     if runner == "custom-cli"
+                    else {"cloud": cloud_mode, "cloud_env": cloud_env}
+                    if runner == "agy-cli" and cloud_mode
                     else {}
                 )
                 plan = planner(

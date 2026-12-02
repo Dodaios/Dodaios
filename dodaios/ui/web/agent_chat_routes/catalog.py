@@ -162,6 +162,9 @@ def _catalog_rows(
         # A plain chat has nothing to complete against: no commands, no files.
         d["typeahead"] = [] if plain else list(typeahead.triggers_for(runner, surface))
         d["subagent_discovery"] = supports_subagent_discovery(runner)
+        from dodaios.agent_chat.runner_cli.cloud import cloud_capability_dict
+
+        d["cloud"] = None if plain else cloud_capability_dict(runner)
         if agents:
             d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))
