@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from dodaios.core import config as cfg_mod
-from dodaios.ui.web.provider_families import (
+from dodaios.providers.families import (
     LOCAL_FAMILY,
     SUBSCRIPTION_FAMILY,
     build_families,
     family_of,
 )
-from dodaios.ui.web.provider_spec import PROVIDERS, provider_billing
+from dodaios.providers.catalog import PROVIDERS, provider_billing
 
 
 def _families(present: set[str] | None = None) -> dict[str, dict]:
