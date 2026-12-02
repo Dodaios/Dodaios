@@ -122,6 +122,20 @@ _ADDED_COLUMNS: Final[dict[str, str]] = {
 }
 
 
+_READ_LOCKS: Final = "SELECT surface, target, set_ms FROM locks"
+LOCKS_OK: Final = "ok"
+LOCKS_BUSY: Final = "busy"
+LOCKS_DAMAGED: Final = "damaged"
+_BUSY_TRIES: Final = 3
+_BUSY_WAIT_S: Final = 0.05
+
+
+def _is_busy(exc: sqlite3.Error) -> bool:
+    """A file or table another connection holds for a moment (not a format problem)."""
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text
+
+
 # The class below defines a method called ``list``, which would shadow the builtin
 # inside its annotations; ``_List`` is the builtin for those.
 _List = list
@@ -184,6 +198,8 @@ class ChangeStore:
         self._path = Path(path)
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
+        #: How the lock record read last (to log a change of state once, not every call).
+        self._lock_state = ""
 
     def _db(self) -> sqlite3.Connection:
         if self._conn is None:
@@ -359,31 +375,68 @@ class ChangeStore:
     # -------------------------------------------------------------- locks
 
     def locks(self) -> tuple[_List[tuple[str, str, int]], bool]:
-        """Every lock as ``(surface, key, set_ms)``, and whether the record could be read.
+        """Every lock as ``(surface, key, set_ms)``, and whether the record could be read."""
+        rows, status = self.locks_state()
+        return rows, status == LOCKS_OK
 
-        A table that cannot be read at all answers ``([], False)``: the caller must then
-        treat every lockable target as locked. A single row that makes no sense (an empty
-        key, a time that is no number) can name no target; it is skipped and logged.
+    def locks_state(self) -> tuple[_List[tuple[str, str, int]], str]:
+        """The locks and how the read went: ``ok``, ``busy`` or ``damaged``.
+
+        Anything but ``ok`` answers no rows, and the caller must then treat every lockable
+        target as locked. ``busy`` is a file another connection holds for a moment (retried
+        a few times first). ``damaged`` is a table that cannot be read, or one that holds a
+        row naming no target: nobody can tell what that row locked, so nothing is skipped.
+        A table that is missing is made again once (the first attempt may have failed for
+        a moment). A row with a surface and a key is a lock, whatever else is wrong with it
+        (a time that is no number reads as 0). The first reading that differs from the one
+        before is logged; the same state is not logged on every call.
         """
         with self._lock:
+            rows, state = self._read_locks()
+        self._note_lock_state(state)
+        return rows, state
+
+    def _read_locks(self) -> tuple[_List[tuple[str, str, int]], str]:
+        found = None
+        healed = False
+        for attempt in range(_BUSY_TRIES + 1):
             try:
-                rows = self._db().execute("SELECT surface, target, set_ms FROM locks").fetchall()
-            except sqlite3.Error:
-                log.warning("self_change: the lock record cannot be read", exc_info=True)
-                return [], False
+                found = self._db().execute(_READ_LOCKS).fetchall()
+                break
+            except sqlite3.OperationalError as exc:  # the state is logged once, by _note_lock_state
+                if _is_busy(exc):
+                    if attempt + 1 < _BUSY_TRIES:
+                        time.sleep(_BUSY_WAIT_S)
+                        continue
+                    return [], LOCKS_BUSY
+                if "no such table" in str(exc).lower() and not healed:
+                    healed = True
+                    try:
+                        self._db().executescript(_LOCKS)
+                    except sqlite3.Error:
+                        log.info("self_change: the lock table is not made again", exc_info=True)
+                    continue
+                return [], LOCKS_DAMAGED
+            except sqlite3.Error:  # the state is logged once, by _note_lock_state
+                return [], LOCKS_DAMAGED
+        if found is None:
+            return [], LOCKS_BUSY
         out: _List[tuple[str, str, int]] = []
-        for row in rows:
+        for row in found:
             surface, key, set_ms = row[0], row[1], row[2]
-            if (
-                isinstance(surface, str)
-                and isinstance(key, str)
-                and key
-                and isinstance(set_ms, int)
-            ):
-                out.append((surface, key, set_ms))
-            else:
-                log.warning("self_change: a lock row names no target, skipped: %r", tuple(row))
-        return out, True
+            if not (isinstance(surface, str) and isinstance(key, str) and key):
+                return [], LOCKS_DAMAGED
+            out.append((surface, key, set_ms if isinstance(set_ms, int) else 0))
+        return out, LOCKS_OK
+
+    def _note_lock_state(self, state: str) -> None:
+        if state == self._lock_state:
+            return
+        before, self._lock_state = self._lock_state, state
+        if state != LOCKS_OK:
+            log.warning("self_change: the lock record cannot be read (%s)", state)
+        elif before:
+            log.info("self_change: the lock record can be read again")
 
     def add_lock(self, surface: str, key: str) -> bool:
         """Record a lock; ``False`` when it was there already. Raises ``sqlite3.Error``."""
@@ -407,19 +460,6 @@ class ChangeStore:
                 ).rowcount
             conn.commit()
             return removed
-
-    def set_aside_locks(self) -> str:
-        """Put an unreadable lock table aside (never deleted) and start an empty one.
-
-        Returns the name the damaged table now has. Raises ``sqlite3.Error``.
-        """
-        with self._lock:
-            conn = self._db()
-            name = f"locks_damaged_{_now()}"
-            conn.execute(f"ALTER TABLE locks RENAME TO {name}")
-            conn.executescript(_LOCKS)
-            conn.commit()
-            return name
 
     # -------------------------------------------------------------- reads
 

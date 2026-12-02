@@ -187,7 +187,15 @@ def test_the_person_can_lock_a_change_and_the_page_reads_it_back(http, box) -> N
     assert lock["policy"] is None and body["status"]["locks_readable"] is True
 
     # The person's own undo works as ever; the lock stays, and is listed without its change.
-    assert http.post(f"/api/self-improvement/changes/{first['id']}/undo").status_code == 200
+    # The assistant's app action is no click of the person: a locked change is refused to it.
+    http.cookies.clear()  # the test client is a signed-in window; the assistant's call is not
+    refused = http.post(f"/api/self-improvement/changes/{first['id']}/undo")
+    assert refused.status_code == 409 and "locked" in refused.json()["detail"]
+    window = {"Sec-Fetch-Site": "same-origin"}
+    assert (
+        http.post(f"/api/self-improvement/changes/{first['id']}/undo", headers=window).status_code
+        == 200
+    )
     assert params.get(SCORE) == BLIND
     after = http.get("/api/self-improvement").json()
     assert [row["target"] for row in after["stack"]] == [LIMIT]
@@ -265,24 +273,30 @@ def test_a_lock_that_rests_is_listed_so_it_can_be_lifted(http, box) -> None:
     assert http.get("/api/self-improvement").json()["locks"] == []
 
 
-def test_an_unreadable_lock_record_is_reported_and_the_person_can_end_it(http, box) -> None:
+def test_an_unreadable_lock_record_is_reported_and_nothing_can_be_locked_meanwhile(
+    http, box
+) -> None:
     import sqlite3
 
     http.post(LOCKS, json=_lock_body(SCORE))
-    box.registry.store.close()
+    http.post(LOCKS, json=_lock_body(LIMIT))
     conn = sqlite3.connect(box.registry.store._path)
-    conn.execute("DROP TABLE locks")
-    conn.execute("CREATE TABLE locks (garbage TEXT)")
+    conn.execute("INSERT INTO locks VALUES ('parameter', '', 5)")  # names no target
     conn.commit()
-    conn.close()
 
     body = http.get("/api/self-improvement").json()
     assert body["status"]["locks_readable"] is False and body["locks"] == []
     assert box.registry.is_locked(Surface.PARAMETER, SCORE)  # nothing lockable changes meanwhile
+    for route in (LOCKS, UNLOCKS):
+        refused = http.post(route, json=_lock_body(SCORE))
+        assert refused.status_code == 409 and "cannot be read" in refused.json()["detail"]
 
-    assert http.post(UNLOCKS, json=_lock_body(SCORE)).status_code == 200  # a clean record starts
+    conn.execute("DELETE FROM locks WHERE target = ''")
+    conn.commit()
+    conn.close()
     again = http.get("/api/self-improvement").json()
-    assert again["status"]["locks_readable"] is True and again["locks"] == []
+    assert again["status"]["locks_readable"] is True
+    assert [row["target"] for row in again["locks"]] == [SCORE, LIMIT]  # no lock was lost
 
 
 def test_the_lock_routes_need_the_service_like_the_other_posts() -> None:

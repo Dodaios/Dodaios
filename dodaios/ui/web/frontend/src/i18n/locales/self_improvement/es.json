@@ -114,7 +114,7 @@
       "policy": "Cómo se dirige a los agentes de código {where}",
       "since": "Bloqueado {when}",
       "gone": "Ahora mismo no hay nada que cambiar aquí. El bloqueo se mantiene hasta que lo quites.",
-      "unreadable": "No se puede leer la lista de tus bloqueos. Hasta que se pueda, el asistente no cambia nada que pudiera estar bloqueado. Al bloquear o desbloquear algo empieza una lista nueva."
+      "unreadable": "No se puede leer la lista de tus bloqueos. Hasta que se pueda, el asistente no cambia nada que pudiera estar bloqueado y no se puede bloquear ni desbloquear nada."
     },
     "state_word": {
       "proposed": "En espera",

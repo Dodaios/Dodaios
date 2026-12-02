@@ -30,6 +30,7 @@ from pydantic import BaseModel
 from dodaios.rsi import overview
 from dodaios.rsi.night import NightService
 from dodaios.self_change import OWNER, NotLockable, SelfChangeError, UnknownTarget
+from dodaios.ui.web.self_change_routes import request_actor
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +74,7 @@ async def undo(change_id: str, request: Request) -> dict[str, Any]:
     service = _service(request)
     registry = service.night.registry
     try:
-        done = await asyncio.to_thread(registry.rollback, change_id, OWNER)
+        done = await asyncio.to_thread(registry.rollback, change_id, request_actor(request))
     except SelfChangeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"ok": True, "reverted": [change.id for change in done]}

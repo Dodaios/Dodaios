@@ -944,8 +944,11 @@ describe("SelfImprovementView, the person's locks", () => {
     fireEvent.click((await screen.findAllByTestId("si-change-row"))[1]);
     const detail = await screen.findByTestId("si-change-detail");
     expect(within(detail).getByTestId("si-detail-undo")).toBeTruthy();
-    expect(within(detail).getByTestId("si-detail-lock-effect").textContent).toContain("will not take it back by itself");
+    // An unlocked change does not claim to be locked: the sentence comes with the lock.
+    expect(within(detail).queryByTestId("si-detail-lock-effect")).toBeNull();
     fireEvent.click(within(detail).getByTestId("si-detail-lock"));
+    await waitFor(() => expect(screen.getByTestId("si-detail-lock-effect")).toBeTruthy());
+    expect(screen.getByTestId("si-detail-lock-effect").textContent).toContain("will not take it back by itself");
     await waitFor(() => expect(within(screen.getByTestId("si-change-detail")).getByTestId("si-detail-lock").textContent).toBe("Unlock"));
     expect(within(screen.getByTestId("si-change-detail")).getByTestId("si-locked-mark").textContent).toBe("Locked");
     expect(calls.find((c) => c.url === "/api/self-improvement/locks")?.body).toEqual({
@@ -989,6 +992,11 @@ describe("SelfImprovementView, the person's locks", () => {
     renderView();
     const note = await screen.findByTestId("si-locks-unreadable");
     expect(note.textContent).toContain("changes nothing that could be locked");
+    // Not a Lock button on every row as if nothing were locked.
+    expect(screen.queryByTestId("si-lock")).toBeNull();
+    fireEvent.click((await screen.findAllByTestId("si-change-row"))[1]);
+    const detail = await screen.findByTestId("si-change-detail");
+    expect(within(detail).queryByTestId("si-detail-lock")).toBeNull();
   });
 
   it("keeps a lock on the page even when nothing else is there to show", async () => {

@@ -685,3 +685,39 @@ def test_the_undo_of_a_trial_works_under_a_lock_and_the_lock_stays(world):
     world.registry.rollback(change.id)
     assert world.policies.policy(CELL, CANDIDATE) is None
     assert world.registry.is_locked(Surface.CODING_POLICY, target_for(CELL, CANDIDATE))
+
+
+def test_a_lock_on_a_cell_holds_the_trainer_off_the_cell_of_a_newer_cli_version(world):
+    from dodaios.self_change import TargetLocked  # noqa: F401
+
+    newer = "backend|claude-opus-5-5|claude-cli 2.2"
+    _lock(world)
+    assert world.trainer.consider(newer) == "locked by the person"
+    draft = trainer.Trainer._draft(target_for(newer, CANDIDATE), Policy(p_max=0, hold=True), "x")
+    assert world.registry.propose(draft).state.value == "blocked"
+    assert world.policies.policy(newer, CANDIDATE) is None
+
+
+def test_a_lock_that_lands_during_the_verdict_leaves_the_trial_open_and_frozen(world, monkeypatch):
+    from dodaios.self_change.surfaces import Surface
+
+    _cell_where_follow_ups_never_help(world.runs)
+    world.trainer.consider(CELL)
+    [candidate_change] = [c for c in world.registry.store.list() if c.target.endswith("#candidate")]
+    later = int(time.time() * 1000) + 10_000
+    for _ in range(65):
+        winner = Policy(p_max=0, hold=True)
+        record(world.runs, policy=winner, outputs=[{"cost": 0.05}], started_ms=later)
+        record(world.runs, policy=HELD, outputs=[{"cost": 0.20}], started_ms=later)
+    _lock(world)
+    # The lock was set after the trainer's own look: only the registry is left to refuse.
+    monkeypatch.setattr(trainer.Trainer, "_locked", lambda self, cell: False)
+    assert world.trainer.consider(CELL) == "locked by the person"
+    monkeypatch.undo()
+    assert world.policies.policy(CELL, ACTIVE) == HELD
+    assert world.policies.policy(CELL, CANDIDATE) == Policy(p_max=0, hold=True)
+    assert world.trainer.claims()[0]["outcome"] == ""  # not closed: nothing is left behind
+    assert [r["step"] for r in world.registry.store.evidence(candidate_change.id)] == ["propose"]
+    world.registry.unlock(Surface.CODING_POLICY, target_for(CELL, ACTIVE))
+    assert world.trainer.consider(CELL) == "trial ended: accept"
+    assert world.policies.policy(CELL, ACTIVE) == Policy(p_max=0, hold=True)

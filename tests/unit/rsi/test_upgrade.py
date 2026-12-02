@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -180,27 +181,77 @@ def test_the_persons_locks_still_hold(home) -> None:
         params.release(store)
 
 
-def test_an_older_app_still_opens_a_file_that_holds_locks(home) -> None:
-    """The app before locks runs only the schema it knows: it must start and read its changes."""
+def _store_of_main(tmp_path: Path):
+    """The registry's storage as the app on ``origin/main`` has it (the app before this change)."""
+    import importlib.util
+    import subprocess
+
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    root = Path(__file__).resolve().parents[3]
+    try:
+        found = subprocess.run(
+            ["git", "show", "origin/main:dodaios/self_change/store.py"],
+            cwd=root,
+            capture_output=True,
+            check=True,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("origin/main is not available here")
+    source = tmp_path / "store_of_main.py"
+    source.write_bytes(found.stdout)
+    spec = importlib.util.spec_from_file_location("dodaios.self_change._store_of_main", source)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # a dataclass looks its own module up
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_an_older_app_still_opens_a_file_that_holds_locks(home, tmp_path_factory) -> None:
+    """The storage code of ``origin/main`` (not today's) opens the file and reads its changes."""
     path, manifest = home
     registry, store, policies = _open_with_handlers(path)
     registry.locks()  # make sure the newer app has put its table in the file
     registry.close()
     policies.close()
     params.release(store)
-    from dodaios.self_change import store as changes
-
-    conn = sqlite3.connect(path / "self_changes.db")
+    older = _store_of_main(tmp_path_factory.mktemp("older"))
+    opened = older.ChangeStore(path / "self_changes.db")
     try:
-        conn.row_factory = sqlite3.Row
-        conn.executescript(changes._SCHEMA)  # every statement of the old open: IF NOT EXISTS
-        have = {row[1] for row in conn.execute("PRAGMA table_info(changes)")}
-        assert set(changes._ADDED_COLUMNS) <= have
-        assert len(conn.execute("SELECT * FROM changes").fetchall()) == manifest["changes"]
+        found = opened.list(limit=1000)
+        assert len(found) == manifest["changes"]
+        for change in found:
+            assert opened.get(change.id) is not None
+            opened.evidence(change.id)
+            opened.history(change.id)
         with pytest.raises(sqlite3.IntegrityError, match="never deleted"):
-            conn.execute("DELETE FROM changes")  # its own guards are untouched
+            opened._db().execute("DELETE FROM changes")  # its own guards are untouched
     finally:
-        conn.close()
+        opened.close()
+    # Today's app still opens the same file afterwards, with its locks.
+    again = SelfChangeRegistry(path)
+    try:
+        assert [r["target"] for r in again.locks()] == [
+            lock["target"] for lock in manifest.get("locks", [])
+        ]
+    finally:
+        again.close()
+
+
+def test_nothing_the_frozen_older_file_has_is_gone_from_todays_file(tmp_path: Path) -> None:
+    """The app before locks reads what its file had: every table and column is still there."""
+    older = tmp_path / "older"
+    upgrade_fixture.restore(upgrade_fixture.ROOT / "v2", older)
+    frozen = _shape(older / "self_changes.db")[1]  # as the older app left it
+    registry = SelfChangeRegistry(older)  # today's app opens, and grows, the file
+    registry.locks()
+    registry.close()
+    opened = _shape(older / "self_changes.db")[1]
+    for table, columns in frozen.items():
+        assert table in opened and columns <= opened[table], table
+    assert "locks" in opened and "locks" not in frozen
 
 
 def test_the_benchmark_keeps_its_tasks_their_splits_and_its_history(home) -> None:

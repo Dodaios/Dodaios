@@ -142,7 +142,8 @@ export function SelfImprovementView() {
   };
   /** The lock control of a change; none for what cannot be locked (a note it wrote for itself). */
   const lockOf = (change: LearnedChange, name: string): LockHandle | undefined =>
-    change.lockable
+    // While the record of locks cannot be read nothing can be locked: no control is offered.
+    change.lockable && data?.status.locks_readable !== false
       ? {
           locked: Boolean(change.locked),
           busy: lockRequest.isPending,

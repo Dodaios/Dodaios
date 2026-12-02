@@ -117,7 +117,19 @@ class LockSnapshot:
         """True when nothing but the person may change ``target`` (also while unreadable)."""
         if surface not in LOCKABLE:
             return False
-        return not self.readable or (surface, self.key_of(surface, target)) in self.held
+        if not self.readable:
+            return True
+        key = self.key_of(surface, target)
+        if (surface, key) in self.held:
+            return True
+        if surface is Surface.CODING_POLICY:
+            # A cell of a newer CLI version runs under the policy of the cell it follows
+            # until it has its own (``dodaios.rsi.bind.active_policy``): a lock on an earlier
+            # cell of the same chain holds it too.
+            from dodaios.rsi.drift import predecessor
+
+            return bool(predecessor(key, [k for (s, k) in self.held if s is surface]))
+        return False
 
     def set_by_person(self, surface: Surface, target: str) -> bool:
         """True when the person locked it (what the page shows; never the fail-safe)."""
@@ -260,29 +272,33 @@ class SelfChangeRegistry:
         except Exception:  # noqa: BLE001 — a notice must never undo a recorded decision
             log.info("self_change: notice not posted", exc_info=True)
 
-    def _log(self, change: Change, action: str, outcome: str, actor: str, note: str = "") -> None:
+    def _write_audit(self, entry: dict[str, Any]) -> None:
+        """One line in the owner's audit log; the audit never costs the action."""
         try:
             audit = self._audit() if self._audit else None
             if audit is None:
                 from dodaios.trust.audit import audit_log
 
                 audit = audit_log()
-            audit.record(
-                {
-                    "tool": "self_change",
-                    "action": action,
-                    "origin": _origin(change.author if action == "propose" else actor),
-                    "origin_detail": (change.author if action == "propose" else actor)[:200],
-                    "approval": "owner_click" if actor == OWNER else "none",
-                    "approval_by": actor if actor == OWNER else "",
-                    "outcome": outcome,
-                    "error": note if outcome in ("failed", "blocked") else "",
-                    "args_preview": f"{change.surface.value}:{change.target} v{change.version} "
-                    f"({change.id}) {note}"[:500],
-                }
-            )
+            audit.record(entry)
         except Exception:  # noqa: BLE001 — the audit never costs the action
             log.info("self_change: audit not written", exc_info=True)
+
+    def _log(self, change: Change, action: str, outcome: str, actor: str, note: str = "") -> None:
+        self._write_audit(
+            {
+                "tool": "self_change",
+                "action": action,
+                "origin": _origin(change.author if action == "propose" else actor),
+                "origin_detail": (change.author if action == "propose" else actor)[:200],
+                "approval": "owner_click" if actor == OWNER else "none",
+                "approval_by": actor if actor == OWNER else "",
+                "outcome": outcome,
+                "error": note if outcome in ("failed", "blocked") else "",
+                "args_preview": f"{change.surface.value}:{change.target} v{change.version} "
+                f"({change.id}) {note}"[:500],
+            }
+        )
 
     def _handler(self, surface: Surface, target: str = "") -> Handler:
         handler = self._overrides.get((surface, target)) or self._handlers.get(surface)
@@ -304,8 +320,6 @@ class SelfChangeRegistry:
         """
         with self._lock:
             handler = handler or self._handlers.get(draft.surface)
-            if handler is not None:
-                self._overrides[(draft.surface, draft.target)] = handler
             before = draft.before
             if before is None and handler is not None:
                 before = handler.read(draft.target)
@@ -314,7 +328,10 @@ class SelfChangeRegistry:
             if draft.author != OWNER:
                 why = self.lock_reason(draft.surface, draft.target)
                 if why:
+                    # A refused proposal leaves nothing behind: not even the handler it brought.
                     return self._refuse_locked(draft, before, why)
+            if handler is not None:
+                self._overrides[(draft.surface, draft.target)] = handler
             reasons = core_reasons(draft.surface, draft.target, draft.after, draft.paths)
             report = self.gate.run(draft)
             core = bool(reasons)
@@ -425,10 +442,18 @@ class SelfChangeRegistry:
             raise SelfChangeError(f"unknown change {change_id}")
         return change
 
-    def promote(self, change_id: str) -> Change:
-        """Keep a change that is on trial."""
+    def promote(self, change_id: str, actor: str = OWNER) -> Change:
+        """Keep a change that is on trial.
+
+        ``actor`` is the person (the default) or whoever the route says called it: the keep
+        route is also in the app-action catalog, and the assistant's call is not the person's
+        click. A locked target stays as it is, so nobody but the person keeps a trial on it.
+        """
         with self._lock:
             change = self._get(change_id)
+            why = self.lock_reason(change.surface, change.target) if actor != OWNER else ""
+            if why:
+                raise TargetLocked(why)
             if change.state is not State.TRIAL:
                 raise SelfChangeError(f"a {change.state.value} change is not on trial")
             moved = self.store.move(change.id, State.LIVE, actor=OWNER, note="kept by the owner")
@@ -622,7 +647,7 @@ class SelfChangeRegistry:
         if callable(follow):
             try:
                 return str(follow(key))
-            except Exception:  # noqa: BLE001 — an unknown name is its own key
+            except Exception:  # noqa: BLE001  # broad-except: a handler's own lookup; the name is its own key
                 log.info("self_change: no lock key for %r", key, exc_info=True)
         return key
 
@@ -666,7 +691,7 @@ class SelfChangeRegistry:
         known = getattr(self._handlers.get(surface), "knows", None)
         try:
             return bool(callable(known) and known(lock_key(surface, target)))
-        except Exception:  # noqa: BLE001 — a handler that cannot say does not know it
+        except Exception:  # noqa: BLE001  # broad-except: a handler that cannot say does not know it
             log.info("self_change: could not tell whether %r exists", target, exc_info=True)
             return False
 
@@ -679,27 +704,19 @@ class SelfChangeRegistry:
         )
 
     def _log_lock(self, action: str, surface: Surface, key: str, note: str = "") -> None:
-        try:
-            audit = self._audit() if self._audit else None
-            if audit is None:
-                from dodaios.trust.audit import audit_log
-
-                audit = audit_log()
-            audit.record(
-                {
-                    "tool": "self_change",
-                    "action": action,
-                    "origin": "owner",
-                    "origin_detail": OWNER,
-                    "approval": "owner_click",
-                    "approval_by": OWNER,
-                    "outcome": "executed",
-                    "error": "",
-                    "args_preview": f"{surface.value}:{key} {note}"[:500],
-                }
-            )
-        except Exception:  # noqa: BLE001 — the audit never costs the action
-            log.info("self_change: audit not written", exc_info=True)
+        self._write_audit(
+            {
+                "tool": "self_change",
+                "action": action,
+                "origin": "owner",
+                "origin_detail": OWNER,
+                "approval": "owner_click",
+                "approval_by": OWNER,
+                "outcome": "executed",
+                "error": "",
+                "args_preview": f"{surface.value}:{key} {note}"[:500],
+            }
+        )
 
     def _tell_lock(self, surface: Surface, key: str) -> None:
         """Tell an open page that the locks changed: the existing "changed" event, no notice."""
@@ -727,13 +744,22 @@ class SelfChangeRegistry:
             )
         )
 
-    def _set_aside_damaged_locks(self) -> None:
-        """The person acts on a record that cannot be read: keep it aside, start a clean one."""
-        try:
-            name = self.store.set_aside_locks()
-        except sqlite3.Error as exc:
-            raise SelfChangeError("the lock record is damaged and could not be repaired") from exc
-        log.warning("self_change: the unreadable lock record was set aside as %s", name)
+    def _readable_locks(self) -> list[tuple[str, str, int]]:
+        """The lock rows, for the person's lock or unlock; refused while they cannot be read.
+
+        Nothing is written to a record that cannot be read, and nothing is ever started
+        afresh: that would end the person's older locks without a word. The fail-safe holds
+        meanwhile (every lockable target counts as locked), and the person's undo still works.
+        """
+        rows, state = self.store.locks_state()
+        if state == "busy":
+            raise SelfChangeError("the lock record is busy at the moment: try again")
+        if state != "ok":
+            raise SelfChangeError(
+                "the record of your locks cannot be read, so nothing can be locked or "
+                "unlocked until it can; nothing the assistant could change is changed meanwhile"
+            )
+        return rows
 
     def lock(self, surface: Surface | str, target: str, actor: str = OWNER) -> bool:
         """The person locks ``target``. ``True`` when it was not locked before (idempotent).
@@ -751,9 +777,8 @@ class SelfChangeRegistry:
             key = self._key(kind, target)
             if not self._exists(kind, key):
                 raise UnknownTarget(f"nothing called {target!r} can be locked here")
+            self._readable_locks()
             snapshot = self.lock_snapshot()
-            if not snapshot.readable:
-                self._set_aside_damaged_locks()
             added = False
             if not snapshot.set_by_person(kind, key):
                 try:
@@ -770,21 +795,15 @@ class SelfChangeRegistry:
     def unlock(self, surface: Surface | str, target: str, actor: str = OWNER) -> bool:
         """The person lifts a lock. ``True`` when there was one (idempotent).
 
-        A target that no longer exists can be unlocked too. A record that cannot be read is
-        set aside, never deleted, and a clean one starts: that is how the person ends the
-        freeze a damaged record causes.
+        A target that no longer exists can be unlocked too. While the record cannot be read
+        nothing is unlocked (:meth:`_readable_locks`).
         """
         if actor != OWNER:
             raise SelfChangeError("only the person can unlock")
         with self._lock:
             kind = self._surface_of(surface)
             key = self._key(kind, target)
-            rows, readable = self.store.locks()
-            if not readable:
-                self._set_aside_damaged_locks()
-                self._log_lock("unlock", kind, key, "the damaged record was set aside")
-                self._tell_lock(kind, key)
-                return False
+            rows = self._readable_locks()
             # A lock kept under an earlier name of the same parameter goes too.
             names = [
                 stored
@@ -842,7 +861,19 @@ class SelfChangeRegistry:
         in step and reverts them through the owner of the artefact.
         """
         with self._lock:
+            if not ref:
+                raise SelfChangeError("a mirrored change needs a ref")
             existing = self.store.by_ref(ref)
+            if author != OWNER:
+                why = self.lock_reason(
+                    surface, existing.target if existing is not None else ref
+                ) or (
+                    self.lock_reason(existing.surface, existing.target)
+                    if existing is not None
+                    else ""
+                )
+                if why:
+                    raise TargetLocked(why)
             if existing is None:
                 return self.store.add(
                     surface=surface,

@@ -385,21 +385,42 @@ def test_only_the_person_can_lock_or_unlock(lab: Lab) -> None:
     assert locked(lab)
 
 
-def test_nothing_in_the_agents_reach_can_lock_or_unlock() -> None:
-    """No tool, skill or learner module names ``lock``/``unlock`` of the registry."""
-    root = Path(__file__).resolve().parents[3] / "dodaios"
-    allowed = {
-        root / "self_change" / "registry.py",
-        root / "ui" / "web" / "self_improvement_routes.py",
-    }
-    found = []
-    for path in root.rglob("*.py"):
-        if "node_modules" in path.parts or "__pycache__" in path.parts:
-            continue  # installed packages are no code of the app
-        text = path.read_text(encoding="utf-8")
-        if path not in allowed and (".registry.lock(" in text or "registry.unlock(" in text):
-            found.append(str(path.relative_to(root)))
-    assert found == []
+def test_the_assistants_app_actions_offer_no_lock_and_no_keep_of_a_locked_change(
+    lab: Lab,
+) -> None:
+    """The catalog is what the assistant's ``app_action`` tool offers. It leaves the lock
+    routes out, and the keep route that it does offer cannot confirm a locked trial."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from dodaios.app_actions.catalog import build_catalog
+    from dodaios.ui.web.self_change_routes import router as changes
+    from dodaios.ui.web.self_improvement_routes import router as improvement
+
+    application = FastAPI()
+    application.include_router(changes)
+    application.include_router(improvement)
+    application.state.self_change = lab.registry
+    offered = {(e.method, e.path) for e in build_catalog(application.openapi()).values()}
+    assert not [p for _, p in offered if "/locks" in p]
+    assert ("POST", "/api/self-change/{change_id}/keep") in offered  # reachable: so it is refused
+    trial = lab.in_effect(4)
+    lab.registry.lock(Surface.PARAMETER, LIMIT)
+    web = TestClient(application)
+    # The test client is a signed-in window by default; the assistant's app action is not.
+    web.cookies.clear()
+    for path in (f"/api/self-change/{trial.id}/keep", f"/api/self-change/{trial.id}/rollback"):
+        answer = web.post(path)
+        assert answer.status_code == 409 and "locked" in answer.json()["detail"]
+    assert (
+        web.post("/api/self-change/rollback-since", json={"since_ms": 0}).json()["reverted"] == []
+    )
+    assert lab.registry.store.get(trial.id).state is State.TRIAL and lab.value() == 4
+    # The person's own click at the window is the owner.
+    window = {"Sec-Fetch-Site": "same-origin"}
+    assert web.post(f"/api/self-change/{trial.id}/keep", headers=window).status_code == 200
+    assert web.post(f"/api/self-change/{trial.id}/rollback", headers=window).status_code == 200
+    assert lab.value() is None and locked(lab)
 
 
 def test_the_assistants_app_actions_never_offer_lock_or_unlock() -> None:
@@ -569,6 +590,25 @@ def test_a_damaged_record_does_not_stop_the_start_and_freezes_what_could_be_lock
     assert lab.registry.rollback(trial.id).pop().state is State.REVERTED  # the person still can
 
 
+def test_an_unreadable_record_is_logged_once_not_at_every_look(
+    lab: Lab, caplog: pytest.LogCaptureFixture
+) -> None:
+    _unreadable(lab)
+    with caplog.at_level("WARNING", logger="dodaios.self_change.store"):
+        for _ in range(5):
+            lab.registry.is_locked(Surface.PARAMETER, LIMIT)
+            lab.registry.lock_snapshot()
+    assert caplog.text.count("lock record cannot be read") == 1
+
+
+def test_a_missing_lock_table_is_made_again_when_it_is_found_missing(lab: Lab) -> None:
+    lab.registry.locks()  # the file is open and has its table
+    lab.sql("DROP TABLE locks")  # it was never made, or lost: the connection is not new
+    assert lab.registry.lock(Surface.PARAMETER, LIMIT) is True
+    assert lab.registry.is_locked(Surface.PARAMETER, LIMIT)
+    assert lab.registry.lock_snapshot().readable is True
+
+
 def test_a_damaged_record_is_logged(lab: Lab, caplog: pytest.LogCaptureFixture) -> None:
     _unreadable(lab)
     with caplog.at_level("WARNING", logger="dodaios.self_change.store"):
@@ -576,31 +616,55 @@ def test_a_damaged_record_is_logged(lab: Lab, caplog: pytest.LogCaptureFixture) 
     assert "lock record cannot be read" in caplog.text
 
 
-def test_the_person_ends_a_damaged_record_by_locking_or_unlocking(lab: Lab) -> None:
-    lab.registry.lock(Surface.PARAMETER, LIMIT)
-    _unreadable(lab)
-    assert lab.registry.unlock(Surface.PARAMETER, LIMIT) is False
-    assert lab.registry.lock_snapshot().readable is True
-    assert not lab.registry.is_locked(Surface.PARAMETER, LIMIT)
-    kept = [
-        name
-        for (name,) in sqlite3.connect(lab.root / DB_NAME).execute(
-            "SELECT name FROM sqlite_master WHERE name LIKE 'locks_damaged_%'"
+def test_while_the_record_cannot_be_read_nothing_is_locked_or_unlocked_and_no_lock_ends(
+    lab: Lab,
+) -> None:
+    """The person's older locks are never dropped by acting on a record that cannot be read."""
+    first, second, third = LIMIT, "recall.fetch_factor", "recall.recency_days"
+    for name in (first, second):
+        lab.registry.lock(Surface.PARAMETER, name)
+    lab.sql("INSERT INTO locks VALUES ('parameter', '', 5)")  # a row that names no target
+    assert lab.registry.lock_snapshot().readable is False
+    for act, name in (
+        (lab.registry.lock, third),
+        (lab.registry.unlock, second),
+        (lab.registry.unlock, first),
+    ):
+        with pytest.raises(SelfChangeError, match="cannot be read"):
+            act(Surface.PARAMETER, name)
+    # Fail safe meanwhile: everything lockable counts as locked, so no learner gets through.
+    assert lab.registry.is_locked(Surface.PARAMETER, third)
+    assert lab.propose(2, first).state is State.BLOCKED
+    assert lab.propose(60, third).state is State.BLOCKED
+    names = [
+        n
+        for (n,) in sqlite3.connect(lab.root / DB_NAME).execute(
+            "SELECT name FROM sqlite_master WHERE name LIKE 'locks%'"
         )
     ]
-    assert len(kept) == 1  # set aside, never deleted
-    assert lab.registry.lock(Surface.PARAMETER, LIMIT) is True
+    assert names == ["locks"]  # nothing was set aside, nothing started afresh
+    lab.sql("DELETE FROM locks WHERE target = ''")  # the record is whole again
+    assert [row["target"] for row in lab.registry.locks()] == [first, second]
+    assert not lab.registry.is_locked(Surface.PARAMETER, third)
 
 
-def test_a_row_that_names_no_target_is_skipped_and_the_rest_still_holds(lab: Lab) -> None:
+def test_a_row_that_names_no_target_makes_the_whole_record_unreadable(lab: Lab) -> None:
+    """Nobody can tell what such a row locked: nothing is skipped, everything counts as locked."""
     lab.registry.lock(Surface.PARAMETER, LIMIT)
-    lab.sql(
-        "INSERT INTO locks VALUES ('parameter', '', 5)",
-        "INSERT INTO locks VALUES ('parameter', 'recall.fetch_factor', 'x')",
-    )
-    snapshot = lab.registry.lock_snapshot()
-    assert snapshot.readable is True
-    assert [row["target"] for row in lab.registry.locks()] == [LIMIT]
+    lab.sql("INSERT INTO locks VALUES ('parameter', '', 5)")
+    assert lab.registry.lock_snapshot().readable is False
+    assert lab.registry.is_locked(Surface.PARAMETER, "recall.fetch_factor")
+    assert lab.registry.locks() == []
+
+
+def test_a_row_with_a_target_and_a_bad_time_still_locks_it(lab: Lab) -> None:
+    """Damage that leaves the target readable never opens it: the time reads as 0."""
+    lab.registry.locks()  # the file exists
+    lab.sql("INSERT INTO locks VALUES ('parameter', 'recall.fetch_factor', 'x')")
+    assert lab.registry.is_locked(Surface.PARAMETER, "recall.fetch_factor")
+    assert lab.propose(8, "recall.fetch_factor").state is State.BLOCKED
+    (row,) = lab.registry.locks()
+    assert (row["target"], row["set_ms"]) == ("recall.fetch_factor", 0)
 
 
 def test_a_file_from_before_locks_has_none(tmp_path: Path) -> None:
@@ -616,3 +680,98 @@ def test_a_file_from_before_locks_has_none(tmp_path: Path) -> None:
         assert second.registry.locks() == [] and second.registry.lock_snapshot().readable
     finally:
         second.close()
+
+
+# ------------------------------------------------------- the review's findings
+
+
+def test_a_lock_on_a_cell_holds_the_cells_of_the_next_cli_versions(lab: Lab) -> None:
+    older = "backend|claude-opus-5-5|claude-cli 2.1"
+    newer = "backend|claude-opus-5-5|claude-cli 2.2"
+    lab.policy(f"{older}#active")
+    lab.registry.lock(Surface.CODING_POLICY, older)
+    for slot in ("candidate", "active"):
+        assert lab.policy(f"{newer}#{slot}", OTHER).state is State.BLOCKED
+    assert lab.registry.is_locked(Surface.CODING_POLICY, f"{newer}#candidate")
+    assert lab.policies.read(f"{newer}#active") is None
+    snapshot = lab.registry.lock_snapshot()
+    assert not snapshot.set_by_person(Surface.CODING_POLICY, newer)  # the page lists one lock
+    # An earlier line, another model, another runner are not held.
+    for free in (
+        "backend|claude-opus-5-5|claude-cli 2.0",
+        "backend|other-model|claude-cli 2.2",
+        "docs|claude-opus-5-5|claude-cli 2.2",
+    ):
+        assert not lab.registry.is_locked(Surface.CODING_POLICY, f"{free}#active")
+
+
+def test_nobody_but_the_person_keeps_a_trial_on_a_locked_target(lab: Lab) -> None:
+    trial = lab.in_effect(4)
+    lab.registry.lock(Surface.PARAMETER, LIMIT)
+    for actor in ("assistant", "tuner", GATE):
+        with pytest.raises(TargetLocked):
+            lab.registry.promote(trial.id, actor)
+    assert lab.registry.store.get(trial.id).state is State.TRIAL and lab.value() == 4
+    assert lab.registry.promote(trial.id).state is State.LIVE  # the person's own Keep
+    assert lab.value() == 4 and locked(lab)
+
+
+def test_a_mirrored_change_cannot_move_a_locked_one_or_come_without_a_ref(lab: Lab) -> None:
+    text = params.text_for(params.INDEX.by_name(LIMIT), 4)
+    change = lab.registry.propose(
+        Draft(Surface.PARAMETER, LIMIT, text, author="tuner", ref="mirror:1")
+    )
+    trial = lab.registry.admit(change.id, better(), live=better().baseline)
+    lab.registry.lock(Surface.PARAMETER, LIMIT)
+    with pytest.raises(TargetLocked):
+        lab.registry.note_external(
+            surface=Surface.PARAMETER, ref="mirror:1", title="x", state=State.REVERTED, author="t"
+        )
+    with pytest.raises(SelfChangeError, match="needs a ref"):
+        lab.registry.note_external(
+            surface=Surface.PARAMETER, ref="", title="x", state=State.REVERTED, author="tuner"
+        )
+    assert lab.registry.store.get(trial.id).state is State.TRIAL and lab.value() == 4
+
+
+class _BusyFile:
+    """A connection whose lock table another connection holds for a moment."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def execute(self, sql: str, *args: Any) -> Any:
+        if sql.startswith("SELECT") and "FROM locks" in sql:
+            raise sqlite3.OperationalError("database table is locked")
+        return self._conn.execute(sql, *args)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+
+def test_a_busy_lock_file_is_not_a_damaged_one_and_nothing_is_set_aside(lab: Lab) -> None:
+    lab.registry.lock(Surface.PARAMETER, LIMIT)
+    store = lab.registry.store
+    real = store._db()
+    store._conn = _BusyFile(real)  # type: ignore[assignment]
+    try:
+        assert lab.registry.is_locked(Surface.PARAMETER, "recall.fetch_factor")  # fail safe
+        for act in (lab.registry.unlock, lab.registry.lock):
+            with pytest.raises(SelfChangeError, match="busy"):
+                act(Surface.PARAMETER, LIMIT)
+    finally:
+        store._conn = real
+    names = [n for (n,) in real.execute("SELECT name FROM sqlite_master WHERE name LIKE 'locks%'")]
+    assert names == ["locks"]
+    assert [row["target"] for row in lab.registry.locks()] == [LIMIT]  # the lock is still there
+
+
+def test_a_refused_proposal_keeps_no_handler_of_its_own(lab: Lab) -> None:
+    lab.registry.lock(Surface.PARAMETER, LIMIT)
+    own = SimpleNamespace(read=lambda target: None, write=lambda target, text: None)
+    text = params.text_for(params.INDEX.by_name(LIMIT), 3)
+    blocked = lab.registry.propose(
+        Draft(Surface.PARAMETER, LIMIT, text, author="tuner"), handler=own
+    )
+    assert blocked.state is State.BLOCKED
+    assert lab.registry._overrides == {}

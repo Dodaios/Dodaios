@@ -117,14 +117,19 @@ While a target is locked, the registry itself (not the learners) refuses to move
   candidates that wait (the same reason, no evidence);
 - `settle` changes nothing: a change on trial stays on trial and in effect, a live
   one stays live, and no evidence is kept;
+- `promote` (keep) refuses a trial on a locked target to every actor but the owner:
+  the app-action catalog reaches the keep route, and the route names the person at
+  the window as the owner and the assistant's call as someone else;
+- `note_external` refuses to move a locked change, and refuses an empty `ref`;
 - `rollback` and `rollback_since` refuse every actor but the owner. The owner's own
   undo works as ever, and the lock stays.
 
-One lock covers a coding cell: its key is the cell, so `<cell>#active` and
+One lock covers a coding cell and the later cells of its chain (a newer CLI version
+runs under the earlier cell's policy until it has its own): its key is the cell, so `<cell>#active` and
 `<cell>#candidate` are both held. A parameter is keyed by its current name, so a lock
 follows a rename. The lock is a row in the table `locks` of `self_changes.db`. If the
-table cannot be read, every lockable target counts as locked until the owner locks
-or unlocks something, which sets the damaged table aside and starts a new one. Lock
+table cannot be read, every lockable target counts as locked, and lock and unlock
+are refused until it can be read (no lock is ever dropped by starting afresh). Lock
 and unlock are idempotent, are written to the audit log as an owner click, and send
 the "changed" event and no notice. See docs/self-improvement.md, "Locks".
 

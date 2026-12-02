@@ -417,8 +417,27 @@ class Trainer:
             return "trial goes on"
         if self._locked(trial.cell):  # locked while it was measured: the lock wins
             return "locked by the person"
-        registry = self._registry()
         measured = _measured(claim, outcome, cand, ref, active)
+        return self._conclude(trial, candidate, outcome, measured, aged=aged, now=now)
+
+    def _conclude(
+        self,
+        trial: Open,
+        candidate: Policy,
+        outcome: selector.Outcome,
+        measured: dict[str, Any],
+        *,
+        aged: bool,
+        now: int,
+    ) -> str:
+        """Act on the gate's answer: the candidate becomes active (or not) and the trial ends.
+
+        A proposal the registry refuses because the person locked the cell after the check in
+        :meth:`_judge` ends the step where it stands: no verdict is recorded and no claim is
+        closed, so the trial is frozen and is judged again once the lock is lifted.
+        """
+        registry = self._registry()
+        applied = False
         if outcome.answer == "accept":
             change = registry.propose(
                 self._draft(
@@ -428,12 +447,12 @@ class Trainer:
                     f"({outcome.n_candidate} against {outcome.n_reference} requests)",
                 )
             )
+            if _lock_blocked(change):
+                return "locked by the person"
             if change.state.value in ("trial", "live"):
                 _record(registry, change.id, "admit", outcome.answer, measured)
-        if trial.change_id:
-            step = "admit" if outcome.answer == "accept" else "decline"
-            _record(registry, trial.change_id, step, outcome.answer, measured)
-        registry.propose(
+                applied = True
+        ended = registry.propose(
             self._draft(
                 target_for(trial.cell, CANDIDATE),
                 None,
@@ -441,6 +460,11 @@ class Trainer:
                 + (" after 28 days without an answer" if aged else ""),
             )
         )
+        if _lock_blocked(ended) and not applied:
+            return "locked by the person"
+        if trial.change_id:
+            step = "admit" if outcome.answer == "accept" else "decline"
+            _record(registry, trial.change_id, step, outcome.answer, measured)
         self._close(trial, outcome.answer if not aged else "expired", now)
         return f"trial ended: {outcome.answer}"
 
@@ -508,6 +532,13 @@ class Trainer:
             author=AUTHOR,
             reason=reason[:600],
         )
+
+
+def _lock_blocked(change: Any) -> bool:
+    """True when the registry refused a proposal because the person locked the cell."""
+    from dodaios.self_change.registry import LOCKED_REASON, UNREADABLE_REASON
+
+    return change.state.value == "blocked" and change.note in (LOCKED_REASON, UNREADABLE_REASON)
 
 
 def _replayed(outcome: Any) -> dict[str, Any]:

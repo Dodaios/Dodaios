@@ -251,3 +251,17 @@ def test_a_round_with_an_unreadable_lock_record_changes_nothing_that_could_be_lo
 
 def test_the_lock_file_is_the_registrys_own(box) -> None:
     assert Path(box.registry.store._path).name == DB_NAME
+
+
+def test_a_proposal_the_lock_refused_is_not_remembered_as_one_the_gate_declined(box) -> None:
+    from dodaios.rsi.gate.evidence import Evidence, Verdict
+    from dodaios.rsi.night import TUNER
+
+    box.registry.lock(Surface.PARAMETER, FETCH)
+    assert _candidate(box, FETCH, 9).state is State.BLOCKED
+    box.registry.unlock(Surface.PARAMETER, FETCH)
+    refused = _candidate(box, FETCH, 10)  # a candidate, now that it is unlocked
+    box.registry.decline(refused.id, Evidence(Verdict.REJECT, reason="not better"))
+    skipped = box.night._recently_declined(TUNER)
+    assert (FETCH, 9) not in skipped  # it was never measured: the value may be tried again
+    assert (FETCH, 10) in skipped  # a real decline is still remembered

@@ -114,7 +114,7 @@
       "policy": "Como os agentes de código são orientados {where}",
       "since": "Bloqueado {when}",
       "gone": "De momento não há nada para alterar aqui. O bloqueio mantém-se até você o remover.",
-      "unreadable": "A lista dos seus bloqueios não pode ser lida. Até que possa, o assistente não altera nada que possa estar bloqueado. Ao bloquear ou desbloquear algo, começa uma lista nova."
+      "unreadable": "A lista dos seus bloqueios não pode ser lida. Até que possa, o assistente não altera nada que possa estar bloqueado e não é possível bloquear nem desbloquear nada."
     },
     "state_word": {
       "proposed": "Em espera",

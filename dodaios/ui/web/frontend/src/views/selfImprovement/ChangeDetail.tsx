@@ -112,7 +112,7 @@ export function ChangeDetail({
             {lock && <LockButton lock={lock} testId="si-detail-lock" size="sheet" />}
           </div>
         )}
-        {lock && (
+        {lock?.locked && (
           <p className="mt-2 text-sm text-muted-foreground" data-testid="si-detail-lock-effect">
             {t("self_improvement.locks.effect")}
           </p>

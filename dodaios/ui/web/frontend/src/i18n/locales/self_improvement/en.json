@@ -114,7 +114,7 @@
       "policy": "How coding agents are steered {where}",
       "since": "Locked {when}",
       "gone": "There is nothing to change here at the moment. The lock stays until you lift it.",
-      "unreadable": "The list of your locks cannot be read. Until it can, the assistant changes nothing that could be locked. Locking or unlocking anything starts a new list."
+      "unreadable": "The list of your locks cannot be read. Until it can, the assistant changes nothing that could be locked, and nothing can be locked or unlocked."
     },
     "state_word": {
       "proposed": "Waiting",

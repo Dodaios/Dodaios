@@ -1091,6 +1091,13 @@ shows no lock control for them.
   error budget is spent on it, and the other changes are still checked.
 - Nothing that is not the person takes it back, whoever asks: the registry
   refuses the rollback.
+- A trial on a locked target is not kept by anyone but the person. The keep,
+  rollback and undo routes are also reachable through the app actions. A route
+  tells the person at the window (the session cookie, or the browser's
+  `Sec-Fetch-Site: same-origin`) from the assistant's in-process call, and gives the
+  registry a different actor. The registry refuses a locked target to the second.
+- A mirrored change (`note_external`) cannot move a locked change, and one
+  without a `ref` is refused.
 
 **What it does not do.** It does not stop the person. Undo works on a locked
 change as it does today. The lock stays afterwards, so the value stays as
@@ -1104,6 +1111,14 @@ Both can change what the cell's runs do. So a lock is kept under the cell and
 covers both. The person can point at either one. A trial that is already open
 when the lock is set is frozen as it is: it stays on trial, and is neither
 decided nor withdrawn until the person lifts the lock or undoes the change.
+If the lock lands while the trainer is giving its verdict, the registry refuses
+the proposals, and the trainer records no verdict and closes no claim.
+
+A cell of a newer CLI version runs under the policy of the cell it follows until
+it has its own. So a lock on a cell holds every later cell of the same chain
+(same area, model and runner, a later version line): nothing proposes or changes
+there while the earlier cell is locked. An earlier line, or another model, is
+not held.
 
 **Where the check sits.** In the registry (`dodaios/self_change/registry.py`),
 under its own lock, in `propose`, `admit`, `decline`, `settle` and every
@@ -1111,6 +1126,13 @@ rollback that is not the person's. A lock that is set after a measurement and
 before `admit` still wins. The night and the trainer also look first, so they
 do not waste work on a locked target. A learner that ignores locks still gets
 nowhere.
+
+**The measurement of the whole assistant.** The round also measures the
+assistant as it is against the assistant as it ships (the curve on the page).
+That is a report of the whole state, not a check of one change, and it decides
+nothing. A locked change is part of the state the person chose to keep, so it
+stays in it: leaving it out would measure another assistant and break the
+curve. Nothing is measured for a locked change on its own.
 
 **Who can lock.** Only the person. `lock` and `unlock` take the owner as the
 actor and refuse every other. The two routes are
@@ -1141,11 +1163,21 @@ migrated.
 **A damaged record.** If the table cannot be read, nobody can tell what was
 locked. The app does not guess "unlocked". While the record cannot be read,
 everything that could be locked counts as locked: no learner changes it, and
-the app logs a warning. The start is not stopped. The person's undo still
-works. The page says so in one sentence. When the person locks or unlocks
-anything, the damaged table is kept under the name `locks_damaged_<time>` (never
-deleted) and a new, empty record starts. A single row that names no target is
-skipped and logged. A row for a surface this version does not know is ignored.
+the app logs one warning for the change of state. The start is not stopped. The
+person's undo still works. Locking and unlocking are refused with a plain message,
+and the page offers no Lock button while it says so. Nothing is ever started afresh:
+that would end the person's older locks without a word. A file that another
+connection holds for a moment ("busy") is not damage: the read is tried again a
+few times and counts as unreadable meanwhile. A missing table is made again once
+when it is found missing. A row that names a target but has a bad time still locks
+it (its time reads as 0): damage that leaves the target readable never opens it. A
+row that names no target makes the whole record unreadable, because nobody can say
+what it locked. A row for a surface this version does not know is ignored.
+
+**Limits that can rest a lock's value.** An update can bring new limits for a
+parameter. A locked learned value that lies outside them rests, like any learned
+value, and the shipped default applies; the lock stays and holds that. An app from
+before locks ignores the table and enforces nothing.
 
 ## Updates
 
