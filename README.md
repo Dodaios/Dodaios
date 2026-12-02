@@ -12,7 +12,7 @@
 <h1>Dodaios</h1>
 
 <!-- the promise: word for word everywhere (docs/positioning.md) -->
-<h3>One self-improving AI agent that manages them all.</h3>
+<h3>One desktop assistant for every model and coding agent you already use.</h3>
 
 <p>
   Dodaios solves the fragmentation of daily AI work across isolated chat, dictation, document, and coding-agent tools from different providers that know nothing about each other — bringing everything together locally in one open-source desktop app around a central, self-improving assistant that keeps track and directs your coding agents for you.
