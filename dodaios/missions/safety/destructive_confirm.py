@@ -98,10 +98,14 @@ DESTRUCTIVE_PATTERNS: Final[list[tuple[str, re.Pattern[str], str]]] = [
     ),
     (
         "delete_all_files",
-        # "alle Files loeschen" / "delete all files" — word-based (DE+EN)  # i18n-allow
+        # "alle Files loeschen" / "delete all files" — word-based (DE+EN+ES+PT)  # i18n-allow
         re.compile(
-            r"\b(?:delete|remove|loesche|loeschen|loesch)\s+(?:all|alle|gesamten?)\s+"  # i18n-allow
-            r"(?P<target>(?:files?|dateien?|ordner|directories?|verzeichnisse?))",  # i18n-allow
+            r"\b(?:delete|remove|l(?:ö|oe)sche?n?|elimina(?:r)?|"  # i18n-allow
+            r"borra(?:r)?|apaga(?:r)?)\s+"  # i18n-allow
+            r"(?:all|alle|gesamten?|todos?\s+los|todos?\s+os|"  # i18n-allow
+            r"todas?\s+las|todas?\s+as)\s+"  # i18n-allow
+            r"(?P<target>(?:files?|dateien?|ordner|directories?|"  # i18n-allow
+            r"verzeichnisse?|archivos?|carpetas?|ficheiros?|pastas?))",  # i18n-allow
             re.IGNORECASE,
         ),
         "target",
@@ -111,7 +115,7 @@ DESTRUCTIVE_PATTERNS: Final[list[tuple[str, re.Pattern[str], str]]] = [
         # German variant: "datenbank loeschen", "tabelle dropp(en)"  # i18n-allow
         re.compile(
             r"\b(?:datenbank|tabelle|schema)\s+(?P<target>\w+)\s+"  # i18n-allow
-            r"(?:loeschen|droppen|loesche)",  # i18n-allow
+            r"(?:l(?:ö|oe)schen|droppen|l(?:ö|oe)sche)",  # i18n-allow
             re.IGNORECASE,
         ),
         "target",

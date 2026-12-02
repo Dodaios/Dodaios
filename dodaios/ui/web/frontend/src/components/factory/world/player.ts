@@ -21,15 +21,26 @@ export interface MoveInput {
   forward: number;
   strafe: number;
   run: boolean;
+  jump: boolean;
   /** Look movement since the last frame, in radians. */
   lookYaw: number;
   lookPitch: number;
 }
 
 const EYE_M = 1.68;
-const WALK_M_S = 4.4;
-const RUN_M_S = 7.4;
+const WALK_M_S = 4.6;
+const RUN_M_S = 7.8;
 const THIRD_BACK_M = 4.8;
+const GRAVITY_M_S2 = 20;
+const JUMP_SPEED_M_S = 6.6;
+const COYOTE_S = 0.12;
+const JUMP_BUFFER_S = 0.12;
+const GROUND_ACCEL = 28;
+const GROUND_DECEL = 22;
+const AIR_ACCEL = 14;
+const BASE_FOV = 66;
+const SPRINT_FOV = 71;
+const FALL_RECOVERY_DROP_M = 7;
 
 /** A works inspector: coat, helmet with a lamp, a pack. Built from plain parts. */
 function buildFigure(materials: FactoryMaterials): { figure: Group; legs: Group[]; arms: Group[]; owned: MeshStandardMaterial[] } {
@@ -86,12 +97,27 @@ export class Player {
   readonly figure: Group;
   /** The patch stood on, for telling where the person is. */
   footing: Patch | null = null;
+  /** True while the person's feet rest on a walkable patch. */
+  grounded = true;
+  /** Vertical velocity in m/s (positive upwards). */
+  vy = 0;
 
   private readonly legs: Group[];
   private readonly arms: Group[];
   private readonly owned: MeshStandardMaterial[];
   private stride = 0;
   private moving = 0;
+  private vx = 0;
+  private vz = 0;
+  private coyote = COYOTE_S;
+  private jumpBuffer = 0;
+  private jumpHeld = false;
+  private smoothY = 0;
+  private smoothReady = false;
+  private landDip = 0;
+  private sprinting = false;
+  private readonly lastSafe = new Vector3();
+  private lastSafePatch: Patch | null = null;
   private carYaw = 0;
   private readonly seat = new Vector3();
   private readonly eye = new Vector3();
@@ -109,14 +135,28 @@ export class Player {
   /** Stand somewhere, looking a given way. */
   place(x: number, y: number, z: number, yaw: number): void {
     this.position.set(x, y, z);
+    this.lastSafe.set(x, y, z);
     this.yaw = yaw;
     this.pitch = 0;
     this.aboard = false;
+    this.grounded = true;
+    this.vy = 0;
+    this.vx = 0;
+    this.vz = 0;
+    this.coyote = COYOTE_S;
+    this.jumpBuffer = 0;
+    this.smoothY = y;
+    this.smoothReady = true;
+    this.landDip = 0;
   }
 
   board(tram: Tram): void {
     this.aboard = true;
     this.footing = null;
+    this.grounded = true;
+    this.vy = 0;
+    this.vx = 0;
+    this.vz = 0;
     this.carYaw = tram.heading();
   }
 
@@ -124,6 +164,16 @@ export class Player {
   alight(x: number, y: number, z: number): void {
     this.aboard = false;
     this.position.set(x, y, z);
+    this.lastSafe.set(x, y, z);
+    this.grounded = true;
+    this.vy = 0;
+    this.vx = 0;
+    this.vz = 0;
+    this.coyote = COYOTE_S;
+    this.jumpBuffer = 0;
+    this.smoothY = y;
+    this.smoothReady = true;
+    this.landDip = 0;
   }
 
   update(dt: number, input: MoveInput, walk: Walk, tram: Tram, still: boolean): void {
@@ -136,29 +186,126 @@ export class Player {
       this.carYaw = yaw;
       tram.seat(this.seat);
       this.position.copy(this.seat);
+      this.smoothY = this.position.y;
+      this.smoothReady = true;
       this.moving = 0;
+      this.sprinting = false;
+      this.grounded = true;
+      this.vy = 0;
+      this.jumpHeld = input.jump;
     } else {
+      // Edge-trigger jump with a short input buffer so pressing Space just before landing jumps smoothly.
+      if (input.jump && !this.jumpHeld) this.jumpBuffer = JUMP_BUFFER_S;
+      else this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
+      this.jumpHeld = input.jump;
+
+      const sin = Math.sin(this.yaw);
+      const cos = Math.cos(this.yaw);
+      const rawMag = Math.hypot(input.forward, input.strafe);
+      const scale = rawMag > 1 ? 1 / rawMag : 1;
+      const nf = input.forward * scale;
+      const ns = input.strafe * scale;
       const speed = input.run ? RUN_M_S : WALK_M_S;
-      const amount = Math.min(1, Math.hypot(input.forward, input.strafe));
-      if (amount > 0.01) {
-        const sin = Math.sin(this.yaw);
-        const cos = Math.cos(this.yaw);
-        const dx = (-sin * input.forward + cos * input.strafe) * speed * dt;
-        const dz = (-cos * input.forward - sin * input.strafe) * speed * dt;
-        const moved = walk.step(this.position.x, this.position.y, this.position.z, this.position.x + dx, this.position.z + dz, this.footing);
-        if (moved) {
-          this.position.set(moved.x, moved.footing.y, moved.z);
-          this.footing = moved.footing.patch;
+      const targetVx = (-sin * nf + cos * ns) * speed;
+      const targetVz = (-cos * nf - sin * ns) * speed;
+      const rate = this.grounded ? (rawMag > 0.01 ? GROUND_ACCEL : GROUND_DECEL) : AIR_ACCEL;
+      const blend = 1 - Math.exp(-rate * dt);
+      this.vx += (targetVx - this.vx) * blend;
+      this.vz += (targetVz - this.vz) * blend;
+      if (rawMag <= 0.01 && Math.hypot(this.vx, this.vz) < 0.04) {
+        this.vx = 0;
+        this.vz = 0;
+      }
+
+      if (this.grounded) {
+        this.coyote = COYOTE_S;
+        if (Math.hypot(this.vx, this.vz) > 0.01) {
+          const moved = walk.step(
+            this.position.x, this.position.y, this.position.z,
+            this.position.x + this.vx * dt, this.position.z + this.vz * dt,
+            this.footing,
+          );
+          if (moved) {
+            this.position.set(moved.x, moved.footing.y, moved.z);
+            this.footing = moved.footing.patch;
+          } else {
+            this.vx *= 0.25;
+            this.vz *= 0.25;
+          }
+        }
+        // A lift under the feet carries the person.
+        const under = walk.footing(this.position.x, this.position.y, this.position.z);
+        if (under) {
+          this.position.y = under.y;
+          this.footing = under.patch;
+          this.lastSafe.copy(this.position);
+          this.lastSafePatch = under.patch;
+        }
+      } else {
+        this.coyote = Math.max(0, this.coyote - dt);
+        const prevY = this.position.y;
+        this.vy -= GRAVITY_M_S2 * dt;
+        const nextX = this.position.x + this.vx * dt;
+        const nextZ = this.position.z + this.vz * dt;
+        const nextY = prevY + this.vy * dt;
+
+        this.position.set(nextX, nextY, nextZ);
+
+        // Land cleanly on any deck, stair, or lift swept under the feet while descending.
+        if (this.vy <= 0) {
+          const drop = Math.max(0.55, prevY - nextY + 0.35);
+          const ground = walk.groundBelow(nextX, prevY, nextZ, drop);
+          if (ground && nextY <= ground.y + 0.06) {
+            const impact = Math.abs(this.vy);
+            this.position.y = ground.y;
+            this.vy = 0;
+            this.grounded = true;
+            this.coyote = COYOTE_S;
+            this.footing = ground.patch;
+            this.lastSafe.copy(this.position);
+            this.lastSafePatch = ground.patch;
+            if (!still) this.landDip = Math.min(0.14, impact * 0.014);
+          }
+        }
+
+        // Safety net: if a jump carries the person off into the deep shaft, return to the last safe footing.
+        if (!this.grounded && this.position.y < this.lastSafe.y - FALL_RECOVERY_DROP_M) {
+          this.position.copy(this.lastSafe);
+          this.footing = this.lastSafePatch;
+          this.vy = 0;
+          this.vx = 0;
+          this.vz = 0;
+          this.grounded = true;
+          this.coyote = COYOTE_S;
+          this.smoothY = this.position.y;
         }
       }
-      // A lift under the feet carries the person; a deck that left is not followed down.
-      const under = walk.footing(this.position.x, this.position.y, this.position.z);
-      if (under) {
-        this.position.y = under.y;
-        this.footing = under.patch;
+
+      // Execute jump if requested and allowed (grounded or within coyote time).
+      if (this.jumpBuffer > 0 && this.coyote > 0) {
+        this.vy = JUMP_SPEED_M_S;
+        this.grounded = false;
+        this.coyote = 0;
+        this.jumpBuffer = 0;
       }
-      this.moving = amount * (input.run ? 1.5 : 1);
-      this.stride += dt * this.moving * 8.5;
+
+      // Smooth vertical camera tracking and landing dip recovery.
+      if (!this.smoothReady) {
+        this.smoothY = this.position.y;
+        this.smoothReady = true;
+      } else if (this.grounded) {
+        const yBlend = 1 - Math.exp(-18 * dt);
+        this.smoothY += (this.position.y - this.smoothY) * yBlend;
+      } else {
+        this.smoothY = this.position.y;
+      }
+      this.landDip *= Math.exp(-14 * dt);
+
+      const horizSpeed = Math.hypot(this.vx, this.vz);
+      const normSpeed = Math.min(1.5, horizSpeed / WALK_M_S);
+      this.moving = this.grounded ? normSpeed : normSpeed * 0.35;
+      this.sprinting = input.run && horizSpeed > WALK_M_S * 0.8;
+      if (this.grounded) this.stride += dt * this.moving * 8.5;
     }
     this.poseFigure(still);
   }
@@ -168,6 +315,13 @@ export class Player {
     if (!this.figure.visible) return;
     this.figure.position.copy(this.position);
     this.figure.rotation.y = this.yaw;
+    if (!this.grounded && !this.aboard) {
+      this.legs[0].rotation.x = 0.32;
+      this.legs[1].rotation.x = -0.24;
+      this.arms[0].rotation.x = -0.35;
+      this.arms[1].rotation.x = -0.35;
+      return;
+    }
     const swing = still ? 0 : Math.sin(this.stride) * 0.6 * Math.min(1, this.moving);
     this.legs[0].rotation.x = swing;
     this.legs[1].rotation.x = -swing;
@@ -177,8 +331,18 @@ export class Player {
 
   /** Put the camera where the person's eyes are, or behind them. */
   applyCamera(camera: PerspectiveCamera, calm: boolean, floor: (x: number, y: number, z: number) => number | null): void {
-    const bob = calm || this.aboard ? 0 : Math.abs(Math.sin(this.stride)) * 0.035 * Math.min(1, this.moving);
-    this.eye.set(this.position.x, this.position.y + EYE_M + bob, this.position.z);
+    const bob = calm || this.aboard || !this.grounded ? 0 : Math.abs(Math.sin(this.stride)) * 0.032 * Math.min(1, this.moving);
+    const dip = calm ? 0 : this.landDip;
+    const baseY = this.smoothReady ? this.smoothY : this.position.y;
+    this.eye.set(this.position.x, baseY + EYE_M + bob - dip, this.position.z);
+
+    // Subtle dynamic FOV when sprinting for a crisp sense of speed.
+    const wantFov = !calm && this.sprinting ? SPRINT_FOV : BASE_FOV;
+    if (Math.abs(camera.fov - wantFov) > 0.05) {
+      camera.fov += (wantFov - camera.fov) * 0.14;
+      camera.updateProjectionMatrix();
+    }
+
     camera.rotation.order = "YXZ";
     if (this.view === "first") {
       camera.position.copy(this.eye);

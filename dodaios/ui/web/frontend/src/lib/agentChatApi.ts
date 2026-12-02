@@ -3,8 +3,8 @@
 // one-to-one; nothing here decides behaviour.
 import type { ProviderHealth } from "./providerHealth";
 import { createHistoryRequests } from "@/lib/historyRequests";
+import type { CloudCapability } from "./agentCloudApi";
 import type { CuratedModel, ModelSpeed } from "@/lib/curatedModel";
-
 export type { CuratedModel, ModelSpeed };
 
 export interface PermissionModeOption {
@@ -63,6 +63,8 @@ export interface AgentChatProvider {
    * polls via `/sessions/{id}/subagents` (Codex, Antigravity, OpenCode, Grok).
    */
   subagent_discovery?: boolean;
+  /** Subscription-backed cloud execution mode for this runner, or null. */
+  cloud?: CloudCapability | null;
   /**
    * The agents' surface only (`surface=society`): whether the API Keys page
    * has this provider on for the agents. Absent elsewhere and on an older
@@ -139,17 +141,8 @@ export async function fetchVoiceChat(): Promise<VoiceChatBinding> {
 }
 
 /**
- * Where a session lives: the front page's typed chat (`jarvis` — the same
- * assistant as the microphone, on a keyboard) or a coding session listed by
- * the Agentic IDE (`agent`). Each surface asks the backend for its own list
- * and catalog, so they never mix in a sidebar. Mirrors `SURFACES` in
- * `dodaios/agent_chat/store.py` (a parity test reads this union).
- */
-/**
- * Where a person is typing. Each surface is its own session list, socket
- * and draft, and the backend keeps one turn recipe per name
- * (``dodaios/agent_chat/surface_kits.py``): the front page, the coding
- * agents, and the Local models section's setup assistant.
+ * Where a person is typing (front page, Agentic IDE, local-models, society, side).
+ * Mirrors `SURFACES` in `dodaios/agent_chat/store.py` (checked by a parity test).
  */
 export type AgentChatSurface = "jarvis" | "agent" | "local-models" | "society" | "side";
 

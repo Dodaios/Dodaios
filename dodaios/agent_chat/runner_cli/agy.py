@@ -250,6 +250,8 @@ def plan_agy(
     permission_mode: str,
     resume: str | None,
     identity: dodaios_harness.Identity | None = None,
+    cloud: bool = False,
+    cloud_env: str = "",
 ) -> CliPlan:
     mode = normalize_permission("agy-cli", permission_mode)
     # agy has no system-prompt flag: the identity rides in front of the prompt
@@ -257,7 +259,7 @@ def plan_agy(
     prompt = _identity_message("agy-cli", prompt, identity, resume)
     work = _resolved_cwd(cwd)
     after_turn = None
-    if not _REMOTE_PLANNING.get():
+    if not cloud and not _REMOTE_PLANNING.get():
         if identity is not None:
             # agy has no --mcp-config; a workspace plugin is how print-mode
             # actually sees Jarvis' tools (gmail, linear, the rest of the gateway).
@@ -270,8 +272,14 @@ def plan_agy(
         *_rc.agy_argv_prefix(),
         "--output-format",
         "stream-json",
-        "--add-dir",
-        str(work),
+    ]
+    if cloud:
+        argv.append("--remote-agent")
+        if cloud_env:
+            argv += ["--project", cloud_env]
+    else:
+        argv += ["--add-dir", str(work)]
+    argv += [
         # agy's own print timeout is 5 min; a turn here has no limit.
         "--print-timeout",
         _AGY_PRINT_TIMEOUT,

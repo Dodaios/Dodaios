@@ -7,7 +7,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { interpolateName, useI18nStore, useT } from "@/i18n";
+import { interpolateName, loadUiLocale, useI18nStore, useT } from "@/i18n";
 import { useEventStore } from "@/store/events";
 
 describe("interpolateName (pure)", () => {
@@ -21,6 +21,10 @@ describe("interpolateName (pure)", () => {
 
   it("leaves the token intact for an empty name (never blanks copy)", () => {
     expect(interpolateName("{name} here", "")).toBe("{name} here");
+  });
+
+  it("does not interpret replacement patterns like $& or $$ inside the assistant name", () => {
+    expect(interpolateName("Ask {name} now", "A$&$$1")).toBe("Ask A$&$$1 now");
   });
 });
 
@@ -74,9 +78,10 @@ describe("useT name substitution", () => {
     expect(screen.getByTestId("hint").textContent).toBe("Restart Athena");
   });
 
-  it.each(["en", "de", "es", "pt"] as const)(
+  it.each(["en", "de", "es", "pt", "zh"] as const)(
     "brands the %s workspace copy with a nonstandard assistant name",
-    (language) => {
+    async (language) => {
+      await loadUiLocale(language);
       useI18nStore.getState().setUi(language, { push: false });
       useEventStore.setState({ assistantName: "Athena" });
       render(<WorkspaceCopyProbe />);

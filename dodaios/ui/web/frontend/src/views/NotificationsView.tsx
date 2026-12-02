@@ -50,14 +50,19 @@ export function NotificationsView() {
   const [telegram, setTelegram] = useState<TelegramState | null>(null);
   const [slack, setSlack] = useState<TelegramState | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [testResult, setTestResult] = useState<string | null>(null);
+  const [errorKey, setErrorKey] = useState<"notify.load_failed" | "notify.save_failed" | null>(null);
+  const [testVerdict, setTestVerdict] = useState<
+    | { kind: "shown" }
+    | { kind: "held"; reason: string }
+    | { kind: "unsupported" }
+    | null
+  >(null);
 
   useEffect(() => {
     let live = true;
     getNotifySettings().then(
       (body) => { if (live) setSettings(body); },
-      () => { if (live) setError(t("notify.load_failed")); },
+      () => { if (live) setErrorKey("notify.load_failed"); },
     );
     getTelegramState().then(
       (body) => { if (live) setTelegram(body); },
@@ -68,34 +73,51 @@ export function NotificationsView() {
       () => undefined,
     );
     return () => { live = false; };
-    // The labels are read once; the language switch re-renders the texts anyway.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const save = async (patch: NotifySettingsPatch) => {
     if (!settings) return;
     setSaving(true);
-    setError(null);
+    setErrorKey(null);
     try {
       setSettings(await putNotifySettings(patch));
     } catch {
-      setError(t("notify.save_failed"));
+      setErrorKey("notify.save_failed");
     } finally {
       setSaving(false);
     }
   };
 
   const test = async () => {
-    setTestResult(null);
+    setTestVerdict(null);
     try {
       const verdict = await sendTestNotification();
-      if (verdict.shown) setTestResult(t("notify.test_shown"));
-      else if (verdict.held) setTestResult(t("notify.test_held").replace("{reason}", verdict.held));
-      else setTestResult(t("notify.test_unsupported"));
+      if (verdict.shown) setTestVerdict({ kind: "shown" });
+      else if (verdict.held) setTestVerdict({ kind: "held", reason: verdict.held });
+      else setTestVerdict({ kind: "unsupported" });
     } catch {
-      setTestResult(t("notify.test_unsupported"));
+      setTestVerdict({ kind: "unsupported" });
     }
   };
+
+  const formatHeldReason = (reason: string): string => {
+    const map: Record<string, string> = {
+      quiet_hours: t("notify.quiet"),
+      kind_off: t("notify.kinds"),
+      off: t("notify.enabled"),
+      looking: t("notify.only_away"),
+    };
+    return map[reason] ?? reason;
+  };
+  const testResult =
+    testVerdict === null
+      ? null
+      : testVerdict.kind === "shown"
+        ? t("notify.test_shown")
+        : testVerdict.kind === "held"
+          ? t("notify.test_held").replace("{reason}", formatHeldReason(testVerdict.reason))
+          : t("notify.test_unsupported");
+  const error = errorKey ? t(errorKey) : null;
 
   const off = !settings || !settings.enabled;
 

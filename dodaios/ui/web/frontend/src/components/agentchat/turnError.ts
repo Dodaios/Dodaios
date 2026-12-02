@@ -1,4 +1,5 @@
-import { fill } from "@/i18n";
+import { fill, useI18nStore } from "@/i18n";
+import { localeForUiLanguage } from "@/components/runs/format";
 
 /** Backend turn-failure codes the chat shows as a sentence, not a raw identifier. */
 const TURN_ERROR_CODES = new Set([
@@ -95,7 +96,8 @@ export function resetTimeLabel(iso: string, now: Date = new Date()): string | nu
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return null;
   const sameDay = at.toDateString() === now.toDateString();
-  return at.toLocaleString(undefined, sameDay
+  const locale = localeForUiLanguage(useI18nStore.getState().ui);
+  return at.toLocaleString(locale, sameDay
     ? { hour: "2-digit", minute: "2-digit" }
     : { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }

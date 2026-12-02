@@ -15,6 +15,7 @@ from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES
 from dodaios.control.cancel import CancelToken
 from dodaios.core.protocols import SupervisorToolGateway, SupervisorToolRequest, ToolResult
 from dodaios.core.work_board import BOARD_SOURCES, board_section
+from dodaios.live.brief_retry import current_voice_request
 from dodaios.live.coordination import NAMED_TOOLS
 from dodaios.live.state import LiveLedger
 from dodaios.live.tasks import BackgroundTask, TaskBoard
@@ -697,7 +698,15 @@ class LiveTools:
                 # Record the new model call ID without performing another effect.
                 result = {**replay_result, "reused_receipt": True}
             else:
-                result = await self._execute(name, args, revision, call_id=call_id)
+                operation_token = self.cancel_token
+                guard = current_voice_request.set(
+                    lambda: self.accepting and revision == self.revision
+                    and not operation_token.is_cancelled()
+                )
+                try:
+                    result = await self._execute(name, args, revision, call_id=call_id)
+                finally:
+                    current_voice_request.reset(guard)
         except asyncio.CancelledError:
             # Leave the claim uncertain: a cancelled request may already have acted.
             raise

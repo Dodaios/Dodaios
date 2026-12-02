@@ -96,7 +96,9 @@ _STANDALONE_ACTION_RE: Final = re.compile(
     r"bereite|rendere|recherchiere|"  # i18n-allow: German input vocabulary
     r"fasse|vergleiche|liste|finde|suche|"  # i18n-allow: German input vocabulary
     r"crea|crear|escribe|escribir|redacta|genera|prepara|"
-    r"renderiza|investiga|resume|compara|lista|busca"
+    r"renderiza|investiga|resume|compara|lista|busca|"
+    r"cria|criar|escreve|escrever|redige|gera|gerar|prepara|preparar|"  # i18n-allow
+    r"pesquisa|pesquisar|resumir|comparar|listar|procura|procurar"  # i18n-allow
     r")\b",
     re.IGNORECASE,
 )
@@ -107,7 +109,8 @@ _STANDALONE_ARTIFACT_RE: Final = re.compile(
     r"image|video|audio|poster|email|table|checklist|news|weather|"
     r"datei|bericht|zusammenfassung|"  # i18n-allow: German input vocabulary
     r"dokument|tabelle|nachrichten|wetter|"  # i18n-allow: German input vocabulary
-    r"archivo|informe|resumen|documento|tabla|noticias|clima"
+    r"archivo|informe|resumen|documento|tabla|noticias|clima|"
+    r"ficheiro|relatório|relatorio|resumo|tabela|notícias|noticias|tempo"  # i18n-allow
     r")\b",
     re.IGNORECASE,
 )

@@ -4793,8 +4793,9 @@ async def tts_preview(body: TtsPreviewBody) -> Response:
     sentence. Any failure (no key / 4xx / transport) is a clean 4xx/5xx JSON
     error — never a 500 that breaks the page — so the picker can show a toast.
     """
-    lang = (body.language or _TTS_PREVIEW_DEFAULT_LANG).lower().split("-", 1)[0]
-    sample = _TTS_PREVIEW_SAMPLES.get(lang, _TTS_PREVIEW_SAMPLES[_TTS_PREVIEW_DEFAULT_LANG])
+    raw = (body.language or "").strip().lower().replace("_", "-").split("-", 1)[0]
+    lang = raw if raw in _TTS_PREVIEW_SAMPLES else _TTS_PREVIEW_DEFAULT_LANG
+    sample = _TTS_PREVIEW_SAMPLES[lang]
 
     from dodaios.core.config import TTSConfig
     from dodaios.plugins.tts import _build_provider, _canonical_tts_name
@@ -4804,9 +4805,8 @@ async def tts_preview(body: TtsPreviewBody) -> Response:
     # Build the EXACT requested family (not the key-aware cross-resolve) so the
     # preview plays what the user picked. A missing key makes synthesize fall
     # back / error → an honest 502 toast, never a broken page.
-    tcfg = TTSConfig(provider=fam, model=body.model or None)
     try:
-        tts = _build_provider(tcfg, fam)
+        tts = _build_provider(TTSConfig(provider=fam, model=body.model or None), fam)
     except Exception as exc:  # noqa: BLE001 — never 500 the page
         raise HTTPException(
             status_code=400, detail=f"Cannot preview {body.provider!r}: {exc}"
@@ -4851,16 +4851,16 @@ class ReadAloudBody(BaseModel):
 
 def _read_aloud_language(text: str, requested: str, cfg: Any) -> str:
     """The language to speak: the caller's, else the text's, else the voice's own."""
-    from dodaios.core.turn_language import detect_text_language
+    from dodaios.core.turn_language import detect_conversation_language
 
-    lang = (requested or "").strip().lower().split("-", 1)[0]
+    lang = (requested or "").strip().lower().replace("_", "-").split("-", 1)[0]
     if lang in _READ_ALOUD_BCP47:
         return lang
-    detected = detect_text_language(text)
+    detected = detect_conversation_language(text)
     if detected in _READ_ALOUD_BCP47:
         return detected
     configured = str(getattr(getattr(cfg, "tts", None), "language_code", "") or "")
-    configured = configured.lower().split("-", 1)[0]
+    configured = configured.strip().lower().replace("_", "-").split("-", 1)[0]
     return configured if configured in _READ_ALOUD_BCP47 else "en"
 
 

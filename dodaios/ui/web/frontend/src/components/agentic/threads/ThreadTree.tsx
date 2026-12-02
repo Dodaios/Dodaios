@@ -524,8 +524,8 @@ export function ThreadTree() {
         />
         {/* The pull request and worktree marks stay in sight on hover; only
             the status mark gives its place to the actions. */}
-        {worktree && <span role="img" aria-label={fill(t("ide_threads.in_worktree"), { name: worktree })}
-          title={fill(t("ide_threads.in_worktree"), { name: worktree })}
+        {worktree && <span role="img" aria-label={fill(t("ide_threads.in_worktree"), { worktree })}
+          title={fill(t("ide_threads.in_worktree"), { worktree })}
           data-testid={`thread-${tag}worktree-${session.session_id}`}
           className="flex shrink-0 items-center">
           <GitBranch aria-hidden className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />

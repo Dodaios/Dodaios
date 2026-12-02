@@ -178,7 +178,10 @@ def _detect_or(language: str | None, configured: str | None) -> str | None:
     """
     if language is None or not str(language).strip():
         return configured
-    return None if str(language).strip().lower() == AUTO_LANGUAGE else str(language)
+    raw = str(language).strip().lower()
+    if raw == AUTO_LANGUAGE:
+        return None
+    return raw.replace("_", "-").split("-", 1)[0]
 
 
 def _cpu_safe_compute_type(compute_type: str) -> str:

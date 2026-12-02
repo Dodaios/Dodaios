@@ -90,11 +90,22 @@ export function searchSettingsOptions(
 ): SettingsOptionMatch[] {
   const needle = normalize(query.trim());
   if (!needle) return [];
-  const settings = atPath(localeTree(language), "settings_view") as LocaleTree;
+  const locale = localeTree(language);
+  const settings = atPath(locale, "settings_view") as LocaleTree;
 
   return SEARCH_GROUPS.flatMap(({ id, keys }) => {
-    const label = translate(`settings_view.nav.${id.replaceAll("-", "_")}`);
-    const matches = matchingCopy(settings, keys, needle);
+    const navKey = `settings_view.nav.${id.replaceAll("-", "_")}`;
+    const rawLabel = translate(navKey);
+    const label =
+      rawLabel !== navKey
+        ? rawLabel
+        : id === "agent-briefs"
+          ? translate("settings_view.agent_briefs.title")
+          : rawLabel;
+    const matches = [
+      ...matchingCopy(settings, keys, needle),
+      ...(id === "languages" ? matchingCopy(locale, ["languages_view"], needle) : []),
+    ];
     if (!normalize(label).includes(needle) && matches.length === 0) return [];
     // Prefer a control label to a long explanation or a saved-state toast.
     return [{ id, label, detail: shortDetail(matches, label) }];
@@ -112,7 +123,13 @@ export function searchSettingsPages(
   const locale = localeTree(language);
 
   return SEARCH_PAGES.flatMap(({ id, keys }) => {
-    const label = translate(`nav.${id === "agent-instructions" ? "agent_instructions" : id}`);
+    const labelKey =
+      id === "agent-instructions"
+        ? "nav.agent_instructions"
+        : id === "trust"
+          ? "trust.nav"
+          : `nav.${id}`;
+    const label = translate(labelKey);
     const matches = matchingCopy(locale, keys, needle);
     if (!normalize(label).includes(needle) && matches.length === 0) return [];
     return [{ id, label, detail: shortDetail(matches, label) }];

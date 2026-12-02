@@ -242,7 +242,7 @@ export function LiveBuildLayer({
 
   if (!live || live.author === null) return null;
   const name = authorName(live.author, assistantName);
-  const status = live.step || (activity ? `${name} · ${activity}` : fill(t("nodes.live.working"), { name }));
+  const status = live.step || (activity ? `${name} · ${activity}` : fill(t("nodes.live.working"), { author: name }));
   const tint = presenceTint(live.author.id, authors ? authors.split("\n") : [], theme === "dark");
   return (
     <LivePresence

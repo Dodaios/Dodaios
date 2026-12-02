@@ -873,11 +873,20 @@ class _GeminiLiveSession:
         # session. ``instructions`` is the block whose changing parts arrive
         # below as the delta.
         del instructions, tools
+        raw_lang = str(language or "").strip()
+        lang_key = raw_lang.lower().replace("_", "-").split("-", 1)[0]
+        _display_names = {
+            "en": "English", "de": "German", "es": "Spanish", "pt": "European Portuguese",
+            "fr": "French", "it": "Italian", "nl": "Dutch", "pl": "Polish",
+            "ru": "Russian", "ja": "Japanese", "ko": "Korean", "zh": "Chinese",
+            "tr": "Turkish", "ar": "Arabic", "hi": "Hindi", "vi": "Vietnamese",
+        }
+        lang_label = _display_names.get(lang_key, raw_lang)
         self._note_steering(
             "language",
-            str(language or ""),
+            raw_lang,
             "Output language pin: speak every following reply in this "
-            f"language only: {language}.",
+            f"language only: {lang_label}.",
         )
         turn_text = str(turn_directive or "")
         self._note_steering("turn", turn_text, turn_text)

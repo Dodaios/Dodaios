@@ -155,7 +155,7 @@ export function ChatAttachmentStrip({
               )}
               <button
                 type="button"
-                aria-label={fill(t("agent_chat.attach_remove"), { name: item.name })}
+                aria-label={fill(t("agent_chat.attach_remove"), { file: item.name })}
                 data-testid={`chat-attachment-remove-${item.name}`}
                 onClick={() => onRemove(item.name)}
                 className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity hover:bg-black/75 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring group-hover/attachment:opacity-100 [@media(hover:none)]:opacity-100"
@@ -244,7 +244,7 @@ export function ChatAttachmentStrip({
             </span>
             <button
               type="button"
-              aria-label={fill(t("agent_chat.attach_remove"), { name: item.name })}
+              aria-label={fill(t("agent_chat.attach_remove"), { file: item.name })}
               data-testid={`chat-attachment-remove-${item.name}`}
               onClick={() => onRemove(item.name)}
               className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
