@@ -363,6 +363,10 @@ def thread_github_status(
         # CLI whose transcript is not read still has its work in its own record.
         events=lambda: store.list_events(session.session_id),
         events_stamp=lambda: store.last_seq(session.session_id),
+        # Verified pull requests persist in SQLite so icons survive restarts,
+        # cache eviction, deleted branches and rotated CLI transcripts.
+        saved_prs=lambda: store.list_thread_prs(session.session_id),
+        on_prs=lambda items: store.save_thread_prs(session.session_id, items),
     )
     return github_status.board(f"thread:{session.session_id}", [record], wait=wait)
 

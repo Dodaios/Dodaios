@@ -830,3 +830,49 @@ def test_the_pane_header_learns_of_branches_beyond_the_ones_it_reads(repository,
     record = branches.PaneBranchRecord("t1", "history", str(repository), "claude", "session")
     github_status.statuses([record])
     assert len(seen) == branches.MAX_PANE_BRANCHES
+
+
+def test_repository_timeout_keeps_previous_worktree_list(tmp_path, monkeypatch):
+    """A timed-out `git worktree list` must never overwrite a valid cached list with empty."""
+    branches._repositories.clear()
+    root = str(tmp_path / ".git")
+    first_out = f"worktree {tmp_path}\nbranch refs/heads/feat/kept\n"
+    answers = iter([first_out, "origin/main\n", None])
+    monkeypatch.setattr(branches.git_overview, "_out", lambda args, cwd: next(answers))
+
+    first = branches._repository(str(tmp_path), root)
+    assert first.checkouts == [(branches._key(str(tmp_path)), "feat/kept")]
+
+    # Expire the cache and simulate `git worktree list --porcelain` timing out (None).
+    expired = replace(first, read_at=first.read_at - branches._REPOSITORY_TTL - 1)
+    branches._repositories[root] = expired
+    after_timeout = branches._repository(str(tmp_path), root)
+    assert after_timeout.checkouts == first.checkouts
+    assert after_timeout.default_branch == "main"
+
+
+def test_transcript_stamp_covers_antigravity_grok_and_kimi(tmp_path):
+    """Unchanged non-Claude/Codex transcripts get a file stamp instead of full re-parses."""
+    agy = (
+        tmp_path
+        / ".gemini"
+        / "antigravity-cli"
+        / "brain"
+        / "conv-1"
+        / ".system_generated"
+        / "logs"
+        / "transcript.jsonl"
+    )
+    agy.parent.mkdir(parents=True)
+    agy.write_text("{}\n", encoding="utf-8")
+    assert agent_transcript.stamp("antigravity", "conv-1", home=tmp_path) is not None
+
+    grok = tmp_path / "sessions" / "proj" / "sess-1" / "updates.jsonl"
+    grok.parent.mkdir(parents=True)
+    grok.write_text("{}\n", encoding="utf-8")
+    assert agent_transcript.stamp("grok-build", "sess-1", home=tmp_path) is not None
+
+    kimi = tmp_path / "sessions" / "bucket" / "k-1" / "agents" / "main" / "wire.jsonl"
+    kimi.parent.mkdir(parents=True)
+    kimi.write_text("{}\n", encoding="utf-8")
+    assert agent_transcript.stamp("kimi", "k-1", home=tmp_path) is not None

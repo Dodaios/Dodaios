@@ -2,7 +2,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   gitHubTargetId, peekGitHubReading, resetSessionGitHubForTests, threadGitHubTarget, useGitHubReadings,
-  useSessionGitHub, useSessionGitHubPane, type SessionGitHubStatus,
+  useSessionGitHub, useSessionGitHubPane, useThreadGitHub, type SessionGitHubStatus,
 } from "./useSessionGitHub";
 import { resetConnectBudgetForTests } from "@/lib/connectBudget";
 
@@ -254,4 +254,48 @@ it("shows a quiet target from what was read last and does not ask about it again
   expect(hook.result.current.get(gitHubTargetId(threadGitHubTarget("a")))?.status?.state).toBe("merged");
   expect(peekGitHubReading(threadGitHubTarget("a")).answered).toBe(true);
   hook.unmount();
+});
+
+it("keeps a thread's previously visible PR when the backend answers empty while refreshing", async () => {
+  const merged: SessionGitHubStatus = { ...value, state: "merged", number: 2159 };
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(answer({ panes: { thread: merged }, refreshing: false, age: 0, waiting: [] }))
+    // Simulate backend restart or cache eviction: empty panes while a new read starts.
+    .mockResolvedValueOnce(answer({ panes: {}, refreshing: true, age: null, waiting: ["thread"] }))
+    .mockResolvedValue(answer({ panes: { thread: merged }, refreshing: false, age: 0, waiting: [] }));
+  vi.stubGlobal("fetch", fetcher);
+  const hook = renderHook(() => useSessionGitHubPane("thread:s-old", "thread"));
+  await act(() => vi.advanceTimersByTimeAsync(200));
+  expect(hook.result.current.status?.number).toBe(2159);
+
+  // Next poll returns empty panes + refreshing: true; the PR icon must NOT disappear!
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(hook.result.current.status?.number).toBe(2159);
+  expect(hook.result.current.status?.state).toBe("merged");
+});
+
+it("stops polling an idle thread once its merged PR is known, and resumes when it updates", async () => {
+  const merged: SessionGitHubStatus = { ...value, state: "merged", number: 2152 };
+  const fetcher = vi.fn().mockResolvedValue(
+    answer({ panes: { thread: merged }, refreshing: false, age: 0, waiting: [] }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const initialUpdated = Date.now() - 60_000;
+  const hook = renderHook(
+    ({ running, updatedMs }) => useThreadGitHub("s-settled", { running, waiting: false, updatedMs }),
+    { initialProps: { running: false, updatedMs: initialUpdated } },
+  );
+  await act(() => vi.advanceTimersByTimeAsync(300));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(hook.result.current.status?.number).toBe(2152);
+
+  // Advance 2 minutes: a settled idle thread keeps its merged PR icon without re-polling.
+  await act(() => vi.advanceTimersByTimeAsync(120_000));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(hook.result.current.status?.number).toBe(2152);
+
+  // Once the thread receives a new message, polling resumes immediately.
+  hook.rerender({ running: false, updatedMs: Date.now() + 1_000 });
+  await act(() => vi.advanceTimersByTimeAsync(300));
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });

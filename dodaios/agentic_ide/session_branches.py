@@ -71,6 +71,15 @@ class PaneBranchRecord:
     events_stamp: Callable[[], int] | None = field(
         default=None, compare=False, hash=False, repr=False
     )
+    # Verified pull requests persisted for this thread (survives restarts,
+    # cache eviction, deleted branches and rotated CLI transcripts).
+    saved_prs: Callable[[], list[dict[str, Any]]] | None = field(
+        default=None, compare=False, hash=False, repr=False
+    )
+    # Callback to persist verified pull request status dicts once discovered.
+    on_prs: Callable[[list[dict[str, Any]]], None] | None = field(
+        default=None, compare=False, hash=False, repr=False
+    )
 
 
 @dataclass(frozen=True)
@@ -274,30 +283,48 @@ class _Found:
     candidates: list[CreatedBranch] = field(default_factory=list)
     worked: list[tuple[str, float]] = field(default_factory=list)
     pull_requests: list[Mention] = field(default_factory=list)
+    opening_times: tuple[float, ...] = ()
+    single_pr_calls: tuple[tuple[str, int, float, float], ...] = ()
 
 
 def _read_from(events: list[dict[str, Any]], record: PaneBranchRecord) -> _Found:
     since = record.started_at
+    prs, openings, singles = session_pull_requests.extract_evidence(events, not_before=since)
     # Without a folder there is no repository to find a branch in; the pull
     # requests the record names are on GitHub all the same.
     if not record.folder:
-        return _Found(pull_requests=session_pull_requests.mentions(events, not_before=since))
+        return _Found(pull_requests=prs, opening_times=openings, single_pr_calls=singles)
     return _Found(
         created_branches(events, record.folder, not_before=since, unconfirmed=True),
         worked_folders(events, record.folder, not_before=since),
-        session_pull_requests.mentions(events, not_before=since),
+        prs,
+        openings,
+        singles,
     )
 
 
 def _together(parts: list[_Found]) -> _Found:
     """What several records of one session say, oldest first."""
-    parts = [part for part in parts if part.candidates or part.worked or part.pull_requests]
+    parts = [
+        part
+        for part in parts
+        if part.candidates
+        or part.worked
+        or part.pull_requests
+        or part.opening_times
+        or part.single_pr_calls
+    ]
     if len(parts) <= 1:
         return parts[0] if parts else _Found()
+    combined_prs = session_pull_requests.combine_evidence(
+        (part.pull_requests, part.opening_times, part.single_pr_calls) for part in parts
+    )
     return _Found(
         sorted((c for part in parts for c in part.candidates), key=lambda made: made.created_at),
         sorted((w for part in parts for w in part.worked), key=lambda touched: touched[1]),
-        session_pull_requests.merged(m for part in parts for m in part.pull_requests),
+        combined_prs,
+        tuple(sorted(ts for part in parts for ts in part.opening_times)),
+        tuple(entry for part in parts for entry in part.single_pr_calls),
     )
 
 
@@ -443,7 +470,7 @@ def _transcript_evidence(record: PaneBranchRecord) -> _Found | None:
         and stamp == cached.stamp
         and substamp == cached.substamp
     ):
-        cached.used_at = now
+        cached.read_at = cached.used_at = now
         return cached.found
     events = agent_transcript.read_events(record.agent, record.session_id, home=record.home)
     readable = events is not None
@@ -590,6 +617,8 @@ class _Repository:
 
 
 _repositories: dict[str, _Repository] = {}
+_repo_locks: dict[str, threading.Lock] = {}
+_REPOSITORY_TTL = 60
 
 
 def _key(folder: str) -> str:
@@ -601,24 +630,50 @@ def _repository(folder: str, root: str) -> _Repository:
     now = time.monotonic()
     with _cache_lock:
         known = _repositories.get(root)
-    if known is not None and now - known.read_at < 15:
-        return known
-    path = Path(folder)
-    checkouts: list[tuple[str, str]] = []
-    worktree = ""
-    for line in (git_overview._out(["worktree", "list", "--porcelain"], path) or "").splitlines():
-        if line.startswith("worktree "):
-            worktree = _key(line[len("worktree ") :])
-        elif line.startswith("branch refs/heads/") and worktree:
-            checkouts.append((worktree, line[len("branch refs/heads/") :]))
-    checkouts.sort(key=lambda entry: len(entry[0]), reverse=True)
-    head = git_overview._out(
-        ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], path
-    )
-    repository = _Repository(now, checkouts, (head or "").strip().removeprefix("origin/"))
-    with _cache_lock:
-        _repositories[root] = repository
-    return repository
+        if known is not None and now - known.read_at < _REPOSITORY_TTL:
+            return known
+        lock = _repo_locks.setdefault(root, threading.Lock())
+    # Single-flight per repository: dozens of threads must never spawn dozens
+    # of concurrent `git worktree list` processes on the same checkout.
+    with lock:
+        now = time.monotonic()
+        with _cache_lock:
+            known = _repositories.get(root)
+        if known is not None and now - known.read_at < _REPOSITORY_TTL:
+            return known
+        path = Path(folder)
+        raw_worktrees = git_overview._out(["worktree", "list", "--porcelain"], path)
+        if raw_worktrees is None:
+            # Git timed out or failed: keep any previous valid reading instead
+            # of poisoning the cache with an empty worktree list.
+            if known is not None:
+                refreshed = _Repository(
+                    now - (_REPOSITORY_TTL - 15), known.checkouts, known.default_branch
+                )
+                with _cache_lock:
+                    _repositories[root] = refreshed
+                return refreshed
+            return _Repository(0.0, [], "")
+        checkouts: list[tuple[str, str]] = []
+        worktree = ""
+        for line in raw_worktrees.splitlines():
+            if line.startswith("worktree "):
+                worktree = _key(line[len("worktree ") :])
+            elif line.startswith("branch refs/heads/") and worktree:
+                checkouts.append((worktree, line[len("branch refs/heads/") :]))
+        checkouts.sort(key=lambda entry: len(entry[0]), reverse=True)
+        head = git_overview._out(
+            ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], path
+        )
+        default_branch = (
+            (head or "").strip().removeprefix("origin/")
+            if head is not None
+            else (known.default_branch if known is not None else "")
+        )
+        repository = _Repository(now, checkouts, default_branch)
+        with _cache_lock:
+            _repositories[root] = repository
+        return repository
 
 
 def _worked(record: PaneBranchRecord) -> Iterator[tuple[str, float]]:

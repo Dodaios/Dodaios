@@ -525,6 +525,109 @@ def _branch_statuses(
     return listed
 
 
+_VALID_PR_STATES = frozenset({"draft", "open", "queued", "merged", "closed"})
+
+
+def _is_verified_pr(status: BranchStatus) -> bool:
+    return (
+        status.owned
+        and status.published
+        and status.number is not None
+        and status.state in _VALID_PR_STATES
+        and bool(status.repo)
+        and bool(status.url)
+    )
+
+
+def _flat_pr_dict(status: BranchStatus) -> dict[str, Any]:
+    data = status.to_dict()
+    data["others"] = []
+    data["more"] = 0
+    return data
+
+
+def _check_status_from_saved(ci_raw: Any) -> CheckStatus:
+    if not isinstance(ci_raw, dict):
+        return CheckStatus()
+    return CheckStatus(
+        state=str(ci_raw.get("state") or "none"),
+        url=str(ci_raw.get("url") or ""),
+        total=int(ci_raw.get("total") or 0),
+        passed=int(ci_raw.get("passed") or 0),
+        failed=int(ci_raw.get("failed") or 0),
+        pending=int(ci_raw.get("pending") or 0),
+        running=int(ci_raw.get("running") or 0),
+        names=[str(n) for n in (ci_raw.get("names") or []) if isinstance(n, str)],
+        commit=str(ci_raw.get("commit") or ""),
+        states=[str(s) for s in (ci_raw.get("states") or []) if isinstance(s, str)],
+    )
+
+
+def _status_from_saved(raw: Any) -> BranchStatus | None:
+    """Reconstruct a verified BranchStatus from a persisted dict; None if invalid."""
+    if not isinstance(raw, dict):
+        return None
+    number = raw.get("number")
+    state = str(raw.get("state") or "")
+    repo = str(raw.get("repo") or "").strip()
+    url = str(raw.get("url") or "").strip()
+    valid_num = isinstance(number, int) and not isinstance(number, bool) and number > 0
+    if not (valid_num and state in _VALID_PR_STATES and repo and url):
+        return None
+    return BranchStatus(
+        repo=repo,
+        branch=str(raw.get("branch") or ""),
+        url=url,
+        published=True,
+        owned=True,
+        available=bool(raw.get("available", True)),
+        reason=str(raw.get("reason") or ""),
+        fetched_at=float(raw.get("fetched_at") or 0),
+        state=state,
+        number=number,
+        ci=_check_status_from_saved(raw.get("ci")),
+        ci_stale=bool(raw.get("ci_stale", False)),
+        merge_status=str(raw.get("merge_status") or ""),
+        review=str(raw.get("review") or ""),
+        auto_merge=bool(raw.get("auto_merge", False)),
+        locked=bool(raw.get("locked", False)),
+        title=str(raw.get("title") or ""),
+        additions=int(raw.get("additions") or 0),
+        deletions=int(raw.get("deletions") or 0),
+    )
+
+
+def _load_saved_prs(record: PaneBranchRecord) -> list[BranchStatus]:
+    saved_fn = record.saved_prs
+    if saved_fn is None:
+        return []
+    rows = _tolerant(lambda _: saved_fn(), [], "reading saved pull requests")(None)
+    if not isinstance(rows, list):
+        return []
+    out: list[BranchStatus] = []
+    seen: set[tuple[str, int]] = set()
+    for row in rows:
+        status = _status_from_saved(row)
+        if status is None or status.number is None:
+            continue
+        key = (status.repo.casefold(), status.number)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(status)
+    return out
+
+
+def _seed_status(record: PaneBranchRecord) -> dict[str, Any] | None:
+    """Build an immediate board payload from persisted verified PRs, if any."""
+    saved = _load_saved_prs(record)
+    if not saved:
+        return None
+    shown = _foreground(saved)
+    shown.others = [status for status in saved if status is not shown]
+    return shown.to_dict()
+
+
 def _add_pull_requests(
     by_pane: list[list[BranchStatus]],
     opened_by_pane: list[list[OpenedPullRequest]],
@@ -540,6 +643,8 @@ def _add_pull_requests(
         known = {status.url for status in listed}
         missing.append([pull for pull in opened if pull.url not in known])
     first = [pulls[:_MAX_PULL_REQUESTS] for pulls in missing]
+    if not token:
+        return [len(pulls) for pulls in missing]
     wanted = list(dict.fromkeys(pull for pulls in first for pull in pulls))
     read = _tolerant(
         lambda pull: _pull_request_status(pull, token, live_ttl), None, "reading a pull request"
@@ -550,6 +655,52 @@ def _add_pull_requests(
         # since the one in front carries the others.
         listed.extend(replace(status) for pull in pulls if (status := found[pull]) is not None)
     return [len(pulls) - len(shown) for pulls, shown in zip(missing, first, strict=True)]
+
+
+def _merge_saved_opened(
+    opened_by_pane: list[list[OpenedPullRequest]],
+    saved_by_pane: list[list[BranchStatus]],
+) -> list[list[OpenedPullRequest]]:
+    """Include persisted verified PRs so GitHub refreshes ones whose branch/transcript vanished."""
+    merged: list[list[OpenedPullRequest]] = []
+    for opened, saved in zip(opened_by_pane, saved_by_pane, strict=True):
+        seen_urls = {pull.url for pull in opened}
+        extra = [
+            OpenedPullRequest(item.repo, item.number, item.url)
+            for item in saved
+            if item.number is not None and item.url not in seen_urls
+        ]
+        merged.append([*opened, *extra])
+    return merged
+
+
+def _restore_missing_saved(
+    by_pane: list[list[BranchStatus]],
+    saved_by_pane: list[list[BranchStatus]],
+    fallback_reason: str,
+) -> None:
+    """Keep persisted verified PRs visible when GitHub is offline or timed out."""
+    for listed, saved in zip(by_pane, saved_by_pane, strict=True):
+        if not saved:
+            continue
+        present = {
+            (status.repo.casefold(), status.number)
+            for status in listed
+            if status.number is not None
+        }
+        for item in saved:
+            if item.number is not None and (item.repo.casefold(), item.number) not in present:
+                listed.append(
+                    replace(item, available=False, reason=item.reason or fallback_reason)
+                )
+
+
+def _persist_verified_prs(record: PaneBranchRecord, listed: list[BranchStatus]) -> None:
+    if record.on_prs is None:
+        return
+    verified = [_flat_pr_dict(status) for status in listed if _is_verified_pr(status)]
+    if verified:
+        _tolerant(record.on_prs, None, "saving verified pull requests")(verified)
 
 
 def statuses(
@@ -570,6 +721,7 @@ def statuses(
     # ten seconds; side by side it takes about as long as the slowest answer.
     ranked = _each(_tolerant(ranked_branches, [], "reading a pane's branches"), records)
     named = _each(_tolerant(named_pull_requests, [], "reading a pane's pull requests"), records)
+    saved_by_pane = [_load_saved_prs(record) for record in records]
     keys = list(
         dict.fromkeys(
             (owned.folder, owned.branch, owned.created_at)
@@ -580,7 +732,9 @@ def statuses(
     resolve = _tolerant(lambda key: checkout(*key), None, "resolving a branch's remote")
     targets = dict(zip(keys, _each(resolve, keys), strict=True))
     wanted = list(dict.fromkeys(target for target in targets.values() if target is not None))
-    credential = github_link.credential() if wanted or any(named) else None
+    credential = (
+        github_link.credential() if wanted or any(named) or any(saved_by_pane) else None
+    )
     snapshots: dict[Checkout, _Snapshot] = {}
     opened_by_pane: list[list[OpenedPullRequest]] = [[] for _ in records]
     token = ""
@@ -594,6 +748,7 @@ def statuses(
             )
         )
         opened_by_pane = session_pull_requests.opened(token, named)
+    opened_by_pane = _merge_saved_opened(opened_by_pane, saved_by_pane)
     ranked = [
         _without_stand_in(every, opened)
         for every, opened in zip(ranked, opened_by_pane, strict=True)
@@ -604,7 +759,12 @@ def statuses(
         for owned_branches in _first_few(ranked)
     ]
     unread = _add_pull_requests(by_pane, opened_by_pane, token, live_ttl)
+    fallback_reason = (
+        "GitHub is not connected." if credential is None else "GitHub could not be reached."
+    )
+    _restore_missing_saved(by_pane, saved_by_pane, fallback_reason)
     for record, every, listed, left in zip(records, ranked, by_pane, unread, strict=True):
+        _persist_verified_prs(record, listed)
         if not listed:
             result[record.pane] = None
             continue
@@ -631,9 +791,13 @@ class _Board:
     # The pane each answer was read for (see `_identity`): a pane that is
     # someone else now is never shown its predecessor's branch.
     read_for: dict[str, str] = field(default_factory=dict)
+    # Event-log stamp each answer was read at (for chat threads with events_stamp).
+    stamps: dict[str, int | None] = field(default_factory=dict)
     # Wall clock of the last read that finished; None before the first.
     read_at: float | None = None
     reading: bool = False
+    # True when every PR on a thread board is settled (merged/closed) or none exist.
+    settled: bool = False
     # The last read failed: what is on the board is no longer being kept current.
     failed: bool = False
     # Monotonic: when the last read started, and when the board was last asked for.
@@ -643,6 +807,8 @@ class _Board:
 
 #: A board this old is read again when it is asked for.
 _BOARD_TTL = 10
+#: A settled thread board whose event log has not grown rests longer.
+_SETTLED_BOARD_TTL = 300
 #: A board whose panes changed, or that has no answer yet, waits only this long
 #: between attempts, so a read that fails is not retried on every request.
 _RETRY_S = 1
@@ -654,7 +820,11 @@ _WARM_S = 50
 _WARM_GITHUB_TTL = 60
 #: The longest a request that asked to wait holds on for a running read.
 _MAX_WAIT_S = 15
-_MAX_BOARDS = 64
+#: High enough that a sidebar with hundreds of threads never thrashes evictions.
+_MAX_BOARDS = 1024
+#: Maximum concurrent background board reads so a cold sidebar cannot spawn a git storm.
+_MAX_CONCURRENT_READS = 4
+_read_slots = threading.Semaphore(_MAX_CONCURRENT_READS)
 _boards: dict[str, _Board] = {}
 _boards_lock = threading.Lock()
 # Notified whenever a read finishes, for the requests that wait for one.
@@ -673,6 +843,33 @@ def _identity(record: PaneBranchRecord) -> str:
     return "\n".join((record.pane, record.history_id, record.folder, record.created_branch))
 
 
+def _safe_stamp(record: PaneBranchRecord) -> int | None:
+    if record.events_stamp is None:
+        return None
+    stamp_fn = record.events_stamp
+    return _tolerant(lambda _: int(stamp_fn()), None, "reading thread event stamp")(None)
+
+
+def _is_settled_board(
+    records: list[PaneBranchRecord], panes: dict[str, dict[str, Any] | None]
+) -> bool:
+    """True for a thread board whose PRs are all merged/closed (or absent) and available."""
+    if not records or not all(record.events_stamp is not None for record in records):
+        return False
+    for status in panes.values():
+        if status is None:
+            continue
+        if not isinstance(status, dict):
+            return False
+        rows = [status, *(status.get("others") or [])]
+        for row in rows:
+            if not isinstance(row, dict):
+                return False
+            if row.get("available") is False or row.get("state") not in SETTLED_STATES:
+                return False
+    return True
+
+
 def _entry(key: str) -> _Board:
     """The board for ``key``, made on first use; holds ``_boards_lock``."""
     entry = _boards.get(key)
@@ -682,18 +879,25 @@ def _entry(key: str) -> _Board:
                 (name for name, old in _boards.items() if not old.reading),
                 key=lambda name: _boards[name].used_at,
             )
-            for name in idle[: max(1, len(idle) // 2)]:
+            for name in idle[: max(1, len(idle) // 4)]:
                 del _boards[name]
         entry = _boards[key] = _Board()
     entry.used_at = time.monotonic()
     return entry
 
 
-def _read(entry: _Board, records: list[PaneBranchRecord], *, front: bool) -> None:
+def _read(
+    entry: _Board,
+    records: list[PaneBranchRecord],
+    *,
+    front: bool,
+    stamps: dict[str, int | None] | None = None,
+) -> None:
     global _front_reads
     panes: dict[str, dict[str, Any] | None] | None = None
     try:
-        panes = statuses(records, live_ttl=_LIVE_TTL if front else _WARM_GITHUB_TTL)
+        with _read_slots:
+            panes = statuses(records, live_ttl=_LIVE_TTL if front else _WARM_GITHUB_TTL)
     except Exception:  # noqa: BLE001 - nothing may leave a board "reading" for good
         logger.opt(exception=True).warning("Session GitHub status: a background read failed")
     finally:
@@ -701,6 +905,12 @@ def _read(entry: _Board, records: list[PaneBranchRecord], *, front: bool) -> Non
             if panes is not None:
                 entry.panes = panes
                 entry.read_for = {record.pane: _identity(record) for record in records}
+                entry.stamps = (
+                    dict(stamps)
+                    if stamps is not None
+                    else {record.pane: None for record in records}
+                )
+                entry.settled = _is_settled_board(records, panes)
                 entry.read_at = time.time()
             entry.failed = panes is None
             entry.reading = False
@@ -721,6 +931,39 @@ def _start(target: Callable[[], None], name: str) -> bool:
     return True
 
 
+def _cold_seeds(key: str, records: list[PaneBranchRecord]) -> dict[str, dict[str, Any]]:
+    """Persisted PR snapshots for panes not yet cached on ``key`` (reads outside the lock)."""
+    with _boards_lock:
+        existing = _boards.get(key)
+        need_seed = [
+            record
+            for record in records
+            if record.saved_prs is not None
+            and (existing is None or record.pane not in existing.panes)
+        ]
+    seeded: dict[str, dict[str, Any]] = {}
+    for record in need_seed:
+        seed = _seed_status(record)
+        if seed is not None:
+            seeded[record.pane] = seed
+    return seeded
+
+
+def _board_pause(
+    entry: _Board,
+    current: dict[str, str],
+    record_stamps: dict[str, int | None],
+) -> float:
+    changed = any(entry.read_for.get(pane) != identity for pane, identity in current.items())
+    grew = any(
+        stamp is not None and entry.stamps.get(pane) != stamp
+        for pane, stamp in record_stamps.items()
+    )
+    if changed or grew or entry.read_at is None:
+        return _RETRY_S
+    return _SETTLED_BOARD_TTL if entry.settled else _BOARD_TTL
+
+
 def board(key: str, records: list[PaneBranchRecord], *, wait: float = 0) -> dict[str, Any]:
     """What is known about a workspace's panes, at once.
 
@@ -734,20 +977,27 @@ def board(key: str, records: list[PaneBranchRecord], *, wait: float = 0) -> dict
     its next poll.
     """
     global _front_reads
+    current = {record.pane: _identity(record) for record in records}
+    record_stamps = {record.pane: _safe_stamp(record) for record in records}
+    seeded = _cold_seeds(key, records)
     with _boards_lock:
         entry = _entry(key)
+        for pane, status_dict in seeded.items():
+            if pane not in entry.panes:
+                entry.panes[pane] = status_dict
+                entry.read_for[pane] = current[pane]
         # A read for the tab in front replaces its read ahead, if that has not begun.
         _ahead.pop(key, None)
-        current = {record.pane: _identity(record) for record in records}
-        changed = any(entry.read_for.get(pane) != identity for pane, identity in current.items())
-        pause = _RETRY_S if changed or entry.read_at is None else _BOARD_TTL
+        pause = _board_pause(entry, current, record_stamps)
         start = not entry.reading and time.monotonic() - entry.tried_at >= pause
         if start:
             entry.reading = True
             entry.tried_at = time.monotonic()
             _front_reads += 1
             _front_idle.clear()
-    if start and not _start(lambda: _read(entry, records, front=True), "pane-github-status"):
+    if start and not _start(
+        lambda: _read(entry, records, front=True, stamps=record_stamps), "pane-github-status"
+    ):
         with _boards_lock:
             entry.reading = False
             _front_reads -= 1

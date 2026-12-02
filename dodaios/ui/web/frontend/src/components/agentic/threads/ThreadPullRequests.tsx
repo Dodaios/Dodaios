@@ -115,9 +115,22 @@ function PullRequestRow({ request, onOpen }: { request: ThreadPullRequest; onOpe
  * it has when there are several. Hovering it opens a card listing each pull
  * request; a click on one opens it. Nothing while the thread has none.
  */
-export function ThreadPullRequests({ sessionId }: { sessionId: string }) {
+export function ThreadPullRequests({
+  sessionId,
+  running,
+  waiting,
+  updatedMs,
+}: {
+  sessionId: string;
+  running?: boolean;
+  waiting?: boolean;
+  updatedMs?: number;
+}) {
   const t = useT();
-  const { status } = useThreadGitHub(sessionId);
+  const { status } = useThreadGitHub(
+    sessionId,
+    updatedMs !== undefined ? { running, waiting, updatedMs } : undefined,
+  );
   const requests = pullRequestsOf(status);
   const more = (status?.more ?? 0) > 0;
   const anchor = useRef<HTMLSpanElement>(null);

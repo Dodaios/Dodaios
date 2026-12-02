@@ -361,3 +361,68 @@ def test_nothing_is_asked_without_a_github_connection(github, monkeypatch):
 
 def _fingerprint():
     return github_status.hashlib.sha256(b"token").hexdigest()
+
+
+def test_background_opening_in_transcript_verifies_receipt_in_thread_record(github, monkeypatch):
+    """An opening command recorded in the CLI transcript pairs with its receipt in own events."""
+    transcript_events = call(
+        "running in background", 1000, 1005, command="python scripts/agent_land.py", identity="t1"
+    )
+    own_events = call(
+        f"done\n{address(7)}\n", 1040, 1050, command="python scripts/agent_land.py", identity="o1"
+    )
+    monkeypatch.setattr(branches.agent_transcript, "can_read", lambda agent: agent == "antigravity")
+    monkeypatch.setattr(branches.agent_transcript, "stamp", lambda *a, **kw: (100, 1))
+    monkeypatch.setattr(
+        branches.agent_transcript, "read_events", lambda *a, **kw: transcript_events
+    )
+    monkeypatch.setattr(branches.claude_subagents, "stamp", lambda *a, **kw: None)
+    monkeypatch.setattr(branches.claude_subagents, "read_files", lambda *a, **kw: [])
+
+    record = branches.PaneBranchRecord(
+        "thread",
+        "h1",
+        "",
+        agent="antigravity",
+        session_id="conv-1",
+        events=lambda: own_events,
+    )
+    shown = github_status.statuses([record])["thread"]
+    assert shown is not None and shown["number"] == 7
+
+
+def test_persisted_verified_pull_requests_survive_restart_and_missing_local_evidence(github):
+    """A verified PR remains accessible after caches clear and local evidence disappears."""
+    github.state = "MERGED"
+    saved: list[dict] = []
+    initial = branches.PaneBranchRecord(
+        "thread",
+        "h-persist",
+        "",
+        events=lambda: call(address(7), 1000, 1010),
+        saved_prs=lambda: list(saved),
+        on_prs=lambda items: saved.clear() or saved.extend(items),
+    )
+    first = github_status.statuses([initial])["thread"]
+    assert first is not None and first["number"] == 7 and first["state"] == "merged"
+    assert [row["number"] for row in saved] == [7]
+
+    # Simulate process restart + missing local events/transcript + GitHub temporarily offline.
+    pulls._known.clear()
+    branches._cache.clear()
+    github_status._pull_slot.cache_clear()
+    github.down = True
+
+    after_restart = branches.PaneBranchRecord(
+        "thread",
+        "h-persist",
+        "",
+        events=lambda: [],
+        saved_prs=lambda: list(saved),
+        on_prs=lambda items: saved.clear() or saved.extend(items),
+    )
+    restored = github_status.statuses([after_restart])["thread"]
+    assert restored is not None
+    assert restored["number"] == 7
+    assert restored["state"] == "merged"
+    assert restored["url"] == address(7)

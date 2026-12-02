@@ -516,7 +516,12 @@ export function ThreadTree() {
         <span title={threadTitle(session)} className="min-w-0 flex-1 truncate">{threadTitle(session)}</span>
         {/* Marks on the right, one column each: its flag, its pull requests, where it works, what it is doing. */}
         <ThreadFlagMark sessionId={session.session_id} />
-        <ThreadPullRequests sessionId={session.session_id} />
+        <ThreadPullRequests
+          sessionId={session.session_id}
+          running={Boolean(session.running)}
+          waiting={Boolean(session.pending_questions?.length) || Boolean(session.pending_approvals?.length)}
+          updatedMs={session.updated_ms}
+        />
         {/* The pull request and worktree marks stay in sight on hover; only
             the status mark gives its place to the actions. */}
         {worktree && <span role="img" aria-label={fill(t("ide_threads.in_worktree"), { name: worktree })}

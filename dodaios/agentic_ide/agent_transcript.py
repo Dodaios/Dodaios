@@ -1261,12 +1261,11 @@ def stamp(agent: str, session_id: str, *, home: Path | None = None) -> tuple[int
     if not session:
         return None
     try:
-        if key == "claude":
-            path = _claude_file(session, home)
-        elif key == "codex":
-            path = _codex_file(session, home)
-        else:
-            return None
+        finder = {
+            "claude": _claude_file, "codex": _codex_file,
+            "antigravity": _agy_file, "grok-build": _grok_file, "kimi": _kimi_file,
+        }.get(key)
+        path = finder(session, home) if finder is not None else None
         if path is None:
             return None
         info = path.stat()
