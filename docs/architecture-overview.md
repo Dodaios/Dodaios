@@ -80,6 +80,15 @@ L0 OS/Hardware     Win32, CUDA, Mic/Speakers, global-hotkeys
 
 **Dependency rule (strict):** higher layers reach lower layers **only via protocols** (`dodaios/core/protocols.py`). Lateral communication is **only** via typed events on `EventBus` (`dodaios/core/bus.py`) with `frozen=True` dataclasses carrying `trace_id` + `timestamp_ns`. Subscriber exceptions are swallowed in `_safe_dispatch` — they must never propagate.
 
+### Package boundaries and recent module moves
+
+Cross-package imports follow declared package interfaces (`__all__` / the package-interface gate) and keep lower packages free of `dodaios.ui` dependencies:
+
+- **`dodaios/providers/`** (`catalog.py`, `families.py`, `polish_families.py`): canonical home for the provider catalogue, provider family grouping, and dictation polish families (moved out of `dodaios/ui/web/provider_spec.py`, `dodaios/ui/web/provider_families.py`, and `dodaios/dictation/polish_client.py`). The old UI modules remain thin re-export shims, and `dodaios.ui` no longer lazily exports `PROVIDERS`.
+- **`dodaios/desktop_shell/`** (`icon_utils.py`, `msix_redirection.py`) and **`dodaios/platform/foreground_grant.py`**: canonical home for app-icon, shortcut, MSIX redirection, and foreground-grant helpers (moved out of `dodaios/ui/`, which retains thin re-export shims).
+- **`dodaios/core/`**: imports no higher package (the plugin token store lives in `core`).
+- **Import guard:** packages below `dodaios.ui` must import directly from `dodaios.providers.*`, `dodaios.desktop_shell.*`, and `dodaios.platform.*`, never through the `dodaios.ui.*` compatibility shims (`tests/unit/ci/test_no_provider_spec_below_ui.py`).
+
 ### Plugin system (structural, not nominal)
 
 Plugins live under `dodaios/plugins/<group>/<name>.py`, register via `pyproject.toml` `[project.entry-points."dodaios.<group>"]`, and **must not import from `dodaios.*`** inside the plugin module — only structural compatibility with the protocol (registry at `dodaios/core/registry.py`). After editing entry-points: `pip install -e . --no-deps`.

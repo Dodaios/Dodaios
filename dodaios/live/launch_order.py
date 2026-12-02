@@ -182,9 +182,6 @@ class LaunchOrder:
         after = re.findall(r"\w+", final.casefold())
         return bool(self.owner and not self.finished and not self.creating and before != after)
 
-    def guards_reply(self) -> bool:
-        return bool(self.text or self.receipt is not None)
-
     def created_ids(self) -> set[str]:
         receipt = self.receipt or {}
         output = receipt.get("output")
@@ -196,10 +193,12 @@ class LaunchOrder:
         return {agent["terminal_id"] for agent in agents if isinstance(agent, dict)
                 and isinstance(agent.get("terminal_id"), str) and agent["terminal_id"]}
 
-    def reply(self, text: str, language: str) -> str:
-        """Only an accepted delivery to every created target backs a work claim."""
+    def required_reply(self, language: str) -> str | None:
+        """Supply a localized receipt when the speaker cannot claim that work started."""
         from dodaios.i18n.catalog import t
 
+        if not self.text and self.receipt is None:
+            return None
         receipt = self.receipt or {}
         output = receipt.get("output") or {}
         created = self.created_ids()
@@ -213,7 +212,7 @@ class LaunchOrder:
                 and delivery.get("submitted") is not False
             }
             if receipt.get("success") and created <= accepted:
-                return text
+                return None
             return t("speech.launch_delivery_unconfirmed" if deliveries
                      else "speech.launch_created", language)
         if receipt.get("confirmation_required"):

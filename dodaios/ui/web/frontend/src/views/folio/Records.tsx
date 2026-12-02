@@ -10,6 +10,7 @@ import { openCodingThread } from "@/components/agentic/threads/openCodingThread"
 import type { FolioCheck, FolioLesson, FolioProposal, FolioRun } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { Block, CODE_BOX, DetailHead, PANE, TEXT_LINK, TextLink, joinFacts } from "./parts";
+import { RunWho } from "./Runs";
 import { inkDay, word } from "./words";
 
 /** The tone of an outcome: merged is the good end, failed the bad one; everything else was a decision. */
@@ -46,6 +47,7 @@ export function PastDetail({
         title={merged || declined ? title : <s className="decoration-muted-foreground">{title}</s>}
       >
         <p className={cn("text-body font-medium", outcomeInk(outcome))}>{word(t, "outcome", outcome)}</p>
+        {run && <RunWho run={run} />}
       </DetailHead>
       {note && (
         <Block title={declined ? <span data-testid="folio-chronicle-declined">{t("folio.chronicle.declined")}</span> : undefined}>
@@ -56,7 +58,7 @@ export function PastDetail({
         <p className="flex flex-wrap items-center gap-x-5 gap-y-2">
           {link && run?.pr && (
             <a href={link} target="_blank" rel="noreferrer" className={TEXT_LINK}>
-              {fill(t("folio.pr.link"), { number: run.pr.number })}
+              {t("folio.visual.open_pr")}
               <ArrowUpRight aria-hidden="true" />
             </a>
           )}

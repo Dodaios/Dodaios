@@ -50,7 +50,12 @@ compared. The key — **not** the localhost binding — is the security boundary
 key exists (`assert_bind_safe`, fail-closed). The existing same-origin UI routes
 (`/api/settings/*`, `/api/provider/*`) are unchanged and stay key-free. The
 key-reveal/rotate endpoints additionally accept a loopback request so the
-Settings panel can bootstrap the key before the user has it.
+Settings panel can bootstrap the key before the user has it. When the assistant
+itself invokes the CLI through `dodaios/clis/tool.py`, `DODAIOS_CLI_CALLER=assistant`
+causes `dodaios/cli_ctl/client.py` to refuse `/api/control/*` (and all other
+routes excluded by `dodaios/app_actions/catalog.py::is_excluded`) before any
+request is sent; the person's own terminal is unaffected (see
+[`docs/dodaios-cli.md`](dodaios-cli.md)).
 
 ## Endpoints
 

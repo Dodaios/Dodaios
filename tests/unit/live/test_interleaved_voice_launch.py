@@ -7,6 +7,7 @@ import pytest
 
 from dodaios.brain.workspace_tool import WorkspaceOrchestrationTool
 from dodaios.core.protocols import ExecutionContext, SupervisorToolDescriptor
+from dodaios.i18n import t
 from tests.fakes.fake_subscription_session import (
     PausingSubscriptionReasoning,
     SubscriptionGateway,
@@ -219,6 +220,25 @@ async def test_failed_or_unconfirmed_launch_cannot_be_announced(make_session, re
     assert session._ledger.operation(session.session_id, "attempt")["output"] == receipt
     assert spoken(session)
     assert START_ANSWER not in spoken(session)
+
+
+@pytest.mark.parametrize("created", [True, False], ids=["delivered", "failed"])
+async def test_language_repair_respects_the_create_receipt(make_session, created):
+    launcher = Workspace(CREATED if created else {"status": "unavailable"})
+    draft = "Der neue Agent arbeitet jetzt an der Anleitung für das Projekt."  # i18n-allow
+    session, reasoning, _, _, _, _ = make_session([
+        tool_round("create", CREATE), say("draft", draft), say("render", START_ANSWER),
+    ], launcher, reply_language="en")
+    await live.delegate_input(session, "order", LAUNCH)
+    await settle(session)
+
+    assert [args["action"] for args in launcher.calls] == ["create"]
+    if created:
+        assert len(reasoning.requests) == 3 and reasoning.requests[-1]["tools"] == []
+        assert spoken(session) == [START_ANSWER]
+    else:
+        assert len(reasoning.requests) == 2
+        assert spoken(session) == [t("speech.launch_unconfirmed", "en")]
 
 
 @pytest.mark.parametrize("receipt", [
