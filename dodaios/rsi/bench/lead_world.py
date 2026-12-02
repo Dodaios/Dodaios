@@ -7,7 +7,12 @@ only when everything a replay needs is there and paid for the right way:
 * a recorded lead turn: the newest one names the lead's CLI, model and effort
   and its chat, whose tool list the replay offers;
 * the lead runs on a CLI that has a replay (:data:`CLIS`: Claude Code and
-  Codex);
+  Codex). When it runs on one that has none, the round replays on a stand-in:
+  the CLI, model and effort of the newest recorded turn on a CLI that has a
+  replay (:func:`_replayed_turn`). Both arms of a comparison then run on that
+  stand-in, so a pair stays on one model; what is learned there applies to the
+  lead on any CLI, which the stand-in does not prove (``Built.stand_in`` says
+  so in the round's report);
 * the CLI is signed in to its plan and no API key reaches it (it would bill
   that key per token instead), and the plan is not cooling down after a limit.
   On Codex the login file itself must say that only the plan can be billed
@@ -65,6 +70,8 @@ class Built:
     brief: BriefWorld | None = None
     #: Why there is no brief world ("" when there is one).
     brief_reason: str = ""
+    #: Set when the replays run on another CLI than the lead's own: which, and why.
+    stand_in: str = ""
 
 
 def _cooling() -> bool:
@@ -196,10 +203,16 @@ def build(
     newest = turns.turns(limit=1)
     if not newest:
         return Built(None, "no lead turn is on record yet")
-    lead = newest[0]
-    cli = CLIS.get(lead.cli)
-    if cli is None:
-        return Built(None, f"no replay for the lead's CLI ({lead.cli}) yet")
+    lead = _replayed_turn(newest[0], turns)
+    cli = CLIS.get(lead.cli) if lead is not None else None
+    if lead is None or cli is None:
+        return Built(None, f"no replay for the lead's CLI ({newest[0].cli}) yet")
+    stand_in = ""
+    if lead.cli != newest[0].cli:
+        stand_in = (
+            f"the lead runs on {newest[0].cli}, which has no replay yet; "
+            f"replayed on {lead.cli} ({lead.model or 'its default model'}) instead"
+        )
     if getattr(sys, "frozen", False):
         return Built(None, "this build cannot start the replay's tool server")
     try:
@@ -264,5 +277,24 @@ def build(
         log.info("self-improvement: no brief world tonight", exc_info=True)
         brief = f"the brief replay could not be set up: {type(exc).__name__}"
     if isinstance(brief, str):
-        return Built(world, brief_reason=brief)
-    return Built(world, brief=brief)
+        return Built(world, brief_reason=brief, stand_in=stand_in)
+    return Built(world, brief=brief, stand_in=stand_in)
+
+
+#: How many recorded turns are looked through for a stand-in.
+_STAND_IN_TURNS: Final = 500
+
+
+def _replayed_turn(newest: Any, turns: Any) -> Any | None:
+    """The turn whose CLI, model and effort the round replays on; ``None``: there is none.
+
+    The lead's own (``newest``) when its CLI has a replay; else the newest recorded
+    turn on a CLI that has one. A CLI the lead no longer uses still has to pass every
+    check of :func:`build` (signed in to its plan, no key, its switches working).
+    """
+    if newest.cli in CLIS:
+        return newest
+    for turn in turns.turns(limit=_STAND_IN_TURNS):
+        if turn.cli in CLIS:
+            return turn
+    return None
