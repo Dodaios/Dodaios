@@ -1,4 +1,23 @@
 {
+  "antigravity_voice": {
+    "title": "通过 Google 订阅使用 Gemini Live",
+    "description": "Antigravity 智能体使用这台电脑的麦克风和扬声器。关闭此标签页将结束通话。",
+    "start": "与 Antigravity 交谈",
+    "stop": "结束通话",
+    "checking": "正在检查 Google 订阅并开启语音模式…",
+    "active": "Antigravity 正在聆听。",
+    "ended": "通话已结束。",
+    "busy": "已有一个 Antigravity 通话。",
+    "sign_in": "请在 Antigravity 中重新登录个人 Google 账号，然后重试。",
+    "plan_required": "此账号没有符合条件的个人 Google AI 订阅。",
+    "quota_exhausted": "订阅内的 Gemini 配额已用完。请等待配额重置。",
+    "unavailable": "Antigravity 无法开启语音模式。请在官方客户端中检查语音权限、麦克风和扬声器。",
+    "update_cli": "请将 Antigravity CLI 更新至支持实时语音和会话设置的版本。",
+    "missing_cli": "请在这台电脑上安装 Antigravity CLI，以使用订阅中的语音服务。",
+    "audio_unavailable": "Antigravity 需要使用这台电脑的麦克风和扬声器。",
+    "local_only": "请在连接麦克风和扬声器的电脑上打开 Dodaios。",
+    "download": "下载 Antigravity CLI"
+  },
   "custom_apis": {
     "connections_subtitle": "供 Dodaios 和代理使用的服务。",
     "add_title": "添加插件",

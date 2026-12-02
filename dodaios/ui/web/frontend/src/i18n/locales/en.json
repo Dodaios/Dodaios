@@ -1,4 +1,23 @@
 {
+  "antigravity_voice": {
+    "title": "Gemini Live with your Google subscription",
+    "description": "The Antigravity agent uses this computer’s microphone and speakers. Closing this tab ends the call.",
+    "start": "Talk with Antigravity",
+    "stop": "End call",
+    "checking": "Checking your Google subscription and opening voice…",
+    "active": "Antigravity is listening.",
+    "ended": "Call ended.",
+    "busy": "Another Antigravity call is already open.",
+    "sign_in": "Sign in again to your personal Google account in Antigravity, then retry.",
+    "plan_required": "This account has no eligible personal Google AI subscription.",
+    "quota_exhausted": "Your included Gemini quota is used up. Wait for it to reset.",
+    "unavailable": "Antigravity could not open voice. Check voice availability, the microphone and speakers in the official client.",
+    "update_cli": "Update Antigravity CLI to a version with live voice and session settings.",
+    "missing_cli": "Install Antigravity CLI on this computer to use subscription voice.",
+    "audio_unavailable": "Antigravity needs a microphone and speakers on this computer.",
+    "local_only": "Open Dodaios on the computer with the microphone and speakers.",
+    "download": "Get Antigravity CLI"
+  },
   "custom_apis": {
     "connections_subtitle": "Your services, available to Dodaios and your agents.",
     "add_title": "Add a plugin",

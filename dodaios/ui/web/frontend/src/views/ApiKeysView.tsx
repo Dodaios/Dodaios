@@ -10,6 +10,7 @@ import { ProviderCard } from "@/components/providers/tier/ProviderCard";
 import { BrandedSelect } from "@/components/ui/select";
 import { SettingsGroup, SettingsRow } from "@/views/apikeys/settingsUi";
 import { VoiceCallStatus } from "@/views/apikeys/VoiceCallStatus";
+import { AntigravityVoiceHandoff } from "@/views/apikeys/AntigravityVoiceHandoff";
 import { PROVIDER_BACKEND_UNREACHABLE, sectionHealthForSubject, useProviders, useSectionHealth } from "@/hooks/useProviders";
 import { APIKEYS_TAB_EVENT, takeRequestedApiKeysTab } from "@/lib/apiKeysTab";
 import { useProviderFamilies } from "@/lib/providerFamilies";
@@ -199,6 +200,7 @@ function VoiceTab({
   return (
     <div data-testid="apikeys-voice" className="mx-auto flex w-full max-w-3xl flex-col gap-group">
       <VoiceCallStatus />
+      <AntigravityVoiceHandoff />
       {error ? (
         <div role="alert" className="text-sm text-destructive">
           {t(error === PROVIDER_BACKEND_UNREACHABLE ? "apikeys_view.backend_unavailable" : "apikeys_view.load_error")}
