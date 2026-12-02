@@ -131,7 +131,11 @@ follows a rename. The lock is a row in the table `locks` of `self_changes.db`. I
 table cannot be read, every lockable target counts as locked, and lock and unlock
 are refused until it can be read (no lock is ever dropped by starting afresh). Lock
 and unlock are idempotent, are written to the audit log as an owner click, and send
-the "changed" event and no notice. See docs/self-improvement.md, "Locks".
+the "changed" event and no notice. Both `/api/self-improvement/locks` and
+`/api/self-improvement/locks/remove` are excluded from the app-action catalog
+and refused by `dodaios/cli_ctl/client.py` when invoked via the assistant's CLI
+tool (`DODAIOS_CLI_CALLER=assistant`; see [`docs/dodaios-cli.md`](dodaios-cli.md)).
+See [`docs/self-improvement.md`](self-improvement.md), "Locks".
 
 ## Rollback
 

@@ -273,6 +273,22 @@ the genuinely consequential:
   auth is attached) and sends nothing — the safe way to inspect before acting.
 - Secrets are never accepted as inline arguments; they are read from a hidden
   prompt or stdin and stored in the OS credential store.
+- **Assistant CLI access boundaries.** When the assistant invokes a CLI through
+  its CLI tool (`dodaios/clis/tool.py::CliTool`), it sets
+  `DODAIOS_CLI_CALLER=assistant` (`ASSISTANT_CALLER_ENV` in
+  `dodaios/cli_ctl/client.py`) in the child environment. Under that marker,
+  `JarvisClient` normalizes the path (`route_path()`) and refuses every route
+  excluded by `dodaios/app_actions/catalog.py::is_excluded` with HTTP 403
+  before sending a request, so the control key cannot bypass the app-action
+  boundary. Excluded routes include credentials, secrets, and auth endpoints,
+  `/api/control/*`, `/api/self-mod*`, `/api/app-actions*`, `/api/brain/switch`,
+  `/api/mission-billing*`, `*/capacity-decision`,
+  `/api/self-build/(settings|pause)`, and the person's learning locks
+  (`/api/self-improvement/locks*`, see
+  [`docs/self-improvement.md`](self-improvement.md)). Under the same marker,
+  `dodaios/cli_ctl/dynamic.py::build_api_group` omits excluded and
+  `x-jarvis-exclude` operations from generated `dodaios api` help. The person's
+  own terminal (without `DODAIOS_CLI_CALLER=assistant`) is unchanged.
 
 ## Driving Dodaios from a Claude Code / Codex session
 

@@ -325,6 +325,8 @@ pages:
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/ApiKeysView.tsx
       - dodaios/ui/web/provider_routes.py
+      - dodaios/providers/catalog.py
+      - dodaios/providers/families.py
       - dodaios/brain/provider_registry.py
       - dodaios/brain/resolver.py
       - dodaios/core/config.py
