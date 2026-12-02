@@ -19,14 +19,15 @@ from dodaios.core.paths import user_data_dir
 from dodaios.core.runtime_refs import get_supervisor_tool_gateway
 from dodaios.core.tool_budget import VOICE_TOOL_BUDGET_S
 from dodaios.cu.direct import COMPUTER_CONTROL_RULES
+from dodaios.live.announcements import report_for_call
 from dodaios.live.coordination import (
-    LANGUAGE_RULE_AUTO,
     NAMED_TOOLS,
     ON_SCREEN_RULE,
     TEAM_TALK_RULE,
     WORK_STATUS_RULE,
     WORKSPACE_INSPECTION_RULE,
     conversation_rules,
+    spoken_language_rule,
 )
 from dodaios.live.identity import _identity, _memory, recall_memory
 from dodaios.live.product import PRODUCT_BRIEF
@@ -238,11 +239,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             # was handed another provider's model id. Empty = adapter default.
             model = getattr(settings, "model", "") or ""
             self._active_model = model
-            language_rule = (
-                LANGUAGE_RULE_AUTO
-                if getattr(self._config.brain, "reply_language", "auto") == "auto"
-                else f"Speak {self._language}. "
-            )
+            language_rule = spoken_language_rule(self._conversation_language)
             cfg = RealtimeSessionConfig(
                 model=model,
                 language=self._language,
@@ -688,18 +685,10 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     self._resume_needs_input = False
                     self._tools.accept_new_input()
                     self._reconnect_attempts = 0
-                from dodaios.core.turn_language import resolve_output_language
-
-                self._language = resolve_output_language(
-                    getattr(self._config.brain, "reply_language", "auto"),
-                    "auto",
-                    text,
-                    conversation_language=self._language,
-                )
-                self._tools.language = self._language
+                self._update_user_language(text)
                 if not getattr(self._connection, "creates_responses_automatically", True):
                     task = asyncio.create_task(self._request_native_response(
-                        self._language, text, self._tools.revision,
+                        self._conversation_language or self._language, text, self._tools.revision,
                     ))
                     self._control_tasks.add(task)
                     task.add_done_callback(self._control_tasks.discard)
@@ -800,7 +789,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             return False
         return await self._submit_report(
             "[Application event, not the user speaking]\n"
-            + report_prompt(task, result, language=self._language),
+            + report_prompt(task, result, language=self._conversation_language),
             {"task_report": True},
         )
 
@@ -822,6 +811,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             self._native_turn_complete = False
             if self._tools is not None:
                 self._tools.user_text = str(message.get("text", ""))
+                self._update_user_language(self._tools.user_text)
                 self._tools.revision += 1
                 if not self._recovering:
                     self._resume_needs_input = False
@@ -836,21 +826,9 @@ class NativeLiveVoiceSession(LiveVoiceSession):
     ) -> bool:
         if not self.is_active:
             return False
-        if str(report or "").strip():
-            # The model reasons over the agent's full report before speaking
-            # (``report_prompt``); refused mid-turn so the caller retries at
-            # the next pause instead of talking over anyone.
-            if not self._report_floor(kwargs):
-                return False
-            from dodaios.realtime.report_prompt import report_update_prompt
-
-            text = report_update_prompt(
-                text,
-                str(report),
-                language=str(kwargs.get("language") or self._language),
-                kind=str(kwargs.get("spoken_kind") or "completion"),
-            )
-            return await self._submit_report(text, kwargs)
+        report = report_for_call(text, report, self._conversation_language, kwargs.get("language"))
+        if report:
+            return await self._deliver_report(text, report, kwargs)
         await self._connection.send_text(text)
         return True
 

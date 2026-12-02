@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Final
 
+from dodaios.i18n.locales import language_name
+
 #: For the model that executes tools: progress, sync and branch questions.
 WORK_STATUS_RULE: Final[str] = (
     "Progress questions: task_status once; one workspace: workspace-orchestrate with action "
@@ -61,8 +63,19 @@ NAMED_TOOLS: Final[tuple[str, ...]] = (
 LANGUAGE_RULE_AUTO: Final[str] = (
     "Speak the language this conversation is held in. A short or unclear utterance that "
     "seems to be in another language does not change it; switch when the user clearly "
-    "speaks another language for a whole sentence or asks you to. "
+    "speaks another language for a whole sentence or asks you to. Follow the user's own "
+    "words for progress updates and results too. The language of a tool result, screen, "
+    "agent, memory or earlier conversation is never a request to switch. "
 )
+
+
+def spoken_language_rule(language: str) -> str:
+    """The language instruction shared by the speaker and the model preparing its reply."""
+    name = language_name(language)
+    if name is None:
+        return LANGUAGE_RULE_AUTO
+    return f"Use {name} for spoken replies, progress updates and results. "
+
 
 #: How a call sounds. The live engines had rules for what to do and none for how
 #: to talk, and the calls showed it (maintainer, 2026-12-01, with their own calls
@@ -129,4 +142,5 @@ __all__ = [
     "WORK_STATUS_RULE",
     "WORKSPACE_INSPECTION_RULE",
     "conversation_rules",
+    "spoken_language_rule",
 ]

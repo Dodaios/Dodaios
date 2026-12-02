@@ -16,8 +16,9 @@ from dodaios.core.live_config import LiveConfig
 from dodaios.core.paths import user_data_dir
 from dodaios.core.protocols import ContinuousVoiceStart, VoiceStartError
 from dodaios.core.runtime_refs import get_supervisor_tool_gateway
-from dodaios.core.turn_language import resolve_output_language
-from dodaios.live.announcements import settle_call_playback
+from dodaios.core.turn_language import resolve_conversation_language
+from dodaios.i18n.locales import language_name, phrase_locale
+from dodaios.live.announcements import report_for_call, settle_call_playback
 from dodaios.live.identity import _identity
 from dodaios.live.media import handle_device_report
 from dodaios.live.playback_marker import PlaybackMarker
@@ -211,11 +212,21 @@ class LiveVoiceSession:
         self._report_response_id = ""
         self._report_timeout: asyncio.TimerHandle | None = None
         self._end_reported = False
-        self._language = resolve_output_language(
-            getattr(config.brain, "reply_language", "auto"),
-            "auto",
-            "",
+        self._conversation_language = ""
+        self._update_user_language("")
+
+    def _update_user_language(self, text: str) -> bool:
+        """Track the person's language independently of the fallback for system phrases."""
+        resolved = resolve_conversation_language(
+            getattr(self._config.brain, "reply_language", "auto"), None, text,
+            conversation_language=self._conversation_language,
         )
+        previous = self._conversation_language
+        self._conversation_language = "" if resolved == "unknown" else resolved
+        self._language = phrase_locale(resolved)
+        if self._tools is not None:
+            self._tools.language = self._language
+        return self._conversation_language != previous
 
     @property
     def _tools(self) -> LiveTools | None:
@@ -516,7 +527,7 @@ class LiveVoiceSession:
         result = dict(task.result or {})
         take_images(result)
         return await self._submit_report(
-            report_prompt(task, result, language=self._language), {"task_report": True}
+            report_prompt(task, result, language=self._conversation_language), {"task_report": True}
         )
 
     def _report_floor(self, kwargs: dict[str, Any]) -> bool:
@@ -735,6 +746,7 @@ class LiveVoiceSession:
             text = str(message.get("text", ""))[:32000]
             if self._tools is not None:
                 self._tools.user_text = text
+                self._update_user_language(text)
                 self._tools.revision += 1
                 if not self._recovering:
                     self._resume_needs_input = False
@@ -820,9 +832,8 @@ class LiveVoiceSession:
             model_selection=getattr(self, "_tool_model_selection", None),
         )
         self._tools.ask_hangup = self._ask_voice_hangup
-        prompt_language = getattr(self._config.brain, "reply_language", "auto")
         config = build_session_config(
-            profile, language=prompt_language,
+            profile, language=self._conversation_language,
             tools=self._tools.declarations(defer_catalog=True), identity=_identity(self._config),
         )
         self._base_session_config = config
@@ -1518,13 +1529,7 @@ class LiveVoiceSession:
         kind = event.get("type")
         delegation = str(envelope.get("delegation_id", ""))
         if kind == "response.created":
-            self._language = resolve_output_language(
-                getattr(self._config.brain, "reply_language", "auto"),
-                "auto",
-                self._tools.user_text,
-                conversation_language=self._language,
-            )
-            self._tools.language = self._language
+            self._update_user_language(self._tools.user_text)
             self._response_id = str(event["response"]["id"])
             self._response_revisions[self._response_id] = self._tools.revision
             self._delegation_responses[delegation] = self._response_id
@@ -1868,6 +1873,8 @@ class LiveVoiceSession:
         config["instructions"] += (
             " Reconnected; earlier receipts stay valid. Wait for the user before any task."
         )
+        if name := language_name(self._conversation_language):
+            config["instructions"] += f" The current conversation language is {name}."
         offer = ""
         if self._using_webrtc:
             self._offer_request = str(uuid4())
@@ -1935,30 +1942,24 @@ class LiveVoiceSession:
     ) -> bool:
         if not self.is_active:
             return False
-        if str(report or "").strip():
-            return await self._deliver_report(text, str(report), kwargs)
+        report = report_for_call(text, report, self._conversation_language, kwargs.get("language"))
+        if report:
+            return await self._deliver_report(text, report, kwargs)
         await self._connection.send(
             {"type": "session.commentary.append", "delegation_id": None, "content": text[:1000]}
         )
         return True
 
     async def _deliver_report(self, text: str, report: str, kwargs: dict[str, Any]) -> bool:
-        """Let the reasoning backend think about an agent's report, then speak.
-
-        A report is not a line to relay: the backend is given the full text and
-        works out what the user needs to hear (``report_prompt``). Refused while
-        a turn is in flight — the caller parks it and retries at the next
-        boundary — so it never talks over the user or a running answer.
-        """
+        """Render a report in the call language when the user has left the floor open."""
         if not self._report_floor(kwargs):
             return False
         from dodaios.realtime.report_prompt import report_update_prompt
 
-        language = str(kwargs.get("language") or self._language)
         prompt = report_update_prompt(
             text,
             report,
-            language=language,
+            language=self._conversation_language or str(kwargs.get("language") or self._language),
             kind=str(kwargs.get("spoken_kind") or "completion"),
         )
         return await self._submit_report(prompt, kwargs)
