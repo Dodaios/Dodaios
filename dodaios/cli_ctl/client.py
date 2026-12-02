@@ -1,10 +1,53 @@
 # dodaios/cli_ctl/client.py
-"""Thin httpx wrapper that speaks to a Jarvis server with the control key."""
+"""Thin httpx wrapper that speaks to a Jarvis server with the control key.
+
+The same program serves the person in their terminal and the assistant
+through its CLI tool (``dodaios.clis.tool``). The tool marks every program it
+starts with :data:`ASSISTANT_CALLER_ENV`. Under that mark the client refuses
+every route the app keeps from the assistant (``app_actions.catalog``):
+credentials, the control plane, the kill switches, the brain switch and the
+person's locks stay the person's. Without the mark nothing changes.
+"""
 from __future__ import annotations
 
-from typing import Any
+import os
+import re
+from typing import Any, Final
+from urllib.parse import unquote, urlsplit
 
 import httpx
+
+#: Set by the assistant's CLI tool in the environment of every program it starts.
+ASSISTANT_CALLER_ENV: Final = "DODAIOS_CLI_CALLER"
+#: The value that names the assistant as the caller.
+ASSISTANT: Final = "assistant"
+#: What the assistant is told when it reaches for such a route.
+KEPT_FROM_ASSISTANT: Final = (
+    "Only the person can do this, in the app or in their own terminal. "
+    "The assistant cannot reach this route."
+)
+_SLASHES: Final = re.compile(r"/{2,}")
+
+
+def for_assistant() -> bool:
+    """Whether this program was started by the assistant's CLI tool."""
+    return os.environ.get(ASSISTANT_CALLER_ENV, "").strip().lower() == ASSISTANT
+
+
+def route_path(path: str) -> str:
+    """The path the server routes ``path`` to: no query, decoded, single slashes, no end slash."""
+    found = urlsplit(path).path if "://" in path else path.split("?", 1)[0].split("#", 1)[0]
+    plain = _SLASHES.sub("/", "/" + unquote(found).lstrip("/"))
+    return plain.rstrip("/") or "/"
+
+
+def kept_from_assistant(path: str) -> bool:
+    """Whether the assistant is the caller and the app keeps ``path`` from it."""
+    if not for_assistant():
+        return False
+    from dodaios.app_actions.catalog import is_excluded
+
+    return is_excluded(route_path(path))
 
 
 class ApiError(Exception):
@@ -56,6 +99,9 @@ class JarvisClient:
         json: Any | None = None,
         timeout_s: float | None = None,
     ) -> Any:
+        if kept_from_assistant(path):
+            # Refused before anything is sent: the control key would let it through.
+            raise ApiError(KEPT_FROM_ASSISTANT, 403, payload=KEPT_FROM_ASSISTANT)
         try:
             request_kwargs: dict[str, Any] = {"params": params, "json": json}
             if timeout_s is not None:
