@@ -108,6 +108,7 @@
         "inspection": "Prüfebene",
         "bench": "Prüfstandhalle"
       },
+      "hint_aboard": "Du sitzt in der Werksbahn · W A S D oder E: an der nächsten Haltestelle aussteigen · Ziehen zum Umsehen · Tab für das Handgerät",
       "hint": "Klicken zum Umsehen · W A S D gehen · Umschalt laufen · V Ansicht wechseln · Tab für das Handgerät",
       "hint_looking": "W A S D gehen · Umschalt laufen · V Ansicht wechseln · Tab für das Handgerät · Esc gibt den Zeiger frei",
       "view_first": "Erste Person",
@@ -115,6 +116,8 @@
     },
     "prompt": {
       "alight": "An Halt {n} aussteigen",
+      "alight_next": "An Haltestelle {n} aussteigen",
+      "getting_off": "Du steigst an Haltestelle {n} aus …",
       "ride_down": "Weiterfahren, den Schacht hinab",
       "ride_up": "Weiterfahren, den Schacht hinauf",
       "board": "In die Bahn einsteigen",

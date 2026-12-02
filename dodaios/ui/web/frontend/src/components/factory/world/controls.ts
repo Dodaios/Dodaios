@@ -43,6 +43,8 @@ export class Controls {
     host.addEventListener("keydown", this.onKeyDown);
     host.addEventListener("keyup", this.onKeyUp);
     host.addEventListener("blur", this.onBlur);
+    window.addEventListener("keydown", this.onStrayKeyDown);
+    window.addEventListener("keyup", this.onStrayKeyUp);
     canvas.addEventListener("mousedown", this.onMouseDown);
     window.addEventListener("mouseup", this.onMouseUp);
     window.addEventListener("mousemove", this.onMouseMove);
@@ -114,6 +116,17 @@ export class Controls {
     this.held.delete(event.code);
   };
 
+  /** A key nobody has: the page body holds the keyboard. The world takes it and the keyboard. */
+  private readonly onStrayKeyDown = (event: KeyboardEvent): void => {
+    if (event.target !== document.body || !this.host.isConnected || this.host.getClientRects().length === 0) return;
+    this.host.focus({ preventScroll: true });
+    this.onKeyDown(event);
+  };
+
+  private readonly onStrayKeyUp = (event: KeyboardEvent): void => {
+    if (event.target === document.body) this.held.delete(event.code);
+  };
+
   private readonly onBlur = (): void => {
     this.held.clear();
   };
@@ -156,6 +169,8 @@ export class Controls {
     this.host.removeEventListener("keydown", this.onKeyDown);
     this.host.removeEventListener("keyup", this.onKeyUp);
     this.host.removeEventListener("blur", this.onBlur);
+    window.removeEventListener("keydown", this.onStrayKeyDown);
+    window.removeEventListener("keyup", this.onStrayKeyUp);
     this.canvas.removeEventListener("mousedown", this.onMouseDown);
     window.removeEventListener("mouseup", this.onMouseUp);
     window.removeEventListener("mousemove", this.onMouseMove);

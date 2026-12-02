@@ -108,6 +108,7 @@
         "inspection": "Nivel de inspección",
         "bench": "Sala del banco"
       },
+      "hint_aboard": "Vas en el tranvía de la fábrica · W A S D o E: bajar en la próxima parada · arrastra para mirar · Tab para el dispositivo",
       "hint": "Haz clic para mirar alrededor · W A S D para caminar · Mayús para correr · V para cambiar la vista · Tab para el terminal de mano",
       "hint_looking": "W A S D para caminar · Mayús para correr · V para cambiar la vista · Tab para el terminal de mano · Esc libera el puntero",
       "view_first": "Primera persona",
@@ -115,6 +116,8 @@
     },
     "prompt": {
       "alight": "Bajar en la parada {n}",
+      "alight_next": "Bajar en la parada {n}",
+      "getting_off": "Bajas en la parada {n} …",
       "ride_down": "Seguir, pozo abajo",
       "ride_up": "Seguir, pozo arriba",
       "board": "Subir al tranvía",
