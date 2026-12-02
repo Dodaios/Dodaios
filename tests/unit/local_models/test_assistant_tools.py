@@ -152,7 +152,8 @@ async def test_safe_reads_run_through_the_executor_on_the_fake_server() -> None:
 async def test_test_plan_tool_reports_per_role(monkeypatch) -> None:
     probes = []
 
-    async def probe(_self, provider, model, *, timeout_s):
+    async def probe(_self, provider, model, *, timeout_s, verify_reply):
+        assert verify_reply
         probes.append((provider, model))
         return SimpleNamespace(ok=True, error=None, latency_ms=1.0)
 
