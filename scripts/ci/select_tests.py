@@ -90,8 +90,10 @@ def _facade_paths(path: str) -> list[str]:
     found = _split_origins.origins_of(path)
     if path.startswith("dodaios/") and path.endswith(".py") and Path(path).name != "__init__.py":
         init = REPO_ROOT / Path(path).parent / "__init__.py"
-        if init.is_file() and "F401" in init.read_text(encoding="utf-8", errors="ignore"):
-            found.append((Path(path).parent / "__init__.py").as_posix())
+        if init.is_file():
+            init_text = init.read_text(encoding="utf-8", errors="ignore")
+            if "F401" in init_text or "__all__" in init_text:
+                found.append((Path(path).parent / "__init__.py").as_posix())
     return list(dict.fromkeys(found))
 
 
@@ -113,6 +115,9 @@ def _needles(path: str) -> list[str]:
         needles = [dotted, f"from {parent} import {leaf}" if parent else dotted]
         return needles
     needles = [path]
+    if "/i18n/locales/" in path and path.endswith(".json"):
+        needles.append("dodaios.i18n")
+        needles.append("i18n/locales")
     if len(stem) >= _MIN_STEM and stem not in {"index", "__init__", "README", "types"}:
         needles.append(stem)
     return needles
