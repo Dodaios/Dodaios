@@ -205,17 +205,18 @@ def build_families(
                     separate.append({"slot": slot, "surface": _slot_label(slot)})
         provider_ids = [spec.id for spec in family.specs]
         agent_ids = [_AGENT_ID_ALIASES.get(pid, pid) for pid in provider_ids]
+        own_spec = get_spec(family.id)
         payload.append(
             {
                 "id": family.id,
                 "label": family.label,
                 # The card whose brand mark stands for the company.
                 "logo_id": family.specs[0].id if family.id == LOCAL_FAMILY else (
-                    get_spec(family.id).id if get_spec(family.id) else family.specs[0].id
+                    own_spec.id if own_spec else family.specs[0].id
                 ),
                 "local": family.id == LOCAL_FAMILY,
                 "key_slot": primary,
-                "key_present": bool(primary) and present(primary),
+                "key_present": present(primary) if primary else False,
                 "separate_keys": separate,
                 "dashboard_url": _first(family, "dashboard_url", primary),
                 "signup_url": _first(family, "signup_url", None),
