@@ -293,6 +293,54 @@ async def test_a_usage_limit_puts_the_proposal_back(world: World, tmp_path: Path
     assert "holding" in summary["note"], "no second run right after a usage limit"
 
 
+async def test_a_coding_cli_that_keeps_failing_puts_the_proposal_back(
+    world: World, tmp_path: Path
+) -> None:
+    key = await ready(world, tmp_path, mode=2)
+
+    def crashed(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.say(
+            sid,
+            turn,
+            "",
+            status="error",
+            error="The process that ran this agent stopped unexpectedly.",
+        )
+
+    world.thread.script = [crashed] * 6
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "stopped", "the agent never got to work: not a failure"
+    assert "the coding CLI kept failing" in run.note
+    assert world.store.proposals()[0].state == "proposed"
+    assert world.store.lessons(key) == [], "a crashing CLI teaches nothing about the work"
+    page = await world.folio.overview()
+    level = next(p for p in page["projects"] if p["key"] == key)["level"]
+    assert level["settled"] == 0, "a held run does not count for the level"
+
+
+async def test_a_crash_between_turns_that_changed_something_is_not_a_standstill(
+    world: World, tmp_path: Path
+) -> None:
+    await ready(world, tmp_path, mode=2)
+
+    def crashed(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.say(
+            sid,
+            turn,
+            "",
+            status="error",
+            error="The process that ran this agent stopped unexpectedly.",
+        )
+
+    world.thread.script = [crashed, build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "review" and run.data["nudges"] == 1
+
+
 async def test_no_free_seat_starts_nothing(world: World, tmp_path: Path) -> None:
     await ready(world, tmp_path, mode=2)
     world.seat = None
