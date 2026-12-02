@@ -168,6 +168,22 @@
     "fallback": "An error occurred."
   },
   "speech": {
+    "launch_created": "The new agent was created.",
+    "launch_delivery_unconfirmed": "The agent was created. I couldn’t confirm that it received the task.",
+    "launch_confirm": "Do you want me to start the requested agent?",
+    "launch_clarify": "The launcher needs more information. Which project or agent setup should I use?",
+    "agent_status_unavailable": "I couldn’t verify the coding agents’ current status.",
+    "agent_status_empty": "There are no open coding agents.",
+    "agent_status_counts": "{busy} working, {waiting} waiting for input, {attention} needing attention, and {idle} idle.",
+    "agent_state": {
+      "needs_help": "The {name} agent needs your input or attention.",
+      "busy": "The {name} agent is working.",
+      "needs_input": "The {name} agent is waiting for input.",
+      "idle": "The {name} agent is idle.",
+      "needs_attention": "The {name} agent needs attention.",
+      "empty": "The {name} agent has no task."
+    },
+    "launch_unconfirmed": "I haven’t received confirmation that the requested agent started.",
     "brain_unavailable": "Sorry — I can't reach any of my language models right now. Please check whether your providers still have credit.",
     "stt_unavailable": "Sorry, I didn't catch that just now. Could you say it again?",
     "realtime_unavailable": "Voice cannot start right now: no realtime voice provider is ready. Check the voice provider under API Keys.",

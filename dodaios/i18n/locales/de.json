@@ -168,6 +168,22 @@
     "fallback": "Es trat ein Fehler auf."
   },
   "speech": {
+    "launch_created": "Der neue Agent wurde gestartet.",
+    "launch_delivery_unconfirmed": "Der Agent wurde angelegt. Ich konnte die Übergabe der Aufgabe nicht bestätigen.",
+    "launch_confirm": "Soll ich den gewünschten Agenten starten?",
+    "launch_clarify": "Zum Starten fehlen noch Angaben. Welches Projekt oder welche Agenteneinstellung soll ich verwenden?",
+    "agent_status_unavailable": "Ich konnte den aktuellen Stand der Coding-Agenten nicht prüfen.",
+    "agent_status_empty": "Es sind keine Coding-Agenten geöffnet.",
+    "agent_status_counts": "{busy} arbeiten, {waiting} warten auf Eingabe, {attention} brauchen Aufmerksamkeit und {idle} sind frei.",
+    "agent_state": {
+      "needs_help": "{name} braucht eine Eingabe oder deine Aufmerksamkeit.",
+      "busy": "{name} arbeitet.",
+      "needs_input": "{name} wartet auf eine Eingabe.",
+      "idle": "{name} ist frei.",
+      "needs_attention": "{name} braucht Aufmerksamkeit.",
+      "empty": "{name} hat keine Aufgabe."
+    },
+    "launch_unconfirmed": "Mir fehlt die Bestätigung, dass der angeforderte Agent gestartet ist.",
     "brain_unavailable": "Entschuldige — ich erreiche gerade keines meiner Sprachmodelle. Bitte prüf kurz, ob bei den Anbietern noch Guthaben ist.",
     "stt_unavailable": "Entschuldige, ich habe dich akustisch gerade nicht verstanden. Sag es bitte noch einmal.",
     "realtime_unavailable": "Die Sprachverbindung kann gerade nicht starten: Kein Realtime-Sprachanbieter ist bereit. Prüfe den Sprachanbieter in den API-Keys in der Seitenleiste.",

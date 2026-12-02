@@ -17,6 +17,27 @@ def runtime(tmp_path):
     ledger.close()
 
 
+@pytest.mark.parametrize("request_text", ["All right, hang up.", "Okay, great. Hang up."])
+async def test_prefaced_hangup_still_needs_a_separate_confirmed_receipt(runtime, request_text):
+    questions = []
+
+    async def ask(question):
+        questions.append(question)
+
+    runtime.ask_hangup = ask
+    runtime.user_text = request_text
+    first = await runtime.execute("request-close", "end_call", {}, runtime.revision)
+    assert first.get("confirmation_required") and questions == [first["question"]]
+    assert not runtime.end_requested
+
+    runtime.revision += 1
+    runtime.user_text = "Yep."
+    second = await runtime.execute("confirm-close", "end_call", {}, runtime.revision)
+    assert second["status"] == "closing_voice" and runtime.end_requested
+    receipt = runtime.ledger.operation("call", "confirm-close")
+    assert receipt["success"] and receipt["status"] == second["status"]
+
+
 async def test_internal_message_is_an_effect_even_when_permission_tier_is_safe(runtime):
     runtime.revision = 2
     args = {"name": "message_agent", "arguments_json": '{"target":"Alpha","message":"Hi"}'}

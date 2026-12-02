@@ -168,6 +168,22 @@
     "fallback": "Se produjo un error."
   },
   "speech": {
+    "launch_created": "Se ha creado el nuevo agente.",
+    "launch_delivery_unconfirmed": "Se ha creado el agente. No he podido confirmar que haya recibido la tarea.",
+    "launch_confirm": "¿Quieres que inicie el agente que has pedido?",
+    "launch_clarify": "Faltan datos para iniciar el agente. ¿Qué proyecto o configuración debo usar?",
+    "agent_status_unavailable": "No he podido verificar el estado de los agentes de programación.",
+    "agent_status_empty": "No hay agentes de programación abiertos.",
+    "agent_status_counts": "{busy} trabajando, {waiting} esperando una respuesta, {attention} requieren atención y {idle} están libres.",
+    "agent_state": {
+      "needs_help": "El agente {name} necesita una respuesta o tu atención.",
+      "busy": "El agente {name} está trabajando.",
+      "needs_input": "El agente {name} espera una respuesta.",
+      "idle": "El agente {name} está libre.",
+      "needs_attention": "El agente {name} necesita atención.",
+      "empty": "El agente {name} no tiene ninguna tarea."
+    },
+    "launch_unconfirmed": "Aún no tengo confirmación de que el agente solicitado se haya iniciado.",
     "brain_unavailable": "Lo siento — ahora mismo no puedo acceder a ninguno de mis modelos de lenguaje. Comprueba si tus proveedores aún tienen crédito.",
     "stt_unavailable": "Perdona, no te he entendido bien ahora mismo. ¿Puedes repetirlo, por favor?",
     "realtime_unavailable": "La voz no puede iniciarse ahora mismo: ningún proveedor de voz en tiempo real está listo. Revisa el proveedor de voz en Claves API.",
