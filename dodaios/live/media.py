@@ -1,8 +1,33 @@
 """Ephemeral browser media measurements; never transcripts or stored usage."""
 
-from typing import Annotated, Literal
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
+
+if TYPE_CHECKING:
+    from dodaios.live.session import LiveVoiceSession
+
+
+async def handle_device_report(session: LiveVoiceSession, message: dict) -> bool:
+    """Consume optional device telemetry without treating it as call input."""
+    if message.get("type") == "startup_timing":
+        if session._startup_timing is not None:
+            session._startup_timing.browser(message.get("marks_ms"))
+        return True
+    if message.get("type") == "playback_marker_snapshot":
+        session._playback_marker.reply(message)
+        return True
+    if message.get("type") == "media_levels":
+        try:
+            await session._receive_media_levels(message)
+        except Exception:  # broad-except: optional browser feedback must not end speech
+            logging.getLogger(__name__).warning("Browser media feedback failed", exc_info=True)
+        return True
+    return False
+
 
 Level = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
 

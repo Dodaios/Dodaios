@@ -47,6 +47,8 @@ async def receive_events(session: LiveVoiceSession) -> None:
                     arrival = AudioArrivalTiming()
                     continue
                 arrival.observe(event, before_read, time.monotonic())
+                if session._output_transport() == "timed_pcm":
+                    session._playback_marker.observe(event)
                 session._note_startup_event(event)
                 kind = event.get("type")
                 if kind == "session.output_transcript.delta":

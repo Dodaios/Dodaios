@@ -11,6 +11,7 @@ import { requestConnect } from "./connectBudget";
 import { mintWsTicket } from "./ws";
 import { beginSpeechPlayback, clearSpeechPlayback, setTimedSpeechSession, spokenWordEnd, updateSpeechPlayback } from "./speechPlayback";
 import { audibleContextTime, DevicePlaybackTimeline, type AudioInterval, type RenderedAudioInterval } from "./playbackTimeline";
+import { LivePlaybackMarker } from "./livePlaybackMarker";
 import { TimedAudioFrame, TimedTextFrame, TimedSpeechTracker } from "./timedSpeech";
 import { acquireRealtimeAudio, releaseRealtimeAudio, type PreparedRealtimeAudio } from "./realtimeAudioPreparation";
 import { translate } from "@/i18n";
@@ -277,6 +278,7 @@ export function browserRealtimeSupportIssue(): BrowserRealtimeSupportIssue | nul
 }
 
 type BrowserSpeechHandlers = {
+  onPlayback?: (active: boolean) => void;
   onStart?: () => void;
   onFinish: (outcome: BrowserSpeechOutcome) => void;
 };
@@ -293,6 +295,7 @@ export class BrowserSpeechFallback {
   private generation = 0;
   private active = false;
   private finishCancelled: (() => void) | null = null;
+  private observePlayback?: (active: boolean) => void;
   private playbackId: number | null = null;
 
   constructor(
@@ -329,12 +332,15 @@ export class BrowserSpeechFallback {
     const utterance = this.createUtterance(text);
     const playbackId = beginSpeechPlayback(text);
     this.playbackId = playbackId;
+    this.observePlayback = handlers.onPlayback;
     let settled = false;
     let playing = false;
     const finish = (outcome: BrowserSpeechOutcome) => {
       if (settled || generation !== this.generation) return;
       settled = true;
       this.active = false;
+      this.observePlayback?.(false);
+      this.observePlayback = undefined;
       this.finishCancelled = null;
       if (outcome === "ended" && utterance.volume > 0) {
         updateSpeechPlayback(playbackId, "ended", text.length);
@@ -349,6 +355,7 @@ export class BrowserSpeechFallback {
     utterance.onstart = () => {
       if (settled || generation !== this.generation) return;
       playing = true;
+      this.observePlayback?.(utterance.volume > 0);
       updateSpeechPlayback(playbackId, "playing");
       handlers.onStart?.();
     };
@@ -362,11 +369,13 @@ export class BrowserSpeechFallback {
     utterance.onpause = () => {
       if (settled || generation !== this.generation) return;
       playing = false;
+      this.observePlayback?.(false);
       updateSpeechPlayback(playbackId, "paused");
     };
     utterance.onresume = () => {
       if (settled || generation !== this.generation) return;
       playing = true;
+      this.observePlayback?.(utterance.volume > 0);
       updateSpeechPlayback(playbackId, "playing");
     };
     utterance.onend = () => finish("ended");
@@ -384,6 +393,8 @@ export class BrowserSpeechFallback {
   cancel(notify = false): void {
     const wasActive = this.active;
     if (notify) this.finishCancelled?.();
+    this.observePlayback?.(false);
+    this.observePlayback = undefined;
     this.finishCancelled = null;
     this.generation += 1;
     if (this.playbackId !== null) updateSpeechPlayback(this.playbackId, "cancelled");
@@ -516,6 +527,7 @@ export class RealtimeAudioClient {
   private listeningCueConsumed = false;
   private stopListeningCue: (() => void) | null = null;
   private timedOutput = false;
+  private marker = new LivePlaybackMarker();
   private timedEpoch = 0;
   private playbackGeneration = 0;
   private lastTimedAudioEnd = -1;
@@ -716,6 +728,7 @@ export class RealtimeAudioClient {
   }
 
   private async open(): Promise<void> {
+    this.marker = new LivePlaybackMarker();
     const localStartupAbort = new AbortController();
     this.localStartupAbort = localStartupAbort;
     const markLocalStartup = (phase: string) => {
@@ -838,6 +851,7 @@ export class RealtimeAudioClient {
           if (!this.ctx || this.outputMuted || event.data.generation !== this.playbackGeneration) return;
           this.deviceTimeline.rendered(event.data.spans as RenderedAudioInterval[]);
           if (this.ctx.state !== "suspended" && this.ctx.state !== "closed") {
+            if (this.timedOutput && event.data.played) this.marker.rendered(event.data.played, this.ctx);
             this.speechTimeline.played(this.deviceTimeline.advance(audibleContextTime(this.ctx)));
           }
           return;
@@ -1006,6 +1020,10 @@ export class RealtimeAudioClient {
           return;
         }
         const type = typeof message.type === "string" ? message.type : "unknown";
+        if (type === "playback_marker_request" && this.timedOutput && typeof message.token === "string") {
+          socket.send(JSON.stringify({ type: "playback_marker_snapshot", token: message.token, ...this.marker.snapshot() }));
+          return;
+        }
         if (["provider_error", "audio_failed", "audio_closed", "reconnecting", "error_spoken", "tts_start", "tts_browser_fallback"].includes(type)) {
           this.ringback?.stop();
         }
@@ -1294,7 +1312,8 @@ export class RealtimeAudioClient {
     if (!this.playbackResampler) this.setOutputRate(24_000);
     const converted = this.playbackResampler?.process(pcm) ?? pcm;
     if (converted.byteLength === 0) return;
-    this.playbackNode?.port.postMessage({ type: "pcm", data: converted, ...timing }, [converted]);
+    const packet = this.timedOutput && this.ctx ? this.marker.arrive(converted.byteLength * 500 / this.ctx.sampleRate) : undefined;
+    this.playbackNode?.port.postMessage({ type: "pcm", data: converted, packet, ...timing }, [converted]);
     this.lastPcmAt = performance.now();
     if (!this.options.browserAudio) this.cb.onAudio?.();
   }
@@ -1317,6 +1336,9 @@ export class RealtimeAudioClient {
     const volume = this.outputVolume;
     this.browserSpeech.speak(text, language, volume, {
       onStart: () => this.cb.onAudio?.(),
+      onPlayback: active => {
+        if (this.timedOutput) this.marker.speech(active);
+      },
       onFinish: (outcome) => {
         if (outcome !== "ended") {
           this.cb.onStatus?.(`tts_browser_${outcome}`, { ...message, outcome });

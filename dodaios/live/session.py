@@ -12,13 +12,15 @@ import time
 from typing import Any, Literal
 from uuid import uuid4
 
-from dodaios.live.announcements import settle_call_playback
 from dodaios.core.live_config import LiveConfig
 from dodaios.core.paths import user_data_dir
 from dodaios.core.protocols import ContinuousVoiceStart, VoiceStartError
 from dodaios.core.runtime_refs import get_supervisor_tool_gateway
 from dodaios.core.turn_language import resolve_output_language
+from dodaios.live.announcements import settle_call_playback
 from dodaios.live.identity import _identity
+from dodaios.live.media import handle_device_report
+from dodaios.live.playback_marker import PlaybackMarker
 from dodaios.live.state import LiveLedger, TranscriptFragment
 from dodaios.live.tasks import BackgroundTask, report_prompt
 from dodaios.live.timing import StartupTimings
@@ -111,6 +113,7 @@ class LiveVoiceSession:
         self.session_id = session_id
         self._send_binary = send_binary
         self._send_json = send_json
+        self._playback_marker = PlaybackMarker(send_json)
         self._provider = providers[0]
         self._config = config
         self._bus = bus
@@ -710,15 +713,7 @@ class LiveVoiceSession:
         if self._closing:
             return
         kind = message.get("type")
-        if kind == "startup_timing":
-            if self._startup_timing is not None:
-                self._startup_timing.browser(message.get("marks_ms"))
-            return
-        if kind == "media_levels":
-            try:
-                await self._receive_media_levels(message)
-            except Exception:  # noqa: BLE001 — optional UI feedback must not end speech
-                log.warning("Browser media feedback failed; voice remains connected", exc_info=True)
+        if await handle_device_report(self, message):
             return
         if kind == "reconnect_offer" and self._offer_future is not None:
             if message.get("request_id") == self._offer_request and not self._offer_future.done():
