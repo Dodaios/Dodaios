@@ -77,7 +77,7 @@
   max-height: min(300px, calc(100vh - 20rem));
 }
 
-/* While a call is active, give the composer pill frosted translucency so the
+/* While a call is active, give the composer shell frosted translucency so the
    fluid aurora behind the seam catches cleanly across its upper edge. */
 .call-dock[data-call-active="true"] .composer-pill {
   position: relative;
@@ -89,6 +89,11 @@
   box-shadow:
     0 1px 0 inset rgb(var(--call-aurora-cyan-rgb) / var(--call-rim-highlight-alpha)),
     0 10px 32px -14px rgb(var(--call-aurora-sapphire-rgb) / var(--call-composer-shadow-alpha));
+}
+
+.call-dock[data-call-active="true"] .composer-chat-card {
+  background-color: hsl(var(--card) / var(--call-composer-glass-alpha));
+  border-color: hsl(var(--border-strong) / 0.7);
 }
 
 .call-accent-ink {
@@ -178,7 +183,8 @@
 
 @media (prefers-reduced-transparency: reduce) {
   .call-window,
-  .call-dock[data-call-active="true"] .composer-pill {
+  .call-dock[data-call-active="true"] .composer-pill,
+  .call-dock[data-call-active="true"] .composer-chat-card {
     background-color: hsl(var(--card));
     -webkit-backdrop-filter: none;
     backdrop-filter: none;

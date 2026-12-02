@@ -1,81 +1,125 @@
-/* The front page's composer: a pill at one line, a rounded card once tall.
-   At rest "+" and the stance glyph sit left of the box, the brain, the
-   microphone and the round action right of it, all on one row. Tall, the box
-   spans the full width on top and the two button groups drop to a row under
-   it. The card keeps its 28px corners in both shapes; at one line (about
-   56px high) that already reads as a full pill. */
+/* The Dodaios chat composer (surface === "jarvis"): a double-bezel,
+   two-row rounded card. The text box spans the full width on top; below it,
+   "+" and the model/effort pickers sit on the left, and the labelled
+   permission stance, microphone and round voice/send action sit on the right. */
 
-/* The pill measures its own width: in a narrow chat column there is no room
-   for the box between the two button groups, so it is tall from the start. */
+/* Outer concentric bezel (4px recessed moat around the inner card). */
 .composer-pill {
   container-type: inline-size;
+  padding: 4px;
+  border-radius: 22px;
+  border: 1px solid hsl(var(--border) / 0.85);
+  background-color: hsl(var(--secondary) / 0.72);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
-.composer-pill-grid {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "lead main trail";
-  align-items: center;
-  column-gap: 2px;
+.composer-pill:focus-within {
+  border-color: hsl(var(--border-strong) / 0.9);
 }
 
-/* Tall: the box on top, the two groups under it. The right group may
-   shrink (the model name truncates) so the row never overflows. */
-.composer-pill-grid[data-tall="true"] {
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-areas:
-    "main main"
-    "lead trail";
-  row-gap: 4px;
+.dark .composer-pill {
+  border-color: hsl(var(--border) / 0.65);
+  background-color: hsl(var(--sidebar));
 }
 
-@container (max-width: 560px) {
-  .composer-pill-grid {
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas:
-      "main main"
-      "lead trail";
-    row-gap: 4px;
-  }
-
-  .composer-pill-main {
-    padding: 4px 4px 0;
-  }
+.dark .composer-pill:focus-within {
+  border-color: hsl(var(--border-strong) / 0.75);
 }
 
-.composer-pill-lead {
-  grid-area: lead;
+/* Inner elevated card: concentric radius (22px - 4px = 18px) with a soft
+   top-edge rim highlight so it reads as a distinct instrument on dark ground. */
+.composer-chat-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  border: 1px solid hsl(var(--border-strong) / 0.6);
+  background-color: hsl(var(--card));
+  box-shadow: 0 1px 2px rgb(var(--scrim-rgb) / 0.06);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.composer-pill:focus-within .composer-chat-card {
+  border-color: hsl(var(--border-strong));
+}
+
+.dark .composer-chat-card {
+  border-color: hsl(var(--border-strong) / 0.7);
+  box-shadow:
+    0 1px 0 inset rgb(var(--sheen-rgb) / 0.08),
+    0 6px 18px -10px rgb(var(--scrim-rgb) / 0.5);
+}
+
+.dark .composer-pill:focus-within .composer-chat-card {
+  border-color: hsl(var(--border-strong));
+  box-shadow:
+    0 1px 0 inset rgb(var(--sheen-rgb) / 0.11),
+    0 8px 22px -10px rgb(var(--scrim-rgb) / 0.55);
+}
+
+.composer-chat-attachments {
+  padding: 10px 12px 0;
+}
+
+.composer-chat-main {
+  min-width: 0;
+}
+
+/* Full-width text box on top; grows up to 40vh / 360px, then scrolls. */
+.composer-pill-field {
+  min-height: 40px;
+  max-height: min(40vh, 360px);
+  overflow-y: auto;
+  padding: 12px 14px 4px;
+}
+
+.composer-chat-bar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 8px 8px;
+}
+
+.composer-chat-lead {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
   gap: 2px;
 }
 
-.composer-pill-main {
-  grid-area: main;
+.composer-chat-brain {
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
+  overflow: hidden;
 }
 
-.composer-pill-grid[data-tall="true"] .composer-pill-main {
-  padding: 4px 4px 0;
-}
-
-.composer-pill-trail {
-  grid-area: trail;
+.composer-chat-trail {
   display: flex;
-  min-width: 0;
   align-items: center;
   justify-content: flex-end;
-  gap: 2px;
+  min-width: 0;
+  flex: 0 0 auto;
+  gap: 4px;
 }
 
-/* The model's name gives way first when the row is short: it truncates,
-   and in a very narrow column only the provider's mark stays. */
-.composer-pill-trail [data-testid="composer-model"] {
+.composer-chat-lead [data-testid="composer-model"],
+.composer-chat-trail [data-testid="composer-permission"] {
   min-width: 0;
 }
 
-@container (max-width: 400px) {
-  .composer-pill-trail [data-testid="composer-model"] > span.truncate {
+/* Narrow columns: hide the permission label first, then the model name, so
+   the bottom toolbar stays on one line without clipping the right action. */
+@container (max-width: 520px) {
+  .composer-chat-trail [data-testid="composer-permission"] {
+    padding-inline: 6px;
+    gap: 2px;
+  }
+
+  .composer-chat-trail [data-testid="composer-permission"] > span.truncate {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -85,14 +129,25 @@
   }
 }
 
-/* The box grows with the words up to a third of the window, then scrolls. */
-.composer-pill-field {
-  max-height: min(40vh, 360px);
-  overflow-y: auto;
+@container (max-width: 390px) {
+  .composer-chat-lead [data-testid="composer-model"] > span.truncate {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
 }
 
-/* The round controls in the pill are 36px, like the round action. */
-.composer-pill [data-testid="composer-add"] {
-  height: 2.25rem;
-  width: 2.25rem;
+/* Ultra-narrow panes: let the toolbar wrap cleanly instead of overlapping. */
+@container (max-width: 300px) {
+  .composer-chat-bar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .composer-chat-trail {
+    margin-left: auto;
+  }
 }
