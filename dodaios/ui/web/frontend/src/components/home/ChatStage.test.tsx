@@ -685,6 +685,19 @@ describe("ChatStage (agent chat)", () => {
     await waitFor(() => expect(setPlan).toHaveBeenCalledWith(false));
   });
 
+  it("leaves Plan only once the seat's ladder has arrived", async () => {
+    // #2103: leaving Plan before the catalog sent a mode the Jarvis ladder
+    // refuses, and that refusal then failed every message.
+    const setPlan = vi.fn(async () => {});
+    const bare = { ...CATALOG, providers: CATALOG.providers.map((p) => ({ ...p, permission_modes: [] })) };
+    useAgentChatStore.setState((s) => ({ setPlan, catalog: bare, draft: { ...s.draft, permissionMode: "plan" } }) as never);
+    render(<ChatStage />);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(setPlan).not.toHaveBeenCalled();
+    act(() => useAgentChatStore.setState({ catalog: CATALOG }));
+    await waitFor(() => expect(setPlan).toHaveBeenCalledWith(false));
+  });
+
   it("accepts a prompt through the current rich text composer", () => {
     render(<ChatStage />);
     const box = screen.getByRole("textbox");

@@ -530,7 +530,8 @@ def _sanitize_for_gemini(schema: dict[str, Any]) -> dict[str, Any]:
     ``properties`` the keys are property NAMES a tool author chose, and
     judging those against the allow-list would delete the parameters
     themselves. Values that are data rather than schemas (``example``,
-    ``default``, ``enum``) are passed through untouched.
+    ``default``) are passed through untouched; ``enum`` is rewritten into the
+    string-only form Gemini accepts (:func:`_gemini_enum`).
 
     Exclusive numeric bounds (``exclusiveMinimum``/``exclusiveMaximum`` from
     Pydantic ``Field(gt=...)``/``Field(lt=...)``) are first converted to the
@@ -562,8 +563,64 @@ def _sanitize_for_gemini(schema: dict[str, Any]) -> dict[str, Any]:
             out[k] = _gemini_single_type(v)
         else:
             out[k] = v
+    if "enum" in out:
+        out = _gemini_enum(out)
     if out.get("type") == "array" and not _gemini_schema_is_typed(out.get("items")):
         out["items"] = _gemini_array_items(schema)
+    return out
+
+
+def _enum_text(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _enum_type(members: list[Any]) -> str:
+    """The JSON type an untyped ``enum`` implies from its members."""
+    if members and all(isinstance(m, int) and not isinstance(m, bool) for m in members):
+        return "integer"
+    if members and all(isinstance(m, (int, float)) and not isinstance(m, bool) for m in members):
+        return "number"
+    if members and all(isinstance(m, bool) for m in members):
+        return "boolean"
+    return "string"
+
+
+def _gemini_enum(schema: dict[str, Any]) -> dict[str, Any]:
+    """Rewrite one schema node's ``enum`` into the form Gemini accepts.
+
+    Gemini takes ``enum`` only on ``type: string``, and google-genai types its
+    members as ``list[str]``. A tool with an integer enum (the clip tool's
+    ``fps``: 24, 30, 60) failed the WHOLE GenerateContentConfig with three
+    ``string_type`` errors, so the brain answered nothing at all (#2103); a
+    stringified enum on an integer type is refused by the API instead
+    ("enum: only allowed for STRING type").
+
+    A string node keeps its members, written as strings. Any other type keeps
+    its type, so the tool still receives the number it expects, and the
+    allowed values move into the description, where the model still reads
+    them. An untyped node takes the type its members imply. A ``null``
+    member becomes the ``nullable`` flag. Returns a shallow copy.
+    """
+    values = schema.get("enum")
+    if not isinstance(values, (list, tuple)):
+        return schema
+    out = dict(schema)
+    members = [m for m in values if m is not None]
+    if len(members) < len(values):
+        out["nullable"] = True
+    kind = out.get("type")
+    if not isinstance(kind, str) or not kind.strip():
+        kind = _enum_type(members)
+        if not (out.get("anyOf") or out.get("any_of")):
+            out["type"] = kind
+    if kind.strip().lower() == "string" and members:
+        out["enum"] = [_enum_text(m) for m in members]
+        return out
+    out.pop("enum")
+    if members:
+        note = "One of: " + ", ".join(_enum_text(m) for m in members) + "."
+        description = str(out.get("description") or "").strip()
+        out["description"] = f"{description} {note}" if description else note
     return out
 
 
