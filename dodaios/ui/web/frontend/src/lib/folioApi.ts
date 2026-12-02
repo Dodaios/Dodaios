@@ -123,8 +123,13 @@ export interface FolioPullRequest {
   number: number;
   url: string;
   draft: boolean;
-  /** The checks' state in the backend's own word; "" when there are none. */
+  /** What the checks on the head commit say: passing | failing | running | pending | none.
+   *  Only "passing" is a pass; older runs may still carry another word. */
   checks: string;
+  /** The commit the checks ran on (12 characters). */
+  checked?: string;
+  /** Where a click on the checks goes: the failing or running run first. */
+  checks_url?: string;
 }
 
 export interface FolioJournalLine {
@@ -456,7 +461,17 @@ function normalizeRun(raw: Partial<FolioRun>): FolioRun {
     stage: (text(raw.stage) || "worktree") as RunStage,
     branch: text(raw.branch),
     host: raw.host === "github" ? "github" : "local",
-    pr: pr ? { number: count(pr.number), url: text(pr.url), draft: Boolean(pr.draft), checks: text(pr.checks) } : null,
+    pr: pr
+      ? {
+          number: count(pr.number),
+          url: text(pr.url),
+          draft: Boolean(pr.draft),
+          checks: text(pr.checks),
+          // Older runs carry neither: left out, not filled in.
+          ...(pr.checked ? { checked: text(pr.checked) } : {}),
+          ...(pr.checks_url ? { checks_url: text(pr.checks_url) } : {}),
+        }
+      : null,
     thread: text(raw.thread),
     provider: text(raw.provider),
     nudges: count(raw.nudges),

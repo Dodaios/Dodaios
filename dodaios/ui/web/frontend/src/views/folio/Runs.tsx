@@ -173,6 +173,7 @@ export function ReviewDetail({ run, title, actions, locale }: { run: FolioRun; t
   const error = actions.error(keys.approve) || actions.error(keys.changes) || actions.error(keys.reject);
   const local = run.host === "local";
   const link = run.pr && /^https?:\/\//.test(run.pr.url) ? run.pr.url : "";
+  const checksLink = run.pr?.checks_url && /^https?:\/\//.test(run.pr.checks_url) ? run.pr.checks_url : "";
   const objects = run.critic.verdict === "object";
 
   const sendChanges = async () => {
@@ -198,7 +199,15 @@ export function ReviewDetail({ run, title, actions, locale }: { run: FolioRun; t
               <span className="font-medium text-foreground">{fill(t("folio.pr.link"), { number: run.pr.number })}</span>
             )}
             <span data-testid="folio-pr-draft">{t(run.pr.draft ? "folio.pr.draft" : "folio.pr.ready")}</span>
-            {run.pr.checks && <span>{fill(t("folio.pr.checks"), { checks: word(t, "pr.check", run.pr.checks) })}</span>}
+            {run.pr.checks &&
+              (checksLink ? (
+                <a href={checksLink} target="_blank" rel="noreferrer" className={TEXT_LINK} data-testid="folio-pr-checks">
+                  {fill(t("folio.pr.checks"), { checks: word(t, "pr.check", run.pr.checks) })}
+                  <ArrowUpRight aria-hidden="true" />
+                </a>
+              ) : (
+                <span data-testid="folio-pr-checks">{fill(t("folio.pr.checks"), { checks: word(t, "pr.check", run.pr.checks) })}</span>
+              ))}
           </p>
         ) : (
           local && (
