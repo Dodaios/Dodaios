@@ -118,4 +118,4 @@ export function DetailHead({
 }
 
 /** The reading pane's column: a reading measure, generous space between parts. */
-export const PANE = "mx-auto flex w-full max-w-[760px] flex-col gap-8 px-8 py-6";
+export const PANE = "mx-auto flex w-full max-w-[880px] flex-col gap-8 px-8 py-6 [container-type:inline-size]";

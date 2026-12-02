@@ -17,6 +17,7 @@ import { aboveLevel, folioApi, type FolioProject, type FolioProposal } from "@/l
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { Block, CODE_BOX, DetailHead, ErrorLine, PANE, TextLink, joinFacts } from "./parts";
+import { BuildPath, ExperimentFlow, GlanceBand } from "./visual";
 import { waitsForSeal, word } from "./words";
 
 export function ProposalDetail({
@@ -24,11 +25,14 @@ export function ProposalDetail({
   project,
   actions,
   locale,
+  agent = "",
 }: {
   proposal: FolioProposal;
   project: FolioProject;
   actions: FolioActions;
   locale: string;
+  /** The coding agent that would build it, as the status names it; empty when none is known yet. */
+  agent?: string;
 }) {
   const t = useT();
   const [promptOpen, setPromptOpen] = useState(false);
@@ -53,9 +57,6 @@ export function ProposalDetail({
       <DetailHead
         facts={joinFacts([
           word(t, "kind", proposal.kind),
-          word(t, "size", proposal.size),
-          fill(t("folio.proposal.level"), { level: proposal.level }),
-          word(t, "source", proposal.source),
           proposal.created_ms > 0 && fill(t("folio.proposal.written"), { when: relativeTime(proposal.created_ms, locale) }),
         ])}
         title={proposal.title}
@@ -109,28 +110,23 @@ export function ProposalDetail({
         {error && <ErrorLine>{error}</ErrorLine>}
       </DetailHead>
 
+      <GlanceBand proposal={proposal} project={project} />
+
       {proposal.why && (
         <Block title={t("folio.proposal.why")}>
-          <p>{proposal.why}</p>
+          <p className="text-foreground">{proposal.why}</p>
         </Block>
       )}
 
-      {(proposal.hypothesis || proposal.measure) && (
-        <Block title={t("folio.proposal.hypothesis")} testid="folio-hypothesis">
-          {proposal.hypothesis && <p className="text-foreground">{proposal.hypothesis}</p>}
-          {proposal.measure && (
-            <p className="mt-2">
-              <span className="font-medium text-foreground">{t("folio.proposal.measure")}:</span> {proposal.measure}
-            </p>
-          )}
-        </Block>
-      )}
+      <ExperimentFlow proposal={proposal} />
 
       {proposal.objection && (
         <Block title={t("folio.proposal.objection")} tone="warning" testid="folio-objection" aria-label={t("folio.proposal.objection")}>
           <p>{proposal.objection}</p>
         </Block>
       )}
+
+      {!queued && <BuildPath mode={project.mode} agent={agent} local={project.host === "local"} />}
 
       {proposal.evidence.length > 0 && (
         <Block title={t("folio.proposal.evidence")}>

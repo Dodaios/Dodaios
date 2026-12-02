@@ -279,6 +279,7 @@ function runs(now: number): FolioRun[] {
     host: "github" as const,
     pr: null,
     provider: "pilot",
+    agent_id: "codex",
     nudges: 0,
     tests: "",
     changed: [] as string[],

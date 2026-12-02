@@ -147,6 +147,8 @@ export interface FolioRun {
   /** The coding agent's chat session; "" when there is none to open. */
   thread: string;
   provider: string;
+  /** The coding CLI's id ("codex", "claude-code"), for its mark; empty on runs from before it was sent. */
+  agent_id: string;
   /** How often the assistant had to push the agent on. */
   nudges: number;
   tests: string;
@@ -459,6 +461,7 @@ function normalizeRun(raw: Partial<FolioRun>): FolioRun {
     pr: pr ? { number: count(pr.number), url: text(pr.url), draft: Boolean(pr.draft), checks: text(pr.checks) } : null,
     thread: text(raw.thread),
     provider: text(raw.provider),
+    agent_id: text(raw.agent_id),
     nudges: count(raw.nudges),
     tests: text(raw.tests),
     changed: list<unknown>(raw.changed).map(text).filter(Boolean),
