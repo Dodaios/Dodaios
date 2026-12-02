@@ -16,7 +16,7 @@ from dodaios.core.live_config import LiveConfig
 from dodaios.core.paths import user_data_dir
 from dodaios.core.protocols import ContinuousVoiceStart, VoiceStartError
 from dodaios.core.runtime_refs import get_supervisor_tool_gateway
-from dodaios.core.turn_language import resolve_output_language
+from dodaios.core.turn_language import resolve_conversation_language
 from dodaios.live.announcements import settle_call_playback
 from dodaios.live.identity import _identity
 from dodaios.live.media import handle_device_report
@@ -211,8 +211,6 @@ class LiveVoiceSession:
         self._report_response_id = ""
         self._report_timeout: asyncio.TimerHandle | None = None
         self._end_reported = False
-        from dodaios.core.turn_language import resolve_conversation_language  # noqa: PLC0415
-
         pin = getattr(config.brain, "reply_language", "auto")
         self._language = resolve_conversation_language(pin, "auto", "")
         self._conversation_established = str(pin or "").strip().lower() not in ("", "auto")
@@ -1512,24 +1510,25 @@ class LiveVoiceSession:
             return
         await self._publish_reasoning(item_id, self._reasoning_text(item_id), done=False)
 
+    def _refresh_turn_language(self) -> None:
+        assert self._tools is not None
+        conv = self._language if getattr(self, "_conversation_established", False) else ""
+        pin = getattr(self._config.brain, "reply_language", "auto")
+        text = self._tools.user_text
+        self._language = resolve_conversation_language(
+            pin, "auto", text, conversation_language=conv
+        )
+        if str(text or "").strip():
+            self._conversation_established = True
+        self._tools.language = self._language
+
     async def _response(self, envelope: dict) -> None:
         assert self._ledger is not None and self._tools is not None
         event = envelope.get("event", {})
         kind = event.get("type")
         delegation = str(envelope.get("delegation_id", ""))
         if kind == "response.created":
-            from dodaios.core.turn_language import resolve_conversation_language  # noqa: PLC0415
-
-            conv = self._language if getattr(self, "_conversation_established", False) else ""
-            self._language = resolve_conversation_language(
-                getattr(self._config.brain, "reply_language", "auto"),
-                "auto",
-                self._tools.user_text,
-                conversation_language=conv,
-            )
-            if str(self._tools.user_text or "").strip():
-                self._conversation_established = True
-            self._tools.language = self._language
+            self._refresh_turn_language()
             self._response_id = str(event["response"]["id"])
             self._response_revisions[self._response_id] = self._tools.revision
             self._delegation_responses[delegation] = self._response_id

@@ -459,8 +459,8 @@ _OTHER_TOKENS: dict[str, frozenset[str]] = {
 }
 
 # Unambiguous single-word markers unique to one non-catalog language (awarded +2
-# so single-word greetings/thanks like "Bonjour", "Merci", "Günaydın",
-# "Köszönöm" resolve cleanly without needing 2 tokens).
+# so single-word greetings/thanks like "Bonjour", "Merci", "Günaydın",  # i18n-allow
+# "Köszönöm" resolve cleanly without needing 2 tokens).  # i18n-allow
 _OTHER_STRONG_TOKENS: dict[str, frozenset[str]] = {
     code: frozenset(words.split()) - _ALL_SUPPORTED_WORDS
     for code, words in {

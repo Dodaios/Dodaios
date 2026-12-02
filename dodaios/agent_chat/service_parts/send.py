@@ -880,6 +880,14 @@ class SendMixin(_HostBase):
             ),
         )
 
+    @staticmethod
+    def _lead_language_sample(st: _SendState) -> str:
+        from dodaios.agent_chat.turn_prompts import PLAN_GO_AHEAD
+
+        if st.background_result or st.text == PLAN_GO_AHEAD:
+            return ""
+        return st.display_text if st.display_text is not None else st.text
+
     async def _send_lead_and_language(self, st: _SendState) -> None:
         """The lead's turn contract and the reply language of this turn."""
         st.bus = self._bus()
@@ -914,16 +922,11 @@ class SendMixin(_HostBase):
                     # A side thread is the same conversation to the person:
                     # a short question beside it keeps its language.
                     spoken = await asyncio.to_thread(self.store.list_events, parent) + st.history
-                from dodaios.agent_chat.turn_prompts import PLAN_GO_AHEAD
-
-                lang_sample = ""
-                if not st.background_result and st.text != PLAN_GO_AHEAD:
-                    lang_sample = st.display_text if st.display_text is not None else st.text
                 st.output_language = lead_turn_contract.resolve_language(
                     # A background result, plan go-ahead, or card-answer wrapper
                     # is composed in English: the answer stays in the
                     # conversation's language set by the person's own words.
-                    lang_sample,
+                    self._lead_language_sample(st),
                     spoken,
                     getattr(manager, "reply_language", "auto"),
                 )

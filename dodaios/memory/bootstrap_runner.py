@@ -476,7 +476,7 @@ def _detect_languages(text: str) -> list[str]:
     # wrote a compact code list (e.g. "de, en" or "DE/EN"), never inside prose.
     _code_list_words = {
         "de", "en", "es", "fr", "it", "nl", "pt", "pl", "tr",
-        "und", "and", "y", "e", "or", "oder",
+        "und", "and", "y", "e", "or", "oder",  # i18n-allow: input vocab
     }
     allow_bare_codes = bool(tokens) and len(tokens) <= 5 and all(
         t in _code_list_words for t in tokens

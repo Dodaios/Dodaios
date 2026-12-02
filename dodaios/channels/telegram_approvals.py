@@ -325,7 +325,7 @@ class TelegramApprovalBridge:
             pin_primary = pin.replace("_", "-").split("-", 1)[0]
             if pin_primary in _LANGS:
                 return pin_primary
-        except Exception:  # noqa: BLE001 — fall through to owner/telegram signals
+        except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
             log.debug("telegram approvals: reply_language lookup failed", exc_info=True)
         typed = self._owner_words(session_id)
         if typed:

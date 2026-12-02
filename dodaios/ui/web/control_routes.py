@@ -363,7 +363,7 @@ async def put_language(body: LanguageBody, request: Request) -> dict[str, Any]:
                 from dodaios.core.events import UiLanguageChanged
 
                 await bus.publish(UiLanguageChanged(language=body.reply_language))
-            except Exception as exc:  # noqa: BLE001 — live broadcast is best-effort
+            except Exception as exc:  # broad-except: best-effort UI broadcast  # noqa: BLE001
                 log.warning("control: UiLanguageChanged publish failed: %s", exc)
     return result
 
