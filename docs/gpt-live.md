@@ -92,6 +92,42 @@ window is still saved. These records contain only timing metadata. Voices
 already mixed in one audio packet and sound from other apps are outside
 the renderer's observations.
 
+Playback clears (`flush` or output mute changes) cancel queued audio and
+captions, but already-rendered timing observations stay in the marker window —
+including late worklet reports that arrive after a generation bump. The marker
+capture lives in `dodaios/live/playback_marker.py` on the backend and
+`dodaios/ui/web/frontend/src/lib/livePlaybackMarker.ts`, `pcm-worklet.ts`,
+`realtimeAudio.ts`, and `browserSpeechFallback.ts` in the WebView.
+
+## Personal Google subscription voice handoff
+
+For a personal Google AI subscription, **API Keys & Providers → Live calls**
+offers a local voice handoff (`AntigravityVoiceHandoff.tsx`) over
+`WS /api/voice/antigravity/call` (`dodaios/ui/web/voice_call_routes.py` →
+`dodaios/ui/web/antigravity_voice.py::antigravity_voice_call`), driven by
+`dodaios/live/antigravity_handoff.py::run_voice_client`. This replaces the
+reverted external Google account voice terminal.
+
+- **Local and single-call only.** The WebSocket route requires valid UI
+  credentials (existing session cookie, or a one-time WebSocket ticket retry on
+  `4401` when WebKit omits cookies), refuses non-loopback requests
+  (`local_only`), and allows one active handoff at a time via
+  `app.state.antigravity_voice_lock` (`busy`).
+- **Sandboxed official client without API/Cloud billing.** The backend locates
+  the official `agy` client (`agy.exe` / `agy` on `PATH`, `%LOCALAPPDATA%\agy\bin`,
+  or `~/.local/bin`) and spawns it in an isolated temporary workspace with
+  `--sandbox`, an OS-only environment (`_client_env()`, stripping provider keys,
+  Cloud project selectors, and alternate endpoints while keeping optional
+  loopback `ANTIGRAVITY_MIC`), and a generated `session-settings.json`
+  (`useG1Credits: false`, `modelProvider: ""`, `agentMode: "plan"`,
+  `toolPermission: "strict"`, `allowNonWorkspaceAccess: false`).
+- **Entitlement gate and lifetime.** Voice (`/voice live`) is started only
+  after the client's `statusLine` snapshot reports an eligible personal plan
+  (`Plus`, `Pro`, or `Ultra`) with remaining `gemini-weekly` and `gemini-5h`
+  quota; snapshot files are deleted before opening the microphone. Audio stays
+  in the official client, and closing the tab or WebSocket tears down the PTY
+  child process.
+
 ## WebRTC wire limits
 
 SDP offers and answers retain their terminal CRLF through browser and server

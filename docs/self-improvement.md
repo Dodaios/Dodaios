@@ -1153,7 +1153,13 @@ actor and refuse every other. The two routes are
 `POST /api/self-improvement/locks` and `POST /api/self-improvement/locks/remove`
 (the target is in the body: a cell name has `|` and `#` in it). They are kept
 out of the app-action catalog, so the assistant's `app_action` tool can neither
-find nor run them. No tool, skill or learner calls them. Each lock and unlock is
+find nor run them. When the assistant invokes the CLI through its CLI tool
+(`dodaios/clis/tool.py`, which sets `DODAIOS_CLI_CALLER=assistant`),
+`dodaios/cli_ctl/client.py` also refuses `/api/self-improvement/locks` and
+`/api/self-improvement/locks/remove` before sending a request, and
+`dodaios/cli_ctl/dynamic.py` omits them from generated `dodaios api` help (the
+person's own terminal is unchanged; see [`docs/dodaios-cli.md`](dodaios-cli.md)).
+No tool, skill or learner calls them. Each lock and unlock is
 written to the audit log as an owner click. Neither sends a notice, a toast or
 a sound. They send the existing "changed" event, so an open page refreshes.
 
