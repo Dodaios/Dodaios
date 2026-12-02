@@ -1041,7 +1041,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                   onFocus={() => warmVoiceCall()}
                   disabled={voiceMode.busy}
                   aria-label={t("assistant_chat.voice_enter")}
-                  title={fill(t("assistant_chat.voice_enter_hint"), { name: assistantName })}
+                  title={fill(t("assistant_chat.voice_enter_hint"), { agent: assistantName })}
                   data-testid="composer-voice-mode"
                   className={cn(ROUND_ACTION_CLASS, "bg-foreground text-background hover:bg-foreground/85 disabled:opacity-60")}
                 >

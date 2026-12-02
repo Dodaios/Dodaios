@@ -219,10 +219,10 @@ class ParakeetLocalSTT:
         self,
         pcm_bytes: bytes,
         sample_rate: int = 16_000,
-        language: str | None = None,  # noqa: ARG002 - the model detects the language
+        language: str | None = None,
     ) -> Transcript:
         """Direct path: int16 PCM bytes -> transcript."""
-        return await self._decode(pcm_bytes_to_np(pcm_bytes), sample_rate)
+        return await self._decode(pcm_bytes_to_np(pcm_bytes), sample_rate, language=language)
 
     async def stream_transcribe(
         self, audio: AsyncIterator[AudioChunk]
@@ -230,13 +230,19 @@ class ParakeetLocalSTT:
         """One final transcript, matching ``supports_streaming = False``."""
         yield await self.transcribe(audio)
 
-    async def _decode(self, samples: np.ndarray, sample_rate: int) -> Transcript:
+    async def _decode(
+        self, samples: np.ndarray, sample_rate: int, *, language: str | None = None
+    ) -> Transcript:
         if samples.size == 0:
             return Transcript(text="", language="unknown", confidence=0.0)
         async with self._decode_lock:
-            return await asyncio.to_thread(self._decode_blocking, samples, sample_rate)
+            return await asyncio.to_thread(
+                self._decode_blocking, samples, sample_rate, language
+            )
 
-    def _decode_blocking(self, samples: np.ndarray, sample_rate: int) -> Transcript:
+    def _decode_blocking(
+        self, samples: np.ndarray, sample_rate: int, language: str | None = None
+    ) -> Transcript:
         self._ensure_model()
         recognizer = self._recognizer
         assert recognizer is not None  # _ensure_model raises otherwise
@@ -256,11 +262,20 @@ class ParakeetLocalSTT:
 
         from dodaios.plugins.stt.transcript_filter import clean_stt_text
 
-        language = self._language or "auto"
+        call_lang = str(language or "").strip().lower()
+        if call_lang == "auto":
+            effective_lang: str | None = None
+            reported_lang = "auto"
+        elif call_lang:
+            effective_lang = call_lang.replace("_", "-").split("-", 1)[0]
+            reported_lang = effective_lang
+        else:
+            effective_lang = self._language
+            reported_lang = self._language or "auto"
         return Transcript(
-            text=clean_stt_text(raw, language=self._language),
+            text=clean_stt_text(raw, language=effective_lang),
             raw_text=raw,
-            language=language,
+            language=reported_lang,
             # The transducer reports no calibrated probability for a clip.
             confidence=1.0 if raw else 0.0,
             segments=_sentence_segments(

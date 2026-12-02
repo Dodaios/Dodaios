@@ -520,8 +520,9 @@ class MissionReadback:
         # (2026-05-27 finding #7; interrupted added 2026-06-07 for commit 13b86605).
         if short_reason == "crash_recovery":
             return self.render_crash_recovery(language=language)
+        reason_table = i18n_catalog.pick(FAILURE_REASON_PHRASES, language)
         if short_reason == "interrupted":
-            phrase = FAILURE_REASON_PHRASES.get(language, {}).get("interrupted", "")
+            phrase = reason_table.get("interrupted", "")
             if phrase:
                 return _truncate(render_agent_brand(phrase))
             return self.render_crash_recovery(language=language)
@@ -531,7 +532,7 @@ class MissionReadback:
         # Map a known machine reason code to a friendly human phrase so a
         # raw snake_case token is never spoken. Shared with the announcer via
         # FAILURE_REASON_PHRASES. Unmapped reasons fall back to the raw text.
-        mapped = FAILURE_REASON_PHRASES.get(language, {}).get(short_reason)
+        mapped = reason_table.get(short_reason)
         if mapped:
             mapped = render_agent_brand(mapped)
         safe_reason = mapped if mapped else (

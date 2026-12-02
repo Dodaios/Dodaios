@@ -265,8 +265,9 @@ _RECENT_DEPTH = 2
 
 
 def _language_key(language: str) -> str:
-    code = (language or "").strip().lower()[:2]
-    return code if code in _SUPPORTED_LANGUAGES else _DEFAULT_LANGUAGE
+    from dodaios.i18n.locales import phrase_locale  # noqa: PLC0415
+
+    return phrase_locale(language)
 
 
 def instant_ack_pool(
@@ -1458,13 +1459,10 @@ def start_chat_instant_ack(
 #: after the result, so a slow provider simply costs the ack, never the turn.
 CONTEXTUAL_BUDGET_MS = 700
 
-_LANGUAGE_NAMES = {
-    "de": "German", "en": "English", "es": "Spanish", "pt": "European Portuguese",
-}
-
-
 def language_name(language: str) -> str:
-    return _LANGUAGE_NAMES.get(_language_key(language), "English")
+    from dodaios.i18n.locales import language_name as _locale_language_name  # noqa: PLC0415
+
+    return _locale_language_name(language) or "English"
 
 
 async def compose_contextual_ack(

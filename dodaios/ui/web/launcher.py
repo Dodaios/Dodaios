@@ -742,7 +742,7 @@ async def _run_headless(args) -> int:
                 ResponseGenerated(
                     trace_id=evt.trace_id,
                     text=message,
-                    language="de",
+                    language="en",
                     source_layer="brain",
                 )
             )
@@ -816,7 +816,7 @@ async def _run_headless(args) -> int:
                 ResponseGenerated(
                     trace_id=evt.trace_id,
                     text=message,
-                    language="de",
+                    language="en",
                     source_layer="brain",
                 )
             )

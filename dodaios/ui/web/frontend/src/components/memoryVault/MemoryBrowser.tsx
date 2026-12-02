@@ -325,7 +325,7 @@ export function MemoryBrowser({
       </div>
       <ConfirmDialog
         open={forgettingMany}
-        title={t("vault.forget_many_title")}
+        title={fill(t("vault.forget_many_title"), { count: picked.size })}
         description={fill(t("vault.forget_many_body"), { name, count: picked.size })}
         confirmLabel={t("vault.forget")}
         items={ordered.filter((m) => picked.has(m.id)).map((m) => m.text)}

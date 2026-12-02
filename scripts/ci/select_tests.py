@@ -113,6 +113,9 @@ def _needles(path: str) -> list[str]:
         needles = [dotted, f"from {parent} import {leaf}" if parent else dotted]
         return needles
     needles = [path]
+    if "/i18n/locales/" in path and path.endswith(".json"):
+        needles.append("dodaios.i18n")
+        needles.append("i18n/locales")
     if len(stem) >= _MIN_STEM and stem not in {"index", "__init__", "README", "types"}:
         needles.append(stem)
     return needles

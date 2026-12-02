@@ -562,7 +562,7 @@ class PhoneCall:
 
     def _lang_short(self) -> str:
         """Short language code of the call (de/en/es/pt); English for others."""
-        short = self.language_code.lower().split("-")[0]
+        short = str(self.language_code or "").strip().lower().replace("_", "-").split("-", 1)[0]
         return short if short in _DEFAULT_GREETINGS else "en"
 
     # -- bus events --------------------------------------------------------

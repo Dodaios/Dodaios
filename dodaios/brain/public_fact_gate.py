@@ -133,9 +133,9 @@ _UNFULFILLED: dict[str, str] = {
         "más precisión qué buscas."  # i18n-allow: Spanish spoken phrase
     ),
     "pt": (  # i18n-allow: Portuguese spoken phrase
-        "Não obtive um resultado de pesquisa confiável para isso, então "  # i18n-allow
-        "prefiro não adivinhar. Pergunte de novo daqui a pouco ou diga com "  # i18n-allow
-        "mais precisão o que procura."  # i18n-allow: Portuguese spoken phrase
+        "Não obtive um resultado de pesquisa fiável para isso, por isso "  # i18n-allow
+        "prefiro não adivinhar. Pergunta de novo daqui a pouco ou diz com "  # i18n-allow
+        "mais precisão o que procuras."  # i18n-allow: Portuguese spoken phrase
     ),
 }
 
@@ -379,7 +379,9 @@ _CLARIFY: dict[str, str] = {
     "fr": "Tu penses à quel événement ? Dis-moi quoi, où ou quand, et je cherche.",  # i18n-allow
     "de": "Welches Ereignis meinst du? Sag mir was, wo oder wann, dann suche ich.",  # i18n-allow
     "es": "¿A qué suceso te refieres? Dime qué, dónde o cuándo y lo busco.",  # i18n-allow
-    "pt": "A que acontecimento você se refere? Diga o quê, onde ou quando e eu procuro.",  # i18n-allow
+    "pt": (  # i18n-allow
+        "A que acontecimento te referes? Diz-me o quê, onde ou quando e eu procuro."  # i18n-allow
+    ),
 }
 
 

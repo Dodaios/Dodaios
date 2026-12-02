@@ -1733,7 +1733,7 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
             onClick={onCall}
             disabled={callBusy}
             aria-label={t("assistant_chat.voice_enter")}
-            title={fill(t("assistant_chat.voice_enter_hint"), { name: societyDisplayName(agent, assistantName) })}
+            title={fill(t("assistant_chat.voice_enter_hint"), { agent: societyDisplayName(agent, assistantName) })}
             data-testid="composer-call"
             className="as-round-button" data-tone="send"
           >

@@ -375,10 +375,10 @@ export function useScmCommands({
       let title: string;
       let label: string;
       if (files.length === 1 && untracked.length === 1) {
-        title = fill(t("ide_side_panel.git.scm.delete_untracked_one"), { name });
+        title = fill(t("ide_side_panel.git.scm.delete_untracked_one"), { file: name });
         label = t("ide_side_panel.git.scm.delete_file");
       } else if (files.length === 1) {
-        title = fill(t("ide_side_panel.git.scm.discard_one"), { name });
+        title = fill(t("ide_side_panel.git.scm.discard_one"), { file: name });
         label = t("ide_side_panel.git.scm.discard_file");
       } else {
         title = fill(t("ide_side_panel.git.scm.discard_many"), { n: files.length });
@@ -464,7 +464,7 @@ export function useScmCommands({
     };
     const deleteBranchForce = async (name: string) => {
       const answer = await ask({
-        title: fill(t("ide_side_panel.git.scm.delete_unmerged"), { name }),
+        title: fill(t("ide_side_panel.git.scm.delete_unmerged"), { branch: name }),
         buttons: [{ id: "force", label: t("ide_side_panel.git.scm.delete_branch_button"), destructive: true }],
       });
       if (answer) await run("delete", () => scmApi.deleteBranch(id, name, true));

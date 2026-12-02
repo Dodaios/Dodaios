@@ -158,7 +158,11 @@
     },
     "local_action_gate": {
       "unsupported_response": "Das kann ich noch nicht. Mir fehlt dafür ein Werkzeug — wenn du mir verrätst welches MCP oder welche Integration zuständig wäre, kann ich's lernen."
-    }
+    },
+    "unsupported_intent": "Das kann ich noch nicht. Mir fehlt dafür ein Werkzeug — wenn du mir verrätst, welches MCP oder welche Integration zuständig wäre, kann ich es lernen.",
+    "lang_switch_confirm_auto_session": "Für diese Sitzung antworte ich automatisch in deiner Sprache — dauerhaft speichern hat nicht geklappt.",
+    "lang_switch_confirm_named": "Alles klar — ab jetzt antworte ich auf {language}.",
+    "lang_switch_confirm_named_session": "Für diese Sitzung antworte ich auf {language} — dauerhaft speichern hat nicht geklappt."
   },
   "tool_loop": {
     "anti_silence": "Das kann ich gerade nicht ausführen — mir fehlt dafür das passende Werkzeug.",
@@ -212,7 +216,7 @@
         "budget_exceeded": "Das Kostenlimit ist erreicht.",
         "decompose_failed": "Die Aufgabe konnte ich nicht zerlegen.",
         "crash_recovery": "Eine alte Mission wurde aufgeräumt.",
-        "interrupted": "Eine laufende Mission wurde unterbrochen.",
+        "interrupted": "Eine laufende Mission wurde unterbrochen; die Teilergebnisse sind verfügbar.",
         "empty_diff": "Es wurden keine Dateien geschrieben.",
         "critic_unavailable": "Der Prüfer ist abgestürzt, die Arbeit liegt im Worktree.",
         "worktree_setup_failed": "Ich konnte keinen Arbeitsbereich anlegen.",
@@ -312,12 +316,12 @@
         "cu_crashed": "Beim Erledigen am Bildschirm ist leider etwas schiefgegangen.",
         "cu_exit_gave_up": "Ich habe es am Bildschirm versucht, aber nicht hinbekommen.",
         "cu_exit_no_view": "Ich konnte den Bildschirm nicht richtig sehen und habe abgebrochen.",
-        "cu_exit_confused": "Ich konnte keine gueltige Bildschirm-Antwort bekommen und habe gestoppt.",
-        "cu_exit_no_provider": "Ich habe gerade kein KI-Modell, das den Bildschirm sehen kann. Bitte pruefe deine API-Schluessel oder dein Guthaben in den Einstellungen.",
-        "cu_exit_too_many_steps": "Es hat am Bildschirm zu viele Schritte gebraucht, ich habe aufgehoert.",
+        "cu_exit_confused": "Ich konnte keine gültige Bildschirm-Antwort bekommen und habe gestoppt.",
+        "cu_exit_no_provider": "Ich habe gerade kein KI-Modell, das den Bildschirm sehen kann. Bitte prüfe deine API-Schlüssel oder dein Guthaben in den Einstellungen.",
+        "cu_exit_too_many_steps": "Es hat am Bildschirm zu viele Schritte gebraucht, ich habe aufgehört.",
         "cu_exit_action_failed": "Eine Aktion am Bildschirm ist fehlgeschlagen, ich habe abgebrochen.",
         "cu_exit_cancelled": "Die Aktion am Bildschirm wurde abgebrochen.",
-        "cu_exit_needs_elevation": "Ich habe auf die Administrator-Bestaetigung gewartet, aber es kam keine, also habe ich gestoppt.",
+        "cu_exit_needs_elevation": "Ich habe auf die Administrator-Bestätigung gewartet, aber es kam keine, also habe ich gestoppt.",
         "cu_blocked_permission": "Ich musste anhalten: Dodaios braucht die Berechtigung {permission}. Erlaube sie unter {pane}. Versuche es danach noch einmal.",
         "cu_blocked_restart_hint": "Ich musste anhalten: Die Berechtigung {permission} wirkt womöglich erst, nachdem Dodaios beendet und neu geöffnet wurde. Starte die App neu und versuche es dann noch einmal.",
         "cu_blocked_unavailable": "Ich musste anhalten: Dodaios kann in dieser Sitzung nicht nach der Berechtigung {permission} fragen.",
@@ -325,17 +329,17 @@
         "cu_blocked_dialog": "Ich musste anhalten, weil auf dem Mac ein Systemdialog offen ist. Beantworte ihn selbst und versuche es dann noch einmal.",
         "cu_blocked_restricted": "Ich musste anhalten: Eine nötige Berechtigung ist auf diesem Mac durch ein Profil oder eine Kindersicherung gesperrt. Das lässt sich in der App nicht ändern.",
         "cu_blocked_generic": "Ich musste anhalten, weil macOS eine Berechtigung für Dodaios braucht. Erlaube sie in den Systemeinstellungen unter Datenschutz & Sicherheit und versuche es dann noch einmal.",
-        "cu_timeout": "Das am Bildschirm hat zu lange gedauert (ueber {secs} Sekunden) und wurde abgebrochen.",
+        "cu_timeout": "Das am Bildschirm hat zu lange gedauert (über {secs} Sekunden) und wurde abgebrochen.",
         "open_app_launched": "Gestartet: {app}",
         "open_app_launched_raised": "Gestartet und nach vorn geholt: {app}",
         "open_app_not_found": "Anwendung '{app}' nicht gefunden.",
         "cu_not_wired": "Die Bildschirmsteuerung ist auf diesem Rechner aus. Schalte sie in der Konfiguration mit computer_use.enabled ein und starte mich einmal neu.",
         "cu_dispatch_ack": "Mach ich. Ich erledige das direkt am Bildschirm und sage Bescheid, sobald es fertig ist.",
-        "cu_awaiting_elevation": "Das verlangt gerade Administrator-Rechte. Bitte bestaetige die Sicherheitsabfrage einmal, dann mache ich weiter.",
-        "cu_awaiting_human": "Dieser Schritt braucht dich, bitte melde dich an oder loese die Bestaetigung, dann mache ich weiter.",
-        "cost_cooldown": "Cost-Cooldown aktiv, das Tagesbudget ist erschoepft. Neue Anfragen werden erst nach dem Cooldown-Ende bearbeitet.",
-        "task_budget": "Task-Budget fuer diese Konversation ueberschritten.",
-        "daily_budget": "Tagesbudget ueberschritten.",
+        "cu_awaiting_elevation": "Das verlangt gerade Administrator-Rechte. Bitte bestätige die Sicherheitsabfrage einmal, dann mache ich weiter.",
+        "cu_awaiting_human": "Dieser Schritt braucht dich, bitte melde dich an oder löse die Bestätigung, dann mache ich weiter.",
+        "cost_cooldown": "Cost-Cooldown aktiv, das Tagesbudget ist erschöpft. Neue Anfragen werden erst nach dem Cooldown-Ende bearbeitet.",
+        "task_budget": "Task-Budget für diese Konversation überschritten.",
+        "daily_budget": "Tagesbudget überschritten.",
         "tool_failed": "{tool} fehlgeschlagen.",
         "action_failed_generic": "Das hat gerade nicht geklappt.",
         "stale_repeat_clarify": "Das hatte ich gerade schon beantwortet. Was genau möchtest du wissen?",
@@ -442,10 +446,10 @@
         "safe_applied": "Geht klar — {label} jetzt {new}.",
         "applied": "Erledigt — {label} ist jetzt {new}.",
         "applied_restart": "Erledigt — {label} ist jetzt {new}. Bitte einmal Dodaios neustarten, damit's wirkt.",
-        "validate_failed": "Geht nicht — {err}. Setting bleibt {old}.",
+        "validate_failed": "Geht nicht — {err}. Einstellung bleibt {old}.",
         "rollback": "Konnte nicht gespeichert werden, hab den vorherigen Zustand wiederhergestellt. {err}",
         "vetoed": "Okay, lass ich.",
-        "timeout": "Hab keine Antwort gehört, brech ich ab. Setting bleibt {old}."
+        "timeout": "Hab keine Antwort gehört, brech ich ab. Einstellung bleibt {old}."
       }
     },
     "parked_results": {
@@ -502,6 +506,10 @@
         "cap_fired": "kleine Restbedenken",
         "fail": "Architektur-Defekt"
       }
+    },
+    "spawn_worker": {
+      "init_failed": "Der Hintergrund-Worker konnte nicht initialisiert werden — siehe Log.",
+      "not_ready": "Der Hintergrund-Worker ist noch nicht bereit — er wird gerade initialisiert. Bitte einen Moment warten und erneut versuchen."
     }
   },
   "telephony": {
