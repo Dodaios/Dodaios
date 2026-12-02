@@ -1,0 +1,7551 @@
+{
+ "billing_rule": {
+  "matrix": {
+   "api_key|0 keys|brain": "api",
+   "api_key|0 keys|tts": "api",
+   "api_key|0 keys|stt": "api",
+   "api_key|0 keys|realtime": "api",
+   "api_key|0 keys|dictation": "api",
+   "api_key|1 keys|brain": "api",
+   "api_key|1 keys|tts": "api",
+   "api_key|1 keys|stt": "api",
+   "api_key|1 keys|realtime": "api",
+   "api_key|1 keys|dictation": "api",
+   "api_key|2 keys|brain": "api",
+   "api_key|2 keys|tts": "api",
+   "api_key|2 keys|stt": "api",
+   "api_key|2 keys|realtime": "api",
+   "api_key|2 keys|dictation": "api",
+   "codex|0 keys|brain": "subscription",
+   "codex|0 keys|tts": "subscription",
+   "codex|0 keys|stt": "subscription",
+   "codex|0 keys|realtime": "subscription",
+   "codex|0 keys|dictation": "subscription",
+   "codex|1 keys|brain": "subscription_or_api",
+   "codex|1 keys|tts": "subscription_or_api",
+   "codex|1 keys|stt": "subscription_or_api",
+   "codex|1 keys|realtime": "subscription_or_api",
+   "codex|1 keys|dictation": "subscription_or_api",
+   "codex|2 keys|brain": "subscription_or_api",
+   "codex|2 keys|tts": "subscription_or_api",
+   "codex|2 keys|stt": "subscription_or_api",
+   "codex|2 keys|realtime": "subscription_or_api",
+   "codex|2 keys|dictation": "subscription_or_api",
+   "antigravity|0 keys|brain": "subscription",
+   "antigravity|0 keys|tts": "subscription",
+   "antigravity|0 keys|stt": "subscription",
+   "antigravity|0 keys|realtime": "subscription",
+   "antigravity|0 keys|dictation": "subscription",
+   "antigravity|1 keys|brain": "subscription_or_api",
+   "antigravity|1 keys|tts": "subscription_or_api",
+   "antigravity|1 keys|stt": "subscription_or_api",
+   "antigravity|1 keys|realtime": "subscription_or_api",
+   "antigravity|1 keys|dictation": "subscription_or_api",
+   "antigravity|2 keys|brain": "subscription_or_api",
+   "antigravity|2 keys|tts": "subscription_or_api",
+   "antigravity|2 keys|stt": "subscription_or_api",
+   "antigravity|2 keys|realtime": "subscription_or_api",
+   "antigravity|2 keys|dictation": "subscription_or_api",
+   "claude_cli|0 keys|brain": "subscription",
+   "claude_cli|0 keys|tts": "subscription",
+   "claude_cli|0 keys|stt": "subscription",
+   "claude_cli|0 keys|realtime": "subscription",
+   "claude_cli|0 keys|dictation": "subscription",
+   "claude_cli|1 keys|brain": "subscription_or_api",
+   "claude_cli|1 keys|tts": "subscription_or_api",
+   "claude_cli|1 keys|stt": "subscription_or_api",
+   "claude_cli|1 keys|realtime": "subscription_or_api",
+   "claude_cli|1 keys|dictation": "subscription_or_api",
+   "claude_cli|2 keys|brain": "subscription_or_api",
+   "claude_cli|2 keys|tts": "subscription_or_api",
+   "claude_cli|2 keys|stt": "subscription_or_api",
+   "claude_cli|2 keys|realtime": "subscription_or_api",
+   "claude_cli|2 keys|dictation": "subscription_or_api",
+   "grok_build|0 keys|brain": "subscription",
+   "grok_build|0 keys|tts": "subscription",
+   "grok_build|0 keys|stt": "subscription",
+   "grok_build|0 keys|realtime": "subscription",
+   "grok_build|0 keys|dictation": "subscription",
+   "grok_build|1 keys|brain": "subscription_or_api",
+   "grok_build|1 keys|tts": "subscription_or_api",
+   "grok_build|1 keys|stt": "subscription_or_api",
+   "grok_build|1 keys|realtime": "subscription_or_api",
+   "grok_build|1 keys|dictation": "subscription_or_api",
+   "grok_build|2 keys|brain": "subscription_or_api",
+   "grok_build|2 keys|tts": "subscription_or_api",
+   "grok_build|2 keys|stt": "subscription_or_api",
+   "grok_build|2 keys|realtime": "subscription_or_api",
+   "grok_build|2 keys|dictation": "subscription_or_api",
+   "opencode|0 keys|brain": "subscription",
+   "opencode|0 keys|tts": "subscription",
+   "opencode|0 keys|stt": "subscription",
+   "opencode|0 keys|realtime": "subscription",
+   "opencode|0 keys|dictation": "subscription",
+   "opencode|1 keys|brain": "subscription_or_api",
+   "opencode|1 keys|tts": "subscription_or_api",
+   "opencode|1 keys|stt": "subscription_or_api",
+   "opencode|1 keys|realtime": "subscription_or_api",
+   "opencode|1 keys|dictation": "subscription_or_api",
+   "opencode|2 keys|brain": "subscription_or_api",
+   "opencode|2 keys|tts": "subscription_or_api",
+   "opencode|2 keys|stt": "subscription_or_api",
+   "opencode|2 keys|realtime": "subscription_or_api",
+   "opencode|2 keys|dictation": "subscription_or_api",
+   "none|0 keys|brain": "local",
+   "none|0 keys|tts": "local",
+   "none|0 keys|stt": "local",
+   "none|0 keys|realtime": "local",
+   "none|0 keys|dictation": "local",
+   "none|1 keys|brain": "local",
+   "none|1 keys|tts": "local",
+   "none|1 keys|stt": "local",
+   "none|1 keys|realtime": "local",
+   "none|1 keys|dictation": "local",
+   "none|2 keys|brain": "local",
+   "none|2 keys|tts": "local",
+   "none|2 keys|stt": "local",
+   "none|2 keys|realtime": "local",
+   "none|2 keys|dictation": "local"
+  },
+  "by_provider": {
+   "gemini": "api",
+   "vertex": "api",
+   "antigravity": "subscription_or_api",
+   "openrouter": "api",
+   "litellm": "api",
+   "grok": "api",
+   "grok-build": "subscription",
+   "claude-api": "api",
+   "openai": "api",
+   "codex": "subscription_or_api",
+   "claude-cli": "subscription",
+   "opencode": "subscription",
+   "nvidia": "api",
+   "deepseek": "api",
+   "ollama": "local",
+   "local-openai": "local",
+   "openrouter-tts": "api",
+   "elevenlabs": "api",
+   "gemini-flash-tts": "api",
+   "vertex-tts": "api",
+   "grok-voice": "api",
+   "cartesia": "api",
+   "inworld": "api",
+   "piper-local": "local",
+   "openai-api": "api",
+   "openrouter-stt": "api",
+   "gemini-api": "api",
+   "vertex-stt": "api",
+   "faster-whisper": "local",
+   "nemotron-local": "local",
+   "parakeet-local": "local",
+   "groq-api": "api",
+   "groq-polish": "api",
+   "gemini-polish": "api",
+   "openai-polish": "api",
+   "openrouter-polish": "api",
+   "ollama-polish": "local",
+   "openai-live": "api",
+   "openai-live-subscription": "subscription",
+   "gemini-live": "api",
+   "vertex-live": "api",
+   "local-voice": "local",
+   "local-realtime": "local",
+   "grok-realtime": "api"
+  },
+  "alt_credential_billing": {
+   "gemini": "api",
+   "vertex": "api",
+   "gemini-flash-tts": "api",
+   "vertex-tts": "api",
+   "gemini-api": "api",
+   "vertex-stt": "api",
+   "vertex-live": "api"
+  },
+  "auth_mode_by_provider": {
+   "gemini": "api_key",
+   "vertex": "api_key",
+   "antigravity": "antigravity",
+   "openrouter": "api_key",
+   "litellm": "api_key",
+   "grok": "api_key",
+   "grok-build": "grok_build",
+   "claude-api": "api_key",
+   "openai": "api_key",
+   "codex": "codex",
+   "claude-cli": "claude_cli",
+   "opencode": "opencode",
+   "nvidia": "api_key",
+   "deepseek": "api_key",
+   "ollama": "none",
+   "local-openai": "none",
+   "openrouter-tts": "api_key",
+   "elevenlabs": "api_key",
+   "gemini-flash-tts": "api_key",
+   "vertex-tts": "api_key",
+   "grok-voice": "api_key",
+   "cartesia": "api_key",
+   "inworld": "api_key",
+   "piper-local": "none",
+   "openai-api": "api_key",
+   "openrouter-stt": "api_key",
+   "gemini-api": "api_key",
+   "vertex-stt": "api_key",
+   "faster-whisper": "none",
+   "nemotron-local": "none",
+   "parakeet-local": "none",
+   "groq-api": "api_key",
+   "groq-polish": "api_key",
+   "gemini-polish": "api_key",
+   "openai-polish": "api_key",
+   "openrouter-polish": "api_key",
+   "ollama-polish": "none",
+   "openai-live": "api_key",
+   "openai-live-subscription": "codex",
+   "gemini-live": "api_key",
+   "vertex-live": "api_key",
+   "local-voice": "none",
+   "local-realtime": "none",
+   "grok-realtime": "api_key"
+  },
+  "secret_keys_by_provider": {
+   "gemini": [
+    "gemini_api_key"
+   ],
+   "vertex": [
+    "vertex_api_key"
+   ],
+   "antigravity": [
+    "gemini_api_key"
+   ],
+   "openrouter": [
+    "openrouter_api_key"
+   ],
+   "litellm": [
+    "litellm_api_key"
+   ],
+   "grok": [
+    "grok_api_key"
+   ],
+   "grok-build": [],
+   "claude-api": [
+    "anthropic_api_key"
+   ],
+   "openai": [
+    "openai_api_key"
+   ],
+   "codex": [
+    "codex_openai_api_key"
+   ],
+   "claude-cli": [],
+   "opencode": [],
+   "nvidia": [
+    "nvidia_api_key"
+   ],
+   "deepseek": [
+    "deepseek_api_key"
+   ],
+   "ollama": [],
+   "local-openai": [
+    "local_openai_api_key"
+   ],
+   "openrouter-tts": [
+    "openrouter_api_key"
+   ],
+   "elevenlabs": [
+    "elevenlabs_api_key"
+   ],
+   "gemini-flash-tts": [
+    "gemini_api_key"
+   ],
+   "vertex-tts": [
+    "vertex_api_key"
+   ],
+   "grok-voice": [
+    "grok_api_key"
+   ],
+   "cartesia": [
+    "cartesia_api_key"
+   ],
+   "inworld": [
+    "inworld_api_key"
+   ],
+   "piper-local": [],
+   "openai-api": [
+    "openai_api_key"
+   ],
+   "openrouter-stt": [
+    "openrouter_api_key"
+   ],
+   "gemini-api": [
+    "gemini_api_key"
+   ],
+   "vertex-stt": [
+    "vertex_api_key"
+   ],
+   "faster-whisper": [],
+   "nemotron-local": [],
+   "parakeet-local": [],
+   "groq-api": [
+    "groq_api_key"
+   ],
+   "groq-polish": [
+    "groq_api_key"
+   ],
+   "gemini-polish": [
+    "gemini_api_key"
+   ],
+   "openai-polish": [
+    "openai_api_key"
+   ],
+   "openrouter-polish": [
+    "openrouter_api_key"
+   ],
+   "ollama-polish": [],
+   "openai-live": [
+    "openai_api_key"
+   ],
+   "openai-live-subscription": [],
+   "gemini-live": [
+    "realtime_gemini_api_key"
+   ],
+   "vertex-live": [
+    "realtime_vertex_api_key"
+   ],
+   "local-voice": [],
+   "local-realtime": [],
+   "grok-realtime": [
+    "grok_api_key"
+   ]
+  }
+ },
+ "background_policy": {
+  "per_id": {
+   "gemini": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "vertex": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "antigravity": {
+    "billing": "subscription_or_api",
+    "subscription_capable": true,
+    "keyless_local": false
+   },
+   "openrouter": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "litellm": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "grok": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "grok-build": {
+    "billing": "subscription",
+    "subscription_capable": true,
+    "keyless_local": false
+   },
+   "claude-api": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "openai": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "codex": {
+    "billing": "subscription_or_api",
+    "subscription_capable": true,
+    "keyless_local": false
+   },
+   "claude-cli": {
+    "billing": "subscription",
+    "subscription_capable": true,
+    "keyless_local": false
+   },
+   "opencode": {
+    "billing": "subscription",
+    "subscription_capable": true,
+    "keyless_local": false
+   },
+   "nvidia": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "deepseek": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "ollama": {
+    "billing": "local",
+    "subscription_capable": false,
+    "keyless_local": true
+   },
+   "local-openai": {
+    "billing": "local",
+    "subscription_capable": false,
+    "keyless_local": true
+   },
+   "openrouter-tts": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "elevenlabs": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "gemini-flash-tts": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "vertex-tts": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "grok-voice": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "cartesia": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "inworld": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "piper-local": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "openai-api": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "openrouter-stt": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "gemini-api": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "vertex-stt": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "faster-whisper": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "nemotron-local": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "parakeet-local": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "groq-api": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "groq-polish": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "gemini-polish": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "openai-polish": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "openrouter-polish": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "ollama-polish": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "openai-live": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "openai-live-subscription": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "gemini-live": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "vertex-live": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "local-voice": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "local-realtime": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "grok-realtime": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   " ": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "Gemini": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "GEMINI": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   " gemini": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "gemini ": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "gemini\n": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "gemini-": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "gem": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "openai_live": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "openai-live ": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "groq": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "groq-polish ": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "-polish": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "polish": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "unknown": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "claude": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "claude_cli": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "grok_build": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "ollama-polish-polish": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "\tgemini": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   },
+   "codex-subscription-realtime": {
+    "billing": "api",
+    "subscription_capable": false,
+    "keyless_local": false
+   }
+  },
+  "scenarios": {
+   "nothing signed in, nothing remembered": {
+    "subscription_mode": false,
+    "allowed": [
+     "gemini",
+     "vertex",
+     "antigravity",
+     "openrouter",
+     "litellm",
+     "grok",
+     "grok-build",
+     "claude-api",
+     "openai",
+     "codex",
+     "claude-cli",
+     "opencode",
+     "nvidia",
+     "deepseek",
+     "ollama",
+     "local-openai",
+     "unknown-provider"
+    ],
+    "reason": "no subscription connected"
+   },
+   "everything signed in": {
+    "subscription_mode": true,
+    "allowed": [
+     "antigravity",
+     "grok-build",
+     "codex",
+     "claude-cli",
+     "opencode",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "everything signed out, remembered": {
+    "subscription_mode": true,
+    "allowed": [
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "login unknown, remembered": {
+    "subscription_mode": true,
+    "allowed": [
+     "grok-build",
+     "claude-cli",
+     "opencode",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "signed in, remembered": {
+    "subscription_mode": true,
+    "allowed": [
+     "antigravity",
+     "grok-build",
+     "codex",
+     "claude-cli",
+     "opencode",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "only antigravity signed in": {
+    "subscription_mode": true,
+    "allowed": [
+     "antigravity",
+     "grok-build",
+     "claude-cli",
+     "opencode",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "only antigravity signed out, remembered": {
+    "subscription_mode": true,
+    "allowed": [
+     "grok-build",
+     "codex",
+     "claude-cli",
+     "opencode",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "only grok-build signed in": {
+    "subscription_mode": true,
+    "allowed": [
+     "grok-build",
+     "claude-cli",
+     "opencode",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "only grok-build signed out, remembered": {
+    "subscription_mode": true,
+    "allowed": [
+     "antigravity",
+     "codex",
+     "claude-cli",
+     "opencode",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "only codex signed in": {
+    "subscription_mode": true,
+    "allowed": [
+     "grok-build",
+     "codex",
+     "claude-cli",
+     "opencode",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "only codex signed out, remembered": {
+    "subscription_mode": true,
+    "allowed": [
+     "antigravity",
+     "grok-build",
+     "claude-cli",
+     "opencode",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "only claude-cli signed in": {
+    "subscription_mode": true,
+    "allowed": [
+     "grok-build",
+     "claude-cli",
+     "opencode",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "only claude-cli signed out, remembered": {
+    "subscription_mode": true,
+    "allowed": [
+     "antigravity",
+     "grok-build",
+     "codex",
+     "opencode",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "only opencode signed in": {
+    "subscription_mode": true,
+    "allowed": [
+     "grok-build",
+     "claude-cli",
+     "opencode",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   },
+   "only opencode signed out, remembered": {
+    "subscription_mode": true,
+    "allowed": [
+     "antigravity",
+     "grok-build",
+     "codex",
+     "claude-cli",
+     "ollama",
+     "local-openai"
+    ],
+    "reason": "subscriptions and local models only"
+   }
+  },
+  "subscription_mode": [
+   false,
+   true,
+   false
+  ]
+ },
+ "resolver": {
+  "all brains": {
+   "subscription_candidates": [
+    "antigravity",
+    "grok-build",
+    "codex",
+    "claude-cli",
+    "opencode"
+   ],
+   "local_tail": [
+    [
+     "ollama",
+     "model-of-ollama"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai"
+    ]
+   ],
+   "local_tail_excluding_ollama": [
+    [
+     "local-openai",
+     "model-of-local-openai"
+    ]
+   ]
+  },
+  "none": {
+   "subscription_candidates": [],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "every id of every tier": {
+   "subscription_candidates": [
+    "antigravity",
+    "grok-build",
+    "codex",
+    "claude-cli",
+    "opencode"
+   ],
+   "local_tail": [
+    [
+     "ollama",
+     "model-of-ollama"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai"
+    ]
+   ],
+   "local_tail_excluding_ollama": [
+    [
+     "local-openai",
+     "model-of-local-openai"
+    ]
+   ]
+  },
+  "only api-key brains": {
+   "subscription_candidates": [],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only gemini": {
+   "subscription_candidates": [],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only vertex": {
+   "subscription_candidates": [],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only antigravity": {
+   "subscription_candidates": [
+    "antigravity"
+   ],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only openrouter": {
+   "subscription_candidates": [],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only litellm": {
+   "subscription_candidates": [],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only grok": {
+   "subscription_candidates": [],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only grok-build": {
+   "subscription_candidates": [
+    "grok-build"
+   ],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only claude-api": {
+   "subscription_candidates": [],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only openai": {
+   "subscription_candidates": [],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only codex": {
+   "subscription_candidates": [
+    "codex"
+   ],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only claude-cli": {
+   "subscription_candidates": [
+    "claude-cli"
+   ],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only opencode": {
+   "subscription_candidates": [
+    "opencode"
+   ],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only nvidia": {
+   "subscription_candidates": [],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only deepseek": {
+   "subscription_candidates": [],
+   "local_tail": [],
+   "local_tail_excluding_ollama": []
+  },
+  "only ollama": {
+   "subscription_candidates": [],
+   "local_tail": [
+    [
+     "ollama",
+     "model-of-ollama"
+    ]
+   ],
+   "local_tail_excluding_ollama": []
+  },
+  "only local-openai": {
+   "subscription_candidates": [],
+   "local_tail": [
+    [
+     "local-openai",
+     "model-of-local-openai"
+    ]
+   ],
+   "local_tail_excluding_ollama": [
+    [
+     "local-openai",
+     "model-of-local-openai"
+    ]
+   ]
+  }
+ },
+ "voice_key": {
+  "rescued": {
+   "gemini": false,
+   "vertex": false,
+   "antigravity": true,
+   "openrouter": false,
+   "litellm": false,
+   "grok": false,
+   "grok-build": true,
+   "claude-api": false,
+   "openai": false,
+   "codex": true,
+   "claude-cli": true,
+   "opencode": true,
+   "nvidia": false,
+   "deepseek": false,
+   "ollama": false,
+   "local-openai": false,
+   "openrouter-tts": false,
+   "elevenlabs": false,
+   "gemini-flash-tts": false,
+   "vertex-tts": false,
+   "grok-voice": false,
+   "cartesia": false,
+   "inworld": false,
+   "piper-local": false,
+   "openai-api": false,
+   "openrouter-stt": false,
+   "gemini-api": false,
+   "vertex-stt": false,
+   "faster-whisper": false,
+   "nemotron-local": false,
+   "parakeet-local": false,
+   "groq-api": false,
+   "groq-polish": false,
+   "gemini-polish": false,
+   "openai-polish": false,
+   "openrouter-polish": false,
+   "ollama-polish": false,
+   "openai-live": false,
+   "openai-live-subscription": true,
+   "gemini-live": false,
+   "vertex-live": false,
+   "local-voice": false,
+   "local-realtime": false,
+   "grok-realtime": false,
+   "": false,
+   " ": false,
+   "Gemini": false,
+   "GEMINI": false,
+   " gemini": false,
+   "gemini ": false,
+   "gemini\n": false,
+   "gemini-": false,
+   "gem": false,
+   "openai_live": false,
+   "openai-live ": false,
+   "groq": false,
+   "groq-polish ": false,
+   "-polish": false,
+   "polish": false,
+   "unknown": false,
+   "claude": false,
+   "claude_cli": false,
+   "grok_build": false,
+   "ollama-polish-polish": false,
+   "\tgemini": false,
+   "codex-subscription-realtime": false
+  },
+  "not rescued": {
+   "gemini": false,
+   "vertex": false,
+   "antigravity": false,
+   "openrouter": false,
+   "litellm": false,
+   "grok": false,
+   "grok-build": false,
+   "claude-api": false,
+   "openai": false,
+   "codex": false,
+   "claude-cli": false,
+   "opencode": false,
+   "nvidia": false,
+   "deepseek": false,
+   "ollama": false,
+   "local-openai": false,
+   "openrouter-tts": false,
+   "elevenlabs": false,
+   "gemini-flash-tts": false,
+   "vertex-tts": false,
+   "grok-voice": false,
+   "cartesia": false,
+   "inworld": false,
+   "piper-local": false,
+   "openai-api": false,
+   "openrouter-stt": false,
+   "gemini-api": false,
+   "vertex-stt": false,
+   "faster-whisper": false,
+   "nemotron-local": false,
+   "parakeet-local": false,
+   "groq-api": false,
+   "groq-polish": false,
+   "gemini-polish": false,
+   "openai-polish": false,
+   "openrouter-polish": false,
+   "ollama-polish": false,
+   "openai-live": false,
+   "openai-live-subscription": false,
+   "gemini-live": false,
+   "vertex-live": false,
+   "local-voice": false,
+   "local-realtime": false,
+   "grok-realtime": false,
+   "": false,
+   " ": false,
+   "Gemini": false,
+   "GEMINI": false,
+   " gemini": false,
+   "gemini ": false,
+   "gemini\n": false,
+   "gemini-": false,
+   "gem": false,
+   "openai_live": false,
+   "openai-live ": false,
+   "groq": false,
+   "groq-polish ": false,
+   "-polish": false,
+   "polish": false,
+   "unknown": false,
+   "claude": false,
+   "claude_cli": false,
+   "grok_build": false,
+   "ollama-polish-polish": false,
+   "\tgemini": false,
+   "codex-subscription-realtime": false
+  },
+  "raises": {
+   "gemini": false,
+   "vertex": false,
+   "antigravity": false,
+   "openrouter": false,
+   "litellm": false,
+   "grok": false,
+   "grok-build": false,
+   "claude-api": false,
+   "openai": false,
+   "codex": false,
+   "claude-cli": false,
+   "opencode": false,
+   "nvidia": false,
+   "deepseek": false,
+   "ollama": false,
+   "local-openai": false,
+   "openrouter-tts": false,
+   "elevenlabs": false,
+   "gemini-flash-tts": false,
+   "vertex-tts": false,
+   "grok-voice": false,
+   "cartesia": false,
+   "inworld": false,
+   "piper-local": false,
+   "openai-api": false,
+   "openrouter-stt": false,
+   "gemini-api": false,
+   "vertex-stt": false,
+   "faster-whisper": false,
+   "nemotron-local": false,
+   "parakeet-local": false,
+   "groq-api": false,
+   "groq-polish": false,
+   "gemini-polish": false,
+   "openai-polish": false,
+   "openrouter-polish": false,
+   "ollama-polish": false,
+   "openai-live": false,
+   "openai-live-subscription": false,
+   "gemini-live": false,
+   "vertex-live": false,
+   "local-voice": false,
+   "local-realtime": false,
+   "grok-realtime": false,
+   "": false,
+   " ": false,
+   "Gemini": false,
+   "GEMINI": false,
+   " gemini": false,
+   "gemini ": false,
+   "gemini\n": false,
+   "gemini-": false,
+   "gem": false,
+   "openai_live": false,
+   "openai-live ": false,
+   "groq": false,
+   "groq-polish ": false,
+   "-polish": false,
+   "polish": false,
+   "unknown": false,
+   "claude": false,
+   "claude_cli": false,
+   "grok_build": false,
+   "ollama-polish-polish": false,
+   "\tgemini": false,
+   "codex-subscription-realtime": false
+  },
+  "catalogue cannot be imported": {
+   "gemini": false,
+   "vertex": false,
+   "antigravity": false,
+   "openrouter": false,
+   "litellm": false,
+   "grok": false,
+   "grok-build": false,
+   "claude-api": false,
+   "openai": false,
+   "codex": false,
+   "claude-cli": false,
+   "opencode": false,
+   "nvidia": false,
+   "deepseek": false,
+   "ollama": false,
+   "local-openai": false
+  }
+ },
+ "brain_seats": {
+  "bio_brain_provider_ids": [
+   "gemini",
+   "vertex",
+   "antigravity",
+   "openrouter",
+   "litellm",
+   "grok",
+   "grok-build",
+   "claude-api",
+   "openai",
+   "codex",
+   "claude-cli",
+   "opencode",
+   "nvidia",
+   "deepseek",
+   "ollama",
+   "local-openai"
+  ],
+  "self_build_provider_ids": [
+   "gemini",
+   "vertex",
+   "antigravity",
+   "openrouter",
+   "litellm",
+   "grok",
+   "grok-build",
+   "claude-api",
+   "openai",
+   "codex",
+   "claude-cli",
+   "opencode",
+   "nvidia",
+   "deepseek",
+   "ollama",
+   "local-openai"
+  ],
+  "judge": {
+   "nothing signed in, nothing remembered": [
+    "ollama",
+    "local-openai"
+   ],
+   "everything signed in": [
+    "antigravity",
+    "grok-build",
+    "codex",
+    "claude-cli",
+    "opencode",
+    "ollama",
+    "local-openai"
+   ],
+   "everything signed out, remembered": [
+    "ollama",
+    "local-openai"
+   ],
+   "login unknown, remembered": [
+    "ollama",
+    "local-openai"
+   ],
+   "signed in, remembered": [
+    "antigravity",
+    "grok-build",
+    "codex",
+    "claude-cli",
+    "opencode",
+    "ollama",
+    "local-openai"
+   ],
+   "only antigravity signed in": [
+    "antigravity",
+    "ollama",
+    "local-openai"
+   ],
+   "only antigravity signed out, remembered": [
+    "grok-build",
+    "codex",
+    "claude-cli",
+    "opencode",
+    "ollama",
+    "local-openai"
+   ],
+   "only grok-build signed in": [
+    "grok-build",
+    "ollama",
+    "local-openai"
+   ],
+   "only grok-build signed out, remembered": [
+    "antigravity",
+    "codex",
+    "claude-cli",
+    "opencode",
+    "ollama",
+    "local-openai"
+   ],
+   "only codex signed in": [
+    "codex",
+    "ollama",
+    "local-openai"
+   ],
+   "only codex signed out, remembered": [
+    "antigravity",
+    "grok-build",
+    "claude-cli",
+    "opencode",
+    "ollama",
+    "local-openai"
+   ],
+   "only claude-cli signed in": [
+    "claude-cli",
+    "ollama",
+    "local-openai"
+   ],
+   "only claude-cli signed out, remembered": [
+    "antigravity",
+    "grok-build",
+    "codex",
+    "opencode",
+    "ollama",
+    "local-openai"
+   ],
+   "only opencode signed in": [
+    "opencode",
+    "ollama",
+    "local-openai"
+   ],
+   "only opencode signed out, remembered": [
+    "antigravity",
+    "grok-build",
+    "codex",
+    "claude-cli",
+    "ollama",
+    "local-openai"
+   ]
+  },
+  "self_build_seats": {
+   "nothing signed in, nothing remembered": [
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "everything signed in": [
+    [
+     "antigravity",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "grok-build",
+     null,
+     "subscription"
+    ],
+    [
+     "codex",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "claude-cli",
+     null,
+     "subscription"
+    ],
+    [
+     "opencode",
+     null,
+     "subscription"
+    ],
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "everything signed out, remembered": [
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "login unknown, remembered": [
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "signed in, remembered": [
+    [
+     "antigravity",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "grok-build",
+     null,
+     "subscription"
+    ],
+    [
+     "codex",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "claude-cli",
+     null,
+     "subscription"
+    ],
+    [
+     "opencode",
+     null,
+     "subscription"
+    ],
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "only antigravity signed in": [
+    [
+     "antigravity",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "only antigravity signed out, remembered": [
+    [
+     "grok-build",
+     null,
+     "subscription"
+    ],
+    [
+     "codex",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "claude-cli",
+     null,
+     "subscription"
+    ],
+    [
+     "opencode",
+     null,
+     "subscription"
+    ],
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "only grok-build signed in": [
+    [
+     "grok-build",
+     null,
+     "subscription"
+    ],
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "only grok-build signed out, remembered": [
+    [
+     "antigravity",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "codex",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "claude-cli",
+     null,
+     "subscription"
+    ],
+    [
+     "opencode",
+     null,
+     "subscription"
+    ],
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "only codex signed in": [
+    [
+     "codex",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "only codex signed out, remembered": [
+    [
+     "antigravity",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "grok-build",
+     null,
+     "subscription"
+    ],
+    [
+     "claude-cli",
+     null,
+     "subscription"
+    ],
+    [
+     "opencode",
+     null,
+     "subscription"
+    ],
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "only claude-cli signed in": [
+    [
+     "claude-cli",
+     null,
+     "subscription"
+    ],
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "only claude-cli signed out, remembered": [
+    [
+     "antigravity",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "grok-build",
+     null,
+     "subscription"
+    ],
+    [
+     "codex",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "opencode",
+     null,
+     "subscription"
+    ],
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "only opencode signed in": [
+    [
+     "opencode",
+     null,
+     "subscription"
+    ],
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "only opencode signed out, remembered": [
+    [
+     "antigravity",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "grok-build",
+     null,
+     "subscription"
+    ],
+    [
+     "codex",
+     null,
+     "subscription_or_api"
+    ],
+    [
+     "claude-cli",
+     null,
+     "subscription"
+    ],
+    [
+     "ollama",
+     "model-of-ollama",
+     "local"
+    ],
+    [
+     "local-openai",
+     "model-of-local-openai",
+     "local"
+    ]
+   ],
+   "registry unavailable": []
+  }
+ },
+ "command_registry": {
+  "provider_ids": {
+   "brain|switchable_only=False": [
+    "antigravity",
+    "claude-api",
+    "claude-cli",
+    "codex",
+    "deepseek",
+    "gemini",
+    "grok",
+    "grok-build",
+    "litellm",
+    "local-openai",
+    "nvidia",
+    "ollama",
+    "openai",
+    "opencode",
+    "openrouter",
+    "vertex"
+   ],
+   "brain|switchable_only=True": [
+    "claude-api",
+    "deepseek",
+    "gemini",
+    "grok",
+    "litellm",
+    "local-openai",
+    "nvidia",
+    "ollama",
+    "openai",
+    "openrouter",
+    "vertex"
+   ],
+   "tts|switchable_only=False": [
+    "cartesia",
+    "elevenlabs",
+    "gemini-flash-tts",
+    "grok-voice",
+    "inworld",
+    "openrouter-tts",
+    "piper-local",
+    "vertex-tts"
+   ],
+   "tts|switchable_only=True": [
+    "cartesia",
+    "elevenlabs",
+    "gemini-flash-tts",
+    "grok-voice",
+    "inworld",
+    "openrouter-tts",
+    "piper-local",
+    "vertex-tts"
+   ],
+   "stt|switchable_only=False": [
+    "faster-whisper",
+    "gemini-api",
+    "groq-api",
+    "nemotron-local",
+    "openai-api",
+    "openrouter-stt",
+    "parakeet-local",
+    "vertex-stt"
+   ],
+   "stt|switchable_only=True": [
+    "faster-whisper",
+    "gemini-api",
+    "groq-api",
+    "nemotron-local",
+    "openai-api",
+    "openrouter-stt",
+    "parakeet-local",
+    "vertex-stt"
+   ],
+   "realtime|switchable_only=False": [
+    "gemini-live",
+    "grok-realtime",
+    "local-realtime",
+    "local-voice",
+    "openai-live",
+    "openai-live-subscription",
+    "vertex-live"
+   ],
+   "realtime|switchable_only=True": [
+    "gemini-live",
+    "grok-realtime",
+    "local-realtime",
+    "local-voice",
+    "openai-live",
+    "openai-live-subscription",
+    "vertex-live"
+   ],
+   "dictation|switchable_only=False": [
+    "gemini-polish",
+    "groq-polish",
+    "ollama-polish",
+    "openai-polish",
+    "openrouter-polish"
+   ],
+   "dictation|switchable_only=True": [
+    "gemini-polish",
+    "groq-polish",
+    "ollama-polish",
+    "openai-polish",
+    "openrouter-polish"
+   ],
+   "|switchable_only=False": [],
+   "|switchable_only=True": [],
+   "nope|switchable_only=False": [],
+   "nope|switchable_only=True": [],
+   "Brain|switchable_only=False": [],
+   "Brain|switchable_only=True": []
+  },
+  "all_provider_ids": [
+   "antigravity",
+   "cartesia",
+   "claude-api",
+   "claude-cli",
+   "codex",
+   "deepseek",
+   "elevenlabs",
+   "faster-whisper",
+   "gemini",
+   "gemini-api",
+   "gemini-flash-tts",
+   "gemini-live",
+   "gemini-polish",
+   "grok",
+   "grok-build",
+   "grok-realtime",
+   "grok-voice",
+   "groq-api",
+   "groq-polish",
+   "inworld",
+   "litellm",
+   "local-openai",
+   "local-realtime",
+   "local-voice",
+   "nemotron-local",
+   "nvidia",
+   "ollama",
+   "ollama-polish",
+   "openai",
+   "openai-api",
+   "openai-live",
+   "openai-live-subscription",
+   "openai-polish",
+   "opencode",
+   "openrouter",
+   "openrouter-polish",
+   "openrouter-stt",
+   "openrouter-tts",
+   "parakeet-local",
+   "piper-local",
+   "vertex",
+   "vertex-live",
+   "vertex-stt",
+   "vertex-tts"
+  ],
+  "catalogue_cannot_be_imported": {
+   "provider_ids": [],
+   "all_provider_ids": []
+  }
+ },
+ "app_control": {
+  "local_providers": [
+   "faster-whisper",
+   "local-openai",
+   "local-realtime",
+   "local-voice",
+   "nemotron-local",
+   "ollama",
+   "ollama-polish",
+   "parakeet-local",
+   "piper-local"
+  ],
+  "spec_local_providers": [
+   "faster-whisper",
+   "local-openai",
+   "local-realtime",
+   "local-voice",
+   "nemotron-local",
+   "ollama",
+   "ollama-polish",
+   "parakeet-local",
+   "piper-local"
+  ],
+  "get_spec": {
+   "gemini": "gemini",
+   "vertex": "vertex",
+   "antigravity": "antigravity",
+   "openrouter": "openrouter",
+   "litellm": "litellm",
+   "grok": "grok",
+   "grok-build": "grok-build",
+   "claude-api": "claude-api",
+   "openai": "openai",
+   "codex": "codex",
+   "claude-cli": "claude-cli",
+   "opencode": "opencode",
+   "nvidia": "nvidia",
+   "deepseek": "deepseek",
+   "ollama": "ollama",
+   "local-openai": "local-openai",
+   "openrouter-tts": "openrouter-tts",
+   "elevenlabs": "elevenlabs",
+   "gemini-flash-tts": "gemini-flash-tts",
+   "vertex-tts": "vertex-tts",
+   "grok-voice": "grok-voice",
+   "cartesia": "cartesia",
+   "inworld": "inworld",
+   "piper-local": "piper-local",
+   "openai-api": "openai-api",
+   "openrouter-stt": "openrouter-stt",
+   "gemini-api": "gemini-api",
+   "vertex-stt": "vertex-stt",
+   "faster-whisper": "faster-whisper",
+   "nemotron-local": "nemotron-local",
+   "parakeet-local": "parakeet-local",
+   "groq-api": "groq-api",
+   "groq-polish": "groq-polish",
+   "gemini-polish": "gemini-polish",
+   "openai-polish": "openai-polish",
+   "openrouter-polish": "openrouter-polish",
+   "ollama-polish": "ollama-polish",
+   "openai-live": "openai-live",
+   "openai-live-subscription": "openai-live-subscription",
+   "gemini-live": "gemini-live",
+   "vertex-live": "vertex-live",
+   "local-voice": "local-voice",
+   "local-realtime": "local-realtime",
+   "grok-realtime": "grok-realtime",
+   "": null,
+   " ": null,
+   "Gemini": null,
+   "GEMINI": null,
+   " gemini": null,
+   "gemini ": null,
+   "gemini\n": null,
+   "gemini-": null,
+   "gem": null,
+   "openai_live": null,
+   "openai-live ": null,
+   "groq": null,
+   "groq-polish ": null,
+   "-polish": null,
+   "polish": null,
+   "unknown": null,
+   "claude": null,
+   "claude_cli": null,
+   "grok_build": null,
+   "ollama-polish-polish": null,
+   "\tgemini": null,
+   "codex-subscription-realtime": null
+  },
+  "switchable_tiers": [
+   "brain",
+   "stt",
+   "subagent",
+   "tts"
+  ],
+  "providers_for_tier": {
+   "brain|active=None": [
+    {
+     "id": "gemini",
+     "label": "Google Gemini",
+     "active": false,
+     "configured": true,
+     "needs_credential": true
+    },
+    {
+     "id": "vertex",
+     "label": "Google Vertex AI",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "antigravity",
+     "label": "Antigravity (Google subscription)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openrouter",
+     "label": "OpenRouter",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "litellm",
+     "label": "LiteLLM",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "grok",
+     "label": "xAI Grok",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "grok-build",
+     "label": "Grok Build (xAI subscription)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "claude-api",
+     "label": "Claude (API-Key)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openai",
+     "label": "OpenAI",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "codex",
+     "label": "OpenAI Codex",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "claude-cli",
+     "label": "Claude (Anthropic subscription)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "opencode",
+     "label": "OpenCode",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "nvidia",
+     "label": "NVIDIA NIM",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "deepseek",
+     "label": "DeepSeek",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "ollama",
+     "label": "Ollama (local)",
+     "active": false,
+     "configured": true,
+     "needs_credential": false
+    },
+    {
+     "id": "local-openai",
+     "label": "Local server (OpenAI-compatible)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    }
+   ],
+   "brain|active=gemini": [
+    {
+     "id": "gemini",
+     "label": "Google Gemini",
+     "active": true,
+     "configured": true,
+     "needs_credential": true
+    },
+    {
+     "id": "vertex",
+     "label": "Google Vertex AI",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "antigravity",
+     "label": "Antigravity (Google subscription)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openrouter",
+     "label": "OpenRouter",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "litellm",
+     "label": "LiteLLM",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "grok",
+     "label": "xAI Grok",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "grok-build",
+     "label": "Grok Build (xAI subscription)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "claude-api",
+     "label": "Claude (API-Key)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openai",
+     "label": "OpenAI",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "codex",
+     "label": "OpenAI Codex",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "claude-cli",
+     "label": "Claude (Anthropic subscription)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "opencode",
+     "label": "OpenCode",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "nvidia",
+     "label": "NVIDIA NIM",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "deepseek",
+     "label": "DeepSeek",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "ollama",
+     "label": "Ollama (local)",
+     "active": false,
+     "configured": true,
+     "needs_credential": false
+    },
+    {
+     "id": "local-openai",
+     "label": "Local server (OpenAI-compatible)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    }
+   ],
+   "brain|active=ollama": [
+    {
+     "id": "gemini",
+     "label": "Google Gemini",
+     "active": false,
+     "configured": true,
+     "needs_credential": true
+    },
+    {
+     "id": "vertex",
+     "label": "Google Vertex AI",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "antigravity",
+     "label": "Antigravity (Google subscription)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openrouter",
+     "label": "OpenRouter",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "litellm",
+     "label": "LiteLLM",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "grok",
+     "label": "xAI Grok",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "grok-build",
+     "label": "Grok Build (xAI subscription)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "claude-api",
+     "label": "Claude (API-Key)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openai",
+     "label": "OpenAI",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "codex",
+     "label": "OpenAI Codex",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "claude-cli",
+     "label": "Claude (Anthropic subscription)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "opencode",
+     "label": "OpenCode",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "nvidia",
+     "label": "NVIDIA NIM",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "deepseek",
+     "label": "DeepSeek",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "ollama",
+     "label": "Ollama (local)",
+     "active": true,
+     "configured": true,
+     "needs_credential": false
+    },
+    {
+     "id": "local-openai",
+     "label": "Local server (OpenAI-compatible)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    }
+   ],
+   "tts|active=None": [
+    {
+     "id": "openrouter-tts",
+     "label": "OpenRouter (TTS)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "elevenlabs",
+     "label": "ElevenLabs",
+     "active": false,
+     "configured": true,
+     "needs_credential": true
+    },
+    {
+     "id": "gemini-flash-tts",
+     "label": "Gemini Flash TTS",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "vertex-tts",
+     "label": "Vertex AI Text to Speech",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "grok-voice",
+     "label": "xAI Text to Speech",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "cartesia",
+     "label": "Cartesia Sonic 3.5",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "inworld",
+     "label": "Inworld (premium voice)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "piper-local",
+     "label": "Piper (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    }
+   ],
+   "tts|active=gemini": [
+    {
+     "id": "openrouter-tts",
+     "label": "OpenRouter (TTS)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "elevenlabs",
+     "label": "ElevenLabs",
+     "active": false,
+     "configured": true,
+     "needs_credential": true
+    },
+    {
+     "id": "gemini-flash-tts",
+     "label": "Gemini Flash TTS",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "vertex-tts",
+     "label": "Vertex AI Text to Speech",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "grok-voice",
+     "label": "xAI Text to Speech",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "cartesia",
+     "label": "Cartesia Sonic 3.5",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "inworld",
+     "label": "Inworld (premium voice)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "piper-local",
+     "label": "Piper (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    }
+   ],
+   "tts|active=ollama": [
+    {
+     "id": "openrouter-tts",
+     "label": "OpenRouter (TTS)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "elevenlabs",
+     "label": "ElevenLabs",
+     "active": false,
+     "configured": true,
+     "needs_credential": true
+    },
+    {
+     "id": "gemini-flash-tts",
+     "label": "Gemini Flash TTS",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "vertex-tts",
+     "label": "Vertex AI Text to Speech",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "grok-voice",
+     "label": "xAI Text to Speech",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "cartesia",
+     "label": "Cartesia Sonic 3.5",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "inworld",
+     "label": "Inworld (premium voice)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "piper-local",
+     "label": "Piper (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    }
+   ],
+   "stt|active=None": [
+    {
+     "id": "openai-api",
+     "label": "OpenAI Whisper STT",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openrouter-stt",
+     "label": "OpenRouter (STT)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "gemini-api",
+     "label": "Gemini STT",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "vertex-stt",
+     "label": "Vertex AI STT",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "faster-whisper",
+     "label": "Whisper (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "nemotron-local",
+     "label": "Nemotron (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "parakeet-local",
+     "label": "Parakeet (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "groq-api",
+     "label": "Groq STT (Whisper)",
+     "active": false,
+     "configured": true,
+     "needs_credential": true
+    }
+   ],
+   "stt|active=gemini": [
+    {
+     "id": "openai-api",
+     "label": "OpenAI Whisper STT",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openrouter-stt",
+     "label": "OpenRouter (STT)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "gemini-api",
+     "label": "Gemini STT",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "vertex-stt",
+     "label": "Vertex AI STT",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "faster-whisper",
+     "label": "Whisper (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "nemotron-local",
+     "label": "Nemotron (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "parakeet-local",
+     "label": "Parakeet (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "groq-api",
+     "label": "Groq STT (Whisper)",
+     "active": false,
+     "configured": true,
+     "needs_credential": true
+    }
+   ],
+   "stt|active=ollama": [
+    {
+     "id": "openai-api",
+     "label": "OpenAI Whisper STT",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openrouter-stt",
+     "label": "OpenRouter (STT)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "gemini-api",
+     "label": "Gemini STT",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "vertex-stt",
+     "label": "Vertex AI STT",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "faster-whisper",
+     "label": "Whisper (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "nemotron-local",
+     "label": "Nemotron (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "parakeet-local",
+     "label": "Parakeet (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "groq-api",
+     "label": "Groq STT (Whisper)",
+     "active": false,
+     "configured": true,
+     "needs_credential": true
+    }
+   ],
+   "realtime|active=None": [
+    {
+     "id": "openai-live",
+     "label": "OpenAI GPT-Live",
+     "active": false,
+     "configured": true,
+     "needs_credential": true
+    },
+    {
+     "id": "openai-live-subscription",
+     "label": "OpenAI GPT-Live (ChatGPT subscription)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "gemini-live",
+     "label": "Gemini Live",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "vertex-live",
+     "label": "Vertex AI Live",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "local-voice",
+     "label": "Local voice (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "local-realtime",
+     "label": "Local voice",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "grok-realtime",
+     "label": "xAI Grok Live",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    }
+   ],
+   "realtime|active=gemini": [
+    {
+     "id": "openai-live",
+     "label": "OpenAI GPT-Live",
+     "active": false,
+     "configured": true,
+     "needs_credential": true
+    },
+    {
+     "id": "openai-live-subscription",
+     "label": "OpenAI GPT-Live (ChatGPT subscription)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "gemini-live",
+     "label": "Gemini Live",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "vertex-live",
+     "label": "Vertex AI Live",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "local-voice",
+     "label": "Local voice (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "local-realtime",
+     "label": "Local voice",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "grok-realtime",
+     "label": "xAI Grok Live",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    }
+   ],
+   "realtime|active=ollama": [
+    {
+     "id": "openai-live",
+     "label": "OpenAI GPT-Live",
+     "active": false,
+     "configured": true,
+     "needs_credential": true
+    },
+    {
+     "id": "openai-live-subscription",
+     "label": "OpenAI GPT-Live (ChatGPT subscription)",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "gemini-live",
+     "label": "Gemini Live",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "vertex-live",
+     "label": "Vertex AI Live",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "local-voice",
+     "label": "Local voice (on this machine)",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "local-realtime",
+     "label": "Local voice",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    },
+    {
+     "id": "grok-realtime",
+     "label": "xAI Grok Live",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    }
+   ],
+   "dictation|active=None": [
+    {
+     "id": "groq-polish",
+     "label": "Groq: dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "gemini-polish",
+     "label": "Google Gemini: dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openai-polish",
+     "label": "OpenAI: dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openrouter-polish",
+     "label": "OpenRouter: dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "ollama-polish",
+     "label": "Ollama (local): dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    }
+   ],
+   "dictation|active=gemini": [
+    {
+     "id": "groq-polish",
+     "label": "Groq: dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "gemini-polish",
+     "label": "Google Gemini: dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openai-polish",
+     "label": "OpenAI: dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openrouter-polish",
+     "label": "OpenRouter: dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "ollama-polish",
+     "label": "Ollama (local): dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    }
+   ],
+   "dictation|active=ollama": [
+    {
+     "id": "groq-polish",
+     "label": "Groq: dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "gemini-polish",
+     "label": "Google Gemini: dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openai-polish",
+     "label": "OpenAI: dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "openrouter-polish",
+     "label": "OpenRouter: dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": true
+    },
+    {
+     "id": "ollama-polish",
+     "label": "Ollama (local): dictation polish",
+     "active": false,
+     "configured": false,
+     "needs_credential": false
+    }
+   ]
+  },
+  "provider_configured": {
+   "gemini": true,
+   "vertex": false,
+   "antigravity": false,
+   "openrouter": false,
+   "litellm": false,
+   "grok": false,
+   "grok-build": false,
+   "claude-api": false,
+   "openai": false,
+   "codex": false,
+   "claude-cli": false,
+   "opencode": false,
+   "nvidia": false,
+   "deepseek": false,
+   "ollama": true,
+   "local-openai": false,
+   "openrouter-tts": false,
+   "elevenlabs": true,
+   "gemini-flash-tts": false,
+   "vertex-tts": false,
+   "grok-voice": false,
+   "cartesia": false,
+   "inworld": false,
+   "piper-local": false,
+   "openai-api": false,
+   "openrouter-stt": false,
+   "gemini-api": false,
+   "vertex-stt": false,
+   "faster-whisper": false,
+   "nemotron-local": false,
+   "parakeet-local": false,
+   "groq-api": true,
+   "groq-polish": false,
+   "gemini-polish": false,
+   "openai-polish": false,
+   "openrouter-polish": false,
+   "ollama-polish": false,
+   "openai-live": true,
+   "openai-live-subscription": false,
+   "gemini-live": false,
+   "vertex-live": false,
+   "local-voice": false,
+   "local-realtime": false,
+   "grok-realtime": false,
+   "": false,
+   " ": false,
+   "Gemini": false,
+   "GEMINI": false,
+   " gemini": false,
+   "gemini ": false,
+   "gemini\n": false,
+   "gemini-": false,
+   "gem": false,
+   "openai_live": false,
+   "openai-live ": false,
+   "groq": false,
+   "groq-polish ": false,
+   "-polish": false,
+   "polish": false,
+   "unknown": false,
+   "claude": false,
+   "claude_cli": false,
+   "grok_build": false,
+   "ollama-polish-polish": false,
+   "\tgemini": false,
+   "codex-subscription-realtime": false,
+   "kept": true
+  }
+ },
+ "assistant_session": {
+  "agent secret present, credential present": {
+   "usable": {
+    "gemini": true,
+    "vertex": true,
+    "antigravity": true,
+    "openrouter": true,
+    "litellm": true,
+    "grok": true,
+    "grok-build": true,
+    "claude-api": true,
+    "openai": true,
+    "codex": true,
+    "claude-cli": true,
+    "opencode": true,
+    "nvidia": true,
+    "deepseek": true,
+    "ollama": true,
+    "local-openai": true,
+    "openrouter-tts": true,
+    "elevenlabs": true,
+    "gemini-flash-tts": true,
+    "vertex-tts": true,
+    "grok-voice": true,
+    "cartesia": true,
+    "inworld": true,
+    "piper-local": true,
+    "openai-api": true,
+    "openrouter-stt": true,
+    "gemini-api": true,
+    "vertex-stt": true,
+    "faster-whisper": true,
+    "nemotron-local": true,
+    "parakeet-local": true,
+    "groq-api": true,
+    "groq-polish": true,
+    "gemini-polish": true,
+    "openai-polish": true,
+    "openrouter-polish": true,
+    "ollama-polish": true,
+    "openai-live": true,
+    "openai-live-subscription": true,
+    "gemini-live": true,
+    "vertex-live": true,
+    "local-voice": true,
+    "local-realtime": true,
+    "grok-realtime": true,
+    "": true,
+    " ": true,
+    "Gemini": true,
+    "GEMINI": true,
+    " gemini": true,
+    "gemini ": true,
+    "gemini\n": true,
+    "gemini-": true,
+    "gem": true,
+    "openai_live": true,
+    "openai-live ": true,
+    "groq": true,
+    "groq-polish ": true,
+    "-polish": true,
+    "polish": true,
+    "unknown": true,
+    "claude": true,
+    "claude_cli": true,
+    "grok_build": true,
+    "ollama-polish-polish": true,
+    "\tgemini": true,
+    "codex-subscription-realtime": true
+   },
+   "spec_ids_checked": []
+  },
+  "agent secret present, credential missing": {
+   "usable": {
+    "gemini": true,
+    "vertex": true,
+    "antigravity": true,
+    "openrouter": true,
+    "litellm": true,
+    "grok": true,
+    "grok-build": true,
+    "claude-api": true,
+    "openai": true,
+    "codex": true,
+    "claude-cli": true,
+    "opencode": true,
+    "nvidia": true,
+    "deepseek": true,
+    "ollama": true,
+    "local-openai": true,
+    "openrouter-tts": true,
+    "elevenlabs": true,
+    "gemini-flash-tts": true,
+    "vertex-tts": true,
+    "grok-voice": true,
+    "cartesia": true,
+    "inworld": true,
+    "piper-local": true,
+    "openai-api": true,
+    "openrouter-stt": true,
+    "gemini-api": true,
+    "vertex-stt": true,
+    "faster-whisper": true,
+    "nemotron-local": true,
+    "parakeet-local": true,
+    "groq-api": true,
+    "groq-polish": true,
+    "gemini-polish": true,
+    "openai-polish": true,
+    "openrouter-polish": true,
+    "ollama-polish": true,
+    "openai-live": true,
+    "openai-live-subscription": true,
+    "gemini-live": true,
+    "vertex-live": true,
+    "local-voice": true,
+    "local-realtime": true,
+    "grok-realtime": true,
+    "": true,
+    " ": true,
+    "Gemini": true,
+    "GEMINI": true,
+    " gemini": true,
+    "gemini ": true,
+    "gemini\n": true,
+    "gemini-": true,
+    "gem": true,
+    "openai_live": true,
+    "openai-live ": true,
+    "groq": true,
+    "groq-polish ": true,
+    "-polish": true,
+    "polish": true,
+    "unknown": true,
+    "claude": true,
+    "claude_cli": true,
+    "grok_build": true,
+    "ollama-polish-polish": true,
+    "\tgemini": true,
+    "codex-subscription-realtime": true
+   },
+   "spec_ids_checked": []
+  },
+  "agent secret present, credential raises": {
+   "usable": {
+    "gemini": true,
+    "vertex": true,
+    "antigravity": true,
+    "openrouter": true,
+    "litellm": true,
+    "grok": true,
+    "grok-build": true,
+    "claude-api": true,
+    "openai": true,
+    "codex": true,
+    "claude-cli": true,
+    "opencode": true,
+    "nvidia": true,
+    "deepseek": true,
+    "ollama": true,
+    "local-openai": true,
+    "openrouter-tts": true,
+    "elevenlabs": true,
+    "gemini-flash-tts": true,
+    "vertex-tts": true,
+    "grok-voice": true,
+    "cartesia": true,
+    "inworld": true,
+    "piper-local": true,
+    "openai-api": true,
+    "openrouter-stt": true,
+    "gemini-api": true,
+    "vertex-stt": true,
+    "faster-whisper": true,
+    "nemotron-local": true,
+    "parakeet-local": true,
+    "groq-api": true,
+    "groq-polish": true,
+    "gemini-polish": true,
+    "openai-polish": true,
+    "openrouter-polish": true,
+    "ollama-polish": true,
+    "openai-live": true,
+    "openai-live-subscription": true,
+    "gemini-live": true,
+    "vertex-live": true,
+    "local-voice": true,
+    "local-realtime": true,
+    "grok-realtime": true,
+    "": true,
+    " ": true,
+    "Gemini": true,
+    "GEMINI": true,
+    " gemini": true,
+    "gemini ": true,
+    "gemini\n": true,
+    "gemini-": true,
+    "gem": true,
+    "openai_live": true,
+    "openai-live ": true,
+    "groq": true,
+    "groq-polish ": true,
+    "-polish": true,
+    "polish": true,
+    "unknown": true,
+    "claude": true,
+    "claude_cli": true,
+    "grok_build": true,
+    "ollama-polish-polish": true,
+    "\tgemini": true,
+    "codex-subscription-realtime": true
+   },
+   "spec_ids_checked": []
+  },
+  "agent secret missing, credential present": {
+   "usable": {
+    "gemini": true,
+    "vertex": true,
+    "antigravity": true,
+    "openrouter": true,
+    "litellm": true,
+    "grok": true,
+    "grok-build": true,
+    "claude-api": true,
+    "openai": true,
+    "codex": true,
+    "claude-cli": true,
+    "opencode": true,
+    "nvidia": true,
+    "deepseek": true,
+    "ollama": true,
+    "local-openai": true,
+    "openrouter-tts": true,
+    "elevenlabs": true,
+    "gemini-flash-tts": true,
+    "vertex-tts": true,
+    "grok-voice": true,
+    "cartesia": true,
+    "inworld": true,
+    "piper-local": true,
+    "openai-api": true,
+    "openrouter-stt": true,
+    "gemini-api": true,
+    "vertex-stt": true,
+    "faster-whisper": true,
+    "nemotron-local": true,
+    "parakeet-local": true,
+    "groq-api": true,
+    "groq-polish": true,
+    "gemini-polish": true,
+    "openai-polish": true,
+    "openrouter-polish": true,
+    "ollama-polish": true,
+    "openai-live": true,
+    "openai-live-subscription": true,
+    "gemini-live": true,
+    "vertex-live": true,
+    "local-voice": true,
+    "local-realtime": true,
+    "grok-realtime": true,
+    "": false,
+    " ": false,
+    "Gemini": false,
+    "GEMINI": false,
+    " gemini": false,
+    "gemini ": false,
+    "gemini\n": false,
+    "gemini-": false,
+    "gem": false,
+    "openai_live": false,
+    "openai-live ": false,
+    "groq": false,
+    "groq-polish ": false,
+    "-polish": false,
+    "polish": false,
+    "unknown": false,
+    "claude": false,
+    "claude_cli": false,
+    "grok_build": false,
+    "ollama-polish-polish": false,
+    "\tgemini": false,
+    "codex-subscription-realtime": false
+   },
+   "spec_ids_checked": [
+    "gemini",
+    "vertex",
+    "antigravity",
+    "openrouter",
+    "litellm",
+    "grok",
+    "grok-build",
+    "claude-api",
+    "openai",
+    "codex",
+    "claude-cli",
+    "opencode",
+    "nvidia",
+    "deepseek",
+    "ollama",
+    "local-openai",
+    "openrouter-tts",
+    "elevenlabs",
+    "gemini-flash-tts",
+    "vertex-tts",
+    "grok-voice",
+    "cartesia",
+    "inworld",
+    "piper-local",
+    "openai-api",
+    "openrouter-stt",
+    "gemini-api",
+    "vertex-stt",
+    "faster-whisper",
+    "nemotron-local",
+    "parakeet-local",
+    "groq-api",
+    "groq-polish",
+    "gemini-polish",
+    "openai-polish",
+    "openrouter-polish",
+    "ollama-polish",
+    "openai-live",
+    "openai-live-subscription",
+    "gemini-live",
+    "vertex-live",
+    "local-voice",
+    "local-realtime",
+    "grok-realtime",
+    "openai-api"
+   ]
+  },
+  "agent secret missing, credential missing": {
+   "usable": {
+    "gemini": false,
+    "vertex": false,
+    "antigravity": false,
+    "openrouter": false,
+    "litellm": false,
+    "grok": false,
+    "grok-build": false,
+    "claude-api": false,
+    "openai": false,
+    "codex": false,
+    "claude-cli": false,
+    "opencode": false,
+    "nvidia": false,
+    "deepseek": false,
+    "ollama": false,
+    "local-openai": false,
+    "openrouter-tts": false,
+    "elevenlabs": false,
+    "gemini-flash-tts": false,
+    "vertex-tts": false,
+    "grok-voice": false,
+    "cartesia": false,
+    "inworld": false,
+    "piper-local": false,
+    "openai-api": false,
+    "openrouter-stt": false,
+    "gemini-api": false,
+    "vertex-stt": false,
+    "faster-whisper": false,
+    "nemotron-local": false,
+    "parakeet-local": false,
+    "groq-api": false,
+    "groq-polish": false,
+    "gemini-polish": false,
+    "openai-polish": false,
+    "openrouter-polish": false,
+    "ollama-polish": false,
+    "openai-live": false,
+    "openai-live-subscription": false,
+    "gemini-live": false,
+    "vertex-live": false,
+    "local-voice": false,
+    "local-realtime": false,
+    "grok-realtime": false,
+    "": false,
+    " ": false,
+    "Gemini": false,
+    "GEMINI": false,
+    " gemini": false,
+    "gemini ": false,
+    "gemini\n": false,
+    "gemini-": false,
+    "gem": false,
+    "openai_live": false,
+    "openai-live ": false,
+    "groq": false,
+    "groq-polish ": false,
+    "-polish": false,
+    "polish": false,
+    "unknown": false,
+    "claude": false,
+    "claude_cli": false,
+    "grok_build": false,
+    "ollama-polish-polish": false,
+    "\tgemini": false,
+    "codex-subscription-realtime": false
+   },
+   "spec_ids_checked": [
+    "gemini",
+    "vertex",
+    "antigravity",
+    "openrouter",
+    "litellm",
+    "grok",
+    "grok-build",
+    "claude-api",
+    "openai",
+    "codex",
+    "claude-cli",
+    "opencode",
+    "nvidia",
+    "deepseek",
+    "ollama",
+    "local-openai",
+    "openrouter-tts",
+    "elevenlabs",
+    "gemini-flash-tts",
+    "vertex-tts",
+    "grok-voice",
+    "cartesia",
+    "inworld",
+    "piper-local",
+    "openai-api",
+    "openrouter-stt",
+    "gemini-api",
+    "vertex-stt",
+    "faster-whisper",
+    "nemotron-local",
+    "parakeet-local",
+    "groq-api",
+    "groq-polish",
+    "gemini-polish",
+    "openai-polish",
+    "openrouter-polish",
+    "ollama-polish",
+    "openai-live",
+    "openai-live-subscription",
+    "gemini-live",
+    "vertex-live",
+    "local-voice",
+    "local-realtime",
+    "grok-realtime",
+    "openai-api"
+   ]
+  },
+  "agent secret missing, credential raises": {
+   "usable": {
+    "gemini": false,
+    "vertex": false,
+    "antigravity": false,
+    "openrouter": false,
+    "litellm": false,
+    "grok": false,
+    "grok-build": false,
+    "claude-api": false,
+    "openai": false,
+    "codex": false,
+    "claude-cli": false,
+    "opencode": false,
+    "nvidia": false,
+    "deepseek": false,
+    "ollama": false,
+    "local-openai": false,
+    "openrouter-tts": false,
+    "elevenlabs": false,
+    "gemini-flash-tts": false,
+    "vertex-tts": false,
+    "grok-voice": false,
+    "cartesia": false,
+    "inworld": false,
+    "piper-local": false,
+    "openai-api": false,
+    "openrouter-stt": false,
+    "gemini-api": false,
+    "vertex-stt": false,
+    "faster-whisper": false,
+    "nemotron-local": false,
+    "parakeet-local": false,
+    "groq-api": false,
+    "groq-polish": false,
+    "gemini-polish": false,
+    "openai-polish": false,
+    "openrouter-polish": false,
+    "ollama-polish": false,
+    "openai-live": false,
+    "openai-live-subscription": false,
+    "gemini-live": false,
+    "vertex-live": false,
+    "local-voice": false,
+    "local-realtime": false,
+    "grok-realtime": false,
+    "": false,
+    " ": false,
+    "Gemini": false,
+    "GEMINI": false,
+    " gemini": false,
+    "gemini ": false,
+    "gemini\n": false,
+    "gemini-": false,
+    "gem": false,
+    "openai_live": false,
+    "openai-live ": false,
+    "groq": false,
+    "groq-polish ": false,
+    "-polish": false,
+    "polish": false,
+    "unknown": false,
+    "claude": false,
+    "claude_cli": false,
+    "grok_build": false,
+    "ollama-polish-polish": false,
+    "\tgemini": false,
+    "codex-subscription-realtime": false
+   },
+   "spec_ids_checked": [
+    "gemini",
+    "vertex",
+    "antigravity",
+    "openrouter",
+    "litellm",
+    "grok",
+    "grok-build",
+    "claude-api",
+    "openai",
+    "codex",
+    "claude-cli",
+    "opencode",
+    "nvidia",
+    "deepseek",
+    "ollama",
+    "local-openai",
+    "openrouter-tts",
+    "elevenlabs",
+    "gemini-flash-tts",
+    "vertex-tts",
+    "grok-voice",
+    "cartesia",
+    "inworld",
+    "piper-local",
+    "openai-api",
+    "openrouter-stt",
+    "gemini-api",
+    "vertex-stt",
+    "faster-whisper",
+    "nemotron-local",
+    "parakeet-local",
+    "groq-api",
+    "groq-polish",
+    "gemini-polish",
+    "openai-polish",
+    "openrouter-polish",
+    "ollama-polish",
+    "openai-live",
+    "openai-live-subscription",
+    "gemini-live",
+    "vertex-live",
+    "local-voice",
+    "local-realtime",
+    "grok-realtime",
+    "openai-api"
+   ]
+  },
+  "agent secret raises, credential present": {
+   "usable": {
+    "gemini": true,
+    "vertex": true,
+    "antigravity": true,
+    "openrouter": true,
+    "litellm": true,
+    "grok": true,
+    "grok-build": true,
+    "claude-api": true,
+    "openai": true,
+    "codex": true,
+    "claude-cli": true,
+    "opencode": true,
+    "nvidia": true,
+    "deepseek": true,
+    "ollama": true,
+    "local-openai": true,
+    "openrouter-tts": true,
+    "elevenlabs": true,
+    "gemini-flash-tts": true,
+    "vertex-tts": true,
+    "grok-voice": true,
+    "cartesia": true,
+    "inworld": true,
+    "piper-local": true,
+    "openai-api": true,
+    "openrouter-stt": true,
+    "gemini-api": true,
+    "vertex-stt": true,
+    "faster-whisper": true,
+    "nemotron-local": true,
+    "parakeet-local": true,
+    "groq-api": true,
+    "groq-polish": true,
+    "gemini-polish": true,
+    "openai-polish": true,
+    "openrouter-polish": true,
+    "ollama-polish": true,
+    "openai-live": true,
+    "openai-live-subscription": true,
+    "gemini-live": true,
+    "vertex-live": true,
+    "local-voice": true,
+    "local-realtime": true,
+    "grok-realtime": true,
+    "": false,
+    " ": false,
+    "Gemini": false,
+    "GEMINI": false,
+    " gemini": false,
+    "gemini ": false,
+    "gemini\n": false,
+    "gemini-": false,
+    "gem": false,
+    "openai_live": false,
+    "openai-live ": false,
+    "groq": false,
+    "groq-polish ": false,
+    "-polish": false,
+    "polish": false,
+    "unknown": false,
+    "claude": false,
+    "claude_cli": false,
+    "grok_build": false,
+    "ollama-polish-polish": false,
+    "\tgemini": false,
+    "codex-subscription-realtime": false
+   },
+   "spec_ids_checked": [
+    "gemini",
+    "vertex",
+    "antigravity",
+    "openrouter",
+    "litellm",
+    "grok",
+    "grok-build",
+    "claude-api",
+    "openai",
+    "codex",
+    "claude-cli",
+    "opencode",
+    "nvidia",
+    "deepseek",
+    "ollama",
+    "local-openai",
+    "openrouter-tts",
+    "elevenlabs",
+    "gemini-flash-tts",
+    "vertex-tts",
+    "grok-voice",
+    "cartesia",
+    "inworld",
+    "piper-local",
+    "openai-api",
+    "openrouter-stt",
+    "gemini-api",
+    "vertex-stt",
+    "faster-whisper",
+    "nemotron-local",
+    "parakeet-local",
+    "groq-api",
+    "groq-polish",
+    "gemini-polish",
+    "openai-polish",
+    "openrouter-polish",
+    "ollama-polish",
+    "openai-live",
+    "openai-live-subscription",
+    "gemini-live",
+    "vertex-live",
+    "local-voice",
+    "local-realtime",
+    "grok-realtime",
+    "openai-api"
+   ]
+  },
+  "agent secret raises, credential missing": {
+   "usable": {
+    "gemini": false,
+    "vertex": false,
+    "antigravity": false,
+    "openrouter": false,
+    "litellm": false,
+    "grok": false,
+    "grok-build": false,
+    "claude-api": false,
+    "openai": false,
+    "codex": false,
+    "claude-cli": false,
+    "opencode": false,
+    "nvidia": false,
+    "deepseek": false,
+    "ollama": false,
+    "local-openai": false,
+    "openrouter-tts": false,
+    "elevenlabs": false,
+    "gemini-flash-tts": false,
+    "vertex-tts": false,
+    "grok-voice": false,
+    "cartesia": false,
+    "inworld": false,
+    "piper-local": false,
+    "openai-api": false,
+    "openrouter-stt": false,
+    "gemini-api": false,
+    "vertex-stt": false,
+    "faster-whisper": false,
+    "nemotron-local": false,
+    "parakeet-local": false,
+    "groq-api": false,
+    "groq-polish": false,
+    "gemini-polish": false,
+    "openai-polish": false,
+    "openrouter-polish": false,
+    "ollama-polish": false,
+    "openai-live": false,
+    "openai-live-subscription": false,
+    "gemini-live": false,
+    "vertex-live": false,
+    "local-voice": false,
+    "local-realtime": false,
+    "grok-realtime": false,
+    "": false,
+    " ": false,
+    "Gemini": false,
+    "GEMINI": false,
+    " gemini": false,
+    "gemini ": false,
+    "gemini\n": false,
+    "gemini-": false,
+    "gem": false,
+    "openai_live": false,
+    "openai-live ": false,
+    "groq": false,
+    "groq-polish ": false,
+    "-polish": false,
+    "polish": false,
+    "unknown": false,
+    "claude": false,
+    "claude_cli": false,
+    "grok_build": false,
+    "ollama-polish-polish": false,
+    "\tgemini": false,
+    "codex-subscription-realtime": false
+   },
+   "spec_ids_checked": [
+    "gemini",
+    "vertex",
+    "antigravity",
+    "openrouter",
+    "litellm",
+    "grok",
+    "grok-build",
+    "claude-api",
+    "openai",
+    "codex",
+    "claude-cli",
+    "opencode",
+    "nvidia",
+    "deepseek",
+    "ollama",
+    "local-openai",
+    "openrouter-tts",
+    "elevenlabs",
+    "gemini-flash-tts",
+    "vertex-tts",
+    "grok-voice",
+    "cartesia",
+    "inworld",
+    "piper-local",
+    "openai-api",
+    "openrouter-stt",
+    "gemini-api",
+    "vertex-stt",
+    "faster-whisper",
+    "nemotron-local",
+    "parakeet-local",
+    "groq-api",
+    "groq-polish",
+    "gemini-polish",
+    "openai-polish",
+    "openrouter-polish",
+    "ollama-polish",
+    "openai-live",
+    "openai-live-subscription",
+    "gemini-live",
+    "vertex-live",
+    "local-voice",
+    "local-realtime",
+    "grok-realtime",
+    "openai-api"
+   ]
+  },
+  "agent secret raises, credential raises": {
+   "usable": {
+    "gemini": false,
+    "vertex": false,
+    "antigravity": false,
+    "openrouter": false,
+    "litellm": false,
+    "grok": false,
+    "grok-build": false,
+    "claude-api": false,
+    "openai": false,
+    "codex": false,
+    "claude-cli": false,
+    "opencode": false,
+    "nvidia": false,
+    "deepseek": false,
+    "ollama": false,
+    "local-openai": false,
+    "openrouter-tts": false,
+    "elevenlabs": false,
+    "gemini-flash-tts": false,
+    "vertex-tts": false,
+    "grok-voice": false,
+    "cartesia": false,
+    "inworld": false,
+    "piper-local": false,
+    "openai-api": false,
+    "openrouter-stt": false,
+    "gemini-api": false,
+    "vertex-stt": false,
+    "faster-whisper": false,
+    "nemotron-local": false,
+    "parakeet-local": false,
+    "groq-api": false,
+    "groq-polish": false,
+    "gemini-polish": false,
+    "openai-polish": false,
+    "openrouter-polish": false,
+    "ollama-polish": false,
+    "openai-live": false,
+    "openai-live-subscription": false,
+    "gemini-live": false,
+    "vertex-live": false,
+    "local-voice": false,
+    "local-realtime": false,
+    "grok-realtime": false,
+    "": false,
+    " ": false,
+    "Gemini": false,
+    "GEMINI": false,
+    " gemini": false,
+    "gemini ": false,
+    "gemini\n": false,
+    "gemini-": false,
+    "gem": false,
+    "openai_live": false,
+    "openai-live ": false,
+    "groq": false,
+    "groq-polish ": false,
+    "-polish": false,
+    "polish": false,
+    "unknown": false,
+    "claude": false,
+    "claude_cli": false,
+    "grok_build": false,
+    "ollama-polish-polish": false,
+    "\tgemini": false,
+    "codex-subscription-realtime": false
+   },
+   "spec_ids_checked": [
+    "gemini",
+    "vertex",
+    "antigravity",
+    "openrouter",
+    "litellm",
+    "grok",
+    "grok-build",
+    "claude-api",
+    "openai",
+    "codex",
+    "claude-cli",
+    "opencode",
+    "nvidia",
+    "deepseek",
+    "ollama",
+    "local-openai",
+    "openrouter-tts",
+    "elevenlabs",
+    "gemini-flash-tts",
+    "vertex-tts",
+    "grok-voice",
+    "cartesia",
+    "inworld",
+    "piper-local",
+    "openai-api",
+    "openrouter-stt",
+    "gemini-api",
+    "vertex-stt",
+    "faster-whisper",
+    "nemotron-local",
+    "parakeet-local",
+    "groq-api",
+    "groq-polish",
+    "gemini-polish",
+    "openai-polish",
+    "openrouter-polish",
+    "ollama-polish",
+    "openai-live",
+    "openai-live-subscription",
+    "gemini-live",
+    "vertex-live",
+    "local-voice",
+    "local-realtime",
+    "grok-realtime",
+    "openai-api"
+   ]
+  }
+ },
+ "probe_live": {
+  "ok": {
+   "results": [
+    [
+     "gemini",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "vertex",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "antigravity",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "openrouter",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "litellm",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "grok",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "grok-build",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "claude-api",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "openai",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "codex",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "claude-cli",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "opencode",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "nvidia",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "deepseek",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "ollama",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "local-openai",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "openrouter-tts",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "elevenlabs",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "gemini-flash-tts",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "vertex-tts",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "grok-voice",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "cartesia",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "inworld",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "piper-local",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "openai-api",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "openrouter-stt",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "gemini-api",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "vertex-stt",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "faster-whisper",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "nemotron-local",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "parakeet-local",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "groq-api",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "groq-polish",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "gemini-polish",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "openai-polish",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "openrouter-polish",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "ollama-polish",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "openai-live",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "openai-live-subscription",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "gemini-live",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "vertex-live",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "local-voice",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "local-realtime",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "grok-realtime",
+     "m1",
+     [
+      true,
+      ""
+     ]
+    ],
+    [
+     "not-a-provider",
+     "m1",
+     [
+      false,
+      "not-a-provider is not a provider this build knows."
+     ]
+    ],
+    [
+     "",
+     "m1",
+     [
+      false,
+      " is not a provider this build knows."
+     ]
+    ]
+   ],
+   "specs_tested": [
+    [
+     "gemini",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex",
+     "m1",
+     20.0
+    ],
+    [
+     "antigravity",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter",
+     "m1",
+     20.0
+    ],
+    [
+     "litellm",
+     "m1",
+     20.0
+    ],
+    [
+     "grok",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-build",
+     "m1",
+     20.0
+    ],
+    [
+     "claude-api",
+     "m1",
+     20.0
+    ],
+    [
+     "openai",
+     "m1",
+     20.0
+    ],
+    [
+     "codex",
+     "m1",
+     20.0
+    ],
+    [
+     "claude-cli",
+     "m1",
+     20.0
+    ],
+    [
+     "opencode",
+     "m1",
+     20.0
+    ],
+    [
+     "nvidia",
+     "m1",
+     20.0
+    ],
+    [
+     "deepseek",
+     "m1",
+     20.0
+    ],
+    [
+     "ollama",
+     "m1",
+     20.0
+    ],
+    [
+     "local-openai",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "elevenlabs",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-flash-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-voice",
+     "m1",
+     20.0
+    ],
+    [
+     "cartesia",
+     "m1",
+     20.0
+    ],
+    [
+     "inworld",
+     "m1",
+     20.0
+    ],
+    [
+     "piper-local",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-api",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-stt",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-api",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-stt",
+     "m1",
+     20.0
+    ],
+    [
+     "faster-whisper",
+     "m1",
+     20.0
+    ],
+    [
+     "nemotron-local",
+     "m1",
+     20.0
+    ],
+    [
+     "parakeet-local",
+     "m1",
+     20.0
+    ],
+    [
+     "groq-api",
+     "m1",
+     20.0
+    ],
+    [
+     "groq-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "ollama-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-live",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-live-subscription",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-live",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-live",
+     "m1",
+     20.0
+    ],
+    [
+     "local-voice",
+     "m1",
+     20.0
+    ],
+    [
+     "local-realtime",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-realtime",
+     "m1",
+     20.0
+    ]
+   ]
+  },
+  "no_credits": {
+   "results": [
+    [
+     "gemini",
+     "m1",
+     [
+      false,
+      "gemini (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "vertex",
+     "m1",
+     [
+      false,
+      "vertex (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "antigravity",
+     "m1",
+     [
+      false,
+      "antigravity (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "openrouter",
+     "m1",
+     [
+      false,
+      "openrouter (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "litellm",
+     "m1",
+     [
+      false,
+      "litellm (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "grok",
+     "m1",
+     [
+      false,
+      "grok (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "grok-build",
+     "m1",
+     [
+      false,
+      "grok-build (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "claude-api",
+     "m1",
+     [
+      false,
+      "claude-api (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "openai",
+     "m1",
+     [
+      false,
+      "openai (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "codex",
+     "m1",
+     [
+      false,
+      "codex (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "claude-cli",
+     "m1",
+     [
+      false,
+      "claude-cli (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "opencode",
+     "m1",
+     [
+      false,
+      "opencode (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "nvidia",
+     "m1",
+     [
+      false,
+      "nvidia (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "deepseek",
+     "m1",
+     [
+      false,
+      "deepseek (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "ollama",
+     "m1",
+     [
+      false,
+      "ollama (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "local-openai",
+     "m1",
+     [
+      false,
+      "local-openai (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "openrouter-tts",
+     "m1",
+     [
+      false,
+      "openrouter-tts (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "elevenlabs",
+     "m1",
+     [
+      false,
+      "elevenlabs (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "gemini-flash-tts",
+     "m1",
+     [
+      false,
+      "gemini-flash-tts (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "vertex-tts",
+     "m1",
+     [
+      false,
+      "vertex-tts (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "grok-voice",
+     "m1",
+     [
+      false,
+      "grok-voice (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "cartesia",
+     "m1",
+     [
+      false,
+      "cartesia (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "inworld",
+     "m1",
+     [
+      false,
+      "inworld (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "piper-local",
+     "m1",
+     [
+      false,
+      "piper-local (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "openai-api",
+     "m1",
+     [
+      false,
+      "openai-api (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "openrouter-stt",
+     "m1",
+     [
+      false,
+      "openrouter-stt (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "gemini-api",
+     "m1",
+     [
+      false,
+      "gemini-api (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "vertex-stt",
+     "m1",
+     [
+      false,
+      "vertex-stt (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "faster-whisper",
+     "m1",
+     [
+      false,
+      "faster-whisper (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "nemotron-local",
+     "m1",
+     [
+      false,
+      "nemotron-local (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "parakeet-local",
+     "m1",
+     [
+      false,
+      "parakeet-local (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "groq-api",
+     "m1",
+     [
+      false,
+      "groq-api (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "groq-polish",
+     "m1",
+     [
+      false,
+      "groq-polish (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "gemini-polish",
+     "m1",
+     [
+      false,
+      "gemini-polish (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "openai-polish",
+     "m1",
+     [
+      false,
+      "openai-polish (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "openrouter-polish",
+     "m1",
+     [
+      false,
+      "openrouter-polish (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "ollama-polish",
+     "m1",
+     [
+      false,
+      "ollama-polish (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "openai-live",
+     "m1",
+     [
+      false,
+      "openai-live (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "openai-live-subscription",
+     "m1",
+     [
+      false,
+      "openai-live-subscription (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "gemini-live",
+     "m1",
+     [
+      false,
+      "gemini-live (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "vertex-live",
+     "m1",
+     [
+      false,
+      "vertex-live (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "local-voice",
+     "m1",
+     [
+      false,
+      "local-voice (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "local-realtime",
+     "m1",
+     [
+      false,
+      "local-realtime (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "grok-realtime",
+     "m1",
+     [
+      false,
+      "grok-realtime (m1): the account has no credit or quota left for this model."
+     ]
+    ],
+    [
+     "not-a-provider",
+     "m1",
+     [
+      false,
+      "not-a-provider is not a provider this build knows."
+     ]
+    ],
+    [
+     "",
+     "m1",
+     [
+      false,
+      " is not a provider this build knows."
+     ]
+    ]
+   ],
+   "specs_tested": [
+    [
+     "gemini",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex",
+     "m1",
+     20.0
+    ],
+    [
+     "antigravity",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter",
+     "m1",
+     20.0
+    ],
+    [
+     "litellm",
+     "m1",
+     20.0
+    ],
+    [
+     "grok",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-build",
+     "m1",
+     20.0
+    ],
+    [
+     "claude-api",
+     "m1",
+     20.0
+    ],
+    [
+     "openai",
+     "m1",
+     20.0
+    ],
+    [
+     "codex",
+     "m1",
+     20.0
+    ],
+    [
+     "claude-cli",
+     "m1",
+     20.0
+    ],
+    [
+     "opencode",
+     "m1",
+     20.0
+    ],
+    [
+     "nvidia",
+     "m1",
+     20.0
+    ],
+    [
+     "deepseek",
+     "m1",
+     20.0
+    ],
+    [
+     "ollama",
+     "m1",
+     20.0
+    ],
+    [
+     "local-openai",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "elevenlabs",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-flash-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-voice",
+     "m1",
+     20.0
+    ],
+    [
+     "cartesia",
+     "m1",
+     20.0
+    ],
+    [
+     "inworld",
+     "m1",
+     20.0
+    ],
+    [
+     "piper-local",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-api",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-stt",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-api",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-stt",
+     "m1",
+     20.0
+    ],
+    [
+     "faster-whisper",
+     "m1",
+     20.0
+    ],
+    [
+     "nemotron-local",
+     "m1",
+     20.0
+    ],
+    [
+     "parakeet-local",
+     "m1",
+     20.0
+    ],
+    [
+     "groq-api",
+     "m1",
+     20.0
+    ],
+    [
+     "groq-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "ollama-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-live",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-live-subscription",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-live",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-live",
+     "m1",
+     20.0
+    ],
+    [
+     "local-voice",
+     "m1",
+     20.0
+    ],
+    [
+     "local-realtime",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-realtime",
+     "m1",
+     20.0
+    ]
+   ]
+  },
+  "bad_key": {
+   "results": [
+    [
+     "gemini",
+     "m1",
+     [
+      false,
+      "gemini (m1): the key was refused."
+     ]
+    ],
+    [
+     "vertex",
+     "m1",
+     [
+      false,
+      "vertex (m1): the key was refused."
+     ]
+    ],
+    [
+     "antigravity",
+     "m1",
+     [
+      false,
+      "antigravity (m1): the key was refused."
+     ]
+    ],
+    [
+     "openrouter",
+     "m1",
+     [
+      false,
+      "openrouter (m1): the key was refused."
+     ]
+    ],
+    [
+     "litellm",
+     "m1",
+     [
+      false,
+      "litellm (m1): the key was refused."
+     ]
+    ],
+    [
+     "grok",
+     "m1",
+     [
+      false,
+      "grok (m1): the key was refused."
+     ]
+    ],
+    [
+     "grok-build",
+     "m1",
+     [
+      false,
+      "grok-build (m1): the key was refused."
+     ]
+    ],
+    [
+     "claude-api",
+     "m1",
+     [
+      false,
+      "claude-api (m1): the key was refused."
+     ]
+    ],
+    [
+     "openai",
+     "m1",
+     [
+      false,
+      "openai (m1): the key was refused."
+     ]
+    ],
+    [
+     "codex",
+     "m1",
+     [
+      false,
+      "codex (m1): the key was refused."
+     ]
+    ],
+    [
+     "claude-cli",
+     "m1",
+     [
+      false,
+      "claude-cli (m1): the key was refused."
+     ]
+    ],
+    [
+     "opencode",
+     "m1",
+     [
+      false,
+      "opencode (m1): the key was refused."
+     ]
+    ],
+    [
+     "nvidia",
+     "m1",
+     [
+      false,
+      "nvidia (m1): the key was refused."
+     ]
+    ],
+    [
+     "deepseek",
+     "m1",
+     [
+      false,
+      "deepseek (m1): the key was refused."
+     ]
+    ],
+    [
+     "ollama",
+     "m1",
+     [
+      false,
+      "ollama (m1): the key was refused."
+     ]
+    ],
+    [
+     "local-openai",
+     "m1",
+     [
+      false,
+      "local-openai (m1): the key was refused."
+     ]
+    ],
+    [
+     "openrouter-tts",
+     "m1",
+     [
+      false,
+      "openrouter-tts (m1): the key was refused."
+     ]
+    ],
+    [
+     "elevenlabs",
+     "m1",
+     [
+      false,
+      "elevenlabs (m1): the key was refused."
+     ]
+    ],
+    [
+     "gemini-flash-tts",
+     "m1",
+     [
+      false,
+      "gemini-flash-tts (m1): the key was refused."
+     ]
+    ],
+    [
+     "vertex-tts",
+     "m1",
+     [
+      false,
+      "vertex-tts (m1): the key was refused."
+     ]
+    ],
+    [
+     "grok-voice",
+     "m1",
+     [
+      false,
+      "grok-voice (m1): the key was refused."
+     ]
+    ],
+    [
+     "cartesia",
+     "m1",
+     [
+      false,
+      "cartesia (m1): the key was refused."
+     ]
+    ],
+    [
+     "inworld",
+     "m1",
+     [
+      false,
+      "inworld (m1): the key was refused."
+     ]
+    ],
+    [
+     "piper-local",
+     "m1",
+     [
+      false,
+      "piper-local (m1): the key was refused."
+     ]
+    ],
+    [
+     "openai-api",
+     "m1",
+     [
+      false,
+      "openai-api (m1): the key was refused."
+     ]
+    ],
+    [
+     "openrouter-stt",
+     "m1",
+     [
+      false,
+      "openrouter-stt (m1): the key was refused."
+     ]
+    ],
+    [
+     "gemini-api",
+     "m1",
+     [
+      false,
+      "gemini-api (m1): the key was refused."
+     ]
+    ],
+    [
+     "vertex-stt",
+     "m1",
+     [
+      false,
+      "vertex-stt (m1): the key was refused."
+     ]
+    ],
+    [
+     "faster-whisper",
+     "m1",
+     [
+      false,
+      "faster-whisper (m1): the key was refused."
+     ]
+    ],
+    [
+     "nemotron-local",
+     "m1",
+     [
+      false,
+      "nemotron-local (m1): the key was refused."
+     ]
+    ],
+    [
+     "parakeet-local",
+     "m1",
+     [
+      false,
+      "parakeet-local (m1): the key was refused."
+     ]
+    ],
+    [
+     "groq-api",
+     "m1",
+     [
+      false,
+      "groq-api (m1): the key was refused."
+     ]
+    ],
+    [
+     "groq-polish",
+     "m1",
+     [
+      false,
+      "groq-polish (m1): the key was refused."
+     ]
+    ],
+    [
+     "gemini-polish",
+     "m1",
+     [
+      false,
+      "gemini-polish (m1): the key was refused."
+     ]
+    ],
+    [
+     "openai-polish",
+     "m1",
+     [
+      false,
+      "openai-polish (m1): the key was refused."
+     ]
+    ],
+    [
+     "openrouter-polish",
+     "m1",
+     [
+      false,
+      "openrouter-polish (m1): the key was refused."
+     ]
+    ],
+    [
+     "ollama-polish",
+     "m1",
+     [
+      false,
+      "ollama-polish (m1): the key was refused."
+     ]
+    ],
+    [
+     "openai-live",
+     "m1",
+     [
+      false,
+      "openai-live (m1): the key was refused."
+     ]
+    ],
+    [
+     "openai-live-subscription",
+     "m1",
+     [
+      false,
+      "openai-live-subscription (m1): the key was refused."
+     ]
+    ],
+    [
+     "gemini-live",
+     "m1",
+     [
+      false,
+      "gemini-live (m1): the key was refused."
+     ]
+    ],
+    [
+     "vertex-live",
+     "m1",
+     [
+      false,
+      "vertex-live (m1): the key was refused."
+     ]
+    ],
+    [
+     "local-voice",
+     "m1",
+     [
+      false,
+      "local-voice (m1): the key was refused."
+     ]
+    ],
+    [
+     "local-realtime",
+     "m1",
+     [
+      false,
+      "local-realtime (m1): the key was refused."
+     ]
+    ],
+    [
+     "grok-realtime",
+     "m1",
+     [
+      false,
+      "grok-realtime (m1): the key was refused."
+     ]
+    ],
+    [
+     "not-a-provider",
+     "m1",
+     [
+      false,
+      "not-a-provider is not a provider this build knows."
+     ]
+    ],
+    [
+     "",
+     "m1",
+     [
+      false,
+      " is not a provider this build knows."
+     ]
+    ]
+   ],
+   "specs_tested": [
+    [
+     "gemini",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex",
+     "m1",
+     20.0
+    ],
+    [
+     "antigravity",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter",
+     "m1",
+     20.0
+    ],
+    [
+     "litellm",
+     "m1",
+     20.0
+    ],
+    [
+     "grok",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-build",
+     "m1",
+     20.0
+    ],
+    [
+     "claude-api",
+     "m1",
+     20.0
+    ],
+    [
+     "openai",
+     "m1",
+     20.0
+    ],
+    [
+     "codex",
+     "m1",
+     20.0
+    ],
+    [
+     "claude-cli",
+     "m1",
+     20.0
+    ],
+    [
+     "opencode",
+     "m1",
+     20.0
+    ],
+    [
+     "nvidia",
+     "m1",
+     20.0
+    ],
+    [
+     "deepseek",
+     "m1",
+     20.0
+    ],
+    [
+     "ollama",
+     "m1",
+     20.0
+    ],
+    [
+     "local-openai",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "elevenlabs",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-flash-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-voice",
+     "m1",
+     20.0
+    ],
+    [
+     "cartesia",
+     "m1",
+     20.0
+    ],
+    [
+     "inworld",
+     "m1",
+     20.0
+    ],
+    [
+     "piper-local",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-api",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-stt",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-api",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-stt",
+     "m1",
+     20.0
+    ],
+    [
+     "faster-whisper",
+     "m1",
+     20.0
+    ],
+    [
+     "nemotron-local",
+     "m1",
+     20.0
+    ],
+    [
+     "parakeet-local",
+     "m1",
+     20.0
+    ],
+    [
+     "groq-api",
+     "m1",
+     20.0
+    ],
+    [
+     "groq-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "ollama-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-live",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-live-subscription",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-live",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-live",
+     "m1",
+     20.0
+    ],
+    [
+     "local-voice",
+     "m1",
+     20.0
+    ],
+    [
+     "local-realtime",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-realtime",
+     "m1",
+     20.0
+    ]
+   ]
+  },
+  "not_configured": {
+   "results": [
+    [
+     "gemini",
+     "m1",
+     [
+      false,
+      "gemini (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "vertex",
+     "m1",
+     [
+      false,
+      "vertex (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "antigravity",
+     "m1",
+     [
+      false,
+      "antigravity (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "openrouter",
+     "m1",
+     [
+      false,
+      "openrouter (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "litellm",
+     "m1",
+     [
+      false,
+      "litellm (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "grok",
+     "m1",
+     [
+      false,
+      "grok (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "grok-build",
+     "m1",
+     [
+      false,
+      "grok-build (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "claude-api",
+     "m1",
+     [
+      false,
+      "claude-api (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "openai",
+     "m1",
+     [
+      false,
+      "openai (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "codex",
+     "m1",
+     [
+      false,
+      "codex (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "claude-cli",
+     "m1",
+     [
+      false,
+      "claude-cli (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "opencode",
+     "m1",
+     [
+      false,
+      "opencode (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "nvidia",
+     "m1",
+     [
+      false,
+      "nvidia (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "deepseek",
+     "m1",
+     [
+      false,
+      "deepseek (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "ollama",
+     "m1",
+     [
+      false,
+      "ollama (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "local-openai",
+     "m1",
+     [
+      false,
+      "local-openai (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "openrouter-tts",
+     "m1",
+     [
+      false,
+      "openrouter-tts (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "elevenlabs",
+     "m1",
+     [
+      false,
+      "elevenlabs (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "gemini-flash-tts",
+     "m1",
+     [
+      false,
+      "gemini-flash-tts (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "vertex-tts",
+     "m1",
+     [
+      false,
+      "vertex-tts (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "grok-voice",
+     "m1",
+     [
+      false,
+      "grok-voice (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "cartesia",
+     "m1",
+     [
+      false,
+      "cartesia (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "inworld",
+     "m1",
+     [
+      false,
+      "inworld (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "piper-local",
+     "m1",
+     [
+      false,
+      "piper-local (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "openai-api",
+     "m1",
+     [
+      false,
+      "openai-api (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "openrouter-stt",
+     "m1",
+     [
+      false,
+      "openrouter-stt (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "gemini-api",
+     "m1",
+     [
+      false,
+      "gemini-api (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "vertex-stt",
+     "m1",
+     [
+      false,
+      "vertex-stt (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "faster-whisper",
+     "m1",
+     [
+      false,
+      "faster-whisper (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "nemotron-local",
+     "m1",
+     [
+      false,
+      "nemotron-local (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "parakeet-local",
+     "m1",
+     [
+      false,
+      "parakeet-local (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "groq-api",
+     "m1",
+     [
+      false,
+      "groq-api (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "groq-polish",
+     "m1",
+     [
+      false,
+      "groq-polish (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "gemini-polish",
+     "m1",
+     [
+      false,
+      "gemini-polish (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "openai-polish",
+     "m1",
+     [
+      false,
+      "openai-polish (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "openrouter-polish",
+     "m1",
+     [
+      false,
+      "openrouter-polish (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "ollama-polish",
+     "m1",
+     [
+      false,
+      "ollama-polish (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "openai-live",
+     "m1",
+     [
+      false,
+      "openai-live (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "openai-live-subscription",
+     "m1",
+     [
+      false,
+      "openai-live-subscription (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "gemini-live",
+     "m1",
+     [
+      false,
+      "gemini-live (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "vertex-live",
+     "m1",
+     [
+      false,
+      "vertex-live (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "local-voice",
+     "m1",
+     [
+      false,
+      "local-voice (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "local-realtime",
+     "m1",
+     [
+      false,
+      "local-realtime (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "grok-realtime",
+     "m1",
+     [
+      false,
+      "grok-realtime (m1): no key is stored for it."
+     ]
+    ],
+    [
+     "not-a-provider",
+     "m1",
+     [
+      false,
+      "not-a-provider is not a provider this build knows."
+     ]
+    ],
+    [
+     "",
+     "m1",
+     [
+      false,
+      " is not a provider this build knows."
+     ]
+    ]
+   ],
+   "specs_tested": [
+    [
+     "gemini",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex",
+     "m1",
+     20.0
+    ],
+    [
+     "antigravity",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter",
+     "m1",
+     20.0
+    ],
+    [
+     "litellm",
+     "m1",
+     20.0
+    ],
+    [
+     "grok",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-build",
+     "m1",
+     20.0
+    ],
+    [
+     "claude-api",
+     "m1",
+     20.0
+    ],
+    [
+     "openai",
+     "m1",
+     20.0
+    ],
+    [
+     "codex",
+     "m1",
+     20.0
+    ],
+    [
+     "claude-cli",
+     "m1",
+     20.0
+    ],
+    [
+     "opencode",
+     "m1",
+     20.0
+    ],
+    [
+     "nvidia",
+     "m1",
+     20.0
+    ],
+    [
+     "deepseek",
+     "m1",
+     20.0
+    ],
+    [
+     "ollama",
+     "m1",
+     20.0
+    ],
+    [
+     "local-openai",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "elevenlabs",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-flash-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-voice",
+     "m1",
+     20.0
+    ],
+    [
+     "cartesia",
+     "m1",
+     20.0
+    ],
+    [
+     "inworld",
+     "m1",
+     20.0
+    ],
+    [
+     "piper-local",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-api",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-stt",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-api",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-stt",
+     "m1",
+     20.0
+    ],
+    [
+     "faster-whisper",
+     "m1",
+     20.0
+    ],
+    [
+     "nemotron-local",
+     "m1",
+     20.0
+    ],
+    [
+     "parakeet-local",
+     "m1",
+     20.0
+    ],
+    [
+     "groq-api",
+     "m1",
+     20.0
+    ],
+    [
+     "groq-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "ollama-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-live",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-live-subscription",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-live",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-live",
+     "m1",
+     20.0
+    ],
+    [
+     "local-voice",
+     "m1",
+     20.0
+    ],
+    [
+     "local-realtime",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-realtime",
+     "m1",
+     20.0
+    ]
+   ]
+  },
+  "error": {
+   "results": [
+    [
+     "gemini",
+     "m1",
+     [
+      false,
+      "gemini (m1): error."
+     ]
+    ],
+    [
+     "vertex",
+     "m1",
+     [
+      false,
+      "vertex (m1): error."
+     ]
+    ],
+    [
+     "antigravity",
+     "m1",
+     [
+      false,
+      "antigravity (m1): error."
+     ]
+    ],
+    [
+     "openrouter",
+     "m1",
+     [
+      false,
+      "openrouter (m1): error."
+     ]
+    ],
+    [
+     "litellm",
+     "m1",
+     [
+      false,
+      "litellm (m1): error."
+     ]
+    ],
+    [
+     "grok",
+     "m1",
+     [
+      false,
+      "grok (m1): error."
+     ]
+    ],
+    [
+     "grok-build",
+     "m1",
+     [
+      false,
+      "grok-build (m1): error."
+     ]
+    ],
+    [
+     "claude-api",
+     "m1",
+     [
+      false,
+      "claude-api (m1): error."
+     ]
+    ],
+    [
+     "openai",
+     "m1",
+     [
+      false,
+      "openai (m1): error."
+     ]
+    ],
+    [
+     "codex",
+     "m1",
+     [
+      false,
+      "codex (m1): error."
+     ]
+    ],
+    [
+     "claude-cli",
+     "m1",
+     [
+      false,
+      "claude-cli (m1): error."
+     ]
+    ],
+    [
+     "opencode",
+     "m1",
+     [
+      false,
+      "opencode (m1): error."
+     ]
+    ],
+    [
+     "nvidia",
+     "m1",
+     [
+      false,
+      "nvidia (m1): error."
+     ]
+    ],
+    [
+     "deepseek",
+     "m1",
+     [
+      false,
+      "deepseek (m1): error."
+     ]
+    ],
+    [
+     "ollama",
+     "m1",
+     [
+      false,
+      "ollama (m1): error."
+     ]
+    ],
+    [
+     "local-openai",
+     "m1",
+     [
+      false,
+      "local-openai (m1): error."
+     ]
+    ],
+    [
+     "openrouter-tts",
+     "m1",
+     [
+      false,
+      "openrouter-tts (m1): error."
+     ]
+    ],
+    [
+     "elevenlabs",
+     "m1",
+     [
+      false,
+      "elevenlabs (m1): error."
+     ]
+    ],
+    [
+     "gemini-flash-tts",
+     "m1",
+     [
+      false,
+      "gemini-flash-tts (m1): error."
+     ]
+    ],
+    [
+     "vertex-tts",
+     "m1",
+     [
+      false,
+      "vertex-tts (m1): error."
+     ]
+    ],
+    [
+     "grok-voice",
+     "m1",
+     [
+      false,
+      "grok-voice (m1): error."
+     ]
+    ],
+    [
+     "cartesia",
+     "m1",
+     [
+      false,
+      "cartesia (m1): error."
+     ]
+    ],
+    [
+     "inworld",
+     "m1",
+     [
+      false,
+      "inworld (m1): error."
+     ]
+    ],
+    [
+     "piper-local",
+     "m1",
+     [
+      false,
+      "piper-local (m1): error."
+     ]
+    ],
+    [
+     "openai-api",
+     "m1",
+     [
+      false,
+      "openai-api (m1): error."
+     ]
+    ],
+    [
+     "openrouter-stt",
+     "m1",
+     [
+      false,
+      "openrouter-stt (m1): error."
+     ]
+    ],
+    [
+     "gemini-api",
+     "m1",
+     [
+      false,
+      "gemini-api (m1): error."
+     ]
+    ],
+    [
+     "vertex-stt",
+     "m1",
+     [
+      false,
+      "vertex-stt (m1): error."
+     ]
+    ],
+    [
+     "faster-whisper",
+     "m1",
+     [
+      false,
+      "faster-whisper (m1): error."
+     ]
+    ],
+    [
+     "nemotron-local",
+     "m1",
+     [
+      false,
+      "nemotron-local (m1): error."
+     ]
+    ],
+    [
+     "parakeet-local",
+     "m1",
+     [
+      false,
+      "parakeet-local (m1): error."
+     ]
+    ],
+    [
+     "groq-api",
+     "m1",
+     [
+      false,
+      "groq-api (m1): error."
+     ]
+    ],
+    [
+     "groq-polish",
+     "m1",
+     [
+      false,
+      "groq-polish (m1): error."
+     ]
+    ],
+    [
+     "gemini-polish",
+     "m1",
+     [
+      false,
+      "gemini-polish (m1): error."
+     ]
+    ],
+    [
+     "openai-polish",
+     "m1",
+     [
+      false,
+      "openai-polish (m1): error."
+     ]
+    ],
+    [
+     "openrouter-polish",
+     "m1",
+     [
+      false,
+      "openrouter-polish (m1): error."
+     ]
+    ],
+    [
+     "ollama-polish",
+     "m1",
+     [
+      false,
+      "ollama-polish (m1): error."
+     ]
+    ],
+    [
+     "openai-live",
+     "m1",
+     [
+      false,
+      "openai-live (m1): error."
+     ]
+    ],
+    [
+     "openai-live-subscription",
+     "m1",
+     [
+      false,
+      "openai-live-subscription (m1): error."
+     ]
+    ],
+    [
+     "gemini-live",
+     "m1",
+     [
+      false,
+      "gemini-live (m1): error."
+     ]
+    ],
+    [
+     "vertex-live",
+     "m1",
+     [
+      false,
+      "vertex-live (m1): error."
+     ]
+    ],
+    [
+     "local-voice",
+     "m1",
+     [
+      false,
+      "local-voice (m1): error."
+     ]
+    ],
+    [
+     "local-realtime",
+     "m1",
+     [
+      false,
+      "local-realtime (m1): error."
+     ]
+    ],
+    [
+     "grok-realtime",
+     "m1",
+     [
+      false,
+      "grok-realtime (m1): error."
+     ]
+    ],
+    [
+     "not-a-provider",
+     "m1",
+     [
+      false,
+      "not-a-provider is not a provider this build knows."
+     ]
+    ],
+    [
+     "",
+     "m1",
+     [
+      false,
+      " is not a provider this build knows."
+     ]
+    ]
+   ],
+   "specs_tested": [
+    [
+     "gemini",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex",
+     "m1",
+     20.0
+    ],
+    [
+     "antigravity",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter",
+     "m1",
+     20.0
+    ],
+    [
+     "litellm",
+     "m1",
+     20.0
+    ],
+    [
+     "grok",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-build",
+     "m1",
+     20.0
+    ],
+    [
+     "claude-api",
+     "m1",
+     20.0
+    ],
+    [
+     "openai",
+     "m1",
+     20.0
+    ],
+    [
+     "codex",
+     "m1",
+     20.0
+    ],
+    [
+     "claude-cli",
+     "m1",
+     20.0
+    ],
+    [
+     "opencode",
+     "m1",
+     20.0
+    ],
+    [
+     "nvidia",
+     "m1",
+     20.0
+    ],
+    [
+     "deepseek",
+     "m1",
+     20.0
+    ],
+    [
+     "ollama",
+     "m1",
+     20.0
+    ],
+    [
+     "local-openai",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "elevenlabs",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-flash-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-voice",
+     "m1",
+     20.0
+    ],
+    [
+     "cartesia",
+     "m1",
+     20.0
+    ],
+    [
+     "inworld",
+     "m1",
+     20.0
+    ],
+    [
+     "piper-local",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-api",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-stt",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-api",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-stt",
+     "m1",
+     20.0
+    ],
+    [
+     "faster-whisper",
+     "m1",
+     20.0
+    ],
+    [
+     "nemotron-local",
+     "m1",
+     20.0
+    ],
+    [
+     "parakeet-local",
+     "m1",
+     20.0
+    ],
+    [
+     "groq-api",
+     "m1",
+     20.0
+    ],
+    [
+     "groq-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "ollama-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-live",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-live-subscription",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-live",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-live",
+     "m1",
+     20.0
+    ],
+    [
+     "local-voice",
+     "m1",
+     20.0
+    ],
+    [
+     "local-realtime",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-realtime",
+     "m1",
+     20.0
+    ]
+   ]
+  },
+  "boom": {
+   "results": [
+    [
+     "gemini",
+     "m1",
+     [
+      false,
+      "gemini (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "vertex",
+     "m1",
+     [
+      false,
+      "vertex (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "antigravity",
+     "m1",
+     [
+      false,
+      "antigravity (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "openrouter",
+     "m1",
+     [
+      false,
+      "openrouter (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "litellm",
+     "m1",
+     [
+      false,
+      "litellm (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "grok",
+     "m1",
+     [
+      false,
+      "grok (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "grok-build",
+     "m1",
+     [
+      false,
+      "grok-build (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "claude-api",
+     "m1",
+     [
+      false,
+      "claude-api (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "openai",
+     "m1",
+     [
+      false,
+      "openai (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "codex",
+     "m1",
+     [
+      false,
+      "codex (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "claude-cli",
+     "m1",
+     [
+      false,
+      "claude-cli (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "opencode",
+     "m1",
+     [
+      false,
+      "opencode (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "nvidia",
+     "m1",
+     [
+      false,
+      "nvidia (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "deepseek",
+     "m1",
+     [
+      false,
+      "deepseek (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "ollama",
+     "m1",
+     [
+      false,
+      "ollama (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "local-openai",
+     "m1",
+     [
+      false,
+      "local-openai (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "openrouter-tts",
+     "m1",
+     [
+      false,
+      "openrouter-tts (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "elevenlabs",
+     "m1",
+     [
+      false,
+      "elevenlabs (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "gemini-flash-tts",
+     "m1",
+     [
+      false,
+      "gemini-flash-tts (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "vertex-tts",
+     "m1",
+     [
+      false,
+      "vertex-tts (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "grok-voice",
+     "m1",
+     [
+      false,
+      "grok-voice (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "cartesia",
+     "m1",
+     [
+      false,
+      "cartesia (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "inworld",
+     "m1",
+     [
+      false,
+      "inworld (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "piper-local",
+     "m1",
+     [
+      false,
+      "piper-local (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "openai-api",
+     "m1",
+     [
+      false,
+      "openai-api (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "openrouter-stt",
+     "m1",
+     [
+      false,
+      "openrouter-stt (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "gemini-api",
+     "m1",
+     [
+      false,
+      "gemini-api (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "vertex-stt",
+     "m1",
+     [
+      false,
+      "vertex-stt (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "faster-whisper",
+     "m1",
+     [
+      false,
+      "faster-whisper (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "nemotron-local",
+     "m1",
+     [
+      false,
+      "nemotron-local (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "parakeet-local",
+     "m1",
+     [
+      false,
+      "parakeet-local (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "groq-api",
+     "m1",
+     [
+      false,
+      "groq-api (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "groq-polish",
+     "m1",
+     [
+      false,
+      "groq-polish (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "gemini-polish",
+     "m1",
+     [
+      false,
+      "gemini-polish (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "openai-polish",
+     "m1",
+     [
+      false,
+      "openai-polish (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "openrouter-polish",
+     "m1",
+     [
+      false,
+      "openrouter-polish (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "ollama-polish",
+     "m1",
+     [
+      false,
+      "ollama-polish (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "openai-live",
+     "m1",
+     [
+      false,
+      "openai-live (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "openai-live-subscription",
+     "m1",
+     [
+      false,
+      "openai-live-subscription (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "gemini-live",
+     "m1",
+     [
+      false,
+      "gemini-live (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "vertex-live",
+     "m1",
+     [
+      false,
+      "vertex-live (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "local-voice",
+     "m1",
+     [
+      false,
+      "local-voice (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "local-realtime",
+     "m1",
+     [
+      false,
+      "local-realtime (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "grok-realtime",
+     "m1",
+     [
+      false,
+      "grok-realtime (m1): probe failed — probe crashed"
+     ]
+    ],
+    [
+     "not-a-provider",
+     "m1",
+     [
+      false,
+      "not-a-provider is not a provider this build knows."
+     ]
+    ],
+    [
+     "",
+     "m1",
+     [
+      false,
+      " is not a provider this build knows."
+     ]
+    ]
+   ],
+   "specs_tested": [
+    [
+     "gemini",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex",
+     "m1",
+     20.0
+    ],
+    [
+     "antigravity",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter",
+     "m1",
+     20.0
+    ],
+    [
+     "litellm",
+     "m1",
+     20.0
+    ],
+    [
+     "grok",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-build",
+     "m1",
+     20.0
+    ],
+    [
+     "claude-api",
+     "m1",
+     20.0
+    ],
+    [
+     "openai",
+     "m1",
+     20.0
+    ],
+    [
+     "codex",
+     "m1",
+     20.0
+    ],
+    [
+     "claude-cli",
+     "m1",
+     20.0
+    ],
+    [
+     "opencode",
+     "m1",
+     20.0
+    ],
+    [
+     "nvidia",
+     "m1",
+     20.0
+    ],
+    [
+     "deepseek",
+     "m1",
+     20.0
+    ],
+    [
+     "ollama",
+     "m1",
+     20.0
+    ],
+    [
+     "local-openai",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "elevenlabs",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-flash-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-tts",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-voice",
+     "m1",
+     20.0
+    ],
+    [
+     "cartesia",
+     "m1",
+     20.0
+    ],
+    [
+     "inworld",
+     "m1",
+     20.0
+    ],
+    [
+     "piper-local",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-api",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-stt",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-api",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-stt",
+     "m1",
+     20.0
+    ],
+    [
+     "faster-whisper",
+     "m1",
+     20.0
+    ],
+    [
+     "nemotron-local",
+     "m1",
+     20.0
+    ],
+    [
+     "parakeet-local",
+     "m1",
+     20.0
+    ],
+    [
+     "groq-api",
+     "m1",
+     20.0
+    ],
+    [
+     "groq-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openrouter-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "ollama-polish",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-live",
+     "m1",
+     20.0
+    ],
+    [
+     "openai-live-subscription",
+     "m1",
+     20.0
+    ],
+    [
+     "gemini-live",
+     "m1",
+     20.0
+    ],
+    [
+     "vertex-live",
+     "m1",
+     20.0
+    ],
+    [
+     "local-voice",
+     "m1",
+     20.0
+    ],
+    [
+     "local-realtime",
+     "m1",
+     20.0
+    ],
+    [
+     "grok-realtime",
+     "m1",
+     20.0
+    ]
+   ]
+  }
+ },
+ "polish_probe": {
+  "families": {
+   "groq": [
+    "groq-polish",
+    "ok"
+   ],
+   "cerebras": [
+    "cerebras-polish",
+    "ok"
+   ],
+   "gemini": [
+    "gemini-polish",
+    "ok"
+   ],
+   "openai": [
+    "openai-polish",
+    "ok"
+   ],
+   "openrouter": [
+    "openrouter-polish",
+    "ok"
+   ]
+  },
+  "no_family": [
+   "-polish",
+   "error"
+  ],
+  "catalogue_cannot_be_imported": {
+   "groq": [
+    "groq",
+    "ok"
+   ],
+   "cerebras": [
+    "cerebras",
+    "ok"
+   ],
+   "gemini": [
+    "gemini",
+    "ok"
+   ],
+   "openai": [
+    "openai",
+    "ok"
+   ],
+   "openrouter": [
+    "openrouter",
+    "ok"
+   ]
+  }
+ }
+}

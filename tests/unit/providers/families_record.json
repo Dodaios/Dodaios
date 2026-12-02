@@ -1,0 +1,160 @@
+{
+ "rows": [
+  {
+   "id": "groq",
+   "label": "Groq",
+   "transport": "openai_chat",
+   "base_url": "https://api.groq.com/openai/v1",
+   "secret_candidates": [
+    "groq_api_key"
+   ],
+   "default_model": "openai/gpt-oss-20b",
+   "default_timeout_ms": 1200,
+   "translate_model": "openai/gpt-oss-120b",
+   "endpoint_provider": null,
+   "needs_key": true,
+   "effective_base_url": "https://api.groq.com/openai/v1",
+   "runs_on_device": false
+  },
+  {
+   "id": "cerebras",
+   "label": "Cerebras",
+   "transport": "openai_chat",
+   "base_url": "https://api.cerebras.ai/v1",
+   "secret_candidates": [
+    "cerebras_api_key"
+   ],
+   "default_model": "gpt-oss-120b",
+   "default_timeout_ms": 1200,
+   "translate_model": "",
+   "endpoint_provider": null,
+   "needs_key": true,
+   "effective_base_url": "https://api.cerebras.ai/v1",
+   "runs_on_device": false
+  },
+  {
+   "id": "gemini",
+   "label": "Google Gemini",
+   "transport": "gemini",
+   "base_url": "https://generativelanguage.googleapis.com",
+   "secret_candidates": [
+    "gemini_api_key",
+    "google_aistudio_api_key",
+    "google_api_key"
+   ],
+   "default_model": "gemini-3.5-flash-lite",
+   "default_timeout_ms": 1500,
+   "translate_model": "gemini-3.7-flash",
+   "endpoint_provider": null,
+   "needs_key": true,
+   "effective_base_url": "https://generativelanguage.googleapis.com",
+   "runs_on_device": false
+  },
+  {
+   "id": "openai",
+   "label": "OpenAI",
+   "transport": "openai_chat",
+   "base_url": "https://api.openai.com/v1",
+   "secret_candidates": [
+    "openai_api_key"
+   ],
+   "default_model": "gpt-5.4-nano",
+   "default_timeout_ms": 1500,
+   "translate_model": "gpt-5.4-mini",
+   "endpoint_provider": null,
+   "needs_key": true,
+   "effective_base_url": "https://api.openai.com/v1",
+   "runs_on_device": false
+  },
+  {
+   "id": "openrouter",
+   "label": "OpenRouter",
+   "transport": "openai_chat",
+   "base_url": "https://openrouter.ai/api/v1",
+   "secret_candidates": [
+    "openrouter_api_key"
+   ],
+   "default_model": "qwen/qwen3.7-flash",
+   "default_timeout_ms": 1500,
+   "translate_model": "google/gemini-3.7-flash",
+   "endpoint_provider": null,
+   "needs_key": true,
+   "effective_base_url": "https://openrouter.ai/api/v1",
+   "runs_on_device": false
+  },
+  {
+   "id": "ollama",
+   "label": "Ollama (local)",
+   "transport": "openai_chat",
+   "base_url": "http://localhost:11434/v1",
+   "secret_candidates": [],
+   "default_model": "qwen3.5:4b",
+   "default_timeout_ms": 3000,
+   "translate_model": "",
+   "endpoint_provider": "ollama",
+   "needs_key": false
+  }
+ ],
+ "ids": [
+  "groq",
+  "cerebras",
+  "gemini",
+  "openai",
+  "openrouter",
+  "ollama"
+ ],
+ "transports": [
+  "openai_chat",
+  "gemini"
+ ],
+ "family_by_id": {
+  "groq": "groq",
+  "cerebras": "cerebras",
+  "gemini": "gemini",
+  "openai": "openai",
+  "openrouter": "openrouter",
+  "ollama": "ollama",
+  "": null,
+  " ": null,
+  "Gemini": "gemini",
+  "GEMINI": "gemini",
+  " gemini": "gemini",
+  "gemini ": "gemini",
+  "gemini\n": "gemini",
+  "gemini-": null,
+  "gem": null,
+  "openai_live": null,
+  "openai-live ": null,
+  "groq-polish ": null,
+  "-polish": null,
+  "polish": null,
+  "unknown": null,
+  "claude": null,
+  "claude_cli": null,
+  "grok_build": null,
+  "ollama-polish-polish": null,
+  "\tgemini": "gemini"
+ },
+ "keyless_local_ids": [
+  "ollama"
+ ],
+ "ollama_follows_its_card": [
+  "http://127.0.0.1:9999/v1",
+  true
+ ],
+ "ollama_other_host": [
+  "http://example.invalid:80/v1",
+  false
+ ],
+ "ollama_unreadable_config": [
+  "http://localhost:11434/v1",
+  true
+ ],
+ "needs_key_by_card": {
+  "groq-polish": "api_key",
+  "gemini-polish": "api_key",
+  "openai-polish": "api_key",
+  "openrouter-polish": "api_key",
+  "ollama-polish": "none"
+ }
+}
