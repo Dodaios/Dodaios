@@ -20,6 +20,14 @@ afterEach(cleanup);
 
 /** The thread turn as an agent chat draws it: questions and approvals answered in place. */
 describe("a thread turn in an agent chat", () => {
+  it("shows a first-turn rejection even when the runner produced no output", () => {
+    const reason = "The selected model is not supported on this account.";
+    render(<ThreadTurn turn={{ ...turn([], "error"), error: reason }} />);
+    expect(screen.getByRole("alert").textContent).toBe(reason);
+    expect(screen.getByTestId("thread-turn-closing").textContent).toMatch(/failed/i);
+    expect(screen.queryByTestId("thread-working")).toBeNull();
+  });
+
   it("reads a streaming turn like a thread and folds it once it answered", () => {
     const blocks = [thought("r1", "**Checking the inbox**\n\nThree new mails."), tool("c1", "gh pr list"), tool("c2", "gh pr view 3", { output: null, durationMs: null })];
     const { rerender } = render(<ThreadTurn turn={turn(blocks, "running")} prompts="inline" />);

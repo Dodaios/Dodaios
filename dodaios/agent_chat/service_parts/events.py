@@ -267,6 +267,9 @@ class EventsMixin(_HostBase):
 
     def _deliver_event(self, session_id: str, stored: dict[str, Any]) -> None:
         """Hand a stored event to the listeners and the open chat sockets (on the loop)."""
+        run = self._running.get(session_id)
+        if run is not None and not run.has_output and run.is_output(stored):
+            run.has_output = True
         for listener in list(getattr(self, "_event_listeners", ())):
             try:
                 listener(session_id, stored)

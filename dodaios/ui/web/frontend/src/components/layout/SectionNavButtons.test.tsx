@@ -117,6 +117,21 @@ describe("SectionNavButtons", () => {
     expect(useEventStore.getState().activeSection).toBe("profile");
   });
 
+  it("leaves Settings in one click after switching tabs and reopens the last tab on forward", () => {
+    useEventStore.setState({ activeSection: "dictation" });
+    render(<SectionNavButtons />);
+
+    act(() => useEventStore.getState().setActiveSection("profile"));
+    act(() => useEventStore.getState().setActiveSection("languages"));
+    act(() => useEventStore.getState().setActiveSection("costs"));
+
+    fireEvent.click(backButton());
+    expect(useEventStore.getState().activeSection).toBe("dictation");
+
+    fireEvent.click(forwardButton());
+    expect(useEventStore.getState().activeSection).toBe("costs");
+  });
+
   it("enables forward only after going back, and only for visited sections", () => {
     render(<SectionNavButtons />);
 

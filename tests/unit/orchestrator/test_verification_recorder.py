@@ -473,7 +473,7 @@ def test_a_thread_order_goes_through_unchanged_while_recording_is_off(ledger):
 
     rec.set_recorder(None)
     job_id = ChatThreads(chat=lambda: None)._ledger(THREAD, "Claude Code", BRIEF, None, 1_000)
-    assert ledger.get(job_id).state == "running"
+    assert ledger.get(job_id).state == "queued"
 
 
 def test_a_run_is_recorded_from_the_real_chat_store_and_a_real_checkout(tmp_path, store):

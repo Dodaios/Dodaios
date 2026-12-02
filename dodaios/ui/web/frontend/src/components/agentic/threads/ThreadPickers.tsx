@@ -115,6 +115,7 @@ export function AgentModelPicker({
     const toOption = (model: CuratedModel): ComboboxOption => ({
       value: brainValue(provider.id, model.id),
       label: model.label || model.id,
+      triggerLabel: `${agentName(provider)} · ${model.label || model.id}`,
       description: owner(model.note),
       hint,
       searchText: `${model.id} ${agentName(provider)}`,
@@ -156,14 +157,16 @@ export function AgentModelPicker({
   }
   // A model off the list keeps a readable name. A thread whose agent has not
   // said yet which model it runs shows the agent: one is chosen already.
-  const fallbackLabel = draft.model
-    ? modelName(draft.model, picked ? modelsOf(picked, liveModels) : [])
-    : lockedProvider !== null && picked ? agentName(picked)
+  const runnerLabel = picked ? agentName(picked) : draft.provider;
+  const modelLabel = modelName(draft.model, picked ? modelsOf(picked, liveModels) : []);
+  const fallbackLabel = modelLabel
+    ? [runnerLabel, modelLabel].filter(Boolean).join(" · ")
+    : lockedProvider !== null && runnerLabel ? runnerLabel
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
   return <ComposerBrainPicker agentRail testId="thread-model-picker" ariaLabel={t("ide_threads.agent_model_aria")}
     value={brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider} onOpen={onOpen}
     onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
-    fallbackLabel={fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
+    fallbackLabel={fallbackLabel} title={fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
     triggerPrefix={picked ? <ProviderMark provider={picked} /> : undefined} />;
 }
 
