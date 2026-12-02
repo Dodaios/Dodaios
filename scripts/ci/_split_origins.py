@@ -47,6 +47,15 @@ ORIGINS: dict[str, str] = {
     "dodaios/core/paste_chords.py": "dodaios/dictation/insert.py",
     "dodaios/core/ollama_endpoint.py": "dodaios/brain/ollama_pull.py",
     "dodaios/core/instance.py": "dodaios/ui/desktop_log.py",
+    # The app-icon, MSIX and foreground helpers moved out of ui; the old modules re-export
+    # them. A change to either half can break the callers of the other, so each is judged
+    # as both.
+    "dodaios/desktop_shell/icon_utils.py": "dodaios/ui/icon_utils.py",
+    "dodaios/ui/icon_utils.py": "dodaios/desktop_shell/icon_utils.py",
+    "dodaios/desktop_shell/msix_redirection.py": "dodaios/ui/msix_redirection.py",
+    "dodaios/ui/msix_redirection.py": "dodaios/desktop_shell/msix_redirection.py",
+    "dodaios/platform/foreground_grant.py": "dodaios/ui/foreground_grant.py",
+    "dodaios/ui/foreground_grant.py": "dodaios/platform/foreground_grant.py",
     # The plugin token store and its locks moved into core; the old modules re-export
     # them. A change to either half can break the callers of the other, so each is
     # judged as both.
