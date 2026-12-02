@@ -44,7 +44,7 @@ class Verdict:
 def judge_seats() -> list[str]:
     """Providers the judge may use: a connected subscription or a keyless local model."""
     from dodaios.brain import background_policy as policy
-    from dodaios.ui.web.provider_spec import PROVIDERS
+    from dodaios.providers.catalog import PROVIDERS
 
     names = [spec.id for spec in PROVIDERS if spec.tier == "brain"]
     allowed: list[str] = []

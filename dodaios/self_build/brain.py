@@ -49,7 +49,7 @@ class Seat:
 
 
 def _brain_provider_ids() -> list[str]:
-    from dodaios.ui.web.provider_spec import PROVIDERS
+    from dodaios.providers.catalog import PROVIDERS
 
     return [spec.id for spec in PROVIDERS if spec.tier == "brain"]
 
@@ -193,8 +193,8 @@ def family(seat: Seat) -> str:
 
     ``""`` when the provider id is unknown.
     """
+    from dodaios.providers.catalog import PROVIDERS
     from dodaios.ui.web.provider_families import family_of
-    from dodaios.ui.web.provider_spec import PROVIDERS
 
     for spec in PROVIDERS:
         if spec.id == seat.provider:

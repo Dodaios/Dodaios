@@ -117,7 +117,7 @@ def _billing(provider: str) -> str:
     A provider without a card is treated as ``api``: in subscription mode an
     unknown provider is not allowed to bill.
     """
-    from dodaios.ui.web.provider_spec import PROVIDERS, provider_billing
+    from dodaios.providers.catalog import PROVIDERS, provider_billing
 
     for spec in PROVIDERS:
         if spec.id == provider and spec.tier == "brain":

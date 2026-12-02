@@ -80,7 +80,7 @@ def _provider_ids(tier: str, *, brain_switchable_only: bool = False) -> list[str
     importable (docs generation, tests) without pulling the UI layer eagerly.
     """
     try:
-        from dodaios.ui.web.provider_spec import PROVIDERS
+        from dodaios.providers.catalog import PROVIDERS
     except Exception:  # pragma: no cover - defensive: registry must not crash
         return []
     ids = [
@@ -112,7 +112,7 @@ def _coding_agent_ids() -> list[str]:
 
 def _all_provider_ids() -> list[str]:
     try:
-        from dodaios.ui.web.provider_spec import PROVIDERS
+        from dodaios.providers.catalog import PROVIDERS
     except Exception:  # pragma: no cover - defensive
         return []
     return sorted(p.id for p in PROVIDERS)

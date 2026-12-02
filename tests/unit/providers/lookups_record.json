@@ -1,0 +1,386 @@
+{
+ "get_spec": {
+  "gemini": "gemini",
+  "vertex": "vertex",
+  "antigravity": "antigravity",
+  "openrouter": "openrouter",
+  "litellm": "litellm",
+  "grok": "grok",
+  "grok-build": "grok-build",
+  "claude-api": "claude-api",
+  "openai": "openai",
+  "codex": "codex",
+  "claude-cli": "claude-cli",
+  "opencode": "opencode",
+  "nvidia": "nvidia",
+  "deepseek": "deepseek",
+  "ollama": "ollama",
+  "local-openai": "local-openai",
+  "openrouter-tts": "openrouter-tts",
+  "elevenlabs": "elevenlabs",
+  "gemini-flash-tts": "gemini-flash-tts",
+  "vertex-tts": "vertex-tts",
+  "grok-voice": "grok-voice",
+  "cartesia": "cartesia",
+  "inworld": "inworld",
+  "piper-local": "piper-local",
+  "openai-api": "openai-api",
+  "openrouter-stt": "openrouter-stt",
+  "gemini-api": "gemini-api",
+  "vertex-stt": "vertex-stt",
+  "faster-whisper": "faster-whisper",
+  "nemotron-local": "nemotron-local",
+  "parakeet-local": "parakeet-local",
+  "groq-api": "groq-api",
+  "groq-polish": "groq-polish",
+  "gemini-polish": "gemini-polish",
+  "openai-polish": "openai-polish",
+  "openrouter-polish": "openrouter-polish",
+  "ollama-polish": "ollama-polish",
+  "openai-live": "openai-live",
+  "openai-live-subscription": "openai-live-subscription",
+  "gemini-live": "gemini-live",
+  "vertex-live": "vertex-live",
+  "local-voice": "local-voice",
+  "local-realtime": "local-realtime",
+  "grok-realtime": "grok-realtime",
+  "": null,
+  " ": null,
+  "Gemini": null,
+  "GEMINI": null,
+  " gemini": null,
+  "gemini ": null,
+  "gemini\n": null,
+  "gemini-": null,
+  "gem": null,
+  "openai_live": null,
+  "openai-live ": null,
+  "groq": null,
+  "groq-polish ": null,
+  "-polish": null,
+  "polish": null,
+  "unknown": null,
+  "claude": null,
+  "claude_cli": null,
+  "grok_build": null,
+  "ollama-polish-polish": null,
+  "\tgemini": null
+ },
+ "get_spec_returns_the_listed_object": [
+  "gemini",
+  "vertex",
+  "antigravity",
+  "openrouter",
+  "litellm",
+  "grok",
+  "grok-build",
+  "claude-api",
+  "openai",
+  "codex",
+  "claude-cli",
+  "opencode",
+  "nvidia",
+  "deepseek",
+  "ollama",
+  "local-openai",
+  "openrouter-tts",
+  "elevenlabs",
+  "gemini-flash-tts",
+  "vertex-tts",
+  "grok-voice",
+  "cartesia",
+  "inworld",
+  "piper-local",
+  "openai-api",
+  "openrouter-stt",
+  "gemini-api",
+  "vertex-stt",
+  "faster-whisper",
+  "nemotron-local",
+  "parakeet-local",
+  "groq-api",
+  "groq-polish",
+  "gemini-polish",
+  "openai-polish",
+  "openrouter-polish",
+  "ollama-polish",
+  "openai-live",
+  "openai-live-subscription",
+  "gemini-live",
+  "vertex-live",
+  "local-voice",
+  "local-realtime",
+  "grok-realtime"
+ ],
+ "dictation_spec_id": {
+  "groq": "groq-polish",
+  "cerebras": "cerebras-polish",
+  "gemini": "gemini-polish",
+  "openai": "openai-polish",
+  "openrouter": "openrouter-polish",
+  "ollama": "ollama-polish",
+  "": "-polish",
+  " ": " -polish",
+  "Gemini": "Gemini-polish",
+  "GEMINI": "GEMINI-polish",
+  " gemini": " gemini-polish",
+  "gemini ": "gemini -polish",
+  "gemini\n": "gemini\n-polish",
+  "gemini-": "gemini--polish",
+  "gem": "gem-polish",
+  "openai_live": "openai_live-polish",
+  "openai-live ": "openai-live -polish",
+  "groq-polish ": "groq-polish -polish",
+  "-polish": "-polish-polish",
+  "polish": "polish-polish",
+  "unknown": "unknown-polish",
+  "claude": "claude-polish",
+  "claude_cli": "claude_cli-polish",
+  "grok_build": "grok_build-polish",
+  "ollama-polish-polish": "ollama-polish-polish-polish",
+  "\tgemini": "\tgemini-polish"
+ },
+ "dictation_family_id": {
+  "gemini": "",
+  "vertex": "",
+  "antigravity": "",
+  "openrouter": "",
+  "litellm": "",
+  "grok": "",
+  "grok-build": "",
+  "claude-api": "",
+  "openai": "",
+  "codex": "",
+  "claude-cli": "",
+  "opencode": "",
+  "nvidia": "",
+  "deepseek": "",
+  "ollama": "",
+  "local-openai": "",
+  "openrouter-tts": "",
+  "elevenlabs": "",
+  "gemini-flash-tts": "",
+  "vertex-tts": "",
+  "grok-voice": "",
+  "cartesia": "",
+  "inworld": "",
+  "piper-local": "",
+  "openai-api": "",
+  "openrouter-stt": "",
+  "gemini-api": "",
+  "vertex-stt": "",
+  "faster-whisper": "",
+  "nemotron-local": "",
+  "parakeet-local": "",
+  "groq-api": "",
+  "groq-polish": "groq",
+  "gemini-polish": "gemini",
+  "openai-polish": "openai",
+  "openrouter-polish": "openrouter",
+  "ollama-polish": "ollama",
+  "openai-live": "",
+  "openai-live-subscription": "",
+  "gemini-live": "",
+  "vertex-live": "",
+  "local-voice": "",
+  "local-realtime": "",
+  "grok-realtime": "",
+  "": "",
+  " ": "",
+  "Gemini": "",
+  "GEMINI": "",
+  " gemini": "",
+  "gemini ": "",
+  "gemini\n": "",
+  "gemini-": "",
+  "gem": "",
+  "openai_live": "",
+  "openai-live ": "",
+  "groq": "",
+  "groq-polish ": "",
+  "-polish": "",
+  "polish": "",
+  "unknown": "",
+  "claude": "",
+  "claude_cli": "",
+  "grok_build": "",
+  "ollama-polish-polish": "",
+  "\tgemini": "",
+  "cerebras-polish": ""
+ },
+ "secret_slot_consumers": {
+  "": [],
+  " groq_api_key": [],
+  "GROQ_API_KEY": [],
+  "anthropic_api_key": [
+   "Claude (API-Key)"
+  ],
+  "cartesia_api_key": [
+   "Cartesia Sonic 3.5"
+  ],
+  "codex_openai_api_key": [
+   "OpenAI Codex"
+  ],
+  "deepseek_api_key": [
+   "DeepSeek"
+  ],
+  "elevenlabs_api_key": [
+   "ElevenLabs"
+  ],
+  "gemini_api_key": [
+   "Google Gemini",
+   "Antigravity (Google subscription)",
+   "Gemini Flash TTS",
+   "Gemini STT",
+   "Google Gemini: dictation polish",
+   "Gemini Live"
+  ],
+  "gemini_api_key ": [],
+  "google_aistudio_api_key": [
+   "Google Gemini",
+   "Gemini Live"
+  ],
+  "google_api_key": [
+   "Google Gemini",
+   "Gemini Live"
+  ],
+  "google_vertex_api_key": [
+   "Google Vertex AI",
+   "Vertex AI Live"
+  ],
+  "grok_api_key": [
+   "xAI Grok",
+   "xAI Text to Speech",
+   "xAI Grok Live"
+  ],
+  "groq_api_key": [
+   "Groq STT (Whisper)",
+   "Groq: dictation polish",
+   "groq"
+  ],
+  "inworld_api_key": [
+   "Inworld (premium voice)"
+  ],
+  "litellm_api_key": [
+   "LiteLLM"
+  ],
+  "litellm_master_key": [
+   "LiteLLM"
+  ],
+  "local_openai_api_key": [
+   "Local server (OpenAI-compatible)"
+  ],
+  "nope": [],
+  "nvidia_api_key": [
+   "NVIDIA NIM"
+  ],
+  "openai_api_key": [
+   "OpenAI",
+   "OpenAI Whisper STT",
+   "OpenAI: dictation polish",
+   "OpenAI GPT-Live",
+   "OpenAI Codex",
+   "openai-realtime"
+  ],
+  "openrouter_api_key": [
+   "OpenRouter",
+   "OpenRouter (TTS)",
+   "OpenRouter (STT)",
+   "OpenRouter: dictation polish"
+  ],
+  "realtime_gemini_api_key": [
+   "Gemini Live",
+   "Google Gemini"
+  ],
+  "realtime_grok_api_key": [
+   "xAI Grok Live"
+  ],
+  "realtime_openai_api_key": [
+   "OpenAI",
+   "openai-realtime",
+   "OpenAI GPT-Live"
+  ],
+  "realtime_vertex_api_key": [
+   "Vertex AI Live",
+   "Google Vertex AI"
+  ],
+  "vertex_api_key": [
+   "Google Vertex AI",
+   "Vertex AI Text to Speech",
+   "Vertex AI STT",
+   "Vertex AI Live"
+  ],
+  "xai_api_key": [
+   "xAI Grok",
+   "xAI Grok Live"
+  ]
+ },
+ "candidate_slot_families": {
+  "claude-api": [
+   "anthropic_api_key"
+  ],
+  "openai": [
+   "openai_api_key",
+   "realtime_openai_api_key"
+  ],
+  "codex": [
+   "codex_openai_api_key",
+   "openai_api_key"
+  ],
+  "openrouter": [
+   "openrouter_api_key"
+  ],
+  "deepseek": [
+   "deepseek_api_key"
+  ],
+  "litellm": [
+   "litellm_api_key",
+   "litellm_master_key"
+  ],
+  "groq": [
+   "groq_api_key"
+  ],
+  "nvidia": [
+   "nvidia_api_key"
+  ],
+  "gemini": [
+   "gemini_api_key",
+   "google_aistudio_api_key",
+   "google_api_key",
+   "realtime_gemini_api_key"
+  ],
+  "vertex": [
+   "vertex_api_key",
+   "google_vertex_api_key",
+   "realtime_vertex_api_key"
+  ],
+  "grok": [
+   "grok_api_key",
+   "xai_api_key"
+  ],
+  "openai-realtime": [
+   "realtime_openai_api_key",
+   "openai_api_key"
+  ],
+  "openai-live": [
+   "openai_api_key",
+   "realtime_openai_api_key"
+  ],
+  "gemini-live": [
+   "realtime_gemini_api_key",
+   "gemini_api_key",
+   "google_aistudio_api_key",
+   "google_api_key"
+  ],
+  "vertex-live": [
+   "realtime_vertex_api_key",
+   "vertex_api_key",
+   "google_vertex_api_key"
+  ],
+  "grok-realtime": [
+   "grok_api_key",
+   "xai_api_key",
+   "realtime_grok_api_key"
+  ]
+ }
+}

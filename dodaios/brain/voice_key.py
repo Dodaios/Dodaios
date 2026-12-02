@@ -69,7 +69,7 @@ def _signed_in_on_subscription(brain_provider: str) -> bool:
     Never raises: an unreadable card or a failed probe counts as key-only.
     """
     try:
-        from dodaios.ui.web.provider_spec import PROVIDERS, provider_billing
+        from dodaios.providers.catalog import PROVIDERS, provider_billing
     except Exception:  # noqa: BLE001 - no cards means no subscription to protect
         log.debug("voice_key: provider cards unavailable", exc_info=True)
         return False

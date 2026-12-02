@@ -54,6 +54,13 @@ ORIGINS: dict[str, str] = {
     "dodaios/marketplace/token_store.py": "dodaios/core/plugin_token_store.py",
     "dodaios/core/credential_lock.py": "dodaios/marketplace/credential_lock.py",
     "dodaios/marketplace/credential_lock.py": "dodaios/core/credential_lock.py",
+    # The provider catalogue and the dictation families moved into dodaios.providers; the
+    # old modules re-export or import them. A change to either half can break the callers
+    # of the other, so each is judged as both.
+    "dodaios/providers/catalog.py": "dodaios/ui/web/provider_spec.py",
+    "dodaios/ui/web/provider_spec.py": "dodaios/providers/catalog.py",
+    "dodaios/providers/polish_families.py": "dodaios/dictation/polish_client.py",
+    "dodaios/dictation/polish_client.py": "dodaios/providers/polish_families.py",
 }
 
 

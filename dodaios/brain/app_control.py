@@ -29,7 +29,7 @@ mask leaves 30+ characters hidden on a real API key, so the preview alone is
 unusable for an attacker — the GitHub/Stripe "last 4" pattern.
 
 Layering note: this is a brain-layer service. It imports the pure-data provider
-catalog (``provider_spec``) and the low-layer config writer / mcp state. The UI
+catalog (``dodaios.providers.catalog``) and the low-layer config writer / mcp state. The UI
 layer (``provider_routes``) imports *down* into this module — never the reverse.
 """
 
@@ -43,7 +43,7 @@ from dodaios.core import config as cfg_mod
 from dodaios.core import runtime_refs
 
 if TYPE_CHECKING:  # annotations only — `from __future__ import annotations` keeps these lazy
-    from dodaios.ui.web.provider_spec import ProviderSpec
+    from dodaios.providers.catalog import ProviderSpec
 
 log = logging.getLogger(__name__)
 
@@ -52,9 +52,9 @@ def _catalog() -> Any:
     """Lazy import of the provider catalog (a brain module must not import the
     UI layer at module-load time — keeps the dependency direction clean and
     avoids any import cycle with ``provider_routes``)."""
-    from dodaios.ui.web import provider_spec
+    from dodaios.providers import catalog
 
-    return provider_spec
+    return catalog
 
 
 def get_spec(provider_id: str) -> Any:
@@ -76,7 +76,7 @@ SWITCHABLE_TIERS: frozenset[str] = frozenset({"brain", "tts", "stt", "subagent"}
 # Whisper off this list.) Lives HERE (not in provider_routes) so every
 # switch path shares the one lock.
 def _spec_local_providers() -> frozenset[str]:
-    from dodaios.ui.web.provider_spec import PROVIDERS
+    from dodaios.providers.catalog import PROVIDERS
 
     return frozenset(s.id for s in PROVIDERS if s.auth_mode == "none")
 
