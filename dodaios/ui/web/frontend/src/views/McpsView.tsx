@@ -35,6 +35,7 @@ import {
   type Column,
 } from "@/components/extensions/primitives";
 import { FileCard, type CardFile } from "@/components/extensions/FileCard";
+import { ImportClisDialog } from "@/views/ImportClisDialog";
 import { useEventStore } from "@/store/events";
 import { robustCopy } from "@/lib/clipboard";
 import { fill, useT } from "@/i18n";
@@ -128,6 +129,7 @@ export function McpsView() {
   const qc = useQueryClient();
   const pushToast = useEventStore((s) => s.pushToast);
   const [showConfig, setShowConfig] = useState(false);
+  const [showImportClis, setShowImportClis] = useState(false);
   const [checkingName, setCheckingName] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -244,6 +246,7 @@ export function McpsView() {
   const dialogs = (
     <>
       {showConfig && <ConfigModal onClose={() => setShowConfig(false)} />}
+      {showImportClis && <ImportClisDialog onClose={() => setShowImportClis(false)} />}
       {confirmRemove && (
         <RemoveConfirmDialog
           server={confirmRemove}
@@ -327,6 +330,12 @@ export function McpsView() {
                   label={t("mcps_view.add")}
                   actions={[
                     {
+                      id: "import-clis",
+                      label: t("mcps_view.import_clis"),
+                      icon: <Download className="h-3.5 w-3.5" />,
+                      onSelect: () => setShowImportClis(true),
+                    },
+                    {
                       id: "import",
                       label: t("mcps_view.import_claude"),
                       icon: <Download className="h-3.5 w-3.5" />,
@@ -378,6 +387,7 @@ export function McpsView() {
             {!isLoading && !error && servers.length === 0 && (
               <EmptyState
                 onOpenConfig={() => setShowConfig(true)}
+                onImportClis={() => setShowImportClis(true)}
                 onImport={() => importClaude.mutate()}
                 importing={importClaude.isPending}
               />
@@ -652,10 +662,12 @@ function RemoveConfirmDialog({
 
 function EmptyState({
   onOpenConfig,
+  onImportClis,
   onImport,
   importing,
 }: {
   onOpenConfig: () => void;
+  onImportClis: () => void;
   onImport: () => void;
   importing: boolean;
 }) {
@@ -664,14 +676,18 @@ function EmptyState({
     <EmptyRow>
       <p className="font-medium text-foreground">{t("mcps_view.empty_title")}</p>
       <p className="mx-auto mt-2 max-w-md text-xs">{t("mcps_view.empty_description")}</p>
-      <div className="mt-4 flex justify-center gap-2">
+      <div className="mt-4 flex flex-wrap justify-center gap-2">
+        <Button size="sm" onClick={onImportClis} className="gap-1.5">
+          <Download className="h-3.5 w-3.5" />
+          {t("mcps_view.import_clis")}
+        </Button>
+        <Button size="sm" variant="outline" onClick={onImport} disabled={importing} className="gap-1.5">
+          <Download className="h-3.5 w-3.5" />
+          {importing ? t("mcps_view.importing") : t("mcps_view.import_claude")}
+        </Button>
         <Button size="sm" variant="outline" onClick={onOpenConfig} className="gap-1.5">
           <FileJson className="h-3.5 w-3.5" />
           {t("mcps_view.open_config")}
-        </Button>
-        <Button size="sm" onClick={onImport} disabled={importing} className="gap-1.5">
-          <Download className="h-3.5 w-3.5" />
-          {importing ? t("mcps_view.importing") : t("mcps_view.import_claude")}
         </Button>
       </div>
       <p className="mt-4 text-micro text-muted-foreground">{t("mcps_view.empty_tip")}</p>

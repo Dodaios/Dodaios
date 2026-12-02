@@ -2208,6 +2208,21 @@
       "no_servers": "Claude Desktop 配置中未找到 mcpServers。",
       "imported": "已导入 {added} 个新服务器。",
       "imported_with_skipped": "已导入 {added} 个新服务器，跳过 {skipped} 个（已存在）。"
+    },
+    "import_clis": "从已安装的 CLI 导入",
+    "import_clis_title": "从 CLI 导入 MCP 服务器",
+    "import_clis_description": "将其他已安装编程 CLI 的 MCP 服务器复制到 Dodaios，让所有代理通过同一中心共享使用。已有条目保持不变。",
+    "import_clis_empty": "此电脑上未找到其他 CLI 的 MCP 配置文件。",
+    "import_clis_action": "导入所选项",
+    "import_clis_counts": "{new} 个新增 · 共 {total} 个",
+    "import_clis_all_present": "全部 {total} 个已在 Dodaios 中",
+    "import_clis_none": "无服务器",
+    "cli_import_note": {
+      "no_sources": "未找到已安装 CLI 的 MCP 配置。",
+      "no_servers": "所选 CLI 配置中未找到 MCP 服务器。",
+      "imported": "已从 {sources} 导入 {added} 个新服务器。",
+      "imported_with_skipped": "已从 {sources} 导入 {added} 个新服务器，跳过 {skipped} 个（已存在）。",
+      "all_skipped": "来自 {sources} 的全部 {skipped} 个服务器已在 Dodaios 中。"
     }
   },
   "shortcuts_view": {

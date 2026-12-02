@@ -21,6 +21,7 @@ from dodaios.board.achievements import ACHIEVEMENTS
 from dodaios.codex_auth import CODEX_STATUS_MESSAGE_CODES
 from dodaios.google_cli.auth_service import GOOGLE_CLI_STATUS_MESSAGE_CODES
 from dodaios.marketplace.amd_mcp import AMD_UNAVAILABLE_REASONS, amd_unavailable_reason_code
+from dodaios.mcp.importers import CLI_IMPORT_NOTE_CODES
 from dodaios.mcp.state import CLAUDE_DESKTOP_IMPORT_NOTE_CODES
 from dodaios.speech.wake_phrase import WAKE_PLAN_MESSAGE_CODES, resolve_wake_plan
 from dodaios.trigger.hotkey import MOUSE_HOTKEY_REASONS, mouse_hotkeys_reason_code
@@ -59,6 +60,7 @@ _TABLES: list[tuple[str, tuple[str, ...]]] = [
     ("apikeys_codex.status_msg", CODEX_STATUS_MESSAGE_CODES),
     ("apikeys_antigravity.status_msg", GOOGLE_CLI_STATUS_MESSAGE_CODES),
     ("mcps_view.import_note", CLAUDE_DESKTOP_IMPORT_NOTE_CODES),
+    ("mcps_view.cli_import_note", CLI_IMPORT_NOTE_CODES),
     ("plugins_view.unavailable_reason", tuple(AMD_UNAVAILABLE_REASONS)),
     ("voice.backend_error", _VOICE_BACKEND_ERROR_CODES),
     ("use_web_socket.achievement_title", tuple(a.id for a in ACHIEVEMENTS)),

@@ -10,6 +10,8 @@ Endpoints:
     POST /api/mcps/{name}/start          -> manual start (without enable toggle)
     POST /api/mcps/{name}/stop           -> manual stop
     POST /api/mcps/import-claude-desktop -> import mcpServers from Claude Desktop config
+    GET  /api/mcps/import-sources        -> discover installed CLI MCP configs
+    POST /api/mcps/import-from-clis      -> import MCP servers from installed CLIs
     DELETE /api/mcps/{name}              -> delete custom spec (custom only)
 """
 from __future__ import annotations
@@ -19,7 +21,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from dodaios.core.config import get_secret, set_secret
 from dodaios.core.events import BrainToolsChanged
@@ -331,21 +333,25 @@ async def stop_mcp(name: str, request: Request) -> dict[str, Any]:
     return {"ok": True, "name": name, "status": "stopped"}
 
 
+def _register_imported_specs(registry: MCPRegistry | None, names: list[str]) -> None:
+    """Register newly imported mcp.json entries in the live MCP registry."""
+    if registry is None or not names:
+        return
+    state = mcp_state.load_state()
+    for name in names:
+        spec_dict = state["custom"].get(name)
+        if not spec_dict:
+            continue
+        try:
+            registry.register_spec(MCPServerSpec(**spec_dict))
+        except (TypeError, ValueError) as exc:
+            log.warning("Custom spec %s could not be registered: %s", name, exc)
+
+
 @router.post("/import-claude-desktop")
 async def import_claude_desktop(request: Request) -> dict[str, Any]:
     count, names, note, note_code, note_params = mcp_state.import_claude_desktop_coded()
-
-    registry = _get_registry(request)
-    if registry is not None and count > 0:
-        state = mcp_state.load_state()
-        for name in names:
-            spec_dict = state["custom"].get(name)
-            if not spec_dict:
-                continue
-            try:
-                registry.register_spec(MCPServerSpec(**spec_dict))
-            except Exception as exc:  # noqa: BLE001
-                log.warning("Custom spec %s could not be registered: %s", name, exc)
+    _register_imported_specs(_get_registry(request), names)
 
     return {
         "ok": True,
@@ -354,6 +360,44 @@ async def import_claude_desktop(request: Request) -> dict[str, Any]:
         "note": note,
         # Stable code + fill-ins for ``note`` (CLAUDE_DESKTOP_IMPORT_NOTE_CODES)
         # so the UI shows it in the user's language; ``note`` stays English.
+        "note_code": note_code,
+        "note_params": note_params,
+    }
+
+
+class ImportClisPayload(BaseModel):
+    sources: list[str] | None = Field(default=None, max_length=32)
+
+
+@router.get("/import-sources", openapi_extra={"x-jarvis-readonly": True})
+async def list_import_sources() -> dict[str, Any]:
+    """List installed coding CLI MCP configs that can be imported into Dodaios."""
+    from dodaios.mcp.importers import discover_cli_sources
+
+    reports = await asyncio.to_thread(discover_cli_sources)
+    return {"sources": [report.to_dict() for report in reports]}
+
+
+@router.post("/import-from-clis")
+async def import_from_clis(
+    request: Request, payload: ImportClisPayload | None = None
+) -> dict[str, Any]:
+    """Import MCP servers from other installed CLIs into Dodaios' shared mcp.json."""
+    from dodaios.mcp.importers import import_from_clis_coded
+
+    selected = payload.sources if payload is not None else None
+    count, names, skipped, sources_used, note, note_code, note_params = await asyncio.to_thread(
+        import_from_clis_coded, selected
+    )
+    await asyncio.to_thread(_register_imported_specs, _get_registry(request), names)
+
+    return {
+        "ok": True,
+        "count": count,
+        "added": names,
+        "skipped": skipped,
+        "sources_used": sources_used,
+        "note": note,
         "note_code": note_code,
         "note_params": note_params,
     }

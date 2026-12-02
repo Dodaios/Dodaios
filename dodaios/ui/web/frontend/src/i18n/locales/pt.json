@@ -2208,6 +2208,21 @@
       "no_servers": "Nenhum mcpServers encontrado na configuração do Claude Desktop.",
       "imported": "Servidores novos importados: {added}.",
       "imported_with_skipped": "Servidores novos importados: {added}; ignorados (já existem): {skipped}."
+    },
+    "import_clis": "Importar de CLIs instalados",
+    "import_clis_title": "Importar servidores MCP de CLIs",
+    "import_clis_description": "Copia servidores MCP de outros CLIs instalados para o Dodaios para que todos os agentes os compartilhem em um único hub. Entradas existentes são mantidas como estão.",
+    "import_clis_empty": "Nenhum outro arquivo de configuração MCP de CLI foi encontrado neste computador.",
+    "import_clis_action": "Importar selecionados",
+    "import_clis_counts": "{new} novos · {total} no total",
+    "import_clis_all_present": "Todos os {total} já estão no Dodaios",
+    "import_clis_none": "Sem servidores",
+    "cli_import_note": {
+      "no_sources": "Nenhuma configuração MCP de CLI instalado foi encontrada.",
+      "no_servers": "Nenhum servidor MCP encontrado nas configurações de CLI selecionadas.",
+      "imported": "{added} novos servidores importados de {sources}.",
+      "imported_with_skipped": "{added} novos servidores importados de {sources}, {skipped} ignorados (já existem).",
+      "all_skipped": "Todos os {skipped} servidores de {sources} já estão no Dodaios."
     }
   },
   "shortcuts_view": {

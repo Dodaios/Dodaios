@@ -9,18 +9,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import dodaios_harness, mcp_mounts
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import (
     normalize_permission,
 )
 from dodaios.agent_chat.runner_cli.base import (
+    _REMOTE_PLANNING,
     CliPlan,
     CliUnavailable,
     _argv_prompt,
     _cli_tool_summary,
     _identity_message,
+    _resolved_cwd,
 )
 from dodaios.agent_chat.subagent_events import (
     is_spawn_tool,
@@ -59,15 +61,24 @@ def plan_cursor(
     proposes. Ask and Plan are ``--mode`` flags and do not take ``--force``,
     because those stances are supposed to leave the tree alone.
     """
-    del cwd, effort  # cwd is the spawn cwd; Cursor has no effort flag.
+    del effort  # Cursor has no effort flag.
     mode = normalize_permission("cursor-cli", permission_mode)
     prompt = _identity_message("cursor-cli", prompt, identity, resume)
+    work = _resolved_cwd(cwd)
+    after_turn = None
     argv = [
         *_rc.cursor_argv_prefix(),
         "-p",
         "--output-format",
         "stream-json",
     ]
+    if not _REMOTE_PLANNING.get():
+        mounted = mcp_mounts.mount_cursor_jarvis_mcp(
+            work, identity.session_id if identity else None
+        )
+        if mounted is not None:
+            _, after_turn = mounted
+            argv += ["--approve-mcps"]
     if model:
         argv += ["--model", model]
     if mode == "plan":
@@ -80,7 +91,7 @@ def plan_cursor(
         argv += ["--resume", resume]
     argv.append(_argv_prompt(argv, prompt))
     env = _rc._registry_env("cursor", _rc._account_env("cursor"))
-    return CliPlan(argv, env, None, "cursor", resume)
+    return CliPlan(argv, env, None, "cursor", resume, after_turn=after_turn)
 
 
 # ---------------------------------------------------------- cursor translation

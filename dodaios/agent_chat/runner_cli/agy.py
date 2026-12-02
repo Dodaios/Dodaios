@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness, model_lists
+from dodaios.agent_chat import dodaios_harness, mcp_mounts, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import catalog_key
 from dodaios.agent_chat.events import make_event
@@ -18,6 +18,7 @@ from dodaios.agent_chat.permissions import (
 )
 from dodaios.agent_chat.runner_cli.base import (
     _PREPARED_MODELS,
+    _REMOTE_PLANNING,
     CLI_BINARIES,
     CliPlan,
     CliUnavailable,
@@ -255,10 +256,16 @@ def plan_agy(
     # on stdin, on a fresh conversation (a resumed one already knows).
     prompt = _identity_message("agy-cli", prompt, identity, resume)
     work = _resolved_cwd(cwd)
-    if identity is not None:
-        # agy has no --mcp-config; a workspace plugin is how print-mode
-        # actually sees Jarvis' tools (gmail, linear, the rest of the gateway).
-        dodaios_harness.install_agy_jarvis_plugin(work, identity.session_id)
+    after_turn = None
+    if not _REMOTE_PLANNING.get():
+        if identity is not None:
+            # agy has no --mcp-config; a workspace plugin is how print-mode
+            # actually sees Jarvis' tools (gmail, linear, the rest of the gateway).
+            dodaios_harness.install_agy_jarvis_plugin(work, identity.session_id)
+        else:
+            mounted = mcp_mounts.mount_agy_jarvis_plugin(work)
+            if mounted is not None:
+                _, after_turn = mounted
     argv = [
         *_rc.agy_argv_prefix(),
         "--output-format",
@@ -287,7 +294,7 @@ def plan_agy(
     env.setdefault("PYTHONIOENCODING", "utf-8")
     # Prompt on stdin: no argv length limit, and no ``-p`` that could swallow
     # the next flag as its value.
-    return CliPlan(argv, env, prompt, "agy", resume)
+    return CliPlan(argv, env, prompt, "agy", resume, after_turn=after_turn)
 
 
 _AGY_CATALOG: dict[str, Any] = {"at": 0.0, "rows": None}
