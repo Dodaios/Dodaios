@@ -409,7 +409,7 @@ crosses it:
   interpreter;
 - the launcher module written into autostart entries and shortcuts
   (`LAUNCHER_MODULE` in `dodaios/autostart/command.py`, `_LAUNCHER_MODULE` in
-  `dodaios/ui/icon_utils.py`). The helper rewrites neither: shortcuts are
+  `dodaios/desktop_shell/icon_utils.py`). The helper rewrites neither: shortcuts are
   renewed by the installer of the new release, the autostart entry by the new
   app when it first starts;
 - processes of the old version that outlive the app window, such as the

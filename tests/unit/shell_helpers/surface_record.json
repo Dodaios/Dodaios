@@ -1,0 +1,143 @@
+{
+ "surface.grant": {
+  "calls": [],
+  "files": {},
+  "log": [],
+  "result": {
+   "all": null,
+   "functions": {
+    "allow_foreground": "(pid: 'int | None' = None) -> 'bool'"
+   },
+   "values": {
+    "_ASFW_ANY": "4294967295"
+   }
+  }
+ },
+ "surface.icons": {
+  "calls": [],
+  "files": {},
+  "log": [],
+  "result": {
+   "all": null,
+   "functions": {
+    "_apply_icon_to_hwnd": "(hwnd: 'int', ico_path: 'Path') -> 'bool'",
+    "_base_pythonw_executable": "() -> 'Path | None'",
+    "_branded_copy_boots": "(exe: 'Path') -> 'bool'",
+    "_branded_launcher_candidates": "() -> 'list[tuple[Path, Path]]'",
+    "_config_wants_on_device_speech": "() -> 'bool'",
+    "_default_desktop_dir": "() -> 'Path | None'",
+    "_default_linux_applications_dir": "() -> 'Path'",
+    "_default_start_menu_programs_dir": "() -> 'Path | None'",
+    "_default_taskbar_pins_dir": "() -> 'Path | None'",
+    "_ensure_branded_copy_at": "(src: 'Path', target: 'Path', ico: 'Path') -> 'Path | None'",
+    "_installer_owns_shell_registration": "(artifact: 'str') -> 'bool'",
+    "_interpreter_can_open_a_window": "() -> 'bool'",
+    "_interpreter_can_run_the_configured_speech": "() -> 'bool'",
+    "_interpreter_may_own_the_launcher_shortcut": "() -> 'bool'",
+    "_interpreter_runtime_dlls": "(src_dir: 'Path') -> 'list[Path]'",
+    "_is_self_contained_branded_exe": "(exe: 'Path') -> 'bool'",
+    "_launcher_arguments": "() -> 'str'",
+    "_notify_shell_of_shortcut": "(lnk: 'Path') -> 'None'",
+    "_pythonw_executable": "() -> 'Path | None'",
+    "_read_shortcut_aumid": "(lnk: 'Path') -> 'str | None'",
+    "_refresh_linux_desktop_database": "(applications_dir: 'Path') -> 'bool'",
+    "_relocated_home_cfg_text": "(base_dir: 'Path') -> 'str'",
+    "_replace_exe_icon": "(exe_path: 'Path', ico_path: 'Path') -> 'bool'",
+    "_retire_legacy_linux_desktop_entries": "(applications_dir: 'Path', install_dir: 'Path') -> 'None'",
+    "_retire_legacy_start_menu_shortcuts": "(programs: 'Path', *, launch_target: 'Path') -> 'None'",
+    "_same_file_path": "(actual: 'str', expected: 'Path') -> 'bool'",
+    "_shortcut_launch_target": "() -> 'Path | None'",
+    "_shortcut_matches_install": "(lnk: 'Path', *, expected_target: 'Path', expected_icon: 'Path', expected_arguments: 'str') -> 'bool'",
+    "_unlink_quietly": "(path: 'Path') -> 'None'",
+    "_user_launcher_dir": "() -> 'Path | None'",
+    "_venv_pythonw_executable": "() -> 'Path | None'",
+    "_write_branded_shortcut": "(lnk: 'Path', *, target: 'Path', ico: 'Path', aumid: 'str', display_name: 'str') -> 'bool'",
+    "_write_relocated_home_cfg": "(target_dir: 'Path', base_dir: 'Path') -> 'None'",
+    "apply_macos_dock_icon": "() -> 'bool'",
+    "apply_tk_window_icon": "(root: 'Any') -> 'None'",
+    "ensure_branded_launcher_exe": "() -> 'Path | None'",
+    "ensure_desktop_shortcut": "(*, aumid: 'str' = 'PersonalJarvis.PersonalJarvis', display_name: 'str' = 'Dodaios', icon_path: 'Path | None' = None, desktop_dir: 'Path | None' = None, create_if_missing: 'bool' = True) -> 'bool'",
+    "ensure_linux_desktop_entry": "(applications_dir: 'Path | None' = None) -> 'bool'",
+    "ensure_start_menu_shortcut": "(*, aumid: 'str' = 'PersonalJarvis.PersonalJarvis', display_name: 'str' = 'Dodaios', icon_path: 'Path | None' = None, programs_dir: 'Path | None' = None) -> 'bool'",
+    "ensure_windows_app_identity": "(app_id: 'str' = 'PersonalJarvis.PersonalJarvis', *, write_shortcut: 'bool' = True) -> 'bool'",
+    "heal_running_relocated_copy": "() -> 'None'",
+    "load_ico_as_pil_image": "(ico_path: 'Path', size: 'int' = 64) -> 'Any | None'",
+    "maybe_reexec_through_branded_launcher": "(argv: 'list[str]') -> 'int | None'",
+    "pin_linux_wm_class": "(name: 'str' = 'dodaios') -> 'bool'",
+    "project_icon_path": "() -> 'Path'",
+    "register_windows_app_user_model_id": "(app_id: 'str' = 'PersonalJarvis.PersonalJarvis', *, display_name: 'str' = 'Dodaios', icon_path: 'Path | None' = None) -> 'bool'",
+    "repair_taskbar_pins": "(*, aumid: 'str' = 'PersonalJarvis.PersonalJarvis', display_name: 'str' = 'Dodaios', icon_path: 'Path | None' = None, pins_dir: 'Path | None' = None) -> 'int'",
+    "set_window_icon_by_hwnd": "(hwnd: 'int', ico_path: 'Path') -> 'bool'",
+    "set_window_icon_by_title": "(title: 'str', ico_path: 'Path', *, quiet: 'bool' = False, expected_pid: 'int | None' = None) -> 'bool'",
+    "set_window_icon_for_pid": "(pid: 'int', ico_path: 'Path') -> 'bool'",
+    "set_window_relaunch_properties": "(hwnd: 'int', *, ico_path: 'Path | None' = None, aumid: 'str' = 'PersonalJarvis.PersonalJarvis', display_name: 'str' = 'Dodaios') -> 'bool'"
+   },
+   "values": {
+    "APP_DISPLAY_NAME": "'Dodaios'",
+    "APP_USER_MODEL_ID": "'PersonalJarvis.PersonalJarvis'",
+    "BRANDED_LAUNCHER_EXE_NAME": "'DodaiosApp.exe'",
+    "LEGACY_BRANDED_LAUNCHER_EXE_NAMES": "('PersonalJarvis.exe',)",
+    "LEGACY_LINUX_DESKTOP_ENTRY_NAMES": "('personal-jarvis.desktop',)",
+    "LEGACY_START_MENU_SHORTCUT_NAMES": "('Personal Jarvis.lnk',)",
+    "LINUX_DESKTOP_ENTRY_NAME": "'dodaios.desktop'",
+    "LINUX_WM_CLASS": "'dodaios'",
+    "START_MENU_SHORTCUT_NAME": "'Dodaios.lnk'",
+    "WINDOWS_APP_DISPLAY_NAME": "'Dodaios'",
+    "WINDOWS_BRANDED_LAUNCHER_DIR_NAME": "'DodaiosApp'",
+    "WINDOWS_BRANDED_LAUNCH_ENV_VAR": "'JARVIS_BRANDED_LAUNCH'",
+    "_APPUSERMODEL_FMTID": "'{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}'",
+    "_BRANDED_LAUNCH_ENV": "'JARVIS_BRANDED_LAUNCH'",
+    "_GCLP_HICON": "-14",
+    "_GCLP_HICONSM": "-34",
+    "_ICON_BIG": "1",
+    "_ICON_SMALL": "0",
+    "_IID_IPROPERTYSTORE": "'{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}'",
+    "_IMAGE_ICON": "1",
+    "_LAUNCHER_ARGS": "()",
+    "_LAUNCHER_MODULE": "'dodaios.ui.web.launcher'",
+    "_LR_DEFAULTSIZE": "64",
+    "_LR_LOADFROMFILE": "16",
+    "_ON_DEVICE_STT_PROVIDER": "'faster-whisper'",
+    "_PID_AUMID": "5",
+    "_PID_RELAUNCH_COMMAND": "2",
+    "_PID_RELAUNCH_ICON": "3",
+    "_PID_RELAUNCH_NAME": "4",
+    "_WM_SETICON": "128"
+   }
+  }
+ },
+ "surface.msix": {
+  "calls": [],
+  "files": {},
+  "log": [],
+  "result": {
+   "all": [
+    "container_shadow_path",
+    "package_family_name",
+    "publish_out_of_container",
+    "redirects_writes",
+    "remove_outside_container",
+    "reveal_real_path",
+    "shadow_path_for"
+   ],
+   "functions": {
+    "_is_relative_to": "(path: 'Path', root: 'Path') -> 'bool'",
+    "_powershell": "() -> 'str'",
+    "_run_helper": "(script: 'str', **paths: 'Path') -> 'bool'",
+    "container_shadow_path": "(path: 'Path') -> 'Path | None'",
+    "package_family_name": "() -> 'str | None'",
+    "publish_out_of_container": "(path: 'Path') -> 'bool'",
+    "redirects_writes": "(path: 'Path') -> 'bool'",
+    "remove_outside_container": "(path: 'Path') -> 'bool'",
+    "reveal_real_path": "(path: 'Path') -> 'None'",
+    "shadow_path_for": "(path: 'Path', *, family: 'str | None', local_appdata: 'str | Path | None', roaming_appdata: 'str | Path | None') -> 'Path | None'"
+   },
+   "values": {
+    "_APPMODEL_ERROR_NO_PACKAGE": "15700",
+    "_ERROR_INSUFFICIENT_BUFFER": "122",
+    "_PUBLISH_SCRIPT": "\"$ErrorActionPreference = 'Stop'; $src = $env:JARVIS_MSIX_SRC; $dst = $env:JARVIS_MSIX_DST; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null; Copy-Item -LiteralPath $src -Destination $dst -Force; if (Test-Path -LiteralPath $dst) { exit 0 } else { exit 1 }\"",
+    "_REMOVE_SCRIPT": "'$dst = $env:JARVIS_MSIX_DST; Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $dst) { exit 1 } else { exit 0 }'"
+   }
+  }
+ }
+}

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.ui import icon_utils
+from dodaios.desktop_shell import icon_utils
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only window identity")

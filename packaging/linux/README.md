@@ -130,7 +130,7 @@ also how the build machine runs `appimagetool` itself.
 
 The app itself registers **nothing** when it is a frozen build:
 `dodaios/setup/desktop_integration.py` and the writers in
-`dodaios/ui/icon_utils.py` return a logged no-op under
+`dodaios/desktop_shell/icon_utils.py` return a logged no-op under
 `dodaios.core.frozen.is_frozen()`. They would otherwise write an entry whose
 `Exec=` points at `sys.executable` - which, inside an AppImage, is a path in a
 temporary mount that disappears the moment the app exits.

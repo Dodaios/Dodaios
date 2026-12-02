@@ -419,7 +419,7 @@ def test_frozen_build_writes_no_linux_application_entry(
     # reachable off Linux, and inside an AppImage sys.executable points into a
     # mount that is gone the moment the app exits - so the entry this would
     # write launches nothing at all.
-    from dodaios.ui import icon_utils
+    from dodaios.desktop_shell import icon_utils
 
     _freeze(monkeypatch, tmp_path)
     apps = tmp_path / "applications"
@@ -429,7 +429,7 @@ def test_frozen_build_writes_no_linux_application_entry(
 
 
 def test_windows_shortcut_writers_consult_the_frozen_guard() -> None:
-    from dodaios.ui import icon_utils
+    from dodaios.desktop_shell import icon_utils
 
     for writer in (
         icon_utils.ensure_start_menu_shortcut,
@@ -443,7 +443,7 @@ def test_windows_shortcut_writers_consult_the_frozen_guard() -> None:
 def test_frozen_windows_build_does_not_touch_the_installers_shortcut(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dodaios.ui import icon_utils
+    from dodaios.desktop_shell import icon_utils
 
     _freeze(monkeypatch, tmp_path)
     programs = tmp_path / "Programs"
@@ -516,7 +516,7 @@ def test_an_old_launcher_stays_where_no_new_one_could_be_written(
     root, launch_target, programs, desktop = _windows_layout(tmp_path)
     shortcuts = _shortcuts(launch_target)
     shortcuts.install(monkeypatch)
-    from dodaios.ui import icon_utils
+    from dodaios.desktop_shell import icon_utils
 
     monkeypatch.setattr(icon_utils, "ensure_desktop_shortcut", lambda **_kw: False)
     own_old = shortcuts.place(desktop / _OLD, root / ".venv" / "Scripts" / "pythonw.exe")

@@ -1400,7 +1400,7 @@ verifies against before it replaces anything.
 
 **Frozen builds register nothing themselves.** For a native install the
 installer owns every shell artifact, so `dodaios/setup/desktop_integration.py`
-and the writers in `dodaios/ui/icon_utils.py` (`ensure_start_menu_shortcut`,
+and the writers in `dodaios/desktop_shell/icon_utils.py` (`ensure_start_menu_shortcut`,
 `ensure_desktop_shortcut`, `ensure_linux_desktop_entry`) return a logged no-op
 under `dodaios.core.frozen.is_frozen()`, on all three systems. Without that
 guard the app would rewrite the installer's working launcher with one shaped
