@@ -128,6 +128,15 @@ def make_cloud_target(env: str = "") -> str:
     return f"{CLOUD_PREFIX}{cleaned}"
 
 
+def validate_cloud_target(value: str, surface: str, runner: str = "") -> str:
+    """Validate a ``cloud[:env]`` target for ``surface`` and ``runner``."""
+    if surface != "agent":
+        raise ValueError("Only coding threads can run in provider cloud")
+    if runner and not supports_cloud(runner):
+        raise ValueError("This coding agent does not support provider cloud")
+    return make_cloud_target(cloud_env_from_target(value))
+
+
 def cloud_capability(runner: str) -> CloudCapability | None:
     """Return the cloud capability of ``runner``, or ``None`` when unsupported."""
     return RUNNER_CLOUD.get(runner)

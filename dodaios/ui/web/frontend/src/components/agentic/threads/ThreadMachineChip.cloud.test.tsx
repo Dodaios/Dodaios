@@ -120,7 +120,7 @@ describe("ThreadMachineChip provider cloud selection", () => {
     const onChange = vi.fn();
     render(
       <ThreadMachineChip computerId="" onChange={onChange} draft locked={false} className=""
-        provider={provider("codex", CODEX_CLOUD)} projectKey="proj-a" folder="C:\\repo" />,
+        provider={provider("codex", CODEX_CLOUD)} projectKey="proj-a" />,
     );
     fireEvent.click(screen.getByTestId("thread-machine"));
     const suggestion = await screen.findByRole("button", { name: "dodaios/main" });

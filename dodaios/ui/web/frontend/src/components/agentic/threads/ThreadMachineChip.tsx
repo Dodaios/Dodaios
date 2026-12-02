@@ -53,7 +53,6 @@ export function ThreadMachineChip({
   className,
   provider = null,
   projectKey = "",
-  folder = "",
 }: {
   /** "" = this computer, "cloud" / "cloud:<env>" = provider cloud, else computer id. */
   computerId: string;
@@ -66,8 +65,6 @@ export function ThreadMachineChip({
   provider?: Pick<AgentChatProvider, "id" | "cloud"> | null;
   /** Project identifier used to remember per-project cloud environment IDs. */
   projectKey?: string;
-  /** Active folder path for cloud environment discovery. */
-  folder?: string;
 }) {
   const t = useT();
   const { computers, loaded } = useComputerChoiceList();
@@ -103,12 +100,12 @@ export function ThreadMachineChip({
     if (!open || !provider || !cloud?.requires_env) return;
     let alive = true;
     setEnvsLoading(true);
-    void fetchCloudEnvironments(provider.id, folder || undefined)
+    void fetchCloudEnvironments(provider.id)
       .then((res) => { if (alive) setEnvs(res.environments ?? []); })
       .catch(() => { if (alive) setEnvs([]); })
       .finally(() => { if (alive) setEnvsLoading(false); });
     return () => { alive = false; };
-  }, [open, provider?.id, cloud?.requires_env, folder]);
+  }, [open, provider?.id, cloud?.requires_env]);
 
   const pick = (id: string) => {
     setOpen(false);

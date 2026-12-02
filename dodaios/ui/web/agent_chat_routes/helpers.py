@@ -116,35 +116,19 @@ def _folder_for(surface: str, raw: str | None) -> str | None:
 
 
 def _validate_computer(raw: str | None, surface: str, *, runner: str = "") -> str:
-    """A thread's placement: "" (this computer), "cloud[:env]", or a computer id."""
+    """Validate a thread's placement: local, provider cloud or SSH computer.
+
+    Returns ``""`` for this computer, ``"cloud"`` / ``"cloud:<env>"`` for
+    subscription cloud execution, or a configured computer id.
+    """
     value = (raw or "").strip()
     if not value:
         return ""
-    from dodaios.agent_chat.runner_cli.cloud import (
-        cloud_env_from_target,
-        is_cloud_target,
-        make_cloud_target,
-        supports_cloud,
-    )
-
-    if is_cloud_target(value):
-        if surface != "agent":
-            raise HTTPException(400, "Only coding threads can run in provider cloud")
-        if runner and not supports_cloud(runner):
-            raise HTTPException(400, "This coding agent does not support provider cloud")
-        try:
-            return make_cloud_target(cloud_env_from_target(value))
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
+    if value == "cloud" or value.startswith("cloud:"):
+        return _validate_cloud_computer(value, surface, runner)
     if surface != "agent":
         raise HTTPException(400, "Only coding threads can run on another computer")
-    from dodaios.computers.service import get_service
-
-    try:
-        get_service().get(value)
-    except Exception as exc:
-        raise HTTPException(400, "Unknown computer") from exc
-    return value
+    return _lookup_computer(value)
 
 
 def _validate_cwd(raw: str | None) -> str | None:
@@ -193,3 +177,22 @@ async def _session_or_bound_agent_chat(svc: Any, session_id: str) -> Any | None:
     except Exception:  # noqa: BLE001 - an unbound chat stays "not found", never a 500
         _r.log.warning("agent chat: could not bind %s on demand", session_id, exc_info=True)
         return None
+
+
+def _lookup_computer(value: str) -> str:
+    from dodaios.computers.service import get_service
+
+    try:
+        get_service().get(value)
+    except Exception as exc:
+        raise HTTPException(400, "Unknown computer") from exc
+    return value
+
+
+def _validate_cloud_computer(value: str, surface: str, runner: str) -> str:
+    from dodaios.agent_chat.runner_cli.cloud import validate_cloud_target
+
+    try:
+        return validate_cloud_target(value, surface, runner)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
