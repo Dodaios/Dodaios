@@ -43,12 +43,13 @@ describe("CallWindow (docked voice call card)", () => {
     expect(screen.queryByTestId("call-window")).toBeNull();
   });
 
-  it("opens with the fluid aurora, timer, and header controls as soon as a call connects", () => {
+  it("opens with the fluid aurora and header controls while connecting, then reveals the timer once connected", () => {
     useEventStore.setState({ voiceState: "connecting" });
-    render(<CallWindow />);
+    const { rerender } = render(<CallWindow />);
     const call = screen.getByTestId("call-window");
     expect(within(call).getByTestId("call-speaker-name").textContent).toBe("Dodaios");
-    expect(within(call).getByTestId("call-timer").textContent).toBe("0:00");
+    expect(within(call).queryByTestId("call-timer")).toBeNull();
+    expect(within(call).getByTestId("call-status").className).toContain("sr-only");
     expect(within(call).getByTestId("call-aurora")).toBeTruthy();
     expect(within(call).getByTestId("call-waiting")).toBeTruthy();
     expect(within(call).queryByTestId("call-transcript")).toBeNull();
@@ -57,6 +58,14 @@ describe("CallWindow (docked voice call card)", () => {
     }
     // A call that is still connecting cannot be hung up twice.
     expect((within(call).getByTestId("call-hang-up") as HTMLButtonElement).disabled).toBe(true);
+
+    // Once connected, the elapsed timer appears cleanly beside the speaker name.
+    act(() => {
+      useEventStore.setState({ voiceState: "listening" });
+    });
+    rerender(<CallWindow />);
+    expect(within(call).getByTestId("call-timer").textContent).toBe("0:00");
+    expect((within(call).getByTestId("call-hang-up") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("says what the call is doing", () => {
