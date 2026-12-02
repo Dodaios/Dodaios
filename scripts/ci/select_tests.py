@@ -90,10 +90,8 @@ def _facade_paths(path: str) -> list[str]:
     found = _split_origins.origins_of(path)
     if path.startswith("dodaios/") and path.endswith(".py") and Path(path).name != "__init__.py":
         init = REPO_ROOT / Path(path).parent / "__init__.py"
-        if init.is_file():
-            init_text = init.read_text(encoding="utf-8", errors="ignore")
-            if "F401" in init_text or "__all__" in init_text:
-                found.append((Path(path).parent / "__init__.py").as_posix())
+        if init.is_file() and "F401" in init.read_text(encoding="utf-8", errors="ignore"):
+            found.append((Path(path).parent / "__init__.py").as_posix())
     return list(dict.fromkeys(found))
 
 

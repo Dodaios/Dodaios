@@ -445,7 +445,7 @@
       "outcome_templates": {
         "safe_applied": "Geht klar — {label} jetzt {new}.",
         "applied": "Erledigt — {label} ist jetzt {new}.",
-        "applied_restart": "Erledigt — {label} ist jetzt {new}. Bitte einmal Dodaios neu starten, damit's wirkt.",
+        "applied_restart": "Erledigt — {label} ist jetzt {new}. Bitte einmal Dodaios neustarten, damit's wirkt.",
         "validate_failed": "Geht nicht — {err}. Einstellung bleibt {old}.",
         "rollback": "Konnte nicht gespeichert werden, hab den vorherigen Zustand wiederhergestellt. {err}",
         "vetoed": "Okay, lass ich.",

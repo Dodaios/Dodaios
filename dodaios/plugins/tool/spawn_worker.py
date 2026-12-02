@@ -476,6 +476,19 @@ class SpawnWorkerTool:
         self._last_spawn_turn: str = ""
         self._last_spawn_order: str = ""
 
+    @staticmethod
+    def _resolve_mission_language(turn_language: str | None, utterance: str) -> str:
+        detected: str | None = None
+        if not turn_language and utterance:
+            from dodaios.core.turn_language import detect_text_language
+
+            candidate = detect_text_language(utterance)
+            if candidate != "unknown":
+                detected = candidate
+        return coerce_mission_language(
+            turn_language or detected or resolve_ambient_language()
+        )
+
     def _resolve_manager(self) -> MissionManager | None:
         """Returns the active MissionManager or None if not yet bootstrapped.
 
@@ -548,9 +561,7 @@ class SpawnWorkerTool:
         # supported reply language. Coerce so an unsupported value never
         # reaches the ``MissionLanguage`` dispatch contract; a turn without a
         # language follows the ambient answer language (reply pin → locale).
-        mission_language = coerce_mission_language(
-            turn_language or resolve_ambient_language()
-        )
+        mission_language = self._resolve_mission_language(turn_language, utterance)
 
         # Spawn cooldown — suppress duplicate spawns while a dispatch is in
         # flight AND within _COOLDOWN_SECONDS of the last arm. Live regression

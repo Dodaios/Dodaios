@@ -100,18 +100,12 @@ def _call_language(turns: list[Any]) -> tuple[str, str]:
     The last turn alone decided before: a call held in German whose closing
     words the recognizer took for English got an English card (2026-12-01).
     """
-    from dodaios.core.turn_language import (
-        conversation_language_from_history,
-        normalize_any_language_tag,
-    )
+    from dodaios.core.turn_language import normalize_any_language_tag
 
     weight: dict[str, int] = {}
     longest: dict[str, str] = {}
-    user_messages: list[dict[str, str]] = []
     for row in turns:
         text = (row.user_text or "").strip()
-        if text:
-            user_messages.append({"role": "user", "content": text})
         raw_lang = (getattr(row, "user_lang", "") or "").strip()
         lang = normalize_any_language_tag(raw_lang) if raw_lang else "unknown"
         if not text or lang == "unknown":
@@ -120,10 +114,6 @@ def _call_language(turns: list[Any]) -> tuple[str, str]:
         if len(text) > len(longest.get(lang, "")):
             longest[lang] = text
     if not weight:
-        inferred = conversation_language_from_history(user_messages)
-        longest_text = max((m["content"] for m in user_messages), key=len, default="")
-        if inferred:
-            return inferred, longest_text
         last = turns[-1]
         return getattr(last, "user_lang", "") or "", (last.user_text or "").strip()
     lang = max(weight, key=lambda key: weight[key])
