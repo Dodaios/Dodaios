@@ -70,6 +70,28 @@ include provider, network and event-loop scheduling delays. These timings
 measure delivery to the application. Confirming a pause at the speaker
 requires a playout measurement. The diagnostic records only durations.
 
+During a GPT Live call, say **“Mark this spot”** or **“Markier die Stelle”** when
+you hear a gap or two voices at once. The app writes one JSON file under
+`diagnostics/live-marks/` in its data directory. Each call keeps the preceding
+15 seconds of observations, up to 1,024 entries per stream. The marker freezes
+the wire window immediately. The WebView snapshots its own window when it
+receives the request. Disk I/O runs separately from playback.
+
+| Timing field (milliseconds) | What it measures |
+|---|---|
+| `wire_gap` | Longest interval between backend packet arrivals beyond the preceding packet's PCM duration. It can include a natural conversational pause. |
+| `max_playout_delay` | Longest delay from a packet reaching the WebView to its first rendered samples on the estimated device clock. |
+| `playout_overlap` | Longest intersection between two observed playback intervals, including browser speech synthesis. |
+
+For a closer look, each wire row contains arrival time and PCM duration.
+The device's arrival rows contain packet number, arrival time and duration.
+Its playback rows contain packet number, start and end. Packet zero denotes
+browser speech synthesis. Times are offsets from each surface's marker.
+A missing measurement is `null`. If the WebView disconnects, the wire
+window is still saved. These records contain only timing metadata. Voices
+already mixed in one audio packet and sound from other apps are outside
+the renderer's observations.
+
 ## WebRTC wire limits
 
 SDP offers and answers retain their terminal CRLF through browser and server
