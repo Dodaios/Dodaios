@@ -103,6 +103,19 @@
       "note_gone": "这条笔记已不在记忆中。",
       "not_measured": "尚未测量"
     },
+    "locks": {
+      "title": "你已锁定",
+      "effect": "助手不会改动这一项，也不会自行撤回它。你仍然可以。",
+      "lock": "锁定",
+      "unlock": "解锁",
+      "lock_named": "锁定：{name}",
+      "unlock_named": "解锁：{name}",
+      "locked_label": "已锁定",
+      "policy": "编码代理的引导方式 {where}",
+      "since": "{when}锁定",
+      "gone": "目前这里没有可改动的内容。锁定会一直保留，直到你解除。",
+      "unreadable": "无法读取你的锁定列表。在能读取之前，助手不会改动任何可能被锁定的内容，也无法锁定或解锁任何一项。"
+    },
     "state_word": {
       "proposed": "等待中",
       "trial": "试用中",

@@ -48,11 +48,13 @@ def test_the_page_gets_what_was_measured_what_is_in_effect_and_what_the_nights_d
         "nights",
         "resting",
         "daily_use",
+        "locks",
         "now_ms",
     }
     assert body["daily_use"] is None  # this sandbox has no chat record
     status = body["status"]
     assert status["paused"] is False and status["last_night_ms"] > 0
+    assert status["locks_readable"] is True and body["locks"] == []
     assert status["next_night_ms"] == status["last_night_ms"] + 20 * 3600 * 1000
     assert status["decides_on"] == ["made"] and status["own_tasks"] is True
     # The sandbox's rounds asked no model: no calls, and no window was read.
@@ -84,6 +86,7 @@ def test_the_page_gets_what_was_measured_what_is_in_effect_and_what_the_nights_d
     newest, first = body["stack"]  # newest first
     assert (first["target"], first["before"], first["after"]) == (SCORE, BLIND, 8.0)
     assert first["state"] == "live" and first["default"] == 0.0 and first["doc"]
+    assert (first["lockable"], first["locked"]) == (True, False)
     assert first["author"] == "tuner" and "practice tasks" in first["reason"]
     admitted = first["admitted"]
     assert admitted["verdict"] == "accept" and admitted["split"] == "select"
@@ -146,11 +149,177 @@ def test_there_is_no_route_that_lets_a_change_in_or_writes_a_result() -> None:
         (("GET",), "/api/self-improvement"),
         (("POST",), "/api/self-improvement/pause"),
         (("POST",), "/api/self-improvement/changes/{change_id}/undo"),
+        (("POST",), "/api/self-improvement/locks"),
+        (("POST",), "/api/self-improvement/locks/remove"),
     }
     source = Path(__file__).resolve().parents[4] / "dodaios/ui/web/self_improvement_routes.py"
     text = source.read_text(encoding="utf-8")
     for verb in ("admit(", "decline(", "settle(", "propose(", "add_results", "record_evidence"):
         assert verb not in text
+
+
+# ------------------------------------------------------------------------ locks
+
+LOCKS = "/api/self-improvement/locks"
+UNLOCKS = "/api/self-improvement/locks/remove"
+
+
+def _lock_body(target: str, surface: str = "parameter") -> dict[str, str]:
+    return {"surface": surface, "target": target}
+
+
+def test_the_person_can_lock_a_change_and_the_page_reads_it_back(http, box) -> None:
+    newest, first = http.get("/api/self-improvement").json()["stack"]
+    answer = http.post(LOCKS, json=_lock_body(SCORE))
+    assert answer.status_code == 200 and answer.json() == {
+        "ok": True,
+        "locked": True,
+        "changed": True,
+    }
+    assert http.post(LOCKS, json=_lock_body(SCORE)).json()["changed"] is False  # idempotent
+
+    body = http.get("/api/self-improvement").json()
+    locked = {row["target"]: (row["lockable"], row["locked"]) for row in body["stack"]}
+    assert locked == {LIMIT: (True, False), SCORE: (True, True)}
+    (lock,) = body["locks"]
+    assert (lock["surface"], lock["target"], lock["exists"]) == ("parameter", SCORE, True)
+    assert lock["set_ms"] > 0 and lock["title"] == lock["doc"] and lock["doc"]
+    assert lock["policy"] is None and body["status"]["locks_readable"] is True
+
+    # The person's own undo works as ever; the lock stays, and is listed without its change.
+    # The assistant's app action is no click of the person: a locked change is refused to it.
+    http.cookies.clear()  # the test client is a signed-in window; the assistant's call is not
+    refused = http.post(f"/api/self-improvement/changes/{first['id']}/undo")
+    assert refused.status_code == 409 and "locked" in refused.json()["detail"]
+    window = {"Sec-Fetch-Site": "same-origin"}
+    assert (
+        http.post(f"/api/self-improvement/changes/{first['id']}/undo", headers=window).status_code
+        == 200
+    )
+    assert params.get(SCORE) == BLIND
+    after = http.get("/api/self-improvement").json()
+    assert [row["target"] for row in after["stack"]] == [LIMIT]
+    assert [row["target"] for row in after["locks"]] == [SCORE]
+
+    removed = http.post(UNLOCKS, json=_lock_body(SCORE))
+    assert removed.status_code == 200 and removed.json() == {
+        "ok": True,
+        "locked": False,
+        "changed": True,
+    }
+    assert http.post(UNLOCKS, json=_lock_body(SCORE)).json()["changed"] is False
+    assert http.get("/api/self-improvement").json()["locks"] == []
+    assert newest["id"]
+
+
+def test_a_lock_that_cannot_be_kept_is_refused_with_a_plain_message(http, box) -> None:
+    for surface in ("lesson", "skill", "code", "instructions"):
+        refused = http.post(LOCKS, json=_lock_body("lesson:abc", surface))
+        assert refused.status_code == 422 and "cannot be locked" in refused.json()["detail"]
+    unknown = http.post(LOCKS, json=_lock_body("recall.no_such_thing"))
+    assert unknown.status_code == 404 and "recall.no_such_thing" in unknown.json()["detail"]
+    assert http.post(LOCKS, json=_lock_body("x", "nonsense")).status_code == 404
+    assert http.post(LOCKS, json={"surface": "parameter"}).status_code == 422  # no body target
+    assert http.get("/api/self-improvement").json()["locks"] == []
+    assert http.post(UNLOCKS, json=_lock_body("x", "lesson")).status_code == 422
+
+
+def test_a_coding_policy_is_locked_by_its_cell_through_either_target(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from dodaios.rsi.policy import ACTIVE, PolicyStore, target_for
+    from tests.unit.rsi import test_replay_and_trainer as loop
+
+    built = fakeworld.sandbox(tmp_path, monkeypatch)
+    policies = PolicyStore(tmp_path / "rsi.db")
+    built.registry.register_handler(Surface.CODING_POLICY, policies)
+    policies.write(target_for(loop.CELL, ACTIVE), loop.HELD.to_text())
+    app = FastAPI()
+    app.include_router(router)
+    app.state.self_improvement = nights.NightService(built.night, lambda: True)
+    web = TestClient(app)
+    try:
+        # A cell name holds "|" and "#": it travels in the body, never in a path.
+        assert (
+            web.post(LOCKS, json=_lock_body(f"{loop.CELL}#candidate", "coding_policy")).status_code
+            == 200
+        )
+        (lock,) = web.get("/api/self-improvement").json()["locks"]
+        assert (lock["surface"], lock["target"]) == ("coding_policy", loop.CELL)
+        assert lock["policy"] == {
+            "cell": loop.CELL,
+            "domain": "backend",
+            "model": "claude-opus-5-5",
+            "harness": "claude-cli 2.1",
+        }
+        assert web.post(UNLOCKS, json=_lock_body(f"{loop.CELL}#active", "coding_policy")).json()[
+            "changed"
+        ]
+        assert web.get("/api/self-improvement").json()["locks"] == []
+    finally:
+        policies.close()
+        built.close()
+
+
+def test_a_lock_that_rests_is_listed_so_it_can_be_lifted(http, box) -> None:
+    box.registry.store.add_lock("parameter", "recall.removed_in_an_update")
+    (lock,) = http.get("/api/self-improvement").json()["locks"]
+    assert (lock["target"], lock["exists"], lock["doc"]) == (
+        "recall.removed_in_an_update",
+        False,
+        "",
+    )
+    assert http.post(UNLOCKS, json=_lock_body("recall.removed_in_an_update")).json()["changed"]
+    assert http.get("/api/self-improvement").json()["locks"] == []
+
+
+def test_an_unreadable_lock_record_is_reported_and_nothing_can_be_locked_meanwhile(
+    http, box
+) -> None:
+    import sqlite3
+
+    http.post(LOCKS, json=_lock_body(SCORE))
+    http.post(LOCKS, json=_lock_body(LIMIT))
+    conn = sqlite3.connect(box.registry.store._path)
+    conn.execute("INSERT INTO locks VALUES ('parameter', '', 5)")  # names no target
+    conn.commit()
+
+    body = http.get("/api/self-improvement").json()
+    assert body["status"]["locks_readable"] is False and body["locks"] == []
+    assert box.registry.is_locked(Surface.PARAMETER, SCORE)  # nothing lockable changes meanwhile
+    for route in (LOCKS, UNLOCKS):
+        refused = http.post(route, json=_lock_body(SCORE))
+        assert refused.status_code == 409 and "cannot be read" in refused.json()["detail"]
+
+    conn.execute("DELETE FROM locks WHERE target = ''")
+    conn.commit()
+    conn.close()
+    again = http.get("/api/self-improvement").json()
+    assert again["status"]["locks_readable"] is True
+    assert {row["target"] for row in again["locks"]} == {SCORE, LIMIT}  # no lock was lost
+
+
+def test_the_lock_routes_need_the_service_like_the_other_posts() -> None:
+    app = FastAPI()
+    app.include_router(router)
+    web = TestClient(app)
+    assert web.post(LOCKS, json=_lock_body(SCORE)).status_code == 503
+    assert web.post(UNLOCKS, json=_lock_body(SCORE)).status_code == 503
+
+
+def test_the_assistant_cannot_find_or_run_a_lock_route() -> None:
+    """The ``app_action`` tool offers what the app's OpenAPI document lists, minus these."""
+    from dodaios.app_actions.catalog import build_catalog, is_excluded
+
+    app = FastAPI()
+    app.include_router(router)
+    spec = app.openapi()
+    for path in ("/api/self-improvement/locks", "/api/self-improvement/locks/remove"):
+        assert spec["paths"][path]["post"]["x-jarvis-exclude"] is True
+        assert is_excluded(path)
+    paths = {entry.path for entry in build_catalog(spec).values()}
+    assert not any("/locks" in path for path in paths)
+    assert "/api/self-improvement" in paths  # the read stays reachable, as before
 
 
 def test_the_page_lists_a_coding_policy_change_with_the_measurement_that_let_it_in(

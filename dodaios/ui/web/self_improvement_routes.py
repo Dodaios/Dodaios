@@ -5,10 +5,17 @@ Endpoints (all under ``/api/self-improvement``)::
     GET  ""                      What was measured, what is in effect, what the nights did
     POST /pause                  ``{"paused": true}`` is the person's stop; ``false`` lifts it
     POST /changes/{id}/undo      Take one learned change back (the exact earlier value)
+    POST /locks                  ``{"surface", "target"}``: what is locked, the assistant leaves
+    POST /locks/remove           the same body: the lock is lifted
 
-The person has exactly these two controls: stop, and undo. There is no route
-that lets a change in, records a measurement or edits a result: that is the
-kernel's alone.
+The person has exactly these three controls: stop, undo, and lock. There is no route
+that lets a change in, records a measurement or edits a result: that is the kernel's
+alone.
+
+The two lock routes are kept out of the app-action catalog (``x-jarvis-exclude`` and
+``dodaios.app_actions.catalog``), so the assistant's ``app_action`` tool can neither find
+nor run them, and the registry takes ``lock`` and ``unlock`` from the owner only. The
+target travels in the body, not the path: a cell name holds ``|`` and ``#``.
 """
 
 from __future__ import annotations
@@ -22,15 +29,24 @@ from pydantic import BaseModel
 
 from dodaios.rsi import overview
 from dodaios.rsi.night import NightService
-from dodaios.self_change import OWNER, SelfChangeError
+from dodaios.self_change import OWNER, NotLockable, SelfChangeError, UnknownTarget
+from dodaios.ui.web.self_change_routes import request_actor
 
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/self-improvement", tags=["self-improvement"])
 
+#: Not an app action: only the person locks (the catalog also refuses the path).
+_NOT_AN_APP_ACTION = {"x-jarvis-exclude": True}
+
 
 class PauseBody(BaseModel):
     paused: bool
+
+
+class LockBody(BaseModel):
+    surface: str
+    target: str
 
 
 def _service(request: Request) -> NightService:
@@ -58,7 +74,39 @@ async def undo(change_id: str, request: Request) -> dict[str, Any]:
     service = _service(request)
     registry = service.night.registry
     try:
-        done = await asyncio.to_thread(registry.rollback, change_id, OWNER)
+        done = await asyncio.to_thread(registry.rollback, change_id, request_actor(request))
     except SelfChangeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"ok": True, "reverted": [change.id for change in done]}
+
+
+@router.post("/locks", openapi_extra=_NOT_AN_APP_ACTION)
+async def lock(body: LockBody, request: Request) -> dict[str, Any]:
+    """Lock a setting or a coding policy: the assistant stops changing it."""
+    service = _service(request)
+    registry = service.night.registry
+    try:
+        added = await asyncio.to_thread(registry.lock, body.surface, body.target, OWNER)
+    except UnknownTarget as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except NotLockable as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except SelfChangeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"ok": True, "locked": True, "changed": added}
+
+
+@router.post("/locks/remove", openapi_extra=_NOT_AN_APP_ACTION)
+async def unlock(body: LockBody, request: Request) -> dict[str, Any]:
+    """Lift a lock. Lifting one that is not there is not an error."""
+    service = _service(request)
+    registry = service.night.registry
+    try:
+        removed = await asyncio.to_thread(registry.unlock, body.surface, body.target, OWNER)
+    except UnknownTarget as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except NotLockable as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except SelfChangeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"ok": True, "locked": False, "changed": removed}

@@ -160,7 +160,26 @@ interface Call {
   body: unknown;
 }
 
-function installFetch(overview: SelfImprovementOverview | null, status = 200) {
+interface FetchOptions {
+  /** A lock request answers only when this settles (to see the control wait). */
+  hold?: Promise<void>;
+  /** A lock request is refused with this message. */
+  lockFails?: string;
+}
+
+/** What the backend would keep after a lock or unlock (the page only shows what it reads back). */
+function withLock(data: SelfImprovementOverview, surface: string, target: string, on: boolean): SelfImprovementOverview {
+  const same = (c: { surface: string; target: string }) => c.surface === surface && c.target === target;
+  const entry = { surface, target, set_ms: NOW, exists: true, title: target, doc: "", policy: null };
+  const rest = (data.locks ?? []).filter((l) => !same(l));
+  return {
+    ...data,
+    stack: data.stack.map((c) => (same(c) ? { ...c, locked: on } : c)),
+    locks: on ? [...rest, entry] : rest,
+  };
+}
+
+function installFetch(overview: SelfImprovementOverview | null, status = 200, options: FetchOptions = {}) {
   const calls: Call[] = [];
   let current = overview;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -179,6 +198,16 @@ function installFetch(overview: SelfImprovementOverview | null, status = 200) {
       const paused = (body as { paused: boolean }).paused;
       current = { ...current, status: { ...current.status, paused } };
       return { ok: true, status: 200, json: async () => ({ ok: true, paused }) } as Response;
+    }
+    const lockRoute = /^\/api\/self-improvement\/locks(\/remove)?$/.exec(url);
+    if (method === "POST" && lockRoute) {
+      if (options.hold) await options.hold;
+      if (options.lockFails) {
+        return { ok: false, status: 422, json: async () => ({ detail: options.lockFails }) } as Response;
+      }
+      const { surface, target } = body as { surface: string; target: string };
+      current = withLock(current, surface, target, !lockRoute[1]);
+      return { ok: true, status: 200, json: async () => ({ ok: true, locked: !lockRoute[1], changed: true }) } as Response;
     }
     const undo = /^\/api\/self-improvement\/changes\/([^/]+)\/undo$/.exec(url);
     if (method === "POST" && undo) {
@@ -789,6 +818,194 @@ describe("SelfImprovementView, the lead's first move", () => {
     expect(detail.textContent).toContain("Dropped the line beside your messages");
     expect(within(detail).getByTestId("si-detail-values").textContent).toBe("on → off");
     expect(detail.textContent).not.toMatch(/true|false/);
+  });
+});
+
+describe("SelfImprovementView, the person's locks", () => {
+  beforeEach(async () => {
+    setUiLanguage("en");
+    await loadLocaleChunk("self_improvement");
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  /** The full overview with the two changes lockable, as the backend says for a setting. */
+  function lockable(): SelfImprovementOverview {
+    const data = fullOverview();
+    data.stack = data.stack.map((c) => ({ ...c, lockable: true, locked: false }));
+    data.locks = [];
+    data.status = { ...data.status, locks_readable: true };
+    return data;
+  }
+
+  it("locks a change from its row: the control waits, then the row shows the lock and the list names it", async () => {
+    let release: () => void = () => {};
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const calls = installFetch(lockable(), 200, { hold });
+    renderView();
+    expect(screen.queryByTestId("shelf-si-locks")).toBeNull(); // no lock: no list
+    const first = (await screen.findAllByTestId("si-change-row"))[0];
+    const button = within(first).getByTestId("si-lock");
+    expect(button.textContent).toBe("Lock");
+    expect(within(first).queryByTestId("si-locked-mark")).toBeNull();
+    fireEvent.click(button);
+    await waitFor(() => expect(within(first).getByTestId("si-lock").hasAttribute("disabled")).toBe(true));
+    for (const other of screen.getAllByTestId("si-lock")) expect(other.hasAttribute("disabled")).toBe(true);
+    release();
+    await waitFor(() => expect(screen.getAllByTestId("si-change-row")[0].dataset.locked).toBe("true"));
+    const locked = screen.getAllByTestId("si-change-row")[0];
+    expect(within(locked).getByTestId("si-lock").textContent).toBe("Unlock");
+    // The icon has a text for screen readers; the page shows no toast.
+    expect(within(locked).getByTestId("si-locked-mark").textContent).toBe("Locked");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(calls.find((c) => c.url === "/api/self-improvement/locks")?.body).toEqual({
+      surface: "parameter",
+      target: "recall.min_score",
+    });
+    const list = await screen.findByTestId("shelf-si-locks");
+    expect(within(list).getByTestId("si-locks-effect").textContent).toBe(
+      "The assistant will not change this and will not take it back by itself. You still can.",
+    );
+    expect(within(list).getAllByTestId("si-lock-row")).toHaveLength(1);
+    // The overview was fetched again after the success.
+    expect(calls.filter((c) => c.method === "GET" && c.url === "/api/self-improvement").length).toBeGreaterThan(1);
+    // In plain words: nothing of the kernel's vocabulary reaches the person.
+    expect(list.textContent).not.toMatch(/registry|surface|parameter|target/i);
+  });
+
+  it("unlocks from the row and from the list", async () => {
+    const data = lockable();
+    data.stack[0] = { ...data.stack[0], locked: true };
+    data.locks = [{ surface: "parameter", target: "recall.min_score", set_ms: NOW - DAY, exists: true, title: "t", doc: "How well a memory must match.", policy: null }];
+    const calls = installFetch(data);
+    renderView();
+    const row = (await screen.findAllByTestId("si-change-row"))[0];
+    expect(within(row).getByTestId("si-lock").textContent).toBe("Unlock");
+    fireEvent.click(within(row).getByTestId("si-lock"));
+    await waitFor(() => expect(screen.queryByTestId("shelf-si-locks")).toBeNull());
+    expect(calls.find((c) => c.url === "/api/self-improvement/locks/remove")?.body).toEqual({
+      surface: "parameter",
+      target: "recall.min_score",
+    });
+    expect(screen.getAllByTestId("si-change-row")[0].dataset.locked).toBeUndefined();
+  });
+
+  it("lists a lock whose change is no longer in the stack, so it can be lifted", async () => {
+    const data = lockable();
+    data.stack = data.stack.slice(1); // the locked change was undone
+    data.locks = [
+      { surface: "parameter", target: "recall.min_score", set_ms: NOW - 3 * DAY, exists: true, title: "How well a memory must match.", doc: "How well a memory must match.", policy: null },
+      { surface: "parameter", target: "recall.removed_one", set_ms: NOW - 2 * DAY, exists: false, title: "recall.removed_one", doc: "", policy: null },
+      {
+        surface: "coding_policy",
+        target: "backend|claude-opus-5-5|claude-cli 2.1",
+        set_ms: NOW - DAY,
+        exists: true,
+        title: "backend|claude-opus-5-5|claude-cli 2.1",
+        doc: "",
+        policy: { cell: "backend|claude-opus-5-5|claude-cli 2.1", domain: "backend", model: "claude-opus-5-5", harness: "claude-cli 2.1" },
+      },
+    ];
+    const calls = installFetch(data);
+    renderView();
+    const list = await screen.findByTestId("shelf-si-locks");
+    const rows = within(list).getAllByTestId("si-lock-row");
+    expect(rows).toHaveLength(3);
+    expect(rows[1].textContent).toContain("recall.removed_one");
+    expect(within(rows[1]).getByTestId("si-lock-gone")).toBeTruthy();
+    expect(rows[2].textContent).toContain("How coding agents are steered for backend work with claude-opus-5-5 in claude-cli 2.1");
+    fireEvent.click(within(rows[2]).getByTestId("si-unlock"));
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/self-improvement/locks/remove")).toBe(true));
+    expect(calls.find((c) => c.url === "/api/self-improvement/locks/remove")?.body).toEqual({
+      surface: "coding_policy",
+      target: "backend|claude-opus-5-5|claude-cli 2.1",
+    });
+    await waitFor(() => expect(within(screen.getByTestId("shelf-si-locks")).getAllByTestId("si-lock-row")).toHaveLength(2));
+  });
+
+  it("shows a failed lock the way a failed undo is shown, and keeps the row as it was", async () => {
+    installFetch(lockable(), 200, { lockFails: "a lesson cannot be locked" });
+    renderView();
+    const row = (await screen.findAllByTestId("si-change-row"))[0];
+    fireEvent.click(within(row).getByTestId("si-lock"));
+    const alert = await screen.findByText("That did not work: a lesson cannot be locked");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(screen.getAllByTestId("si-change-row")[0].dataset.locked).toBeUndefined();
+    expect(within(screen.getAllByTestId("si-change-row")[0]).getByTestId("si-lock").hasAttribute("disabled")).toBe(false);
+  });
+
+  it("offers a lock in the case file, next to undo", async () => {
+    const calls = installFetch(lockable());
+    renderView();
+    fireEvent.click((await screen.findAllByTestId("si-change-row"))[1]);
+    const detail = await screen.findByTestId("si-change-detail");
+    expect(within(detail).getByTestId("si-detail-undo")).toBeTruthy();
+    // An unlocked change does not claim to be locked: the sentence comes with the lock.
+    expect(within(detail).queryByTestId("si-detail-lock-effect")).toBeNull();
+    fireEvent.click(within(detail).getByTestId("si-detail-lock"));
+    await waitFor(() => expect(screen.getByTestId("si-detail-lock-effect")).toBeTruthy());
+    expect(screen.getByTestId("si-detail-lock-effect").textContent).toContain("will not take it back by itself");
+    await waitFor(() => expect(within(screen.getByTestId("si-change-detail")).getByTestId("si-detail-lock").textContent).toBe("Unlock"));
+    expect(within(screen.getByTestId("si-change-detail")).getByTestId("si-locked-mark").textContent).toBe("Locked");
+    expect(calls.find((c) => c.url === "/api/self-improvement/locks")?.body).toEqual({
+      surface: "parameter",
+      target: "recall.turn_limit",
+    });
+  });
+
+  it("offers no lock on a note the assistant wrote for itself, in the row or the case file", async () => {
+    const data = lockable();
+    data.stack = [
+      change({ id: "n1", surface: "lesson", target: "lesson:n1", author: "memory-learner", text: "A note.", measured: false, before: null, after: null, default: null, doc: "", lockable: false, locked: false }),
+      ...data.stack,
+    ];
+    installFetch(data);
+    renderView();
+    const rows = await screen.findAllByTestId("si-change-row");
+    expect(rows[0].dataset.surface).toBe("lesson");
+    expect(within(rows[0]).queryByTestId("si-lock")).toBeNull();
+    expect(within(rows[0]).getByTestId("si-undo")).toBeTruthy();
+    expect(within(rows[1]).getByTestId("si-lock")).toBeTruthy();
+    fireEvent.click(rows[0]);
+    const detail = await screen.findByTestId("si-change-detail");
+    expect(within(detail).queryByTestId("si-detail-lock")).toBeNull();
+    expect(within(detail).queryByTestId("si-detail-lock-effect")).toBeNull();
+  });
+
+  it("offers nothing on an older backend that does not know locks", async () => {
+    installFetch(fullOverview());
+    renderView();
+    const rows = await screen.findAllByTestId("si-change-row");
+    expect(within(rows[0]).queryByTestId("si-lock")).toBeNull();
+    expect(screen.queryByTestId("shelf-si-locks")).toBeNull();
+    expect(screen.queryByTestId("si-locks-unreadable")).toBeNull();
+  });
+
+  it("says plainly when the record of locks cannot be read", async () => {
+    const data = lockable();
+    data.status = { ...data.status, locks_readable: false };
+    installFetch(data);
+    renderView();
+    const note = await screen.findByTestId("si-locks-unreadable");
+    expect(note.textContent).toContain("changes nothing that could be locked");
+    // Not a Lock button on every row as if nothing were locked.
+    expect(screen.queryByTestId("si-lock")).toBeNull();
+    fireEvent.click((await screen.findAllByTestId("si-change-row"))[1]);
+    const detail = await screen.findByTestId("si-change-detail");
+    expect(within(detail).queryByTestId("si-detail-lock")).toBeNull();
+  });
+
+  it("keeps a lock on the page even when nothing else is there to show", async () => {
+    const data = emptyOverview();
+    data.locks = [{ surface: "parameter", target: "recall.min_score", set_ms: NOW - DAY, exists: true, title: "x", doc: "How well a memory must match.", policy: null }];
+    installFetch(data);
+    renderView();
+    expect(await screen.findByTestId("shelf-si-locks")).toBeTruthy();
+    expect(screen.queryByTestId("si-empty")).toBeNull();
   });
 });
 

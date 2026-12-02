@@ -3,8 +3,9 @@
  *
  * The shapes mirror `overview.build()` in dodaios/rsi/overview.py, pinned by
  * tests/unit/ui/web/test_self_improvement_routes.py; the backend stays the
- * authority. The person has exactly two controls here: stop (and resume), and
- * take one learned change back. Errors arrive as `{detail: "..."}` and are
+ * authority. The person has exactly three controls here: stop (and resume),
+ * take one learned change back, and lock one so the assistant leaves it alone
+ * (only a setting and the way coding agents are steered can be locked). Errors arrive as `{detail: "..."}` and are
  * rethrown with the HTTP status, so the page can tell "the loop is not
  * running" (503) from "this change is no longer in effect" (409).
  */
@@ -139,6 +140,29 @@ export interface LearnedChange {
    * changes. Then `before` and `after` are {@link PolicyValue}s.
    */
   policy?: PolicyFacts;
+  /** The person can lock it: true for a setting and a coding policy, false for a note (absent on an older backend). */
+  lockable?: boolean;
+  /** The person locked it: the assistant neither changes it nor takes it back by itself. */
+  locked?: boolean;
+}
+
+/** What a lock is kept for: a setting, or a coding policy by its cell (`LOCKABLE` in dodaios/self_change/surfaces.py). */
+export type LockSurface = "parameter" | "coding_policy";
+
+/** One lock of the person (`_locks` in overview.py), also one whose change was undone. */
+export interface LockEntry {
+  surface: LockSurface | string;
+  /** The setting's name, or the cell of a coding policy (one lock covers both of its targets). */
+  target: string;
+  set_ms: number;
+  /** False when the setting or policy is gone in this version: the lock rests until it returns. */
+  exists: boolean;
+  /** The kernel's English words for it; the page words it from its own strings first. */
+  title: string;
+  /** The catalog's sentence for a setting. */
+  doc: string;
+  /** A coding policy only: where it applies. */
+  policy: { cell: string; domain: string; model: string; harness: string } | null;
 }
 
 /** One measured point of the learned advantage (a row of `series` in bench.db). */
@@ -281,6 +305,8 @@ export interface SelfImprovementStatus {
   own_tasks: boolean;
   /** What the newest round spent (absent on an older backend, null before the first round). */
   last_round?: LastRound | null;
+  /** False while the record of locks cannot be read: nothing that could be locked changes then. */
+  locks_readable?: boolean;
 }
 
 /** The newest learning round's model calls, and the most of one usage window it used. */
@@ -336,6 +362,8 @@ export interface SelfImprovementOverview {
   resting: RestingValue[];
   /** Null when there is no chat record. */
   daily_use?: DailyUse | null;
+  /** Every lock of the person, oldest first (absent on an older backend). */
+  locks?: LockEntry[];
   now_ms: number;
 }
 
@@ -375,4 +403,15 @@ export const selfImprovementApi = {
     call<{ ok: boolean; paused: boolean }>("/pause", { method: "POST", body: JSON.stringify({ paused }) }),
   undo: (id: string) =>
     call<{ ok: boolean; reverted: string[] }>(`/changes/${encodeURIComponent(id)}/undo`, { method: "POST" }),
+  /** The target travels in the body: a cell name holds characters that do not belong in a path. */
+  lock: (surface: string, target: string) =>
+    call<{ ok: boolean; locked: boolean; changed: boolean }>("/locks", {
+      method: "POST",
+      body: JSON.stringify({ surface, target }),
+    }),
+  unlock: (surface: string, target: string) =>
+    call<{ ok: boolean; locked: boolean; changed: boolean }>("/locks/remove", {
+      method: "POST",
+      body: JSON.stringify({ surface, target }),
+    }),
 };

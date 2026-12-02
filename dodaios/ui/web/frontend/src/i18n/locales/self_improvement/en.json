@@ -103,6 +103,19 @@
       "note_gone": "This note is gone from the memory.",
       "not_measured": "not measured yet"
     },
+    "locks": {
+      "title": "Locked by you",
+      "effect": "The assistant will not change this and will not take it back by itself. You still can.",
+      "lock": "Lock",
+      "unlock": "Unlock",
+      "lock_named": "Lock: {name}",
+      "unlock_named": "Unlock: {name}",
+      "locked_label": "Locked",
+      "policy": "How coding agents are steered {where}",
+      "since": "Locked {when}",
+      "gone": "There is nothing to change here at the moment. The lock stays until you lift it.",
+      "unreadable": "The list of your locks cannot be read. Until it can, the assistant changes nothing that could be locked, and nothing can be locked or unlocked."
+    },
     "state_word": {
       "proposed": "Waiting",
       "trial": "On trial",
