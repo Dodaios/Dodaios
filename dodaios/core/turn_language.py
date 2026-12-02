@@ -94,34 +94,44 @@ _TOKEN_RE = re.compile(r"\b[\w']+\b", re.UNICODE)
 # Match complete language instructions, never a language name embedded in a
 # translation, quotation, negation, or task. The vocabulary is speech input.
 _LANGUAGE_REQUEST_RE = re.compile(
+    r"[¿¡\s]*"
     r"(?:jarvis[\s,]+)?"
-    r"(?:(?:please|bitte|por favor)[\s,]+)?"  # i18n-allow
+    r"(?:(?:please|bitte|por favor|s'il te pla[îi]t|s'il vous pla[îi]t)[\s,]+)?"  # i18n-allow
     r"(?:(?:always|from now on|immer|ab jetzt|siempre|a partir de ahora|sempre"  # i18n-allow
-    r"|a partir de agora)\s+)?"  # i18n-allow
+    r"|a partir de agora|toujours|d[ée]sormais)\s+)?"  # i18n-allow
     r"(?:(?:can|could|would) you\s+|(?:kannst|könntest) du\s+|puedes\s+"  # i18n-allow
-    r"|(?:podes|consegues|pode|podia|podias)\s+)?"  # i18n-allow
-    r"(?:(?:please|bitte|por favor)\s+)?"  # i18n-allow
-    r"(?:(?:speak|reply|respond|answer|write|continue|switch)(?:\s+to me)?\s+"
+    r"|(?:podes|consegues|pode|podia|podias)\s+|(?:peux-tu|pouvez-vous)\s+)?"  # i18n-allow
+    r"(?:(?:please|bitte|por favor)[\s,]+)?"  # i18n-allow
+    r"(?P<verb>(?:speak|reply|respond|answer|write|continue|switch)(?:\s+to me)?\s+"
     r"|(?:sprich|spreche|antworte|antworten|schreib|schreibe|rede|wechsel|wechsle)\s+"  # i18n-allow
     r"|(?:sollst|du sollst)\s+"  # i18n-allow
-    r"|(?:habla|háblame|responde|contesta|escribe|cambia)\s+"
+    r"|(?:habla|hablar|háblame|responde|responder|contesta|contestar|escribe|escribir|cambia|cambiar)\s+"
     r"|(?:fala|fale|falar|responde|responda|responder|escreve|escreva|escrever"  # i18n-allow
-    r"|muda|mude|passa|continua)(?:-me)?(?:\s+comigo)?\s+)?"  # i18n-allow
+    r"|muda|mude|passa|continua)(?:-me)?(?:\s+comigo)?\s+"  # i18n-allow
+    r"|(?:parle|parlez|parler|r[ée]ponds|r[ée]pondre|[ée]cris|[ée]crire"  # i18n-allow
+    r"|passe|change)(?:-moi)?\s+)?"  # i18n-allow
     r"(?:(?:please|bitte|por favor)\s+)?"  # i18n-allow
     r"(?:(?:always|from now on|immer|ab jetzt|siempre|a partir de ahora|sempre"  # i18n-allow
-    r"|a partir de agora)\s+)?"  # i18n-allow
-    r"(?:(?:in|auf|en|to|zu|a|em|para)\s+)?"  # i18n-allow
+    r"|a partir de agora|toujours|d[ée]sormais)\s+)?"  # i18n-allow
+    r"(?P<prep>(?:in|auf|en|to|zu|a|em|para)\s+)?"  # i18n-allow
     r"(?P<language>deutsch|german|alemán|aleman|english|englisch|inglés|ingles"  # i18n-allow
     r"|español|espanol|spanish|spanisch"  # i18n-allow
     r"|português|portugues|portugués|portuguese|portugiesisch"  # i18n-allow
     r"|alemão|alemao|inglês|espanhol"  # i18n-allow
-    r"|turkish|türkisch|türkçe|turkce|french|französisch|italian|italienisch"  # i18n-allow
-    r"|dutch|niederländisch|polish|polnisch|russian|russisch|greek|griechisch"  # i18n-allow
-    r"|arabic|arabisch|japanese|japanisch|korean|koreanisch|chinese|chinesisch)"  # i18n-allow
+    r"|turkish|türkisch|türkçe|turkce|french|französisch|français|francais"  # i18n-allow
+    r"|francés|francês|italian|italienisch|italiano|dutch|niederländisch"  # i18n-allow
+    r"|nederlands|polish|polnisch|polski|russian|russisch|русский|greek|griechisch"  # i18n-allow
+    r"|arabic|arabisch|japanese|japanisch|日本語|korean|koreanisch|한국어"  # i18n-allow
+    r"|chinese|chinesisch|中文)"  # i18n-allow
     r"(?:\s+(?:antworten|sprechen|konuş|konus|cevap ver))?"  # i18n-allow
-    r"(?:[\s,]+(?:please|bitte|por favor|now|jetzt|ahora|agora))?"  # i18n-allow
+    r"(?:[\s,]+(?:please|bitte|por favor|s'il te pla[îi]t|s'il vous pla[îi]t"  # i18n-allow
+    r"|now|jetzt|ahora|agora|maintenant))?"  # i18n-allow
     r"[\s.!?]*",
     re.IGNORECASE,
+)
+_CJK_LANGUAGE_REQUEST_RE = re.compile(
+    r"^(?:请|請)?(?:用|使用)?(?P<language>中文|汉语|普通话|日本語|한국어)"
+    r"(?:回答|回复|说话|说|答复|で答えて|で話して|로\s*답해|로\s*말해)?[。！？.!?]*$"
 )
 _REQUEST_LANGUAGE_CODES = {
     "deutsch": "de", "german": "de", "alemán": "de", "aleman": "de",  # i18n-allow
@@ -132,11 +142,17 @@ _REQUEST_LANGUAGE_CODES = {
     "alemão": "de", "alemao": "de", "inglês": "en", "espanhol": "es",  # i18n-allow
     # Languages without translated system phrases: the model still answers in them.
     "turkish": "tr", "türkisch": "tr", "türkçe": "tr", "turkce": "tr",  # i18n-allow
-    "french": "fr", "französisch": "fr", "italian": "it", "italienisch": "it",  # i18n-allow
-    "dutch": "nl", "niederländisch": "nl", "polish": "pl", "polnisch": "pl",  # i18n-allow
-    "russian": "ru", "russisch": "ru", "greek": "el", "griechisch": "el",  # i18n-allow
+    "french": "fr", "französisch": "fr", "français": "fr", "francais": "fr",  # i18n-allow
+    "francés": "fr", "francês": "fr",  # i18n-allow
+    "italian": "it", "italienisch": "it", "italiano": "it",  # i18n-allow
+    "dutch": "nl", "niederländisch": "nl", "nederlands": "nl",  # i18n-allow
+    "polish": "pl", "polnisch": "pl", "polski": "pl",  # i18n-allow
+    "russian": "ru", "russisch": "ru", "русский": "ru",  # i18n-allow
+    "greek": "el", "griechisch": "el",  # i18n-allow
     "arabic": "ar", "arabisch": "ar", "japanese": "ja", "japanisch": "ja",  # i18n-allow
-    "korean": "ko", "koreanisch": "ko", "chinese": "zh", "chinesisch": "zh",  # i18n-allow
+    "日本語": "ja",
+    "korean": "ko", "koreanisch": "ko", "한국어": "ko",  # i18n-allow
+    "chinese": "zh", "chinesisch": "zh", "中文": "zh", "汉语": "zh", "普通话": "zh",  # i18n-allow
 }
 
 # Output validation deliberately ignores code and links. They frequently carry
@@ -145,12 +161,16 @@ _REQUEST_LANGUAGE_CODES = {
 _CODE_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`[^`\r\n]*`")
 _URL_RE = re.compile(r"\b(?:https?://|www\.)\S+", re.IGNORECASE)
+_PATH_RE = re.compile(
+    r"(?:(?<=^)|(?<=\s))(?:[A-Za-z]:\\|/(?:usr|tmp|var|etc|home|opt|bin|dev|proc|sys|Users|Applications|Library)/)\S*"
+)
 
 # Han text has a unique script signal. A ratio is still required so a German,
 # English, or Spanish sentence containing a Chinese name remains valid.
 _HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _LATIN_LETTER_RE = re.compile(r"[A-Za-z\u00c0-\u024f]")
 _MIN_GROSS_HAN_CHARS = 10
+_MIN_GROSS_NON_LATIN_CHARS = 6
 
 # Vietnamese uses Latin script, so script alone is insufficient. The validator
 # combines its characteristic letters/tones with a vocabulary signal and only
@@ -196,25 +216,27 @@ class OutputLanguageValidation:
 
 
 # Strong script signals: German-specific letters, Spanish ñ and inverted
-# punctuation, and Portuguese nasal vowels, cedilla and circumflexes. The acute
-# vowels á/í/ó/ú are written in BOTH Spanish and Portuguese, so they only add a
-# weak point to each of the two (the pan-European acute-e counts for nothing).
+# punctuation, and Portuguese nasal vowels (ã/õ). Shared Romance diacritics
+# (ç/â/ê/ô/à) are heavily used in French and Turkish, so they only count as a
+# secondary Portuguese hint and never outrank French/Turkish/Vietnamese.
 _DE_SCRIPT_RE = re.compile(r"[äöüÄÖÜß]")  # i18n-allow: German-script regex
+_DE_EXCLUSIVE_SCRIPT_RE = re.compile(r"[ß]")  # i18n-allow: German-exclusive script regex
 _ES_SCRIPT_RE = re.compile(r"[ñÑ¿¡]")
-_PT_SCRIPT_RE = re.compile(r"[ãõçâêôàÃÕÇÂÊÔÀ]")
+_PT_SCRIPT_RE = re.compile(r"[ãõÃÕ]")
+_PT_SHARED_SCRIPT_RE = re.compile(r"[çâêôàÇÂÊÔÀ]")
 _IBERIAN_ACUTE_RE = re.compile(r"[áíóúÁÍÓÚ]")
 
 # Function-word sets, kept mutually disjoint. Words common to more than one of
 # the supported languages are excluded on purpose (see module docstring).
 _DE_TOKENS: frozenset[str] = frozenset({
-    "der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem",  # i18n-allow
+    "der", "die", "den", "dem", "des", "ein", "eine", "einen", "einem",  # i18n-allow
     "und", "oder", "aber", "nicht", "ist", "sind", "bin", "bist", "wird",  # i18n-allow
     "ich", "du", "wir", "ihr", "mir", "mich", "dir", "dich", "uns", "euch",  # i18n-allow
     "bitte", "danke", "wie", "wo", "wann", "warum", "wieso", "welche",  # i18n-allow
     "kann", "kannst", "koennen", "können", "soll", "sollst", "muss", "musst",  # i18n-allow
-    "mach", "mache", "machst", "macht", "oeffne", "öffne", "zeig", "zeige",  # i18n-allow
+    "mach", "mache", "machst", "macht", "oeffne", "öffne", "öffnen", "zeig", "zeige",  # i18n-allow
     "lies", "sag", "schreib", "heute", "morgen", "jetzt", "gleich", "schon",  # i18n-allow
-    "noch", "auch", "doch", "mal", "sehr", "gut", "ja", "nein", "kein",  # i18n-allow
+    "noch", "auch", "doch", "sehr", "gut", "ja", "nein", "kein",  # i18n-allow
     "keine", "mein", "meine", "dein", "deine", "fuer", "für", "mit", "von",  # i18n-allow
     "auf", "aus", "bei", "nach", "ueber", "über", "wetter", "geht", "gibt",  # i18n-allow
     "hallo",  # i18n-allow
@@ -224,11 +246,11 @@ _EN_TOKENS: frozenset[str] = frozenset({
     "for", "what", "what's", "whats", "how", "when", "where", "why", "who",
     "which", "can", "can't", "could", "couldn't", "would", "should", "will",
     "won't", "please", "tell", "give", "show", "open", "read", "write",
-    "is", "isn't", "are", "aren't", "do", "does", "did", "don't", "doesn't",
+    "is", "isn't", "are", "aren't", "does", "did", "don't", "doesn't",
     "it", "it's", "its", "like", "today", "tomorrow", "tonight", "now",
     "yes", "thanks", "thank", "hello", "of", "to", "from", "my", "mine",
     "our", "have", "has", "had", "want", "need", "get", "got", "going",
-    "be", "been", "i'm", "i", "we", "they", "he", "she", "weather",
+    "be", "been", "i'm", "i", "we", "they", "she", "weather",
     "yesterday",
 })
 # Spanish words also common in Portuguese ("que", "como", "por", "favor",
@@ -240,21 +262,22 @@ _ES_TOKENS: frozenset[str] = frozenset({
     "hola", "sí", "puedes", "puedo", "puede", "quiero", "necesito", "dime",
     "dame", "muestra", "lee", "escribe", "y", "pero", "con", "del", "al",
     "muy", "bien", "hay", "yo", "tú", "lo", "eso", "esto", "también",
-    "entonces", "tengo",
+    "entonces", "tengo", "creo",
 })
 # Portuguese words also common in Spanish, German or English ("que", "para",
 # "está", "da", "dos", "das", "um", "as", "do", "o", "e", "na", "tu", "porque",
-# "com" — a ".com" domain) are excluded.
+# "com" — a ".com" domain, "à" — shared with French) are excluded.
 _PT_TOKENS: frozenset[str] = frozenset({
     "não", "nao", "você", "voce", "obrigado", "obrigada", "também", "tambem",
-    "então", "entao", "isso", "isto", "muito", "muita", "uma", "os", "ao",
-    "à", "pelo", "pela", "num", "numa", "eu", "ele", "ela", "nós", "sim",
+    "então", "entao", "isso", "isto", "muito", "muita", "uma", "ao",
+    "pelo", "pela", "num", "numa", "eu", "ele", "ela", "nós", "sim",
     "olá", "ola", "bom", "boa", "fazer", "faz", "ficheiro", "ecrã", "agora",
     "quando", "mais", "já", "só", "é", "estou", "tenho", "tens", "podes",
-    "pode", "consegues", "queres", "quero", "vou", "vai", "hoje", "amanhã",
-    "onde", "meu", "minha", "teu", "tua", "sua", "em", "tempo", "ainda",
-    "depois", "tudo", "coisa", "diz", "dizer", "mostra", "escreve", "lê",
-    "são", "foi", "bem", "neste", "nesta", "nesse", "nessa",
+    "pode", "consegues", "consigo", "queres", "quero", "vou", "vai", "hoje",
+    "amanhã", "onde", "meu", "minha", "teu", "tua", "sua", "em", "tempo",
+    "ainda", "depois", "tudo", "coisa", "diz", "dizer", "mostra", "escreve",
+    "lê", "são", "foi", "bem", "neste", "nesta", "nesse", "nessa", "abrir",
+    "fala",
 })
 
 _SETS: tuple[tuple[str, frozenset[str]], ...] = (
@@ -271,7 +294,7 @@ _TAG_TO_CODE: dict[str, str] = {
     "de": "de", "deu": "de", "ger": "de", "german": "de", "deutsch": "de",
     "en": "en", "eng": "en", "english": "en", "englisch": "en",
     "es": "es", "spa": "es", "spanish": "es", "spanisch": "es",
-    "espanol": "es", "español": "es", "castellano": "es",
+    "espanol": "es", "español": "es", "castellano": "es", "castilian": "es",
     "pt": "pt", "por": "pt", "portuguese": "pt", "português": "pt",  # i18n-allow
     "portugues": "pt", "portugués": "pt", "portugiesisch": "pt",  # i18n-allow
 }
@@ -302,10 +325,13 @@ _OTHER_TAG_TO_CODE: dict[str, str] = {
         for code, name in LANGUAGE_NAMES.items()
         if code not in _REPLY_PINS
     },
-    "tur": "tr", "fra": "fr", "fre": "fr", "ita": "it", "nld": "nl", "dut": "nl",
-    "pol": "pl", "ces": "cs", "cze": "cs", "ron": "ro", "rum": "ro", "hun": "hu",
-    "rus": "ru", "ukr": "uk", "ell": "el", "gre": "el", "ara": "ar", "fas": "fa",
-    "per": "fa", "heb": "he", "hin": "hi", "tha": "th", "jpn": "ja", "kor": "ko",
+    "tur": "tr", "türkçe": "tr", "turkce": "tr",  # i18n-allow
+    "fra": "fr", "fre": "fr", "français": "fr", "francais": "fr",
+    "ita": "it", "italiano": "it", "nld": "nl", "dut": "nl", "nederlands": "nl",
+    "pol": "pl", "polski": "pl", "ces": "cs", "cze": "cs", "ron": "ro", "rum": "ro",
+    "hun": "hu", "rus": "ru", "ukr": "uk", "ell": "el", "gre": "el",
+    "ara": "ar", "fas": "fa", "per": "fa", "heb": "he", "iw": "he",
+    "hin": "hi", "tha": "th", "jpn": "ja", "kor": "ko",
     "zho": "zh", "chi": "zh", "vie": "vi", "mandarin": "zh", "cantonese": "zh",
     "farsi": "fa",
 }
@@ -324,6 +350,7 @@ _SCRIPT_LANGUAGES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("hi", re.compile(r"[\u0900-\u097f]")),  # Devanagari
     ("th", re.compile(r"[\u0e00-\u0e7f]")),  # Thai
 )
+_CJK_SCRIPT_CODES: frozenset[str] = frozenset({"ja", "ko", "zh"})
 _ANY_LETTER_RE = re.compile(r"[^\W\d_]", re.UNICODE)
 
 # The wider script a marker-letter language is written in: Ukrainian letters
@@ -340,10 +367,11 @@ _OTHER_LATIN_CHARS: dict[str, re.Pattern[str]] = {
         r"[\u0142\u0141\u0105\u0104\u0119\u0118\u015b\u015a\u017a\u0179"
         r"\u017c\u017b\u0144\u0143\u0107\u0106]"
     ),  # ł ą ę ś ź ż ń ć
-    "cs": re.compile(r"[\u0159\u0158\u011b\u011a\u016f\u016e]"),  # ř ě ů
-    "ro": re.compile(r"[\u0103\u0102\u0219\u0218\u021b\u021a]"),  # ă ș ț
+    "cs": re.compile(r"[\u0159\u0158\u011b\u011a\u016f\u016e\u010d\u010c]"),  # ř ě ů č
+    "ro": re.compile(r"[\u0103\u0102\u0219\u0218\u021b\u021a\u0163\u0162]"),  # ă ș ț ţ
     "hu": re.compile(r"[\u0151\u0150\u0171\u0170]"),  # ő ű
     "fr": re.compile(r"[\u0153\u0152]"),  # œ
+    "vi": re.compile(r"[\u0111\u0110\u01a1\u01a0\u01b0\u01af\u1ea0-\u1ef9]"),
 }
 
 # Function words of languages without translated phrases. Disjoint from the
@@ -360,9 +388,12 @@ _SUPPORTED_COMMON_WORDS: frozenset[str] = frozenset(
     ).split()
 )
 
+_ALL_SUPPORTED_WORDS: frozenset[str] = (
+    frozenset().union(*(words for _code, words in _SETS)) | _SUPPORTED_COMMON_WORDS
+)
 
 _OTHER_TOKENS: dict[str, frozenset[str]] = {
-    code: frozenset(words.split()) - _SUPPORTED_COMMON_WORDS
+    code: frozenset(words.split()) - _ALL_SUPPORTED_WORDS
     for code, words in {
         "tr": (
             "ve bir bu şu için icin ile mı mu mü misin mısın musun müsün miyim değil "  # i18n-allow
@@ -373,18 +404,30 @@ _OTHER_TOKENS: dict[str, frozenset[str]] = {
             "sonra önce hiç hep şey sey yap yapar yapabilir yapıyorsun yapıyor olur "  # i18n-allow
             "oldu olarak hata dosya dosyayı aç kapat göster söyle yaz oku istiyorum "  # i18n-allow
             "lazım gerek çalışmıyor çalışıyor bitti mesaj neler nedir hangi niçin "  # i18n-allow
-            "artık demek "  # i18n-allow
+            "artık demek günaydın gunaydin görüşürüz gorusuruz özür ozur dilerim "  # i18n-allow
+            "anlamadım anlamadim gönder gonder kaç kac çevir cevir nasılsın nasilsin "  # i18n-allow
+            "önemli onemli konu çocuk cocuk güzel guzel ülke ulke "  # i18n-allow
+            "türkiye turkiye elma saat "  # i18n-allow
         ),
         "fr": (
-            "est je vous nous pas une au aux avec pour dans ce cette qui quoi pourquoi "  # i18n-allow
-            "bonjour merci oui très où c'est j'ai suis sont avez peux faire fais moi "  # i18n-allow
-            "toi ça aujourd'hui demain fichier ouvre montre s'il plaît plait qu'est "  # i18n-allow
-            "voudrais savoir marche "  # i18n-allow
+            "est je vous nous pas une au aux avec pour dans ce cette qui "  # i18n-allow
+            "quoi pourquoi bonjour salut merci oui très tres où c'est j'ai "  # i18n-allow
+            "suis sont avez peux faire fais fait moi toi ça aujourd'hui "  # i18n-allow
+            "demain fichier ouvre montre s'il plaît plait qu'est voudrais "  # i18n-allow
+            "savoir marche quel quelle quels quelles temps heure parle "  # i18n-allow
+            "parlez réponds reponds français francais beaucoup bientôt "  # i18n-allow
+            "bientot maintenant arrête arrete être etre fenêtre fenetre "  # i18n-allow
+            "météo meteo envoie regarde résultat resultat dernière "  # i18n-allow
+            "derniere explique différence difference voici question "  # i18n-allow
+            "plaisir actuellement midi beau maison grande chat table gare "  # i18n-allow
+            "droite tout vais vérifier verifier résumé resume n'est vu "  # i18n-allow
+            "d'accord peux-tu explique-moi fait-il "  # i18n-allow
         ),
         "it": (
             "che sono è questo questa quello perché perche grazie ciao buongiorno "  # i18n-allow
             "anche ancora molto fare puoi voglio della dello degli nel nella sul "  # i18n-allow
-            "alla gli dove oggi domani adesso io ho hai abbiamo di stai "  # i18n-allow
+            "alla gli dove oggi domani adesso io ho hai abbiamo di stai non bene "  # i18n-allow
+            "forse mostrami aiutarmi mille "  # i18n-allow
         ),
         "nl": (
             "het een ik jij niet wat hoe waarom waar wanneer bedankt alsjeblieft "  # i18n-allow
@@ -394,22 +437,69 @@ _OTHER_TOKENS: dict[str, frozenset[str]] = {
         "pl": (
             "jest się jak co czy dlaczego gdzie kiedy proszę prosze dziękuję "  # i18n-allow
             "dziekuje dzień dzien dobry tak masz jestem ty mój moj moja może moze "  # i18n-allow
-            "teraz dzisiaj jutro plik otwórz pokaż że ze "  # i18n-allow
+            "teraz dzisiaj jutro plik otwórz pokaż że ze działa dziala "  # i18n-allow
         ),
         "cs": (
             "není neni jsem jsi proč proc kde kdy děkuji dekuji prosím prosim dobrý "  # i18n-allow
-            "dobry "  # i18n-allow
+            "dobry nefunguje "  # i18n-allow
         ),
         "ro": (
             "și sunt mulțumesc multumesc bună pentru cu acum astăzi astazi mâine "  # i18n-allow
-            "maine vă rog "  # i18n-allow
+            "maine vă rog ziua "  # i18n-allow
         ),
         "hu": (
             "igen köszönöm koszonom és hogy nincs kérem kerem szia holnap egy az ez "  # i18n-allow
-            "miért miert hol mikor "  # i18n-allow
+            "miért miert hol mikor szépen szepen segítettél segitett "  # i18n-allow
+        ),
+        "vi": (
+            "xin chào bạn tôi không này của các được giúp một người những sẽ thể "  # i18n-allow
+            "tiếng việt với hôm nay trời đẹp quá khỏe thời tiết thế nào "  # i18n-allow
         ),
     }.items()
 }
+
+# Unambiguous single-word markers unique to one non-catalog language (awarded +2
+# so single-word greetings/thanks like "Bonjour", "Merci", "Günaydın",  # i18n-allow
+# "Köszönöm" resolve cleanly without needing 2 tokens).  # i18n-allow
+_OTHER_STRONG_TOKENS: dict[str, frozenset[str]] = {
+    code: frozenset(words.split()) - _ALL_SUPPORTED_WORDS
+    for code, words in {
+        "fr": (
+            "bonjour merci pourquoi français francais bientôt "  # i18n-allow
+            "s'il plaît aujourd'hui"  # i18n-allow
+        ),
+        "tr": "merhaba günaydın görüşürüz teşekkürler teşekkür lütfen özür nasılsın",  # i18n-allow
+        "it": "ciao grazie buongiorno perché",  # i18n-allow
+        "nl": "bedankt alsjeblieft alstublieft",  # i18n-allow
+        "pl": "dziękuję proszę cześć",  # i18n-allow
+        "cs": "děkuji prosím",  # i18n-allow
+        "ro": "mulțumesc",  # i18n-allow
+        "hu": "köszönöm szia kérem",  # i18n-allow
+    }.items()
+}
+
+_FR_ELISION_RE = re.compile(r"^(?:d|l|qu|j|n|c|s|m|t)'(.{4,})$", re.IGNORECASE)
+
+
+def _prose_for_input(text: str) -> str:
+    """Normalize input to NFC and strip code/URLs/paths before language scoring."""
+    prose = unicodedata.normalize("NFC", text or "")
+    prose = _CODE_FENCE_RE.sub(" ", prose)
+    prose = _INLINE_CODE_RE.sub(" ", prose)
+    prose = _URL_RE.sub(" ", prose)
+    return _PATH_RE.sub(" ", prose).strip()
+
+
+def _extract_tokens(text: str) -> list[str]:
+    """Extract lowercase word tokens, also exposing stems of French elisions."""
+    words: list[str] = []
+    for raw in _TOKEN_RE.findall(text):
+        low = raw.lower()
+        words.append(low)
+        m = _FR_ELISION_RE.match(low)
+        if m:
+            words.append(m.group(1))
+    return words
 
 
 def normalize_any_language_tag(tag: object) -> str:
@@ -418,14 +508,14 @@ def normalize_any_language_tag(tag: object) -> str:
     code = normalize_language_tag(tag)
     if code != "unknown" or not tag:
         return code
-    text = str(tag).strip().lower().replace("_", "-")
+    text = unicodedata.normalize("NFC", str(tag)).strip().lower().replace("_", "-")
     return _OTHER_TAG_TO_CODE.get(text) or _OTHER_TAG_TO_CODE.get(
         text.split("-", 1)[0], "unknown"
     )
 
 
 def _detect_script_language(text: str) -> str:
-    """A non-Latin script that makes up most of the letters, else ``""``."""
+    """A non-Latin script that makes up a decisive share of letters, else ``""``."""
     letters = len(_ANY_LETTER_RE.findall(text))
     if not letters:
         return ""
@@ -433,7 +523,14 @@ def _detect_script_language(text: str) -> str:
         found = len(pattern.findall(text))
         if code == "ja" and found:
             # Kana only appear in Japanese; Han may make up most of it.
-            if found + len(_HAN_RE.findall(text)) >= max(2, letters / 2):
+            cjk = found + len(_HAN_RE.findall(text))
+            non_cjk = max(0, letters - cjk)
+            if cjk >= 2 and (cjk >= letters / 2 or cjk * 3 >= non_cjk):
+                return code
+            continue
+        if code in _CJK_SCRIPT_CODES:
+            non_cjk = max(0, letters - found)
+            if found >= 2 and (found >= letters / 2 or (found >= 3 and found * 3 >= non_cjk)):
                 return code
             continue
         if found >= 2 and found >= letters / 2:
@@ -446,10 +543,23 @@ def _detect_script_language(text: str) -> str:
 
 def _other_language_scores(text: str, tokens: set[str]) -> dict[str, int]:
     scores = {code: len(tokens & vocabulary) for code, vocabulary in _OTHER_TOKENS.items()}
+    for code, strong in _OTHER_STRONG_TOKENS.items():
+        if tokens & strong:
+            scores[code] = scores.get(code, 0) + 1
     for code, pattern in _OTHER_LATIN_CHARS.items():
         if pattern.search(text):
             scores[code] = scores.get(code, 0) + 3
     return scores
+
+
+def _add_exclusive_script_scores(text: str, scores: dict[str, int]) -> None:
+    """Only letters exclusive to one supported language (not shared with FR/TR/HU/VI)."""
+    if _DE_EXCLUSIVE_SCRIPT_RE.search(text):
+        scores["de"] += 2
+    if _ES_SCRIPT_RE.search(text):
+        scores["es"] += 2
+    if _PT_SCRIPT_RE.search(text):
+        scores["pt"] += 2
 
 
 def _detect_other_language(text: str) -> tuple[str, int]:
@@ -459,23 +569,28 @@ def _detect_other_language(text: str) -> tuple[str, int]:
     It must beat every supported language on the same text, so a German
     sentence that mentions "Łukasz" or "Istanbul" stays German.
     """
-    script = _detect_script_language(text)
+    t = _prose_for_input(text)
+    if not t:
+        return "", 0
+    script = _detect_script_language(t)
     if script:
         return script, 10
-    words = [tok.lower() for tok in _TOKEN_RE.findall(text)]
-    if _detect_gross_vietnamese_output(text, words):
+    words = _extract_tokens(t)
+    if _detect_gross_vietnamese_output(t, words):
         return "vi", 10
     tokens = set(words)
-    other = _other_language_scores(text, tokens)
+    other = _other_language_scores(t, tokens)
     best_code, best = max(other.items(), key=lambda kv: kv[1])
     if best < 2 or sum(1 for value in other.values() if value == best) > 1:
         return "", 0
-    supported = {code: len(tokens & vocab) for code, vocab in _SETS}
-    _add_script_scores(text, supported)
+    supported_vocab = {code: len(tokens & vocab) for code, vocab in _SETS}
+    supported_vocab_best = max(supported_vocab.values())
+    supported = dict(supported_vocab)
+    _add_exclusive_script_scores(t, supported)
     supported_best = max(supported.values())
     if best <= supported_best:
         return "", 0
-    if supported_best and not tokens & _OTHER_TOKENS.get(best_code, frozenset()):
+    if supported_vocab_best and not (tokens & _OTHER_TOKENS.get(best_code, frozenset())):
         # Only a letter, inside a sentence with supported words: a name
         # ("Ruf bitte Łukasz an"), not a language.
         return "", 0
@@ -490,7 +605,7 @@ def detect_conversation_language(text: str) -> str:
     This answers "which language should the model reply in". Which language
     a system phrase uses is a separate step (:func:`dodaios.i18n.phrase_locale`).
     """
-    t = (text or "").strip()
+    t = _prose_for_input(text)
     if not t:
         return "unknown"
     other, _evidence = _detect_other_language(t)
@@ -508,7 +623,7 @@ def detect_text_language(text: str) -> str:
     (Turkish, French, Russian, ...) is ``"unknown"`` too: it is NOT the
     supported language whose letters it happens to share.
     """
-    t = (text or "").strip()
+    t = _prose_for_input(text)
     if not t:
         return "unknown"
     if _detect_other_language(t)[0]:
@@ -517,7 +632,7 @@ def detect_text_language(text: str) -> str:
 
 
 def _detect_supported_language(t: str) -> str:
-    tokens = {tok.lower() for tok in _TOKEN_RE.findall(t)}
+    tokens = set(_extract_tokens(t))
     scores = {code: len(tokens & vocab) for code, vocab in _SETS}
     _add_script_scores(t, scores)
     best_code, best = max(scores.items(), key=lambda kv: kv[1])
@@ -534,6 +649,8 @@ def _add_script_scores(text: str, scores: dict[str, int]) -> None:
         scores["es"] += 2
     if _PT_SCRIPT_RE.search(text):
         scores["pt"] += 2
+    elif _PT_SHARED_SCRIPT_RE.search(text) and scores["pt"] >= 1:
+        scores["pt"] += 1
     if _IBERIAN_ACUTE_RE.search(text):
         scores["es"] += 1
         scores["pt"] += 1
@@ -557,6 +674,30 @@ def _detect_gross_han_output(text: str) -> bool:
     latin_count = len(_LATIN_LETTER_RE.findall(text))
     script_ratio = han_count / max(1, han_count + latin_count)
     return script_ratio >= 0.55
+
+
+def _detect_gross_non_latin_output(text: str) -> str:
+    """Detect high-confidence non-Han non-Latin scripts (RU/JA/KO/AR/HI/TH/EL/HE/FA/UK)."""
+    latin_count = len(_LATIN_LETTER_RE.findall(text))
+    for code, pattern in _SCRIPT_LANGUAGES:
+        if code == "zh":
+            continue
+        found = len(pattern.findall(text))
+        if not found:
+            continue
+        if code == "ja":
+            total = found + len(_HAN_RE.findall(text))
+            if total >= _MIN_GROSS_NON_LATIN_CHARS and total / max(1, total + latin_count) >= 0.55:
+                return code
+            continue
+        if code in _SCRIPT_MARKERS:
+            total = len(_SCRIPT_MARKERS[code].findall(text))
+            if total >= _MIN_GROSS_NON_LATIN_CHARS and total / max(1, total + latin_count) >= 0.55:
+                return code
+            continue
+        if found >= _MIN_GROSS_NON_LATIN_CHARS and found / max(1, found + latin_count) >= 0.55:
+            return code
+    return ""
 
 
 def _detect_gross_vietnamese_output(text: str, tokens: list[str]) -> bool:
@@ -607,11 +748,26 @@ def validate_output_language(
     if _detect_gross_han_output(prose):
         detected = "zh"
     else:
-        tokens = [token.lower() for token in _TOKEN_RE.findall(prose)]
-        if _detect_gross_vietnamese_output(prose, tokens):
-            detected = "vi"
+        non_latin = _detect_gross_non_latin_output(prose)
+        if non_latin:
+            detected = non_latin
         else:
-            detected = _detect_strong_supported_output(prose, tokens)
+            tokens = _extract_tokens(prose)
+            if _detect_gross_vietnamese_output(prose, tokens):
+                detected = "vi"
+            else:
+                other, evidence = _detect_other_language(prose)
+                if (
+                    other
+                    and other != "vi"
+                    and other not in _SCRIPT_MARKERS
+                    and evidence >= 3
+                    and len(tokens) >= 4
+                    and len(set(tokens)) >= 3
+                ):
+                    detected = other
+                else:
+                    detected = _detect_strong_supported_output(prose, tokens)
 
     if detected == "unknown":
         status: OutputLanguageStatus = "indeterminate"
@@ -716,8 +872,18 @@ def detect_language_request(text: str) -> str:
     it needs a command, preposition, or politeness marker to establish intent.
     """
     value = unicodedata.normalize("NFC", text or "").strip()
+    if not value:
+        return ""
+    cjk = _CJK_LANGUAGE_REQUEST_RE.fullmatch(value)
+    if cjk is not None and len(value) > len(cjk.group("language")):
+        return _REQUEST_LANGUAGE_CODES[cjk.group("language")]
     match = _LANGUAGE_REQUEST_RE.fullmatch(value)
     if match is None or len(_TOKEN_RE.findall(value)) < 2:
+        return ""
+    prep = (match.group("prep") or "").strip().lower()
+    verb = (match.group("verb") or "").strip()
+    if prep == "a" and not verb:
+        # English indefinite article ("a German", "a French") is not a switch command.
         return ""
     return _REQUEST_LANGUAGE_CODES[match.group("language").lower()]
 
@@ -731,18 +897,23 @@ def _has_language_switch_evidence(text: str, detected: str) -> bool:
     language without translated phrases carries its own evidence: the
     detector only names it on several matching words or its own script.
     """
+    prose = _prose_for_input(text)
+    if not prose:
+        return False
     if detected not in SUPPORTED_LOCALES:
-        return detected != "unknown" and _detect_other_language(text or "")[0] == detected
-    tokens = {token.lower() for token in _TOKEN_RE.findall(text or "")}
+        return detected != "unknown" and _detect_other_language(prose)[0] == detected
+    tokens = set(_extract_tokens(prose))
     scores = {code: len(tokens & vocabulary) for code, vocabulary in _SETS}
     score = scores.get(detected, 0)
     runner_up = max(value for code, value in scores.items() if code != detected)
+    if detected == "es" and ("¿" in prose or "¡" in prose) and score >= 1 and runner_up == 0:
+        return True
     return score >= 2 and score - runner_up >= 2
 
 
 def _known_language(code: object) -> str:
-    value = str(code or "").strip().lower()
-    return value if value in LANGUAGE_NAMES else ""
+    norm = normalize_any_language_tag(code)
+    return norm if norm in LANGUAGE_NAMES else ""
 
 
 def resolve_conversation_language(
@@ -760,8 +931,9 @@ def resolve_conversation_language(
 
     Precedence, highest first:
 
-    1. an explicit ``brain.reply_language`` pin (``de``/``en``/``es``/``pt``) — the
-       user-selected language wins over everything, including what STT heard;
+    1. an explicit ``brain.reply_language`` pin (any known language code, e.g.
+       ``de``/``en``/``es``/``pt``/``fr``) — the user-selected language wins
+       over everything, including what STT heard;
     2. else an explicit language instruction, even a two-word correction;
     3. else, in auto mode, conversation stickiness: a "thin" turn (a one- or
        two-word interjection like "Now"/"Stop"/"jetzt", or a lone loanword) is
@@ -772,9 +944,11 @@ def resolve_conversation_language(
        ties), an ambiguous substantive turn inheriting ``conversation_language``;
     5. else ``"unknown"``.
     """
-    pin = str(reply_language or "").strip().lower()
-    if pin in _REPLY_PINS:
-        return pin
+    raw_pin = str(reply_language or "").strip().lower()
+    if raw_pin and raw_pin not in ("auto", "unknown"):
+        pin = normalize_any_language_tag(raw_pin)
+        if pin in LANGUAGE_NAMES:
+            return pin
     requested = detect_language_request(text)
     if requested:
         return requested

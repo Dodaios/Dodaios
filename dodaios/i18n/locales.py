@@ -61,22 +61,30 @@ OTHER_LANGUAGE_NAMES: dict[str, str] = {
 LANGUAGE_NAMES: dict[str, str] = {**SUPPORTED_LANGUAGE_NAMES, **OTHER_LANGUAGE_NAMES}
 
 
+def _primary_subtag(code: object) -> str:
+    """Normalise a locale or BCP-47 tag to its lowercase primary language subtag."""
+    raw = str(code or "").strip().lower()
+    if not raw:
+        return ""
+    return raw.replace("_", "-").split("-", 1)[0]
+
+
 def is_supported_locale(code: object) -> bool:
     """True when *code* has translated system phrases."""
-    return isinstance(code, str) and code in SUPPORTED_LOCALES
+    return isinstance(code, str) and _primary_subtag(code) in SUPPORTED_LOCALES
 
 
 def is_known_language(code: object) -> bool:
     """True when *code* names a language the model can be told to answer in."""
-    return isinstance(code, str) and code in LANGUAGE_NAMES
+    return isinstance(code, str) and _primary_subtag(code) in LANGUAGE_NAMES
 
 
 def phrase_locale(code: object) -> str:
     """The catalog language for a person's language: itself, else English."""
-    value = str(code or "").strip().lower()
+    value = _primary_subtag(code)
     return value if value in SUPPORTED_LOCALES else DEFAULT_LOCALE
 
 
 def language_name(code: object) -> str | None:
     """The English name of a known language code, or None."""
-    return LANGUAGE_NAMES.get(str(code or "").strip().lower())
+    return LANGUAGE_NAMES.get(_primary_subtag(code))

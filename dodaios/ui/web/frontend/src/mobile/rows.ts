@@ -21,12 +21,22 @@ export function formatText(text: string): string {
     .join("");
 }
 
+function normalizeMobileLocale(locale: string): string {
+  const primary = String(locale || "en").trim().toLowerCase().replace(/_/g, "-").split("-", 1)[0];
+  if (primary === "de") return "de-DE";
+  if (primary === "es") return "es-ES";
+  if (primary === "zh") return "zh-CN";
+  if (primary === "pt") return "pt-PT";
+  return "en-US";
+}
+
 export function formatTime(tsMs: number, now = Date.now(), locale = "en"): string {
   if (!tsMs) return "";
   const date = new Date(tsMs);
+  const tag = normalizeMobileLocale(locale);
   const sameDay = new Date(now).toDateString() === date.toDateString();
-  if (sameDay) return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
-  return date.toLocaleDateString(locale, { month: "short", day: "numeric" });
+  if (sameDay) return date.toLocaleTimeString(tag, { hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleDateString(tag, { month: "short", day: "numeric" });
 }
 
 type Translate = (key: string, fills?: Record<string, string | number>) => string;

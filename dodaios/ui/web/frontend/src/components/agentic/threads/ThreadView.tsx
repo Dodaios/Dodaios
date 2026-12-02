@@ -9,10 +9,12 @@ import { fill, translate, useT } from "@/i18n";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { threadPanelWorkspace } from "@/store/panelWorkspace";
+import { isCloudTarget } from "@/lib/agentCloudApi";
 import { useIdeThreadsStore, type SplitThread, type ThreadSelection } from "@/store/ideThreads";
 import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { openSubagentOf, useThreadSubagentsStore, type SubagentRow } from "@/store/threadSubagents";
 import { ThreadBranchBar, type ThreadCheckout } from "./ThreadBranchBar";
+import { ThreadCloudBar } from "./ThreadCloudBar";
 import { ThreadComposer } from "./ThreadComposer";
 import { ThreadHeader } from "./ThreadHeader";
 import { ThreadMenuItem, ThreadPopover } from "./ThreadPopover";
@@ -210,7 +212,7 @@ export function ThreadView({ onScreen, column }: {
       return null;
     }
     startingIn.current = project.id;
-    if (checkout !== "worktree") return project.path;
+    if (checkout !== "worktree" || isCloudTarget(draft.computerId)) return project.path;
     try {
       const prepared = await prepareGit(project.path, { mode: "new_worktree", branch: "", base });
       if (prepared.message) pushToast("success", prepared.message);
@@ -219,7 +221,7 @@ export function ThreadView({ onScreen, column }: {
       startingIn.current = null;
       throw error;
     }
-  }, [project, checkout, base, pushToast]);
+  }, [project, checkout, base, draft.computerId, pushToast]);
 
   // A failed first send leaves the draft a draft.
   useEffect(() => {
@@ -323,10 +325,14 @@ export function ThreadView({ onScreen, column }: {
   const empty = isDraft && timeline.items.length === 0;
 
   // The CLI the thread runs, whose plan usage the bar shows. A thread placed on
-  // another computer spends that machine's login, which this one cannot read.
+  // another SSH computer spends that machine's login, which this one cannot read;
+  // a provider-cloud thread still uses this computer's subscription.
   const computerId = session?.computer_id ?? draft.computerId ?? "";
+  const isCloud = isCloudTarget(computerId);
+  const isRemoteComputer = Boolean(computerId) && !isCloud;
   const providerId = session?.provider ?? draft.provider;
-  const platform = computerId ? "" : catalog?.providers.find((row) => row.id === providerId)?.agent ?? "";
+  const activeProvider = catalog?.providers.find((row) => row.id === providerId) ?? null;
+  const platform = isRemoteComputer ? "" : activeProvider?.agent ?? "";
   // The context ring: a Claude Code thread on this computer, whose CLI names its window.
   const contextSessionId = session && !computerId && activeSessionId === session.session_id
     && catalog?.providers.find((row) => row.id === session.provider)?.runner === "claude-cli" ? session.session_id : "";
@@ -334,7 +340,7 @@ export function ThreadView({ onScreen, column }: {
   // The bar tucks under the composer card, so it must come right after it.
   const strip = <ThreadBranchBar folder={folder} project={project} projects={visible}
     onProject={(id) => useIdeThreadsStore.getState().newThread(id)} onConnect={connectProject}
-    computerId={computerId} platform={platform} contextSessionId={contextSessionId} context={timeline.context}
+    computerId={computerId} provider={activeProvider} platform={platform} contextSessionId={contextSessionId} context={timeline.context}
     onComputer={(computerId) => void chatStore.getState().setDraft({ computerId })}
     draft={isDraft} checkout={checkout} onCheckout={setCheckout} base={base} onBase={setBase} locked={running} />;
 
@@ -373,6 +379,9 @@ export function ThreadView({ onScreen, column }: {
             sub-agent dock) has a solid ground, and no line shows through it. */}
         <div ref={composerBox} className="selection-text-only pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-[length:calc(100%-1.5rem)] to-transparent px-5 pb-4 pt-6">
           <div className="selection-text-only pointer-events-auto">
+            {session && isCloud && activeProvider?.cloud && (
+              <ThreadCloudBar session={session} cloud={activeProvider.cloud} />
+            )}
             <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}
               tray={<SubagentDock entries={agents} openId={agent ? agent.id : null} onOpen={setOpenAgent} />} />

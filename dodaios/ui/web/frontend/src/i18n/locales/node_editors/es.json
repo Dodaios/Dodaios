@@ -213,7 +213,7 @@
         "retry": "Reintentar"
       },
       "conflict": {
-        "message": "{assistant} cambió este nodo mientras editabas. ¿Qué versión quieres conservar?",
+        "message": "{name} cambió este nodo mientras editabas. ¿Qué versión quieres conservar?",
         "theirs": "Tomar la suya",
         "mine": "Conservar la mía"
       },
@@ -968,7 +968,7 @@
           "toggle": "Notas del orador"
         },
         "live": {
-          "working_on": "{name} está trabajando en la diapositiva {n}"
+          "working_on": "{author} está trabajando en la diapositiva {n}"
         },
         "strip": {
           "label": "Diapositivas",

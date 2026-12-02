@@ -441,11 +441,17 @@ def _reported_confidence(transcript: Any) -> float:
 
 
 def _language_tag(value: Any) -> str:
-    """``"en-US"`` / ``"EN_us"`` -> ``"en"``; nothing usable -> ``""``."""
+    """``"en-US"`` / ``"EN_us"`` / ``"german"`` -> ``"en"`` / ``"de"``; nothing usable -> ``""``."""
     tag = str(value or "").strip().lower().replace("_", "-")
     if not tag or tag in ("auto", "unknown", "und"):
         return ""
-    return tag.split("-", 1)[0][:32]
+    from dodaios.core.turn_language import normalize_any_language_tag
+
+    norm = normalize_any_language_tag(tag)
+    if norm != "unknown":
+        return norm
+    head = tag.split("-", 1)[0]
+    return head if 2 <= len(head) <= 3 and head.isalpha() else ""
 
 
 class Take:

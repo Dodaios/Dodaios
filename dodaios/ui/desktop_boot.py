@@ -715,7 +715,7 @@ class BackendBoot:
                     ResponseGenerated(
                         trace_id=evt.trace_id,
                         text=message,
-                        language="de",
+                        language="en",
                         source_layer="brain",
                     )
                 )
@@ -817,7 +817,7 @@ class BackendBoot:
                     ResponseGenerated(
                         trace_id=evt.trace_id,
                         text=message,
-                        language="de",
+                        language="en",
                         source_layer="brain",
                     )
                 )

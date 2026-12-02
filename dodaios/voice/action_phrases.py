@@ -52,8 +52,10 @@ def resolve_phrase_language(reply_language: str | None, user_text: str) -> str:
     historical German default. Mirrors ``BrainManager._direct_ack_language`` so
     every non-LLM spoken path resolves language the same way.
     """
-    if reply_language in _SUPPORTED:
-        return str(reply_language)
+    from dodaios.i18n.locales import is_supported_locale, phrase_locale  # noqa: PLC0415
+
+    if reply_language and is_supported_locale(reply_language):
+        return phrase_locale(reply_language)
     return resolve_turn_language("unknown", user_text, default=_DEFAULT)
 
 
@@ -684,6 +686,9 @@ def _blocked_permission_readback(lang: str, sentence: str) -> str:
     it in Settings". A sentence they cannot place falls back to the fixed generic
     phrase.
     """
+    from dodaios.i18n.locales import phrase_locale  # noqa: PLC0415
+
+    lang = phrase_locale(lang)
     low = sentence.lower()
     if lang == "en" and sentence:
         return action_phrase("cu_blocked_permission", lang, sentence=_spoken_en(sentence))

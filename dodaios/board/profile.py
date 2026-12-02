@@ -251,8 +251,8 @@ class BioGenerator:
         self.last_skip_reason: str | None = None
 
     def _bio_language(self, facts: dict[str, Any]) -> str:
-        """The bio's language, through the one output-language resolver."""
-        from dodaios.core.turn_language import resolve_output_language
+        """The bio's language, through the one conversation-language resolver."""
+        from dodaios.core.turn_language import resolve_conversation_language
         from dodaios.dictation.translate_prompt import language_display_name
 
         pin: object = ""
@@ -264,7 +264,7 @@ class BioGenerator:
         sample = " ".join(
             [*(str(e) for e in facts.get("episodes") or []), str(facts.get("memory_excerpt") or "")]
         )
-        return language_display_name(resolve_output_language(pin, "", sample))
+        return language_display_name(resolve_conversation_language(pin, "", sample))
 
     # --------------- Public API ---------------
 

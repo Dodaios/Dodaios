@@ -343,19 +343,21 @@ class WorkspaceOrchestrationTool:
                 )
 
         from dodaios.core.delegation import current_delegation_origin, origin_metadata
+        from dodaios.live.brief_retry import run_workspace
 
         token = current_delegation_origin.set(origin_metadata(
             language=str(ctx.config.get("output_language") or ""),
             voice_call_id=str(ctx.config.get("live_session_id") or ""),
         ))
         try:
-            result = await self.gateway.run(
+            result = await run_workspace(
+                self.gateway,
                 {**args, "_image_scope": scope,
                  # What the person said, for a caller without a chat turn (a
                  # voice call): the brief check reads it (``dodaios.briefs``).
                  **({"_person_words": ctx.user_utterance} if ctx.user_utterance else {}),
                  **dispatch_context(ctx.user_utterance, ctx.config, str(ctx.trace_id))},
-                trace_id=str(ctx.trace_id),
+                str(ctx.trace_id),
             )
         except ValueError as exc:
             # Invalid arguments go back to the model as the tool error.

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw, Search, ArrowUpRight } from "lucide-react";
-import { useT } from "@/i18n";
+import { useLocaleChunk, useT } from "@/i18n";
 import { openExternalUrl } from "@/lib/openExternal";
 import { BrandedSelect } from "@/components/ui/select";
 import { BrowserCanvas } from "@/components/society/card/BrowserCanvas";
@@ -31,6 +31,7 @@ function remember(url: string) {
 }
 
 export function BrowserTab() {
+  useLocaleChunk("society");
   const t = useT();
   const [stored] = useState(restoredAddress);
   const oldSearch = wordFromBrokenAddress(stored);

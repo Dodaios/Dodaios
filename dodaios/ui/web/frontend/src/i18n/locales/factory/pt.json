@@ -22,11 +22,11 @@
       },
       "press": {
         "produced": "Resultado produzido",
-        "file_exists": "O arquivo existe · {kb} KB",
+        "file_exists": "O ficheiro existe · {kb} KB",
         "image_note": "A placa mostra os pixels reais da imagem.",
         "model_note": "Visível desde a exportação. Antes disso nada era visto.",
         "stamped": "Alteração {n} estampada",
-        "files": "{n} arquivos alterados neste pedido",
+        "files": "{n} ficheiros alterados neste pedido",
         "waiting": "Aguardando o primeiro resultado",
         "no_change": "Nenhuma alteração registrada ainda",
         "from_command": "Escrito por um comando · linhas do Git"
@@ -46,7 +46,7 @@
         "types": "Verificação de tipos",
         "lint": "Execução de lint",
         "build": "Compilação",
-        "gate": "Execução de controles"
+        "gate": "Execução de controlos"
       },
       "gripper": {
         "released": "Liberado para entrega",
@@ -60,11 +60,11 @@
       }
     },
     "plate": {
-      "revision": "Alteração {n} · {files} arquivos",
+      "revision": "Alteração {n} · {files} ficheiros",
       "ordered": "Pedido feito",
       "model": "Modelo exportado",
       "model_note": "{kb} KB · exportado {time}",
-      "no_file": "Nenhum arquivo indicado",
+      "no_file": "Nenhum ficheiro indicado",
       "no_lines": "A alteração não contém linhas.",
       "more_lines": "Mais {n} linhas alteradas",
       "awaiting_output": "Ainda sem resultado",
@@ -85,7 +85,7 @@
         "idle": "Ainda sem pedido"
       },
       "agent": "Agente: {agent}",
-      "changes": "{n} alterações em {files} arquivos",
+      "changes": "{n} alterações em {files} ficheiros",
       "finished_at": "terminado {time}",
       "no_check": "Nenhuma verificação registrada",
       "open_hint": "Pressione E no console para abrir o resultado"
@@ -96,6 +96,10 @@
     },
     "hud": {
       "title": "Fábrica",
+      "beta_badge": "BETA",
+      "beta_title": "BETA · Em construção",
+      "beta_body": "Esta fábrica 3D está em construção e ainda não funciona completamente. Controles, física e visual estão em desenvolvimento ativo.",
+      "beta_dismiss": "Entendi",
       "exit": "Sair",
       "handheld": "Terminal de mão",
       "fixture": "Pedidos de exemplo",
@@ -109,8 +113,8 @@
         "bench": "Salão da bancada"
       },
       "hint_aboard": "Estás no elétrico da fábrica · W A S D ou E: sair na próxima paragem · arrasta para olhar · Tab para o dispositivo",
-      "hint": "Clique para olhar em volta · W A S D para andar · Shift para correr · V para mudar a visão · Tab para o terminal de mão",
-      "hint_looking": "W A S D para andar · Shift para correr · V para mudar a visão · Tab para o terminal de mão · Esc libera o ponteiro",
+      "hint": "Clique para olhar em volta · W A S D para andar · Espaço para pular · Shift para correr · V para mudar a visão · Tab para o terminal de mão",
+      "hint_looking": "W A S D para andar · Espaço para pular · Shift para correr · V para mudar a visão · Tab para o terminal de mão · Esc libera o ponteiro",
       "view_first": "Primeira pessoa",
       "view_third": "Terceira pessoa"
     },
@@ -199,11 +203,11 @@
       "title": "Resultado na bancada",
       "close": "Fechar",
       "results": "O que o pedido produziu",
-      "nothing": "Este pedido não alterou nem produziu nenhum arquivo.",
+      "nothing": "Este pedido não alterou nem produziu nenhum ficheiro.",
       "loading": "Carregando",
-      "file_unavailable": "Não foi possível ler o arquivo.",
-      "file_gone": "O arquivo não está mais lá.",
-      "file_now": "O arquivo como está agora, escrito pela última vez {time}. As linhas que esta alteração adicionou estão marcadas.",
+      "file_unavailable": "Não foi possível ler o ficheiro.",
+      "file_gone": "O ficheiro não está mais lá.",
+      "file_now": "O ficheiro como está agora, escrito pela última vez {time}. As linhas que esta alteração adicionou estão marcadas.",
       "truncated": "encurtado",
       "model_unavailable": "Não foi possível carregar este modelo.",
       "model_hint": "Arraste para girar · roda para aproximar",
@@ -217,7 +221,7 @@
       "recorded": "Alteração {n} · {tool} · {time}",
       "mode": {
         "change": "A alteração",
-        "file": "O arquivo agora"
+        "file": "O ficheiro agora"
       },
       "recorded_disk": "Alteração {n} · escrita por um comando de {tool} · {time}"
     },

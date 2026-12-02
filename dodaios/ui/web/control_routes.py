@@ -313,12 +313,13 @@ def reject_config(body: PendingIdBody, request: Request) -> dict[str, Any]:
 
 
 @router.put("/language", dependencies=[Depends(require_control_key)])
-def put_language(body: LanguageBody, request: Request) -> dict[str, Any]:
+async def put_language(body: LanguageBody, request: Request) -> dict[str, Any]:
     """Switch the language. A concrete code (de/en/es/pt) sets BOTH the reply
     language (what the assistant speaks) AND the interface language (what the user
     sees) so the whole experience switches; "auto" only affects replies (it
     mirrors the input language). Both are SAFE -> applied immediately, and the
-    interface switches live in the open UI via the ConfigReloaded broadcast."""
+    interface switches live in the open UI via the ConfigReloaded/UiLanguageChanged
+    broadcast."""
     store = _pending_store(request)
     reason = "control-api language switch"
     switch_ui = body.reply_language in ("de", "en", "es", "pt")
@@ -356,6 +357,14 @@ def put_language(body: LanguageBody, request: Request) -> dict[str, Any]:
                     log.error("control: reply_language rollback failed after ui.language error")
             raise
         result["ui_language"] = {"applied": ui.get("applied"), "value": body.reply_language}
+        bus = getattr(request.app.state, "bus", None)
+        if bus is not None and ui.get("applied"):
+            try:
+                from dodaios.core.events import UiLanguageChanged
+
+                await bus.publish(UiLanguageChanged(language=body.reply_language))
+            except Exception as exc:  # broad-except: best-effort UI broadcast  # noqa: BLE001
+                log.warning("control: UiLanguageChanged publish failed: %s", exc)
     return result
 
 

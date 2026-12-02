@@ -217,7 +217,7 @@ class ChannelChatBridge:
             is_resume_everything(text) and stop_holds().get("everything") is not None
         ):
             return False
-        language = _language_of(text)
+        language = _language_of(text, fallback=_sender_language(msg))
         scheduler = self._get_scheduler() if self._get_scheduler is not None else None
         try:
             if stopping:
@@ -491,9 +491,11 @@ def _language_of(text: str, *, fallback: str = "en") -> str:
     """The language of the owner's message; ``fallback`` when it cannot be told."""
     fallback = fallback if fallback in _LANGS else "en"
     try:
-        from dodaios.core.turn_language import resolve_turn_language
+        from dodaios.core.config import load_config
+        from dodaios.core.turn_language import resolve_output_language
 
-        code = resolve_turn_language(None, text, default=fallback)
+        pin = str(getattr(load_config().brain, "reply_language", "auto") or "auto")
+        code = resolve_output_language(pin, None, text, default=fallback)
     except Exception:  # noqa: BLE001
         log.debug("ChannelChatBridge: reply language not detected", exc_info=True)
         return fallback
@@ -509,7 +511,7 @@ def _sender_language(msg: ChannelMessage) -> str:
     told = _metadata_value(msg.metadata, "telegram_language") or _metadata_value(
         msg.metadata, "slack_language"
     )
-    code = told.lower().split("-")[0]
+    code = told.strip().lower().replace("_", "-").split("-", 1)[0]
     return code if code in _LANGS else "en"
 
 

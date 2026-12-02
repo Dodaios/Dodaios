@@ -115,11 +115,27 @@ def _folder_for(surface: str, raw: str | None) -> str | None:
     return None if kit_for(surface).plain else _r._validate_cwd(raw)
 
 
-def _validate_computer(raw: str | None, surface: str) -> str:
-    """A thread's placement: "" (this computer) or a configured computer's id."""
+def _validate_computer(raw: str | None, surface: str, *, runner: str = "") -> str:
+    """A thread's placement: "" (this computer), "cloud[:env]", or a computer id."""
     value = (raw or "").strip()
     if not value:
         return ""
+    from dodaios.agent_chat.runner_cli.cloud import (
+        cloud_env_from_target,
+        is_cloud_target,
+        make_cloud_target,
+        supports_cloud,
+    )
+
+    if is_cloud_target(value):
+        if surface != "agent":
+            raise HTTPException(400, "Only coding threads can run in provider cloud")
+        if runner and not supports_cloud(runner):
+            raise HTTPException(400, "This coding agent does not support provider cloud")
+        try:
+            return make_cloud_target(cloud_env_from_target(value))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     if surface != "agent":
         raise HTTPException(400, "Only coding threads can run on another computer")
     from dodaios.computers.service import get_service

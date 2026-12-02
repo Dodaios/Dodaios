@@ -21,7 +21,6 @@ from dodaios.society.coding_threads import (
     MAX_WAKES,
     CodingThreads,
     CodingThreadTool,
-    match_model,
     match_provider,
     open_plan,
     open_question,
@@ -92,11 +91,19 @@ class Society:
 
 @pytest.fixture
 async def society(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from unittest.mock import AsyncMock
+
+    from dodaios.agent_chat import launch_models
+    from dodaios.agent_chat import service as chat_service
+
+    monkeypatch.setattr(launch_models, "live_catalog", AsyncMock(return_value={}))
+    monkeypatch.setattr(launch_models, "check_launch_login", lambda row: None)
+    monkeypatch.setattr(chat_service, "_claude_cli_installed", lambda: True)
     monkeypatch.setattr(coding_threads, "SETTLE_S", 0.01)
     monkeypatch.setattr(coding_threads, "RETRY_S", 0.02)
 
     async def installed() -> dict[str, bool]:
-        return {}
+        return {"claude": True, "codex": True}
 
     projects: list[str] = []
     monkeypatch.setattr(coding_threads, "_installed_clis", installed)
@@ -189,6 +196,45 @@ async def test_a_finished_thread_wakes_its_owner_with_the_answer(
     assert "[coding thread update]" in owner_prompts[0]
     incoming = [e for e in rt.service.store.list_events(rt.owner) if e["kind"] == "agent_message"]
     assert incoming[-1]["payload"]["text"].startswith("Claude Code finished")
+
+
+async def test_open_send_and_read_distinguish_accepted_from_runner_rejection(
+    society: Society, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    rt = society
+    release = asyncio.Event()
+    reason = "The selected model is not supported on this account."
+    send = rt.service.send
+
+    async def submit(session_id, text, *args, **kwargs):
+        if session_id != rt.owner:
+            async def reject(handle, prompt):
+                await release.wait()
+                raise ValueError(reason)
+
+            kwargs["control_runner"] = reject
+        turn_id = await send(session_id, text, *args, **kwargs)
+        if session_id != rt.owner and release.is_set():
+            await rt.service._running[session_id].task
+        return turn_id
+
+    monkeypatch.setattr(rt.service, "send", submit)
+    opened = await tool(rt).execute({
+        "action": "open", "agent": "Claude Code", "folder": str(tmp_path), "prompt": "Run checks",
+    }, None)
+    thread = opened.output["thread_id"]
+    try:
+        assert opened.output["delivery"] == "accepted"
+        assert opened.output["status"] == "starting" and not opened.output["running"]
+    finally:
+        release.set()
+        await settle(rt, thread)
+    read = await tool(rt).execute({"action": "read", "thread_id": thread}, None)
+    assert read.success and read.output["status"] == "failed" and reason in read.output["error"]
+    sent = await tool(rt).execute({"action": "send", "thread_id": thread, "prompt": "Retry"}, None)
+    assert not sent.success and reason in sent.error
+    assert sent.output["delivery"] == "accepted" and sent.output["status"] == "failed"
+    await settle(rt, thread)
 
 
 async def test_a_turn_the_person_typed_does_not_wake_the_agent(
@@ -376,12 +422,10 @@ async def test_threads_run_with_full_access_and_open_without_a_card():
     assert t.risk_tier_for_args({"action": "read"}) == "safe"
 
 
-async def test_names_resolve_to_rows_and_models():
+async def test_names_resolve_to_rows():
     row = match_provider("Claude Code")
     assert row is not None and row.id == "claude-api"
     assert match_provider("codex").id == "openai-codex"
-    assert match_model(row, "Opus 5.5") == "claude-opus-5-5"
-    assert match_model(row, "some-future-model") == "some-future-model"
 
 
 async def test_files_refuse_a_folder_that_is_no_project(

@@ -47,8 +47,18 @@ import {
 import { SECTION_LABELS, type SectionId } from "@/store/events";
 import type { HomeSurface } from "@/lib/homeSurface";
 
+import { uiDictionary } from "@/i18n";
+
 type LocaleTree = Record<string, unknown>;
-const LOCALES: readonly LocaleTree[] = [en, de, es];
+function activeLocales(): readonly LocaleTree[] {
+  const list: LocaleTree[] = [en, de, es];
+  const pt = uiDictionary("pt");
+  if (pt !== en) list.push(pt);
+  const zh = uiDictionary("zh");
+  if (zh !== en) list.push(zh);
+  return list;
+}
+const HAS_CJK = /\p{Script=Han}/u;
 
 export interface QuickSwitchEntry {
   /** Stable React key and test id. */
@@ -216,9 +226,9 @@ function atPath(tree: LocaleTree, path: string): unknown {
 
 /** Every word this entry answers to, normalized, across all locales. */
 export function entryTerms(item: QuickSwitchEntry, activeLabel: string): string[] {
-  const localized = LOCALES.map((tree) => atPath(tree, item.labelKey)).filter(
-    (value): value is string => typeof value === "string",
-  );
+  const localized = activeLocales()
+    .map((tree) => atPath(tree, item.labelKey))
+    .filter((value): value is string => typeof value === "string");
   const terms = [activeLabel, item.fallbackLabel, SECTION_LABELS[item.section], ...localized, ...item.aliases];
   return [...new Set(terms.map(normalizeQuery).filter(Boolean))];
 }
@@ -246,8 +256,8 @@ export function scoreTerm(term: string, needle: string): number {
   if (term.startsWith(needle)) return 80;
   if (term.split(/[\s\-_.&/]+/).some((word) => word.startsWith(needle))) return 60;
   if (initialsMatch(term, needle)) return 50;
-  // Mid-word hits only from four letters on: "ide" must not find "providers".
-  if (needle.length >= 4 && term.includes(needle)) return 40;
+  // Mid-word hits only from four letters on (or 2+ CJK characters): "ide" must not find "providers".
+  if ((needle.length >= 4 || (HAS_CJK.test(needle) && needle.length >= 2)) && term.includes(needle)) return 40;
   return 0;
 }
 
@@ -303,14 +313,14 @@ export function rankQuickSwitch(
 ): RankedEntry[] {
   const needle = normalizeQuery(query);
   if (!needle) return [];
+  const allowCrossLocale = needle.length > SHORT_QUERY || HAS_CJK.test(needle);
   const rows: (RankedEntry & { score: number })[] = [];
   for (const item of entries) {
     const label = labelFor(item);
     const prefix = labelStartsWith(label, needle);
-    const score =
-      needle.length > SHORT_QUERY
-        ? Math.max(0, ...entryTerms(item, label).map((term) => scoreTerm(term, needle)))
-        : 0;
+    const score = allowCrossLocale
+      ? Math.max(0, ...entryTerms(item, label).map((term) => scoreTerm(term, needle)))
+      : 0;
     if (prefix || score > 0) rows.push({ entry: item, label, prefix, score });
   }
   // Rows reached through another name (a German query for Settings) rank by how
@@ -340,9 +350,10 @@ export function strongSettingsMatches<T extends { label: string; detail?: string
 ): T[] {
   const needle = normalizeQuery(query);
   if (!needle) return [];
+  const allowDeep = needle.length > SHORT_QUERY || HAS_CJK.test(needle);
   return matches
     .filter((match) =>
-      needle.length <= SHORT_QUERY
+      !allowDeep
         ? labelStartsWith(match.label, needle)
         : [match.label, match.detail ?? ""].some((text) => scoreTerm(normalizeQuery(text), needle) >= 60),
     )

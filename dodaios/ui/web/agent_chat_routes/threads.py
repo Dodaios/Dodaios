@@ -229,6 +229,30 @@ async def get_context_window(
     }
 
 
+def _apply_computer_patch(
+    svc: Any,
+    session_id: str,
+    current: Any,
+    computer_id: str | None,
+    runner: str,
+    fields: dict[str, Any],
+) -> None:
+    """Validate and apply a thread's machine/cloud placement change."""
+    if computer_id is not None:
+        new_computer = _r._validate_computer(computer_id, current.surface, runner=runner)
+        if new_computer != current.computer_id:
+            if svc.is_running(session_id):
+                raise HTTPException(409, "Stop the running turn before moving the thread")
+            fields["computer_id"] = new_computer
+            fields["vendor_session"] = ""
+        return
+    from dodaios.agent_chat.runner_cli.cloud import is_cloud_target, supports_cloud
+
+    if is_cloud_target(current.computer_id) and not supports_cloud(runner):
+        fields["computer_id"] = ""
+        fields["vendor_session"] = ""
+
+
 @router.patch("/sessions/{session_id}")
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
@@ -270,19 +294,12 @@ async def patch_session(
             # A CLI keeps its conversations per folder: the old id cannot be
             # resumed from the new one.
             fields["vendor_session"] = ""
-    if body.computer_id is not None:
-        new_computer = _r._validate_computer(body.computer_id, current.surface)
-        if new_computer != current.computer_id:
-            if svc.is_running(session_id):
-                raise HTTPException(409, "Stop the running turn before moving the thread")
-            fields["computer_id"] = new_computer
-            # The CLI's conversation lives on the old computer.
-            fields["vendor_session"] = ""
     runner = _r.resolve_runner(
         fields.get("provider") or current.provider,
         surface=current.surface,
         runtime=str(getattr(current, "runtime", "") or ""),
     )
+    _apply_computer_patch(svc, session_id, current, body.computer_id, runner, fields)
     ladder = ladder_key(current.surface, runner)
     if body.permission_mode is not None:
         if not is_permission_mode(ladder, body.permission_mode):
