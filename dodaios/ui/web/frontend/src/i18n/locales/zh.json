@@ -1,8 +1,8 @@
 {
   "antigravity_voice": {
-    "title": "通过 Google 订阅使用 Gemini Live",
-    "description": "Antigravity 智能体使用这台电脑的麦克风和扬声器。关闭此标签页将结束通话。",
-    "start": "与 Antigravity 交谈",
+    "title": "Google 账号",
+    "description": "此订阅通过 Google 官方客户端发起语音通话。Dodaios 的常规通话使用已保存的提供方。",
+    "start": "打开 Gemini Live",
     "stop": "结束通话",
     "checking": "正在检查 Google 订阅并开启语音模式…",
     "active": "Antigravity 正在聆听。",

@@ -1,8 +1,8 @@
 {
   "antigravity_voice": {
-    "title": "Gemini Live con tu suscripción de Google",
-    "description": "El agente de Antigravity usa el micrófono y los altavoces de este equipo. Si cierras esta pestaña, la llamada termina.",
-    "start": "Hablar con Antigravity",
+    "title": "Cuenta de Google",
+    "description": "Esta suscripción abre una conversación de voz en el cliente oficial de Google. Las llamadas habituales de Dodaios usan el proveedor guardado.",
+    "start": "Abrir Gemini Live",
     "stop": "Finalizar llamada",
     "checking": "Comprobando la suscripción de Google y abriendo el modo de voz…",
     "active": "Antigravity está escuchando.",

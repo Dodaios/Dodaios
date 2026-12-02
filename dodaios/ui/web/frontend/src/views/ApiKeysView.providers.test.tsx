@@ -164,6 +164,22 @@ beforeEach(() => {
 });
 
 describe("ApiKeysView — Live calls", () => {
+  it("keeps the Google subscription and API key inside Gemini's Access row", async () => {
+    renderPage();
+    const voice = await screen.findByTestId("apikeys-voice");
+    const chooser = await within(voice).findByTestId("gemini-live-access");
+    expect(within(chooser).getByRole("radio", { name: "API key" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(chooser).getByRole("radio", { name: "Subscription" }));
+    expect(within(voice).queryByText("Talk with Antigravity")).toBeNull();
+    expect(within(voice).queryByRole("button", { name: /^Test$/i })).toBeNull();
+    expect(within(voice).queryByRole("button", { name: /^Set active$/i })).toBeNull();
+    expect(calls.filter((c) => c.url === "/api/realtime/switch")).toHaveLength(0);
+    fireEvent.click(within(voice).getByTestId("live-model-picker"));
+    fireEvent.click(await screen.findByRole("option", { name: "GPT-Live" }));
+    expect(within(voice).queryByTestId("gemini-live-access")).toBeNull();
+    expect(within(voice).queryByText("Talk with Antigravity")).toBeNull();
+  });
+
   it("opens on live calls with the GPT-Live pane and one OpenAI key row", async () => {
     renderPage();
     const voice = await screen.findByTestId("apikeys-voice");

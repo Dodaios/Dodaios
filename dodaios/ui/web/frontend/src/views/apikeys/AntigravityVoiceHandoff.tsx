@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { mintWsTicket } from "@/lib/ws";
-import { SettingsGroup, SettingsRow } from "./settingsUi";
+import { SettingsRow } from "./settingsUi";
 
 const states = [
   "checking", "active", "ended", "busy", "sign_in", "plan_required",
@@ -65,23 +65,21 @@ export function AntigravityVoiceHandoff() {
   }
 
   return (
-    <SettingsGroup>
-      <SettingsRow
-        title={t("antigravity_voice.title")}
-        description={t("antigravity_voice.description")}
-        status={status !== "idle" && <span role="status">{t(`antigravity_voice.${status}`)}</span>}
-        control={
-          <Button variant="outline" onClick={running ? () => { close(); setStatus("ended"); } : start}>
-            {t(running ? "antigravity_voice.stop" : "antigravity_voice.start")}
-          </Button>
-        }
-      >
-        {(status === "missing_cli" || status === "update_cli") && (
-          <a className="text-sm underline" href="https://antigravity.google/download" target="_blank" rel="noreferrer">
-            {t("antigravity_voice.download")}
-          </a>
-        )}
-      </SettingsRow>
-    </SettingsGroup>
+    <SettingsRow
+      title={t("antigravity_voice.title")}
+      description={t("antigravity_voice.description")}
+      status={status !== "idle" && <span role="status">{t(`antigravity_voice.${status}`)}</span>}
+      control={
+        <Button variant="outline" onClick={running ? () => { close(); setStatus("ended"); } : start}>
+          {t(running ? "antigravity_voice.stop" : "antigravity_voice.start")}
+        </Button>
+      }
+    >
+      {(status === "missing_cli" || status === "update_cli") && (
+        <a className="text-sm underline" href="https://antigravity.google/download" target="_blank" rel="noreferrer">
+          {t("antigravity_voice.download")}
+        </a>
+      )}
+    </SettingsRow>
   );
 }
