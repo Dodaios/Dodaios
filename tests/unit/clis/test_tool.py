@@ -269,3 +269,18 @@ def test_jarvisctl_tool_description_carries_the_command_index(tmp_path: Path) ->
 
     other, _ = _make_tool(tmp_path)
     assert "Command index" not in other.description
+
+
+@pytest.mark.asyncio
+async def test_execute_marks_the_assistant_as_the_caller(tmp_path: Path) -> None:
+    """The app's own CLI reads the mark and refuses what the app keeps from the assistant."""
+    from dodaios.cli_ctl.client import ASSISTANT, ASSISTANT_CALLER_ENV
+
+    tool, _ = _make_tool(tmp_path)
+    cmd = _script_command(
+        tmp_path, f"import os; print(os.environ.get({ASSISTANT_CALLER_ENV!r}, 'UNSET'))"
+    )
+    result = await tool.execute({"command": cmd}, _ctx())
+    assert result.success is True
+    assert result.output["stdout"].strip() == ASSISTANT
+

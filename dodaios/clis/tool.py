@@ -17,6 +17,7 @@ import sys
 import time
 from typing import Any
 
+from dodaios.cli_ctl.client import ASSISTANT, ASSISTANT_CALLER_ENV
 from dodaios.clis.auth import CliAuthManager
 from dodaios.clis.spec import CliSpec
 from dodaios.clis.usage_log import UsageLog
@@ -161,6 +162,9 @@ class CliTool:
         # "Would you like to enable and retry (y/N)?") fails fast with a real
         # stderr instead of hanging on stdin (live repro 2026-06-17).
         env.update(_noninteractive_env_for(self._spec.binary_name))
+        # The app's own CLI then refuses what the app keeps from the assistant (the
+        # control key it holds would let such a call through). Harmless for others.
+        env[ASSISTANT_CALLER_ENV] = ASSISTANT
 
         started_ms = int(time.time() * 1000)
         row_id = self._usage.record_start(
