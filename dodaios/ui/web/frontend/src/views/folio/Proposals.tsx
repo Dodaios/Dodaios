@@ -167,6 +167,11 @@ export function ProposalCard({
                   {fill(t("folio.proposal.above"), { now: project.level.now })}
                 </p>
               )}
+              {proposal.rested && (
+                <p className="text-sm text-muted-foreground" data-testid="folio-proposal-rested">
+                  {t("folio.proposal.rested")}
+                </p>
+              )}
               {!waits && (
                 <p className="text-sm text-muted-foreground" data-testid="folio-starts-itself">
                   {t("folio.proposal.auto")}

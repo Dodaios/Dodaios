@@ -6,10 +6,12 @@
 import type {
   FolioCheck,
   FolioDiff,
+  FolioGoal,
   FolioLesson,
   FolioOverview,
   FolioProject,
   FolioProposal,
+  FolioRecord,
   FolioRun,
 } from "@/lib/folioApi";
 
@@ -48,6 +50,8 @@ export function readingOverview(): FolioOverview {
     runs: [],
     checks: [],
     lessons: [],
+    record: [],
+    goals: [],
   };
 }
 
@@ -94,6 +98,8 @@ export function firstVisitOverview(): FolioOverview {
     runs: [],
     checks: [],
     lessons: [],
+    record: [],
+    goals: [],
   };
 }
 
@@ -104,6 +110,7 @@ function proposals(now: number): FolioProposal[] {
     measure: "",
     objection: "",
     evidence: [] as string[],
+    rested: false,
     note: "",
     run: "",
   };
@@ -428,6 +435,117 @@ function lessons(now: number): FolioLesson[] {
 }
 
 /**
+ * What the assistant counted about its own work: one kind of work with enough
+ * runs to compare, one with too few, and a source that rests.
+ */
+function record(now: number): FolioRecord[] {
+  return [
+    {
+      project: "harbor-notes",
+      cells: [
+        {
+          source: "scout",
+          kind: "fix",
+          level: 1,
+          settled: 8,
+          clean: 5,
+          corrected: 2,
+          closed: 0,
+          failed: 0,
+          declined: 1,
+          nudges: 1,
+          mastered: false,
+          progress: { verdict: "better", settled: 8, needed: 8, recent: { clean: 3, of: 4 }, before: { clean: 2, of: 4 } },
+        },
+        {
+          source: "scout",
+          kind: "prototype",
+          level: 3,
+          settled: 1,
+          clean: 0,
+          corrected: 0,
+          closed: 0,
+          failed: 1,
+          declined: 0,
+          nudges: 3,
+          mastered: false,
+          progress: { verdict: "too_few", settled: 1, needed: 8, recent: null, before: null },
+        },
+      ],
+      sources: [
+        {
+          source: "idea",
+          proposed: 4,
+          started: 1,
+          declined: 0,
+          discarded: 3,
+          merged: 0,
+          rest: { since_ms: now - 2 * DAY, until_ms: now + 12 * DAY, declined: 0, discarded: 3 },
+        },
+        { source: "scout", proposed: 6, started: 5, declined: 1, discarded: 0, merged: 4, rest: null },
+      ],
+    },
+    { project: "tide-table", cells: [], sources: [] },
+  ];
+}
+
+/** The goals it set itself: two open, one met and one missed in the history. */
+function goals(now: number): FolioGoal[] {
+  const base = { project: "harbor-notes", unit: "runs" as const, state: "open" as const, settled_ms: 0 };
+  return [
+    {
+      ...base,
+      id: "g-level",
+      kind: "level",
+      subject: "2",
+      target: 3,
+      span: 5,
+      baseline: { counted: 5, value: 2 },
+      progress: { counted: 2, value: 1 },
+      opened_ms: now - 3 * DAY,
+    },
+    {
+      ...base,
+      id: "g-source",
+      kind: "source",
+      subject: "idea",
+      target: 1,
+      span: 4,
+      unit: "proposals",
+      baseline: { counted: 4, value: 3 },
+      progress: { counted: 1, value: 1 },
+      opened_ms: now - 2 * DAY,
+    },
+    {
+      ...base,
+      id: "g-nudges",
+      kind: "nudges",
+      subject: "",
+      target: 1,
+      span: 5,
+      baseline: { counted: 5, value: 3 },
+      state: "met",
+      progress: { counted: 5, value: 1 },
+      opened_ms: now - 9 * DAY,
+      settled_ms: now - 4 * DAY,
+    },
+    {
+      ...base,
+      id: "g-first",
+      kind: "level",
+      subject: "1",
+      target: 3,
+      span: 5,
+      baseline: { counted: 0, value: 0 },
+      state: "missed",
+      progress: { counted: 5, value: 2 },
+      opened_ms: now - 20 * DAY,
+      settled_ms: now - 10 * DAY,
+    },
+  ];
+}
+
+/**
  * A page in use: a GitHub project in mode 1 with three waiting proposals (one
  * an exploration with hypothesis, measure and objection), one run in work, one
  * in review, a merged and a failed run; and a local project with a run in review.
@@ -469,6 +587,8 @@ export function workingOverview(now = Date.now()): FolioOverview {
     runs: runs(now),
     checks: CHECKS,
     lessons: lessons(now),
+    record: record(now),
+    goals: goals(now),
   };
 }
 

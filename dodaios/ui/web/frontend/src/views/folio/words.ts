@@ -2,7 +2,7 @@
  * Folio's small wording helpers: a backend word turned into the page's word,
  * and the two ways the page writes a moment in time.
  */
-import type { FolioOverview, FolioProject, FolioProposal, FolioRun } from "@/lib/folioApi";
+import type { FolioGoal, FolioOverview, FolioProject, FolioProposal, FolioRecord, FolioRun } from "@/lib/folioApi";
 
 export type Translate = (key: string) => string;
 
@@ -45,12 +45,16 @@ export interface ProjectPage {
   /** Proposals that ended without ever becoming a run. */
   dropped: FolioProposal[];
   titles: ReadonlyMap<string, string>;
+  /** The goals the assistant set itself here, open and settled. */
+  goals: FolioGoal[];
+  /** What it knows about its own work here; undefined when the backend sent none. */
+  record: FolioRecord | undefined;
 }
 
 export function projectPage(data: FolioOverview, project: FolioProject): ProjectPage {
   const proposals = data.proposals.filter((p) => p.project === project.key);
   const runs = data.runs.filter((r) => r.project === project.key);
-  const ended = ["merged", "closed", "failed", "stopped"];
+  const ended = ["merged", "closed", "failed", "declined", "stopped"];
   return {
     project,
     proposals: proposals
@@ -61,6 +65,8 @@ export function projectPage(data: FolioOverview, project: FolioProject): Project
     settled: runs.filter((r) => ended.includes(r.state)).sort((a, b) => b.updated_ms - a.updated_ms),
     dropped: proposals.filter((p) => ["rejected", "discarded", "failed", "closed"].includes(p.state) && !p.run),
     titles: new Map(data.proposals.map((p) => [p.id, p.title])),
+    goals: data.goals.filter((goal) => goal.project === project.key),
+    record: data.record.find((known) => known.project === project.key),
   };
 }
 

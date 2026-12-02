@@ -1,15 +1,9 @@
 """Brain health checker for the bootstrap sequence (Phase 5, CL-4).
 
 Probes a brain provider with a minimal "hi" call and measures the time until
-the first BrainDelta. Uses the Brain protocol (`async complete`) so that every
-entry-point-registered provider (Claude, Gemini, OpenAI, …) can be validated
-identically.
-
-No auto-downgrade: the Q1 decision in the plan (§9) requires that aggressive
-models such as `gemini-3.1-pro` / `gpt-5.5` are only used when they actually
-exist. The caller (usually `factory._phase2_full_brain`) decides what to do
-with a negative probe result — typically a bootstrap abort with an explicit
-message. This class only returns the measurement data.
+the first BrainDelta or, for an explicit local test, the complete reply.
+Every provider is checked through the Brain protocol. The caller decides
+what to do with the result.
 """
 from __future__ import annotations
 
@@ -23,6 +17,7 @@ from dodaios.core.protocols import BrainMessage, BrainRequest
 if TYPE_CHECKING:
     from dodaios.brain.provider_registry import BrainProviderRegistry
     from dodaios.core.config import BrainTierConfig
+    from dodaios.core.protocols import Brain
 
 
 class BrainConfigError(Exception):
@@ -62,8 +57,9 @@ class BrainHealthChecker:
         model: str,
         *,
         timeout_s: float = 5.0,
+        verify_reply: bool = False,
     ) -> HealthResult:
-        """Calls the provider with a 1-token prompt and measures latency."""
+        """Measure a minimal call, optionally validating its complete text reply."""
         start = time.perf_counter()
         try:
             # Off the loop. Instantiating means the registry's entry-point
@@ -84,10 +80,8 @@ class BrainHealthChecker:
             )
 
         try:
-            await asyncio.wait_for(
-                self._drain_first_delta(brain),
-                timeout=timeout_s,
-            )
+            probe = self._verify_reply(brain) if verify_reply else self._drain_first_delta(brain)
+            await asyncio.wait_for(probe, timeout=timeout_s)
         except TimeoutError:
             duration_ms = (time.perf_counter() - start) * 1000.0
             return HealthResult(
@@ -135,3 +129,12 @@ class BrainHealthChecker:
         stream = brain.complete(_PROBE_REQUEST)  # type: ignore[attr-defined]
         async for _delta in stream:
             break
+
+    @staticmethod
+    async def _verify_reply(brain: Brain) -> None:
+        """Observe late stream failures and require user-visible text."""
+        has_text = False
+        async for delta in brain.complete(_PROBE_REQUEST):
+            has_text = has_text or bool((delta.content or "").strip())
+        if not has_text:
+            raise RuntimeError("The model finished without a text reply.")

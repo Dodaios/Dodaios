@@ -66,7 +66,7 @@ function backend() {
       state.proposals.unshift({
         id: "p-own", project: String(body?.project), source: "person", kind: "feature", title: String(body?.title), why: "",
         prompt: String(body?.prompt), hypothesis: "", measure: "", objection: "", size: "small", level: 1, evidence: [],
-        state: "proposed", needs_seal: true, note: "", run: "", created_ms: Date.now(), updated_ms: Date.now(),
+        state: "proposed", needs_seal: true, rested: false, note: "", run: "", created_ms: Date.now(), updated_ms: Date.now(),
       });
       return json(state.proposals[0]);
     }
@@ -558,6 +558,32 @@ describe("the chronicle, the checks and the lessons", () => {
     expect(entries[1].textContent).toContain("failed");
   });
 
+  it("shows a run the agent declined as a result of its own, not struck through like a failure", async () => {
+    const failed = state.runs.find((run) => run.id === "r-cache")!;
+    const tried = state.proposals.find((proposal) => proposal.id === "p-cache")!;
+    state.runs.push({
+      ...failed,
+      id: "r-notes",
+      proposal: "p-notes",
+      state: "declined",
+      stage: "done",
+      note: "The file holds these words as search patterns of a stub detector, not as open notes.",
+      updated_ms: Date.now() - 60_000,
+    });
+    state.proposals.push({ ...tried, id: "p-notes", title: "Work through the 4 open notes in checks.py", state: "declined", run: "r-notes" });
+    renderView();
+    const entries = within(await screen.findByTestId("folio-chronicle")).getAllByTestId("folio-chronicle-entry");
+    expect(entries.map((entry) => entry.dataset.outcome)).toEqual(["declined", "merged", "failed", "discarded"]);
+    const declined = entries[0];
+    expect(declined.querySelector("s")).toBeNull();
+    expect(declined.textContent).toContain("Work through the 4 open notes in checks.py");
+    expect(declined.textContent).toContain("declined by the agent");
+    expect(within(declined).getByTestId("folio-chronicle-declined").textContent).toBe("The agent changed nothing and said why:");
+    expect(declined.textContent).toContain("search patterns of a stub detector, not as open notes.");
+    // A failure beside it is still struck through.
+    expect(entries[2].querySelector("s")?.textContent).toBe("Cache the rendered preview");
+  });
+
   it("lists the reusable checks with their tally, and the lessons", async () => {
     renderView();
     const section = await screen.findByTestId("folio-checks");
@@ -569,6 +595,130 @@ describe("the chronicle, the checks and the lessons", () => {
     expect(within(checks[0]).getByTestId("folio-check-tally").textContent).toBe("passed 6, failed 1");
     expect(checks[1].dataset.state).toBe("archived");
     expect(within(section).getAllByTestId("folio-lesson")).toHaveLength(2);
+  });
+});
+
+describe("the goals it set itself and what it knows about its work", () => {
+  it("shows each goal as a sentence with its baseline, its progress in counts and its result", async () => {
+    renderView();
+    const section = await screen.findByTestId("folio-goals");
+    expect(within(section).getByRole("heading", { name: "Goals Nova set itself" })).toBeTruthy();
+    const goals = within(section).getAllByTestId("folio-goal");
+    // The open goals first, then the settled ones, the newest first.
+    expect(goals.map((goal) => `${goal.dataset.goal}:${goal.dataset.state}`)).toEqual([
+      "g-source:open",
+      "g-level:open",
+      "g-nudges:met",
+      "g-first:missed",
+    ]);
+    const [source, level, nudges, first] = goals;
+    expect(level.textContent).toContain("Reach level 3");
+    expect(level.textContent).toContain("At least 3 of the next 5 level-2 runs are merged unchanged.");
+    expect(within(level).getByTestId("folio-goal-progress").textContent).toBe("2 of 5 runs so far, 1 of them merged unchanged.");
+    expect(within(level).getByTestId("folio-goal-baseline").textContent).toBe(
+      "When it was set: 2 of the last 5 level-2 runs merged unchanged.",
+    );
+    expect(within(level).getByTestId("folio-goal-state").textContent).toBe("open");
+
+    expect(source.textContent).toContain("Propose better work");
+    expect(source.textContent).toContain("At most 1 of the next 4 proposals from this source (an idea of Nova) are declined or discarded.");
+    expect(within(source).getByTestId("folio-goal-progress").textContent).toBe("1 of 4 proposals so far, 1 of them declined or discarded.");
+    expect(within(source).getByTestId("folio-goal-baseline").textContent).toBe(
+      "When it was set: 3 of its last 4 proposals declined or discarded.",
+    );
+
+    // A settled goal stays, with the numbers it was judged by.
+    expect(nudges.textContent).toContain("Need fewer follow-up orders");
+    expect(within(nudges).getByTestId("folio-goal-state").textContent).toBe("met");
+    expect(within(nudges).getByTestId("folio-goal-progress").textContent).toBe("The median over 5 runs was 1.");
+    expect(within(nudges).getByTestId("folio-goal-baseline").textContent).toBe("When it was set: a median of 3 over the last 5 runs.");
+    expect(within(first).getByTestId("folio-goal-state").textContent).toBe("missed");
+    expect(within(first).getByTestId("folio-goal-progress").textContent).toBe("2 of 5 runs were merged unchanged.");
+    expect(within(first).getByTestId("folio-goal-baseline").textContent).toBe("When it was set, no such run had finished here.");
+    expect(section.textContent).not.toContain("%");
+  });
+
+  it("says a median over no run only as how many runs are in", async () => {
+    const open = state.goals.find((goal) => goal.id === "g-nudges")!;
+    Object.assign(open, { state: "open", settled_ms: 0, progress: { counted: 0, value: 0 } });
+    renderView();
+    const goal = (await screen.findAllByTestId("folio-goal")).find((entry) => entry.dataset.goal === "g-nudges")!;
+    expect(within(goal).getByTestId("folio-goal-progress").textContent).toBe("0 of 5 runs so far.");
+    open.progress = { counted: 2, value: 1.5 };
+    await client.invalidateQueries({ queryKey: folioKeys.all });
+    await waitFor(() =>
+      expect(within(goal).getByTestId("folio-goal-progress").textContent).toBe("2 of 5 runs so far, with a median of 1.5."),
+    );
+  });
+
+  it("counts how the runs of each kind of work ended, and says the learning progress in counts", async () => {
+    renderView();
+    const section = await screen.findByTestId("folio-record");
+    expect(within(section).getByRole("heading", { name: "What it knows about its work" })).toBeTruthy();
+    const cells = within(section).getAllByTestId("folio-cell");
+    expect(cells).toHaveLength(2);
+    expect(cells[0].textContent).toContain("Fix");
+    expect(cells[0].textContent).toContain("level 1 work");
+    expect(cells[0].textContent).toContain("found while reading the code");
+    expect(within(cells[0]).getByTestId("folio-cell-counts").textContent).toBe(
+      "8 runs: 5 merged unchanged, 2 merged after you changed it, 1 declined by the agent",
+    );
+    expect(within(cells[0]).getByTestId("folio-cell-progress").textContent).toBe(
+      "Getting better: 3 of the last 4 runs merged unchanged, 2 of the 4 before.",
+    );
+    expect(cells[0].textContent).toContain("follow-up orders per run, median: 1");
+    // With too few runs the page says so, with the number of runs, and claims nothing.
+    expect(within(cells[1]).getByTestId("folio-cell-counts").textContent).toBe("1 run: 1 failed");
+    const few = within(cells[1]).getByTestId("folio-cell-progress");
+    expect(few.dataset.verdict).toBe("too_few");
+    expect(few.textContent).toBe("Too few runs to say whether it is getting better: 1 of the 8 needed.");
+    expect(within(section).queryByTestId("folio-cell-mastered")).toBeNull();
+    expect(section.textContent).not.toContain("%");
+  });
+
+  it("says that a source rests, since when and why, with the counts", async () => {
+    renderView();
+    const section = await screen.findByTestId("folio-record");
+    const sources = within(section).getAllByTestId("folio-source");
+    expect(sources.map((source) => `${source.dataset.source}:${source.dataset.rested}`)).toEqual(["idea:true", "scout:false"]);
+    const counts = within(sources[0]).getByTestId("folio-source-counts").textContent;
+    for (const part of ["started: 1", "declined by the agent: 0", "discarded by you: 3", "merged: 0"]) {
+      expect(counts).toContain(part);
+    }
+    const rest = within(sources[0]).getByTestId("folio-rest");
+    expect(rest.getAttribute("role")).toBe("status");
+    expect(rest.textContent).toContain("Resting since ");
+    expect(rest.textContent).toContain("its last 3 proposals were declined or discarded (declined: 0, discarded: 3)");
+    expect(rest.textContent).toContain("Nova starts none of its proposals by itself. You can still approve them.");
+    expect(within(sources[1]).queryByTestId("folio-rest")).toBeNull();
+  });
+
+  it("a proposal from a rested source says so and can still be approved", async () => {
+    state.projects[0].mode = 2;
+    const mic = state.proposals.find((proposal) => proposal.id === "p-mic")!;
+    mic.rested = true;
+    renderView();
+    const section = await screen.findByTestId("folio-proposals");
+    const leaf = within(section).getAllByTestId("folio-proposal").find((entry) => entry.dataset.proposal === "p-mic")!;
+    expect(within(leaf).getByTestId("folio-proposal-rested").textContent).toContain("Its source is resting");
+    expect(within(leaf).getByTestId("folio-seal")).toBeTruthy();
+    expect(within(leaf).queryByTestId("folio-starts-itself")).toBeNull();
+  });
+
+  it("marks a kind of work it masters", async () => {
+    Object.assign(state.record[0].cells[0], { mastered: true });
+    renderView();
+    const cell = (await screen.findAllByTestId("folio-cell"))[0];
+    expect(within(cell).getByTestId("folio-cell-mastered").textContent).toBe("mastered");
+  });
+
+  it("a project without a settled run says that there is nothing to count yet", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
+    expect(screen.getByTestId("folio-goals-empty").textContent).toContain("No goal yet.");
+    expect(screen.getByTestId("folio-record-empty").textContent).toContain("No run has come to an end here yet");
+    expect(screen.getByTestId("folio-sources-empty")).toBeTruthy();
   });
 });
 
@@ -629,8 +779,12 @@ describe("every word on the page is a word", () => {
     state.runs = [];
     state.checks = [];
     state.lessons = [];
+    state.record = [];
+    state.goals = [];
     renderView();
     await screen.findByTestId("folio-project");
+    expect(screen.getByTestId("folio-goals-empty")).toBeTruthy();
+    expect(screen.getByTestId("folio-record-empty")).toBeTruthy();
     expect(screen.getByTestId("folio-review-empty").textContent).toContain("merged by itself");
     expect(screen.getByTestId("folio-building-empty").textContent).toContain("Everything is paused.");
     expect(screen.getByTestId("folio-proposals-empty").textContent).toContain("as soon as work can run here again");
@@ -638,6 +792,55 @@ describe("every word on the page is a word", () => {
     expect(screen.getByTestId("folio-checks-empty")).toBeTruthy();
     expect(screen.getByTestId("folio-lessons-empty")).toBeTruthy();
     expect(rawKeys()).toEqual([]);
+  });
+
+  it("for every goal, every way a run can end and every learning verdict", async () => {
+    const [cell] = state.record[0].cells;
+    const [goal] = state.goals;
+    const spans = { recent: { clean: 2, of: 4 }, before: { clean: 2, of: 4 } };
+    state.record[0].cells = (["too_few", "better", "worse", "same"] as const).map((verdict, index) => ({
+      ...cell,
+      level: ((index % 4) + 1) as 1 | 2 | 3 | 4,
+      settled: 15,
+      clean: 3,
+      corrected: 3,
+      closed: 3,
+      failed: 3,
+      declined: 3,
+      nudges: 2.5,
+      mastered: index === 0,
+      progress: verdict === "too_few" ? { ...cell.progress, verdict, recent: null, before: null } : { ...cell.progress, verdict, ...spans },
+    }));
+    state.record[0].sources = (["issue", "scout", "idea", "person", "signal"] as const).map((source) => ({
+      ...state.record[0].sources[0],
+      source,
+    }));
+    state.goals = (["level", "source", "nudges"] as const).flatMap((kind) =>
+      (["open", "met", "missed"] as const).flatMap((goalState) =>
+        [0, 3].map((counted) => ({
+          ...goal,
+          id: `g-${kind}-${goalState}-${counted}`,
+          kind,
+          subject: kind === "source" ? "signal" : kind === "level" ? "3" : "",
+          state: goalState,
+          baseline: { counted, value: 1 },
+          progress: { counted, value: 1.5 },
+          settled_ms: goalState === "open" ? 0 : goal.opened_ms + 1000,
+        })),
+      ),
+    );
+    renderView();
+    await screen.findByTestId("folio-project");
+    expect(screen.getAllByTestId("folio-goal")).toHaveLength(18);
+    expect(screen.getAllByTestId("folio-cell")).toHaveLength(4);
+    expect(screen.getAllByTestId("folio-rest")).toHaveLength(5);
+    expect(screen.getAllByTestId("folio-cell-counts")[0].textContent).toBe(
+      "15 runs: 3 merged unchanged, 3 merged after you changed it, 3 closed or rejected, 3 failed, 3 declined by the agent",
+    );
+    expect(rawKeys()).toEqual([]);
+    // Every placeholder was filled.
+    expect(screen.getByTestId("folio-goals").textContent).not.toMatch(/\{\w+\}/);
+    expect(screen.getByTestId("folio-record").textContent).not.toMatch(/\{\w+\}/);
   });
 
   it("for every value the contract can send: stage, kind, source, size, outcome, journal kind", async () => {
@@ -652,13 +855,13 @@ describe("every word on the page is a word", () => {
         ...template,
         id: `r-stage-${stage}`,
         stage,
-        journal: (["stage", "nudge", "answer", "judge", "critic", "review", "note"] as const).map((kind, line) => ({
+        journal: (["stage", "nudge", "answer", "judge", "critic", "review", "note", "choice"] as const).map((kind, line) => ({
           ts_ms: template.started_ms + index * 1000 + line,
           kind,
           text: `A ${kind} line.`,
         })),
       })),
-      ...(["merged", "closed", "failed", "stopped"] as const).map((runState) => ({
+      ...(["merged", "closed", "failed", "declined", "stopped"] as const).map((runState) => ({
         ...template,
         id: `r-end-${runState}`,
         state: runState,
@@ -684,7 +887,13 @@ describe("every word on the page is a word", () => {
     await screen.findByTestId("folio-project");
     expect(screen.getAllByTestId("folio-run-building")).toHaveLength(stages.length);
     expect(screen.getAllByTestId("folio-proposal")).toHaveLength(kinds.length);
+    // Five ways a run ends and four ways a proposal is dropped; the first eight are shown.
     expect(screen.getAllByTestId("folio-chronicle-entry")).toHaveLength(8);
+    fireEvent.click(screen.getByTestId("folio-chronicle-more"));
+    expect(screen.getAllByTestId("folio-chronicle-entry")).toHaveLength(9);
+    // A line that says why a run was chosen is shown, and needs no label of its kind.
+    expect(document.body.textContent).toContain("A choice line.");
+    expect(document.body.textContent).not.toContain("choiceA choice line.");
     expect(rawKeys()).toEqual([]);
     // No backend word is shown raw where the page has a word for it.
     const stageLines = screen.getAllByTestId("folio-run-stage").map((line) => line.textContent);

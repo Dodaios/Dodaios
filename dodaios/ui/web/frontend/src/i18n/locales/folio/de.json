@@ -175,7 +175,8 @@
       "seal_title": "Diesen Vorschlag freigeben. Die Arbeit wird eingereiht.",
       "discard": "Verwerfen",
       "auto": "Beginnt in diesem Modus von selbst.",
-      "queued": "Freigegeben. Es beginnt, sobald ein Coding-Agent frei ist."
+      "queued": "Freigegeben. Es beginnt, sobald ein Coding-Agent frei ist.",
+      "rested": "Seine Quelle ruht, deshalb beginnt {name} ihn nicht von selbst. Du kannst ihn trotzdem freigeben."
     },
     "kind": {
       "fix": "Fehlerbehebung",
@@ -258,12 +259,14 @@
     "chronicle": {
       "title": "Verlauf",
       "empty": "Abgeschlossene und aufgegebene Arbeit wird hier vermerkt, die neueste zuerst.",
-      "more": "{n} ältere Einträge zeigen"
+      "more": "{n} ältere Einträge zeigen",
+      "declined": "Der Agent hat nichts geändert und gesagt, warum:"
     },
     "outcome": {
       "merged": "zusammengeführt",
       "closed": "abgelehnt",
       "failed": "gescheitert",
+      "declined": "vom Agenten abgelehnt",
       "stopped": "gestoppt",
       "rejected": "abgelehnt",
       "discarded": "verworfen"
@@ -280,6 +283,73 @@
     "lessons": {
       "title": "Lehren",
       "empty": "Was {name} aus Arbeit lernt, die gescheitert ist oder geändert werden musste, steht hier."
+    },
+    "goals": {
+      "title": "Ziele, die {name} sich selbst gesetzt hat",
+      "about": "{name} schreibt diese Ziele aus der eigenen Bilanz. Ein Ziel wird bewertet, sobald seine Läufe vorliegen, mit den Zahlen, und sein Zielwert wird danach nie geändert.",
+      "empty": "Noch kein Ziel. {name} setzt das erste beim nächsten Blick auf dieses Projekt.",
+      "baseline_none": "Als es gesetzt wurde, war hier noch kein solcher Lauf abgeschlossen.",
+      "set": "gesetzt am {when}",
+      "judged": "bewertet am {when}",
+      "state": {
+        "open": "offen",
+        "met": "erreicht",
+        "missed": "verfehlt"
+      },
+      "level": {
+        "name": "Stufe {next} erreichen",
+        "text": "Mindestens {target} der nächsten {span} Läufe der Stufe {level} werden unverändert zusammengeführt.",
+        "baseline": "Als es gesetzt wurde: {value} der letzten {counted} Läufe der Stufe {level} unverändert zusammengeführt.",
+        "progress": "Bisher {counted} von {span} Läufen, davon {value} unverändert zusammengeführt.",
+        "result": "{value} von {counted} Läufen wurden unverändert zusammengeführt."
+      },
+      "source": {
+        "name": "Bessere Arbeit vorschlagen",
+        "text": "Höchstens {target} der nächsten {span} Vorschläge aus dieser Quelle ({source}) werden vom Agenten abgelehnt oder von dir verworfen.",
+        "baseline": "Als es gesetzt wurde: {value} ihrer letzten {counted} Vorschläge abgelehnt oder verworfen.",
+        "progress": "Bisher {counted} von {span} Vorschlägen, davon {value} abgelehnt oder verworfen.",
+        "result": "{value} von {counted} Vorschlägen wurden abgelehnt oder verworfen."
+      },
+      "nudges": {
+        "name": "Weniger Folgeaufträge brauchen",
+        "text": "Im Median höchstens {target} Folgeaufträge pro Lauf über die nächsten {span} Läufe.",
+        "baseline": "Als es gesetzt wurde: ein Median von {value} über die letzten {counted} Läufe.",
+        "progress": "Bisher {counted} von {span} Läufen, mit einem Median von {value}.",
+        "progress_none": "Bisher {counted} von {span} Läufen.",
+        "result": "Der Median über {counted} Läufe lag bei {value}."
+      }
+    },
+    "record": {
+      "title": "Was es über seine Arbeit weiß",
+      "cells": "Nach Art der Arbeit",
+      "empty": "Hier ist noch kein Lauf zu Ende gegangen, also gibt es nichts zu zählen.",
+      "run_one": "1 Lauf",
+      "runs": "{n} Läufe",
+      "outcome": {
+        "clean": "{n} unverändert zusammengeführt",
+        "corrected": "{n} nach deiner Änderung zusammengeführt",
+        "closed": "{n} geschlossen oder abgelehnt",
+        "failed": "{n} gescheitert",
+        "declined": "{n} vom Agenten abgelehnt"
+      },
+      "progress": {
+        "too_few": "Zu wenige Läufe, um zu sagen, ob es besser wird: {settled} von {needed} nötigen.",
+        "better": "Es wird besser: {recent} der letzten {of} Läufe unverändert zusammengeführt, {before} der {of} davor.",
+        "worse": "Es wird schlechter: {recent} der letzten {of} Läufe unverändert zusammengeführt, {before} der {of} davor.",
+        "same": "Keine Veränderung: {recent} der letzten {of} Läufe unverändert zusammengeführt, {before} der {of} davor."
+      },
+      "nudges": "Folgeaufträge pro Lauf, Median: {value}",
+      "mastered": "beherrscht",
+      "mastered_title": "Mindestens vier der letzten fünf Läufe wurden unverändert zusammengeführt. {name} beginnt zuerst andere Arten von Arbeit.",
+      "sources": "Woher die Vorschläge kommen",
+      "sources_empty": "Hier wurde noch kein Vorschlag geschrieben.",
+      "source": {
+        "started": "begonnen: {n}",
+        "declined": "vom Agenten abgelehnt: {n}",
+        "discarded": "von dir verworfen: {n}",
+        "merged": "zusammengeführt: {n}"
+      },
+      "rest": "Ruht seit {since}: Ihre letzten {n} Vorschläge wurden abgelehnt oder verworfen (abgelehnt: {declined}, verworfen: {discarded}). Bis {until} beginnt {name} keinen ihrer Vorschläge von selbst. Du kannst sie trotzdem freigeben."
     }
   }
 }

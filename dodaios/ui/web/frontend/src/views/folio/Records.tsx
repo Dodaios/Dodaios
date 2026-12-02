@@ -1,8 +1,9 @@
 /**
  * What stays on the page after the work: the history of settled runs, newest
  * first (a failed or rejected attempt stays visible, struck through, with its
- * note, so the person sees what was tried), and the project's reusable checks
- * and the lessons the assistant wrote down.
+ * note, so the person sees what was tried; a run the coding agent declined is
+ * a result of its own and is not struck through), and the project's reusable
+ * checks and the lessons the assistant wrote down.
  */
 import { useState } from "react";
 import { ArrowUpRight, CircleCheck, CircleSlash, CircleX } from "lucide-react";
@@ -18,7 +19,7 @@ interface Entry {
   id: string;
   ts: number;
   title: string;
-  /** `merged`, `closed`, `failed`, `stopped`, `rejected`, `discarded`. */
+  /** `merged`, `closed`, `failed`, `declined`, `stopped`, `rejected`, `discarded`. */
   outcome: string;
   note: string;
   link: string;
@@ -90,6 +91,8 @@ export function Chronicle({
         <ol className={cn(CARD, "divide-y divide-border")}>
           {shown.map((entry) => {
             const merged = entry.outcome === "merged";
+            // The agent changed nothing and said why: no failure, so nothing is struck through.
+            const declined = entry.outcome === "declined";
             return (
               <li
                 key={entry.id}
@@ -100,13 +103,18 @@ export function Chronicle({
                 <OutcomeIcon outcome={entry.outcome} />
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base">
-                    {merged ? (
+                    {merged || declined ? (
                       <span className="font-medium text-foreground">{entry.title}</span>
                     ) : (
                       <s className="text-muted-foreground">{entry.title}</s>
                     )}
                     <Badge variant={tone(entry.outcome)}>{word(t, "outcome", entry.outcome)}</Badge>
                   </div>
+                  {declined && (
+                    <p className="text-sm text-muted-foreground" data-testid="folio-chronicle-declined">
+                      {t("folio.chronicle.declined")}
+                    </p>
+                  )}
                   {entry.note && <p className="max-w-[100ch] text-sm text-foreground-secondary">{entry.note}</p>}
                   <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
                     <time dateTime={entry.ts ? new Date(entry.ts).toISOString() : undefined}>{inkDay(entry.ts, locale)}</time>

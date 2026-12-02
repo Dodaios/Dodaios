@@ -548,7 +548,8 @@ async def run_provider_test(
     provider's configured/default one — used by tiers with their own model pin
     (e.g. the Tool Model), so the health verdict matches what that tier runs.
 
-    ``timeout_s`` bounds the wait for the FIRST byte/delta, not a dead endpoint
+    ``timeout_s`` bounds the complete reply for local brain tests and the
+    first delta for other brain tests. A dead endpoint fails sooner
     (the SDK ``connect`` timeout, ~5s, catches those). It must clear the slowest
     LEGITIMATE provider's time-to-first-byte, else a slow-but-healthy provider is
     mislabelled ``unreachable``/integration-error: NVIDIA NIM's free dev tier was
@@ -601,14 +602,16 @@ async def run_provider_test(
     if local_state is not None and not local_state.ready:
         return ProviderTestResult(provider, NOT_CONFIGURED, local_state.detail)
 
-    # Default 1-token probe, shared by the brain tier AND the realtime tier below.
+    # The explicit local test verifies a whole short reply within the same timeout.
     if brain_probe is None:
         async def brain_probe(p: str, m: str) -> Any:  # type: ignore[misc]
             from dodaios.brain.healthcheck import BrainHealthChecker
             from dodaios.brain.provider_registry import BrainProviderRegistry
 
             checker = BrainHealthChecker(BrainProviderRegistry())
-            return await checker.probe(p, m, timeout_s=timeout_s)
+            return await checker.probe(
+                p, m, timeout_s=timeout_s, verify_reply=spec.auth_mode == "none",
+            )
 
     if spec.tier == "realtime":
         started = perf_counter()

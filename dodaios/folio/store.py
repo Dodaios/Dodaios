@@ -7,7 +7,9 @@
 | ``runs`` | one coding run per started proposal: branch, thread, checks, pull request |
 | ``journal`` | what happened to a run, one dated line per step (never changed) |
 | ``checks`` | commands that proved a change before, reused for a later change in that area |
-| ``lessons`` | what a failed or corrected run taught, found by words (FTS5 where there is one) |
+| ``lessons`` | what a run that did not merge as built taught, found by words (FTS5 if built in) |
+| ``rests`` | a source of proposals Folio starts nothing from for a while, with the counts |
+| ``goals`` | the measurable goals Folio set itself, open and settled, with their numbers |
 | ``meta`` | single values: paused, the first visit, holds |
 
 No embeddings and no vector index: look-ups are by project, by path prefix and
@@ -28,7 +30,7 @@ from typing import Any, Final
 DB_NAME: Final[str] = "folio.db"
 
 PROPOSAL_OPEN: Final[tuple[str, ...]] = ("proposed", "queued", "running", "review")
-RUN_SETTLED: Final[tuple[str, ...]] = ("merged", "closed", "failed", "stopped")
+RUN_SETTLED: Final[tuple[str, ...]] = ("merged", "closed", "failed", "declined", "stopped")
 
 _SCHEMA: Final[str] = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -113,6 +115,33 @@ CREATE TABLE IF NOT EXISTS lessons (
     ts_ms   INTEGER NOT NULL,
     text    TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS rests (
+    project   TEXT NOT NULL,
+    source    TEXT NOT NULL,
+    since_ms  INTEGER NOT NULL,
+    until_ms  INTEGER NOT NULL,
+    declined  INTEGER NOT NULL DEFAULT 0,
+    discarded INTEGER NOT NULL DEFAULT 0,
+    last      TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (project, source)
+);
+CREATE TABLE IF NOT EXISTS goals (
+    id         TEXT PRIMARY KEY,
+    project    TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    subject    TEXT NOT NULL DEFAULT '',
+    metric     TEXT NOT NULL,
+    target     INTEGER NOT NULL,
+    span       INTEGER NOT NULL,
+    unit       TEXT NOT NULL,
+    baseline   TEXT NOT NULL DEFAULT '{}',
+    after_ms   INTEGER NOT NULL DEFAULT 0,
+    state      TEXT NOT NULL DEFAULT 'open',
+    result     TEXT NOT NULL DEFAULT '{}',
+    opened_ms  INTEGER NOT NULL,
+    settled_ms INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS goals_project ON goals(project, state);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -132,6 +161,13 @@ _RUN_COLS: Final[str] = (
 _PROJECT_COLS: Final[str] = (
     "key, folder, name, repo, choice, mode, active, activity, blocked, has_tests, gone,"
     " scouted_ms, explored_ms, updated_ms"
+)
+#: How the note of a run that changed nothing began while it was still recorded as failed.
+_OLD_DECLINED: Final[str] = "the coding agent changed nothing: "
+_REST_COLS: Final[str] = "project, source, since_ms, until_ms, declined, discarded, last"
+_GOAL_COLS: Final[str] = (
+    "id, project, kind, subject, metric, target, span, unit, baseline, after_ms, state,"
+    " result, opened_ms, settled_ms"
 )
 
 
@@ -240,6 +276,50 @@ class Check:
     used_ms: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class Rest:
+    """A source of proposals Folio starts nothing from by itself until ``until_ms``."""
+
+    project: str
+    source: str
+    since_ms: int
+    until_ms: int
+    #: How the proposals that began the rest ended.
+    declined: int = 0
+    discarded: int = 0
+    #: The newest proposal of the row that began it, so one row is counted once.
+    last: str = ""
+
+
+@dataclass(slots=True)
+class Goal:
+    """A measurable goal Folio set itself for one project. Its target never changes."""
+
+    id: str
+    project: str
+    #: ``level`` (reach the next level), ``source`` (propose better work), ``nudges``.
+    kind: str
+    #: What it is about: the level whose runs count, or the source of the proposals.
+    subject: str
+    #: ``clean_runs`` (at least), ``bad_proposals`` (at most), ``median_nudges`` (at most).
+    metric: str
+    target: int
+    #: How many runs or proposals after the goal was opened are counted.
+    span: int
+    #: ``runs`` or ``proposals``.
+    unit: str
+    #: The numbers it started from.
+    baseline: dict[str, Any] = field(default_factory=dict)
+    #: Only what settled after this moment counts.
+    after_ms: int = 0
+    #: ``open``, ``met`` or ``missed``.
+    state: str = "open"
+    #: The numbers it was settled with.
+    result: dict[str, Any] = field(default_factory=dict)
+    opened_ms: int = 0
+    settled_ms: int = 0
+
+
 class FolioStore:
     def __init__(self, path: Path) -> None:
         self._path = Path(path)
@@ -254,7 +334,20 @@ class FolioStore:
             self._fts = True
         except sqlite3.OperationalError:  # this SQLite has no FTS5: lessons are matched by LIKE
             self._fts = False
+        self._adopt_declined()
         self._conn.commit()
+
+    def _adopt_declined(self) -> None:
+        """Before ``declined`` existed, a run whose agent changed nothing was written down as
+        failed, with a note that began with :data:`_OLD_DECLINED`. Those are declined runs:
+        read them as such, so they stop counting against the project's level."""
+        rest_of_note = len(_OLD_DECLINED) + 1
+        for table in ("runs", "proposals"):
+            self._conn.execute(
+                f"UPDATE {table} SET state = 'declined', note = substr(note, ?)"  # noqa: S608 - one of two fixed names
+                " WHERE state = 'failed' AND note LIKE ?",
+                (rest_of_note, _OLD_DECLINED + "%"),
+            )
 
     @property
     def path(self) -> Path:
@@ -701,6 +794,131 @@ class FolioStore:
                 (run_id,),
             )
             self._conn.commit()
+
+    # ------------------------------------------------------------ rests
+
+    def rests(self, project: str = "") -> list[Rest]:
+        clause = " WHERE project = ?" if project else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_REST_COLS} FROM rests{clause} ORDER BY project, source",  # noqa: S608 - fixed columns, bound values
+                (project,) if project else (),
+            ).fetchall()
+        return [
+            Rest(
+                project=str(r[0]),
+                source=str(r[1]),
+                since_ms=int(r[2]),
+                until_ms=int(r[3]),
+                declined=int(r[4]),
+                discarded=int(r[5]),
+                last=str(r[6]),
+            )
+            for r in rows
+        ]
+
+    def set_rest(self, rest: Rest) -> None:
+        with self._lock:
+            self._conn.execute(
+                f"INSERT OR REPLACE INTO rests ({_REST_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed column list
+                (
+                    rest.project,
+                    rest.source,
+                    rest.since_ms,
+                    rest.until_ms,
+                    rest.declined,
+                    rest.discarded,
+                    rest.last,
+                ),
+            )
+            self._conn.commit()
+
+    def clear_rest(self, project: str, source: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM rests WHERE project = ? AND source = ?", (project, source)
+            )
+            self._conn.commit()
+
+    # ------------------------------------------------------------ goals
+
+    @staticmethod
+    def _goal(row: Any) -> Goal:
+        return Goal(
+            id=str(row[0]),
+            project=str(row[1]),
+            kind=str(row[2]),
+            subject=str(row[3]),
+            metric=str(row[4]),
+            target=int(row[5]),
+            span=int(row[6]),
+            unit=str(row[7]),
+            baseline=_loads(row[8], {}),
+            after_ms=int(row[9]),
+            state=str(row[10]),
+            result=_loads(row[11], {}),
+            opened_ms=int(row[12]),
+            settled_ms=int(row[13]),
+        )
+
+    def goals(
+        self, project: str = "", *, states: tuple[str, ...] = (), limit: int = 200
+    ) -> list[Goal]:
+        """Goals, the newest first."""
+        where: list[str] = []
+        args: list[Any] = []
+        if project:
+            where.append("project = ?")
+            args.append(project)
+        if states:
+            where.append(f"state IN ({', '.join('?' for _ in states)})")
+            args.extend(states)
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_GOAL_COLS} FROM goals{clause}"  # noqa: S608 - fixed columns, bound values
+                " ORDER BY opened_ms DESC, rowid DESC LIMIT ?",
+                (*args, int(limit)),
+            ).fetchall()
+        return [self._goal(r) for r in rows]
+
+    def open_goal(self, goal: Goal) -> Goal:
+        goal.id = goal.id or new_id()
+        goal.opened_ms = goal.opened_ms or now_ms()
+        with self._lock:
+            self._conn.execute(
+                f"INSERT INTO goals ({_GOAL_COLS}) VALUES"  # noqa: S608 - fixed column list
+                " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    goal.id,
+                    goal.project,
+                    goal.kind,
+                    goal.subject,
+                    goal.metric,
+                    goal.target,
+                    goal.span,
+                    goal.unit,
+                    json.dumps(goal.baseline),
+                    goal.after_ms,
+                    goal.state,
+                    json.dumps(goal.result),
+                    goal.opened_ms,
+                    goal.settled_ms,
+                ),
+            )
+            self._conn.commit()
+        return goal
+
+    def settle_goal(self, goal: Goal, state: str, result: dict[str, Any], stamp: int) -> Goal:
+        """Write a goal's end. What it asked for (metric, target, span) is never written again."""
+        goal.state, goal.result, goal.settled_ms = state, dict(result), stamp
+        with self._lock:
+            self._conn.execute(
+                "UPDATE goals SET state = ?, result = ?, settled_ms = ? WHERE id = ?",
+                (state, json.dumps(goal.result), stamp, goal.id),
+            )
+            self._conn.commit()
+        return goal
 
     # ------------------------------------------------------------ lessons
 
