@@ -1,7 +1,7 @@
 # Positioning: what Dodaios stands for
 
 Decided by the maintainer on 15 November 2026; the promise was last changed on
-25 November 2026. The README, the website and
+2 December 2026. The README, the website and
 every launch text follow this page. What a public text may and may not say is
 in [positioning-claims.md](positioning-claims.md).
 
@@ -17,7 +17,7 @@ three places, and none knows what happened in the others.
 
 ## The promise
 
-> **One self-improving AI agent that manages them all.**
+> **One desktop assistant for every model and coding agent you already use.**
 
 Use it word for word, and never alone: what Dodaios is always follows. In the
 README a one-sentence definition and the demo video follow it immediately;
@@ -51,12 +51,10 @@ longer texts such as a launch post can use the full definition below.
 > computer.
 
 The maintainer wrote the definition himself and settled on it late in the
-evening of 16 November 2026. On 25 November 2026 he put the one-liner above
-it. "Manages them all" names the role Dodaios takes: like a chief of staff,
-it takes the request, writes the brief for each coding agent, keeps watch
-while they work and reports back, so the person decides and does not
-babysit. "Self-improving" names what it does to itself while it is used; the
-section "How the README is built" says what that word may claim.
+evening of 16 November 2026. On 2 December 2026 he replaced the one-liner
+above it with a plain statement aimed at people who already pay for multiple
+models and coding agents, keeping self-improvement in the paragraph right
+below where it is paired with measurement on the person's own work.
 A few places in the definition were
 adjusted so that each sentence is true in the code on main: phone calls are a
 preview, the coding agents (not the assistant) reach servers over SSH, life
@@ -69,6 +67,10 @@ the comparison.
 
 Earlier promises:
 
+- From 25 November to 2 December 2026: "One self-improving AI agent that
+  manages them all." The maintainer replaced it with a clearer opening line
+  about using the models and coding agents the reader already pays for,
+  leaving self-improvement to the paragraph right below.
 - From 19 to 25 November 2026: "All your coding agents in one chat." The
   maintainer replaced it in the README with the self-improving line.
 - On 19 November 2026: "Your chief of staff for coding agents."
