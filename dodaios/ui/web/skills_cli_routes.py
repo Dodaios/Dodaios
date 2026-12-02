@@ -46,7 +46,7 @@ class SyncCliSkillsPayload(BaseModel):
 async def list_skill_cli_sources(request: Request) -> dict[str, Any]:
     """List installed CLI skill directories with discoverable external skills."""
     reg = _registry(request)
-    existing = {skill.name for skill in reg.list_all()}
+    existing = {skill.name for skill in reg.list()}
     reports = await asyncio.to_thread(discover_skill_sources, existing)
     return {"sources": [report.to_dict() for report in reports]}
 
@@ -58,7 +58,7 @@ async def import_skills_from_clis(
 ) -> dict[str, Any]:
     """Import skills from other installed CLI skill folders into Dodaios."""
     reg = _registry(request)
-    existing = {skill.name for skill in reg.list_all()}
+    existing = {skill.name for skill in reg.list()}
     selected = payload.sources if payload is not None else None
     (
         count,
@@ -104,7 +104,7 @@ async def sync_skills_to_clis(
 ) -> dict[str, Any]:
     """Mirror Dodaios' runnable skills to selected CLI skill directories."""
     reg = _registry(request)
-    skills = list(reg.list_all())
+    skills = list(reg.list())
     targets = payload.targets if payload is not None else None
     include_builtin = payload.include_builtin if payload is not None else False
     (

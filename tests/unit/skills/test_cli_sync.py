@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from dodaios.skills import cli_sync
 from dodaios.skills.loader import parse_skill
+from dodaios.skills.registry import SkillRegistry
 from dodaios.skills.schema import Skill, SkillLifecycleState
 from dodaios.ui.web.skills_cli_routes import router as skills_cli_router
 
@@ -159,31 +160,11 @@ def test_skills_cli_routes_import_reloads_and_syncs(monkeypatch, tmp_path: Path)
     home, user_dir = _isolate(monkeypatch, tmp_path)
     _write_skill(home / ".cursor" / "skills", "api-audit", body="Audit routes.")
 
-    loaded: list[Skill] = []
-    reloads = 0
-
-    class _Registry:
-        def list_all(self) -> list[Skill]:
-            return list(loaded)
-
-        async def reload(self) -> None:
-            nonlocal reloads
-            reloads += 1
-            loaded.clear()
-            for child in user_dir.iterdir():
-                if (child / "SKILL.md").is_file():
-                    p = parse_skill(child / "SKILL.md")
-                    loaded.append(
-                        Skill(
-                            path=child / "SKILL.md",
-                            frontmatter=p.frontmatter,
-                            body=p.body,
-                            state=SkillLifecycleState.ACTIVE,
-                        )
-                    )
+    reg = SkillRegistry(user_dir)
+    reg.reload_sync()
 
     app = FastAPI()
-    app.state.skill_registry = _Registry()
+    app.state.skill_registry = reg
     app.include_router(skills_cli_router)
     client = TestClient(app)
 
@@ -197,7 +178,7 @@ def test_skills_cli_routes_import_reloads_and_syncs(monkeypatch, tmp_path: Path)
     assert imp_res.json()["count"] == 1
     assert imp_res.json()["added"] == ["api-audit"]
     assert imp_res.json()["note_code"] == "imported"
-    assert reloads == 1
+    assert any(s.name == "api-audit" for s in reg.list())
 
     tgt_res = client.get("/api/skills/sync-targets")
     assert tgt_res.status_code == 200

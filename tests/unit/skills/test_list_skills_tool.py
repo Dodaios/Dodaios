@@ -54,7 +54,7 @@ async def test_list_skills_filters_runnable_query_and_builtin(monkeypatch) -> No
         _skill("old-skill", "Turned off", state=SkillLifecycleState.DISABLED),
         _skill("memory-save", "Built-in memory helper"),
     ]
-    fake_ctx = SimpleNamespace(registry=SimpleNamespace(list_all=lambda: skills))
+    fake_ctx = SimpleNamespace(registry=SimpleNamespace(list=lambda: skills))
     monkeypatch.setattr("dodaios.skills.list_tool.try_get_skill_context", lambda: fake_ctx)
 
     ctx = _ctx()

@@ -74,7 +74,7 @@ class ListSkillsTool:
         limit = max(1, min(raw_limit, 200))
 
         rows: list[dict[str, Any]] = []
-        for skill in skill_ctx.registry.list_all():
+        for skill in skill_ctx.registry.list():
             if skill.state in _NON_RUNNABLE or skill.frontmatter is None:
                 continue
             is_builtin = skill.name in BUILTIN_SKILL_NAMES
