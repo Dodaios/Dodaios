@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, FolderGit2, GitBranch, Loader2 } from "lucide-react";
 import type { ContextReading } from "@/components/agentchat/reduce";
+import type { AgentChatProvider } from "@/lib/agentChatApi";
+import { isCloudTarget } from "@/lib/agentCloudApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import { inspectGit, prepareGit, type GitRepoInfo } from "@/lib/gitApi";
 import { cn } from "@/lib/utils";
@@ -58,6 +60,7 @@ export function ThreadBranchBar({
   base,
   onBase,
   locked,
+  provider = null,
   platform = "",
   contextSessionId = "",
   context,
@@ -80,6 +83,8 @@ export function ThreadBranchBar({
   onBase: (branch: string) => void;
   /** The agent is working: switching its branch now would pull files from under it. */
   locked: boolean;
+  /** Active provider row (supplies runner-gated `cloud` capability for ThreadMachineChip). */
+  provider?: Pick<AgentChatProvider, "id" | "cloud"> | null;
   /** The Agentic IDE key of the thread's CLI, whose plan usage the bar shows; "" = none. */
   platform?: string;
   /** The thread whose context window the ring shows; "" = no ring (a draft, a CLI that names no window). */
@@ -96,7 +101,8 @@ export function ThreadBranchBar({
   const branchAnchor = useRef<HTMLButtonElement | null>(null);
 
   const repo = Boolean(info?.is_repo);
-  const worktreeDraft = draft && checkout === "worktree";
+  const isCloud = isCloudTarget(computerId);
+  const worktreeDraft = draft && !isCloud && checkout === "worktree";
   const shownBranch = worktreeDraft ? base || info?.branch || "" : info?.branch || "";
   const allBranches = info?.branches ?? [];
   const branchNeedle = branchQuery.trim().toLowerCase();
@@ -123,7 +129,8 @@ export function ThreadBranchBar({
   // card's corner radius on each side, its own corners rounded at the bottom.
   return <div className="relative mx-auto -mt-4 flex w-[calc(100%-2.75rem)] select-none items-center gap-2 rounded-b-2xl border border-t-0 border-border bg-sidebar pb-1 pe-2 ps-1 pt-5" data-testid="thread-branch-bar">
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
-      <ThreadMachineChip computerId={computerId} onChange={onComputer} draft={draft} locked={locked} className={BUTTON} />
+      <ThreadMachineChip computerId={computerId} onChange={onComputer} draft={draft} locked={locked}
+        provider={provider} projectKey={project?.id || folder} folder={folder} className={BUTTON} />
       <ThreadFolderChip folder={folder} project={project} projects={projects} info={info} draft={draft}
         onProject={onProject} onConnect={onConnect} className={BUTTON} />
       {repo && <button ref={branchAnchor} type="button" className={BUTTON} disabled={switching || (!draft && locked)}
@@ -138,7 +145,7 @@ export function ThreadBranchBar({
     </div>
     <ThreadPlanUsage platform={platform} className={BUTTON} />
     {contextSessionId && <ThreadContextRing sessionId={contextSessionId} live={context} running={locked} className={BUTTON} />}
-    {draft && repo && <button type="button" aria-pressed={checkout === "worktree"} data-testid="thread-worktree-toggle"
+    {draft && repo && !isCloud && <button type="button" aria-pressed={checkout === "worktree"} data-testid="thread-worktree-toggle"
       className={cn(BUTTON, "shrink-0", checkout === "worktree" && "bg-secondary text-foreground")}
       title={t("ide_threads.worktree_toggle_title")}
       onClick={() => onCheckout(checkout === "worktree" ? "current" : "worktree")}>

@@ -8,6 +8,7 @@ import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/
 import { useT } from "@/i18n";
 import { ConnectAgentRow, canConnect } from "./ConnectAgentRow";
 import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChatApi";
+import { isCloudTarget } from "@/lib/agentCloudApi";
 import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder } from "@/lib/effortLadder";
 import { rankModels } from "@/lib/modelRanking";
@@ -143,8 +144,9 @@ export function AgentModelPicker({
     icon: <ProviderMark provider={provider} />,
     muted: !provider.connected || (lockedProvider !== null && provider.id !== lockedProvider),
     installed: provider.cli_installed,
-    // A thread on another computer runs on that computer's login, not on this one's.
-    connect: !draft.computerId && canConnect(provider)
+    // A thread on another SSH computer runs on that computer's login, not on this one's.
+    // A provider-cloud thread still uses this computer's subscription login.
+    connect: (!draft.computerId || isCloudTarget(draft.computerId)) && canConnect(provider)
       ? <ConnectAgentRow provider={provider} name={agentName(provider)} /> : undefined,
   })), [providers, lockedProvider, draft.computerId]);
   const picked = providers.find((provider) => provider.id === draft.provider);

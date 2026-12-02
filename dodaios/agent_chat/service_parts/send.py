@@ -329,7 +329,11 @@ class SendMixin(_HostBase):
         if done:
             return True
         if st.session.surface == "agent":
-            if st.session.model and not st.session.computer_id:
+            from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+
+            if st.session.model and (
+                not st.session.computer_id or is_cloud_target(st.session.computer_id)
+            ):
                 from dodaios.agent_chat.launch_models import check_stored_model
 
                 await asyncio.to_thread(check_stored_model, st.session)
