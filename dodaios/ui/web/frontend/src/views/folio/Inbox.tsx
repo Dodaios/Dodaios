@@ -11,6 +11,7 @@ import {
   CircleDashed,
   CircleSlash,
   CircleX,
+  GitMerge,
   GitPullRequest,
   Lightbulb,
   Loader2,
@@ -22,10 +23,11 @@ import {
 import { fill, useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import type { FolioActions } from "@/hooks/useFolio";
-import { folioApi, type FolioCheck, type FolioGoal, type FolioLesson, type FolioProject, type FolioRecord } from "@/lib/folioApi";
+import { folioApi, type FolioRun, type FolioCheck, type FolioGoal, type FolioLesson, type FolioProject, type FolioRecord } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { Count, ErrorLine, TextLink, joinFacts } from "./parts";
+import { AgentBadge, PrBadge } from "./visual";
 import { inkDay, word, type Inbox, type InboxGroup, type InboxItem } from "./words";
 
 /** What the learned rows count: goals, the record, checks and lessons of the project. */
@@ -43,6 +45,8 @@ interface RowLook {
   icon: ReactNode;
   title: string;
   meta: string;
+  /** Who built it and where it went: the coding agent's mark and the pull request. */
+  who?: ReactNode;
   /** A row whose work ended without a merge reads quieter. */
   quiet?: boolean;
 }
@@ -60,7 +64,8 @@ function useRowLook(locale: string, titles: ReadonlyMap<string, string>, learned
         return {
           icon: icon(<GitPullRequest aria-hidden="true" />, "text-accent"),
           title: titles.get(run.proposal) || run.branch,
-          meta: joinFacts([t("folio.inbox.review_meta"), where]),
+          meta: joinFacts([t("folio.inbox.review_meta"), !run.provider && where]),
+          who: run.provider ? <Who run={run} /> : undefined,
         };
       }
       case "proposal": {
@@ -84,6 +89,7 @@ function useRowLook(locale: string, titles: ReadonlyMap<string, string>, learned
           icon: icon(<Loader2 aria-hidden="true" className="motion-safe:animate-spin" />, "text-success"),
           title: titles.get(run.proposal) || run.branch,
           meta: joinFacts([word(t, "stage", run.stage), run.started_ms > 0 && relativeTime(run.started_ms, locale)]),
+          who: run.provider || run.pr ? <Who run={run} /> : undefined,
         };
       }
       case "past": {
@@ -91,7 +97,7 @@ function useRowLook(locale: string, titles: ReadonlyMap<string, string>, learned
         const ts = item.run?.updated_ms ?? item.proposal?.updated_ms ?? 0;
         const shape =
           outcome === "merged" ? (
-            icon(<CircleCheck aria-hidden="true" />, "text-success")
+            icon(<GitMerge aria-hidden="true" />, "text-[hsl(var(--gh-merged))]")
           ) : outcome === "failed" ? (
             icon(<CircleX aria-hidden="true" />, "text-destructive")
           ) : outcome === "stopped" ? (
@@ -103,6 +109,7 @@ function useRowLook(locale: string, titles: ReadonlyMap<string, string>, learned
           icon: shape,
           title: item.run ? titles.get(item.run.proposal) || item.run.branch : (item.proposal?.title ?? ""),
           meta: joinFacts([word(t, "outcome", outcome), inkDay(ts, locale)]),
+          who: item.run && (item.run.provider || item.run.pr) ? <Who run={item.run} /> : undefined,
           quiet: outcome !== "merged" && outcome !== "declined",
         };
       }
@@ -135,6 +142,16 @@ function useRowLook(locale: string, titles: ReadonlyMap<string, string>, learned
   };
 }
 
+/** The agent and the pull request of a run, small, on the row's last line. */
+function Who({ run }: { run: FolioRun }) {
+  return (
+    <span className="mt-0.5 flex min-w-0 items-center gap-3">
+      <AgentBadge run={run} size="sm" />
+      <PrBadge run={run} compact />
+    </span>
+  );
+}
+
 function Row({ item, look, selected, onSelect }: { item: InboxItem; look: RowLook; selected: boolean; onSelect: () => void }) {
   return (
     <li>
@@ -162,6 +179,7 @@ function Row({ item, look, selected, onSelect }: { item: InboxItem; look: RowLoo
             {look.title}
           </span>
           {look.meta && <span className="truncate text-meta text-muted-foreground">{look.meta}</span>}
+          {look.who}
         </span>
       </button>
     </li>
