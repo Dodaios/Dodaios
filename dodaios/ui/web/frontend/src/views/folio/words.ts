@@ -2,7 +2,15 @@
  * Folio's small wording helpers: a backend word turned into the page's word,
  * and the two ways the page writes a moment in time.
  */
-import type { FolioGoal, FolioOverview, FolioProject, FolioProposal, FolioRecord, FolioRun } from "@/lib/folioApi";
+import {
+  aboveLevel,
+  type FolioGoal,
+  type FolioOverview,
+  type FolioProject,
+  type FolioProposal,
+  type FolioRecord,
+  type FolioRun,
+} from "@/lib/folioApi";
 
 export type Translate = (key: string) => string;
 
@@ -75,4 +83,68 @@ export function waitingFor(data: FolioOverview, key: string): number {
   const seals = data.proposals.filter((p) => p.project === key && p.state === "proposed" && p.needs_seal).length;
   const reviews = data.runs.filter((r) => r.project === key && r.state === "review").length;
   return seals + reviews;
+}
+
+/** What a row in the list stands for; the reading pane shows the matching detail. */
+export type InboxItem =
+  | { key: string; type: "review"; run: FolioRun }
+  | { key: string; type: "proposal"; proposal: FolioProposal }
+  | { key: string; type: "work"; run: FolioRun }
+  | { key: string; type: "past"; run?: FolioRun; proposal?: FolioProposal }
+  | { key: string; type: "goals" }
+  | { key: string; type: "record" }
+  | { key: string; type: "learned" };
+
+export type InboxGroup = "needs" | "next" | "work" | "past" | "learned";
+
+export interface Inbox {
+  groups: { id: InboxGroup; items: InboxItem[] }[];
+  /** Every item in list order, for the first selection and the fallback after an item leaves. */
+  all: InboxItem[];
+}
+
+/** A proposal waits for the person: the mode or the level says so, and it is not queued yet. */
+export function waitsForSeal(proposal: FolioProposal, project: FolioProject): boolean {
+  return proposal.state !== "queued" && (proposal.needs_seal || aboveLevel(proposal, project));
+}
+
+/**
+ * The page's list: what needs the person first (work to review, proposals to
+ * approve), then what comes next, what is in work, what is done, and what the
+ * assistant learned. The order inside a group is the page's order, unchanged.
+ */
+export function inbox(page: ProjectPage): Inbox {
+  const needs: InboxItem[] = [
+    ...page.review.map((run): InboxItem => ({ key: `review:${run.id}`, type: "review", run })),
+    ...page.proposals
+      .filter((p) => waitsForSeal(p, page.project))
+      .map((proposal): InboxItem => ({ key: `proposal:${proposal.id}`, type: "proposal", proposal })),
+  ];
+  const next = page.proposals
+    .filter((p) => !waitsForSeal(p, page.project))
+    .map((proposal): InboxItem => ({ key: `proposal:${proposal.id}`, type: "proposal", proposal }));
+  const work = page.building.map((run): InboxItem => ({ key: `work:${run.id}`, type: "work", run }));
+  const past: InboxItem[] = [
+    ...page.settled.map((run) => ({ ts: run.updated_ms, item: { key: `past:run:${run.id}`, type: "past", run } as InboxItem })),
+    ...page.dropped.map((proposal) => ({
+      ts: proposal.updated_ms,
+      item: { key: `past:proposal:${proposal.id}`, type: "past", proposal } as InboxItem,
+    })),
+  ]
+    .sort((a, b) => b.ts - a.ts)
+    .map((entry) => entry.item);
+  // What the assistant learns: the goals it set itself, what it knows about its own work, its checks and lessons.
+  const learned: InboxItem[] = [
+    { key: "goals", type: "goals" },
+    { key: "record", type: "record" },
+    { key: "learned", type: "learned" },
+  ];
+  const groups: Inbox["groups"] = [
+    { id: "needs", items: needs },
+    { id: "next", items: next },
+    { id: "work", items: work },
+    { id: "past", items: past },
+    { id: "learned", items: learned },
+  ];
+  return { groups, all: groups.flatMap((group) => group.items) };
 }

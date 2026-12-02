@@ -86,7 +86,7 @@ describe("folio strings", () => {
     // `{name}` is filled by the resolver; every other placeholder by the page (`fill`).
     const known = new Set([
       "name", "detail", "when", "what", "seat", "n", "total", "project", "commits", "threads", "days", "repo", "now",
-      "merged", "settled", "clean", "number", "checks", "level", "provider", "trigger", "passes", "fails", "origin",
+      "merged", "settled", "clean", "number", "checks", "level", "provider", "trigger", "passes", "fails", "origin", "lessons", "open", "done",
       // Goals and the record: every number is a count that the page fills in.
       "next", "target", "span", "source", "value", "counted", "recent", "before", "of", "needed", "since", "until",
       "declined", "discarded",
