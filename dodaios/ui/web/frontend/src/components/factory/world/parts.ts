@@ -145,7 +145,16 @@ export function stairs(batch: Batch, walk: Walk, frame: Frame, x0: number, x1: n
     batch.box("grate", Math.abs(run) / steps + 0.03, 0.035, z1 - z0 - 0.1, x0 + run * t, y0 + rise * t - 0.02, (z0 + z1) / 2);
     batch.box("iron", 0.03, 0.05, z1 - z0 - 0.1, x0 + run * (step / steps), y0 + rise * t - 0.045, (z0 + z1) / 2);
   }
-  walk.ramp(frame, Math.min(x0, x1), Math.max(x0, x1), z0 + 0.2, z1 - 0.2, x0 < x1 ? y0 : y1, x0 < x1 ? y1 : y0, tag);
+  const minX = Math.min(x0, x1);
+  const maxX = Math.max(x0, x1);
+  const lowY = x0 < x1 ? y0 : y1;
+  const highY = x0 < x1 ? y1 : y0;
+  const wz0 = z0 + 0.06;
+  const wz1 = z1 - 0.06;
+  walk.ramp(frame, minX, maxX, wz0, wz1, lowY, highY, tag);
+  // Overlap lips at foot and head so stepping onto or off any stair never snags.
+  walk.deck(frame, minX - 0.35, minX + 0.15, wz0, wz1, lowY, tag);
+  walk.deck(frame, maxX - 0.15, maxX + 0.35, wz0, wz1, highY, tag);
 }
 
 /** A built-up column with a bolted foot. */

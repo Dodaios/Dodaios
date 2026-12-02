@@ -202,7 +202,7 @@ export class FactoryEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.spec.pixelRatio));
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.3;
+    this.renderer.toneMappingExposure = 1.38;
     // Counted per frame by hand: the glow passes would otherwise leave only their own last draw.
     this.renderer.info.autoReset = false;
     this.renderer.domElement.style.display = "block";
@@ -211,16 +211,16 @@ export class FactoryEngine {
     host.appendChild(this.renderer.domElement);
 
     this.scene.background = new Color(FOG);
-    this.scene.fog = new FogExp2(FOG, 0.0068);
+    this.scene.fog = new FogExp2(FOG, 0.0056);
     this.environment = buildEnvironment(this.renderer);
     this.scene.environment = this.environment;
-    this.scene.add(new HemisphereLight(0x2c2228, 0xd9531c, 0.8));
-    this.scene.add(new AmbientLight(0x3a2c2a, 0.22));
-    // The furnace lights the shaft from below; a faint cool light from above shapes the tops.
-    const furnace = new DirectionalLight(0xff742c, 1.45);
+    this.scene.add(new HemisphereLight(0x3a3240, 0xe05d22, 0.92));
+    this.scene.add(new AmbientLight(0x443532, 0.28));
+    // The furnace lights the shaft from below; a crisp cool fill from above shapes walkways and steel.
+    const furnace = new DirectionalLight(0xff7b33, 1.55);
     furnace.position.set(30, -220, 40);
     this.scene.add(furnace);
-    const roof = new DirectionalLight(0x86a0c4, 0.5);
+    const roof = new DirectionalLight(0x9db8dc, 0.72);
     roof.position.set(-40, 200, -30);
     this.scene.add(roof);
 
@@ -250,7 +250,7 @@ export class FactoryEngine {
     this.scene.add(this.player.figure);
 
     for (let index = 0; index < this.spec.lights; index += 1) {
-      const light = new PointLight(0xffc48a, 0, 24, 1.8);
+      const light = new PointLight(0xffca94, 0, 28, 1.7);
       this.lights.push(light);
       this.scene.add(light);
     }
@@ -637,15 +637,18 @@ export class FactoryEngine {
       if (carrier) carriers[carrier.orderId] = { ...carrier };
     }
     const feet = this.player.position;
+    const person = this.player.grounded || this.player.aboard
+      ? {
+          x: feet.x, y: feet.y, z: feet.z, yaw: this.player.yaw, pitch: this.player.pitch, view: this.player.view,
+          aboard: this.player.aboard,
+        }
+      : memory.person;
     remember({
       lines: [...this.assignment],
       carriers,
       shown: [...this.shown],
       followed: this.followed,
-      person: {
-        x: feet.x, y: feet.y, z: feet.z, yaw: this.player.yaw, pitch: this.player.pitch, view: this.player.view,
-        aboard: this.player.aboard,
-      },
+      person,
       tram: this.tram.snapshot(),
     });
   }
