@@ -496,7 +496,9 @@ def test_a_run_that_dies_never_leaves_the_next_one_waiting(tmp_path):
             "-c",
             "import sys, time\n"
             "from scripts.ci import run_tests_parallel as r\n"
-            f"r.LocalSlot(r.Path({str(path)!r})).acquire()\n"
+            # Kept in a name: a slot nothing refers to is collected, which frees it.
+            f"slot = r.LocalSlot(r.Path({str(path)!r}))\n"
+            "slot.acquire()\n"
             "print('held', flush=True)\n"
             "time.sleep(120)\n",
         ],
