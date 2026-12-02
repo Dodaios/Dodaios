@@ -193,7 +193,7 @@ def test_windows_start_paths_agree_on_the_launcher_module() -> None:
     now routes to ``launcher.main`` as well. If those two ever drift apart, one
     of the two documented ways to start the app breaks without a test noticing.
     """
-    from dodaios.ui.icon_utils import _LAUNCHER_MODULE
+    from dodaios.desktop_shell.icon_utils import _LAUNCHER_MODULE
 
     assert _LAUNCHER_MODULE == "dodaios.ui.web.launcher"
     import inspect

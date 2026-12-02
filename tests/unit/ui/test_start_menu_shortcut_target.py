@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.ui import icon_utils
+from dodaios.desktop_shell import icon_utils
 
 _TEST_AUMID = "PersonalJarvis.Test.ShortcutTarget"
 

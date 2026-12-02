@@ -29,9 +29,9 @@ import pytest
 from loguru import logger
 
 #: Where the helpers live. The move changes these three lines and nothing else.
-ICONS = "dodaios.ui.icon_utils"
-MSIX = "dodaios.ui.msix_redirection"
-GRANT = "dodaios.ui.foreground_grant"
+ICONS = "dodaios.desktop_shell.icon_utils"
+MSIX = "dodaios.desktop_shell.msix_redirection"
+GRANT = "dodaios.platform.foreground_grant"
 
 ERROR_NO_PACKAGE = 15700
 ERROR_INSUFFICIENT_BUFFER = 122

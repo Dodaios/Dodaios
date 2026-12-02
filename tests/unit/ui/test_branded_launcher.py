@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from dodaios.core.branding import WINDOWS_BRANDED_LAUNCHER_DIR_NAME
-from dodaios.ui import icon_utils
+from dodaios.desktop_shell import icon_utils
 
 
 def test_branded_launcher_api_is_importable() -> None:
