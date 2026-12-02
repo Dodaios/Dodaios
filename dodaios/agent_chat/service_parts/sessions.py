@@ -236,6 +236,11 @@ class SessionsMixin(_HostBase):
         run = self._running.get(session_id)
         return not (run is not None and run.finished and session_id not in self._preparing)
 
+    def has_turn_output(self, session_id: str, events: list[dict[str, Any]]) -> bool:
+        """Live output, or recorded output of this same turn after reattachment."""
+        run = self._running.get(session_id)
+        return bool(run and (run.has_output or any(run.is_output(event) for event in events)))
+
     async def _await_finishing(self, session_id: str) -> None:
         """A turn that published its end and only cleans up: a send waits for it."""
         run = self._running.get(session_id)

@@ -11,6 +11,7 @@ afterEach(cleanup);
 
 const providers = [
   { id: "openai-codex", agent: "codex", label: "OpenAI Codex", connected: true, curated_models: [{ id: "gpt-6.2-astra", label: "GPT-6.2 Astra" }] },
+  { id: "google-antigravity", agent: "antigravity", label: "Antigravity", connected: true, curated_models: [{ id: "gemini-neon", label: "Gemini Neon" }] },
   { id: "claude-api", agent: "claude", label: "Anthropic Claude", connected: true, curated_models: [{ id: "claude-opus-5-5", label: "Claude Opus 5.5" }] },
 ] as unknown as ProviderOption[];
 
@@ -22,7 +23,15 @@ function shown(provider: string, model: string, locked: string | null): string {
 
 describe("AgentModelPicker names what runs", () => {
   it("shows the model a started thread reported", () => {
-    expect(shown("openai-codex", "gpt-6.2-astra", "openai-codex")).toContain("GPT-6.2 Astra");
+    expect(shown("openai-codex", "gpt-6.2-astra", "openai-codex")).toContain("Codex · GPT-6.2 Astra");
+  });
+
+  it("names the selected runner for both a resolved model and a historical rejected pair", () => {
+    expect(shown("google-antigravity", "gemini-neon", "google-antigravity")).toContain("Antigravity · Gemini Neon");
+    cleanup();
+    expect(shown("openai-codex", "Gemini Neon", "openai-codex")).toContain("Codex · Gemini Neon");
+    cleanup();
+    expect(shown("removed-runner", "custom", "removed-runner")).toContain("removed-runner · custom");
   });
 
   it("shows the agent, never a call to choose one, until a started thread names its model", () => {

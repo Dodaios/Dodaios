@@ -204,7 +204,19 @@ def normalize_permission(agent: str, mode: str | None) -> str:
     return wanted
 
 
-def normalize_model(agent: str, model: str | None) -> str:
+def portable_models() -> dict[str, list[dict[str, Any]]]:
+    """The CLI models shipped with the app, independent of any local account."""
+    from dodaios.agent_chat.catalog import rows_for
+
+    return {
+        row.runner: [model.to_dict() for model in row.curated_models]
+        for row in rows_for("agent") if row.agent
+    }
+
+
+def normalize_model(
+    agent: str, model: str | None, *, live: Mapping[str, list[dict[str, Any]]] | None = None,
+) -> str:
     """Keep ``model`` when this CLI could plausibly be launched on it.
 
     An id from the offered list always passes. A CLI whose models are the
@@ -216,7 +228,7 @@ def normalize_model(agent: str, model: str | None) -> str:
     wanted = (model or "").strip()
     if picks is None or not picks.model_args or not wanted:
         return ""
-    offered = {row["id"] for row in offered_models(agent)}
+    offered = {row["id"] for row in offered_models(agent, live)}
     if wanted in offered:
         return wanted
     if offered:
@@ -227,7 +239,39 @@ def normalize_model(agent: str, model: str | None) -> str:
     return wanted if _MODEL_RE.match(wanted) else ""
 
 
-async def live_models() -> dict[str, list[dict[str, Any]]]:
+def require_model(
+    agent: str, model: str | None, *, live: Mapping[str, list[dict[str, Any]]] | None = None,
+) -> str:
+    """Reject an explicit stale pick before a pane can start on the CLI default."""
+    chosen = normalize_model(agent, model, live=live)
+    if model and not chosen:
+        raise ValueError(f"{agent} cannot launch {model!r}. Select a model listed for this runner.")
+    return chosen
+
+
+async def _catalog_readers(
+    readers: Mapping[str, Any], runners: set[str] | None, prefer_cached: bool,
+) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
+    """Reuse recent account-scoped lists and probe only the remaining runners."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    wanted = [r for r in ("claude-cli", *readers) if runners is None or r in runners]
+    if prefer_cached:
+        from dodaios.agent_chat import model_lists
+
+        # A launch reuses the picker's recent account- and folder-scoped answers.
+        # A new account or a stale answer still gets bounded discovery below.
+        def recent() -> dict[str, list[dict[str, Any]]]:
+            return {r: rows for r in wanted if (rows := model_lists.recall(r, max_age_s=600))}
+
+        out.update(await _off_loop(recent))
+        wanted = [r for r in wanted if r not in out]
+    found = await _off_loop(lambda: [r for r in wanted if _installed(r)])
+    return out, found
+
+
+async def live_models(
+    *, runners: set[str] | None = None, prefer_cached: bool = False,
+) -> dict[str, list[dict[str, Any]]]:
     """The model lists the installed CLIs publish, keyed by runner.
 
     ``agy`` answers ``agy models`` and OpenCode ``opencode models`` (a
@@ -251,7 +295,6 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
         read_opencode_models,
     )
 
-    out: dict[str, list[dict[str, Any]]] = {}
     readers = {
         "agy-cli": read_agy_models,
         "codex-cli": read_codex_models,
@@ -259,7 +302,7 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
         "opencode-cli": read_opencode_models,
     }
     # One trip off the loop for every installed-check: each is a PATH walk.
-    found = await _off_loop(lambda: [r for r in ("claude-cli", *readers) if _installed(r)])
+    out, found = await _catalog_readers(readers, runners, prefer_cached)
     if "claude-cli" in found:
         # A plan login publishes no model list; the public discovery feed is
         # what brings a new Claude release into the picker (claude_code_models).
@@ -522,6 +565,8 @@ def launch_argv(
     model: str = "",
     effort: str = "",
     permission_mode: str = "",
+    require_selected_model: bool = False,
+    live: Mapping[str, list[dict[str, Any]]] | None = None,
 ) -> tuple[str, ...]:
     """The extra argv that opens ``agent`` on these picks.
 
@@ -529,10 +574,11 @@ def launch_argv(
     nothing but itself: the pane still opens, on the CLI's own default.
     """
     picks = picks_for(agent)
+    validate = require_model if require_selected_model else normalize_model
+    chosen = validate(agent, model, live=live)
     if picks is None:
         return ()
     argv: list[str] = []
-    chosen = normalize_model(agent, model)
     if chosen and picks.model_args:
         argv += _fill(picks.model_args, chosen)
     level = normalize_effort(agent, effort)
@@ -547,7 +593,9 @@ def launch_argv(
         # every model has are safe.
         from dodaios.agent_chat.effort import snap_to_ladder
 
-        own = next((m.get("efforts") for m in offered_models(agent) if m["id"] == chosen), None)
+        own = next(
+            (m.get("efforts") for m in offered_models(agent, live) if m["id"] == chosen), None,
+        )
         level = snap_to_ladder(level, _COMMON_EFFORTS if own is None else own)
     if level and picks.effort_args:
         argv += _fill(picks.effort_args, level)

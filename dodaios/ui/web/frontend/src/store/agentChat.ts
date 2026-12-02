@@ -1,4 +1,5 @@
 import { create, type StoreApi, type UseBoundStore } from "zustand";
+import { draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
@@ -60,6 +61,8 @@ import { bestModelId } from "@/lib/modelRanking";
 import { onLadder } from "@/lib/effortLadder";
 import { catalogRereads } from "@/lib/catalogRereads";
 
+export { draftKey, type ComposerDraft } from "./agentChatDraft";
+
 /**
  * The agent chat's store — one per SURFACE (`createAgentChatStore`).
  *
@@ -85,19 +88,6 @@ import { catalogRereads } from "@/lib/catalogRereads";
  * otherwise. The one marked active on the Agents tab is the draft's default.
  */
 
-/**
- * Where the composer's draft survives a reload. The front page keeps the key
- * it has always had, so picks made before the surface split still load; an
- * IDE store gets its own so the two never overwrite each other's picks.
- */
-export function draftKey(surface: AgentChatSurface): string {
-  // v2 for the front page (2026-08-25): the v1 draft was written while the
-  // IDE's chat and the front page shared one store, so it carried the IDE's
-  // last folder and a vendor permission mode the Jarvis ladder does not know.
-  // A new key starts the Jarvis chat clean — the active brain, the home
-  // folder, the ladder's default — instead of on a coding session's picks.
-  return surface === "jarvis" ? "jarvis.agentChat.draft.v2" : `jarvis.agentChat.draft.${surface}.v1`;
-}
 /** First retry delay; each further failure doubles it under full jitter. */
 const RECONNECT_MS = 1500;
 /** Ceiling on the retry wait — a flat 1.5 s forever is a spin, not a retry. */
@@ -126,21 +116,6 @@ const LIST_RETRY_MS = 750;
 const OUTBOX_GIVE_UP_MS = 30_000;
 /** Focus and visibility events closer together than this resync only once. */
 const WAKE_RESYNC_MIN_MS = 3_000;
-
-export interface ComposerDraft {
-  provider: string;
-  accountId?: string;
-  model: string;
-  effort: string;
-  /** The coding CLI's speed tier (fast mode); empty or absent = standard. */
-  speed?: string;
-  permissionMode: string;
-  /** The permission mode to go back to when Plan is switched off. */
-  buildMode: string;
-  cwd: string;
-  /** The connected computer a new thread runs on; empty or absent = this computer. */
-  computerId?: string;
-}
 
 export interface ProviderOption extends AgentChatProvider {
   /** Usable right now: credential present (or keyless) and, for a CLI, installed. */
@@ -288,33 +263,6 @@ export interface AgentChatStore {
   disconnect: () => void;
 }
 
-function readDraft(key: string): ComposerDraft {
-  const empty: ComposerDraft = {
-    provider: "",
-    model: "",
-    effort: "",
-    permissionMode: "",
-    buildMode: "",
-    cwd: "",
-  };
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return empty;
-    const parsed = JSON.parse(raw) as Partial<ComposerDraft>;
-    return { ...empty, ...parsed };
-  } catch {
-    return empty;
-  }
-}
-
-function writeDraft(key: string, draft: ComposerDraft): void {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(draft));
-  } catch {
-    /* storage blocked — the draft just does not survive a reload */
-  }
-}
-
 /**
  * Where the id of the lead's one conversation is kept between starts, so the
  * front page opens it at once instead of waiting for `/api/agent-chat/lead`,
@@ -424,25 +372,6 @@ export function joinProviderOptions(
       agentMark: p.agent || undefined,
     };
   });
-}
-
-/** A session patch the composer's draft must mirror. */
-function draftFromSession(session: AgentChatSession): ComposerDraft {
-  const plan = session.permission_mode === "plan";
-  return {
-    provider: session.provider,
-    accountId: session.account_id ?? "",
-    model: session.model,
-    effort: session.effort,
-    speed: session.speed ?? "",
-    permissionMode: session.permission_mode,
-    // In Plan the session itself says where Build returns to. One that kept
-    // none (a fork, a thread from a grid pane) shows the ladder's ask rung
-    // (`planReturnMode`), never another thread's mode.
-    buildMode: plan ? session.build_mode || "" : session.permission_mode,
-    cwd: session.cwd,
-    computerId: session.computer_id ?? "",
-  };
 }
 
 /**
@@ -751,7 +680,10 @@ export function createAgentChatStore(
           const base = afterSeq > 0 ? prev.timeline : EMPTY_TIMELINE;
           const tl = reduceEvents(base, frame.events ?? []);
           const session = aligned(frame.session, tl);
-          const sessions = prev.sessions.map((row) => row.session_id === session.session_id ? aligned(row, tl) : row);
+          const sessions = prev.sessions.map((row) => {
+            if (row.session_id !== session.session_id) return row;
+            return surface === "agent" ? { ...row, ...session } : aligned(row, tl);
+          });
           set({
             activeSession: session,
             sessions: sessions.some((row, index) => row !== prev.sessions[index]) ? sessions : prev.sessions,
@@ -916,9 +848,12 @@ export function createAgentChatStore(
             draft = { ...draft, provider: catalog.selection.provider, model: catalog.selection.model, effort: catalog.selection.effort, accountId: catalog.selection.account_id ?? "" };
           }
           const known = options.find((o) => o.id === draft.provider);
+          // An open coding thread's snapshot owns its runner and model, even
+          // when the runner disappears or has not yet reported a model.
+          const keepThreadSeat = surface === "agent" && Boolean(sessionId);
           if (!known) {
             const pick = options.find((o) => o.active && o.connected) ?? options.find((o) => o.connected) ?? options[0];
-            if (pick) {
+            if (pick && !keepThreadSeat) {
               draft = {
                 provider: pick.id,
                 model: pick.default_model,
@@ -934,7 +869,7 @@ export function createAgentChatStore(
               // A pick saved before models were chosen by name ("" = the
               // provider's default) settles on the row's model. The brain's own
               // selection is the person's and stays as saved.
-              model: draft.model || catalog.selection ? draft.model : known.default_model, // (model set) or (brain selection) keeps the pick
+              model: keepThreadSeat || catalog.selection ? draft.model : draft.model || known.default_model,
               effort: onLadder(draft.effort, known.effort_levels, known.default_effort),
               // A stored mode the row's ladder does not offer (a vendor word
               // from before the unified ladder, a pick made on another
@@ -1219,6 +1154,11 @@ export function createAgentChatStore(
           activeSessionId: sessionId,
           // The list row may be from before the cached turn ended (or began).
           activeSession: row ? aligned(row, timeline) : null,
+          // A thread opened from the list already has a runner and model
+          // before its transcript arrives. Never paint the previous seat.
+          ...(surface === "agent" && {
+            draft: row ? draftFromSession(row) : { ...prev.draft, provider: "", model: "" },
+          }),
           timeline,
           opening: known === null,
           busy: (sendLanes.get(sessionId)?.pending ?? 0) > 0,
@@ -1541,7 +1481,11 @@ export function createAgentChatStore(
             const next = aligned(session, tl);
             if (next !== session) patch.activeSession = next;
           }
-          const sessions = st.sessions.map((row) => row.session_id === sid ? aligned(row, tl) : row);
+          const sessions = st.sessions.map((row) => {
+            if (row.session_id !== sid) return row;
+            const updated = surface === "agent" && tl.sessionPatch ? { ...row, ...tl.sessionPatch } : row;
+            return aligned(updated, tl);
+          });
           if (sessions.some((row, index) => row !== st.sessions[index])) patch.sessions = sessions;
         }
         if (Object.keys(patch).length === 0) return;
