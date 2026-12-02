@@ -50,7 +50,7 @@ export class OutgoingRingback {
       source.onended = () => {
         source.disconnect();
         this.source = null;
-        this.timer = window.setTimeout(() => void this.play(buffer), 2400);
+        this.timer = window.setTimeout(() => void this.play(buffer), 900);
       };
       const now = this.ctx.currentTime;
       source.start(now);
