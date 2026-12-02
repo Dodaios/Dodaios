@@ -197,6 +197,10 @@ class PolicyStore:
             ).fetchone()
         return str(row[0]) if row is not None else None
 
+    def knows(self, cell: str) -> bool:
+        """True when a policy is stored for ``cell`` (in either slot)."""
+        return cell in self.cells()
+
     def write(self, target: str, text: str | None) -> None:
         if text is not None:
             Policy.from_text(text)  # never stores what is not a policy

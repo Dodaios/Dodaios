@@ -1,0 +1,69 @@
+{
+  "app": "5.7.0",
+  "changes": 2,
+  "learned": {
+    "recall.min_score": 8.0
+  },
+  "locks": [
+    {
+      "surface": "coding_policy",
+      "target": "fake-cell"
+    },
+    {
+      "surface": "parameter",
+      "target": "recall.fetch_factor"
+    }
+  ],
+  "nights": 3,
+  "parts": [
+    {
+      "needs_none": {
+        "factory_score": 1.0,
+        "factory_tokens": 150.0,
+        "n": 45,
+        "now_score": 1.0,
+        "now_tokens": 150.0
+      }
+    },
+    {
+      "needs_none": {
+        "factory_score": 1.0,
+        "factory_tokens": 150.0,
+        "n": 45,
+        "now_score": 1.0,
+        "now_tokens": 150.0
+      }
+    },
+    {
+      "needs_none": {
+        "factory_score": 1.0,
+        "factory_tokens": 150.0,
+        "n": 45,
+        "now_score": 1.0,
+        "now_tokens": 150.0
+      }
+    }
+  ],
+  "policies": {
+    "fake-cell#active": {
+      "id": "pol_bc16466dbde8",
+      "text": "{\"domain_block\":\"\",\"evidence_wait_s\":600,\"hold\":true,\"p_max\":1}"
+    }
+  },
+  "series": 3,
+  "stack": [
+    {
+      "id": "3fa7b95b2e8245cd",
+      "state": "live",
+      "target": "recall.min_score"
+    }
+  ],
+  "tasks": {
+    "recall": {
+      "guard": 43,
+      "practice": 89,
+      "sealed": 45,
+      "select": 63
+    }
+  }
+}

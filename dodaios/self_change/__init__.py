@@ -9,13 +9,17 @@ from __future__ import annotations
 from .gate import Draft, Gate
 from .registry import (
     GATE,
+    LOCKED_REASON,
     MEASUREMENT,
     OWNER,
+    NotLockable,
     SelfChangeError,
     SelfChangeRegistry,
     StaleEvidence,
+    TargetLocked,
+    UnknownTarget,
 )
-from .surfaces import State, Surface
+from .surfaces import LOCKABLE, State, Surface
 
 _current: SelfChangeRegistry | None = None
 
@@ -32,15 +36,20 @@ def set_current(registry: SelfChangeRegistry | None) -> None:
 
 __all__ = [
     "GATE",
+    "LOCKABLE",
+    "LOCKED_REASON",
     "MEASUREMENT",
     "OWNER",
     "Draft",
     "Gate",
+    "NotLockable",
     "SelfChangeError",
     "SelfChangeRegistry",
     "StaleEvidence",
     "State",
     "Surface",
+    "TargetLocked",
+    "UnknownTarget",
     "current",
     "set_current",
 ]

@@ -39,6 +39,19 @@ export function useSelfImprovementPause() {
   });
 }
 
+/**
+ * Lock or unlock one change (the person's third control). Nothing is written into the cache:
+ * the refetch is the answer, so the page never shows a lock the backend did not keep.
+ */
+export function useSelfImprovementLock() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ surface, target, lock }: { surface: string; target: string; lock: boolean }) =>
+      lock ? selfImprovementApi.lock(surface, target) : selfImprovementApi.unlock(surface, target),
+    onSuccess: () => client.invalidateQueries({ queryKey: selfImprovementKeys.all }),
+  });
+}
+
 /** Take one learned change back. The row leaves the list at once; the refetch confirms it. */
 export function useSelfImprovementUndo() {
   const client = useQueryClient();

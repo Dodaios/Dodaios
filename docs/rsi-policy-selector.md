@@ -63,9 +63,10 @@ a byte-exact rollback. Nothing the trainer proposes waits for the owner: every
 candidate goes on trial by itself and the gate decides. Text for the agents
 other than the miner's fixed lines (below) is refused, and the trainer never
 writes such text. A policy beyond the limits is blocked. The
-person keeps stop and undo: a policy the trainer put in place is listed on the
+person keeps stop, undo and lock: a policy the trainer put in place is listed on the
 Self-improvement page with the measurement that let it in, and Take back
-restores the exact previous policy.
+restores the exact previous policy. Lock on a cell keeps the trainer away from
+the whole cell, the active policy and the candidate (docs/self-improvement.md, "Locks").
 
 Every run is bound before its order goes out (or, failing that, at its first
 turn): the active policy, or, while a candidate is on trial, the candidate for
