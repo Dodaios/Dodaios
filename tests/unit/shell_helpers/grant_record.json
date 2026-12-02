@@ -1,0 +1,70 @@
+{
+ "grant.allow_foreground": {
+  "calls": [
+   [
+    "dll",
+    "windll.user32.AllowSetForegroundWindow",
+    4294967295
+   ],
+   [
+    "dll",
+    "windll.user32.AllowSetForegroundWindow",
+    12
+   ],
+   [
+    "dll",
+    "windll.user32.AllowSetForegroundWindow",
+    34
+   ],
+   [
+    "dll",
+    "windll.user32.AllowSetForegroundWindow",
+    4294967295
+   ],
+   [
+    "dll",
+    "windll.user32.AllowSetForegroundWindow",
+    4294967295
+   ],
+   [
+    "dll",
+    "windll.user32.AllowSetForegroundWindow",
+    4294967295
+   ],
+   [
+    "dll",
+    "windll.user32.AllowSetForegroundWindow",
+    7
+   ],
+   [
+    "dll",
+    "windll.user32.AllowSetForegroundWindow",
+    1
+   ],
+   [
+    "dll",
+    "windll.user32.AllowSetForegroundWindow",
+    1
+   ]
+  ],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "could not pass the foreground right on to 1: no"
+   ]
+  ],
+  "result": {
+   "any": true,
+   "float": true,
+   "junk": true,
+   "linux": false,
+   "negative": true,
+   "pid": true,
+   "raises": false,
+   "refused": false,
+   "text": true,
+   "zero": true
+  }
+ }
+}
