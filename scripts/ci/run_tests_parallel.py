@@ -227,12 +227,19 @@ def lower_own_priority() -> str:
         if os.name == "nt":
             import ctypes
 
-            kernel32 = ctypes.windll.kernel32
+            # Its own instance with real handle types: through the shared
+            # ``windll`` the pseudo-handle -1 went out as a 32-bit int and
+            # Windows refused every call, so no run was ever lowered.
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+            kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            kernel32.SetPriorityClass.restype = ctypes.c_int
             if kernel32.SetPriorityClass(
                 kernel32.GetCurrentProcess(), _BELOW_NORMAL_PRIORITY_CLASS
             ):
                 return "below normal"
-            print("[runner] could not lower this run's priority", flush=True)
+            error = ctypes.get_last_error()
+            print(f"[runner] could not lower this run's priority (error {error})", flush=True)
             return ""
         os.nice(LOCAL_NICE)
         return f"nice +{LOCAL_NICE}"

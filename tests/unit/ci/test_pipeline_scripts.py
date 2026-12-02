@@ -530,6 +530,55 @@ def test_a_run_that_dies_never_leaves_the_next_one_waiting(tmp_path):
             holder.stdout.close()
 
 
+
+_PRIORITY_CHILD = """import ctypes, os
+if os.name == "nt":
+    k = ctypes.WinDLL("kernel32")
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    k.GetPriorityClass.argtypes = [ctypes.c_void_p]
+    print(hex(k.GetPriorityClass(k.GetCurrentProcess())))
+else:
+    print(os.nice(0))
+"""
+_PRIORITY_PARENT = """import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+from scripts.ci import run_tests_parallel as r
+print(r.lower_own_priority())
+flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+argv = [sys.executable, sys.argv[2]]
+child = subprocess.run(argv, capture_output=True, text=True, creationflags=flags)
+print(child.stdout.strip())
+"""
+
+
+def test_a_lowered_run_and_the_tests_it_starts_really_run_below_normal(tmp_path):
+    """No stand-in: the first version was refused by Windows and nothing noticed."""
+    (tmp_path / "child.py").write_text(_PRIORITY_CHILD, encoding="utf-8")
+    (tmp_path / "parent.py").write_text(_PRIORITY_PARENT, encoding="utf-8")
+    result = subprocess.run(  # noqa: S603 - our own interpreter and code
+        [
+            sys.executable,
+            str(tmp_path / "parent.py"),
+            str(run_tests_parallel.REPO_ROOT),
+            str(tmp_path / "child.py"),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    if os.name == "nt":
+        assert lines[0] == "below normal", result.stdout
+        assert lines[1] == hex(0x4000), "the child inherits the below-normal class"
+    else:
+        assert lines[0] == f"nice +{run_tests_parallel.LOCAL_NICE}", result.stdout
+        assert int(lines[1]) >= run_tests_parallel.LOCAL_NICE, "the child inherits the niceness"
+
+
 # --------------------------------------------------------------------------- ratchet
 
 
