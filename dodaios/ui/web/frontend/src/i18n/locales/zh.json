@@ -1,4 +1,12 @@
 {
+  "google_live": {
+    "save": "保存并使用 Gemini Live",
+    "selected": "已保存并启用",
+    "subscription": "在常规 Dodaios 通话中，Google 官方客户端负责语音，并使用你已启用的 Dodaios 工具。",
+    "entitlement": "打开麦克风前会检查个人 Google 订阅。额外点数已关闭。",
+    "load_error": "无法加载已保存的访问设置。请在服务就绪后重新打开此页。",
+    "save_error": "无法保存 Gemini Live 的访问设置。"
+  },
   "antigravity_voice": {
     "title": "Google 账号",
     "description": "此订阅通过 Google 官方客户端发起语音通话。Dodaios 的常规通话使用已保存的提供方。",

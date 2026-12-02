@@ -505,6 +505,7 @@ class RealtimeToolBridge:
         excluded_tool_names: frozenset[str] | set[str] | None = None,
         compact: bool = False,
         declaration_budget_chars: int = 0,
+        interactive_approval_ref: str = "",
     ) -> None:
         """``excluded_tool_names`` are never declared AND never executed by
         this bridge (ADR-0035: the computer-use vehicles stay delegate-only).
@@ -515,6 +516,7 @@ class RealtimeToolBridge:
         self._tools_source = tools_source
         self._executor = executor
         self._gateway = gateway
+        self._interactive_approval_ref = interactive_approval_ref
         self._language = language
         self._excluded_tool_names: frozenset[str] = frozenset(
             str(name) for name in (excluded_tool_names or ())
@@ -543,6 +545,7 @@ class RealtimeToolBridge:
         excluded_tool_names: frozenset[str] | set[str] | None = None,
         compact: bool = False,
         declaration_budget_chars: int = 0,
+        interactive_approval_ref: str = "",
     ) -> RealtimeToolBridge | None:
         """Build from the safety gateway without requiring a classic brain call."""
         gateway = runtime_refs.get_supervisor_tool_gateway()
@@ -554,6 +557,7 @@ class RealtimeToolBridge:
             excluded_tool_names=excluded_tool_names,
             compact=compact,
             declaration_budget_chars=declaration_budget_chars,
+            interactive_approval_ref=interactive_approval_ref,
         )
 
     @classmethod
@@ -580,7 +584,10 @@ class RealtimeToolBridge:
     ) -> dict[str, SupervisorToolDescriptor]:
         if self._gateway is not None:
             try:
-                return {item.name: item for item in self._gateway.catalog()}
+                catalog = self._gateway.catalog
+                if self._interactive_approval_ref:
+                    catalog = getattr(self._gateway, "voice_catalog", catalog)
+                return {item.name: item for item in catalog()}
             except Exception:  # noqa: BLE001 - a catalog refresh degrades safely
                 return {}
 
@@ -671,6 +678,22 @@ class RealtimeToolBridge:
     @property
     def declarations(self) -> tuple[dict[str, Any], ...]:
         return self._declarations
+
+    def allows_unprompted_read(self, wire: str) -> bool:
+        """Only fixed, read-only tools may skip the external client's own prompt."""
+        item = self._descriptors.get(self._wire_to_name.get(wire, ""))
+        return bool(item and item.risk_tier == "safe" and not item.is_action_tool
+                    and item.risk_tier_for_args is None)
+
+    async def execute_client_tool(
+        self, wire: str, arguments: dict[str, Any], *, client_prompt: str,
+    ) -> tuple[str, dict[str, Any]]:
+        """Use the host prompt for intent guards. Approval belongs to the Dodaios UI."""
+        if not self._interactive_approval_ref:
+            raise RuntimeError("Client tool execution requires an interactive approval surface.")
+        async with self._execution_lock:
+            self._last_user_text = client_prompt
+            return await self._execute_once(wire_name=wire, arguments=arguments, trace_id=None)
 
     @property
     def instruction_only_tool_names(self) -> frozenset[str]:
@@ -928,17 +951,22 @@ class RealtimeToolBridge:
         trace_id: UUID,
     ) -> Any:
         if self._gateway is not None:
+            snapshot: dict[str, Any] = {"output_language": self._language, "voice_confirm": True}
+            utterance = self._last_user_text
+            if self._interactive_approval_ref:
+                # A vendor agent's task wording cannot waive an approval or confirm
+                # an earlier action on the user's behalf.
+                snapshot = {"output_language": self._language, "approval_surface": "interactive",
+                            "approval_ref": self._interactive_approval_ref}
+                utterance = ""
             return await self._gateway.execute(
                 name,
                 arguments,
                 SupervisorToolRequest(
                     trace_id=trace_id,
                     origin="realtime",
-                    user_utterance=self._last_user_text,
-                    config_snapshot={
-                        "output_language": self._language,
-                        "voice_confirm": True,
-                    },
+                    user_utterance=utterance,
+                    config_snapshot=snapshot,
                 ),
             )
         tool = self._tools[name]

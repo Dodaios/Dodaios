@@ -10,6 +10,7 @@ import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from dodaios.agentic_ide.screen import ScreenBuffer
 from dodaios.agentic_ide.terminal_input import TerminalQueryResponder
@@ -41,7 +42,7 @@ def _client_env() -> dict[str, str]:
     return env
 
 
-def _settings(root: Path) -> Path:
+def _settings(root: Path, harness: Any | None = None) -> Path:
     # The documented statusLine receives account tier and quota on stdin.
     # Stop writing snapshots before opening the microphone.
     # Commands run in our empty conversation directory. Relative names keep
@@ -64,6 +65,8 @@ def _settings(root: Path) -> Path:
         "allowNonWorkspaceAccess": False,
         "statusLine": {"type": "command", "enabled": True, "command": command},
     }
+    if harness is not None:
+        harness.configure(root / "conversation", options)
     path = root / "session-settings.json"
     path.write_text(json.dumps(options), encoding="utf-8")
     return path
@@ -94,7 +97,7 @@ def _entitlement(path: Path) -> str:
 class _Screen:
     """Keep only enough text to recognize the client's own call controls."""
 
-    def __init__(self) -> None:
+    def __init__(self, phase: Callable[[str], Awaitable[None]] | None = None) -> None:
         self.trust = False
         self.active = False
         self.ended = False
@@ -106,6 +109,8 @@ class _Screen:
         self._display = ScreenBuffer(cols=120, rows=40, scrollback=0)
         self._queries = TerminalQueryResponder()
         self._query_tail = ""
+        self._phase_callback = phase
+        self._last_phase = ""
 
     def reply(self, chunk: str) -> str:
         # ConPTY can wait for a cursor-position report before printing any UI.
@@ -128,12 +133,19 @@ class _Screen:
             self.ready.set()
         if self.ended or self.error:
             self.finished.set()
+        if self.active and self._phase_callback and not self.finished.is_set():
+            matches = re.findall(r"live\s+\d+:\d+\s*[·,]\s*(listening|thinking|speaking)", text)
+            if matches and matches[-1] != self._last_phase:
+                self._last_phase = matches[-1]
+                await self._phase_callback(self._last_phase)
 
     def _observe(self, text: str) -> None:
         self.trust |= "do you trust the contents of this project?" in text
         self.signed_out |= "not signed in" in text
         self.active |= "started voice chat" in text
-        self.ended |= "ended voice chat" in text or "voice chat ended" in text
+        self.ended |= any(
+            s in text for s in ("ended voice chat", "voice chat ended", "stopped voice chat")
+        )
         # Once the call is open, user transcripts can contain arbitrary words.
         # Only treat an explicitly labelled client error as a refusal then.
         if self.active and not any(marker in text for marker in ("error:", "⚠", "disconnected:")):
@@ -178,7 +190,7 @@ async def _await_entitlement(manager: PtyManager, tid: str, screen: _Screen, sta
     trusted = False
     while not screen.ended and not screen.error and loop.time() < deadline:
         if screen.trust and not trusted:
-            # Only the newly created empty workspace is ever offered to this client.
+            # Only the new, app-owned call workspace is offered to this client.
             manager.write(tid, "\r")
             trusted = True
         else:
@@ -189,20 +201,44 @@ async def _await_entitlement(manager: PtyManager, tid: str, screen: _Screen, sta
     return screen.error or ("sign_in" if screen.signed_out else "unavailable")
 
 
+class ClientControls:
+    """Controls for one admitted official-client call, on its owning loop."""
+
+    def __init__(self, manager: PtyManager, tid: str) -> None:
+        self.manager = manager
+        self.tid = tid
+        self._muted = False
+
+    def mic(self, muted: bool) -> None:
+        if muted != self._muted and self.manager.write(self.tid, "\x1b[17;2~"):
+            self._muted = muted
+
+    def volume(self, value: float) -> None:
+        percent = round(max(0.0, min(1.0, value)) * 100)
+        self.manager.write(self.tid, f"/voice volume {percent}\r")
+
+
 async def run_voice_client(
-    manager: PtyManager,
+    manager: PtyManager | None,
     executable: str,
     report: Callable[[str], Awaitable[None]],
+    *,
+    harness: Any | None = None,
+    check_only: bool = False,
+    controls: Callable[[ClientControls | None], None] | None = None,
+    phase: Callable[[str], Awaitable[None]] | None = None,
 ) -> None:
     """Start voice in the very process that proves its personal subscription."""
-    screen = _Screen()
+    if manager is None:
+        manager = PtyManager()
+    screen = _Screen(phase)
     async with _temporary_workspace() as root:
         workspace = root / "conversation"
         workspace.mkdir()
         status = root / "account.json"
         checking = root / "account.json.checking"
         checking.touch()
-        argv = (executable, "--settings", str(_settings(root)), "--sandbox")
+        argv = (executable, "--settings", str(_settings(root, harness)), "--sandbox")
         # Shield process creation so even a disconnect during spawn reaps its child.
         launch = asyncio.create_task(
             manager.spawn(
@@ -226,11 +262,13 @@ async def run_voice_client(
         tid = session.terminal_id
         try:
             account = await _await_entitlement(manager, tid, screen, status)
-            if account != "eligible":
+            if account != "eligible" or check_only:
                 await report(account)
                 return
             checking.unlink()
             status.unlink(missing_ok=True)
+            if harness is not None:
+                await harness.admit(workspace)
             manager.write(tid, "/voice live")
             await asyncio.sleep(0.35)
             manager.write(tid, "\r")
@@ -242,8 +280,14 @@ async def run_voice_client(
             if not screen.active or screen.error or screen.ended:
                 await report(screen.error or "unavailable")
                 return
+            if controls is not None:
+                controls(ClientControls(manager, tid))
             await report("active")
             await screen.finished.wait()
             await report(screen.error or "ended")
         finally:
+            if controls is not None:
+                controls(None)
+            if harness is not None:
+                harness.revoke()
             manager.close(tid)

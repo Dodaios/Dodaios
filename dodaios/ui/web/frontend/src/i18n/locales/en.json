@@ -1,4 +1,12 @@
 {
+  "google_live": {
+    "save": "Save and use Gemini Live",
+    "selected": "Saved & active",
+    "subscription": "Your regular Dodaios call uses the official Google client for voice with your enabled Dodaios tools.",
+    "entitlement": "Your personal Google plan is checked before the microphone opens. Extra credits are off.",
+    "load_error": "The saved access could not be loaded. Reopen this page after the backend is ready.",
+    "save_error": "Gemini Live access could not be saved."
+  },
   "antigravity_voice": {
     "title": "Google account",
     "description": "This subscription opens a voice conversation in the official Google client. Regular Dodaios calls use their saved provider.",

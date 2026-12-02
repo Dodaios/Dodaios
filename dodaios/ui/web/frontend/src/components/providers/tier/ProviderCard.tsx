@@ -3,7 +3,7 @@ import { ChevronDown, KeyRound, XCircle } from "lucide-react";
 import { BrainModelSelector } from "@/components/BrainModelSelector";
 import { OpenRouterTtsControls } from "@/components/OpenRouterTtsVoicePicker";
 import { RealtimeOptionsControl } from "@/components/RealtimeOptionsControl";
-import { SettingsGroup, SettingsRow, SettingsSection } from "@/views/apikeys/settingsUi";
+import { SettingsSection } from "@/views/apikeys/settingsUi";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { useRowGestures } from "@/components/providers/rowGestures";
 import { type ProviderDescriptor, type ProviderTestResult, type ProviderTier, type SectionHealth, switchBrainProvider, switchComputerUseProvider, switchDictationPolishProvider, switchRealtimeProvider, switchSttProvider, switchTtsProvider, testProvider } from "@/hooks/useProviders";
@@ -26,7 +26,6 @@ export function ProviderCard({
   expanded = true,
   onToggleExpanded,
   configuration,
-  accessControl,
   hideCredentialControls = false,
   billingOverride,
   billingPending = false,
@@ -47,7 +46,6 @@ export function ProviderCard({
   onToggleExpanded?: () => void;
   /** Provider-owned setup shares the existing credential and verification controls. */
   configuration?: ReactNode;
-  accessControl?: ReactNode;
   /** A provider-owned subscription editor supplies its own sign-in controls. */
   hideCredentialControls?: boolean;
   /** Display-only draft billing choice; never changes activation or auth. */
@@ -547,13 +545,6 @@ export function ProviderCard({
               </p>
               <AuthWidget descriptor={descriptor} onChanged={onChanged} onSavedActivate={handleSavedActivate} />
             </div>
-          ) : accessControl ? (
-            <SettingsGroup>
-              <SettingsRow title={t("providers_page.access_title")} control={accessControl} />
-              <div className="px-4 py-3">
-                <AuthWidget descriptor={descriptor} onChanged={onChanged} onSavedActivate={handleSavedActivate} />
-              </div>
-            </SettingsGroup>
           ) : liveDetail ? (
             <SettingsSection title={t("providers_page.access_title")}>
               <div className="px-4 py-3">

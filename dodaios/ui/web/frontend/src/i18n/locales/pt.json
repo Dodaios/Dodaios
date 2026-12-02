@@ -1,4 +1,12 @@
 {
+  "google_live": {
+    "save": "Salvar e usar o Gemini Live",
+    "selected": "Salvo e ativo",
+    "subscription": "Na chamada normal do Dodaios, o cliente oficial do Google cuida da voz e usa as ferramentas habilitadas do Dodaios.",
+    "entitlement": "Seu plano pessoal do Google é verificado antes de abrir o microfone. Os créditos extras estão desativados.",
+    "load_error": "Não foi possível carregar o acesso salvo. Abra a página novamente quando o serviço estiver pronto.",
+    "save_error": "Não foi possível salvar o acesso ao Gemini Live."
+  },
   "antigravity_voice": {
     "title": "Conta do Google",
     "description": "Esta assinatura abre uma conversa por voz no cliente oficial do Google. As chamadas normais do Dodaios usam o provedor salvo.",

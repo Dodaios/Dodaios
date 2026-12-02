@@ -118,6 +118,7 @@ beforeEach(() => {
     "/api/society/provider-prefs": prefs,
     "/api/agent-chat/catalog": CATALOG,
     "/api/live/profile": LIVE,
+    "/api/voice/gemini/access": { mode: "api_key", installed: true },
   };
   vi.stubGlobal(
     "fetch",
@@ -174,6 +175,14 @@ describe("ApiKeysView — Live calls", () => {
     expect(within(voice).queryByRole("button", { name: /^Test$/i })).toBeNull();
     expect(within(voice).queryByRole("button", { name: /^Set active$/i })).toBeNull();
     expect(calls.filter((c) => c.url === "/api/realtime/switch")).toHaveLength(0);
+    fireEvent.click(await within(voice).findByRole("button", { name: "Save and use Gemini Live" }));
+    await waitFor(() => expect(calls.find((c) => c.url === "/api/realtime/switch")?.body)
+      .toMatchObject({ provider: "gemini-live", gemini_access: "subscription", persist: true }));
+    expect(within(voice).queryByRole("button", { name: "Open Gemini Live" })).toBeNull();
+    fireEvent.click(within(chooser).getByRole("radio", { name: "API key" }));
+    fireEvent.click(await within(voice).findByRole("button", { name: "Save and use Gemini Live" }));
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/realtime/switch").at(-1)?.body)
+      .toMatchObject({ provider: "gemini-live", gemini_access: "api_key" }));
     fireEvent.click(within(voice).getByTestId("live-model-picker"));
     fireEvent.click(await screen.findByRole("option", { name: "GPT-Live" }));
     expect(within(voice).queryByTestId("gemini-live-access")).toBeNull();

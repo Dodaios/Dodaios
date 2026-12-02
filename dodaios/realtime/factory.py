@@ -15,6 +15,9 @@ from typing import Any
 
 from dodaios.core import module_health
 from dodaios.core.config import get_secret_any
+from dodaios.core.google_access import PROVIDER as GOOGLE_LIVE
+from dodaios.core.google_access import access_mode as google_access_mode
+from dodaios.core.google_access import subscription_selected
 from dodaios.core.registry import list_plugins, load
 from dodaios.realtime.protocol import PHONE_SURFACE, RealtimeProvider, serves_phone
 
@@ -25,6 +28,8 @@ _GROUP = "jarvis.realtime"
 
 def _explicit_provider_ids(cfg: Any) -> list[str]:
     """Configured primary/fallback ids, without ambient installed plugins."""
+    if subscription_selected(cfg):
+        return []
     realtime = getattr(getattr(cfg, "brain", None), "realtime", None)
     installed = set(list_plugins(_GROUP))
     primary_id = str(getattr(realtime, "provider", "") or "").strip()
@@ -53,6 +58,8 @@ def _explicit_provider_ids(cfg: Any) -> list[str]:
 
 
 def _configured_provider_ids(cfg: Any) -> list[str]:
+    if subscription_selected(cfg):
+        return []
     preferred = _explicit_provider_ids(cfg)
     installed = list_plugins(_GROUP)
     allow_ambient = realtime_implicit_usage_fallback_allowed(cfg)
@@ -60,6 +67,8 @@ def _configured_provider_ids(cfg: Any) -> list[str]:
     provider_ids = [*preferred, *(installed if allow_ambient else [])]
     for provider_id in provider_ids:
         value = str(provider_id or "").strip()
+        if value == GOOGLE_LIVE and google_access_mode(cfg) == "subscription":
+            continue
         if value and value in installed and value not in ordered:
             ordered.append(value)
     # A provider that refused the last call (plan, key, credit, busy) goes
@@ -78,6 +87,8 @@ def realtime_implicit_usage_fallback_allowed(cfg: Any) -> bool:
     permissive behavior. A configured but missing/broken primary is
     fail-closed: it cannot silently spend unrelated ambient credentials.
     """
+    if subscription_selected(cfg):
+        return False
     realtime = getattr(getattr(cfg, "brain", None), "realtime", None)
     primary_id = str(getattr(realtime, "provider", "") or "").strip()
     if not primary_id:
@@ -206,6 +217,10 @@ def _resolve_realtime_provider(cfg: Any) -> Any:
 
 def realtime_available_provider(cfg: Any) -> str | None:
     """Return the first credential-ready provider id without opening a socket."""
+    if subscription_selected(cfg):
+        from dodaios.core.google_access import client_path
+
+        return GOOGLE_LIVE if client_path() else None
     provider = _resolve_realtime_provider(cfg)
     return str(getattr(provider, "name", "") or "") or None
 

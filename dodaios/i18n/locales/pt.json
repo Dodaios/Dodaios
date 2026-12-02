@@ -1,4 +1,15 @@
 {
+  "google_voice": {
+    "sign_in": "Entre novamente com sua conta pessoal do Google no Antigravity e tente de novo.",
+    "plan_required": "Esta conta não tem uma assinatura pessoal do Google AI compatível.",
+    "quota_exhausted": "Sua cota incluída do Gemini acabou. Aguarde a renovação.",
+    "unavailable": "O Antigravity não conseguiu iniciar a chamada. Verifique o acesso ao modo de voz, o microfone e os alto-falantes no cliente oficial.",
+    "update_cli": "Atualize a CLI do Antigravity para uma versão com voz ao vivo e configurações por sessão.",
+    "missing_cli": "Instale a CLI do Antigravity neste computador para conversar com sua assinatura.",
+    "audio_unavailable": "O Antigravity precisa de um microfone e de alto-falantes neste computador.",
+    "local_only": "Abra o Dodaios no computador que tem o microfone e os alto-falantes.",
+    "busy": "Já existe uma chamada com o Antigravity aberta."
+  },
   "brain": {
     "cli_failure": {
       "cause": "O comando falhou: {cause}",

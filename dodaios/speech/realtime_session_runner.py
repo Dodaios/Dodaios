@@ -132,6 +132,12 @@ class RealtimeSessionRunner:
     async def run(self) -> str:
         """Run the session; the return value is the hangup reason."""
         pipe = self.pipe
+        from dodaios.core.google_access import subscription_selected
+
+        if subscription_selected(pipe._config):
+            from dodaios.speech.google_subscription_call import run_subscription_call
+
+            return await run_subscription_call(pipe)
         handled, handover_reason = await self._browser_handover()
         if handled:
             return handover_reason or _pl.HANGUP_HOTKEY
