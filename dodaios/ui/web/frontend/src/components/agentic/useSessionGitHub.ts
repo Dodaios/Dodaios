@@ -151,9 +151,10 @@ function start(workspaceId: string): Entry {
       const readAt = data.refreshing === undefined ? Date.now()
         : typeof data.age === "number" ? Date.now() - data.age * 1000 : null;
       const previous = entry.board.panes;
+      const waitingSet = refreshing ? new Set(data.waiting ?? []) : NONE;
       // After logout/offline, keep a previously confirmed branch visible with
       // an unknown status. Never borrow identity across a checkout change.
-      const panes = Object.fromEntries(Object.entries(data.panes).map(([name, status]) => {
+      const panes: Panes = Object.fromEntries(Object.entries(data.panes).map(([name, status]) => {
         const before = previous[name];
         if (status?.owned && !status.available && before?.owned && before.published
           && status.repo === before.repo && status.branch === before.branch) {
@@ -161,7 +162,18 @@ function start(workspaceId: string): Entry {
         }
         return [name, status];
       }));
-      publish({ panes, readAt, waiting: refreshing ? new Set(data.waiting ?? []) : NONE });
+      // While the backend starts a fresh read after a restart or cache eviction,
+      // keep the last known status on screen instead of blanking out PR icons.
+      // For a thread the key is the session id itself so identity never changes;
+      // for a workspace pane, preserve only on a cold board (age === null).
+      if (refreshing) {
+        for (const name of waitingSet) {
+          if (!(name in panes) && name in previous && (Boolean(thread) || data.age === null)) {
+            panes[name] = previous[name];
+          }
+        }
+      }
+      publish({ panes, readAt, waiting: waitingSet });
       // The backend's last read failed and nothing newer is being read: what
       // it holds is old, and says so instead of spinning.
       if (data.failed && !refreshing) unavailable(translate("ide_panes.github.refresh_failed"));
@@ -241,10 +253,10 @@ function listen(workspaceId: string, listener: () => void, askNow = true): () =>
   };
 }
 
-export function useSessionGitHubPane(workspaceId?: string, pane?: string): PaneGitHub {
+export function useSessionGitHubPane(workspaceId?: string, pane?: string, quiet = false): PaneGitHub {
   const subscribe = useCallback(
-    (listener: () => void) => (workspaceId ? listen(workspaceId, listener) : () => {}),
-    [workspaceId],
+    (listener: () => void) => (workspaceId && !quiet ? listen(workspaceId, listener) : () => {}),
+    [workspaceId, quiet],
   );
   // Before the first subscription, what this window saw last already paints.
   const snapshot = useCallback(
@@ -252,7 +264,9 @@ export function useSessionGitHubPane(workspaceId?: string, pane?: string): PaneG
     [workspaceId],
   );
   const board = useSyncExternalStore(subscribe, snapshot, () => null);
-  return board && pane ? paneOf(board, pane) : IDLE;
+  if (!board || !pane) return IDLE;
+  if (quiet) return { status: board.panes[pane] ?? null, pending: false };
+  return paneOf(board, pane);
 }
 
 export function useSessionGitHub(workspaceId?: string, pane?: string): SessionGitHubStatus | null {
@@ -264,9 +278,36 @@ export function resetSessionGitHubForTests() {
   remembered.clear();
 }
 
+/** Activity metadata that lets settled, idle sidebar threads stop 20-second polling. */
+export interface ThreadGitHubActivity {
+  running?: boolean;
+  waiting?: boolean;
+  updatedMs?: number;
+}
+
+const LIVE_PR_STATES: ReadonlySet<string> = new Set(["open", "draft", "queued"]);
+/** Plain branches on recently active threads stay polled in case a PR is opened manually. */
+const RECENT_BRANCH_MS = 10 * 60_000;
+
+function isSettledThread(activity: ThreadGitHubActivity | undefined, board: Board | undefined): boolean {
+  if (!activity || activity.updatedMs === undefined || !board) return false;
+  if (activity.running || activity.waiting) return false;
+  if (!(THREAD_ENTRY in board.panes) || board.readAt === null) return false;
+  if (activity.updatedMs > board.readAt) return false;
+  const status = board.panes[THREAD_ENTRY];
+  if (!status) return Date.now() - activity.updatedMs >= RECENT_BRANCH_MS;
+  const rows = [status, ...(status.others ?? [])];
+  if (rows.some((row) => row.available === false || LIVE_PR_STATES.has(row.state))) return false;
+  const hasPr = rows.some((row) => row.number !== null && row.state !== "branch");
+  return hasPr || Date.now() - activity.updatedMs >= RECENT_BRANCH_MS;
+}
+
 /** The GitHub state of the branches an IDE thread's coding agent worked on. */
-export function useThreadGitHub(sessionId?: string): PaneGitHub {
-  return useSessionGitHubPane(sessionId ? `${THREAD_PREFIX}${sessionId}` : undefined, THREAD_ENTRY);
+export function useThreadGitHub(sessionId?: string, activity?: ThreadGitHubActivity): PaneGitHub {
+  const key = sessionId ? `${THREAD_PREFIX}${sessionId}` : undefined;
+  const board = key ? entries.get(key)?.board ?? remembered.get(key) : undefined;
+  const quiet = isSettledThread(activity, board);
+  return useSessionGitHubPane(key, THREAD_ENTRY, quiet);
 }
 
 /** One answer the Agents board reads: a workspace's pane, or a thread. */

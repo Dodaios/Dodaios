@@ -420,6 +420,133 @@ def test_a_thread_outside_a_connected_project_never_has_its_folder_read(
         assert gate.json() == {"panes": {"thread": None}}
 
 
+def test_thread_status_persists_verified_prs_across_backend_restart(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Verified thread PRs stay visible across cache clear / restart and refresh."""
+    from datetime import UTC, datetime
+
+    from dodaios.agentic_ide import (
+        github_link,
+        github_status,
+        session_branches,
+        session_pull_requests,
+    )
+
+    pr_url = "https://github.com/owner/project/pull/91"
+    monkeypatch.setattr(thread_folders, "_known_roots", lambda: [])
+    monkeypatch.setattr(github_link, "credential", lambda: github_link.Credential("tok", "gh"))
+
+    github_status._boards.clear()
+    github_status._pull_slot.cache_clear()
+    session_branches._cache.clear()
+    session_pull_requests._known.clear()
+
+    db_path = tmp_path / "restart.sqlite"
+    app1 = FastAPI()
+    service1 = AgentChatService(AgentChatStore(db_path), default_cwd=lambda: str(tmp_path))
+    app1.state.agent_chat = service1
+    app1.include_router(git_router)
+
+    session = service1.store.create_session(
+        provider="claude-api",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        permission_mode="default",
+        surface="agent",
+    )
+    opened_ms = session.created_ms + 5_000
+    created_iso = datetime.fromtimestamp(opened_ms / 1000, UTC).isoformat().replace("+00:00", "Z")
+
+    def fake_graphql(_token, query, variables=None):
+        if variables:
+            return {
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "number": 91,
+                            "url": pr_url,
+                            "state": "MERGED",
+                            "title": "fix: keep PR icons",
+                            "headRefName": "fix/pr-icons",
+                            "additions": 10,
+                            "deletions": 2,
+                        }
+                    }
+                }
+            }
+        return {
+            "data": {
+                "r0": {
+                    "pullRequest": {
+                        "url": pr_url,
+                        "createdAt": created_iso,
+                    }
+                }
+            }
+        }
+
+    monkeypatch.setattr(github_link, "graphql", fake_graphql)
+
+    service1.store.append_event(
+        session.session_id,
+        {
+            "kind": "tool_call",
+            "ts_ms": session.created_ms + 1_000,
+            "payload": {"call_id": "c1", "name": "Bash", "input": {"command": "gh pr create"}},
+        },
+    )
+    service1.store.append_event(
+        session.session_id,
+        {
+            "kind": "tool_result",
+            "ts_ms": session.created_ms + 10_000,
+            "payload": {"call_id": "c1", "output": pr_url, "is_error": False},
+        },
+    )
+
+    with TestClient(app1) as client1:
+        res1 = client1.get(
+            "/api/agentic-ide/git/thread-status", params={"session_id": session.session_id}
+        ).json()
+        assert res1["panes"]["thread"]["number"] == 91
+        assert res1["panes"]["thread"]["state"] == "merged"
+
+    # Full backend restart: new store instance, all in-memory caches wiped.
+    github_status._boards.clear()
+    github_status._pull_slot.cache_clear()
+    session_branches._cache.clear()
+    session_pull_requests._known.clear()
+
+    app2 = FastAPI()
+    service2 = AgentChatService(AgentChatStore(db_path), default_cwd=lambda: str(tmp_path))
+    app2.state.agent_chat = service2
+    app2.include_router(git_router)
+
+    with TestClient(app2) as client2:
+        # Even on instant=1 immediately after restart (before background read finishes),
+        # the persisted PR #91 is returned right away.
+        instant = client2.get(
+            "/api/agentic-ide/git/thread-status",
+            params={"session_id": session.session_id, "instant": "1"},
+        ).json()
+        assert instant["panes"]["thread"]["number"] == 91
+        # And after waiting for refresh, it still reports the exact same PR #91.
+        refreshed = client2.get(
+            "/api/agentic-ide/git/thread-status", params={"session_id": session.session_id}
+        ).json()
+        assert refreshed["panes"]["thread"]["number"] == 91
+        assert refreshed["panes"]["thread"]["state"] == "merged"
+
+    # Clearing or deleting the session clears persisted PRs cleanly.
+    service2.store.append_event(
+        session.session_id,
+        {"kind": "conversation_cleared", "ts_ms": session.created_ms + 20_000, "payload": {}},
+    )
+    assert service2.store.list_thread_prs(session.session_id) == []
+
+
 # ------------------------------------------------------------ terminal drawer
 
 
