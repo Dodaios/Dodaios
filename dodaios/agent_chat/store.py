@@ -360,7 +360,8 @@ class AgentChatStore:
             # The sidebar's order key; an old row takes its newest message's
             # time, or its creation time when it has none.
             self._conn.execute(
-                "ALTER TABLE agent_chat_sessions ADD COLUMN last_message_ms INTEGER NOT NULL DEFAULT 0"
+                "ALTER TABLE agent_chat_sessions ADD COLUMN last_message_ms "
+                "INTEGER NOT NULL DEFAULT 0"
             )
             self._conn.execute(
                 "UPDATE agent_chat_sessions SET last_message_ms = COALESCE(("
@@ -659,7 +660,8 @@ class AgentChatStore:
                 "json_extract(e.payload, '$.text') AS text "
                 "FROM agent_chat_events e JOIN agent_chat_sessions s "
                 "ON s.session_id = e.session_id "
-                "WHERE s.surface = ? AND e.kind IN ('user_message', 'agent_message', 'assistant_text') "
+                "WHERE s.surface = ? AND e.kind IN "
+                "('user_message', 'agent_message', 'assistant_text') "
                 # A cleared conversation is found by what was said since.
                 "AND e.seq >= s.cleared_seq "
                 f"AND s.{_NOT_A_SIDE_THREAD} "
@@ -1408,10 +1410,11 @@ class AgentChatStore:
         session_id: str,
         *,
         after_seq: int = 0,
+        through_seq: int | None = None,
         tail: int | None = None,
         include_cleared: bool = False,
     ) -> list[dict[str, Any]]:
-        """Events in order; ``tail`` keeps only the newest N (still oldest first).
+        """Events in order, optionally through a seq; ``tail`` keeps the newest N in that range.
 
         A conversation the person cleared starts at its ``conversation_cleared``
         event: that event comes first and nothing before it is returned, so
@@ -1422,21 +1425,22 @@ class AgentChatStore:
         """
         with self._lock:
             floor = int(after_seq)
+            ceiling = through_seq if through_seq is not None else 2**63 - 1
             if not include_cleared:
                 floor = max(floor, self._cleared_seq(session_id) - 1)
             if tail is not None:
                 rows = self._conn.execute(
                     "SELECT seq, ts_ms, kind, payload FROM ("
                     "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
-                    "WHERE session_id = ? AND seq > ? ORDER BY seq DESC LIMIT ?"
+                    "WHERE session_id = ? AND seq > ? AND seq <= ? ORDER BY seq DESC LIMIT ?"
                     ") ORDER BY seq ASC",
-                    (session_id, floor, max(0, int(tail))),
+                    (session_id, floor, ceiling, max(0, int(tail))),
                 ).fetchall()
             else:
                 rows = self._conn.execute(
                     "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
-                    "WHERE session_id = ? AND seq > ? ORDER BY seq ASC",
-                    (session_id, floor),
+                    "WHERE session_id = ? AND seq > ? AND seq <= ? ORDER BY seq ASC",
+                    (session_id, floor, ceiling),
                 ).fetchall()
         out: list[dict[str, Any]] = []
         for r in rows:
