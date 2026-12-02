@@ -20,7 +20,10 @@ A run turns one proposal into a change:
 
 Every step first writes what it is about to create into the run's ``data``,
 so a stop, a pause or a restart at any point knows what exists. A failed run
-leaves a lesson and removes what it made.
+leaves a lesson and removes what it made. So does a run the coding agent
+*declined*: it finished, changed nothing and said why. That is a result of its
+own (:func:`decline`), counted against where the proposal came from and not
+against the project's level.
 """
 
 from __future__ import annotations
@@ -37,13 +40,15 @@ from dodaios.self_build.code import builder as code_builder
 from dodaios.self_build.code import commands, gitcmd
 
 from . import checks, critic
-from .context import BRANCH_PREFIX, META_HOLD_UNTIL, BuildError, Deps, Held
+from .context import BRANCH_PREFIX, META_HOLD_UNTIL, BuildError, Declined, Deps, Held
 from .github import CAN_PUSH, Pull
 from .store import Project, Proposal, Run, now_ms
 from .supervisor import Supervisor
 
 HOLD_MS: Final[int] = 30 * 60_000
 _SUMMARY_CHARS: Final[int] = 3_000
+#: How much of the agent's explanation a declined run keeps as its note.
+_DECLINE_CHARS: Final[int] = 900
 _PULL_URL: Final[re.Pattern[str]] = re.compile(
     r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<number>\d+)"
 )
@@ -256,7 +261,7 @@ def _note(deps: Deps, run: Run, kind: str, text: str) -> None:
 
 
 async def execute(deps: Deps, run_id: str, *, first: str = "") -> None:
-    """Run ``run_id`` to ``review``, ``merged``, ``failed`` or back to the queue.
+    """Run ``run_id`` to ``review``, ``merged``, ``failed``, ``declined`` or back to the queue.
 
     ``first``: an order for a run whose thread already exists (the person asked
     for changes, or a check on the pull request failed).
@@ -274,6 +279,8 @@ async def execute(deps: Deps, run_id: str, *, first: str = "") -> None:
         await _execute(deps, run, proposal, project, first=first)
     except Held as exc:  # hold() writes the reason into the run's journal and its note
         await hold(deps, run, proposal, str(exc))
+    except Declined as exc:  # decline() writes the agent's explanation down as the result
+        await decline(deps, run, proposal, str(exc))
     except (BuildError, code_builder.BuildError) as exc:  # fail() logs it and keeps the lesson
         await fail(deps, run, proposal, str(exc))
     except asyncio.CancelledError:
@@ -410,7 +417,8 @@ async def _check(
         if found and found.group("repo").lower() == project.repo.lower():
             store.save_run(run, adopt=int(found.group("number")))
             return ""  # the agent landed its work from a branch of its own
-        raise BuildError("the coding agent changed nothing: " + " ".join(text.split())[:300])
+        # The supervisor took the work as finished and nothing changed: the agent declined.
+        raise Declined(" ".join(text.split())[:_DECLINE_CHARS])
     passed, detail = await asyncio.to_thread(
         checks.judge_change,
         store,
@@ -591,6 +599,30 @@ async def fail(deps: Deps, run: Run, proposal: Proposal, error: str) -> None:
     store.save_run(run, state="failed", stage="done", note=lesson)
     store.update_proposal(proposal.id, state="failed", note=lesson)
     _note(deps, run, "note", deps.say("journal.failed", reason=lesson))
+
+
+async def decline(deps: Deps, run: Run, proposal: Proposal, explanation: str) -> None:
+    """The agent finished, changed nothing and said why: the run ends as ``declined``.
+
+    The proposal was wrong, not the run: the explanation is kept as the note
+    and as a lesson, the worktree and branch go, and the record counts it
+    against where the proposal came from (:mod:`.record`), not against the
+    project's level.
+    """
+    if run.data.get("reviewing"):
+        # A follow-up on a change that is already in review changed nothing more:
+        # the review stands as it was, with that written beside it.
+        await fail(deps, run, proposal, "the coding agent changed nothing: " + explanation[:300])
+        return
+    store = deps.store
+    logger.info("folio: run {} declined by the coding agent", run.id)
+    lesson = f"{proposal.title}: the coding agent changed nothing and said why: {explanation}"
+    store.add_lesson(run.project, lesson, run=run.id)
+    await cleanup(deps, run, force=True, remote=True)
+    store.save_run(run, state="declined", stage="done", note=explanation)
+    store.update_proposal(proposal.id, state="declined", note=explanation[:300])
+    key = "journal.declined" if explanation else "journal.declined_silent"
+    _note(deps, run, "note", deps.say(key, reason=explanation))
 
 
 async def hold(deps: Deps, run: Run, proposal: Proposal, reason: str) -> None:

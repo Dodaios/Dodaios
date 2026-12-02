@@ -658,7 +658,19 @@
       "rejected": "Você rejeitou. O branch foi removido.",
       "changes_asked": "Você pediu alterações; enviadas ao agente.",
       "failed": "A execução falhou: {reason}",
-      "held": "A execução foi adiada: {reason}"
+      "held": "A execução foi adiada: {reason}",
+      "declined": "O agente não alterou nada e explicou por quê: {reason}",
+      "declined_silent": "O agente não alterou nada e não deu nenhum motivo."
+    },
+    "choice": {
+      "sealed": "Iniciada porque você a aprovou.",
+      "only": "Escolhida porque é a única proposta que pode começar sozinha agora.",
+      "new": "Escolhida porque nenhuma execução deste tipo de trabalho terminou aqui ainda.",
+      "fewest": "Escolhida porque este é o tipo de trabalho que o Folio menos conhece aqui. Execuções deste tipo concluídas até agora: {n}.",
+      "uncertain": "Escolhida porque o resultado deste tipo de trabalho é o mais incerto aqui: {clean} de {n} execuções mescladas sem alterações.",
+      "unmastered": "Escolhida porque qualquer outro tipo de trabalho que poderia começar já está dominado aqui. Execuções deste tipo concluídas até agora: {n}.",
+      "mastered": "Escolhida embora este tipo de trabalho já esteja dominado aqui ({clean} das últimas {n} execuções mescladas sem alterações): nada mais pode começar sozinho.",
+      "order": "Escolhida na ordem habitual: sabe-se o mesmo aqui sobre cada tipo de trabalho que poderia começar. Execuções concluídas de cada um: {n}."
     },
     "status": {
       "paused": "Em pausa: nada novo começa.",

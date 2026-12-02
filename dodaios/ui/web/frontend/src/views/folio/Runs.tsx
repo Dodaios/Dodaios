@@ -114,7 +114,7 @@ export function Journal({ lines, locale }: { lines: FolioJournalLine[]; locale: 
               {inkTime(line.ts_ms, locale)}
             </time>
             <span className="min-w-0 text-foreground-secondary">
-              {line.kind !== "stage" && line.kind !== "note" && (
+              {line.kind !== "stage" && line.kind !== "note" && line.kind !== "choice" && (
                 <span className={cn("mr-1.5 font-medium", line.kind === "nudge" ? "text-accent" : "text-foreground")}>
                   {word(t, "journal.kind", line.kind)}
                 </span>

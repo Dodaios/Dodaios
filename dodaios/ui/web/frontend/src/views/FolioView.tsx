@@ -9,7 +9,8 @@
  * page in both themes. On the first visit it asks which projects to look
  * after. After that it holds one tab per project that is switched on. A
  * project's page has the work on the left (what waits for review, the
- * proposals, what is in work, the history, the checks and lessons) and the
+ * proposals, what is in work, the goals the assistant set itself, the
+ * history, what it knows about its own work, the checks and lessons) and the
  * project's own panel on the right (how far the assistant may go, and the
  * level). In a narrow view the panel stands above the work.
  *
@@ -31,6 +32,7 @@ import { useFolio, useFolioActions, type FolioActions } from "@/hooks/useFolio";
 import { FolioApiError, folioApi, type FolioOverview, type FolioProject } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
+import { GoalsSection, KnowledgeSection } from "./folio/Learning";
 import { ProjectChoice, ReadingProjects } from "./folio/ProjectChoice";
 import { ProjectHead } from "./folio/ProjectHead";
 import { ProposalsSection } from "./folio/Proposals";
@@ -326,7 +328,11 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
           )}
         </Section>
 
+        <GoalsSection goals={page.goals} locale={locale} />
+
         <Chronicle runs={page.settled} dropped={page.dropped} titles={page.titles} locale={locale} />
+
+        <KnowledgeSection record={page.record} locale={locale} />
 
         <ChecksAndLessons
           checks={data.checks.filter((check) => check.project === project.key)}

@@ -658,7 +658,19 @@
       "rejected": "Lo rechazaste. La rama se eliminó.",
       "changes_asked": "Pediste cambios; enviados al agente.",
       "failed": "La ejecución falló: {reason}",
-      "held": "La ejecución se pospuso: {reason}"
+      "held": "La ejecución se pospuso: {reason}",
+      "declined": "El agente no cambió nada y explicó por qué: {reason}",
+      "declined_silent": "El agente no cambió nada y no dio ningún motivo."
+    },
+    "choice": {
+      "sealed": "Iniciada porque la aprobaste.",
+      "only": "Elegida porque es la única propuesta que puede empezar por sí sola ahora mismo.",
+      "new": "Elegida porque aquí todavía no ha terminado ninguna ejecución de este tipo de trabajo.",
+      "fewest": "Elegida porque este es el tipo de trabajo que Folio menos conoce aquí. Ejecuciones de este tipo terminadas hasta ahora: {n}.",
+      "uncertain": "Elegida porque el resultado de este tipo de trabajo es el más incierto aquí: {clean} de {n} ejecuciones fusionadas sin cambios.",
+      "unmastered": "Elegida porque cualquier otro tipo de trabajo que podría empezar ya está dominado aquí. Ejecuciones de este tipo terminadas hasta ahora: {n}.",
+      "mastered": "Elegida aunque este tipo de trabajo ya está dominado aquí ({clean} de las últimas {n} ejecuciones fusionadas sin cambios): nada más puede empezar por sí solo.",
+      "order": "Elegida en el orden habitual: de cada tipo de trabajo que podría empezar se sabe lo mismo aquí. Ejecuciones terminadas de cada uno: {n}."
     },
     "status": {
       "paused": "En pausa: no empieza nada nuevo.",

@@ -13,6 +13,10 @@ last :data:`WINDOW` settled runs at that level were merged as built and at
 most :data:`MAX_BAD` of them failed or were closed. In the modes that start
 work by themselves, only proposals up to the project's level start; anything
 above waits for the person.
+
+A run the coding agent declined (it changed nothing and said why) says
+something about the proposal, not about what the project can carry: it is not
+counted here (:data:`COUNTED`), in either direction.
 """
 
 from __future__ import annotations
@@ -25,7 +29,8 @@ TOP: Final[int] = 4
 WINDOW: Final[int] = 5
 NEED_CLEAN: Final[int] = 3
 MAX_BAD: Final[int] = 1
-_COUNTED: Final[frozenset[str]] = frozenset({"merged", "closed", "failed"})
+#: The ends of a run that count for the level. ``declined`` and ``stopped`` do not.
+COUNTED: Final[frozenset[str]] = frozenset({"merged", "closed", "failed"})
 
 
 def clean(run: Run) -> bool:
@@ -36,11 +41,11 @@ def clean(run: Run) -> bool:
 def level(runs: list[Run], proposals: dict[str, Proposal]) -> dict[str, Any]:
     """``{"now", "settled", "merged", "clean"}`` for one project's runs."""
     settled = sorted(
-        (r for r in runs if r.state in _COUNTED), key=lambda r: r.updated_ms, reverse=True
+        (r for r in runs if r.state in COUNTED), key=lambda r: r.updated_ms, reverse=True
     )
     now = 1
     for step in range(1, TOP):
-        at = [r for r in settled if _level_of(r, proposals) == step][:WINDOW]
+        at = [r for r in settled if level_of(r, proposals) == step][:WINDOW]
         good = sum(1 for r in at if clean(r))
         bad = sum(1 for r in at if r.state != "merged")
         if good >= NEED_CLEAN and bad <= MAX_BAD:
@@ -55,6 +60,6 @@ def level(runs: list[Run], proposals: dict[str, Proposal]) -> dict[str, Any]:
     }
 
 
-def _level_of(run: Run, proposals: dict[str, Proposal]) -> int:
+def level_of(run: Run, proposals: dict[str, Proposal]) -> int:
     proposal = proposals.get(run.proposal)
     return proposal.level if proposal is not None else int(run.data.get("level") or 1)
