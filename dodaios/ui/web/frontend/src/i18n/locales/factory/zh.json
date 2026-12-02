@@ -96,6 +96,10 @@
     },
     "hud": {
       "title": "工厂",
+      "beta_badge": "BETA",
+      "beta_title": "BETA · 正在建设中",
+      "beta_body": "这座 3D 工厂目前正处于早期建设阶段，尚未完全可用。控制、物理效果和画面仍在持续开发中。",
+      "beta_dismiss": "知道了",
       "exit": "离开",
       "handheld": "手持终端",
       "fixture": "示例订单",
@@ -109,8 +113,8 @@
         "bench": "测试台大厅"
       },
       "hint_aboard": "你在厂区电车上 · W A S D 或 E：在下一站下车 · 拖动以环顾四周 · Tab 打开手持终端",
-      "hint": "点击以环顾四周 · W A S D 行走 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端",
-      "hint_looking": "W A S D 行走 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端 · Esc 释放指针",
+      "hint": "点击以环顾四周 · W A S D 行走 · 空格跳跃 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端",
+      "hint_looking": "W A S D 行走 · 空格跳跃 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端 · Esc 释放指针",
       "view_first": "第一人称",
       "view_third": "第三人称"
     },

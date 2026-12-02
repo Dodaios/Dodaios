@@ -96,6 +96,10 @@
     },
     "hud": {
       "title": "Fabrik",
+      "beta_badge": "BETA",
+      "beta_title": "BETA · Im Bau",
+      "beta_body": "Diese 3D-Fabrik befindet sich gerade erst im Bau und funktioniert noch nicht vollständig. Steuerung, Physik und Darstellung werden aktiv weiterentwickelt.",
+      "beta_dismiss": "Verstanden",
       "exit": "Verlassen",
       "handheld": "Handgerät",
       "fixture": "Beispielaufträge",
@@ -109,8 +113,8 @@
         "bench": "Prüfstandhalle"
       },
       "hint_aboard": "Du sitzt in der Werksbahn · W A S D oder E: an der nächsten Haltestelle aussteigen · Ziehen zum Umsehen · Tab für das Handgerät",
-      "hint": "Klicken zum Umsehen · W A S D gehen · Umschalt laufen · V Ansicht wechseln · Tab für das Handgerät",
-      "hint_looking": "W A S D gehen · Umschalt laufen · V Ansicht wechseln · Tab für das Handgerät · Esc gibt den Zeiger frei",
+      "hint": "Klicken zum Umsehen · W A S D gehen · Leertaste springen · Umschalt laufen · V Ansicht wechseln · Tab für das Handgerät",
+      "hint_looking": "W A S D gehen · Leertaste springen · Umschalt laufen · V Ansicht wechseln · Tab für das Handgerät · Esc gibt den Zeiger frei",
       "view_first": "Erste Person",
       "view_third": "Dritte Person"
     },

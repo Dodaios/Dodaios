@@ -96,6 +96,10 @@
     },
     "hud": {
       "title": "Factory",
+      "beta_badge": "BETA",
+      "beta_title": "BETA · Under construction",
+      "beta_body": "This 3D Factory is an early work-in-progress preview and does not work properly yet. Controls, physics, and visuals are actively being built.",
+      "beta_dismiss": "Got it",
       "exit": "Leave",
       "handheld": "Handheld",
       "fixture": "Sample orders",
@@ -109,8 +113,8 @@
         "bench": "Bench hall"
       },
       "hint_aboard": "You are on the works tram · W A S D or E gets you off at the next stop · drag to look around · Tab for the handheld",
-      "hint": "Click to look around · W A S D to walk · Shift to run · V to change view · Tab for the handheld",
-      "hint_looking": "W A S D to walk · Shift to run · V to change view · Tab for the handheld · Esc frees the pointer",
+      "hint": "Click to look around · W A S D to walk · Space to jump · Shift to run · V to change view · Tab for the handheld",
+      "hint_looking": "W A S D to walk · Space to jump · Shift to run · V to change view · Tab for the handheld · Esc frees the pointer",
       "view_first": "First person",
       "view_third": "Third person"
     },
