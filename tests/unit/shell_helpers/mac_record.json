@@ -1,0 +1,48 @@
+{
+ "mac.dock_icon": {
+  "calls": [
+   [
+    "initWithContentsOfFile_",
+    "<tmp>/assets/dodaios.png"
+   ],
+   [
+    "setApplicationIconImage_",
+    true
+   ],
+   [
+    "initWithContentsOfFile_",
+    "<tmp>/assets/dodaios.png"
+   ],
+   [
+    "initWithContentsOfFile_",
+    "<tmp>/assets/dodaios.png"
+   ],
+   [
+    "setApplicationIconImage_",
+    true
+   ]
+  ],
+  "files": {
+   "assets/dodaios.png": "png"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "AppKit unavailable; Dock icon not set: import of AppKit halted; None in sys.modules"
+   ],
+   [
+    "DEBUG",
+    "macOS Dock icon could not be applied: no app"
+   ]
+  ],
+  "result": {
+   "app_fails": false,
+   "image_not_loaded": false,
+   "linux": false,
+   "no_png": false,
+   "no_pyobjc": false,
+   "ok": true,
+   "win32": false
+  }
+ }
+}

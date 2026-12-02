@@ -1,19 +1,12 @@
 """User Interface: Tray-Icon, Toast-Notifications, Admin-API."""
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from dodaios import lazy_attr, lazy_names
 
-__all__ = [
-    "project_icon_path",
-]
+__all__: list[str] = []
 
-if TYPE_CHECKING:
-    from dodaios.ui.icon_utils import project_icon_path
-
-_LAZY: dict[str, str] = {
-    "project_icon_path": "icon_utils",
-}
+_LAZY: dict[str, str] = {}
 
 
 def __getattr__(name: str) -> Any:

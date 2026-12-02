@@ -423,7 +423,7 @@ def _resolve_app_icon() -> str | None:
     same install-layout-agnostic path every other Win32 icon surface uses.
     """
     try:
-        from dodaios.ui.icon_utils import project_icon_path
+        from dodaios.desktop_shell.icon_utils import project_icon_path
 
         ico = project_icon_path()
         return str(ico) if ico.is_file() else None
@@ -459,7 +459,7 @@ def _tag_shortcut_aumid(link: Path) -> bool:
         import pywintypes
         from win32com.propsys import propsys, pscon
 
-        from dodaios.ui.icon_utils import APP_USER_MODEL_ID
+        from dodaios.desktop_shell.icon_utils import APP_USER_MODEL_ID
 
         store = propsys.SHGetPropertyStoreFromParsingName(
             str(link),
@@ -478,7 +478,7 @@ def _tag_shortcut_aumid(link: Path) -> bool:
         # leave the real shortcut untagged and drop a container copy that
         # masks it from every later in-process read. Publishing puts the
         # tagged version back (a no-op on an unpackaged interpreter).
-        from dodaios.ui.msix_redirection import publish_out_of_container
+        from dodaios.desktop_shell.msix_redirection import publish_out_of_container
 
         if not publish_out_of_container(link):
             log.debug("autostart shortcut AUMID stayed inside the app container")
@@ -537,7 +537,7 @@ def _shortcut_needs_helper(link: Path) -> bool:
     the installer build above all — writes in-process.
     """
     try:
-        from dodaios.ui.msix_redirection import redirects_writes
+        from dodaios.desktop_shell.msix_redirection import redirects_writes
 
         return redirects_writes(link)
     except Exception as exc:  # noqa: BLE001 — undecidable → the proven helper path
