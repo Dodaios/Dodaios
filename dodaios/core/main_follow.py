@@ -52,7 +52,7 @@ from typing import Any
 
 from loguru import logger
 
-from dodaios.core.process_utils import child_argv, child_creationflags
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 #: Seconds between two looks at ``origin/main``.
 INTERVAL_S = 60.0
@@ -122,13 +122,8 @@ def _run(
     read_only: bool = False,
     stdin: str | None = None,
     extra_env: dict[str, str] | None = None,
-    background: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    """Run ``args``; a timeout or a program that cannot start comes back as a failure.
-
-    ``background`` runs it below the person's own work (below-normal priority
-    on Windows, ``nice`` elsewhere), for the long frontend install and build.
-    """
+    """Run ``args``; a timeout or a program that cannot start comes back as a failure."""
     env = dict(os.environ)
     env.update(extra_env or {})
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -142,7 +137,7 @@ def _run(
         env["GIT_OPTIONAL_LOCKS"] = "0"
     try:
         return subprocess.run(
-            child_argv(args, background=background),
+            args,
             cwd=str(cwd),
             input=stdin,
             capture_output=True,
@@ -152,7 +147,7 @@ def _run(
             timeout=timeout,
             check=False,
             env=env,
-            creationflags=child_creationflags(background=background),
+            creationflags=NO_WINDOW_CREATIONFLAGS,
         )
     except subprocess.TimeoutExpired:
         logger.warning("Follow main: {} did not finish within {:.0f} s.", args[:4], timeout)
@@ -645,18 +640,12 @@ class MainFollower:
         if npm_install or not (folder / "node_modules").is_dir():
             self.status.busy = "install"
             installed = _run(
-                [npm, "ci", "--no-audit", "--no-fund"],
-                folder,
-                timeout=_INSTALL_TIMEOUT_S,
-                background=True,
+                [npm, "ci", "--no-audit", "--no-fund"], folder, timeout=_INSTALL_TIMEOUT_S
             )
             if installed.returncode != 0:
                 self._note(f"Installing the frontend packages failed: {_last_line(installed)}")
                 return False
         self.status.busy = "build"
-        # Below the person's own work: the bundling holds about 4.3 GB and keeps
-        # the processor busy for about a minute, while the person keeps working
-        # in the app it is building for.
         if self._source_is_checked(folder):
             # The source is exactly what CI type-checked before the commit could
             # land. Checking it again here ran tsc at 2.3 GB resident beside the
@@ -668,10 +657,9 @@ class MainFollower:
                 folder,
                 timeout=_BUILD_TIMEOUT_S,
                 extra_env={SOURCE_CHECKED_ENV: "1"},
-                background=True,
             )
         else:
-            built = _run([npm, "run", "build"], folder, timeout=_BUILD_TIMEOUT_S, background=True)
+            built = _run([npm, "run", "build"], folder, timeout=_BUILD_TIMEOUT_S)
         if built.returncode != 0:
             self._note(f"Building the frontend failed: {_last_line(built)}")
             return False

@@ -452,19 +452,13 @@ def test_a_local_run_uses_half_the_threads_and_ci_uses_all():
     assert run_tests_parallel.default_workers(2, env={}) == 2
 
 
-def test_ci_and_a_run_inside_a_running_run_neither_wait_nor_lower_their_priority(monkeypatch):
-    lowered: list[bool] = []
-    monkeypatch.setattr(
-        run_tests_parallel, "lower_own_priority", lambda: lowered.append(True) or "x"
-    )
+def test_ci_and_a_run_inside_a_running_run_do_not_wait_for_the_slot():
     ci = run_tests_parallel.share_the_machine(env={"CI": "true"})
     nested = run_tests_parallel.share_the_machine(env={"JARVIS_TEST_RUNNER_ISOLATED": "1"})
     assert not isinstance(ci, run_tests_parallel.LocalSlot)
     assert not isinstance(nested, run_tests_parallel.LocalSlot)
-    assert lowered == []
     local = run_tests_parallel.share_the_machine(env={})
     assert isinstance(local, run_tests_parallel.LocalSlot)
-    assert lowered == [True]
 
 
 def test_a_second_local_run_waits_until_the_first_one_ends(tmp_path, capsys):
@@ -529,54 +523,6 @@ def test_a_run_that_dies_never_leaves_the_next_one_waiting(tmp_path):
         if holder.stdout is not None:
             holder.stdout.close()
 
-
-
-_PRIORITY_CHILD = """import ctypes, os
-if os.name == "nt":
-    k = ctypes.WinDLL("kernel32")
-    k.GetCurrentProcess.restype = ctypes.c_void_p
-    k.GetPriorityClass.argtypes = [ctypes.c_void_p]
-    print(hex(k.GetPriorityClass(k.GetCurrentProcess())))
-else:
-    print(os.nice(0))
-"""
-_PRIORITY_PARENT = """import subprocess, sys
-sys.path.insert(0, sys.argv[1])
-from scripts.ci import run_tests_parallel as r
-print(r.lower_own_priority())
-flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-argv = [sys.executable, sys.argv[2]]
-child = subprocess.run(argv, capture_output=True, text=True, creationflags=flags)
-print(child.stdout.strip())
-"""
-
-
-def test_a_lowered_run_and_the_tests_it_starts_really_run_below_normal(tmp_path):
-    """No stand-in: the first version was refused by Windows and nothing noticed."""
-    (tmp_path / "child.py").write_text(_PRIORITY_CHILD, encoding="utf-8")
-    (tmp_path / "parent.py").write_text(_PRIORITY_PARENT, encoding="utf-8")
-    result = subprocess.run(  # noqa: S603 - our own interpreter and code
-        [
-            sys.executable,
-            str(tmp_path / "parent.py"),
-            str(run_tests_parallel.REPO_ROOT),
-            str(tmp_path / "child.py"),
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=120,
-        check=False,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    assert result.returncode == 0, result.stderr
-    lines = result.stdout.splitlines()
-    if os.name == "nt":
-        assert lines[0] == "below normal", result.stdout
-        assert lines[1] == hex(0x4000), "the child inherits the below-normal class"
-    else:
-        assert lines[0] == f"nice +{run_tests_parallel.LOCAL_NICE}", result.stdout
-        assert int(lines[1]) >= run_tests_parallel.LOCAL_NICE, "the child inherits the niceness"
 
 
 # --------------------------------------------------------------------------- ratchet

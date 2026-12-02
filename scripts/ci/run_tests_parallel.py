@@ -37,11 +37,13 @@ build is ``test_ratchet.py``'s decision (known failures are baselined).
 
 Run on a person's computer (not in CI), it shares the machine with them and
 with other agents. It then starts half as many processes as the processor has
-threads, runs them at a lower priority, and works only while no other local run
-does: a later run waits for the earlier one (``LocalSlot``). On 2026-12-01
-two agents landing at once ran 16 processes each beside an app build; the
-processor stayed at 100 % with 127 threads waiting, and the person's own
-windows lagged.
+threads and works only while no other local run does: a later run waits for
+the earlier one (``LocalSlot``). On 2026-12-01 two agents landing at once ran
+16 processes each beside an app build; the processor stayed at 100 % with 127
+threads waiting, and the person's own windows lagged. The run keeps normal
+priority: at below-normal, Windows gave a run almost no processor while other
+work filled it (0 s in 5 minutes measured), so its wall-clock budgets ran out
+and healthy tests would have failed as timeouts.
 """
 
 from __future__ import annotations
@@ -102,9 +104,6 @@ LOCAL_SLOT_NAME = "dodaios-local-test-run.lock"
 _SLOT_PID_OFFSET = 64
 SLOT_POLL_SECONDS = 2.0
 SLOT_NOTICE_SECONDS = 60.0
-_BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
-#: ``nice`` increment of a local run on Linux and macOS.
-LOCAL_NICE = 10
 
 
 # --------------------------------------------------------------------------- discovery
@@ -216,38 +215,6 @@ def default_workers(cpus: int | None = None, env: Mapping[str, str] = os.environ
     return count if is_ci(env) else max(2, count // 2)
 
 
-def lower_own_priority() -> str:
-    """Run this process, and every process it starts, below the person's own work.
-
-    Children inherit it: Windows hands a below-normal class down to the
-    processes it starts, and Unix hands down the ``nice`` value. Returns what
-    was set, or an empty string when it could not be set.
-    """
-    try:
-        if os.name == "nt":
-            import ctypes
-
-            # Its own instance with real handle types: through the shared
-            # ``windll`` the pseudo-handle -1 went out as a 32-bit int and
-            # Windows refused every call, so no run was ever lowered.
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel32.GetCurrentProcess.restype = ctypes.c_void_p
-            kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-            kernel32.SetPriorityClass.restype = ctypes.c_int
-            if kernel32.SetPriorityClass(
-                kernel32.GetCurrentProcess(), _BELOW_NORMAL_PRIORITY_CLASS
-            ):
-                return "below normal"
-            error = ctypes.get_last_error()
-            print(f"[runner] could not lower this run's priority (error {error})", flush=True)
-            return ""
-        os.nice(LOCAL_NICE)
-        return f"nice +{LOCAL_NICE}"
-    except (OSError, AttributeError) as exc:
-        print(f"[runner] could not lower this run's priority: {exc}", flush=True)
-        return ""
-
-
 def _try_lock(handle: BinaryIO) -> bool:
     """Lock the file's first byte without waiting. ``True`` when it is now ours."""
     try:
@@ -345,16 +312,14 @@ class LocalSlot:
 def share_the_machine(
     env: Mapping[str, str] = os.environ,
 ) -> contextlib.AbstractContextManager[object]:
-    """Lower priority and one run at a time, for a run on a person's computer.
+    """One run at a time, for a run on a person's computer.
 
     Not in CI, and not for a runner started inside a test of a running run
     (``JARVIS_TEST_RUNNER_ISOLATED``): that one would wait for its own parent.
     """
     if is_ci(env) or env.get("JARVIS_TEST_RUNNER_ISOLATED"):
         return contextlib.nullcontext()
-    priority = lower_own_priority()
-    if priority:
-        print(f"[runner] local run: priority {priority}, one local run at a time", flush=True)
+    print("[runner] local run: one local run at a time", flush=True)
     return LocalSlot()
 
 
