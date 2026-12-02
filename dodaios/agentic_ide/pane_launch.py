@@ -69,14 +69,13 @@ def pane_model(
 
     if not model:
         return ""
-    from dodaios.agent_chat.runner_cli import cli_catalog_scope
 
-    with cli_catalog_scope(cwd=Path(folder or default_folder), account_id=account):
+    with launch_picks.pane_catalog(Path(folder or default_folder), account, remote=remote) as live:
         try:
             return launch_picks.require_model(
                 agent,
                 model,
-                live=launch_picks.portable_models() if remote else None,
+                live=live,
             )
         except ValueError as exc:
             raise SessionError(str(exc)) from exc
@@ -111,11 +110,14 @@ async def check_remote_runners(computer_id: str, agents: Sequence[str], where: s
 
 
 def argv(term: Terminal, workspace_folder: str) -> tuple[str, ...]:
-    from dodaios.agent_chat.runner_cli import cli_catalog_scope
 
     from .session import SessionError
 
-    with cli_catalog_scope(cwd=Path(term.cwd(workspace_folder)), account_id=term.account):
+    with launch_picks.pane_catalog(
+        Path(term.cwd(workspace_folder)),
+        term.account,
+        remote=bool(term.computer_id),
+    ) as live:
         try:
             return launch_picks.launch_argv(
                 term.agent,
@@ -123,7 +125,7 @@ def argv(term: Terminal, workspace_folder: str) -> tuple[str, ...]:
                 effort=term.effort,
                 permission_mode=term.permission_mode,
                 require_selected_model=True,
-                live=launch_picks.portable_models() if term.computer_id else None,
+                live=live,
             )
         except ValueError as exc:
             raise SessionError(str(exc)) from exc
@@ -157,9 +159,7 @@ def unknown_cli(spoken: str) -> dict[str, Any]:
         "success": False,
         "kind": "cli",
         "reason": f"'{spoken}' is not a coding CLI this app can open.",
-        "candidates": [
-            a.name for a in workspace_agents.coding_agents() if accepts_prompts(a.name)
-        ],
+        "candidates": [a.name for a in workspace_agents.coding_agents() if accepts_prompts(a.name)],
     }
 
 

@@ -30,8 +30,10 @@ from __future__ import annotations
 import functools
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Final
 
 _log = logging.getLogger(__name__)
@@ -212,6 +214,17 @@ def portable_models() -> dict[str, list[dict[str, Any]]]:
         row.runner: [model.to_dict() for model in row.curated_models]
         for row in rows_for("agent") if row.agent
     }
+
+
+@contextmanager
+def pane_catalog(
+    folder: Path, account: str | None, *, remote: bool,
+) -> Iterator[dict[str, list[dict[str, Any]]] | None]:
+    """Read models for the pane's login and folder. Remote panes use portable model IDs."""
+    from dodaios.agent_chat.runner_cli import cli_catalog_scope
+
+    with cli_catalog_scope(cwd=folder, account_id=account):
+        yield portable_models() if remote else None
 
 
 def normalize_model(
