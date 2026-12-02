@@ -12,8 +12,10 @@ from .notebook import Entry
 from .working_rules import PREFIX
 
 _DURABLE = re.compile(
-    r"\b(?:always|from now on|immer|ab jetzt|siempre|a partir de ahora)\b", re.I  # i18n-allow
-)  # i18n-allow
+    r"\b(?:always|from now on|immer|ab jetzt|siempre|a partir de ahora"  # i18n-allow
+    r"|sempre|a partir de agora|daqui para a frente|toujours|d[ée]sormais)\b",  # i18n-allow
+    re.I,
+)
 _NAMES = LANGUAGE_NAMES
 log = logging.getLogger(__name__)
 
@@ -53,15 +55,16 @@ async def resolve_agent_reply_language(session_id: str, text: str, fallback: str
     except (OSError, ValueError, KeyError, TypeError):
         log.warning("society: reply preference could not be read for %s", agent_id, exc_info=True)
         return fallback
+    brain_cfg = getattr(runtime.config(), "brain", None)
+    configured = str(getattr(brain_cfg, "reply_language", "auto") or "auto").strip().lower()
     requested = detect_language_request(text)
-    if not preference and not requested:
+    if configured not in _NAMES and not preference and not requested:
         return fallback
-    configured = getattr(getattr(runtime.config(), "brain", None), "reply_language", "auto")
     # Explicit settings retain their precedence. A current language request
     # overrides an older agent preference without mutating the shared config.
-    pin = configured if configured in SUPPORTED_LOCALES else requested or preference
+    pin = configured if configured in _NAMES else requested or preference
     if pin in _NAMES and pin not in SUPPORTED_LOCALES:
-        # A language without translated phrases (Turkish, ...): the agent
+        # A language without translated phrases (Turkish, French, ...): the agent
         # still answers in it.
         return pin
     return resolve_output_language(pin, "unknown", text)

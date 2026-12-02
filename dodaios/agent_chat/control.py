@@ -237,6 +237,7 @@ class ChatControls:
                 state.previous_permission = session.permission_mode
             await self._mode(sid, "plan", state)
             if arguments or attachments:
+                user_plan_text = arguments
                 arguments = (
                     arguments
                     or "Read the attached materials and prepare a plan without making changes."
@@ -245,7 +246,11 @@ class ChatControls:
                 await self.publish(state)
                 return {
                     "turn_id": await self._send(
-                        sid, arguments, attachments=attachments, control_owned=True
+                        sid,
+                        arguments,
+                        attachments=attachments,
+                        control_owned=True,
+                        language_text=user_plan_text,
                     )
                 }
             return {}
@@ -264,6 +269,7 @@ class ChatControls:
                         sid,
                         "Implement the agreed plan. Preserve its constraints.\n\n" + state.plan,
                         control_owned=True,
+                        language_text="",
                     )
                 }
             return {}
@@ -295,6 +301,7 @@ class ChatControls:
                     "Continue the interrupted task from its existing progress; "
                     "do not repeat completed actions.\n\n" + state.last_request,
                     control_owned=True,
+                    language_text=state.last_request,
                 )
             }
         if command == "find":
@@ -384,6 +391,7 @@ class ChatControls:
                 "proves each done), then start the first ready sub-goals with the usual "
                 "tools and link their job ids. Say briefly what you set up.",
                 control_owned=True,
+                language_text=arguments,
             )
         }
 
@@ -391,13 +399,17 @@ class ChatControls:
         if self.service.is_running(sid) or sid in self.jobs:
             raise ValueError("The chat is working; use /stop first")
 
-    async def _send(self, sid: str, text: str, **kwargs: Any) -> str:
+    async def _send(
+        self, sid: str, text: str, *, language_text: str | None = None, **kwargs: Any
+    ) -> str:
         if kwargs.get("direct_user", True):
             state = self.state(sid)
             state.last_request, state.last_status = text, "running"
-            # Keep the stored language the conversation's, turn by turn, so a
-            # later send never inherits one an older command left behind.
-            state.output_language = _chat_language(state.output_language, text)
+            # Keep the stored language the conversation's, turn by turn, using
+            # only user-authored text so English command boilerplate never flips it.
+            sample = text if language_text is None else language_text
+            if sample:
+                state.output_language = _chat_language(state.output_language, sample)
             self.store.save(state)
             origin = _command_origin.get()
             if origin:
@@ -563,6 +575,7 @@ class ChatControls:
                 state.goal.status = "active"
         state.last_request = text
         state.last_status = "running"
+        state.output_language = _chat_language(state.output_language, text)
         self.store.save(state)
         return state.revision
 

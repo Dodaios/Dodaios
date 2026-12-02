@@ -88,32 +88,42 @@ _FAST_PATTERNS = (
 # So "wie heißt das auf Englisch?", "ich spreche Englisch", "auf Deutsch klingt  # i18n-allow: quoted German input examples that must NOT match
 # das besser", "erzähl mir was auf Englisch" still fall through to the brain.  # i18n-allow: quoted German input example
 _LANG_ALIASES: dict[str, str] = {
-    "englisch": "en", "english": "en",
-    "deutsch": "de", "german": "de",
-    "spanisch": "es", "spanish": "es", "español": "es", "espanol": "es", "castellano": "es",
-    "automatisch": "auto", "automatik": "auto", "automatic": "auto", "auto": "auto",
+    "englisch": "en", "english": "en", "inglés": "en", "ingles": "en",  # i18n-allow
+    "inglês": "en",  # i18n-allow
+    "deutsch": "de", "german": "de", "alemán": "de", "aleman": "de",  # i18n-allow
+    "alemão": "de", "alemao": "de",  # i18n-allow
+    "spanisch": "es", "spanish": "es", "español": "es", "espanol": "es",  # i18n-allow
+    "castellano": "es", "espanhol": "es",  # i18n-allow
+    "portugiesisch": "pt", "portuguese": "pt", "português": "pt",  # i18n-allow
+    "portugues": "pt", "portugués": "pt",  # i18n-allow
+    "französisch": "fr", "french": "fr", "français": "fr", "francais": "fr",  # i18n-allow
+    "francés": "fr", "francês": "fr",  # i18n-allow
+    "automatisch": "auto", "automatik": "auto", "automatic": "auto",  # i18n-allow
+    "auto": "auto", "automático": "auto", "automatico": "auto",  # i18n-allow
 }
 # (a) Unambiguous change verbs — incl. German separable forms ("umändern",  # i18n-allow: quoted German verb-form examples
 # "umstellen") whose "um" prefix breaks a plain "\bänder" boundary.  # i18n-allow: quoted German verb-form example
 _LANG_CHANGE_VERB = re.compile(
     r"\b(?:um(?:stell|schalt|änder|aender|stellung)\w*|wechsel\w*|wechsle"  # i18n-allow: German change-verb input-matching data
-    r"|änder\w*|aender\w*|switch\w*|change\w*)\b",  # i18n-allow: German change-verb input-matching data
+    r"|änder\w*|aender\w*|switch\w*|change\w*|cambi\w*|mud[ae]\w*|passa)\b",  # i18n-allow
     re.IGNORECASE,
 )
 # (b) Imperative speak verbs — match directly (no preposition needed):
 # "sprich Englisch", "speak English". German "spreche/spricht" (statements) are
 # intentionally NOT matched.
-_LANG_IMPERATIVE_SPEAK = re.compile(r"\b(?:sprich|speak\w*)\b", re.IGNORECASE)
+_LANG_IMPERATIVE_SPEAK = re.compile(
+    r"\b(?:sprich|speak\w*|habla\w*|fala|fale|parle|parlez)\b", re.IGNORECASE
+)
 # (c) Reply / speech verbs — need a directional preposition to anchor the
 # language as Jarvis's reply target. Broad creation verbs such as "mach(en)" are
 # intentionally excluded: "make an HTML file about what comes up in English" is
 # an artifact request, not a persistent reply-language switch.
 _LANG_OUTPUT_VERB = re.compile(
     r"\b(?:antwort\w*|respond\w*|repl(?:y|ies)|answer\w*|rede|reden|set|stell\w*"
-    r")\b",
+    r"|contest\w*|r[ée]pond\w*)\b",
     re.IGNORECASE,
 )
-_LANG_PREP = re.compile(r"\b(?:auf|zu|to|in|on)\b", re.IGNORECASE)
+_LANG_PREP = re.compile(r"\b(?:auf|zu|to|in|on|en|em|para)\b", re.IGNORECASE)
 #: How far from the spoken language word an ingredient may sit and still belong
 #: to the same command. Real switches are compact — a spoken
 #: "stell auf Englisch um" / "antworte ab jetzt auf Englisch" /  # i18n-allow: quoted input examples

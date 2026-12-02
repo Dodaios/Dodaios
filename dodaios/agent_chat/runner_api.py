@@ -415,7 +415,7 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
         cwd=cwd, assistant_name=handle.assistant_name, plan=permission_mode == "plan"
     )
     if handle.output_language:
-        system += "\nRespond in this language: " + handle.output_language
+        system += reply_language_line(session.surface, handle.output_language)
     note = effort_note(provider, effort)
     if note:
         system += "\n\n" + note.strip()

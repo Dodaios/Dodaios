@@ -987,13 +987,13 @@ class _TurnLoopMixin(_TurnChainMixin):
         # when cooldown is active or the task/daily budget is exhausted.
         trace_uuid = turn_trace_id
         if self._cost_meter is not None:
+            budget_lang = _m._turn_phrase_language(self, user_text)
             if self._cost_meter.is_in_cooldown():
-                return ("Cost-Cooldown aktiv — Tagesbudget erschoepft. "
-                        "Neue Anfragen werden erst nach dem Cooldown-Ende bearbeitet.")
+                return _m.action_phrase("cost_cooldown", budget_lang)
             if self._cost_meter.over_task_budget(trace_uuid):
-                return "Task-Budget fuer diese Konversation ueberschritten."
+                return _m.action_phrase("task_budget", budget_lang)
             if self._cost_meter.over_daily_budget():
-                return "Tagesbudget ueberschritten."
+                return _m.action_phrase("daily_budget", budget_lang)
 
         # Smalltalk spawn-hide (bug fix 2026-05-01): on clearly identified
         # smalltalk the spawn vehicles are hidden so the LLM cannot be tempted to

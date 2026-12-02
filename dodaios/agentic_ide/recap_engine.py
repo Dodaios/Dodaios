@@ -492,7 +492,8 @@ def _ui_language() -> str:
     try:
         from dodaios.core.config import load_config
 
-        return str(getattr(load_config().ui, "language", "en") or "en").strip().lower()
+        raw = str(getattr(load_config().ui, "language", "en") or "en").strip().lower()
+        return raw.replace("_", "-").split("-", 1)[0] or "en"
     except Exception:  # noqa: BLE001
         return "en"
 

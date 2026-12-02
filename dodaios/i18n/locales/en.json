@@ -158,7 +158,11 @@
     },
     "local_action_gate": {
       "unsupported_response": "I can't do that yet. I don't have a registered tool for it. Tell me which MCP or integration should handle it and I can learn."
-    }
+    },
+    "unsupported_intent": "I can't do that yet. I don't have a registered tool for it. Tell me which MCP or integration should handle it and I can learn.",
+    "lang_switch_confirm_auto_session": "For this session I'll match your language automatically — saving it permanently didn't work.",
+    "lang_switch_confirm_named": "Done — I'll reply in {language} from now on.",
+    "lang_switch_confirm_named_session": "For this session I'll reply in {language} — saving it permanently didn't work."
   },
   "tool_loop": {
     "anti_silence": "I can't do that right now — I'm missing the right tool for it.",
@@ -502,6 +506,10 @@
         "cap_fired": "a few minor remaining concerns",
         "fail": "an architectural defect"
       }
+    },
+    "spawn_worker": {
+      "init_failed": "The background worker could not be initialised — check the log.",
+      "not_ready": "The background worker is not ready yet — it is still starting up. Please wait a moment and try again."
     }
   },
   "telephony": {

@@ -117,10 +117,11 @@ def _engine_from_state(state: Any) -> TeamThreads | None:
         data_dir = Path(getattr(getattr(cfg, "memory", None), "data_dir", None) or "data")
 
         def language(task: str) -> str:
-            from dodaios.core.turn_language import resolve_output_language
+            from dodaios.core.turn_language import resolve_conversation_language
 
-            return resolve_output_language(
-                getattr(getattr(cfg, "brain", None), "reply_language", "auto"), "", task
+            live_cfg = getattr(state, "config", None) or cfg
+            return resolve_conversation_language(
+                getattr(getattr(live_cfg, "brain", None), "reply_language", "auto"), "", task
             )
 
         engine = TeamThreads(

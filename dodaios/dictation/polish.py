@@ -194,6 +194,7 @@ def resolve_translate_target(cfg: Any) -> str:
     target = str(getattr(cfg, "translate_target", "") or "").strip().lower()
     if not target or target == _AUTO:
         return ""
+    target = target.replace("_", "-").split("-", 1)[0]
     # Primary subtag: a "de-DE" pin and a "de" target are one language.
     pinned = str(getattr(cfg, "language", _AUTO) or _AUTO).strip().lower()
     if pinned and pinned != _AUTO:

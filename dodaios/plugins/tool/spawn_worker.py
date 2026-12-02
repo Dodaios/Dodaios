@@ -620,13 +620,12 @@ class SpawnWorkerTool:
                     "spawn_worker invoked but bootstrap was marked failed — "
                     "returning permanent-failure ack"
                 )
+                from dodaios.i18n import catalog as i18n_catalog
+
                 return ToolResult(
                     success=False,
                     output="",
-                    error=(
-                        "Der Hintergrund-Worker konnte nicht initialisiert "
-                        "werden — siehe Log."
-                    ),
+                    error=i18n_catalog.t("tools.spawn_worker.init_failed", mission_language),
                 )
         except ImportError:
             # Older factory without the sentinel — fall through to the
@@ -643,14 +642,12 @@ class SpawnWorkerTool:
                 "spawn_worker invoked but MissionManager not yet available — "
                 "backend bootstrap incomplete"
             )
+            from dodaios.i18n import catalog as i18n_catalog
+
             return ToolResult(
                 success=False,
                 output="",
-                error=(
-                    "Der Hintergrund-Worker ist noch nicht bereit — er "
-                    "wird gerade initialisiert. Bitte einen Moment warten und "
-                    "erneut versuchen."
-                ),
+                error=i18n_catalog.t("tools.spawn_worker.not_ready", mission_language),
             )
 
         # On a context bleed the brain's action/target belong to the wrong turn

@@ -76,7 +76,7 @@ class _TurnPlanningMixin(_HostBase):
                 voiced_ms,
             )
             text = ""
-        return _s.resolve_output_language(
+        return _s.resolve_conversation_language(
             pin,
             self._stt_language,
             text,

@@ -211,11 +211,11 @@ class LiveVoiceSession:
         self._report_response_id = ""
         self._report_timeout: asyncio.TimerHandle | None = None
         self._end_reported = False
-        self._language = resolve_output_language(
-            getattr(config.brain, "reply_language", "auto"),
-            "auto",
-            "",
-        )
+        from dodaios.core.turn_language import resolve_conversation_language  # noqa: PLC0415
+
+        pin = getattr(config.brain, "reply_language", "auto")
+        self._language = resolve_conversation_language(pin, "auto", "")
+        self._conversation_established = str(pin or "").strip().lower() not in ("", "auto")
 
     @property
     def _tools(self) -> LiveTools | None:
@@ -1518,12 +1518,17 @@ class LiveVoiceSession:
         kind = event.get("type")
         delegation = str(envelope.get("delegation_id", ""))
         if kind == "response.created":
-            self._language = resolve_output_language(
+            from dodaios.core.turn_language import resolve_conversation_language  # noqa: PLC0415
+
+            conv = self._language if getattr(self, "_conversation_established", False) else ""
+            self._language = resolve_conversation_language(
                 getattr(self._config.brain, "reply_language", "auto"),
                 "auto",
                 self._tools.user_text,
-                conversation_language=self._language,
+                conversation_language=conv,
             )
+            if str(self._tools.user_text or "").strip():
+                self._conversation_established = True
             self._tools.language = self._language
             self._response_id = str(event["response"]["id"])
             self._response_revisions[self._response_id] = self._tools.revision

@@ -238,10 +238,14 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             # was handed another provider's model id. Empty = adapter default.
             model = getattr(settings, "model", "") or ""
             self._active_model = model
+            from dodaios.i18n.locales import language_name as _locale_language_name  # noqa: PLC0415
+
+            raw_pin = getattr(self._config.brain, "reply_language", "auto") or "auto"
+            reply_pin = str(raw_pin).strip().lower()
             language_rule = (
                 LANGUAGE_RULE_AUTO
-                if getattr(self._config.brain, "reply_language", "auto") == "auto"
-                else f"Speak {self._language}. "
+                if reply_pin in ("", "auto")
+                else f"Speak {_locale_language_name(self._language)}. "
             )
             cfg = RealtimeSessionConfig(
                 model=model,
@@ -688,14 +692,17 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     self._resume_needs_input = False
                     self._tools.accept_new_input()
                     self._reconnect_attempts = 0
-                from dodaios.core.turn_language import resolve_output_language
+                from dodaios.core.turn_language import resolve_conversation_language
 
-                self._language = resolve_output_language(
+                conv = self._language if getattr(self, "_conversation_established", False) else ""
+                self._language = resolve_conversation_language(
                     getattr(self._config.brain, "reply_language", "auto"),
                     "auto",
                     text,
-                    conversation_language=self._language,
+                    conversation_language=conv,
                 )
+                if str(text or "").strip():
+                    self._conversation_established = True
                 self._tools.language = self._language
                 if not getattr(self._connection, "creates_responses_automatically", True):
                     task = asyncio.create_task(self._request_native_response(

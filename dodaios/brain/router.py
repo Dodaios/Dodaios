@@ -155,17 +155,21 @@ class RouterBrain:
         supported locale equally.
         """
         try:
-            from dodaios.core.config import load_config  # noqa: PLC0415
             from dodaios.core.turn_language import (  # noqa: PLC0415
                 DEFAULT_LOCALE,
                 resolve_output_language,
             )
 
-            cfg = load_config()
-            pin = str(getattr(cfg.brain, "reply_language", "") or "")
-            stt_language = str(getattr(cfg.stt, "language", "") or "")
+            pin = str(getattr(self._manager, "_reply_language", "") or "")
+            conv = str(getattr(self._manager, "_conversation_language", "") or "")
+            if not pin:
+                from dodaios.core.config import load_config  # noqa: PLC0415
+
+                cfg = load_config()
+                pin = str(getattr(cfg.brain, "reply_language", "") or "")
             return resolve_output_language(
-                pin, stt_language, utterance, default=DEFAULT_LOCALE
+                pin, "unknown", utterance, default=DEFAULT_LOCALE,
+                conversation_language=conv,
             )
         except Exception:  # noqa: BLE001 — never fail a turn over a language probe
             log.debug("router: output-locale resolution failed", exc_info=True)
@@ -422,6 +426,10 @@ class RouterBrain:
                 trace_id=turn_trace_id,
                 ack_emitter=ack_emitter,
                 turn_context=screen_note,
+                reply_language=str(getattr(self._manager, "_reply_language", "auto") or "auto"),
+                conversation_language=str(
+                    getattr(self._manager, "_conversation_language", "") or ""
+                ),
             )
             # Perceived-latency completion marker. The user opted for an
             # unconditional "Erledigt." at the end of any turn that

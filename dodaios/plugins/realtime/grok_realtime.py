@@ -54,7 +54,7 @@ _LANGUAGE_HINTS = {
     "it": "it",
     "ja": "ja",
     "es": "es-ES",
-    "pt": "pt-BR",
+    "pt": "pt-PT",
 }
 
 # One fixed sentence per refusal. The provider's body never reaches the user.

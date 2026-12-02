@@ -192,15 +192,16 @@ def _resolved_locale(locale: str, text: str) -> str:
         normalize_language_tag,
         resolve_output_language,
     )
+    from dodaios.i18n.locales import phrase_locale  # noqa: PLC0415
 
-    if str(locale or "").strip():
-        explicit = normalize_language_tag(locale)
-        if explicit and explicit != "unknown":
-            return explicit
+    raw_locale = str(locale or "").strip()
+    if raw_locale and raw_locale.lower() != "auto":
+        explicit = normalize_language_tag(raw_locale)
+        return explicit if explicit != "unknown" else phrase_locale(raw_locale)
     cfg = load_config()
     return resolve_output_language(
         getattr(cfg.brain, "reply_language", "auto"),
-        getattr(cfg.stt, "language", "auto"),
+        "",
         text,
         default=DEFAULT_LOCALE,
     )

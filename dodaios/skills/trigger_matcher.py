@@ -166,7 +166,10 @@ class TriggerMatcher:
             for t in sk.frontmatter.triggers:
                 if t.type != "voice" or not t.pattern:
                     continue
-                if lang != "auto" and t.language and lang not in t.language:
+                norm_lang = (
+                    str(lang or "").strip().lower().replace("_", "-").split("-", 1)[0]
+                )
+                if norm_lang and norm_lang != "auto" and t.language and norm_lang not in t.language:
                     continue
                 pat = self._get_pattern(t.pattern)
                 if pat is None:

@@ -97,10 +97,13 @@ def build_session_config(
     }
     if cfg.reasoning_effort:
         backend["reasoning"] = {"effort": cfg.reasoning_effort, "summary": "auto"}
+    from dodaios.i18n.locales import language_name as _locale_language_name  # noqa: PLC0415
+
+    norm_lang = str(language or "auto").strip().lower()
     language_rule = (
         LANGUAGE_RULE_AUTO
-        if language == "auto"
-        else f"Speak {language}. "
+        if norm_lang in ("", "auto")
+        else f"Speak {_locale_language_name(norm_lang)}. "
     )
     return {
         "model": cfg.model,

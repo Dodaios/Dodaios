@@ -324,15 +324,14 @@ def _resolve_language(explicit: str | None, utterance: str) -> str:
     an LLM persona (see ``_PERSONA_LANGS``) and a curated fallback pool.
     """
     if explicit:
-        low = str(explicit).strip().lower()
-        if low.startswith("en"):
-            return "en"
-        if low.startswith("es"):
-            return "es"
-        if low.startswith("pt"):
-            return "pt"
-        if low.startswith("de"):
-            return "de"
+        raw = str(explicit).strip().lower()
+        if raw and raw not in ("auto", "unknown", "und"):
+            from dodaios.core.turn_language import normalize_any_language_tag
+            from dodaios.i18n.locales import is_known_language, phrase_locale
+
+            norm = normalize_any_language_tag(raw)
+            if is_known_language(norm):
+                return phrase_locale(norm)
     detected = detect_text_language(utterance or "")
     return detected if detected in ("de", "en", "es", "pt") else DEFAULT_LOCALE
 

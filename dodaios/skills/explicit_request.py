@@ -71,7 +71,7 @@ _EXPLICIT_VERB_RE = re.compile(
 #: request forms ("kannst du …", "can you …") stay commands. Mirrors the
 #: manager's ``_QUESTION_OPENER_RE`` shape.
 _INFO_QUESTION_OPENER_RE = re.compile(
-    r"^\s*(?:(?:hey|hallo|hi|hello|ok(?:ay)?|bitte|please|jarvis)[\s,]+){0,3}"
+    r"^[\s¿¡]*(?:(?:hey|hallo|hi|hello|ok(?:ay)?|bitte|please|por\s+favor|jarvis)[\s,¿¡]+){0,3}"
     r"(?:"
     r"was|wie|wieso|warum|weshalb|wann|wer|wen|wem|wessen|"  # i18n-allow: speech-input vocabulary
     r"welche[rsnm]?|wof[üu]r|wofuer|wozu|woher|wohin|wo|"  # i18n-allow: speech-input vocabulary

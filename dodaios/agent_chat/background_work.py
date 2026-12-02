@@ -8,9 +8,11 @@ from typing import Any
 _PROMISE = re.compile(
     r"\b(?:i(?:['’]ll| will)\s+(?:check|review|monitor|watch|research|report|follow)|"
     r"ich\s+(?:werde|prüfe|schaue|kontrolliere|beobachte|melde)|"  # i18n-allow
-    r"voy\s+a\s+(?:revisar|comprobar|vigilar))\b"  # i18n-allow
+    r"voy\s+a\s+(?:revisar|comprobar|vigilar)|"  # i18n-allow
+    r"vou\s+(?:verificar|revisar|acompanhar|monitorizar|vigiar|avisar))\b"  # i18n-allow
     r"[^.!?\n]{0,240}\b(?:later|tomorrow|daily|every|background|back|"
-    r"später|morgen|täglich|regelmäßig|hintergrund|wieder|luego|mañana)\b",  # i18n-allow
+    r"später|morgen|täglich|regelmäßig|hintergrund|wieder|luego|mañana|"  # i18n-allow
+    r"depois|amanhã|diariamente|regularmente)\b",  # i18n-allow
     re.I,
 )
 

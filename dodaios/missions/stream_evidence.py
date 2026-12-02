@@ -991,19 +991,23 @@ _ACTION_VERB_RE = re.compile(
     r"export|convert|conversion|render|compil|transform|packag|archiv|produc|extract|"
     r"migrat|updat|upgrad|backup|sync|compress|zip|scrape|plot|"
     r"erstell|schreib|geschrieben|baue|bau|mach|implementier|generier|"
-    r"speicher|installier|öffne|oeffne|starte|lösch|loesch|sende|programmier"
+    r"speicher|installier|öffne|oeffne|starte|lösch|loesch|sende|programmier|"
+    r"crea|escrib|construy|genera|guarda|instal|abre|abrir|"  # i18n-allow
+    r"ejecut|elimin|borr|envi|descarg|"  # i18n-allow
+    r"cria|constroi|constrói|grava|executa|apaga|elimina|descarreg"  # i18n-allow
     r")\w*",
     re.IGNORECASE,
 )
 
 # File / artefact markers — a named file or a real extension means a deliverable.
 _ARTEFACT_RE = re.compile(
-    r"(file named|datei|\.(md|py|txt|html?|json|csv|js|ts|tsx|jsx|css|"
+    r"(file named|datei|archivo|ficheiro|"  # i18n-allow
+    r"\.(md|py|txt|html?|json|csv|js|ts|tsx|jsx|css|"
     r"toml|ya?ml|xml|sh|ps1|pdf|docx?|xlsx?|png|svg))\b",
     re.IGNORECASE,
 )
 
-# Informational TRIGGER words (EN + DE): interrogatives AND advisory verbs/nouns
+# Informational TRIGGER words (EN + DE + ES + PT): interrogatives AND advisory verbs/nouns
 # whose deliverable is text, not a file. A request must carry one of these to be
 # treated as informational. This positive requirement is what separates an
 # advisory task whose deliverable IS text ("PLAN a trip", "SUGGEST restaurants",
@@ -1021,7 +1025,15 @@ _INFO_TRIGGER_RE = re.compile(
     r"welche|welcher|welches|was|wie|warum|wieso|weshalb|wer|wem|wen|wo|wann|"
     r"erkläre|erklär|erklaere|beschreibe|beschreib|vergleiche|vergleich|"
     r"empfiehl|empfehl|empfehlung|nenne|plane|schlage|recherchiere|"
-    r"vorschlag|übersicht|idee|tipp|reiseplan|reiseroute"
+    r"vorschlag|übersicht|idee|tipp|reiseplan|reiseroute|"
+    r"qué|que|cuál|cual|cuáles|cuales|cómo|como|quién|quien|"  # i18n-allow
+    r"por qué|dónde|donde|cuándo|cuando|recomienda|recomendar|"  # i18n-allow
+    r"sugiere|sugerir|explica|explicar|describe|describir|"  # i18n-allow
+    r"resume|resumen|compara|comparar|investiga|investigar|"  # i18n-allow
+    r"planifica|planificar|itinerario|guía|guia|consejo|"  # i18n-allow
+    r"opción|opciones|qual|quais|quem|onde|recomenda|sugere|"  # i18n-allow
+    r"descreve|resumo|pesquisa|pesquisar|planeia|planear|"  # i18n-allow
+    r"roteiro|dica|dicas|opções"  # i18n-allow
     r")\b",
     re.IGNORECASE,
 )
