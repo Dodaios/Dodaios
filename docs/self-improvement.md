@@ -33,7 +33,8 @@ alike, so it cannot pass as learning.
  ───────────────────────────────────────      ───────────────────────────
  benchmark     tasks, splits, results          tuner      parameters
  gate          paired test, evidence           reflector  lessons
- registry      candidate, trial, live, undo    skill reviser, brief shadow
+ registry      candidate, trial, live, undo,   skill reviser, brief shadow
+               lock
  round cycle   idle time, budget               coding policy, meta level
 ```
 
@@ -45,7 +46,8 @@ another model family, the skill replay, the seat that may be asked, the CI
 workflows). A learner proposes; only the kernel decides.
 
 No person approves anything. A change that the gate cannot measure stays a
-candidate and is never applied. The person keeps two controls: stop, and undo.
+candidate and is never applied. The person keeps three controls: stop, undo, and
+lock ("Locks" below).
 
 ## The benchmark
 
@@ -1063,6 +1065,88 @@ and +0.21), and the second round confirms it on the guard tasks. The step
 after that (4.0, +0.11) is not proven on 84 tasks and stays out: a small suite
 proves large effects only.
 
+## Locks
+
+The person has three controls over what the assistant learned: stop the loop,
+undo a change, and lock. What the person locks, no learner changes.
+
+**What can be locked.** A parameter (the standing-line switches are
+parameters) and the steering of a coding cell. Nothing else. A note the
+assistant wrote for itself (a lesson) cannot be locked: the memory changes
+notes, outside the registry, so a lock there would promise what nothing
+enforces. Skills and code have no learner that changes them by itself. A
+request to lock any of these is refused with a plain message, and the page
+shows no lock control for them.
+
+**What a lock does.** While a target is locked:
+
+- The value in effect stays exactly as it is, learned or as shipped.
+- A proposal from anyone but the person is blocked with the reason "the person
+  locked this". It is never a candidate, and it costs no check.
+- A candidate that waited for its measurement is declined at once, with the
+  same reason. Nothing waits for ever, and no model call is spent on it.
+- A change that was let in earlier is neither confirmed nor taken back by a
+  measurement. A change on trial stays on trial and in effect. A live change
+  stays live. The round does not measure it: no task, no model call and no
+  error budget is spent on it, and the other changes are still checked.
+- Nothing that is not the person takes it back, whoever asks: the registry
+  refuses the rollback.
+
+**What it does not do.** It does not stop the person. Undo works on a locked
+change as it does today. The lock stays afterwards, so the value stays as
+shipped until the person lifts the lock. A lock does not stop the memory from
+changing notes, and it does not hold back a change of the shipped default
+that comes with an app update.
+
+**One lock per cell.** The steering of a coding cell has two targets: the
+active policy (`<cell>#active`) and a candidate on trial (`<cell>#candidate`).
+Both can change what the cell's runs do. So a lock is kept under the cell and
+covers both. The person can point at either one. A trial that is already open
+when the lock is set is frozen as it is: it stays on trial, and is neither
+decided nor withdrawn until the person lifts the lock or undoes the change.
+
+**Where the check sits.** In the registry (`dodaios/self_change/registry.py`),
+under its own lock, in `propose`, `admit`, `decline`, `settle` and every
+rollback that is not the person's. A lock that is set after a measurement and
+before `admit` still wins. The night and the trainer also look first, so they
+do not waste work on a locked target. A learner that ignores locks still gets
+nowhere.
+
+**Who can lock.** Only the person. `lock` and `unlock` take the owner as the
+actor and refuse every other. The two routes are
+`POST /api/self-improvement/locks` and `POST /api/self-improvement/locks/remove`
+(the target is in the body: a cell name has `|` and `#` in it). They are kept
+out of the app-action catalog, so the assistant's `app_action` tool can neither
+find nor run them. No tool, skill or learner calls them. Each lock and unlock is
+written to the audit log as an owner click. Neither sends a notice, a toast or
+a sound. They send the existing "changed" event, so an open page refreshes.
+
+**Where it is stored.** In `self_changes.db`, in the data folder, in a table
+`locks` (`surface`, `target`, `set_ms`). It is not in the config and not in the
+browser. The table has its own `CREATE TABLE IF NOT EXISTS`, so nothing is
+migrated.
+
+**Updates.**
+
+- A newer app opens an older file and makes the table. A file from before locks
+  has no locks.
+- An older app opens a file with locks, ignores the table and works as before.
+  It does not enforce the locks. The frozen state `v3` has locks, and
+  `test_upgrade.py` runs the older app's schema on it.
+- A lock follows a renamed parameter (`aliases`), in both directions.
+- A lock on a parameter that no longer exists rests. It does no harm, the page
+  lists it ("no longer exists here") so the person can lift it, and it works
+  again if a version knows the parameter again.
+
+**A damaged record.** If the table cannot be read, nobody can tell what was
+locked. The app does not guess "unlocked". While the record cannot be read,
+everything that could be locked counts as locked: no learner changes it, and
+the app logs a warning. The start is not stopped. The person's undo still
+works. The page says so in one sentence. When the person locks or unlocks
+anything, the damaged table is kept under the name `locks_damaged_<time>` (never
+deleted) and a new, empty record starts. A single row that names no target is
+skipped and logged. A row for a surface this version does not know is ignored.
+
 ## Updates
 
 The app is updated often, and nothing learned may be lost by an update.
@@ -1075,8 +1159,8 @@ The app is updated often, and nothing learned may be lost by an update.
   writing.
 - `self_changes.db`, `rsi.db` and `verification.db` carry no such version, so
   an older app does not notice a newer file. `self_changes.db` and
-  `verification.db` grow by adding tables and columns; `rsi.db` has one table
-  that has not changed.
+  `verification.db` grow by adding tables and columns (the person's locks are
+  one such table, `locks`); `rsi.db` has one table that has not changed.
 - A learned parameter value remembers the shipped default it was learned
   against. When an update changes that default, the value stays in effect and
   is measured again first. When a parameter is renamed, the value moves along
@@ -1096,6 +1180,8 @@ installation as SQL text, and a manifest of what it had learned.
   kernel: `params.db`, `self_changes.db` and `bench.db` (schema step 2).
 - `v2/` has the parts of an area in `bench.db` (schema step 3), and `rsi.db`
   with a coding policy. The policy is written directly, not learned in a round.
+- `v3/` has the table of the person's locks in `self_changes.db`: a lock on the
+  cell of that policy, and one on a parameter no round touches.
 
 `tests/unit/rsi/test_upgrade.py` opens every such folder with today's code and
 requires that what was learned still applies, that every change and its
@@ -1106,7 +1192,7 @@ not cover the memory with its how-to notes, `lead_turns.db` or
 `verification.db`.
 
 A change to the tables, columns or schema version of one of the four files
-needs a new folder (`python -m tests.unit.rsi.upgrade_fixture v3` is the next
+needs a new folder (`python -m tests.unit.rsi.upgrade_fixture v4` is the next
 one). The same test fails until the newest folder matches what today's code
 creates. A folder on main is never regenerated.
 
@@ -1132,8 +1218,14 @@ The Self-improvement page (Workspace, after "Built for you";
 - the advantage round by round with its range, a mark where the app version
   changed, and a table of the same numbers;
 - what is in effect, each change with the measurement that let it in and the
-  one that checked it again, and a one-click "Take back"; a change opens into a
-  sheet with the stored reasons as they are;
+  one that checked it again, a one-click "Take back" and a "Lock" (or "Unlock"),
+  with a small lock mark on a locked change; a change opens into a sheet with the
+  stored reasons as they are;
+- when there is a lock, a short list "Locked by you" with an Unlock for each. It
+  also lists a lock whose change was undone, and one whose setting no longer
+  exists. One sentence says what a lock means: the assistant will not change it
+  and will not take it back by itself, and you still can. When the record of
+  locks cannot be read, the page says that nothing that could be locked changes;
 - the last rounds (three shown, the rest folded), each with what it did and
   what it spent ("Model calls: 62, about 4.3 % of a usage window", or "within
   the fixed limits" when the plan's usage could not be read), then what waits
@@ -1149,8 +1241,9 @@ in two sentences instead of drawing anything. The page words everything from
 its own strings (`locales/self_improvement/`); the only backend text it shows
 as it is are the stored reasons, in the sheet. It repaints on
 `SelfChangeChanged` and polls every five minutes for a round's new point.
-There is no other control on purpose: the person only stops or undoes
-(`POST /api/self-improvement/pause`, `POST /api/self-improvement/changes/{id}/undo`).
+There is no other control on purpose: the person stops, undoes or locks
+(`POST /api/self-improvement/pause`, `POST /api/self-improvement/changes/{id}/undo`,
+`POST /api/self-improvement/locks` and `POST /api/self-improvement/locks/remove`).
 
 ## What exists today
 
@@ -1172,6 +1265,7 @@ There is no other control on purpose: the person only stops or undoes
 | The lead's model input as one function (`lead_model_input`), its message bytes pinned by a test | built |
 | Lead turns on record (`lead_turns.db`): what the lead was given and its first move | built; replayed by the first_move domain |
 | The page that shows it | built |
+| The person's lock on a parameter or a coding cell: refused in the registry for every learner, kept in `self_changes.db`, survives updates, fails safe when its record is damaged | built |
 | Holding learned per cell of coding work: put on trial where a cell does not hold, kept only if more runs pass | built |
 | A mined line for the first brief goes on trial by itself; nothing waits for the owner | built |
 | Coding policy changes in `GET /api/self-improvement`, with the measurement that let them in | built |

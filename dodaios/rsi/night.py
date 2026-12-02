@@ -345,20 +345,43 @@ class Night:
         switches = [
             name for name in standing.LEARNABLE if domain.value in self._index.by_name(name).domains
         ]
+        # What the person locked is not tried: no practice task, no model call. The registry
+        # refuses a proposal on it all the same; this only saves the work.
+        locks = self.registry.lock_snapshot()
         found: Proposal | None = None
         author = ""
         if switches and LINES in self.learners:
             author = LINES
-            current = {name: params.get(name) for name in switches}
+            current = {
+                name: params.get(name)
+                for name in switches
+                if not locks.covers(Surface.PARAMETER, name)
+            }
+            if not current:
+                return None
             found = self._lines.propose(current, try_values, skip=self._recently_declined(LINES))
         elif not switches and TUNER in self.learners:
             author = TUNER
+            free = [
+                p.name
+                for p in self._index.params
+                if domain.value in p.domains
+                and not standing.is_switch(p.name)
+                and not locks.covers(Surface.PARAMETER, p.name)
+            ]
+            if not free:
+                return None
+            held = {
+                p.name
+                for p in self._index.params
+                if locks.covers(Surface.PARAMETER, p.name)
+            }
             found = self._tuner.propose(
                 domain.value,
                 params.values(),
                 try_values,
                 skip=self._recently_declined(TUNER),
-                hold=self.gate.unclear(domain),
+                hold=self.gate.unclear(domain) | held,
             )
         if found is None:
             return None

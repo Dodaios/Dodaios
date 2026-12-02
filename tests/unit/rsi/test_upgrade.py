@@ -25,7 +25,7 @@ from dodaios.rsi.bench.store import SCHEMA as BENCH_SCHEMA
 from dodaios.rsi.bench.store import BenchStore
 from dodaios.rsi.params.live import SCHEMA as PARAMS_SCHEMA
 from dodaios.rsi.policy import Policy, PolicyStore
-from dodaios.self_change import SelfChangeRegistry, State, Surface
+from dodaios.self_change import Draft, SelfChangeRegistry, State, Surface
 
 from . import fakeworld, upgrade_fixture
 
@@ -66,7 +66,7 @@ def _shape(path: Path) -> tuple[int, dict[str, set[str]]]:
 
 
 def test_there_is_a_frozen_state_to_test_against() -> None:
-    assert {"v1", "v2"} <= set(STATES)
+    assert {"v1", "v2", "v3"} <= set(STATES)
 
 
 def test_the_newest_frozen_state_has_todays_schema(tmp_path: Path) -> None:
@@ -133,6 +133,74 @@ def test_the_record_of_every_change_is_still_readable(home) -> None:
             assert detail["before"] is not None and detail["after"] and detail["history"]
     finally:
         registry.close()
+
+
+def _open_with_handlers(path: Path):
+    registry = SelfChangeRegistry(path)
+    store = params.install(path)
+    policies = PolicyStore(path / "rsi.db")
+    registry.register_handler(Surface.PARAMETER, store)
+    registry.register_handler(Surface.CODING_POLICY, policies)
+    return registry, store, policies
+
+
+def test_the_persons_locks_still_hold(home) -> None:
+    """A lock is part of what was learned about the person: an update never lifts it."""
+    path, manifest = home
+    registry, store, policies = _open_with_handlers(path)
+    try:
+        frozen = manifest.get("locks", [])  # a state from before locks has none
+        assert registry.lock_snapshot().readable
+        assert [
+            {"surface": r["surface"], "target": r["target"]} for r in registry.locks()
+        ] == frozen
+        for lock in frozen:
+            surface = Surface(lock["surface"])
+            assert registry.is_locked(surface, lock["target"])
+            text = (
+                Policy(p_max=0).to_text()
+                if surface is Surface.CODING_POLICY
+                else params.text_for(params.INDEX.by_name(lock["target"]), 9)
+            )
+            target = lock["target"] + ("#candidate" if surface is Surface.CODING_POLICY else "")
+            blocked = registry.propose(Draft(surface, target, text, author="tuner"))
+            assert blocked.state is State.BLOCKED and blocked.note == "the person locked this"
+        if frozen:
+            assert (
+                policies.read("fake-cell#active")
+                == manifest["policies"]["fake-cell#active"]["text"]
+            )
+        # Lifting works, and then the target is free again.
+        for lock in frozen:
+            assert registry.unlock(Surface(lock["surface"]), lock["target"]) is True
+        assert registry.locks() == []
+    finally:
+        registry.close()
+        policies.close()
+        params.release(store)
+
+
+def test_an_older_app_still_opens_a_file_that_holds_locks(home) -> None:
+    """The app before locks runs only the schema it knows: it must start and read its changes."""
+    path, manifest = home
+    registry, store, policies = _open_with_handlers(path)
+    registry.locks()  # make sure the newer app has put its table in the file
+    registry.close()
+    policies.close()
+    params.release(store)
+    from dodaios.self_change import store as changes
+
+    conn = sqlite3.connect(path / "self_changes.db")
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.executescript(changes._SCHEMA)  # every statement of the old open: IF NOT EXISTS
+        have = {row[1] for row in conn.execute("PRAGMA table_info(changes)")}
+        assert set(changes._ADDED_COLUMNS) <= have
+        assert len(conn.execute("SELECT * FROM changes").fetchall()) == manifest["changes"]
+        with pytest.raises(sqlite3.IntegrityError, match="never deleted"):
+            conn.execute("DELETE FROM changes")  # its own guards are untouched
+    finally:
+        conn.close()
 
 
 def test_the_benchmark_keeps_its_tasks_their_splits_and_its_history(home) -> None:

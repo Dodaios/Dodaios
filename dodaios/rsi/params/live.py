@@ -177,6 +177,14 @@ class ParamStore:
                     return entry.stored_as
         return target
 
+    def lock_key(self, target: str) -> str:
+        """The name a lock on ``target`` is kept under: today's name, whatever it was called."""
+        return self.index.canonical(target) or target
+
+    def knows(self, target: str) -> bool:
+        """True when this version of the app has a parameter called ``target`` (or did)."""
+        return self.index.get(target) is not None
+
     def read(self, target: str) -> str | None:
         name = self._stored_name(target)
         with self._db.lock:

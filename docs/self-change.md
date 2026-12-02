@@ -3,7 +3,8 @@
 Every change the assistant makes to its own behaviour is recorded, checked
 before it counts, and can be undone. The assistant may not change what defines
 who it is or how it is judged. Nothing asks the owner for approval: they can keep
-or undo what is in effect.
+or undo what is in effect, and lock a parameter or a coding policy so that no
+learner changes it.
 
 ```
  propose ──> gate ──> trial ──> live
@@ -99,6 +100,33 @@ the list as `proposed` ("Not applied"). Nothing can apply it any more.
   a recorded change cannot be deleted.
 - Every step is also written to the owner's audit log (`dodaios/trust/audit.py`,
   hash chained), with the author and, for a keep or roll back, the owner's click.
+
+## Locks
+
+The owner can lock a target of the surface `parameter` or `coding_policy`:
+`registry.lock(surface, target)` and `registry.unlock(surface, target)`. Both
+refuse any actor but the owner. Nothing else can be locked: a lesson is changed by
+the memory, outside this registry, and a skill or code change has no automatic
+learner, so a lock there would not be enforced. It is refused with a plain message.
+
+While a target is locked, the registry itself (not the learners) refuses to move it:
+
+- `propose` by anyone but the owner is recorded as `blocked` ("the person locked
+  this"), is never checked and never applied;
+- `admit` and `decline` refuse a candidate of the target, and locking declines the
+  candidates that wait (the same reason, no evidence);
+- `settle` changes nothing: a change on trial stays on trial and in effect, a live
+  one stays live, and no evidence is kept;
+- `rollback` and `rollback_since` refuse every actor but the owner. The owner's own
+  undo works as ever, and the lock stays.
+
+One lock covers a coding cell: its key is the cell, so `<cell>#active` and
+`<cell>#candidate` are both held. A parameter is keyed by its current name, so a lock
+follows a rename. The lock is a row in the table `locks` of `self_changes.db`. If the
+table cannot be read, every lockable target counts as locked until the owner locks
+or unlocks something, which sets the damaged table aside and starts a new one. Lock
+and unlock are idempotent, are written to the audit log as an owner click, and send
+the "changed" event and no notice. See docs/self-improvement.md, "Locks".
 
 ## Rollback
 

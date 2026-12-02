@@ -19,6 +19,7 @@ An app update never rebuilds it.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 import time
@@ -28,6 +29,8 @@ from pathlib import Path
 from typing import Any, Final
 
 from .surfaces import State, Surface
+
+log = logging.getLogger(__name__)
 
 DB_NAME: Final = "self_changes.db"
 
@@ -96,6 +99,20 @@ CREATE TRIGGER IF NOT EXISTS evidence_no_update BEFORE UPDATE ON evidence
 BEGIN SELECT RAISE(ABORT, 'measurement evidence is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS evidence_no_delete BEFORE DELETE ON evidence
 BEGIN SELECT RAISE(ABORT, 'measurement evidence is append-only'); END;
+"""
+
+#: The person's locks (docs/self-improvement.md, "Locks"): one row per locked target.
+#: Made on its own, after the schema above, so that a file whose locks cannot be made
+#: still opens and its changes stay readable. An older app never reads this table and
+#: ignores it; a lock is not enforced by an app that does not know it. ``target`` is the
+#: lock key (``surfaces.lock_key``).
+_LOCKS = """
+CREATE TABLE IF NOT EXISTS locks (
+    surface TEXT NOT NULL,
+    target TEXT NOT NULL,
+    set_ms INTEGER NOT NULL,
+    PRIMARY KEY (surface, target)
+);
 """
 
 #: Columns added after the first release of the file: ``name -> declaration``.
@@ -179,6 +196,10 @@ class ChangeStore:
                 if name not in have:
                     conn.execute(f"ALTER TABLE changes ADD COLUMN {name} {declaration}")
             conn.commit()
+            try:
+                conn.executescript(_LOCKS)
+            except sqlite3.Error:  # the changes stay usable; the locks then read as unreadable
+                log.warning("self_change: the lock table could not be made", exc_info=True)
             self._conn = conn
         return self._conn
 
@@ -334,6 +355,71 @@ class ChangeStore:
                 (change_id, _now(), step, verdict, body),
             )
             conn.commit()
+
+    # -------------------------------------------------------------- locks
+
+    def locks(self) -> tuple[_List[tuple[str, str, int]], bool]:
+        """Every lock as ``(surface, key, set_ms)``, and whether the record could be read.
+
+        A table that cannot be read at all answers ``([], False)``: the caller must then
+        treat every lockable target as locked. A single row that makes no sense (an empty
+        key, a time that is no number) can name no target; it is skipped and logged.
+        """
+        with self._lock:
+            try:
+                rows = self._db().execute("SELECT surface, target, set_ms FROM locks").fetchall()
+            except sqlite3.Error:
+                log.warning("self_change: the lock record cannot be read", exc_info=True)
+                return [], False
+        out: _List[tuple[str, str, int]] = []
+        for row in rows:
+            surface, key, set_ms = row[0], row[1], row[2]
+            if (
+                isinstance(surface, str)
+                and isinstance(key, str)
+                and key
+                and isinstance(set_ms, int)
+            ):
+                out.append((surface, key, set_ms))
+            else:
+                log.warning("self_change: a lock row names no target, skipped: %r", tuple(row))
+        return out, True
+
+    def add_lock(self, surface: str, key: str) -> bool:
+        """Record a lock; ``False`` when it was there already. Raises ``sqlite3.Error``."""
+        with self._lock:
+            conn = self._db()
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO locks (surface, target, set_ms) VALUES (?,?,?)",
+                (surface, key, _now()),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def remove_locks(self, surface: str, keys: _List[str]) -> int:
+        """Delete the locks of ``surface`` kept under any of ``keys``. Raises ``sqlite3.Error``."""
+        with self._lock:
+            conn = self._db()
+            removed = 0
+            for key in keys:
+                removed += conn.execute(
+                    "DELETE FROM locks WHERE surface=? AND target=?", (surface, key)
+                ).rowcount
+            conn.commit()
+            return removed
+
+    def set_aside_locks(self) -> str:
+        """Put an unreadable lock table aside (never deleted) and start an empty one.
+
+        Returns the name the damaged table now has. Raises ``sqlite3.Error``.
+        """
+        with self._lock:
+            conn = self._db()
+            name = f"locks_damaged_{_now()}"
+            conn.execute(f"ALTER TABLE locks RENAME TO {name}")
+            conn.executescript(_LOCKS)
+            conn.commit()
+            return name
 
     # -------------------------------------------------------------- reads
 

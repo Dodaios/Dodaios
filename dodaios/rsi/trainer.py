@@ -3,7 +3,7 @@
 Driven by verdicts, never by a timer: after a run in a cell got its verdict,
 :meth:`Trainer.consider` looks at that cell once. Nothing here waits for the
 person. Every change goes on trial by itself, the selector's gate decides on
-the measured runs, and the person keeps stop and undo (Trust → Self-changes,
+the measured runs, and the person keeps stop, undo and lock (Trust → Self-changes,
 and the Self-improvement page).
 
 1. **No candidate on trial, and the active policy does not hold** (the factory
@@ -32,6 +32,15 @@ and the Self-improvement page).
    output weakened a check, or whose merged work turned red, rolls it back to
    the exact previous policy.
 
+**A locked cell** (the person's lock, docs/self-improvement.md) is left alone
+whole: no candidate, no verdict, no rollback. The lock is on the cell and covers
+both of its targets (``<cell>#active`` and ``<cell>#candidate``). A trial already
+open when the lock was set is frozen as it is: it stays on trial and in effect
+for its share of the requests, and is neither decided nor withdrawn until the
+person lifts the lock or undoes the change. The registry refuses every proposal
+and every automatic rollback on a locked cell as well, so this early return only
+saves the work.
+
 A candidate whose trial ended is not tried again in its cell for
 :data:`RETRY_AFTER_DAYS`: a trial that just answered would only answer again.
 """
@@ -46,6 +55,8 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Final
+
+from dodaios.self_change.surfaces import Surface
 
 from . import selector, stats
 from .bind import active_policy
@@ -210,6 +221,8 @@ class Trainer:
         """Look at one cell once. Returns what was done (for the log and the tests)."""
         if self._registry() is None:
             return "no self-change registry in this process"
+        if self._locked(cell):
+            return "locked by the person"
         with self._lock:
             now = int(self._clock() * 1000)
             trial = self._open(cell)
@@ -221,6 +234,17 @@ class Trainer:
             if done:
                 return done
             return self._propose(cell, now)
+
+    def _locked(self, cell: str) -> bool:
+        """The person locked this cell (or the record of locks cannot be read).
+
+        One key for the cell: the lock covers the active policy and the candidate.
+        """
+        registry = self._registry()
+        return bool(
+            registry is not None
+            and registry.is_locked(Surface.CODING_POLICY, target_for(cell, ACTIVE))
+        )
 
     def _claim_unclaimed(self, cell: str, now: int) -> Open | None:
         """A candidate in the slot without any claim gets one now, before its data.
@@ -391,6 +415,8 @@ class Trainer:
         aged = now - trial.t0_ms >= MAX_TRIAL_DAYS * _DAY_MS
         if outcome.answer == "inconclusive" and not aged:
             return "trial goes on"
+        if self._locked(trial.cell):  # locked while it was measured: the lock wins
+            return "locked by the person"
         registry = self._registry()
         measured = _measured(claim, outcome, cand, ref, active)
         if outcome.answer == "accept":

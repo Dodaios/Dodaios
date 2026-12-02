@@ -27,11 +27,20 @@ effect and was not made by the owner, oldest first: the things the assistant
 learned, each with the numbers that let it in.
 
 No change waits for a person, and nothing can approve one. Only the owner's routes
-call ``promote`` and ``rollback``;
+call ``promote``, ``rollback`` (as the owner), ``lock`` and ``unlock``;
 only the kernel calls ``admit``, ``decline`` and ``settle``. The agent's tools
 get ``propose`` through the surfaces that already exist (skill authoring,
 self-build); none of them can grade, measure, or touch the audit.
 Every step also lands in the owner's audit log.
+
+**Locks.** The person can lock a parameter or a coding policy (``surfaces.LOCKABLE``).
+What is locked stays exactly as it is for everything but the person: ``propose`` by
+anyone else is refused (blocked, "the person locked this"), ``admit`` refuses a candidate,
+``settle`` and every rollback that is not the owner's change nothing, and locking
+declines the candidates that wait. The checks sit here, under the registry's own lock, so
+a learner that ignores locks still cannot get through. The owner's own ``rollback`` works
+as ever and leaves the lock in place. While the record of locks cannot be read, every
+lockable target counts as locked (fail safe). docs/self-improvement.md, "Locks".
 """
 
 from __future__ import annotations
@@ -40,6 +49,7 @@ import contextlib
 import difflib
 import json
 import logging
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -49,7 +59,7 @@ from typing import Any, Final, Protocol
 
 from .gate import FAIL, UNAVAILABLE, Draft, Gate, GateReport
 from .store import DB_NAME, Change, ChangeStore
-from .surfaces import ACTIVE_STATES, State, Surface, core_reasons
+from .surfaces import ACTIVE_STATES, LOCKABLE, State, Surface, core_reasons, lock_key
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +73,11 @@ UNCHECKED: Final = "check"
 #: ``ref`` prefix of changes mirrored from the self-build ledger.
 MIRROR_PREFIX: Final = "build:"
 
+#: Why a proposal on a locked target is blocked and a candidate is declined.
+LOCKED_REASON: Final = "the person locked this"
+#: Why nothing lockable changes while the record of locks cannot be read.
+UNREADABLE_REASON: Final = "the record of the person's locks cannot be read"
+
 Notify = Callable[[dict[str, Any]], None]
 ExternalReverter = Callable[[Change], None]
 Changed = Callable[[Change], None]
@@ -74,6 +89,45 @@ class SelfChangeError(RuntimeError):
 
 class StaleEvidence(SelfChangeError):
     """The evidence was measured against a state the assistant is no longer in."""
+
+
+class TargetLocked(SelfChangeError):
+    """The target is locked (or its lock cannot be read): nothing but the person changes it."""
+
+
+class NotLockable(SelfChangeError):
+    """A lock was asked for something that is not a parameter or a coding policy."""
+
+
+class UnknownTarget(SelfChangeError):
+    """A lock was asked for a target this app knows nothing about."""
+
+
+@dataclass(frozen=True, slots=True)
+class LockSnapshot:
+    """The locks as they were read once: ask it many times without reading again."""
+
+    #: ``(surface, key) -> when it was set``; keys are today's names.
+    held: dict[tuple[Surface, str], int]
+    #: False when the record could not be read: every lockable target then counts as locked.
+    readable: bool
+    key_of: Callable[[Surface, str], str]
+
+    def covers(self, surface: Surface, target: str) -> bool:
+        """True when nothing but the person may change ``target`` (also while unreadable)."""
+        if surface not in LOCKABLE:
+            return False
+        return not self.readable or (surface, self.key_of(surface, target)) in self.held
+
+    def set_by_person(self, surface: Surface, target: str) -> bool:
+        """True when the person locked it (what the page shows; never the fail-safe)."""
+        return surface in LOCKABLE and (surface, self.key_of(surface, target)) in self.held
+
+    def reason(self, surface: Surface, target: str) -> str:
+        """Why ``target`` may not change, or "" when it may."""
+        if not self.covers(surface, target):
+            return ""
+        return LOCKED_REASON if self.readable else UNREADABLE_REASON
 
 
 class Handler(Protocol):
@@ -257,6 +311,10 @@ class SelfChangeRegistry:
                 before = handler.read(draft.target)
             if before == draft.after:
                 raise SelfChangeError("the change does not change anything")
+            if draft.author != OWNER:
+                why = self.lock_reason(draft.surface, draft.target)
+                if why:
+                    return self._refuse_locked(draft, before, why)
             reasons = core_reasons(draft.surface, draft.target, draft.after, draft.paths)
             report = self.gate.run(draft)
             core = bool(reasons)
@@ -298,6 +356,28 @@ class SelfChangeRegistry:
                 change = self.store.move(change.id, State.BLOCKED, actor="gate", note=note)
             self._announce_proposal(change, report, note)
             return self._tell(change)
+
+    def _refuse_locked(self, draft: Draft, before: str | None, why: str) -> Change:
+        """Record a proposal on a locked target as blocked. Nothing is checked or applied."""
+        change = self.store.add(
+            surface=draft.surface,
+            target=draft.target,
+            before=before,
+            after=draft.after,
+            diff=make_diff(draft.target, before, draft.after),
+            author=draft.author,
+            turn=draft.turn,
+            reason=draft.reason,
+            state=State.BLOCKED,
+            core=False,
+            core_reasons=[],
+            gate={},
+            ref=draft.ref,
+        )
+        change = self.store.move(change.id, State.BLOCKED, actor="lock", note=why)
+        # No notice into the conversation: a refused proposal is the loop's own business.
+        self._log(change, "propose", "blocked", change.author, why)
+        return self._tell(change)
 
     def _announce_proposal(self, change: Change, report: GateReport, note: str) -> None:
         label = self._label(change)
@@ -377,6 +457,13 @@ class SelfChangeRegistry:
         combined unmeasured.
         """
         with self._lock:
+            # Checked here, under the registry's lock, after the measurement: a lock the
+            # person set while it ran still wins. Before the candidate check, so a candidate
+            # that locking just declined is refused as locked, not as "not a candidate".
+            held = self._get(change_id)
+            why = self.lock_reason(held.surface, held.target)
+            if why:
+                raise TargetLocked(why)
             change = self._candidate(change_id)
             if not evidence.accepted:
                 raise SelfChangeError("only accepting evidence lets a change in")
@@ -397,6 +484,10 @@ class SelfChangeRegistry:
     def decline(self, change_id: str, evidence: Any) -> Change:
         """The measurement says the candidate is not better: it is never applied."""
         with self._lock:
+            held = self._get(change_id)
+            why = self.lock_reason(held.surface, held.target)
+            if why:
+                raise TargetLocked(why)  # locking declined it already, or the lock is unreadable
             change = self._candidate(change_id)
             if evidence.accepted:
                 raise SelfChangeError("accepting evidence does not decline a change")
@@ -419,6 +510,11 @@ class SelfChangeRegistry:
                 raise SelfChangeError(f"a {change.state.value} change is not in effect")
             if change.author == OWNER:
                 raise SelfChangeError("a change the owner made is not decided by measurement")
+            if self.lock_reason(change.surface, change.target):
+                # Neither taken back nor confirmed, and no evidence is kept: a change on
+                # trial stays on trial and in effect, a live one stays live. Only the
+                # person's own undo moves it.
+                return change
             self._record(change, "settle", evidence)
             if not evidence.accepted:
                 note = evidence.reason or "did not hold on new tasks"
@@ -469,6 +565,10 @@ class SelfChangeRegistry:
         ]
 
     def _revert_one(self, change: Change, actor: str) -> Change:
+        if actor != OWNER:
+            why = self.lock_reason(change.surface, change.target)
+            if why:
+                raise TargetLocked(why)
         mirrored = self._reverter_for(change)
         if mirrored is not None:
             mirrored(change)
@@ -503,12 +603,225 @@ class SelfChangeRegistry:
                 for c in self.store.list(since_ms=since_ms, states=tuple(ACTIVE_STATES), limit=1000)
             ]
             done: list[Change] = []
+            locks = self.lock_snapshot()
             for change in sorted(active, key=lambda c: -c.seq):
+                if actor != OWNER and locks.covers(change.surface, change.target):
+                    continue  # a locked target is taken back by the person alone
                 if self.store.get(change.id).state in ACTIVE_STATES:  # type: ignore[union-attr]
                     done.append(self._revert_one(change, actor))
             if done:
                 self._say(done[0], f"I reverted {len(done)} of my own changes since you asked.")
             return done
+
+    # ------------------------------------------------------------- locks
+
+    def _key(self, surface: Surface, target: str) -> str:
+        """The key a lock on ``target`` is kept under: its cell, or today's parameter name."""
+        key = lock_key(surface, target)
+        follow = getattr(self._handlers.get(surface), "lock_key", None)
+        if callable(follow):
+            try:
+                return str(follow(key))
+            except Exception:  # noqa: BLE001 — an unknown name is its own key
+                log.info("self_change: no lock key for %r", key, exc_info=True)
+        return key
+
+    def lock_snapshot(self) -> LockSnapshot:
+        """Read the locks once. Keys go to today's names, so a renamed parameter keeps its lock."""
+        with self._lock:
+            rows, readable = self.store.locks()
+        held: dict[tuple[Surface, str], int] = {}
+        for raw, key, set_ms in rows:
+            try:
+                surface = Surface(raw)
+            except ValueError:
+                continue  # a surface only a newer app knows: this app never changes it
+            if surface not in LOCKABLE:
+                continue
+            slot = (surface, self._key(surface, key))
+            held[slot] = min(held.get(slot, set_ms), set_ms)
+        return LockSnapshot(held, readable, self._key)
+
+    def lock_reason(self, surface: Surface, target: str) -> str:
+        """Why nothing but the person may change ``target`` right now; "" when it may be."""
+        if surface not in LOCKABLE:
+            return ""
+        return self.lock_snapshot().reason(surface, target)
+
+    def is_locked(self, surface: Surface, target: str) -> bool:
+        """True when no learner may change ``target`` (also while the record is unreadable)."""
+        return bool(self.lock_reason(surface, target))
+
+    def locks(self) -> list[dict[str, Any]]:
+        """Every lock the person set, oldest first, as ``surface``, ``target`` (key), ``set_ms``."""
+        snapshot = self.lock_snapshot()
+        found = sorted(snapshot.held.items(), key=lambda item: (item[1], item[0][1]))
+        return [
+            {"surface": surface.value, "target": key, "set_ms": set_ms}
+            for (surface, key), set_ms in found
+        ]
+
+    def knows_target(self, surface: Surface, target: str) -> bool:
+        """True when this app has something under ``target`` today (a lock can rest without it)."""
+        known = getattr(self._handlers.get(surface), "knows", None)
+        try:
+            return bool(callable(known) and known(lock_key(surface, target)))
+        except Exception:  # noqa: BLE001 — a handler that cannot say does not know it
+            log.info("self_change: could not tell whether %r exists", target, exc_info=True)
+            return False
+
+    def _exists(self, surface: Surface, key: str) -> bool:
+        if self.knows_target(surface, key):
+            return True
+        return any(
+            c.surface is surface and self._key(surface, c.target) == key
+            for c in self.store.list(limit=5000)
+        )
+
+    def _log_lock(self, action: str, surface: Surface, key: str, note: str = "") -> None:
+        try:
+            audit = self._audit() if self._audit else None
+            if audit is None:
+                from dodaios.trust.audit import audit_log
+
+                audit = audit_log()
+            audit.record(
+                {
+                    "tool": "self_change",
+                    "action": action,
+                    "origin": "owner",
+                    "origin_detail": OWNER,
+                    "approval": "owner_click",
+                    "approval_by": OWNER,
+                    "outcome": "executed",
+                    "error": "",
+                    "args_preview": f"{surface.value}:{key} {note}"[:500],
+                }
+            )
+        except Exception:  # noqa: BLE001 — the audit never costs the action
+            log.info("self_change: audit not written", exc_info=True)
+
+    def _tell_lock(self, surface: Surface, key: str) -> None:
+        """Tell an open page that the locks changed: the existing "changed" event, no notice."""
+        now = int(time.time() * 1000)
+        self._tell(
+            Change(
+                id="lock",
+                surface=surface,
+                target=key,
+                version=0,
+                before=None,
+                after=None,
+                diff="",
+                author=OWNER,
+                turn="",
+                reason="",
+                state=State.LIVE,
+                core=False,
+                core_reasons=[],
+                gate={},
+                note="",
+                ref="lock",
+                created_ms=now,
+                updated_ms=now,
+            )
+        )
+
+    def _set_aside_damaged_locks(self) -> None:
+        """The person acts on a record that cannot be read: keep it aside, start a clean one."""
+        try:
+            name = self.store.set_aside_locks()
+        except sqlite3.Error as exc:
+            raise SelfChangeError("the lock record is damaged and could not be repaired") from exc
+        log.warning("self_change: the unreadable lock record was set aside as %s", name)
+
+    def lock(self, surface: Surface | str, target: str, actor: str = OWNER) -> bool:
+        """The person locks ``target``. ``True`` when it was not locked before (idempotent).
+
+        Candidates that wait for ``target`` are declined (with the fixed reason; no model
+        call was spent on them). Raises :class:`NotLockable` for anything but a parameter
+        or a coding policy, :class:`UnknownTarget` for a name nothing here knows.
+        """
+        if actor != OWNER:
+            raise SelfChangeError("only the person can lock")
+        with self._lock:
+            kind = self._surface_of(surface)
+            if not target or not target.strip():
+                raise UnknownTarget("there is nothing to lock without a name")
+            key = self._key(kind, target)
+            if not self._exists(kind, key):
+                raise UnknownTarget(f"nothing called {target!r} can be locked here")
+            snapshot = self.lock_snapshot()
+            if not snapshot.readable:
+                self._set_aside_damaged_locks()
+            added = False
+            if not snapshot.set_by_person(kind, key):
+                try:
+                    added = self.store.add_lock(kind.value, key)
+                except sqlite3.Error as exc:
+                    raise SelfChangeError("the lock could not be written") from exc
+            declined = self._decline_waiting(kind, key)
+            if added:
+                self._log_lock("lock", kind, key)
+            if added or declined:
+                self._tell_lock(kind, key)
+            return added
+
+    def unlock(self, surface: Surface | str, target: str, actor: str = OWNER) -> bool:
+        """The person lifts a lock. ``True`` when there was one (idempotent).
+
+        A target that no longer exists can be unlocked too. A record that cannot be read is
+        set aside, never deleted, and a clean one starts: that is how the person ends the
+        freeze a damaged record causes.
+        """
+        if actor != OWNER:
+            raise SelfChangeError("only the person can unlock")
+        with self._lock:
+            kind = self._surface_of(surface)
+            key = self._key(kind, target)
+            rows, readable = self.store.locks()
+            if not readable:
+                self._set_aside_damaged_locks()
+                self._log_lock("unlock", kind, key, "the damaged record was set aside")
+                self._tell_lock(kind, key)
+                return False
+            # A lock kept under an earlier name of the same parameter goes too.
+            names = [
+                stored
+                for raw, stored, _ in rows
+                if raw == kind.value and self._key(kind, stored) == key
+            ]
+            try:
+                removed = self.store.remove_locks(kind.value, names) if names else 0
+            except sqlite3.Error as exc:
+                raise SelfChangeError("the lock could not be lifted") from exc
+            if removed:
+                self._log_lock("unlock", kind, key)
+                self._tell_lock(kind, key)
+            return bool(removed)
+
+    @staticmethod
+    def _surface_of(surface: Surface | str) -> Surface:
+        try:
+            kind = Surface(surface)
+        except ValueError as exc:
+            raise UnknownTarget(f"nothing of kind {surface!r} can be locked") from exc
+        if kind not in LOCKABLE:
+            raise NotLockable(
+                f"a {kind.value} cannot be locked: only a setting the assistant tunes "
+                "and how it steers coding agents can be"
+            )
+        return kind
+
+    def _decline_waiting(self, surface: Surface, key: str) -> list[Change]:
+        """Decline every candidate that waits for a measurement on the locked target."""
+        done: list[Change] = []
+        for change in self.candidates():
+            if change.surface is surface and self._key(surface, change.target) == key:
+                moved = self.store.move(change.id, State.BLOCKED, actor=OWNER, note=LOCKED_REASON)
+                self._log(moved, "decline", "blocked", OWNER, LOCKED_REASON)
+                done.append(self._tell(moved))
+        return done
 
     # ---------------------------------------------- self-build mirror
 
