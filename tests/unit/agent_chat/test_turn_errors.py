@@ -233,3 +233,19 @@ def test_redact_hides_a_profile_folder_with_spaces() -> None:
     out = redact("C:/Users/First Last/proj/a.py and /home/first last/b")
     assert "Last" not in out and "last" not in out
     assert out == "~/proj/a.py and ~/b"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "2026-12-02T09:02:59.076650Z ERROR codex_core::session::session: "
+        "failed to initialize thread persistence: thread-store conflict: "
+        "thread 01a23129-85ce-73e1-bd7b-a74c42dc20e0 already has an active writer",
+        "Error: thread/resume: thread/resume failed: "
+        "thread 01a23129-85ce-73e1-bd7b-a74c42dc20e0 already has an active writer (code -32600)",
+    ],
+)
+def test_an_active_writer_conflict_explains_why_the_turn_could_not_resume(raw: str) -> None:
+    reason, details = readable_turn_error(raw, runner="codex-cli")
+    assert reason == turn_errors.ACTIVE_WRITER
+    assert details and "active writer" in details

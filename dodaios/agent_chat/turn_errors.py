@@ -24,6 +24,11 @@ RUNTIME_UPDATING: Final = "The agent runtime is updating its data. Try again in 
 STILL_STARTING: Final = "The agent is still starting up. Try again in a moment."
 #: What a turn cut off by an app restart says.
 APP_RESTARTED: Final = "The app restarted while this turn was running. Send it again."
+#: What the card says when another process still holds the conversation's writer lock.
+ACTIVE_WRITER: Final = (
+    "Another process is still writing to this conversation. "
+    "Wait a moment or close it, then try again."
+)
 
 #: The display name of each runner the person never sees by its id.
 _RUNNER_LABELS: Final[dict[str, str]] = {
@@ -49,6 +54,7 @@ _LOCAL_FALLBACK: Final = frozenset({"ollama", "local-openai", "lmstudio", "llama
 
 _SCHEMA_MIGRATION = re.compile(r"schema version.*doctor --fix", re.IGNORECASE | re.DOTALL)
 _STARTUP_INSPECTION = re.compile(r"has not completed startup inspection", re.IGNORECASE)
+_ACTIVE_WRITER = re.compile(r"thread-store conflict|already has an active writer", re.IGNORECASE)
 _STALL = re.compile(
     r"^(?P<runner>[\w.-]+) stopped responding \(nothing for (?P<minutes>\d+) minutes?\)"
 )
@@ -234,6 +240,17 @@ def _known_meaning(text: str) -> str:
     return ""
 
 
+def _direct_reason(text: str) -> str:
+    """Short reason for a known runtime error that needs no raw-dump check."""
+    if _SCHEMA_MIGRATION.search(text):
+        return RUNTIME_UPDATING
+    if _STARTUP_INSPECTION.search(text):
+        return STILL_STARTING
+    if _ACTIVE_WRITER.search(text):
+        return ACTIVE_WRITER
+    return ""
+
+
 def readable_turn_error(
     error: str | None, *, runner: str = "", provider: str = ""
 ) -> tuple[str | None, str | None]:
@@ -246,10 +263,8 @@ def readable_turn_error(
         return error, None
     text = str(error).strip()
     label = runner_label(runner) if runner else "The agent"
-    if _SCHEMA_MIGRATION.search(text):
-        return RUNTIME_UPDATING, redact(text)
-    if _STARTUP_INSPECTION.search(text):
-        return STILL_STARTING, redact(text)
+    if direct := _direct_reason(text):
+        return direct, redact(text) or None
     stall = _STALL.match(text)
     if stall and stall.group("runner") in _RUNNER_LABELS:
         seconds = int(stall.group("minutes")) * 60

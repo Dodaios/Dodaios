@@ -295,6 +295,14 @@ class HostedCli:
                 self._on_err(str(line))
         self._attaching = False
 
+    def _on_reattach_reply(self, reply: dict[str, Any]) -> None:
+        if reply.get("ok") and reply.get("known"):
+            stdin_open = reply.get("stdin_open")
+            self.stdin_after_result = stdin_open is True
+            if stdin_open is False and self.stdin is not None:
+                self.stdin.mark_closed()
+        self._attaching = False
+
     def _on_line(self, seq: int, text: str) -> None:
         if seq <= self._fed:
             return
@@ -367,6 +375,9 @@ class TurnHostClient:
     ) -> HostedCli:
         self._spawning += 1
         try:
+            session_id = str(meta.get("session_id") or "")
+            if session_id:
+                await self._kill_unattached_session_turns(session_id)
             reply = await self._request(
                 {
                     "op": "spawn",
@@ -427,6 +438,69 @@ class TurnHostClient:
             self._forget(host_id)
             return None
         return cli
+
+    async def reattach(self, cli: HostedCli) -> bool:
+        """Move an already-running ``HostedCli`` onto this freshly connected client."""
+        host_id = cli.host_id
+        cli._client = self
+        cli._attaching = True
+        self._register(cli)
+        try:
+            reply = await self._request(
+                {"op": "attach", "id": host_id},
+                on_reply=cli._on_reattach_reply,
+            )
+        except (ConnectionError, OSError, RuntimeError, asyncio.CancelledError):
+            if self._procs.get(host_id) is cli:
+                self._forget(host_id)
+            cli._attaching = False
+            raise
+        if not reply.get("ok") or not reply.get("known"):
+            self._forget(host_id)
+            return False
+        return True
+
+    async def _kill_unattached_session_turns(self, session_id: str) -> None:
+        """End any live host turn for ``session_id`` that this app is not reading.
+
+        After a failed reattach or a lost connection, a previous CLI can still
+        run in the host and hold the runtime's thread-store lock, making every
+        subsequent resume fail immediately.
+        """
+        stale = [
+            host_id
+            for host_id, info in list(self.turns.items())
+            if host_id not in self._procs
+            and info.get("alive")
+            and isinstance(info.get("meta"), dict)
+            and str(info["meta"].get("session_id") or "") == session_id
+        ]
+        if not stale:
+            return
+        log.warning(
+            "turn host: killing %d unattached turn(s) for session %s before spawning a new one",
+            len(stale),
+            session_id,
+        )
+        for host_id in stale:
+            self._send({"op": "kill", "id": host_id})
+            self.turns.pop(host_id, None)
+        deadline = time.monotonic() + 2.0
+        stale_set = set(stale)
+        while time.monotonic() < deadline:
+            try:
+                reply = await self._request({"op": "list"})
+            except ConnectionError as exc:
+                log.warning("turn host: lost connection while reaping stale turns: %s", exc)
+                return
+            still_alive = {
+                str(t.get("id"))
+                for t in reply.get("turns") or ()
+                if isinstance(t, dict) and t.get("alive") and str(t.get("id")) in stale_set
+            }
+            if not still_alive:
+                return
+            await asyncio.sleep(0.05)
 
     def _register(self, cli: HostedCli) -> None:
         previous = self._procs.get(cli.host_id)
@@ -547,23 +621,76 @@ class TurnHostClient:
             cli._on_exit(int(code) if code is not None else HOST_LOST_CODE)
 
     def _lost(self, error: BaseException | None) -> None:
+        global _client
         was_open = not self._closed
         self._closed = True
+        with contextlib.suppress(Exception):
+            self._writer.close()
+        if _client is self:
+            _client = None
         for future in self._futures.values():
             if not future.done():
                 future.set_exception(ConnectionError("The turn host went away."))
         self._futures.clear()
         self._reply_callbacks.clear()
-        if was_open:
-            log.warning(
-                "turn host connection lost (%s) — %d turn(s) reported as ended",
-                error or "end of stream",
-                len(self._procs),
-            )
-            for cli in list(self._procs.values()):
-                cli._on_lost()
+        procs = [cli for cli in self._procs.values() if not cli.detached and cli.returncode is None]
         self._procs.clear()
         self._early.clear()
+        if not was_open or not procs:
+            return
+        task = self._loop.create_task(
+            self._recover_or_fail(procs, error),
+            name="turn-host-recover",
+        )
+        _recovery_tasks.add(task)
+        task.add_done_callback(_recovery_tasks.discard)
+
+    async def _recover_or_fail(
+        self, procs: list[HostedCli], error: BaseException | None
+    ) -> None:
+        _recovering.extend(procs)
+        try:
+            try:
+                new_client = await get_client(start=False)
+            except (ConnectionError, OSError, RuntimeError) as exc:
+                log.warning("turn host: reconnect failed (%s)", exc)
+                new_client = None
+            if (
+                new_client is None
+                or not new_client.connected
+                or (self.host_pid and new_client.host_pid != self.host_pid)
+            ):
+                log.warning(
+                    "turn host connection lost (%s) — %d turn(s) reported as ended",
+                    error or "end of stream",
+                    len(procs),
+                )
+                for cli in procs:
+                    if not cli.detached and cli.returncode is None:
+                        cli._on_lost()
+                return
+            log.warning(
+                "turn host connection lost (%s) — reconnected to pid %s, reattaching %d turn(s)",
+                error or "end of stream",
+                new_client.host_pid,
+                len(procs),
+            )
+            for cli in procs:
+                if cli.detached or cli.returncode is not None:
+                    continue
+                try:
+                    ok = await new_client.reattach(cli)
+                except (ConnectionError, OSError, RuntimeError) as exc:
+                    log.warning("turn host: reattach %s failed (%s)", cli.host_id, exc)
+                    ok = False
+                if not ok and not cli.detached and cli.returncode is None:
+                    cli._on_lost()
+        except asyncio.CancelledError:
+            raise
+        finally:
+            for cli in procs:
+                with contextlib.suppress(ValueError):
+                    _recovering.remove(cli)
 
     def _handed_over(self) -> None:
         log.info(
@@ -597,6 +724,8 @@ class TurnHostClient:
 _client: TurnHostClient | None = None
 _lock: asyncio.Lock | None = None
 _lock_loop: asyncio.AbstractEventLoop | None = None
+_recovering: list[HostedCli] = []
+_recovery_tasks: set[asyncio.Task[None]] = set()
 
 
 def _connect_lock() -> asyncio.Lock:
@@ -847,6 +976,12 @@ def live_processes() -> tuple[int, list[tuple[int, dict[str, Any]]]]:
 def detach_all() -> None:
     """App shutdown: let go of every hosted CLI and the connection. Nothing ends."""
     global _client
+    for task in list(_recovery_tasks):
+        task.cancel()
+    _recovery_tasks.clear()
+    for cli in list(_recovering):
+        cli.detach()
+    _recovering.clear()
     client = _client
     if client is None:
         return
