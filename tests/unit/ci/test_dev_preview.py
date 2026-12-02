@@ -80,6 +80,43 @@ def test_an_app_bundle_launcher_is_not_taken_for_the_interpreter(tmp_path, monke
     assert dp.is_python(str(tmp_path / "missing")) is False
 
 
+def test_the_venv_launcher_that_started_the_app_is_its_interpreter(tmp_path, monkeypatch) -> None:
+    """On Windows the app runs as the base interpreter, started by the venv's launcher.
+
+    The base interpreter lacks the venv's packages, so the Dev app must be
+    started through the launcher, never through the base interpreter.
+    """
+    import sys
+    import types
+
+    venv = tmp_path / ".venv"
+    (venv / "Scripts").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = x", encoding="utf-8")
+    launcher = venv / "Scripts" / "DodaiosApp.exe"
+    elsewhere = tmp_path / "explorer.exe"
+
+    def app(parent_exe: str | None) -> types.SimpleNamespace:
+        parent = None if parent_exe is None else types.SimpleNamespace(exe=lambda: parent_exe)
+        return types.SimpleNamespace(exe=lambda: "base-pythonw.exe", parent=lambda: parent)
+
+    assert dp.venv_launcher_of(app(str(launcher))) == str(launcher)
+    # Started from a shortcut or a shell: the app's own executable stands.
+    assert dp.venv_launcher_of(app(str(elsewhere))) is None
+    assert dp.venv_launcher_of(app(None)) is None
+
+    def gone() -> None:
+        raise ProcessLookupError("parent ended")
+
+    assert dp.venv_launcher_of(types.SimpleNamespace(parent=gone)) is None
+
+    # The whole choice: the launcher is asked whether it runs Python, and used.
+    fake_psutil = types.SimpleNamespace(Process=lambda _pid: app(sys.executable))
+    monkeypatch.setitem(sys.modules, "psutil", fake_psutil)
+    monkeypatch.setattr(dp, "_read_meta", lambda _data: {"pid": 4242})
+    monkeypatch.setattr(dp, "venv_launcher_of", lambda _proc: sys.executable)
+    assert dp.app_interpreter(tmp_path) == sys.executable
+
+
 # --------------------------------------------------------------------------
 # A pull request from outside the repository is never run
 # --------------------------------------------------------------------------

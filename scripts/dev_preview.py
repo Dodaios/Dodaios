@@ -37,6 +37,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 PREVIEW_DIR = Path(".claude") / "worktrees" / "dev-preview"
 PREVIEW_REF = "refs/dev-preview/head"
@@ -359,7 +360,8 @@ def app_interpreter(repo: Path) -> str:
         try:
             import psutil
 
-            exe = psutil.Process(int(pid)).exe()
+            proc = psutil.Process(int(pid))
+            exe = venv_launcher_of(proc) or proc.exe()
         except Exception as exc:
             print(f"default app interpreter unknown ({exc}); using {sys.executable}")
         else:
@@ -367,6 +369,30 @@ def app_interpreter(repo: Path) -> str:
                 return exe
             print(f"the default app runs from {exe}, not a Python; using {sys.executable}")
     return sys.executable
+
+
+def venv_launcher_of(proc: Any) -> str | None:
+    """The virtual environment launcher that started ``proc``, if one did.
+
+    On Windows a venv's ``python.exe`` (and a copy of it such as
+    ``DodaiosApp.exe``) is a small launcher that starts the base interpreter
+    as its child. The running app's own executable then names the base
+    interpreter, which lacks the venv's packages: a Dev app started with it
+    cannot open its window. The launcher is the parent, in a folder whose
+    parent holds ``pyvenv.cfg``.
+    """
+    try:
+        parent = proc.parent()
+        if parent is None:
+            return None
+        launcher = Path(parent.exe())
+    except Exception as exc:
+        # No parent, or one that ended or is not ours to read: the app's own executable stands.
+        print(f"default app launcher unknown ({exc})")
+        return None
+    if (launcher.parent.parent / "pyvenv.cfg").is_file():
+        return str(launcher)
+    return None
 
 
 def is_python(exe: str) -> bool:
