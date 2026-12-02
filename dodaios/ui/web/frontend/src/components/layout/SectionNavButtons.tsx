@@ -3,8 +3,8 @@ import { ArrowLeft, ArrowRight, House, PanelLeft } from "lucide-react";
 import { useT } from "@/i18n";
 import { useEventStore } from "@/store/events";
 import { useSectionHistory } from "@/hooks/useSectionHistory";
-import { startNewTextChat } from "@/lib/newChat";
-import { useSectionFullscreen } from "@/lib/fullscreenSections";
+import { goHome } from "@/components/layout/NavRail";
+import { useSectionCoversSidebar } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
 
 /**
@@ -43,7 +43,7 @@ export function SectionNavButtons() {
   const backLabel = t("topbar.nav_back");
   const forwardLabel = t("topbar.nav_forward");
   const homeLabel = t("topbar.nav_home");
-  const fullscreen = useSectionFullscreen();
+  const coversSidebar = useSectionCoversSidebar();
   const folded = useNavSidebarStore((state) => state.collapsed || state.narrow);
   const sidebarLabel = t(folded ? "topbar.sidebar_show" : "topbar.sidebar_hide");
 
@@ -54,11 +54,11 @@ export function SectionNavButtons() {
       role="group"
       aria-label={t("sidebar.sections")}
     >
-      {fullscreen ? (
+      {coversSidebar ? (
         <button
           type="button"
           data-testid="section-nav-home"
-          onClick={() => startNewTextChat()}
+          onClick={() => goHome()}
           aria-label={homeLabel}
           title={homeLabel}
           className={NAV_BUTTON}
