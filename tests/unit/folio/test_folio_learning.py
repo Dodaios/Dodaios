@@ -220,6 +220,32 @@ def test_a_run_once_recorded_as_failed_for_changing_nothing_is_read_as_declined(
     assert capability.level(again.runs(), by_id)["settled"] == 1, "only the real failure counts"
 
 
+def test_a_run_once_failed_because_its_coding_cli_kept_failing_is_offered_again(
+    tmp_path: Path,
+) -> None:
+    store = FolioStore(tmp_path / "f.db")
+    crash = (
+        "no progress after 2 follow-up orders: the turn ended with an error:"
+        " Codex stopped with an error. Try again."
+    )
+    for ident, note in (("crash", crash), ("stuck", "no progress after 2 follow-up orders")):
+        added = store.add_proposal(proposal(ident))
+        assert added is not None
+        run = store.open_run(added, 2)
+        store.save_run(run, state="failed", stage="done", note=note)
+        store.update_proposal(ident, state="failed", note=note, run=run.id)
+        store.add_lesson(added.project, f"{ident}: {note}", run=run.id)
+    store.close()
+
+    again = FolioStore(tmp_path / "f.db")
+    states = {p.id: p.state for p in again.proposals()}
+    assert states == {"crash": "proposed", "stuck": "failed"}
+    runs = {r.proposal: r.state for r in again.runs()}
+    assert runs == {"crash": "stopped", "stuck": "failed"}
+    assert [lesson["text"][:6] for lesson in again.lessons()] == ["stuck:"]
+    assert again.recall(proposal("x").project, "Codex stopped with an error") == []
+
+
 # ------------------------------------------------------------------ the record
 
 

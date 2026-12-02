@@ -164,6 +164,8 @@ _PROJECT_COLS: Final[str] = (
 )
 #: How the note of a run that changed nothing began while it was still recorded as failed.
 _OLD_DECLINED: Final[str] = "the coding agent changed nothing: "
+#: How a run whose coding CLI kept failing was written down before such runs were held.
+_OLD_CRASHED: Final[str] = "no progress after % follow-up orders: the turn ended with an error: %"
 _REST_COLS: Final[str] = "project, source, since_ms, until_ms, declined, discarded, last"
 _GOAL_COLS: Final[str] = (
     "id, project, kind, subject, metric, target, span, unit, baseline, after_ms, state,"
@@ -335,6 +337,7 @@ class FolioStore:
         except sqlite3.OperationalError:  # this SQLite has no FTS5: lessons are matched by LIKE
             self._fts = False
         self._adopt_declined()
+        self._adopt_crashed()
         self._conn.commit()
 
     def _adopt_declined(self) -> None:
@@ -348,6 +351,32 @@ class FolioStore:
                 " WHERE state = 'failed' AND note LIKE ?",
                 (rest_of_note, _OLD_DECLINED + "%"),
             )
+
+    def _adopt_crashed(self) -> None:
+        """Before such runs were held, a run whose coding CLI failed on every turn of a
+        standstill was written down as failed (:data:`_OLD_CRASHED`). The agent never got to
+        work: the run is read as stopped, its proposal is offered again, and the lesson it
+        left, which was about the CLI and not about the work, is dropped."""
+        if self._fts:
+            self._conn.execute(
+                "DELETE FROM lessons_fts WHERE rowid IN (SELECT id FROM lessons WHERE run IN"
+                " (SELECT id FROM runs WHERE state = 'failed' AND note LIKE ?))",
+                (_OLD_CRASHED,),
+            )
+        self._conn.execute(
+            "DELETE FROM lessons WHERE run IN"
+            " (SELECT id FROM runs WHERE state = 'failed' AND note LIKE ?)",
+            (_OLD_CRASHED,),
+        )
+        self._conn.execute(
+            "UPDATE proposals SET state = CASE WHEN sealed THEN 'queued' ELSE 'proposed' END"
+            " WHERE state = 'failed' AND note LIKE ?",
+            (_OLD_CRASHED,),
+        )
+        self._conn.execute(
+            "UPDATE runs SET state = 'stopped' WHERE state = 'failed' AND note LIKE ?",
+            (_OLD_CRASHED,),
+        )
 
     @property
     def path(self) -> Path:

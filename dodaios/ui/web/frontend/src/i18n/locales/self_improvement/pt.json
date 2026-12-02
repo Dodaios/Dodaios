@@ -103,6 +103,19 @@
       "note_gone": "Esta nota já não está na memória.",
       "not_measured": "ainda não medido"
     },
+    "locks": {
+      "title": "Bloqueado por você",
+      "effect": "O assistente não vai alterar isto nem desfazê-lo por conta própria. Você ainda pode.",
+      "lock": "Bloquear",
+      "unlock": "Desbloquear",
+      "lock_named": "Bloquear: {name}",
+      "unlock_named": "Desbloquear: {name}",
+      "locked_label": "Bloqueado",
+      "policy": "Como os agentes de código são orientados {where}",
+      "since": "Bloqueado {when}",
+      "gone": "De momento não há nada para alterar aqui. O bloqueio mantém-se até você o remover.",
+      "unreadable": "A lista dos seus bloqueios não pode ser lida. Até que possa, o assistente não altera nada que possa estar bloqueado e não é possível bloquear nem desbloquear nada."
+    },
     "state_word": {
       "proposed": "Em espera",
       "trial": "À experiência",

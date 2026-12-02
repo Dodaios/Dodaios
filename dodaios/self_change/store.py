@@ -19,6 +19,7 @@ An app update never rebuilds it.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 import time
@@ -28,6 +29,8 @@ from pathlib import Path
 from typing import Any, Final
 
 from .surfaces import State, Surface
+
+log = logging.getLogger(__name__)
 
 DB_NAME: Final = "self_changes.db"
 
@@ -98,11 +101,39 @@ CREATE TRIGGER IF NOT EXISTS evidence_no_delete BEFORE DELETE ON evidence
 BEGIN SELECT RAISE(ABORT, 'measurement evidence is append-only'); END;
 """
 
+#: The person's locks (docs/self-improvement.md, "Locks"): one row per locked target.
+#: Made on its own, after the schema above, so that a file whose locks cannot be made
+#: still opens and its changes stay readable. An older app never reads this table and
+#: ignores it; a lock is not enforced by an app that does not know it. ``target`` is the
+#: lock key (``surfaces.lock_key``).
+_LOCKS = """
+CREATE TABLE IF NOT EXISTS locks (
+    surface TEXT NOT NULL,
+    target TEXT NOT NULL,
+    set_ms INTEGER NOT NULL,
+    PRIMARY KEY (surface, target)
+);
+"""
+
 #: Columns added after the first release of the file: ``name -> declaration``.
 _ADDED_COLUMNS: Final[dict[str, str]] = {
     # What a proposed change waits for: "measurement", "check" or "" (an older one).
     "waits": "TEXT NOT NULL DEFAULT ''",
 }
+
+
+_READ_LOCKS: Final = "SELECT surface, target, set_ms FROM locks"
+LOCKS_OK: Final = "ok"
+LOCKS_BUSY: Final = "busy"
+LOCKS_DAMAGED: Final = "damaged"
+_BUSY_TRIES: Final = 3
+_BUSY_WAIT_S: Final = 0.05
+
+
+def _is_busy(exc: sqlite3.Error) -> bool:
+    """A file or table another connection holds for a moment (not a format problem)."""
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text
 
 
 # The class below defines a method called ``list``, which would shadow the builtin
@@ -167,6 +198,8 @@ class ChangeStore:
         self._path = Path(path)
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
+        #: How the lock record read last (to log a change of state once, not every call).
+        self._lock_state = ""
 
     def _db(self) -> sqlite3.Connection:
         if self._conn is None:
@@ -179,6 +212,10 @@ class ChangeStore:
                 if name not in have:
                     conn.execute(f"ALTER TABLE changes ADD COLUMN {name} {declaration}")
             conn.commit()
+            try:
+                conn.executescript(_LOCKS)
+            except sqlite3.Error:  # the changes stay usable; the locks then read as unreadable
+                log.warning("self_change: the lock table could not be made", exc_info=True)
             self._conn = conn
         return self._conn
 
@@ -334,6 +371,95 @@ class ChangeStore:
                 (change_id, _now(), step, verdict, body),
             )
             conn.commit()
+
+    # -------------------------------------------------------------- locks
+
+    def locks(self) -> tuple[_List[tuple[str, str, int]], bool]:
+        """Every lock as ``(surface, key, set_ms)``, and whether the record could be read."""
+        rows, status = self.locks_state()
+        return rows, status == LOCKS_OK
+
+    def locks_state(self) -> tuple[_List[tuple[str, str, int]], str]:
+        """The locks and how the read went: ``ok``, ``busy`` or ``damaged``.
+
+        Anything but ``ok`` answers no rows, and the caller must then treat every lockable
+        target as locked. ``busy`` is a file another connection holds for a moment (retried
+        a few times first). ``damaged`` is a table that cannot be read, or one that holds a
+        row naming no target: nobody can tell what that row locked, so nothing is skipped.
+        A table that is missing is made again once (the first attempt may have failed for
+        a moment). A row with a surface and a key is a lock, whatever else is wrong with it
+        (a time that is no number reads as 0). The first reading that differs from the one
+        before is logged; the same state is not logged on every call.
+        """
+        with self._lock:
+            rows, state = self._read_locks()
+        self._note_lock_state(state)
+        return rows, state
+
+    def _read_locks(self) -> tuple[_List[tuple[str, str, int]], str]:
+        found = None
+        healed = False
+        for attempt in range(_BUSY_TRIES + 1):
+            try:
+                found = self._db().execute(_READ_LOCKS).fetchall()
+                break
+            except sqlite3.OperationalError as exc:  # the state is logged once, by _note_lock_state
+                if _is_busy(exc):
+                    if attempt + 1 < _BUSY_TRIES:
+                        time.sleep(_BUSY_WAIT_S)
+                        continue
+                    return [], LOCKS_BUSY
+                if "no such table" in str(exc).lower() and not healed:
+                    healed = True
+                    try:
+                        self._db().executescript(_LOCKS)
+                    except sqlite3.Error:
+                        log.info("self_change: the lock table is not made again", exc_info=True)
+                    continue
+                return [], LOCKS_DAMAGED
+            except sqlite3.Error:  # the state is logged once, by _note_lock_state
+                return [], LOCKS_DAMAGED
+        if found is None:
+            return [], LOCKS_BUSY
+        out: _List[tuple[str, str, int]] = []
+        for row in found:
+            surface, key, set_ms = row[0], row[1], row[2]
+            if not (isinstance(surface, str) and isinstance(key, str) and key):
+                return [], LOCKS_DAMAGED
+            out.append((surface, key, set_ms if isinstance(set_ms, int) else 0))
+        return out, LOCKS_OK
+
+    def _note_lock_state(self, state: str) -> None:
+        if state == self._lock_state:
+            return
+        before, self._lock_state = self._lock_state, state
+        if state != LOCKS_OK:
+            log.warning("self_change: the lock record cannot be read (%s)", state)
+        elif before:
+            log.info("self_change: the lock record can be read again")
+
+    def add_lock(self, surface: str, key: str) -> bool:
+        """Record a lock; ``False`` when it was there already. Raises ``sqlite3.Error``."""
+        with self._lock:
+            conn = self._db()
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO locks (surface, target, set_ms) VALUES (?,?,?)",
+                (surface, key, _now()),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def remove_locks(self, surface: str, keys: _List[str]) -> int:
+        """Delete the locks of ``surface`` kept under any of ``keys``. Raises ``sqlite3.Error``."""
+        with self._lock:
+            conn = self._db()
+            removed = 0
+            for key in keys:
+                removed += conn.execute(
+                    "DELETE FROM locks WHERE surface=? AND target=?", (surface, key)
+                ).rowcount
+            conn.commit()
+            return removed
 
     # -------------------------------------------------------------- reads
 

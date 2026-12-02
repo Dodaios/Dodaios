@@ -103,6 +103,19 @@
       "note_gone": "Diese Notiz ist nicht mehr im Gedächtnis.",
       "not_measured": "noch nicht gemessen"
     },
+    "locks": {
+      "title": "Von dir gesperrt",
+      "effect": "Der Assistent ändert das nicht und nimmt es nicht von selbst zurück. Du kannst es weiterhin.",
+      "lock": "Sperren",
+      "unlock": "Entsperren",
+      "lock_named": "Sperren: {name}",
+      "unlock_named": "Entsperren: {name}",
+      "locked_label": "Gesperrt",
+      "policy": "Wie Coding-Agenten gesteuert werden {where}",
+      "since": "Gesperrt {when}",
+      "gone": "Hier gibt es im Moment nichts zu ändern. Die Sperre bleibt, bis du sie aufhebst.",
+      "unreadable": "Die Liste deiner Sperren lässt sich nicht lesen. Bis sie wieder lesbar ist, ändert der Assistent nichts, was gesperrt sein könnte, und es lässt sich nichts sperren oder entsperren."
+    },
     "state_word": {
       "proposed": "Wartet",
       "trial": "Auf Probe",

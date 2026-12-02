@@ -23,13 +23,14 @@ _METHODS: Final[tuple[str, ...]] = ("get", "post", "put", "patch", "delete")
 #: consent to spend money: the missions' paid-API fallback switch and a
 #: mission's paid-use approval (dodaios/missions/capacity.py) — and the
 #: self-building loop's limits and its kill switch (docs/self-build.md, rule 3;
-#: undo and reads stay reachable).
+#: undo and reads stay reachable) — and the person's locks on what the assistant learned
+#: (docs/self-improvement.md): only the person locks.
 _EXCLUDED: Final[re.Pattern[str]] = re.compile(
     r"(secret|api-?keys?|/keys?(/|$)|install-key|host-key|use-key|token|password|"
     r"credential|oauth|/auth(/|$)|login|pairing|/callback|/hooks/|openapi|/ws$|"
     r"^/api/control/|^/api/self-mod|^/api/app-actions|^/api/brain/switch$|"
     r"^/api/mission-billing|/capacity-decision$|"
-    r"^/api/self-build/(settings|pause)$)",
+    r"^/api/self-build/(settings|pause)$|^/api/self-improvement/locks)",
     re.IGNORECASE,
 )
 

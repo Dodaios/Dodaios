@@ -38,6 +38,32 @@ class State(StrEnum):
     BLOCKED = "blocked"  # it failed the gate or touches the core: never applied
 
 
+#: What the person can lock (docs/self-improvement.md, "Locks"). A lock is kept only where
+#: the registry itself is what changes the value: a parameter and a coding policy. A lesson
+#: is changed by the memory outside this registry, and a skill or code change has no
+#: automatic learner, so a lock there would promise something nothing enforces.
+LOCKABLE: Final[frozenset[Surface]] = frozenset({Surface.PARAMETER, Surface.CODING_POLICY})
+
+#: The two slots of a coding policy target, ``<cell>#active`` and ``<cell>#candidate``
+#: (``dodaios.rsi.policy.target_for``). One lock on the cell covers both.
+POLICY_SLOTS: Final[tuple[str, ...]] = ("active", "candidate")
+
+
+def lock_key(surface: Surface, target: str) -> str:
+    """The key a lock on ``target`` is kept under.
+
+    A coding policy is steered through two targets per cell: the active policy
+    (``<cell>#active``) and a candidate on trial (``<cell>#candidate``). Both can change
+    what a cell's runs are told, so the lock is on the cell and covers both. Parameters
+    are keyed by their name (the registry follows a renamed one through its handler).
+    """
+    if surface is Surface.CODING_POLICY:
+        cell, sep, slot = target.rpartition("#")
+        if sep and slot in POLICY_SLOTS:
+            return cell
+    return target
+
+
 #: States in which the change is in effect.
 ACTIVE_STATES: Final[frozenset[State]] = frozenset({State.TRIAL, State.LIVE})
 
