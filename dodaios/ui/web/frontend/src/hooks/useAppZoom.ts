@@ -62,8 +62,8 @@ export function hideZoomIndicator(): void {
 
 /** One step up or down the ladder from a key or the wheel, with the size bubble. */
 function stepAppZoom(intent: AppZoomIntent): void {
-  const { level: current, setLevel } = useAppZoomSettings.getState();
-  const next = nextAppZoom(current, intent);
+  const { level: current, start, setLevel } = useAppZoomSettings.getState();
+  const next = nextAppZoom(current, intent, start);
   if (next !== current) setLevel(next);
   // Shown even at the ends of the range, like Chrome: the bubble is how the
   // user learns that 300 % is as far as it goes.

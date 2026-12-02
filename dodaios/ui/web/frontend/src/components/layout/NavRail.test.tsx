@@ -76,7 +76,7 @@ function backend(light: StatusLightData | null = null) {
 
 function renderRail() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><NavRail searchOn /></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><NavRail /></QueryClientProvider>);
 }
 
 // The tiles are a lazy chunk; fetching it once here keeps its first load out of a test's own time limit.
@@ -107,11 +107,26 @@ describe("NavRail", () => {
     expect(screen.queryByTestId("sidebar-shortcut-chats")).toBeNull();
   });
 
+  test("the house leads back to the chat that was open, and from a chat to the assistant's", () => {
+    act(() => useEventStore.setState({ activeSection: "agentic-ide" }));
+    renderRail();
+    const house = screen.getByTestId("sidebar-home");
+    expect(house.getAttribute("aria-label")).toBe("Home");
+    // Every chat is home: a coding chat as much as the assistant's.
+    expect(house.getAttribute("aria-current")).toBe("true");
+    act(() => useEventStore.setState({ activeSection: "visualization" }));
+    expect(house.getAttribute("aria-current")).toBeNull();
+    fireEvent.click(house);
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+    fireEvent.click(house);
+    expect(useEventStore.getState().activeSection).toBe("chats");
+  });
+
   test("Folio stands on the rail with the other pages, named, and opens its page", () => {
     renderRail();
     const ids = [...screen.getByTestId("sidebar-shortcuts").querySelectorAll("button")].map((button) => button.dataset.testid);
     expect(ids).toEqual([
-      "sidebar-search-row",
+      "sidebar-home",
       "sidebar-shortcut-plugins",
       "sidebar-shortcut-dictation",
       "sidebar-shortcut-visualization",

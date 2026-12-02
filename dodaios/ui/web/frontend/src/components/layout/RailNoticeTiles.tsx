@@ -52,7 +52,7 @@ import { goToStatusRow, openKeys } from "./statusRows";
  */
 
 const TILE =
-  "relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-secondary ring-1 ring-inset ring-border " +
+  "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-secondary ring-1 ring-inset ring-border " +
   "transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** The badge's fill: `primary` when someone waits for the person, `warning` when something stopped working. */
@@ -90,7 +90,7 @@ function AskBadge({ notice, busy = false, small = false }: { notice: RailNotice;
       className={cn(
         "absolute flex items-center justify-center rounded-full ring-2",
         // Set out past the tile's edge, so it sits beside the logo instead of on it.
-        small ? "-bottom-1 -right-1 h-4 w-4 ring-popover" : "-bottom-1 -right-1 h-[18px] w-[18px] ring-sidebar",
+        small ? "-bottom-1 -right-1 h-4 w-4 ring-popover" : "-bottom-1 -right-1 h-4 w-4 ring-background",
         BADGE_TONE[notice.tone],
       )}>
       {Icon
@@ -387,8 +387,8 @@ function NoticeTile({ notice, onMenu }: { notice: RailNotice; onMenu: OpenMenu }
         }} data-ask={notice.ask} data-tone={notice.tone} data-key={notice.key}
         aria-busy={busy || undefined} aria-label={[notice.title, note ?? notice.detail, notice.action].filter(Boolean).join(" · ")}
         className={TILE}>
-        <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full">
-          <SubjectMark notice={notice} size={22} />
+        <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-lg">
+          <SubjectMark notice={notice} size={18} />
         </span>
         <AskBadge notice={notice} busy={busy} />
       </button>
@@ -506,7 +506,7 @@ export default function RailNoticeTiles({ notices }: { notices: RailNotice[] }) 
   return (
     // Takes the rail's free height below the shortcuts; the tiles are counted
     // against it, so they never push the rail into a scroll.
-    <div ref={setBox} data-testid="rail-notices-tiles" className="flex min-h-0 w-full flex-1 flex-col items-center gap-1.5">
+    <div ref={setBox} data-testid="rail-notices-tiles" className="flex min-h-0 w-full flex-1 flex-col items-center gap-2">
       {shown.map((notice) => <NoticeTile key={notice.key} notice={notice} onMenu={setMenu} />)}
       {more > 0 && (
         <QuickTooltip side="right" className="flex" content={moreLabel}>

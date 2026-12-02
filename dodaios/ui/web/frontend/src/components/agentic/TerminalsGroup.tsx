@@ -59,10 +59,10 @@ export function TerminalsGroup() {
   const Chevron = open ? ChevronDown : ChevronRight;
 
   return <div data-testid="sidebar-terminals">
-    <div className="flex min-h-8 items-end gap-1 pb-1 pr-1 pt-3">
+    <div className="flex h-12 items-end gap-1 pb-2 pr-1">
       <button type="button" aria-expanded={open} data-testid="sidebar-terminals-toggle" onClick={toggle}
         className={cn(
-          "flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md pl-2 pr-1 text-left text-sm text-muted-foreground transition-colors hover:text-foreground",
+          "flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md pl-2 pr-1 text-left text-base font-medium text-muted-foreground/75 transition-colors hover:text-foreground",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         )}>
         <span className="flex min-w-0 items-center gap-1">

@@ -287,6 +287,8 @@
     "close": "Fechar",
     "nav_back": "Voltar",
     "nav_forward": "Avançar",
+    "sidebar_show": "Mostrar a barra lateral",
+    "sidebar_hide": "Ocultar a barra lateral",
     "nav_home": "Início"
   },
   "nav": {
@@ -871,7 +873,7 @@
     "pin_chat": "Afixar chat",
     "unpin_chat": "Desafixar chat",
     "terminals_empty": "Ainda não há nenhum espaço de terminais. Inicia um a partir do menu de um projeto.",
-    "pinned_empty": "Arrasta um chat para aqui para o afixar",
+    "menu_aria": "Menu da barra lateral",
     "jarvis_tools": "Ferramentas Dodaios",
     "more": "Mais",
     "instance_dev_hint": "Instância de desenvolvimento — uma segunda cópia da aplicação, que pode ser reiniciada à vontade, com dados, portas e ícone próprios. A aplicação normal continua a correr ao lado.",
@@ -2238,7 +2240,7 @@
       "zoom_reset": "Repor tamanho do texto do terminal",
       "app_zoom_in": "Ampliar toda a aplicação",
       "app_zoom_out": "Reduzir toda a aplicação",
-      "app_zoom_reset": "Repor o zoom da aplicação para 100 %",
+      "app_zoom_reset": "Repor o zoom predefinido da aplicação",
       "open_overlay": "Abrir esta lista",
       "quick_switch": "Mudar rapidamente para qualquer secção",
       "ide_menu": "Menu de teclas do Agentic IDE (prime duas vezes para o enviar ao painel)"
@@ -3568,7 +3570,7 @@
       "level_label": "Tamanho atual",
       "in_label": "Aumentar zoom",
       "out_label": "Diminuir zoom",
-      "reset_label": "Voltar a 100 %",
+      "reset_label": "Voltar ao tamanho predefinido",
       "reset_button": "Repor",
       "problem_typing_key": "Esta tecla sozinha faria zoom sempre que a escrevesses. Adiciona Ctrl, Alt ou Command — ou usa uma tecla de função como F9.",
       "problem_os_reserved": "A tecla Windows pertence ao sistema (Windows + Mais abre a lupa). Escolhe uma combinação com Ctrl ou Alt.",

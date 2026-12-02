@@ -1,7 +1,7 @@
 import { Loader2 } from "lucide-react";
 
 import { PetMark } from "@/components/pets/PetMark";
-import { RAIL_BUTTON, RAIL_BUTTON_ON } from "@/components/layout/NavRail";
+import { RAIL_BUTTON, RAIL_BUTTON_ON } from "@/components/layout/railStyles";
 import { useAssistantActivity, useAssistantOnStage } from "@/components/layout/assistantActivity";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useVoiceIndicator } from "@/hooks/useVoiceIndicator";
@@ -41,18 +41,18 @@ export function openAssistantConversation(): void {
 }
 
 /**
- * The person's own assistant, first in the sidebar and set apart from the
- * chats under it: its face (the pet chosen in My Pets), the name the person
- * gave it, and what it is doing.
+ * The person's own assistant, right under "New chat" in the sidebar's head: its
+ * face (the pet chosen in My Pets), the name the person gave it, and what it
+ * is doing. A row like every other in the list, the same height and type.
  *
  * Two states show here, both read from what the app already knows. The dot
  * on the face is the voice path: green while it is up, amber while it comes
  * up, red when it broke (`useVoiceIndicator`); a state that is news is also
- * written under the name. The mark at the row's end is the conversation: a
+ * written at the end of the row. The mark at the row's end is the conversation: a
  * turn that runs, or something that arrived while another page was on screen
  * (`useAssistantActivity`).
  *
- * On the rail the row is the round button on top of it.
+ * With the list folded away the row is a tile on the rail.
  */
 export function AssistantRow({ railed = false }: { railed?: boolean }) {
   const t = useT();
@@ -64,15 +64,15 @@ export function AssistantRow({ railed = false }: { railed?: boolean }) {
   const here = useAssistantOnStage();
   const activityLabel = activity === "working" ? t("sidebar.assistant_working") : activity === "unseen" ? t("sidebar.assistant_new") : "";
 
-  const face = (size: number) => (
+  const face = (size: number, ground: string) => (
     <span className="relative flex shrink-0 items-center justify-center" style={{ width: size, height: size }} data-testid="sidebar-assistant-pet">
       <PetMark size={size} reactive />
       {voice.spinning ? (
         <Loader2 role="img" aria-label={voice.label} data-testid="voice-starting-spinner"
-          className="absolute -bottom-1 -right-1 h-3 w-3 animate-spin rounded-full bg-sidebar text-muted-foreground" />
+          className={cn("absolute -bottom-1 -right-1 h-2.5 w-2.5 animate-spin rounded-full text-muted-foreground", ground)} />
       ) : (
         <span data-testid="assistant-voice-dot" role="img" aria-label={voice.label} title={voice.label}
-          className={cn("absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-sidebar", voice.dot, voice.pulse && "animate-jarvis-pulse")} />
+          className={cn("absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full", voice.dot, voice.pulse && "animate-jarvis-pulse")} />
       )}
     </span>
   );
@@ -90,7 +90,7 @@ export function AssistantRow({ railed = false }: { railed?: boolean }) {
         <button type="button" data-testid="sidebar-assistant" data-tour="nav-chats" onClick={openAssistantConversation}
           aria-label={name} aria-current={here ? "page" : undefined}
           className={cn(RAIL_BUTTON, here && RAIL_BUTTON_ON)}>
-          {face(26)}
+          {face(22, "bg-background")}
           {mark && <span className="absolute right-1 top-1 flex">{mark}</span>}
         </button>
       </QuickTooltip>
@@ -101,16 +101,15 @@ export function AssistantRow({ railed = false }: { railed?: boolean }) {
     <button type="button" data-testid="sidebar-assistant" data-tour="nav-chats" onClick={openAssistantConversation}
       aria-current={here ? "page" : undefined}
       className={cn(
-        "group flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-secondary",
+        "flex h-[30px] w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-base text-foreground transition-colors hover:bg-secondary",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        here && "jarvis-nav-active bg-secondary",
+        here && "bg-secondary text-foreground-strong",
       )}>
-      {face(24)}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span data-testid="sidebar-assistant-name" className={cn("truncate text-base font-medium", here ? "text-foreground-strong" : "text-foreground")}>{name}</span>
-        {/* The state is spelled out only when it is news: starting, offline, listening. At rest the dot says "fine" on its own. */}
-        {voice.news && <span data-testid="sidebar-voice-label" className="truncate text-xs text-muted-foreground">{voice.label}</span>}
-      </span>
+      {/* The face is a little larger than the other rows' icons, centred in the same column. */}
+      <span className="flex w-4 shrink-0 justify-center">{face(20, "bg-sidebar")}</span>
+      <span data-testid="sidebar-assistant-name" className="min-w-0 flex-1 truncate">{name}</span>
+      {/* The state is spelled out only when it is news: starting, offline, listening. At rest the dot says "fine" on its own. */}
+      {voice.news && <span data-testid="sidebar-voice-label" className="max-w-[50%] shrink-0 truncate text-xs text-muted-foreground">{voice.label}</span>}
       {mark}
     </button>
   );

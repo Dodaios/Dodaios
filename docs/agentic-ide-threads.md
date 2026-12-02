@@ -29,30 +29,38 @@ connected project folder that holds the thread's folder.
 
 ## Sidebar
 
-The sidebar has two columns, set apart by a hairline. The rail on the left
-carries search, the pages reached most (Extensions, Voice, Nodes, Folio,
-Appshots), what needs the person, and at its foot the marketplace, the update
-button and the person's own button. The list beside it can be dragged wider
-or shut; shut, the rail stands alone with the assistant on top of it.
+The sidebar has two columns on two grounds. The rail on the left shares the
+window frame's darkest ground with the caption: the house (back to the chat
+that was open; from a chat, to the assistant's), the pages reached most
+(Extensions, Voice, Nodes, Folio, Appshots), what needs the person, and at its
+foot the marketplace, the update button and the person's own button. It is
+52 px wide with 36 px tiles. The list beside it is a panel one step lighter,
+with a line along its left and top edge; the top line runs straight on over
+the main area, whose corner is square. The first caption button folds the list
+away and brings it back, and the list can be dragged wider or shut; shut, the
+rail stands alone with the assistant under the house.
 
-The list, top to bottom, each group set off from the one above by a hairline:
+Every row of the list is 30 px high. Groups are set apart by space and a
+quiet heading, with no lines between them. Top to bottom:
 
-- **The assistant**, set apart and not scrolling with the rest: its face, the
-  name the person gave it, a dot for the voice path (green ready, amber
-  starting, red broken) and a mark for the conversation (a spinner while a
-  turn runs, a blue dot for what arrived while another page was on screen).
-- **Start rows:** New thread, Search, New team thread (both in the project in
-  view, else the first one) and Dodaios Live.
-- **Pinned:** always there, above the projects. A thread gets in with the pin
-  on its row (shown on hover), from its row menu ("Pin chat"), or by being
-  dragged onto the group. Empty, the group says so in one line. A pinned
-  thread still stands in its project.
+- **The head**, which does not scroll: a title whose menu holds what one starts
+  now and then (New team thread, Dodaios Live, Connect project, the quick
+  switcher), search over the coding chats as a small icon at its right end,
+  and two rows: New chat (in the project in view, else the pinned or first
+  one) and the assistant.
+- **The assistant's row** shows its face, the name the person gave it, a dot
+  for the voice path (green ready, amber starting, red broken) and a mark for
+  the conversation (a spinner while a turn runs, a blue dot for what arrived
+  while another page was on screen).
+- **Pinned:** above the projects, and only while something is pinned. A thread
+  gets in with the pin on its row (shown on hover), from its row menu ("Pin
+  chat"), or by being dragged onto the group. A pinned thread leaves its
+  project's list and returns there when it is unpinned.
 - **Projects:** every connected folder (the folder icon connects another). A
   folder with threads is open until the person shuts it; it lists twenty of
   its threads, newest first, with day lines, then "Show more", and its
-  archive. Its rows hang off a guide line under the folder's icon, so it is
-  plain where one project ends. A shut project with a working thread shows a
-  spinner. The folder's menu also starts a terminal workspace in it.
+  archive. The chats' names stand flush under the folder's name. A shut
+  project with a working thread shows a spinner. The folder's menu also starts a terminal workspace in it.
 - **Terminals:** the terminal grid's workspaces, under the projects that have
   one, folded until opened (the heading then says how many are open). Its `⋯`
   opens the options of the workspace on screen.

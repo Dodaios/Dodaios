@@ -28,7 +28,7 @@ function backend() {
 
 function renderRail() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><NavRail searchOn /></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><NavRail /></QueryClientProvider>);
 }
 
 const GMAIL: Plugin = { id: "gmail", display_name: "Gmail", status: "needs_reauth", reauth_at: "2026-11-13T09:00:00+00:00" };

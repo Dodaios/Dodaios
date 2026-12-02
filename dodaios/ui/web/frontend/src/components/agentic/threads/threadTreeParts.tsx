@@ -8,27 +8,15 @@ import type { ThreadStatus } from "./threadModel";
 
 export const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 /** One row of the list: the same height, inset and type for actions, projects and threads. */
-export const ROW = "flex min-h-8 min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-base";
+export const ROW = "flex min-h-[30px] min-w-0 items-center gap-2 rounded-lg px-2 text-left text-base";
 /** Where a thread's title starts: the row inset, the leading mark and the gap after it. */
-export const TITLE_INSET = "pl-[34px]";
+export const TITLE_INSET = "pl-8";
 /** A small action that only shows while its row is hovered or focused. */
 export const HOVER_ACTION = cn(
   "flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-[opacity,color,background-color] hover:bg-background/70 hover:text-foreground",
   "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100",
   FOCUS_RING,
 );
-/**
- * A start row at the top of the list, drawn like the app's main navigation:
- * a bright label after an 18px mark of its own (ThreadStartIcons), no frame.
- * The mark sits a step quieter than the label and brightens with the row.
- * Inset, icon and gap still add up to TITLE_INSET, so the labels line up
- * with the projects' names.
- */
-export const ACTION_ROW = cn(
-  "group/action flex min-h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-base text-foreground transition-colors hover:bg-secondary",
-  FOCUS_RING,
-);
-export const ACTION_ICON = "h-[18px] w-[18px] shrink-0 text-foreground-secondary transition-colors group-hover/action:text-foreground";
 /**
  * A thread row's actions sit in the row, folded to no width until the row is
  * hovered or focused; they never cover the row's pull request mark.
@@ -66,9 +54,9 @@ export function StatusMark({ status }: { status: ThreadStatus }) {
   return null;
 }
 
-/** A quiet heading over a group of rows, with its own small actions on the right. */
+/** A quiet heading over a group of rows, with its own small actions on the right. The space above it is what sets the group apart. */
 export function SectionLabel({ label, children }: { label: string; children?: ReactNode }) {
-  return <div className="flex min-h-8 items-end justify-between gap-2 pb-1 pl-2 pr-1 pt-3 text-sm text-muted-foreground">
+  return <div className="flex h-12 items-end justify-between gap-2 pb-2 pl-2 pr-1 text-base font-medium text-muted-foreground/75">
     <span className="truncate">{label}</span>
     {children && <div className="flex items-center gap-0.5">{children}</div>}
   </div>;

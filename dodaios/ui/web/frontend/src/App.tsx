@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 
-import { useEventStore, type SectionId } from "@/store/events";
+import { useEventStore } from "@/store/events";
 import { useWebSocket } from "@/hooks/useWebSocket";
 import { useBrainStatus } from "@/hooks/useBrainStatus";
 import { useVoiceStatus } from "@/hooks/useVoiceStatus";
@@ -14,6 +14,7 @@ import { useSocietyWarmup } from "@/hooks/useSocietyWarmup";
 import {
   Sidebar,
   SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_RAIL_AT_WIDTH,
   SIDEBAR_RAIL_WIDTH,
   SIDEBAR_WIDTH_STORAGE_KEY,
 } from "@/components/layout/Sidebar";
@@ -65,11 +66,8 @@ import { installDictationFocusTracker } from "@/lib/dictationTarget";
 import { SubscriptionRealtimeTransportBroker } from "@/components/voice/SubscriptionRealtimeTransportBroker";
 import { BrowserRealtimeControl } from "@/components/voice/BrowserRealtimeControl";
 import { cn } from "@/lib/utils";
-import { useTilingStore } from "@/store/tiling";
+import { useSectionFullscreen } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
-
-/** Sections that fill the whole window instead of sitting beside the nav. */
-const FULLSCREEN_SECTIONS: readonly SectionId[] = ["agents", "docs", "memory", "factory"];
 
 /**
  * The surface the active section is drawn on.
@@ -238,6 +236,14 @@ export default function App() {
    * rather than taking the shell down with it.
    */
   const navCollapsed = useNavSidebarStore((state) => state.collapsed);
+  // The caption's sidebar button reads whether the list was dragged shut, and asks for its width back.
+  const sidebarNarrow = sidebar.size < SIDEBAR_RAIL_AT_WIDTH;
+  const widenNonce = useNavSidebarStore((state) => state.widenNonce);
+  const resetSidebar = sidebar.reset;
+  useEffect(() => useNavSidebarStore.setState({ narrow: sidebarNarrow }), [sidebarNarrow]);
+  useEffect(() => {
+    if (widenNonce > 0) resetSidebar();
+  }, [widenNonce, resetSidebar]);
   // Dragging the seam is itself an "I want the sidebar" gesture: a drag that
   // left the rail state behind would snap straight back to icons and read as a
   // broken handle.
@@ -250,12 +256,8 @@ export default function App() {
   );
 
   const activeSection = useEventStore((s) => s.activeSection);
-  // Agents, Docs and the Wiki fill the window: each brings its own navigation column,
-  // and the caption's home/back buttons leave it, so the app sidebar and the
-  // toggle that used to reveal it are not needed there.
-  // Tiled, the sidebar stays: the section shares the stage with others.
-  const tiled = useTilingStore((s) => s.tree !== null);
-  const sectionFullscreen = !tiled && FULLSCREEN_SECTIONS.includes(activeSection);
+  // Agents, Docs and the Wiki fill the window; the caption's home and back buttons leave them.
+  const sectionFullscreen = useSectionFullscreen();
   const solo = useEventStore((s) => s.solo);
 
   /*
@@ -285,8 +287,7 @@ export default function App() {
       <div className="jarvis-nav-surface relative isolate flex h-screen w-screen overflow-hidden text-foreground">
         {brokerMounted && <SubscriptionRealtimeTransportBroker />}
         <BrowserRealtimeControl controlOnly />
-        {/* The caption paints nothing: the window ground is the sidebar gray,
-            and the content panel below it rounds away from that gray. */}
+        {/* The caption paints nothing: the window's ground shows through. */}
         <TopBar />
         {/* No z-index on the stage column — see the shell below. */}
         <main className="relative flex min-w-0 flex-1 flex-col">
@@ -315,7 +316,10 @@ export default function App() {
   }
 
   return (
-    <div className="jarvis-nav-surface relative isolate flex h-screen w-screen overflow-hidden text-foreground">
+    // The frame: the caption and the sidebar's rail share one ground, the
+    // darkest, and the list and the main area stand in it. A section that
+    // fills the window draws its own columns on the sidebar's ground.
+    <div className={cn("relative isolate flex h-screen w-screen overflow-hidden text-foreground", sectionFullscreen ? "jarvis-nav-surface" : "bg-background")}>
       {brokerMounted && <SubscriptionRealtimeTransportBroker />}
       <BrowserRealtimeControl controlOnly />
 
@@ -326,9 +330,11 @@ export default function App() {
             collapsed={navCollapsed}
           />
 
-          {/* The seam between the sidebar's list and the main area, on every page. */}
+          {/* The seam between the sidebar's list and the main area, on every page. It lies over
+              the edge and takes no width, so the line under the caption runs through. */}
           <PaneResizer
             showLine={false}
+            className="z-30 -mx-[3px]"
             orientation="vertical"
             onPointerDown={startSidebarResize}
             onDoubleClick={sidebar.reset}
@@ -355,10 +361,8 @@ export default function App() {
         components/layout/overlay-stacking.test.ts.
       */}
       <main className="relative flex min-w-0 flex-1 flex-col">
-        {/* Gray, like the sidebar. The content panel below rounds its
-            top-left corner so this gray shows in the curve. The Agents page
-            draws its own columns up to the window's top edge, so the chat
-            stays dark right under the caption. */}
+        {/* Room for the caption. The Agents page draws its own columns up to
+            the window's top edge, so it has none. */}
         {!(sectionFullscreen && activeSection === "agents") && <div className="h-8 shrink-0" data-testid="caption-rule" />}
         <div className={sectionFullscreen ? "flex min-h-0 min-w-0 flex-1 flex-col" : "jarvis-sheet flex min-h-0 min-w-0 flex-1 flex-col"}>
         {/* Outside input software (dictation, text expanders, auto-type) cannot

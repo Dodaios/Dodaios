@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatCatalog, AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import { useEventStore } from "@/store/events";
+import { useThreadSearchStore } from "@/store/threadSearch";
+import { startCodingChat, startTeamChat } from "./startCodingChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadSubagentsStore } from "@/store/threadSubagents";
@@ -611,7 +613,7 @@ describe("ThreadTree", () => {
     render(<ThreadTree />);
     await waitFor(() => expect(own().getByText("Fix login test")).toBeTruthy());
 
-    fireEvent.click(screen.getByTestId("thread-tree-search"));
+    act(() => useThreadSearchStore.getState().setOpen(true));
     const dialog = await screen.findByTestId("thread-search");
     // Empty, it lists the newest threads of the sidebar's projects.
     expect(within(dialog).getByTestId("thread-search-row-s2")).toBeTruthy();
@@ -728,7 +730,7 @@ describe("ThreadTree", () => {
     expect(screen.queryByTestId("thread-subagents-fold")).toBeNull();
   });
 
-  it("starts a thread or a team from the rows on top, in the project in view, and leads every thread with its agent's logo", async () => {
+  it("starts a thread or a team in the project in view, and leads every thread with its agent's logo", async () => {
     api.fetchAgentChatSessions.mockResolvedValue([sessionRow({ cli_title: "Fix login test" })]);
     render(<ThreadTree />);
     await waitFor(() => expect(own().getByText("Fix login test")).toBeTruthy());
@@ -736,9 +738,9 @@ describe("ThreadTree", () => {
     const mark = await waitFor(() => within(row).getByTestId("agent-mark-claude"));
     const title = within(row).getByText("Fix login test");
     expect(mark.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(screen.getByTestId("thread-tree-new-thread"));
+    act(() => startCodingChat());
     expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: null });
-    fireEvent.click(screen.getByTestId("thread-tree-new-team"));
+    act(() => startTeamChat());
     expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: null, team: "new" });
   });
 

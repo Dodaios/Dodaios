@@ -555,9 +555,9 @@ label,
   height: 0;
 }
 
-/* The icon rail (the deck's dock and the collapsed sidebar) scrolls when the
-   window is shorter than its column of icons, but shows no bar: a 10 px thumb
-   inside a 64 px rail would sit on the icons themselves. Top-level for the
+/* The sidebar's icon rail scrolls when the window is shorter than its column
+   of icons, but shows no bar: a thumb inside a 52 px rail would sit on the
+   icons themselves, and the native one brings its arrow buttons. Top-level for the
    same reason as the rules above. */
 .dock-rail-scroller {
   overscroll-behavior: contain;
@@ -567,6 +567,42 @@ label,
 .dock-rail-scroller::-webkit-scrollbar {
   width: 0;
   height: 0;
+}
+
+/* The sidebar's list: a thin thumb while the pointer is over it (or focus is
+   inside), nothing otherwise. The `*` rule at the top sets the standard
+   scrollbar properties, and those switch the ::-webkit-scrollbar rules off,
+   which brings the native arrow buttons back on Windows; `auto` hands the bar
+   over to the rules below. Chromium (WebView2 too) does not repaint a thumb
+   whose colour changes on :hover, so the scroller itself is hidden and its
+   content shown: the bar alone follows the scroller's visibility. Its room is
+   always kept, so rows are as wide as the head's and do not move when it
+   appears. Top-level for the same reason as the rules above. */
+.sidebar-list-scroller {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  visibility: hidden;
+}
+
+.sidebar-list-scroller > *,
+.sidebar-list-scroller:hover,
+.sidebar-list-scroller:focus-within {
+  visibility: visible;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .sidebar-list-scroller {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
+
+.sidebar-list-scroller::-webkit-scrollbar {
+  width: 8px;
+}
+
+.sidebar-list-scroller::-webkit-scrollbar-thumb {
+  border-width: 2px;
 }
 
 /* While a boundary is being dragged, the terminal inside a pane keeps the size
@@ -1281,11 +1317,9 @@ textarea:not(:focus)::selection {
   }
 
   /*
-   * The reading surface under the gray window bar.
-   *
-   * The fill, the stroke and the corner are one box, so the line bends with
-   * the corner instead of staying square while the fill curves under it.
-   * Children are clipped to that same corner.
+   * The reading surface under the window bar. Its corner is square: its top
+   * line and the one over the sidebar's list are one straight line across
+   * the window (2026-12-01; it was rounded before).
    */
   .jarvis-sheet {
     min-width: 0;
@@ -1293,7 +1327,6 @@ textarea:not(:focus)::selection {
     overflow: hidden;
     border-top: 1px solid hsl(var(--border));
     border-left: 1px solid hsl(var(--border));
-    border-top-left-radius: 12px;
     background: hsl(var(--background));
   }
 

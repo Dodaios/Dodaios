@@ -11,8 +11,6 @@ import {
 import { LISTED_NAV_GROUPS, NAV_FOOTER_ITEMS, SETTINGS_HUB_IDS } from "@/components/layout/navGroups";
 import { HUB_GROUPS } from "@/views/settings/hubNav";
 import { isSectionId, useEventStore } from "@/store/events";
-import { useQuickSwitcher } from "@/store/quickSwitcher";
-import { useQuickSwitchSettings } from "@/store/quickSwitchSettings";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useHomeStore } from "@/store/home";
 import { useIdeChatStore } from "@/store/ideChat";
@@ -232,7 +230,7 @@ describe("Sidebar settings-hub entry", () => {
     renderSidebar();
 
     expect(screen.getByTestId("sidebar-profile-toggle").className).toMatch(
-      /jarvis-nav-active/,
+      /(^| )bg-secondary( |$)/,
     );
   });
 
@@ -241,7 +239,7 @@ describe("Sidebar settings-hub entry", () => {
     renderSidebar();
 
     expect(screen.getByTestId("sidebar-profile-toggle").className).not.toMatch(
-      /jarvis-nav-active/,
+      /(^| )bg-secondary( |$)/,
     );
   });
 
@@ -302,12 +300,13 @@ describe("Sidebar assistant row", () => {
     expect(screen.getByTestId("sidebar-assistant-name").textContent).toBe("Dodaios");
   });
 
-  test("stands first, above the list, and is the page on screen beside the conversation", () => {
+  test("stands under New chat, above the list, and is the page on screen beside the conversation", () => {
     renderSidebar();
     const row = screen.getByTestId("sidebar-assistant");
     expect(row.getAttribute("aria-current")).toBe("page");
     const list = screen.getByTestId("ide-thread-tree");
     expect(row.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId("sidebar-new-chat").compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Set apart from the chats under it: it does not scroll away with them.
     expect(list.parentElement?.contains(row)).toBe(false);
   });
@@ -331,11 +330,12 @@ describe("Sidebar assistant row", () => {
     expect(screen.getByTestId("assistant-voice-dot").className).toContain("bg-destructive");
   });
 
-  test("switching the quick switcher off takes search off the rail", () => {
-    useQuickSwitchSettings.setState({ enabled: false });
+  test("search stands in the list's head, not on the rail", () => {
     renderSidebar();
+    const search = screen.getByTestId("sidebar-search");
+    expect(screen.getByTestId("sidebar-list").contains(search)).toBe(true);
+    expect(screen.getByTestId("sidebar-rail").contains(search)).toBe(false);
     expect(screen.queryByTestId("sidebar-search-row")).toBeNull();
-    useQuickSwitchSettings.setState({ enabled: true });
   });
 });
 
@@ -488,8 +488,14 @@ describe("Sidebar icon rail", () => {
     expect(screen.queryByTestId("ide-thread-tree")).toBeNull();
   });
 
-  test("keeps the assistant on the rail, named, once the list is gone", () => {
+  test("keeps the assistant on the rail, under the house, named, and only one tile lit", () => {
     renderSidebar(SIDEBAR_RAIL_WIDTH);
+    expect(screen.getByTestId("sidebar-home").compareDocumentPosition(screen.getByTestId("sidebar-assistant")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId("sidebar-home").getAttribute("aria-current")).toBe("true");
+    act(() => useEventStore.setState({ activeSection: "chats" }));
+    expect(screen.getByTestId("sidebar-home").getAttribute("aria-current")).toBeNull();
+    expect(screen.getByTestId("sidebar-assistant").getAttribute("aria-current")).toBe("page");
+    act(() => useEventStore.setState({ activeSection: "agentic-ide" }));
 
     const assistant = screen.getByTestId("sidebar-assistant");
     expect(assistant.getAttribute("aria-label")).toBe("George");
@@ -505,7 +511,7 @@ describe("Sidebar icon rail", () => {
 
     const sidebar = screen.getByTestId("sidebar");
     expect(sidebar.querySelector(".jarvis-shell-surface")).toBeNull();
-    for (const id of ["sidebar-search-row", "sidebar-shortcut-plugins", "sidebar-profile-toggle", "nav-row-marketplace"]) {
+    for (const id of ["sidebar-home", "sidebar-shortcut-plugins", "sidebar-profile-toggle", "nav-row-marketplace"]) {
       expect(screen.getByTestId(id), id).toBeTruthy();
     }
     expect(screen.queryByTestId("earlier-chats")).toBeNull();
@@ -635,11 +641,11 @@ describe("the sidebar's rail holds the pages reached most and what needs the per
     expect(screen.queryByTestId("earlier-chats")).toBeNull();
   });
 
-  test("offers search and the pages reached most, in the maintainer's order", () => {
+  test("offers the house and the pages reached most, in the maintainer's order", () => {
     renderSidebar();
     // The conversation is not one of them: the assistant leads the list beside the rail.
     expect(screen.queryByTestId("sidebar-shortcut-chats")).toBeNull();
-    const rows = ["sidebar-search-row", "sidebar-shortcut-plugins", "sidebar-shortcut-dictation", "sidebar-shortcut-visualization", "sidebar-shortcut-appshots"]
+    const rows = ["sidebar-home", "sidebar-shortcut-plugins", "sidebar-shortcut-dictation", "sidebar-shortcut-visualization", "sidebar-shortcut-appshots"]
       .map((id) => screen.getByTestId(id));
     for (let i = 1; i < rows.length; i++) {
       expect(rows[i - 1].compareDocumentPosition(rows[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -649,10 +655,6 @@ describe("the sidebar's rail holds the pages reached most and what needs the per
       expect(row.getAttribute("aria-label")).toBeTruthy();
       expect(row.textContent).toBe("");
     }
-    expect(screen.queryByTestId("sidebar-search")).toBeNull();
-    fireEvent.click(screen.getByTestId("sidebar-search-row"));
-    expect(useQuickSwitcher.getState().open).toBe(true);
-    act(() => useQuickSwitcher.getState().hide());
     fireEvent.click(screen.getByTestId("sidebar-shortcut-appshots"));
     expect(useEventStore.getState().activeSection).toBe("appshots");
     expect(screen.getByTestId("sidebar-shortcut-appshots").getAttribute("aria-current")).toBe("page");

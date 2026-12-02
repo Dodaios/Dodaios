@@ -112,6 +112,9 @@ describe("levels", () => {
     expect(nextAppZoom(3, "in")).toBe(3);
     expect(nextAppZoom(0.5, "out")).toBe(0.5);
     expect(nextAppZoom(1.75, "reset")).toBe(1);
+    // A reset goes back to where this screen starts, not to a fixed 100 %.
+    expect(nextAppZoom(1.75, "reset", 1.25)).toBe(1.25);
+    expect(nextAppZoom(1, "reset", 1.25)).toBe(1.25);
   });
 
   it("snaps a stray stored value", () => {

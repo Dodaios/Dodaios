@@ -287,6 +287,8 @@
     "close": "Cerrar",
     "nav_back": "Atrás",
     "nav_forward": "Adelante",
+    "sidebar_show": "Mostrar la barra lateral",
+    "sidebar_hide": "Ocultar la barra lateral",
     "nav_home": "Inicio"
   },
   "nav": {
@@ -871,7 +873,7 @@
     "pin_chat": "Fijar chat",
     "unpin_chat": "Desfijar chat",
     "terminals_empty": "Aún no hay ningún espacio de terminales. Inicia uno desde el menú de un proyecto.",
-    "pinned_empty": "Arrastra un chat aquí para fijarlo",
+    "menu_aria": "Menú de la barra lateral",
     "jarvis_tools": "Herramientas Dodaios",
     "more": "Más",
     "instance_dev_hint": "Instancia de desarrollo: una segunda copia de la app que puedes reiniciar libremente, con sus propios datos, puertos e icono. La app normal sigue funcionando al lado.",
@@ -2238,7 +2240,7 @@
       "zoom_reset": "Restablecer el tamaño del texto",
       "app_zoom_in": "Acercar toda la aplicación",
       "app_zoom_out": "Alejar toda la aplicación",
-      "app_zoom_reset": "Restablecer el zoom de la aplicación al 100 %",
+      "app_zoom_reset": "Restablecer el zoom predeterminado de la aplicación",
       "open_overlay": "Abrir esta lista",
       "quick_switch": "Saltar rápido a cualquier sección",
       "ide_menu": "Menú de teclas del IDE agéntico (pulsa dos veces para enviarlo al panel)"
@@ -3568,7 +3570,7 @@
       "level_label": "Tamaño actual",
       "in_label": "Acercar",
       "out_label": "Alejar",
-      "reset_label": "Volver al 100 %",
+      "reset_label": "Volver al tamaño predeterminado",
       "reset_button": "Restablecer",
       "problem_typing_key": "Esta tecla sola haría zoom cada vez que la escribes. Añade Ctrl, Alt o Command, o usa una tecla de función como F9.",
       "problem_os_reserved": "La tecla Windows pertenece al sistema (Windows + Más abre la lupa). Elige una combinación con Ctrl o Alt.",
