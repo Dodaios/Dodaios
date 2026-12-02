@@ -70,9 +70,97 @@
   max-width: 46vw;
   padding: 6px 12px;
   border: 1px solid var(--factory-edge);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--factory-glass);
-  backdrop-filter: blur(6px);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(10px);
+}
+
+.factory-beta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid #ffd875;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #ffcb47, #e59618);
+  color: #1c1004;
+  font: 900 10px/1.35 "JetBrains Mono", ui-monospace, monospace;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  box-shadow: 0 0 12px rgba(255, 191, 61, 0.45);
+  flex: none;
+}
+
+.factory-beta-banner-wrap {
+  position: absolute;
+  top: 64px;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+}
+
+.factory-beta-banner {
+  pointer-events: auto;
+  width: min(680px, 100%);
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 196, 66, 0.85);
+  border-radius: 10px;
+  background: rgba(20, 12, 6, 0.92);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65), 0 0 28px rgba(255, 180, 40, 0.18);
+  backdrop-filter: blur(12px);
+}
+
+.factory-beta-stripe {
+  height: 6px;
+  background: repeating-linear-gradient(
+    -45deg,
+    #ffbf3d 0,
+    #ffbf3d 12px,
+    #1e1207 12px,
+    #1e1207 24px
+  );
+}
+
+.factory-beta-banner-body {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+}
+
+.factory-beta-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 6px 12px;
+  border: 1px solid #ffe08a;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #ffcf52, #e08d12);
+  color: #190e03;
+  font: 900 16px/1 "JetBrains Mono", ui-monospace, monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  box-shadow: 0 0 18px rgba(255, 191, 61, 0.45);
+}
+
+.factory-beta-title {
+  margin: 0;
+  color: #ffe39e;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.factory-beta-text {
+  margin: 2px 0 0;
+  color: #e6d2b0;
+  font-size: 12.5px;
+  line-height: 1.4;
 }
 
 .factory-dot {
@@ -171,12 +259,12 @@
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 5px;
-  height: 5px;
-  margin: -2.5px;
+  width: 6px;
+  height: 6px;
+  margin: -3px;
   border-radius: 50%;
-  background: rgba(255, 226, 168, 0.85);
-  box-shadow: 0 0 0 1px rgba(20, 12, 6, 0.6);
+  background: rgba(255, 232, 184, 0.92);
+  box-shadow: 0 0 0 1.5px rgba(20, 12, 6, 0.7), 0 0 0 6px rgba(255, 226, 168, 0.16);
 }
 
 .factory-prompts {

@@ -1,4 +1,5 @@
-import { LogOut, RadioTower } from "lucide-react";
+import { useState } from "react";
+import { Construction, LogOut, RadioTower, X } from "lucide-react";
 
 import { AgentMark } from "@/components/agentic/AgentMark";
 
@@ -45,6 +46,7 @@ function promptText(prompt: Prompt, say: Say, orders: FactoryOrder[], hud: HudSt
 }
 
 export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, onAnswer, onExit }: HudProps) {
+  const [betaBannerOpen, setBetaBannerOpen] = useState(true);
   const here = hud?.sessionId ? orders.find((order) => order.session_id === hud.sessionId) ?? null : null;
   const waiting = orders.filter((order) => order.question !== null).length;
   let place = "";
@@ -62,7 +64,10 @@ export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, on
           <LogOut className="h-3.5 w-3.5" />{say("hud.exit")}
         </button>
         <div className="factory-place" data-testid="factory-place">
-          <p className="text-[13px] font-semibold">{place || say("hud.title")}</p>
+          <p className="flex items-center gap-2 text-[13px] font-semibold">
+            <span className="truncate">{place || say("hud.title")}</span>
+            <span className="factory-beta-badge" data-testid="factory-beta-badge">{say("hud.beta_badge")}</span>
+          </p>
           {here && (
             <p className="flex items-center gap-1.5 text-[12px] opacity-80" style={{ ["--factory-hue" as string]: String(Math.round(hashUnit(here.session_id) * 360)) }}>
               <span className="factory-dot" aria-hidden />
@@ -75,6 +80,46 @@ export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, on
         {fixture && <span className="factory-chip" data-tone="ask" data-testid="factory-fixture-badge">{say("hud.fixture")}</span>}
         {offline && <span className="factory-chip" data-tone="bad">{say("hud.offline")}</span>}
       </div>
+
+      {betaBannerOpen && (
+        <div className="factory-beta-banner-wrap">
+          <div className="factory-beta-banner" role="status" data-testid="factory-beta-banner">
+            <div className="factory-beta-stripe" aria-hidden />
+            <div className="factory-beta-banner-body">
+              <div className="factory-beta-stamp" aria-hidden>
+                <Construction className="h-5 w-5" />
+                <span>{say("hud.beta_badge")}</span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="factory-beta-title">{say("hud.beta_title")}</p>
+                <p className="factory-beta-text">{say("hud.beta_body")}</p>
+              </div>
+              <button
+                type="button"
+                className="factory-button is-primary shrink-0"
+                data-testid="factory-beta-dismiss"
+                onClick={() => {
+                  setBetaBannerOpen(false);
+                  document.querySelector<HTMLElement>("[data-testid=factory-world]")?.focus({ preventScroll: true });
+                }}
+              >
+                {say("hud.beta_dismiss")}
+              </button>
+              <button
+                type="button"
+                className="factory-icon-button shrink-0"
+                aria-label={say("hud.beta_dismiss")}
+                onClick={() => {
+                  setBetaBannerOpen(false);
+                  document.querySelector<HTMLElement>("[data-testid=factory-world]")?.focus({ preventScroll: true });
+                }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="factory-device-dock">
         <button type="button" className="factory-button is-device" data-testid="factory-handheld-button" onClick={onHandheld}>
