@@ -340,7 +340,7 @@ async def test_nothing_is_set_aside_when_no_card_waits(tmp_path: Path) -> None:
 
 
 async def test_a_new_message_frees_a_lead_turn_that_waits_on_a_card(tmp_path: Path) -> None:
-    from types import SimpleNamespace
+    from dodaios.agent_chat.service import _Running
 
     svc, session = _service(tmp_path)
     sid = session.session_id
@@ -348,7 +348,9 @@ async def test_a_new_message_frees_a_lead_turn_that_waits_on_a_card(tmp_path: Pa
     args = {"action": "send_message", "to": "ada@known.example", "subject": "S", "body": "B"}
     turn = asyncio.create_task(svc._ask(sid, "t1", "c1", "gmail", args, "mail"))  # noqa: SLF001
     await _next(q, "approval_required")
-    svc._running[sid] = SimpleNamespace(task=turn)  # noqa: SLF001
+    run = _Running("t1", asyncio.Event())
+    run.task = turn
+    svc._running[sid] = run  # noqa: SLF001
     svc.is_running = lambda session_id: session_id == sid and not turn.done()  # type: ignore[method-assign]
 
     assert await svc.release_waiting_turn(sid) is True

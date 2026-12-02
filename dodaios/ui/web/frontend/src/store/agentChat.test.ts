@@ -73,6 +73,20 @@ class FakeSocket {
 
 describe("agent-chat store surfaces", () => {
 
+  it("uses the listed coding thread's seat while its socket snapshot is pending", async () => {
+    const listed = { ...session("listed", "agent"), provider: "antigravity", model: "gemini-4-neon" };
+    stubFetch([listed]);
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const store = createAgentChatStore("agent");
+    store.setState({ sessions: [listed], draft: { ...store.getState().draft, provider: "openai-codex", model: "gpt-6.2-astra" } });
+    store.getState().openSession("listed");
+    expect(store.getState().draft).toMatchObject({ provider: "antigravity", model: "gemini-4-neon" });
+    store.getState().openSession("unlisted");
+    expect(store.getState().draft).toMatchObject({ provider: "", model: "" });
+    await store.getState().loadCatalog();
+    store.getState().disconnect();
+  });
+
   it("reconciles a Society permission draft from a clamped PATCH response", async () => {
     const active = { ...session("society:reader", "society"), permission_mode: "plan" };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(active), { status: 200 })));
@@ -650,6 +664,33 @@ describe("thread running state stays in step with the turn", () => {
   }
 
   const at = (seq: number, kind: string, payload: Record<string, unknown>, ts = Date.now()): AgentChatEvent => ({ seq, ts_ms: ts, kind, payload });
+
+  it("uses the opened thread's own seat when the list arrives before its socket snapshot", async () => {
+    const row = { ...session("linked", "agent"), provider: "antigravity", model: "gemini-4-neon" };
+    stubFetch([row]);
+    const store = make("linked-seat");
+    store.getState().openSession(row.session_id);
+    expect(store.getState().draft.provider).toBe("");
+    await store.getState().loadSessions();
+    expect(store.getState().activeSession?.session_id).toBe(row.session_id);
+    expect(store.getState().draft).toMatchObject({ provider: "antigravity", model: "gemini-4-neon" });
+  });
+
+  it("reopens a thread on the seat last confirmed by its socket", () => {
+    const row = { ...session("listed", "agent"), provider: "openai-codex", model: "Gemini Neon" };
+    const resolved = { ...row, provider: "antigravity", model: "gemini-4-neon" };
+    stubFetch([row]);
+    const store = make("confirmed-seat");
+    const ws = openWith(store, row, []);
+    ws.frame({ type: "snapshot", session: resolved, events: [] });
+    store.getState().openSession("other");
+    store.getState().openSession(row.session_id);
+    expect(store.getState().draft).toMatchObject({ provider: "antigravity", model: "gemini-4-neon" });
+    store.getState().ingest(at(1, "session_updated", { provider: "openai-codex", model: "gpt-6.2-astra" }));
+    store.getState().openSession("other");
+    store.getState().openSession(row.session_id);
+    expect(store.getState().draft).toMatchObject({ provider: "openai-codex", model: "gpt-6.2-astra" });
+  });
 
   it("counts a message sent after the last turn as running until its turn starts, then trusts the report", () => {
     const t0 = 1_000_000;

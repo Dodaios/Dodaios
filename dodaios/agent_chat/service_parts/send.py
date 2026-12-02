@@ -329,6 +329,10 @@ class SendMixin(_HostBase):
         if done:
             return True
         if st.session.surface == "agent":
+            if st.session.model and not st.session.computer_id:
+                from dodaios.agent_chat.launch_models import check_stored_model
+
+                await asyncio.to_thread(check_stored_model, st.session)
             # A worktree the app made for this thread and put away while the
             # thread rested is back before the turn needs its folder.
             from dodaios.orchestrator.verification import workdir
