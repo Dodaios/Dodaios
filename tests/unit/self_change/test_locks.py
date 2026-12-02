@@ -394,10 +394,28 @@ def test_nothing_in_the_agents_reach_can_lock_or_unlock() -> None:
     }
     found = []
     for path in root.rglob("*.py"):
+        if "node_modules" in path.parts or "__pycache__" in path.parts:
+            continue  # installed packages are no code of the app
         text = path.read_text(encoding="utf-8")
         if path not in allowed and (".registry.lock(" in text or "registry.unlock(" in text):
             found.append(str(path.relative_to(root)))
     assert found == []
+
+
+def test_the_assistants_app_actions_never_offer_lock_or_unlock() -> None:
+    """``run-app-action`` reaches the app's routes; the two lock routes are left out of it."""
+    from fastapi import FastAPI
+
+    from dodaios.app_actions.catalog import build_catalog
+    from dodaios.ui.web.self_improvement_routes import router
+
+    application = FastAPI()
+    application.include_router(router)
+    offered = {(e.method, e.path) for e in build_catalog(application.openapi()).values()}
+    assert ("POST", "/api/self-improvement/locks") not in offered
+    assert ("POST", "/api/self-improvement/locks/remove") not in offered
+    # The catalog does see this router: its reads are offered.
+    assert ("GET", "/api/self-improvement") in offered
 
 
 # ------------------------------------------------- idempotent, audit, the event
