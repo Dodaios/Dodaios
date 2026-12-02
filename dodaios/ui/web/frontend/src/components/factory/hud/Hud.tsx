@@ -34,6 +34,7 @@ function promptText(prompt: Prompt, say: Say, orders: FactoryOrder[], hud: HudSt
   const order = prompt.sessionId ? orders.find((entry) => entry.session_id === prompt.sessionId) : undefined;
   switch (prompt.action) {
     case "alight": return say("prompt.alight", { n: (prompt.stop ?? 0) + 1 });
+    case "alightNext": return say("prompt.alight_next", { n: (prompt.stop ?? 0) + 1 });
     case "rideOn": return say(hud.tram.down ? "prompt.ride_down" : "prompt.ride_up");
     case "board": return say("prompt.board");
     case "call": return say("prompt.call");
@@ -98,6 +99,11 @@ export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, on
 
       <div className="factory-hud-bottom">
         <div className="factory-prompts" data-testid="factory-prompts">
+          {hud?.gettingOff && (
+            <span className="factory-prompt" data-action="gettingOff" data-testid="factory-getting-off">
+              {say("prompt.getting_off", { n: hud.tram.next + 1 })}
+            </span>
+          )}
           {(hud?.prompts ?? []).map((prompt) => (
             <span key={prompt.action} className="factory-prompt" data-action={prompt.action}>
               <kbd className="factory-key">{prompt.key}</kbd>{hud ? promptText(prompt, say, orders, hud) : ""}
@@ -105,7 +111,7 @@ export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, on
           ))}
         </div>
         <p className="factory-hint">
-          {hud?.looking ? say("hud.hint_looking") : say("hud.hint")}
+          {hud?.aboard ? say("hud.hint_aboard") : hud?.looking ? say("hud.hint_looking") : say("hud.hint")}
           {hud ? ` · ${say(hud.view === "first" ? "hud.view_first" : "hud.view_third")}` : ""}
         </p>
       </div>

@@ -49,7 +49,7 @@ export const QUALITY: Record<Quality, QualitySpec> = {
   reduced: { lines: 2, pixelRatio: 1, bloom: false, lights: 3, textures: 256, detail: 0, antialias: false },
 };
 
-export type PromptAction = "board" | "alight" | "rideOn" | "call" | "open" | "talk" | "replay";
+export type PromptAction = "board" | "alight" | "alightNext" | "rideOn" | "call" | "open" | "talk" | "replay";
 
 export interface Prompt {
   action: PromptAction;
@@ -69,6 +69,8 @@ export interface HudState {
   /** The thread of the line the person is at. */
   sessionId: string | null;
   prompts: Prompt[];
+  /** On the tram, the person asked to get off: it happens at the next stop. */
+  gettingOff: boolean;
   tram: { atStop: number | null; next: number; down: boolean; leavesIn: number | null };
   /** The pointer is captured for looking around. */
   looking: boolean;
@@ -181,6 +183,10 @@ export class FactoryEngine {
   private lightsAt = 0;
   private savedAt = 0;
   private prompts: Prompt[] = [];
+  /** On the tram: the person asked to get off at the next stop. */
+  private gettingOff = false;
+  /** On the tram: the walking keys were let go since boarding, so a held key is no request to get off. */
+  private keysFree = false;
   private bound = false;
   private discard = false;
   /** How fast the lines run; above 1 only for checks that cannot wait out a full run. */
@@ -298,6 +304,7 @@ export class FactoryEngine {
     }
     this.player.board(this.tram);
     this.tram.setPassenger(true);
+    this.keysFree = false;
     if (saved) {
       this.player.view = saved.view;
       this.player.yaw = saved.yaw;
@@ -412,7 +419,12 @@ export class FactoryEngine {
 
   private update(dt: number, now: number): void {
     const input = this.controls.read();
+    // On the tram a walking key means "let me off": at once at a stop, else at the next one.
+    const walking = input.forward !== 0 || input.strafe !== 0;
+    if (this.player.aboard && walking && this.keysFree) this.gettingOff = true;
+    if (!walking) this.keysFree = true;
     this.tram.update(dt);
+    if (this.player.aboard && this.gettingOff && this.tram.atStop() !== null) this.getOff(this.tram.atStop() ?? 0);
     this.player.update(dt, input, this.walk, this.tram, this.still);
     this.player.applyCamera(this.camera, this.still, (x, y, z) => this.walk.footing(x, y, z, 6)?.y ?? null);
     this.cavern.update(this.time, this.still);
@@ -453,6 +465,7 @@ export class FactoryEngine {
     const docked = this.tram.atStop();
     if (this.player.aboard) {
       if (docked !== null) prompts.push({ action: "alight", key: "E", stop: docked }, { action: "rideOn", key: "R", stop: docked });
+      else if (!this.gettingOff) prompts.push({ action: "alightNext", key: "E", stop: this.tram.nextStop() });
       this.prompts = prompts;
       return;
     }
@@ -482,24 +495,32 @@ export class FactoryEngine {
     this.prompts = prompts;
   }
 
+  /** Step off the tram onto the platform of a stop. */
+  private getOff(stop: number): void {
+    this.gettingOff = false;
+    const at = toWorld(this.stops[stop], -(PLAZA_INSET - 3.4), 0, 0.4);
+    this.player.alight(at.x, at.y, at.z);
+    this.player.yaw = this.stops[stop].yaw - Math.PI / 2;
+    this.player.pitch = 0;
+    this.tram.setPassenger(false);
+    this.arriveAt(stop);
+  }
+
   /** Do what a key stands for right now. */
   act(key: "E" | "R" | "F"): void {
     const prompt = this.prompts.find((entry) => entry.key === key);
     if (!prompt) return;
     switch (prompt.action) {
-      case "alight": {
-        const stop = prompt.stop ?? 0;
-        const at = toWorld(this.stops[stop], -(PLAZA_INSET - 3.4), 0, 0.4);
-        this.player.alight(at.x, at.y, at.z);
-        this.player.yaw = this.stops[stop].yaw - Math.PI / 2;
-        this.player.pitch = 0;
-        this.tram.setPassenger(false);
-        this.arriveAt(stop);
+      case "alight":
+        this.getOff(prompt.stop ?? 0);
         break;
-      }
+      case "alightNext":
+        this.gettingOff = true;
+        break;
       case "board":
         this.player.board(this.tram);
         this.tram.setPassenger(true);
+        this.keysFree = false;
         break;
       case "rideOn":
         this.tram.rideOn();
@@ -598,6 +619,7 @@ export class FactoryEngine {
       level,
       sessionId: order?.session_id ?? null,
       prompts: this.prompts,
+      gettingOff: this.player.aboard && this.gettingOff,
       tram: { atStop: this.tram.atStop(), next: this.tram.nextStop(), down: this.tram.headingDown(), leavesIn: leaves === null ? null : Math.ceil(leaves) },
       looking: this.controls.looking(),
     };

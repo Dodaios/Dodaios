@@ -108,6 +108,7 @@
         "inspection": "检验层",
         "bench": "测试台大厅"
       },
+      "hint_aboard": "你在厂区电车上 · W A S D 或 E：在下一站下车 · 拖动以环顾四周 · Tab 打开手持终端",
       "hint": "点击以环顾四周 · W A S D 行走 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端",
       "hint_looking": "W A S D 行走 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端 · Esc 释放指针",
       "view_first": "第一人称",
@@ -115,6 +116,8 @@
     },
     "prompt": {
       "alight": "在第 {n} 站下车",
+      "alight_next": "在第 {n} 站下车",
+      "getting_off": "将在第 {n} 站下车 …",
       "ride_down": "继续乘坐，沿竖井向下",
       "ride_up": "继续乘坐，沿竖井向上",
       "board": "登上电车",

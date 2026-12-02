@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { House, type LucideIcon } from "lucide-react";
 
-import { NodesIcon, CaptureIcon, ExtensionsIcon, FolioIcon, SpeechIcon } from "@/components/icons/sectionIcons";
+import { NodesIcon, CaptureIcon, ExtensionsIcon, FactoryIcon, FolioIcon, SpeechIcon } from "@/components/icons/sectionIcons";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -22,6 +22,8 @@ const SHORTCUTS: readonly { id: SectionId; labelKey: string; Icon: LucideIcon; a
   { id: "visualization", labelKey: "nav.visualization", Icon: NodesIcon, also: [] },
   // Folio: the work proposed and built in the person's coding projects waits there for a seal or a review.
   { id: "folio", labelKey: "nav.folio", Icon: FolioIcon, also: [] },
+  // Factory: the coding threads' orders as pieces on a walkable production line.
+  { id: "factory", labelKey: "nav.factory", Icon: FactoryIcon, also: [] },
   { id: "appshots", labelKey: "nav.appshots", Icon: CaptureIcon, also: [] },
 ];
 

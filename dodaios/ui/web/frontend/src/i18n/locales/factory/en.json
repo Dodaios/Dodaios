@@ -108,6 +108,7 @@
         "inspection": "Inspection level",
         "bench": "Bench hall"
       },
+      "hint_aboard": "You are on the works tram · W A S D or E gets you off at the next stop · drag to look around · Tab for the handheld",
       "hint": "Click to look around · W A S D to walk · Shift to run · V to change view · Tab for the handheld",
       "hint_looking": "W A S D to walk · Shift to run · V to change view · Tab for the handheld · Esc frees the pointer",
       "view_first": "First person",
@@ -115,6 +116,8 @@
     },
     "prompt": {
       "alight": "Get off at Stop {n}",
+      "alight_next": "Get off at Stop {n}",
+      "getting_off": "Getting off at Stop {n} …",
       "ride_down": "Ride on, down the shaft",
       "ride_up": "Ride on, up the shaft",
       "board": "Board the tram",

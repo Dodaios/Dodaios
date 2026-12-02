@@ -108,6 +108,7 @@
         "inspection": "Nível de inspeção",
         "bench": "Salão da bancada"
       },
+      "hint_aboard": "Estás no elétrico da fábrica · W A S D ou E: sair na próxima paragem · arrasta para olhar · Tab para o dispositivo",
       "hint": "Clique para olhar em volta · W A S D para andar · Shift para correr · V para mudar a visão · Tab para o terminal de mão",
       "hint_looking": "W A S D para andar · Shift para correr · V para mudar a visão · Tab para o terminal de mão · Esc libera o ponteiro",
       "view_first": "Primeira pessoa",
@@ -115,6 +116,8 @@
     },
     "prompt": {
       "alight": "Descer na parada {n}",
+      "alight_next": "Sair na paragem {n}",
+      "getting_off": "Vais sair na paragem {n} …",
       "ride_down": "Seguir viagem, poço abaixo",
       "ride_up": "Seguir viagem, poço acima",
       "board": "Embarcar no bonde",

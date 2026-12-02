@@ -131,6 +131,7 @@ describe("NavRail", () => {
       "sidebar-shortcut-dictation",
       "sidebar-shortcut-visualization",
       "sidebar-shortcut-folio",
+      "sidebar-shortcut-factory",
       "sidebar-shortcut-appshots",
     ]);
     const folio = screen.getByTestId("sidebar-shortcut-folio");
