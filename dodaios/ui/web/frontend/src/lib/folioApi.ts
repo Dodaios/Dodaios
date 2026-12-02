@@ -123,8 +123,13 @@ export interface FolioPullRequest {
   number: number;
   url: string;
   draft: boolean;
-  /** The checks' state in the backend's own word; "" when there are none. */
+  /** What the checks on the head commit say: passing | failing | running | pending | none.
+   *  Only "passing" is a pass; older runs may still carry another word. */
   checks: string;
+  /** The commit the checks ran on (12 characters). */
+  checked?: string;
+  /** Where a click on the checks goes: the failing or running run first. */
+  checks_url?: string;
 }
 
 export interface FolioJournalLine {

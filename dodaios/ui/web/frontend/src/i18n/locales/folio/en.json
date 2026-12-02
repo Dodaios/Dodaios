@@ -116,7 +116,7 @@
     "pr": {
       "link": "Pull request #{number}",
       "draft": "draft",
-      "ready": "ready to merge",
+      "ready": "open for review",
       "checks": "Checks: {checks}",
       "check": {
         "success": "passed",

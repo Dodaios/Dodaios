@@ -131,6 +131,8 @@ class FakeHost:
         self.refuse_merge = ""
         self.issues: tuple[Any, ...] = ()
         self.bodies: list[str] = []
+        #: ``draft`` as each pull request was opened.
+        self.drafts: list[bool] = []
 
     def login(self) -> str:
         return "me"
@@ -163,6 +165,7 @@ class FakeHost:
         self.pulls[number] = pull
         self.calls.append(("create", number))
         self.bodies.append(body)
+        self.drafts.append(draft)
         return pull
 
     def set(self, number: int, **changes: Any) -> None:
@@ -170,7 +173,13 @@ class FakeHost:
 
     def hold(self, pull: Pull) -> Pull:
         self.calls.append(("hold", pull.number))
-        self.set(pull.number, draft=True, auto_merge=False)
+        self.set(pull.number, auto_merge=False)
+        return self.pulls[pull.number]
+
+    def ready(self, pull: Pull) -> Pull:
+        if pull.draft:
+            self.calls.append(("ready", pull.number))
+            self.set(pull.number, draft=False)
         return self.pulls[pull.number]
 
     def release(self, pull: Pull) -> None:
