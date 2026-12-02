@@ -33,6 +33,8 @@ interface StoredAppZoom {
   /** "" means deliberately unassigned (the row's clear button). */
   bindings: AppZoomBindings;
   level: number;
+  /** The level this screen starts at, settled once; "Reset" goes back to it. */
+  start: number;
   /**
    * The start level for this screen has been settled. Storage written before
    * 2026-12-01 has no such mark; there, 100 % is taken as "never picked".
@@ -41,7 +43,8 @@ interface StoredAppZoom {
 }
 
 function defaults(): StoredAppZoom {
-  return { enabled: true, bindings: defaultAppZoomBindings(), level: defaultAppZoomLevel(), seeded: false };
+  const start = defaultAppZoomLevel();
+  return { enabled: true, bindings: defaultAppZoomBindings(), level: start, start, seeded: false };
 }
 
 export function readAppZoomSettings(): StoredAppZoom {
@@ -57,13 +60,16 @@ export function readAppZoomSettings(): StoredAppZoom {
     }
     const seeded = parsed.seeded === true;
     const stored = typeof parsed.level === "number" ? snapAppZoom(parsed.level) : null;
+    const start = typeof parsed.start === "number" ? snapAppZoom(parsed.start) : defaultAppZoomLevel();
     // A level other than 100 % was picked by hand, with or without the mark.
     const picked = stored !== null && (seeded || stored !== 1);
     return {
       enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : true,
       bindings,
-      level: picked ? stored : defaultAppZoomLevel(),
-      seeded,
+      level: picked ? stored : start,
+      start,
+      // Storage from the first day of `seeded` has no start level yet: settle it with the rest.
+      seeded: seeded && typeof parsed.start === "number",
     };
   } catch {
     return defaults();
@@ -86,8 +92,8 @@ interface AppZoomSettingsState extends StoredAppZoom {
 
 export const useAppZoomSettings = create<AppZoomSettingsState>((set, get) => {
   const persist = (patch: Partial<StoredAppZoom>) => {
-    const { enabled, bindings, level } = { ...get(), ...patch };
-    write({ enabled, bindings, level, seeded: true });
+    const { enabled, bindings, level, start } = { ...get(), ...patch };
+    write({ enabled, bindings, level, start, seeded: true });
     set({ ...patch, seeded: true });
   };
   const initial = readAppZoomSettings();

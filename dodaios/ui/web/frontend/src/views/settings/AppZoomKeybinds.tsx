@@ -82,6 +82,7 @@ export function AppZoomKeybinds() {
   const t = useT();
   const enabled = useAppZoomSettings((s) => s.enabled);
   const level = useAppZoomSettings((s) => s.level);
+  const start = useAppZoomSettings((s) => s.start);
   const setEnabled = useAppZoomSettings((s) => s.setEnabled);
   const setLevel = useAppZoomSettings((s) => s.setLevel);
   const support = useAppZoomSupport((s) => s.support);
@@ -119,7 +120,7 @@ export function AppZoomKeybinds() {
               className="min-w-16 rounded-md px-2 py-1 text-center font-mono text-sm tabular-nums text-foreground hover:bg-secondary"
               title={t("settings_view.app_zoom.reset_label")}
               data-testid="app-zoom-level"
-              onClick={() => setLevel(1)}
+              onClick={() => setLevel(start)}
             >
               {percent}
             </button>

@@ -287,6 +287,8 @@
     "close": "Close",
     "nav_back": "Go back",
     "nav_forward": "Go forward",
+    "sidebar_show": "Show sidebar",
+    "sidebar_hide": "Hide sidebar",
     "nav_home": "Home"
   },
   "nav": {
@@ -871,7 +873,7 @@
     "pin_chat": "Pin chat",
     "unpin_chat": "Unpin chat",
     "terminals_empty": "No terminal workspace yet. Start one from a project's menu.",
-    "pinned_empty": "Drag a chat here to pin it",
+    "menu_aria": "Sidebar menu",
     "jarvis_tools": "Dodaios Tools",
     "more": "More",
     "instance_dev_hint": "Dev instance — a second, freely restartable copy of the app with its own data, ports and icon. The regular app keeps running beside it.",
@@ -2238,7 +2240,7 @@
       "zoom_reset": "Reset terminal text size",
       "app_zoom_in": "Zoom the whole app in",
       "app_zoom_out": "Zoom the whole app out",
-      "app_zoom_reset": "Reset the app zoom to 100 %",
+      "app_zoom_reset": "Reset the app zoom to its default",
       "open_overlay": "Open this list",
       "quick_switch": "Quick switch to any section",
       "ide_menu": "Agentic IDE key menu (press twice to send it to the pane)"
@@ -3568,7 +3570,7 @@
       "level_label": "Current size",
       "in_label": "Zoom in",
       "out_label": "Zoom out",
-      "reset_label": "Back to 100 %",
+      "reset_label": "Back to the default size",
       "reset_button": "Reset",
       "problem_typing_key": "This key alone would zoom every time you type it. Add Ctrl, Alt or Command — or use a function key such as F9.",
       "problem_os_reserved": "The Windows key belongs to the system (Windows + Plus opens the magnifier). Pick a chord with Ctrl or Alt.",

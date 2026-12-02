@@ -11,7 +11,7 @@ async function start(screenWidth: number) {
   return (await import("@/store/appZoomSettings")).useAppZoomSettings;
 }
 
-const stored = () => JSON.parse(localStorage.getItem(KEY) ?? "null") as { level: number; seeded?: boolean; enabled: boolean } | null;
+const stored = () => JSON.parse(localStorage.getItem(KEY) ?? "null") as { level: number; start?: number; seeded?: boolean; enabled: boolean } | null;
 const realWidth = window.screen.width;
 
 beforeEach(() => localStorage.clear());
@@ -69,6 +69,23 @@ describe("the level a window starts at", () => {
     store.getState().setLevel(1);
     expect(stored()).toMatchObject({ level: 1, seeded: true });
     expect((await start(2560)).getState().level).toBe(1);
+  });
+
+  it("remembers the start level beside the picked one, so a reset has somewhere to go back to", async () => {
+    const store = await start(2560);
+    store.getState().setLevel(1.1);
+    expect(stored()).toMatchObject({ level: 1.1, start: 1.25 });
+    const again = await start(1536);
+    expect(again.getState()).toMatchObject({ level: 1.1, start: 1.25 });
+  });
+
+  it("gives a profile settled before start levels were kept its start level, and leaves its level alone", async () => {
+    localStorage.setItem(KEY, JSON.stringify({ enabled: true, bindings: {}, level: 1.1, seeded: true }));
+    expect((await start(2560)).getState()).toMatchObject({ level: 1.1, start: 1.25 });
+    expect(stored()).toMatchObject({ level: 1.1, start: 1.25, seeded: true });
+    // Also a 100 % somebody chose there.
+    localStorage.setItem(KEY, JSON.stringify({ enabled: true, bindings: {}, level: 1, seeded: true }));
+    expect((await start(2560)).getState()).toMatchObject({ level: 1, start: 1.25 });
   });
 
   it("falls back to this screen's start level when storage is unreadable", async () => {

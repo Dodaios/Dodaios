@@ -1,5 +1,5 @@
 /**
- * Whole-app zoom: which keys zoom the window in, out and back to 100 %, and
+ * Whole-app zoom: which keys zoom the window in, out and back to its start level, and
  * which zoom level comes next.
  *
  * ## Why the keys are read as characters, not as key positions
@@ -72,8 +72,9 @@ export function snapAppZoom(level: number): number {
   );
 }
 
-export function nextAppZoom(level: number, intent: AppZoomIntent): number {
-  if (intent === "reset") return 1;
+/** The level one step away; `start` is the level a reset goes back to. */
+export function nextAppZoom(level: number, intent: AppZoomIntent, start = 1): number {
+  if (intent === "reset") return snapAppZoom(start);
   const index = APP_ZOOM_LEVELS.indexOf(snapAppZoom(level));
   const next = intent === "in" ? index + 1 : index - 1;
   return APP_ZOOM_LEVELS[Math.min(APP_ZOOM_LEVELS.length - 1, Math.max(0, next))];

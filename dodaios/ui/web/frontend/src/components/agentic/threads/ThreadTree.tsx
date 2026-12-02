@@ -25,10 +25,11 @@ import { ThreadFlagMark } from "./ThreadFlags";
 import { useThreadFlagsStore } from "@/store/threadFlags";
 import { ThreadSearch } from "./ThreadSearch";
 import { StartedByBadge } from "./StartedByBadge";
+import { useThreadSearchStore } from "@/store/threadSearch";
 import { showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
-import { ACTION_ICON, ACTION_ROW, DayLine, FOCUS_RING, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, ROW_HOVER_HIDDEN, ROW_HOVER_SHOWN, SectionLabel, StatusMark, TITLE_INSET, dropAbove } from "./threadTreeParts";
-import { LiveVoiceIcon, NewThreadIcon, SearchThreadsIcon, TeamThreadIcon } from "./ThreadStartIcons";
+import { DayLine, FOCUS_RING, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, ROW_HOVER_HIDDEN, ROW_HOVER_SHOWN, SectionLabel, StatusMark, TITLE_INSET, dropAbove } from "./threadTreeParts";
+import { TeamThreadIcon } from "./ThreadStartIcons";
 import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThread, shortAge, threadDayBreak, threadOrderMs, threadStatus, threadTitle, threadWorktree, threadsByProject, useThreadChatStore } from "./threadModel";
 
 /**
@@ -40,8 +41,6 @@ import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThr
 const EXPANSION_KEY = "jarvis.ide.threadExpansion.v2";
 /** Threads a project shows before "Show more": enough to fill a tall sidebar. */
 const FOLDED_COUNT = 20;
-/** One group of the list, set off from the one above it by a hairline. */
-const GROUP = "mt-2.5 border-t border-border/70";
 /** How often the list asks for fresh session rows while a coding view is in the main area. */
 const POLL_MS = 4000;
 /** And while another page is: the rows only carry their marks then, so they are read less often. */
@@ -92,9 +91,10 @@ function saveExpansion(value: Record<string, boolean>): void {
 }
 
 /**
- * The sidebar's list, on every page, in groups set off by hairlines: what one
- * starts from here, the threads the person pinned, the projects with their
- * threads, and the terminal workspaces. A thread is named by the title its
+ * The sidebar's list under its head (`SidebarHead`), on every page: the
+ * threads the person pinned (while there are any), the projects with their
+ * threads, and the terminal workspaces, set apart by space and a quiet
+ * heading alone. A thread is named by the title its
  * coding CLI gave the conversation and marked with that CLI's logo; its row
  * says whether it is working, waits for the person or has something new. A
  * click opens it in the main area, whatever was there.
@@ -117,8 +117,9 @@ export function ThreadTree() {
   // A thread row is "the one on screen" only while the main area shows threads.
   const onCoding = useEventStore((state) => IDE_SECTIONS.includes(state.activeSection));
   const onStage = useIdeThreadsStore((state) => state.layout) === "threads" && onCoding;
-  // In this layout search is a row of the list and searches the threads themselves.
-  const [searchOpen, setSearchOpen] = useState(false);
+  // Its button stands in the sidebar's head.
+  const searchOpen = useThreadSearchStore((state) => state.open);
+  const setSearchOpen = useThreadSearchStore((state) => state.setOpen);
   const pushToast = useEventStore((state) => state.pushToast);
   const sessions = useThreadChatStore((state) => state.sessions);
   const readAhead = useReadAhead();
@@ -133,9 +134,8 @@ export function ThreadTree() {
   const newThread = (projectId: string) => { act().newThread(projectId); showCodingThreads(); };
   const openTeam = (teamId: string, projectId: string) => { act().openTeam(teamId, projectId); showCodingThreads(); };
   const newTeam = (projectId: string) => { act().newTeam(projectId); showCodingThreads(); };
-  // These two are answered by the coding view itself, so it comes on screen first.
+  // Answered by the coding view itself, so it comes on screen first.
   const connectProject = () => { showCodingThreads(); useIdeProjectsStore.getState().connectProject(); };
-  const toggleVoice = () => { showCodingThreads(); useIdeProjectsStore.getState().toggleVoice(); };
   const teams = useTeamThreads().data;
   const forgetThread = useIdeThreadsStore((state) => state.forgetThread);
   const archived = useIdeThreadsStore((state) => state.archived);
@@ -227,7 +227,7 @@ export function ThreadTree() {
 
   // A new thread moved to another folder (the composer's folder menu) shows
   // under it, also when that project was folded shut before.
-  const draftProject = staged && staged.sessionId === null && !staged.team ? staged.projectId : "";
+  const draftProject = staged && staged.sessionId === null && (!staged.team || staged.team === TEAM_DRAFT) ? staged.projectId : "";
   useEffect(() => {
     if (draftProject) setExpansion((previous) => {
       if (previous[draftProject] !== false) return previous;
@@ -374,15 +374,6 @@ export function ThreadTree() {
     remove: removeProject,
   };
 
-  /** A new thread or team goes into the project in view, else the first one; with none, a folder is connected first. */
-  const startIn = (start: (projectId: string) => void) => {
-    const current = visible.find((project) => project.id === selection.projectId);
-    const target = current ?? visible.find((project) => project.pinned) ?? visible[0];
-    if (!target) { connectProject(); return; }
-    setProjectOpen(target.id, true);
-    start(target.id);
-  };
-
   /** A team thread's row in its project. */
   const teamRow = (team: TeamThreadRow, projectId: string, list: RowList) => {
     // A member's own thread, opened from the team, keeps its team marked.
@@ -391,7 +382,7 @@ export function ThreadTree() {
       data-testid={`team-thread-${listTag(list)}row-${team.team_id}`}
       onClick={() => openTeam(team.team_id, projectId)} title={team.title}
       className={cn(
-        ROW, "py-1 transition-colors hover:bg-muted hover:text-foreground", FOCUS_RING,
+        ROW, "transition-colors hover:bg-muted hover:text-foreground", FOCUS_RING,
         selected ? "bg-muted text-foreground-strong" : "text-foreground-secondary",
       )}>
       <span className="flex h-4 w-4 shrink-0 items-center justify-center"><TeamThreadIcon className="h-3.5 w-3.5 text-muted-foreground" /></span>
@@ -425,7 +416,7 @@ export function ThreadTree() {
     const worktree = threadWorktree(session.cwd, project.path);
     const menuOpen = menu?.sessionId === session.session_id && menu.list === list;
     if (renaming?.sessionId === session.session_id && renaming.list === list) {
-      return <Fragment key={session.session_id}>{dayLine}<form className="flex min-h-8 items-center gap-1 pl-[30px] pr-1"
+      return <Fragment key={session.session_id}>{dayLine}<form className="flex min-h-[30px] items-center gap-1 pl-[30px] pr-1"
         onSubmit={(event) => { event.preventDefault(); void rename(session, renaming.title); }}>
         <input autoFocus aria-label={fill(t("ide_projects.rename_named"), { target: threadTitle(session) })} value={renaming.title} maxLength={120}
           onChange={(event) => setRenaming({ sessionId: session.session_id, title: event.target.value, list })}
@@ -478,7 +469,7 @@ export function ThreadTree() {
       onPointerEnter={() => { if (!dragged) readAhead.start(session.session_id); }}
       onPointerLeave={readAhead.stop}
       className={cn(
-        "group/thread relative flex min-h-8 items-center rounded-md transition-colors hover:bg-muted",
+        "group/thread relative flex min-h-[30px] items-center rounded-lg transition-colors hover:bg-muted",
         ((selected && !onSubagent) || menuOpen) && "bg-muted",
         dragged?.sessionId === session.session_id && "opacity-40",
         dropHere?.before && "before:pointer-events-none before:absolute before:inset-x-2 before:-top-0.5 before:z-10 before:h-0.5 before:rounded-full before:bg-primary",
@@ -509,7 +500,7 @@ export function ThreadTree() {
         }}
         onDoubleClick={() => setRenaming({ sessionId: session.session_id, title: threadTitle(session), list })}
         className={cn(
-          ROW, "flex-1 cursor-grab py-1 active:cursor-grabbing", FOCUS_RING,
+          ROW, "flex-1 cursor-grab active:cursor-grabbing", FOCUS_RING,
           selected ? "text-foreground-strong" : "text-foreground-secondary group-hover/thread:text-foreground",
         )}>
         {/* The coding agent's own logo leads the row, where a plain list keeps a bullet;
@@ -578,7 +569,9 @@ export function ThreadTree() {
     const draftHere = staged !== null && staged.sessionId === null && !staged.team && staged.projectId === project.id;
     const teamDraftHere = staged?.team === TEAM_DRAFT && staged.projectId === project.id;
     const open = expansion[project.id] ?? (threads.length > 0 || teamRows.length > 0 || draftHere || teamDraftHere);
-    const shown = showAll[project.id] ? threads : threads.slice(0, FOLDED_COUNT);
+    // A pinned chat stands under Pinned instead, so no chat is listed (or lit) twice.
+    const inFolder = threads.filter((thread) => !(thread.session_id in pinned));
+    const shown = showAll[project.id] ? inFolder : inFolder.slice(0, FOLDED_COUNT);
     const running = threads.filter((thread) => thread.running).length;
     const dropBefore = projectDrop?.id === project.id && projectDrop.before;
     const dropAfter = projectDrop?.id === project.id && !projectDrop.before;
@@ -624,12 +617,12 @@ export function ThreadTree() {
           clearProjectDrag();
           void moveProject(sourceId, project.id, before);
         }}
-        className={cn("group relative flex min-h-8 items-center rounded-md pr-1 transition-colors hover:bg-muted",
+        className={cn("group relative flex min-h-[30px] items-center rounded-lg pr-1 transition-colors hover:bg-muted",
           menuOpenHere && "bg-muted",
           draggedProject === project.id && "opacity-40",
           dropBefore && "before:absolute before:-top-0.5 before:left-2 before:right-2 before:h-0.5 before:rounded-full before:bg-primary",
           dropAfter && "after:absolute after:-bottom-0.5 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:bg-primary")}>
-        {renamingHere ? <form className="flex min-h-8 min-w-0 flex-1 items-center gap-1 pl-[30px]"
+        {renamingHere ? <form className="flex min-h-[30px] min-w-0 flex-1 items-center gap-1 pl-[30px]"
           onSubmit={(event) => { event.preventDefault(); renameProject(project, renamingProject.name); }}>
           <input autoFocus aria-label={fill(t("ide_projects.rename_named"), { target: project.name })} value={renamingProject.name} maxLength={80}
             data-testid={`thread-project-rename-${project.id}`}
@@ -687,8 +680,8 @@ export function ThreadTree() {
         </div>
         </>}
       </div>
-      {/* A folder's rows hang off a guide line under its icon: with every folder open it is plain where one ends. */}
-      {open && <div data-testid={`thread-project-rows-${project.id}`} className="mb-2 ml-[15px] flex flex-col gap-px border-l border-border/70 pl-1">
+      {/* The chats' names stand flush under their folder's; a gap says where the folder ends. */}
+      {open && <div data-testid={`thread-project-rows-${project.id}`} className="mb-2 flex flex-col gap-px">
         {teamDraftHere && <div aria-current="page" className={cn(ROW, "bg-muted text-muted-foreground")}>
           <span className="flex h-4 w-4 shrink-0 items-center justify-center"><TeamThreadIcon className="h-3.5 w-3.5" /></span>
           <span className="min-w-0 flex-1 truncate">{t("team_threads.new")}</span>
@@ -701,19 +694,19 @@ export function ThreadTree() {
         {shown.map((session, index) => threadRow(session, project, "project",
           manualOrder ? null : threadDayBreak(threadOrderMs(session), index > 0 ? threadOrderMs(shown[index - 1]) : null, locale),
           shown[index - 1], shown[index + 1]))}
-        {threads.length > FOLDED_COUNT && <button type="button"
+        {inFolder.length > FOLDED_COUNT && <button type="button"
           onClick={() => setShowAll((current) => ({ ...current, [project.id]: !current[project.id] }))}
-          className={cn("flex min-h-7 items-center rounded-md text-left text-sm text-muted-foreground hover:text-foreground", TITLE_INSET, FOCUS_RING)}>
-          {showAll[project.id] ? t("ide_threads.show_less") : fill(t("ide_threads.show_more"), { count: threads.length - FOLDED_COUNT })}
+          className={cn("flex min-h-[30px] items-center rounded-md text-left text-sm text-muted-foreground hover:text-foreground", TITLE_INSET, FOCUS_RING)}>
+          {showAll[project.id] ? t("ide_threads.show_less") : fill(t("ide_threads.show_more"), { count: inFolder.length - FOLDED_COUNT })}
         </button>}
         {threads.length === 0 && !draftHere && !teamDraftHere && <button type="button" onClick={() => newThread(project.id)}
-          className={cn("flex min-h-7 items-center gap-2 rounded-md text-left text-sm text-muted-foreground hover:text-foreground", TITLE_INSET, FOCUS_RING)}>
+          className={cn("flex min-h-[30px] items-center gap-2 rounded-md text-left text-sm text-muted-foreground hover:text-foreground", TITLE_INSET, FOCUS_RING)}>
           <Plus aria-hidden className="h-3.5 w-3.5" />{t("ide_threads.start_thread")}
         </button>}
         {stored.length > 0 && <button type="button" aria-expanded={archiveShown}
           data-testid={`thread-archived-${project.id}`}
           onClick={() => setArchiveOpen((current) => ({ ...current, [project.id]: !archiveShown }))}
-          className={cn("flex min-h-7 items-center gap-1 rounded-md pl-[30px] text-left text-sm text-muted-foreground hover:text-foreground", FOCUS_RING)}>
+          className={cn("flex min-h-[30px] items-center gap-1 rounded-md pl-[30px] text-left text-sm text-muted-foreground hover:text-foreground", FOCUS_RING)}>
           {archiveShown ? <ChevronDown aria-hidden className="h-3.5 w-3.5" /> : <ChevronRight aria-hidden className="h-3.5 w-3.5" />}
           {fill(t("ide_threads.archived_count"), { count: stored.length })}
         </button>}
@@ -721,7 +714,7 @@ export function ThreadTree() {
           const selected = session.session_id === openSessionId && staged?.sessionId != null;
           const menuOpen = menu?.sessionId === session.session_id && menu.list === "project";
           return <div key={session.session_id} data-testid={`thread-archived-row-${session.session_id}`}
-            className={cn("group/thread relative flex min-h-8 items-center rounded-md transition-colors hover:bg-muted", (selected || menuOpen) && "bg-muted")}
+            className={cn("group/thread relative flex min-h-[30px] items-center rounded-lg transition-colors hover:bg-muted", (selected || menuOpen) && "bg-muted")}
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
@@ -730,7 +723,7 @@ export function ThreadTree() {
             }}>
             <button type="button" aria-current={selected ? "page" : undefined}
               onClick={() => openThread(session.session_id, project.id)} title={threadTitle(session)}
-              className={cn(ROW, "flex-1 py-1 text-muted-foreground", TITLE_INSET, FOCUS_RING)}>
+              className={cn(ROW, "flex-1 text-muted-foreground", TITLE_INSET, FOCUS_RING)}>
               <span className="min-w-0 flex-1 truncate">{threadTitle(session)}</span>
               <ThreadFlagMark sessionId={session.session_id} />
               {busy === session.session_id
@@ -754,34 +747,15 @@ export function ThreadTree() {
   };
 
   const menuSession = menu ? sessions.find((session) => session.session_id === menu.sessionId) ?? null : null;
-  const menuThreads = menu ? (grouped.get(menu.projectId) ?? []).filter((thread) => !(thread.session_id in archived)) : [];
+  const menuThreads = menu ? (grouped.get(menu.projectId) ?? []).filter((thread) => !(thread.session_id in archived) && !(thread.session_id in pinned)) : [];
   // Pinned projects lead the folders.
   const folders = [...visible.filter((project) => project.pinned), ...visible.filter((project) => !project.pinned)];
 
-  return <div data-testid="ide-thread-tree" className="flex-1 select-none px-2 pb-3 pt-2">
-    {/* What one starts from here, as rows: a thread, a search, a team, a voice call. */}
-    <div role="group" aria-label={t("ide_threads.layout_threads")} className="flex flex-col gap-px">
-      <button type="button" data-testid="thread-tree-new-thread" onClick={() => startIn(newThread)} className={ACTION_ROW}>
-        <NewThreadIcon className={ACTION_ICON} />
-        <span className="min-w-0 flex-1 truncate">{t("ide_threads.new_thread")}</span>
-      </button>
-      <button type="button" data-testid="thread-tree-search" aria-haspopup="dialog" onClick={() => setSearchOpen(true)} className={ACTION_ROW}>
-        <SearchThreadsIcon className={ACTION_ICON} />
-        <span className="min-w-0 flex-1 truncate">{t("quick_switch.sidebar_search")}</span>
-      </button>
-      <button type="button" data-testid="thread-tree-new-team" onClick={() => startIn(newTeam)} className={ACTION_ROW}>
-        <TeamThreadIcon className={ACTION_ICON} />
-        <span className="min-w-0 flex-1 truncate">{t("team_threads.new")}</span>
-      </button>
-      <button type="button" data-testid="thread-tree-voice" onClick={toggleVoice} className={ACTION_ROW}>
-        <LiveVoiceIcon className={ACTION_ICON} />
-        <span className="min-w-0 flex-1 truncate">Dodaios Live</span>
-      </button>
-    </div>
+  return <div data-testid="ide-thread-tree" className="flex-1 select-none pb-3 pl-2">
     <ThreadSearch open={searchOpen} onClose={() => setSearchOpen(false)} projects={visible}
       onOpened={(projectId) => setProjectOpen(projectId, true)} />
-    {/* Pinned stands first, above the projects, and is always there: a thread row dropped on it is pinned. */}
-    <div data-testid="thread-tree-pinned" data-drop-active={pinDrop || undefined}
+    {/* Pinned stands first, and only while something is pinned; a thread row dropped on it joins it. */}
+    {pinnedRows.length > 0 && <div data-testid="thread-tree-pinned" data-drop-active={pinDrop || undefined}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes(THREAD_DRAG_MIME)) return;
         event.preventDefault();
@@ -801,18 +775,13 @@ export function ThreadTree() {
         act().setPinned(sessionId, true);
         clearDrag();
       }}
-      className={cn(GROUP, "rounded-b-lg pb-1 transition-colors", pinDrop && "bg-primary/10")}>
+      className={cn("rounded-lg transition-colors", pinDrop && "bg-primary/10")}>
       <SectionLabel label={t("sidebar.pinned")} />
-      {pinnedRows.length > 0
-        ? <div className="flex flex-col gap-px">
-          {pinnedRows.map((session) => threadRow(session, projectOfRow.get(session.session_id)!, "pinned"))}
-        </div>
-        : <p data-testid="thread-tree-pinned-empty" className="flex min-h-8 items-center gap-2.5 px-2 text-sm text-muted-foreground">
-          <span className="flex h-4 w-4 shrink-0 items-center justify-center"><Pin aria-hidden className="h-3.5 w-3.5" strokeWidth={1.75} /></span>
-          <span className="min-w-0 flex-1 truncate">{t("sidebar.pinned_empty")}</span>
-        </p>}
-    </div>
-    <div className={GROUP}>
+      <div className="flex flex-col gap-px">
+        {pinnedRows.map((session) => threadRow(session, projectOfRow.get(session.session_id)!, "pinned"))}
+      </div>
+    </div>}
+    <div>
       <SectionLabel label={t("ide_threads.projects")}>
         <button type="button" aria-label={t("ide_projects.connect_title")} title={t("ide_projects.connect_folder_title")} onClick={connectProject}
           className={cn("flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", FOCUS_RING)}>
@@ -829,7 +798,7 @@ export function ThreadTree() {
     </div>
 
     {/* The terminal grid's workspaces, folded away until asked for. */}
-    <div className={GROUP}><TerminalsGroup /></div>
+    <TerminalsGroup />
 
     <ProjectMenu anchor={projectMenuAnchor} point={projectMenu?.point ?? null}
       project={projectMenu ? visible.find((project) => project.id === projectMenu.projectId) ?? null : null}

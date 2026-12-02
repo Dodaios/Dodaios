@@ -5,6 +5,8 @@ import type { IdeProject } from "@/lib/agenticIdeApi";
 import { useEventStore } from "@/store/events";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
+import { useThreadSearchStore } from "@/store/threadSearch";
+import { startCodingChat, startTeamChat } from "./startCodingChat";
 import { THREAD_DRAG_MIME, useThreadChatStore } from "./threadModel";
 
 vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
@@ -35,6 +37,9 @@ const opener = (testId: string) => within(screen.getByTestId(testId)).getAllByRo
 beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  // The search's list (cmdk) scrolls its first row into view; jsdom cannot.
+  Element.prototype.scrollIntoView ??= () => {};
+  useThreadSearchStore.setState({ open: false });
   useEventStore.setState({ activeSection: "chats" });
   // The store holds the projects; the list reads them itself only while no view does.
   useIdeProjectsStore.setState({ projects: [project("p1", "App"), project("p2", "Site"), project("p3", "Empty")], activeWorkspaceId: null, viewLive: true, action: null });
@@ -56,15 +61,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("groups the list: what one starts, Pinned, Projects, Terminals — and no second list of the same threads", () => {
+it("groups the list: Pinned, Projects, Terminals — no rows that start things, and no second list of the same threads", () => {
+  useIdeThreadsStore.setState({ pinned: { old: 1 } });
   render(<ThreadTree />);
-  const order = ["thread-tree-new-thread", "thread-tree-pinned", "thread-tree-projects", "sidebar-terminals"].map((id) => screen.getByTestId(id));
+  const order = ["thread-tree-pinned", "thread-tree-projects", "sidebar-terminals"].map((id) => screen.getByTestId(id));
   for (let i = 1; i < order.length; i += 1) {
     expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
   // A "Recent" group listed every thread a second time; it is gone.
   expect(screen.queryByTestId("thread-tree-recent")).toBeNull();
   expect(screen.getByTestId("ide-thread-tree").querySelector('[data-testid^="thread-recent-row-"]')).toBeNull();
+  // What one starts stands in the sidebar's head.
+  for (const gone of ["thread-tree-new-thread", "thread-tree-search", "thread-tree-new-team", "thread-tree-voice"]) expect(screen.queryByTestId(gone), gone).toBeNull();
   // Each thread stands once: under its project.
   expect(screen.getAllByText("Review the pull request")).toHaveLength(1);
 });
@@ -150,43 +158,49 @@ it("leaves the terminal grid for the thread view when a thread is clicked", () =
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");
 });
 
-it("starts a new thread from the assistant's page: the draft opens in the main area", () => {
+it("shows the draft a new chat opened, also in a folder the person had shut", () => {
+  localStorage.setItem("jarvis.ide.threadExpansion.v2", JSON.stringify({ p1: false, p2: false }));
   render(<ThreadTree />);
-  fireEvent.click(screen.getByTestId("thread-tree-new-thread"));
+  act(() => startTeamChat());
+  expect(within(screen.getByTestId("thread-project-p1")).getByText("New team thread").closest('[aria-current="page"]')).toBeTruthy();
+  act(() => startCodingChat());
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");
   expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: null });
   expect(within(screen.getByTestId("thread-project-p1")).getByText("New thread").closest('[aria-current="page"]')).toBeTruthy();
 });
 
-it("asks the coding view to connect a folder or toggle the voice bubble, and brings that view on screen for it", () => {
+it("opens the search its button in the sidebar's head asks for", async () => {
+  render(<ThreadTree />);
+  expect(screen.queryByTestId("thread-search")).toBeNull();
+  act(() => useThreadSearchStore.getState().setOpen(true));
+  expect(await screen.findByTestId("thread-search")).toBeTruthy();
+  act(() => useThreadSearchStore.getState().setOpen(false));
+});
+
+it("asks the coding view to connect a folder, and brings that view on screen for it", () => {
   render(<ThreadTree />);
   fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
   expect(useIdeProjectsStore.getState().action?.kind).toBe("connect-project");
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");
-  act(() => useEventStore.setState({ activeSection: "chats" }));
-  fireEvent.click(screen.getByTestId("thread-tree-voice"));
-  expect(useIdeProjectsStore.getState().action?.kind).toBe("toggle-voice");
-  expect(useEventStore.getState().activeSection).toBe("agentic-ide");
 });
 
-it("keeps Pinned atop the list, above the projects, also while nothing is pinned", () => {
+it("shows Pinned only while something is pinned", () => {
   render(<ThreadTree />);
-  const pinned = screen.getByTestId("thread-tree-pinned");
-  expect(within(pinned).getByText("Pinned")).toBeTruthy();
-  // Empty, it says how a chat gets there.
-  expect(screen.getByTestId("thread-tree-pinned-empty").textContent).toBe("Drag a chat here to pin it");
-  expect(pinned.compareDocumentPosition(screen.getByTestId("thread-tree-projects")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.getByTestId("thread-tree-new-thread").compareDocumentPosition(pinned) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByTestId("thread-tree-pinned")).toBeNull();
+  expect(screen.queryByText("Pinned")).toBeNull();
+  act(() => useIdeThreadsStore.getState().setPinned("old", true));
+  expect(within(screen.getByTestId("thread-tree-pinned")).getByText("Pinned")).toBeTruthy();
+  act(() => useIdeThreadsStore.getState().setPinned("old", false));
+  expect(screen.queryByTestId("thread-tree-pinned")).toBeNull();
 });
 
-it("pins a thread with the pin on its row: it shows under Pinned and stays in its folder, and the same pin lets it go", () => {
+it("pins a thread with the pin on its row: it stands under Pinned instead of in its folder, and the same pin lets it go back", () => {
   render(<ThreadTree />);
   const pin = screen.getByTestId("thread-pin-news");
   expect(pin.getAttribute("aria-label")).toBe("Pin chat: Review the pull request");
   fireEvent.click(pin);
   expect(ids(screen.getByTestId("thread-tree-pinned"), "thread-pinned-row-")).toEqual(["news"]);
-  expect(screen.queryByTestId("thread-tree-pinned-empty")).toBeNull();
-  expect(ids(screen.getByTestId("thread-project-p1"), "thread-row-")).toEqual(["news", "old"]);
+  expect(ids(screen.getByTestId("thread-project-p1"), "thread-row-")).toEqual(["old"]);
   expect(Object.keys(JSON.parse(localStorage.getItem("jarvis.agenticIde.threadPinned.v1") ?? "{}"))).toEqual(["news"]);
   // The pinned row opens the thread like any other.
   fireEvent.click(opener("thread-pinned-row-news"));
@@ -195,8 +209,8 @@ it("pins a thread with the pin on its row: it shows under Pinned and stays in it
 
   expect(screen.getByTestId("thread-pinned-pin-news").getAttribute("aria-label")).toBe("Unpin chat: Review the pull request");
   fireEvent.click(screen.getByTestId("thread-pinned-pin-news"));
-  expect(ids(screen.getByTestId("thread-tree-pinned"), "thread-pinned-row-")).toEqual([]);
-  expect(screen.getByTestId("thread-tree-pinned-empty")).toBeTruthy();
+  expect(screen.queryByTestId("thread-tree-pinned")).toBeNull();
+  expect(ids(screen.getByTestId("thread-project-p1"), "thread-row-")).toEqual(["news", "old"]);
 });
 
 it("pins from the row menu too, and unpins from the pinned row's menu", () => {
@@ -206,10 +220,11 @@ it("pins from the row menu too, and unpins from the pinned row's menu", () => {
   expect(ids(screen.getByTestId("thread-tree-pinned"), "thread-pinned-row-")).toEqual(["old"]);
   fireEvent.contextMenu(screen.getByTestId("thread-pinned-row-old"));
   fireEvent.click(screen.getByRole("menuitem", { name: "Unpin chat" }));
-  expect(ids(screen.getByTestId("thread-tree-pinned"), "thread-pinned-row-")).toEqual([]);
+  expect(screen.queryByTestId("thread-tree-pinned")).toBeNull();
 });
 
 it("pins a thread dragged onto Pinned, and takes nothing else that is dragged there", () => {
+  useIdeThreadsStore.setState({ pinned: { old: 1 } });
   render(<ThreadTree />);
   const pinned = screen.getByTestId("thread-tree-pinned");
   const drag = (types: string[], data: Record<string, string>) => ({ dataTransfer: { types, getData: (type: string) => data[type] ?? "", dropEffect: "none" } });
@@ -225,7 +240,7 @@ it("pins a thread dragged onto Pinned, and takes nothing else that is dragged th
   expect(over.defaultPrevented).toBe(true);
   expect(pinned.getAttribute("data-drop-active")).toBe("true");
   fireEvent.drop(pinned, drag([THREAD_DRAG_MIME], { [THREAD_DRAG_MIME]: "busy" }));
-  expect(ids(pinned, "thread-pinned-row-")).toEqual(["busy"]);
+  expect(ids(pinned, "thread-pinned-row-")).toEqual(["busy", "old"]);
   expect(pinned.getAttribute("data-drop-active")).toBeNull();
 });
 
@@ -234,7 +249,7 @@ it("takes an archived thread out of Pinned", () => {
   render(<ThreadTree />);
   expect(ids(screen.getByTestId("thread-tree-pinned"), "thread-pinned-row-")).toEqual(["old"]);
   act(() => useIdeThreadsStore.getState().archiveThread("old"));
-  expect(ids(screen.getByTestId("thread-tree-pinned"), "thread-pinned-row-")).toEqual([]);
+  expect(screen.queryByTestId("thread-tree-pinned")).toBeNull();
   expect(useIdeThreadsStore.getState().pinned).toEqual({});
 });
 
@@ -254,8 +269,4 @@ it("says so when nothing is there yet, and says it is loading while the list has
   expect(screen.queryByText("Connect a folder to start a project.")).toBeNull();
   act(() => useIdeProjectsStore.getState().publish([], null));
   expect(screen.getByText("Connect a folder to start a project.")).toBeTruthy();
-  expect(screen.getByTestId("thread-tree-pinned-empty")).toBeTruthy();
-  // With no folder to start in, "New thread" asks for one.
-  fireEvent.click(screen.getByTestId("thread-tree-new-thread"));
-  expect(useIdeProjectsStore.getState().action?.kind).toBe("connect-project");
 });

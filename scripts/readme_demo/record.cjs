@@ -507,7 +507,7 @@ const PAGE_HELPERS = `(() => {
       }
       const intro = page.getByText('Skip introduction').first();
       if (await intro.waitFor({ state: 'visible', timeout: 2500 }).then(() => true, () => false)) await click(intro, { post: 500 });
-      await click('[data-testid="thread-tree-new-thread"]', { post: 1200 });
+      await click('[data-testid="sidebar-new-chat"]', { post: 1200 });
       // The project with the pull requests first: the thread list shows the
       // projects in this order, and its threads must not fall below the window.
       if (PR_PROJECT) await connectProject(PR_PROJECT);
@@ -518,7 +518,7 @@ const PAGE_HELPERS = `(() => {
     // ---- warm-up: a morning's work, not recorded ------------------------------
     if (PARTS.includes('warmup')) {
       log('warm-up: two threads in the Agentic IDE');
-      await click('[data-testid="thread-tree-new-thread"]', { post: 1200 });
+      await click('[data-testid="sidebar-new-chat"]', { post: 1200 });
       for (const [project, model, prompt] of WARM_THREADS) {
         await click(`[aria-label="New thread in ${project}"]`, { post: 900 });
         await pick('[aria-label="Coding agent and model"]', model);
@@ -892,7 +892,7 @@ const PAGE_HELPERS = `(() => {
     // chosen one beside them. The pointer goes down the agents, looks into
     // one of them and comes back.
     if (PARTS.includes('picker')) {
-      await click('[data-testid="thread-tree-new-thread"]', { post: 1200 });
+      await click('[data-testid="sidebar-new-chat"]', { post: 1200 });
       await first('[data-testid^="thread-project-"]').waitFor({ state: 'visible', timeout: 20000 });
       await click(page.locator('[data-testid^="thread-row-"]:visible').last(), { post: 1200 });
       await threadInput().waitFor({ state: 'visible' });
@@ -927,7 +927,7 @@ const PAGE_HELPERS = `(() => {
       if (!PR_PROJECT) throw new Error('the hero clip needs DEMO_PR_PROJECT, the folder of the project with open pull requests');
       // The Agentic IDE loads its projects when it is first opened in a window:
       // open it once before the film, so the clip does not show it filling up.
-      await click('[data-testid="thread-tree-new-thread"]', { post: 800 });
+      await click('[data-testid="sidebar-new-chat"]', { post: 800 });
       await first('[data-testid^="thread-project-"]').waitFor({ state: 'visible', timeout: 20000 });
       await sleep(1500);
       await openChat();

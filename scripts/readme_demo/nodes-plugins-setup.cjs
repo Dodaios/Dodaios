@@ -82,7 +82,7 @@ const WARMUP = [
         await click(btn(/Use this folder/), { post: 450 });
         await click(btn(/^Connect project$/), { post: 1200 });
       };
-      await click('[data-testid="thread-tree-new-thread"]', { post: 1200 });
+      await click('[data-testid="sidebar-new-chat"]', { post: 1200 });
       await connectProject('ledger');
       await connectProject('trailhead');
       await look('setup-3-projects');

@@ -90,9 +90,9 @@ export interface RailNotice {
  */
 export const NOTICES_SHOWN = 4;
 
-/** One notice tile's height (`h-11`) and the gap between two tiles (`gap-1.5`), in CSS pixels. */
-export const NOTICE_TILE_PX = 44;
-export const NOTICE_GAP_PX = 6;
+/** One notice tile's height (`h-9`) and the gap between two tiles (`gap-2`), in CSS pixels: the rail's own rhythm. */
+export const NOTICE_TILE_PX = 36;
+export const NOTICE_GAP_PX = 8;
 
 /**
  * How many tiles the rail draws for `count` notices in `height` pixels.
