@@ -278,7 +278,8 @@ def test_the_persons_undo_since_works_on_locked_targets_too(lab: Lab) -> None:
     lab.registry.lock(Surface.PARAMETER, "recall.fetch_factor")
     assert len(lab.registry.rollback_since(0)) == 2
     assert lab.value() is None and lab.value("recall.fetch_factor") is None
-    assert [row["target"] for row in lab.registry.locks()] == [LIMIT, "recall.fetch_factor"]
+    # Two locks set in the same millisecond come back by name: compare the set.
+    assert {row["target"] for row in lab.registry.locks()} == {LIMIT, "recall.fetch_factor"}
 
 
 def test_other_targets_are_still_taken_back_by_the_kernel(lab: Lab) -> None:
@@ -644,7 +645,7 @@ def test_while_the_record_cannot_be_read_nothing_is_locked_or_unlocked_and_no_lo
     ]
     assert names == ["locks"]  # nothing was set aside, nothing started afresh
     lab.sql("DELETE FROM locks WHERE target = ''")  # the record is whole again
-    assert [row["target"] for row in lab.registry.locks()] == [first, second]
+    assert {row["target"] for row in lab.registry.locks()} == {first, second}
     assert not lab.registry.is_locked(Surface.PARAMETER, third)
 
 

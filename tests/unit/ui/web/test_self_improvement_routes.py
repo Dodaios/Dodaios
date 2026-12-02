@@ -296,7 +296,7 @@ def test_an_unreadable_lock_record_is_reported_and_nothing_can_be_locked_meanwhi
     conn.close()
     again = http.get("/api/self-improvement").json()
     assert again["status"]["locks_readable"] is True
-    assert [row["target"] for row in again["locks"]] == [SCORE, LIMIT]  # no lock was lost
+    assert {row["target"] for row in again["locks"]} == {SCORE, LIMIT}  # no lock was lost
 
 
 def test_the_lock_routes_need_the_service_like_the_other_posts() -> None:
