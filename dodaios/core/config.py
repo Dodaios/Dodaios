@@ -2088,7 +2088,6 @@ class VoiceConfig(BaseModel):
     pipeline``). ``extra="allow"`` is mandatory — a self-mod or drift-guard
     write of an unknown future key must NOT block boot (AP-16).
     """
-
     model_config = ConfigDict(extra="allow")
 
     # Realtime tool exposure (ADR-0035, 2026-08-19). "hybrid" (default): the
@@ -2130,7 +2129,6 @@ class SpeechConfig(BaseModel):
     TOML path: [speech]
     Attribute path: JarvisConfig.speech
     """
-
     model_config = ConfigDict(extra="allow")
 
     # Voice-call silence window: how long a call waits in silence before
@@ -2608,7 +2606,6 @@ class MissionsConfig(BaseModel):
     """``[missions]``: ``paid_api_fallback`` (OFF) lets a mission use the user's API key within the
     ``missions/capacity.py`` caps. Settings-only, never an agent (``self_mod/forbidden.py``).
     """
-
     model_config = ConfigDict(extra="allow")
 
     paid_api_fallback: bool = False
@@ -2620,7 +2617,6 @@ class GlmCodingPlanConfig(BaseModel):
     ``base_url`` differs for mainland-China accounts; empty model ids send no override.
     The API key is NOT here: credential store ``zai_api_key`` (AP-12).
     """
-
     model_config = ConfigDict(extra="allow")
 
     base_url: str = Field(
@@ -2756,9 +2752,9 @@ class GoogleAuthConfig(BaseModel):
     path (a Cloud project, ADC); it excludes express mode (``genai.Client`` refuses ``api_key``
     with ``project``), so a ``vertex_project`` selects it and empty keeps the express key.
     """
-
     model_config = ConfigDict(extra="allow")
 
+    live_access: Literal["api_key", "subscription"] = "api_key"
     vertex_mode: Literal["auto", "always", "never"] = "auto"
     vertex_project: str | None = None
     vertex_location: str = "global"

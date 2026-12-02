@@ -1,8 +1,16 @@
 {
+  "google_live": {
+    "save": "Guardar y usar Gemini Live",
+    "selected": "Guardado y activo",
+    "subscription": "En la llamada habitual de Dodaios, el cliente oficial de Google gestiona la voz y usa tus herramientas habilitadas de Dodaios.",
+    "entitlement": "Se comprueba tu plan personal de Google antes de abrir el micrófono. Los créditos adicionales están desactivados.",
+    "load_error": "No se pudo cargar el acceso guardado. Vuelve a abrir la página cuando el servicio esté listo.",
+    "save_error": "No se pudo guardar el acceso de Gemini Live."
+  },
   "antigravity_voice": {
-    "title": "Gemini Live con tu suscripción de Google",
-    "description": "El agente de Antigravity usa el micrófono y los altavoces de este equipo. Si cierras esta pestaña, la llamada termina.",
-    "start": "Hablar con Antigravity",
+    "title": "Cuenta de Google",
+    "description": "Esta suscripción abre una conversación de voz en el cliente oficial de Google. Las llamadas habituales de Dodaios usan el proveedor guardado.",
+    "start": "Abrir Gemini Live",
     "stop": "Finalizar llamada",
     "checking": "Comprobando la suscripción de Google y abriendo el modo de voz…",
     "active": "Antigravity está escuchando.",

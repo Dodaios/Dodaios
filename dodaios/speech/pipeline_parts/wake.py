@@ -175,6 +175,21 @@ class WakeMixin(_HostBase):
     ) -> AsyncIterator[_SessionInputBuffer]:
         """Borrow the wake mic or open exactly one fallback session mic."""
         config = getattr(self, "_config", None)
+        from dodaios.core.google_access import subscription_selected
+
+        if subscription_selected(config):
+            # The official client owns microphone and speaker. Release any
+            # offered wake stream before handing over the devices.
+            borrowed = await self._claim_wake_capture_for_session()
+            if borrowed is not None:
+                await borrowed.close()
+                await self._wake_capture_released.wait()
+            client_buffer = _pl._SessionInputBuffer()
+            try:
+                yield client_buffer
+            finally:
+                await client_buffer.close()
+            return
         # An unpinned engine is resolved from the credentials, so the answer
         # is read off the voice loop, like the session build.
         browser_media = bool(

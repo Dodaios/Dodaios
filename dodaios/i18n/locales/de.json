@@ -1,4 +1,15 @@
 {
+  "google_voice": {
+    "sign_in": "Melde dich in Antigravity erneut mit deinem persönlichen Google-Konto an und versuche es noch einmal.",
+    "plan_required": "Für dieses Konto ist kein passendes persönliches Google-Abo freigeschaltet.",
+    "quota_exhausted": "Dein enthaltenes Gemini-Kontingent ist aufgebraucht. Warte, bis es erneuert wird.",
+    "unavailable": "Antigravity konnte den Sprachmodus nicht öffnen. Prüfe Sprachfreigabe, Mikrofon und Lautsprecher im offiziellen Client.",
+    "update_cli": "Aktualisiere die Antigravity-CLI auf eine Version mit Sprachmodus und Sitzungseinstellungen.",
+    "missing_cli": "Installiere die Antigravity-CLI auf diesem Computer, um mit deinem Abo zu sprechen.",
+    "audio_unavailable": "Antigravity benötigt ein Mikrofon und Lautsprecher auf diesem Computer.",
+    "local_only": "Öffne Dodaios auf dem Computer mit Mikrofon und Lautsprechern.",
+    "busy": "Ein Gespräch mit Antigravity ist bereits geöffnet."
+  },
   "brain": {
     "cli_failure": {
       "cause": "Der Befehl ist fehlgeschlagen: {cause}",
