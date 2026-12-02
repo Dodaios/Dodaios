@@ -262,6 +262,22 @@
       "more": "显示更早的 {n} 条",
       "declined": "代理没有做任何改动，并说明了原因："
     },
+    "inbox": {
+      "label": "{project} 中的工作",
+      "needs": "需要你处理",
+      "next": "接下来",
+      "learned": "已学到",
+      "learned_row": "检查与教训",
+      "learned_meta": "{checks} 项检查，{lessons} 条教训",
+      "review_meta": "等待你审阅",
+      "local_branch": "本地分支",
+      "queued_meta": "已批准，等待编码代理",
+      "needs_empty": "目前没有需要你处理的事项。",
+      "select": "在左侧选择一个条目，在这里阅读。",
+      "back": "全部条目",
+      "goals_meta": "{open} 个进行中，{done} 个已评定",
+      "record_meta": "已统计 {n} 次完成的运行"
+    },
     "outcome": {
       "merged": "已合并",
       "closed": "已拒绝",

@@ -262,6 +262,22 @@
       "more": "Show {n} older entries",
       "declined": "The agent changed nothing and said why:"
     },
+    "inbox": {
+      "label": "Work in {project}",
+      "needs": "Needs you",
+      "next": "Up next",
+      "learned": "Learned",
+      "learned_row": "Checks and lessons",
+      "learned_meta": "{checks} checks, {lessons} lessons",
+      "review_meta": "Waiting for your review",
+      "local_branch": "Local branch",
+      "queued_meta": "Approved, waiting for a coding agent",
+      "needs_empty": "Nothing needs you right now.",
+      "select": "Choose an entry on the left to read it here.",
+      "back": "All entries",
+      "goals_meta": "{open} open, {done} judged",
+      "record_meta": "{n} finished runs counted"
+    },
     "outcome": {
       "merged": "merged",
       "closed": "rejected",

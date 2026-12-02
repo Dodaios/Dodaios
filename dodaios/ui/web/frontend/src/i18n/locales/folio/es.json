@@ -262,6 +262,22 @@
       "more": "Mostrar {n} entradas más antiguas",
       "declined": "El agente no cambió nada y explicó por qué:"
     },
+    "inbox": {
+      "label": "Trabajo en {project}",
+      "needs": "Te necesita",
+      "next": "A continuación",
+      "learned": "Aprendido",
+      "learned_row": "Comprobaciones y lecciones",
+      "learned_meta": "{checks} comprobaciones, {lessons} lecciones",
+      "review_meta": "Espera tu revisión",
+      "local_branch": "Rama local",
+      "queued_meta": "Aprobada, esperando a un agente de código",
+      "needs_empty": "Ahora mismo nada te necesita.",
+      "select": "Elige una entrada a la izquierda para leerla aquí.",
+      "back": "Todas las entradas",
+      "goals_meta": "{open} abiertos, {done} evaluados",
+      "record_meta": "{n} ejecuciones terminadas contadas"
+    },
     "outcome": {
       "merged": "fusionado",
       "closed": "rechazado",
