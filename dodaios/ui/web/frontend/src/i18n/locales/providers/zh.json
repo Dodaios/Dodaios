@@ -1,10 +1,5 @@
 {
   "providers_page": {
-    "google_voice_description": "使用已登录的 Google 帐号在官方终端中对话。通话使用本机的麦克风和扬声器。",
-    "google_voice_open": "打开语音会话",
-    "google_voice_opened": "终端已打开。如有提示，请确认工作目录，然后输入 /voice live。按 F7 结束通话。",
-    "google_voice_setup": "请安装 Antigravity，并在 API 密钥 → 智能体中连接 Google 帐号。",
-    "google_voice_unavailable": "无法在此计算机上打开交互式语音终端。",
     "subtitle": "实时通话运行在你在这里选择的实时语音服务商上。智能体会使用你在这里开启的所有订阅或密钥。",
     "checking": "正在检查…",
     "checked_now": "刚刚检查过",

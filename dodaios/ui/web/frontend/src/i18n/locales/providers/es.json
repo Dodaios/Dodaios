@@ -1,10 +1,5 @@
 {
   "providers_page": {
-    "google_voice_description": "Habla con tu cuenta de Google en el terminal oficial. La llamada usa el micrófono y los altavoces de este equipo.",
-    "google_voice_open": "Abrir sesión de voz",
-    "google_voice_opened": "Terminal abierto. Confirma la carpeta si se te solicita y escribe /voice live. Pulsa F7 para finalizar la llamada.",
-    "google_voice_setup": "Instala Antigravity y conecta tu cuenta de Google en Claves de API → Agentes.",
-    "google_voice_unavailable": "No se pudo abrir el terminal de voz en este equipo.",
     "subtitle": "Las llamadas en directo funcionan con el proveedor de voz en tiempo real que elijas aquí. Los agentes funcionan con cada suscripción o clave que actives aquí.",
     "checking": "Comprobando…",
     "checked_now": "Comprobado ahora",

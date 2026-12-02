@@ -164,18 +164,6 @@ beforeEach(() => {
 });
 
 describe("ApiKeysView — Live calls", () => {
-  it("opens the Google account voice terminal without activating the API-key provider", async () => {
-    renderPage();
-    const voice = await screen.findByTestId("apikeys-voice");
-    fireEvent.click(await within(voice).findByRole("radio", { name: "Subscription" }));
-    expect(within(voice).queryByTestId("provider-card-gemini-live")).toBeNull();
-    fireEvent.click(within(voice).getByRole("button", { name: "Open voice session" }));
-    await waitFor(() => expect(calls.some((call) =>
-      call.url === "/api/live/google-account/voice" && call.method === "POST",
-    )).toBe(true));
-    expect(calls.some((call) => call.url === "/api/realtime/switch")).toBe(false);
-  });
-
   it("opens on live calls with the GPT-Live pane and one OpenAI key row", async () => {
     renderPage();
     const voice = await screen.findByTestId("apikeys-voice");

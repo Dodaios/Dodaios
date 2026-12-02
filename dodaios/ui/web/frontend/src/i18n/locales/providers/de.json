@@ -1,10 +1,5 @@
 {
   "providers_page": {
-    "google_voice_description": "Sprich im offiziellen Terminal über dein angemeldetes Google-Konto. Das Gespräch verwendet das Mikrofon und die Lautsprecher dieses Computers.",
-    "google_voice_open": "Sprachsitzung öffnen",
-    "google_voice_opened": "Terminal geöffnet. Bestätige bei Bedarf den Arbeitsordner und gib dann /voice live ein. Mit F7 beendest du das Gespräch.",
-    "google_voice_setup": "Installiere Antigravity und verbinde dein Google-Konto unter API-Keys → Agenten.",
-    "google_voice_unavailable": "Das interaktive Sprachterminal konnte auf diesem Computer nicht geöffnet werden.",
     "subtitle": "Live-Gespräche laufen über den Realtime-Anbieter, den du hier auswählst. Die Agenten laufen über jedes Abo und jeden Schlüssel, den du hier einschaltest.",
     "checking": "Wird geprüft…",
     "checked_now": "Gerade geprüft",

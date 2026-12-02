@@ -1,10 +1,5 @@
 {
   "providers_page": {
-    "google_voice_description": "Talk through your signed-in Google account in the official terminal. It uses this computer’s microphone and speakers.",
-    "google_voice_open": "Open voice session",
-    "google_voice_opened": "Terminal opened. Confirm the workspace if prompted, then enter /voice live. Press F7 to end the call.",
-    "google_voice_setup": "Install Antigravity and connect your Google account under API Keys → Agents.",
-    "google_voice_unavailable": "The interactive voice terminal could not open on this computer.",
     "subtitle": "Live calls run on the realtime voice provider you pick here. Agents run on every subscription or key you turn on here.",
     "checking": "Checking…",
     "checked_now": "Checked just now",

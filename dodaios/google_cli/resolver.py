@@ -155,14 +155,6 @@ def _default_agy_path(
     return None
 
 
-def voice_cli_path() -> str | None:
-    """Prefer the native installer binary over shell wrappers with extra flags."""
-    installed = _default_agy_path()
-    if installed and (sys.platform != "win32" or installed.lower().endswith(".exe")):
-        return installed
-    return shutil.which("agy.exe" if sys.platform == "win32" else "agy")
-
-
 def resolve_google_cli(
     *,
     which: Callable[[str], str | None] = shutil.which,
