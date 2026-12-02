@@ -483,6 +483,27 @@ def test_a_package_without_the_bundle_script_builds_as_before(
     assert calls == [(["run", "build"], {})]
 
 
+def test_the_frontend_install_and_build_yield_to_the_person(
+    setup: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bundling held 4.3 GB and the processor beside the app the person was using."""
+    app, _other = setup
+    follower = _frontend(app, _BOTH)
+    shutil.rmtree(app / main_follow.FRONTEND / "node_modules")
+    seen: list[tuple[str, bool]] = []
+    real = main_follow._run
+
+    def fake(args: list[str], cwd: Path, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if args and args[0] == "npm-under-test":
+            seen.append((args[1], bool(kwargs.get("background"))))
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return real(args, cwd, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(main_follow, "_run", fake)
+    assert follower._build(npm_install=False)
+    assert seen == [("ci", True), ("run", True)]
+
+
 # ------------------------------------------------------------------ moved by somebody else
 
 
