@@ -1063,6 +1063,7 @@
     "delivery_delivered": "Entregado",
     "delivery_failed": "Error",
     "placeholder": "Pregunta lo que quieras…",
+    "placeholder_jarvis": "Pregunta lo que quieras, @ para mencionar, / para acciones",
     "placeholder_working": "«stop» para detener…",
     "empty_subtitle": "{name} con teclado: el mismo asistente que atiende el micrófono. El modelo que elijas es sobre lo que corre {name} en este chat.",
     "empty_subtitle_agent": "Un agente de código trabaja en los archivos de esta carpeta, no en tu memoria, tu wiki ni tu calendario. Elige un modelo. Luego pregunta.",

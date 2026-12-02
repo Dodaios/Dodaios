@@ -96,20 +96,18 @@ import "./composerPill.css";
  * A pick applies to the open session at once (the backend patches it and
  * the next turn runs on it); with no session open it seeds the next one.
  *
- * The front page (`jarvis` surface) is one pill at rest (2026-11-11): a
- * round "+" and the permission stance as its glyph left of the box; right of
- * it the brain ("Opus 5.5 · High": provider mark and model, then the effort
- * word, each its own menu), dictation and one round white action that is a
- * call while the box is empty, Send once there is something to send (it
- * takes the call's place; no Send while the box is empty, 2026-11-13), and
- * "Hang up" during a call (when the microphone button mutes the call). It has
- * no Stop button (maintainer, 2026-11-12): the word "stop", sent while the
- * assistant works, ends the turn (ChatCommands), and the box says so while
- * a turn runs. A second line of text, a line break or a file turns the
- * pill into a card: the box on top, the controls in a row under it, until
- * the box is empty again (composerPill.css). The IDE keeps the labelled pills:
- * there a folder, a stance and a model are things a person checks before
- * every run.
+ * The front page (`jarvis` surface) is a two-row double-bezel card: the full-
+ * width text box on top, and a single toolbar row underneath. Left of the bar
+ * sit the round "+" and the brain ("Opus 5.5 · High": provider mark and model,
+ * then the effort word, each its own menu); right of it sit the labelled
+ * permission stance (its glyph, name and chevron), dictation and one round
+ * white action that is a call while the box is empty, Send once there is
+ * something to send (it takes the call's place; no Send while the box is empty,
+ * 2026-11-13), and hidden during a call (the docked call card above carries
+ * the call controls). It has no Stop button (maintainer, 2026-11-12): the word
+ * "stop", sent while the assistant works, ends the turn (ChatCommands), and
+ * the box says so while a turn runs. The coding-agent composers keep their own
+ * separate layout untouched.
  */
 export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   const t = useT();
@@ -642,9 +640,8 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     [permissionModes],
   );
   // The front page's permission menu: each stance with its glyph, its name
-  // and one quiet line on what it lets through. The glyph is 18 px, the size
-  // of the "+" beside the pill; the 1 px it gives back on either side keeps
-  // it in the 16 px column the menu indents its second line by.
+  // and one quiet line on what it lets through. The 16 px glyph sits beside
+  // the label on both the closed trigger and the open list.
   const permissionMenuGroups = useMemo<ComboboxGroup[]>(
     () => [
       {
@@ -656,7 +653,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
             label: m.label,
             description: m.description || undefined,
             searchText: m.description,
-            icon: <Icon className="-mx-px h-[18px] w-[18px] shrink-0" aria-hidden />,
+            icon: <Icon className="h-4 w-4 shrink-0" aria-hidden />,
           };
         }),
       },
@@ -689,38 +686,16 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     ? nodeType
       // "New" in the Nodes library: the box asks what the node should be about.
       ? t(`nodes.new.ask.${nodeType}`)
-      : minimal && live ? t("agent_chat.placeholder_working") : t("agent_chat.placeholder")
+      : minimal && live
+        ? t("agent_chat.placeholder_working")
+        : minimal
+          ? t("agent_chat.placeholder_jarvis")
+          : t("agent_chat.placeholder")
     : wsWarming
       ? t("voice_state.booting")
       : t("voice_state.offline");
 
-  // The front page's box is one line at rest. It turns tall the moment the
-  // words need a second line, a line break is typed or files ride along, and
-  // stays tall until it is empty again: a box that flipped back whenever a
-  // line got shorter would move the controls under the cursor while typing.
-  const fieldWrapRef = useRef<HTMLDivElement | null>(null);
-  const [tall, setTall] = useState(false);
   const hasAttachments = files.attachments.length > 0 || files.analyzing > 0;
-  useLayoutEffect(() => {
-    if (!minimal) return;
-    const box = fieldWrapRef.current?.querySelector<HTMLElement>('[role="textbox"]');
-    const measure = () => {
-      // A node-type chip and its question need the full width: the box goes on top.
-      if (nodeType) return setTall(true);
-      if (!value.trim() && !hasAttachments) return setTall(false);
-      if (hasAttachments || value.includes("\n")) return setTall(true);
-      if (!box) return;
-      const style = window.getComputedStyle(box);
-      const line = parseFloat(style.lineHeight) || 26;
-      const pad = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-      if (box.scrollHeight - pad > line * 1.5) setTall(true);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined" || !box) return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(box);
-    return () => ro.disconnect();
-  }, [minimal, value, hasAttachments, nodeType]);
 
   const field = (
     <ComposerChipField
@@ -753,24 +728,88 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         files.onPaste(e);
       }}
       tokenSpans={typeahead.tokenSpans}
-      className={cn("scrollbar-jarvis", minimal ? "composer-pill-field min-h-[40px] px-2 py-2 text-base leading-6" : "max-h-[50vh] text-reading")}
+      className={cn(
+        "scrollbar-jarvis",
+        minimal
+          ? cn("composer-pill-field text-base leading-6", nodeType && "pl-0")
+          : "max-h-[50vh] text-reading",
+      )}
     />
   );
 
   // "New" in the Nodes library: the type's chip stands in front of the box.
   const fieldWithChip = nodeType ? (
-    <div className="flex min-w-0 flex-1 items-start gap-2">
+    <div className={cn("flex min-w-0 flex-1 items-start gap-2", minimal && "pl-3.5")}>
       <NodeRequestChip
         type={nodeType}
         onRemove={() => {
           setNodeType(undefined);
           fieldRef.current?.focus();
         }}
-        className="mt-1.5"
+        className={minimal ? "mt-3" : "mt-1.5"}
       />
       {field}
     </div>
   ) : field;
+
+  const notices = (
+    <>
+      {backendOutdated && (
+        <div
+          className="flex items-center gap-2 px-1 text-xs text-muted-foreground"
+          data-testid="composer-backend-outdated"
+          role="status"
+        >
+          <span>{t("agent_chat.backend_outdated")}</span>
+          <button
+            type="button"
+            onClick={() => void onRestart()}
+            disabled={restarting}
+            className="font-medium text-primary hover:underline disabled:opacity-60"
+          >
+            {t("agent_chat.restart_now")}
+          </button>
+        </div>
+      )}
+      {provider && !provider.connected && (
+        <div
+          className="flex items-center gap-2 px-1 text-xs text-muted-foreground"
+          data-testid="composer-connect-hint"
+        >
+          <span>
+            {fill(
+              provider.cli_installed === false
+                ? t("agent_chat.hint_not_installed")
+                : t("agent_chat.hint_connect"),
+              { provider: provider.label },
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveSection("apikeys")}
+            className="font-medium text-primary hover:underline"
+          >
+            {t("agent_chat.open_api_keys")}
+          </button>
+        </div>
+      )}
+      {attachError && (
+        <div
+          className="px-1 text-xs text-destructive"
+          role="alert"
+          data-testid="composer-attach-error"
+        >
+          {attachError}
+        </div>
+      )}
+      {lastError && (
+        <div className="px-1 text-xs text-destructive" role="alert" data-testid="composer-error">
+          {lastError}
+        </div>
+      )}
+    </>
+  );
+  const hasNotices = Boolean(backendOutdated || (provider && !provider.connected) || attachError || lastError);
 
   return (
     <div
@@ -778,7 +817,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
       data-testid="agent-composer"
       data-tour="chat-composer"
       data-dragging={files.dragging ? "true" : undefined}
-      data-shape={minimal ? (tall ? "tall" : "line") : undefined}
+      data-shape={minimal ? "card" : undefined}
       // The whole card is the drop target, not just the text box: someone
       // dragging a screenshot aims at the composer, and a target smaller than
       // the thing it looks like is a target people miss.
@@ -786,7 +825,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
       className={cn(
         "relative flex flex-col transition-[border-color,box-shadow]",
         minimal
-          ? "composer-pill gap-1 rounded-[28px] border border-border bg-card p-2 shadow-rim focus-within:border-border-strong"
+          ? "composer-pill"
           : "gap-2 rounded-2xl border border-border-strong bg-card p-3 shadow-rim focus-within:border-primary/40",
         files.dragging && "border-primary/60",
       )}
@@ -801,16 +840,18 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         </div>
       )}
       <ChatCommandPanel control={commands} anchorRef={cardRef} />
-      <ChatAttachmentStrip
-        attachments={files.attachments}
-        analyzing={files.analyzing}
-        onRemove={files.remove}
-        previews={files.previews}
-        // The picture alone, as in the thread composer: a card with the file
-        // name and a "not described" receipt crowded a strip whose only job
-        // is to show what goes in with the message (maintainer, 2026-10-06).
-        look="thumbnail"
-      />
+      {!minimal && (
+        <ChatAttachmentStrip
+          attachments={files.attachments}
+          analyzing={files.analyzing}
+          onRemove={files.remove}
+          previews={files.previews}
+          // The picture alone, as in the thread composer: a card with the file
+          // name and a "not described" receipt crowded a strip whose only job
+          // is to show what goes in with the message (maintainer, 2026-10-06).
+          look="thumbnail"
+        />
+      )}
       <ComposerTypeahead
         anchorRef={cardRef}
         open={typeahead.open && !commands.open}
@@ -825,180 +866,191 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         onPick={typeahead.pick}
       />
       {minimal ? (
-        // One line at rest — "+" on the left, the box, then the brain, the
-        // microphone and the round action — the way the well-worn chat
-        // composers sit. Once the words need a second line (or files ride
-        // along) the box takes the full width on top and the controls drop
-        // to one row under it, and it stays that way until the box is empty
-        // again, so the controls never jump back and forth while typing.
-        <div className="composer-pill-grid" data-tall={tall ? "true" : undefined} data-testid="composer-row">
-          <div className="composer-pill-lead">
-            <ComposerAddMenu
-              key={activeSessionId ?? "new"}
-              compact
-              anchorRef={cardRef}
-              provider={draft.provider}
-              model={draft.model}
-              cwd={draft.cwd}
-              stance={draft.permissionMode}
-              selected={selectedTools}
-              onChange={setSelectedTools}
-              onInsert={(row) => fieldRef.current?.insertChip(row)}
-              onAttach={() => fileInputRef.current?.click()}
-              onFolder={() => void onPickFolder()}
-              onConnect={(row) =>
-                setActiveSection(
-                  row.category === "mcp" ? "mcps" : row.category === "skills" ? "skills" : "plugins",
-                )
-              }
-              nodeType={nodeType}
-              onNodeType={(type) => {
-                setNodeType(type);
-                fieldRef.current?.focus();
-              }}
-              disabled={!connected || busy}
-            />
-            {/* What the assistant may do, as its glyph alone; the name and
-                what it lets through are on the tooltip and in the menu. */}
-            {provider && permissionModes.length > 0 && (
-              <span
-                title={locks?.permissionMode ?? [permissionLabel, permissionDescription].filter(Boolean).join(" — ")}
-                className="inline-flex shrink-0"
-              >
-                <Combobox
-                  value={permissionValue}
-                  groups={permissionMenuGroups}
-                  onChange={(v) => void setDraft({ permissionMode: v })}
-                  ariaLabel={permissionLabel ? `${t("agent_chat.pick_permission")}: ${permissionLabel}` : t("agent_chat.pick_permission")}
-                  fallbackLabel={t("agent_chat.pick_permission")}
-                  disabled={Boolean(locks?.permissionMode)}
-                  testId="composer-permission"
-                  triggerHint={false}
-                  iconOnly
-                  panelMinWidth={320}
-                  className={cn(COMPOSER_CONTROL_CLASS, "w-9 justify-center rounded-full px-0 text-muted-foreground")}
-                />
-              </span>
-            )}
-          </div>
-          <div ref={fieldWrapRef} className="composer-pill-main">
+        // Always a two-row double-bezel card: full-width input on top, then
+        // "+" and the model/effort pickers on the left, and the labelled
+        // permission stance, dictation and round voice/send action on the right.
+        <div className="composer-chat-card">
+          {hasAttachments && (
+            <div className="composer-chat-attachments">
+              <ChatAttachmentStrip
+                attachments={files.attachments}
+                analyzing={files.analyzing}
+                onRemove={files.remove}
+                previews={files.previews}
+                look="thumbnail"
+              />
+            </div>
+          )}
+          <div className="composer-chat-main">
             {fieldWithChip}
           </div>
-          <div className="composer-pill-trail" data-testid="composer-brain">
-            {/* Who answers and how hard it thinks read as one phrase:
-                "Opus 5.5 · High". Each half opens its own menu. */}
-            <ComposerBrainPicker
-              value={brainValue(draft.provider, draft.model)}
-              groups={brainGroups}
-              sections={brainSections}
-              currentSection={draft.provider}
-              onBrowse={(id) => void loadModels(id)}
-              onChange={(v) => {
-                const [nextProvider, nextModel] = splitBrainValue(v);
-                void setDraft(
-                  nextProvider !== draft.provider ? { provider: nextProvider, model: nextModel } : { model: nextModel },
-                );
-              }}
-              ariaLabel={t("agent_chat.pick_model")}
-              fallbackLabel={
-                catalogError
-                  ? t("agent_chat.catalog_unavailable")
-                  : provider
-                    ? draft.model || provider.label
-                    : t("agent_chat.pick_provider")
-              }
-              searchPlaceholder={t("agent_chat.search_models")}
-              triggerPrefix={provider ? providerIcon(provider) : undefined}
-              disabled={!catalog || (Boolean(locks?.provider) && Boolean(locks?.model))}
-              title={locks?.model ?? locks?.provider}
-              chevron={!showEffort}
-              className="min-w-0 max-w-[200px] max-sm:[&_span.truncate]:sr-only"
-              onLocalModelReady={(model) => {
-                // The new download is not in the catalog yet: read it again.
-                void setDraft({ provider: "ollama", model });
-                void loadCatalog();
-              }}
-            />
-            {showEffort && (
-              <span className="-ml-1.5 inline-flex shrink-0" title={locks?.effort}>
-                <Combobox
-                  value={draft.effort}
-                  groups={effortMenuGroups}
-                  onChange={(v) => void setDraft({ effort: v })}
-                  ariaLabel={t("agent_chat.pick_effort")}
-                  fallbackLabel={effortLabel(draft.effort, t)}
-                  disabled={Boolean(locks?.effort)}
-                  testId="composer-effort"
-                  triggerHint={false}
-                  panelMinWidth={220}
-                  className={cn(COMPOSER_CONTROL_CLASS, "pl-1.5 text-muted-foreground")}
-                />
-              </span>
-            )}
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              className="sr-only"
-              tabIndex={-1}
-              onChange={(event) => {
-                const picked = Array.from(event.currentTarget.files ?? []);
-                event.currentTarget.value = "";
-                if (picked.length > 0) files.attachFiles(picked);
-              }}
-            />
-            {!voiceMode.live && (
-              <DictationButton
-                dictating={dictating}
-                transcribing={transcribingDictation}
-                sendQueued={dictationSendQueued}
-                onToggle={toggleDictation}
-                disabled={!connected || micHeld}
-                startLabel={t("chats_view.dictation_start")}
-                stopLabel={t("chats_view.dictation_stop")}
-                shape="round"
-                idleClassName="h-9 w-9 [&>svg]:h-[18px] [&>svg]:w-[18px]"
+          <div className="composer-chat-bar" data-testid="composer-row">
+            <div className="composer-chat-lead">
+              <ComposerAddMenu
+                key={activeSessionId ?? "new"}
+                compact
+                anchorRef={cardRef}
+                provider={draft.provider}
+                model={draft.model}
+                cwd={draft.cwd}
+                stance={draft.permissionMode}
+                selected={selectedTools}
+                onChange={setSelectedTools}
+                onInsert={(row) => fieldRef.current?.insertChip(row)}
+                onAttach={() => fileInputRef.current?.click()}
+                onFolder={() => void onPickFolder()}
+                onConnect={(row) =>
+                  setActiveSection(
+                    row.category === "mcp" ? "mcps" : row.category === "skills" ? "skills" : "plugins",
+                  )
+                }
+                nodeType={nodeType}
+                onNodeType={(type) => {
+                  setNodeType(type);
+                  fieldRef.current?.focus();
+                }}
+                disabled={!connected || busy}
               />
-            )}
-            {/* One round action, last in the row: Send while there is a draft,
-                Start Call when idle. While a call runs, the docked call card
-                directly above the composer carries the call controls so nothing
-                is duplicated here. */}
-            {hasDraft ? (
-              <button
-                type="button"
-                onClick={() => (awaitingDictation ? stopDictationAndSend() : void onSend())}
-                disabled={!canSend && !canFinishDictation}
-                aria-label={t("agent_chat.send")}
-                title={t("agent_chat.send")}
-                data-testid="composer-send"
-                className={cn(
-                  ROUND_ACTION_CLASS,
-                  canSend || canFinishDictation
-                    ? "bg-foreground text-background hover:bg-foreground/85"
-                    : "bg-secondary text-faint-foreground",
+              {/* Who answers and how hard it thinks read as one phrase:
+                  "Opus 5.5 · High". Each half opens its own menu. */}
+              <div className="composer-chat-brain" data-testid="composer-brain">
+                <ComposerBrainPicker
+                  value={brainValue(draft.provider, draft.model)}
+                  groups={brainGroups}
+                  sections={brainSections}
+                  currentSection={draft.provider}
+                  onBrowse={(id) => void loadModels(id)}
+                  onChange={(v) => {
+                    const [nextProvider, nextModel] = splitBrainValue(v);
+                    void setDraft(
+                      nextProvider !== draft.provider ? { provider: nextProvider, model: nextModel } : { model: nextModel },
+                    );
+                  }}
+                  ariaLabel={t("agent_chat.pick_model")}
+                  fallbackLabel={
+                    catalogError
+                      ? t("agent_chat.catalog_unavailable")
+                      : provider
+                        ? draft.model || provider.label
+                        : t("agent_chat.pick_provider")
+                  }
+                  searchPlaceholder={t("agent_chat.search_models")}
+                  triggerPrefix={provider ? providerIcon(provider) : undefined}
+                  disabled={!catalog || (Boolean(locks?.provider) && Boolean(locks?.model))}
+                  title={locks?.model ?? locks?.provider}
+                  chevron={!showEffort}
+                  className="min-w-0 max-w-[220px]"
+                  onLocalModelReady={(model) => {
+                    // The new download is not in the catalog yet: read it again.
+                    void setDraft({ provider: "ollama", model });
+                    void loadCatalog();
+                  }}
+                />
+                {showEffort && (
+                  <span className="-ml-1.5 inline-flex shrink-0" title={locks?.effort}>
+                    <Combobox
+                      value={draft.effort}
+                      groups={effortMenuGroups}
+                      onChange={(v) => void setDraft({ effort: v })}
+                      ariaLabel={t("agent_chat.pick_effort")}
+                      fallbackLabel={effortLabel(draft.effort, t)}
+                      disabled={Boolean(locks?.effort)}
+                      testId="composer-effort"
+                      triggerHint={false}
+                      panelMinWidth={220}
+                      className={cn(COMPOSER_CONTROL_CLASS, "pl-1.5 text-muted-foreground")}
+                    />
+                  </span>
                 )}
-              >
-                <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2.5} />
-              </button>
-            ) : !voiceMode.live ? (
-              <button
-                type="button"
-                onClick={voiceMode.enter}
-                // The pointer on its way to the button is the earliest moment
-                // to warm the call (imports, transport, TTS/STT); issue #154.
-                onPointerEnter={() => warmVoiceCall()}
-                onFocus={() => warmVoiceCall()}
-                disabled={voiceMode.busy}
-                aria-label={t("assistant_chat.voice_enter")}
-                title={fill(t("assistant_chat.voice_enter_hint"), { name: assistantName })}
-                data-testid="composer-voice-mode"
-                className={cn(ROUND_ACTION_CLASS, "bg-foreground text-background hover:bg-foreground/85 disabled:opacity-60")}
-              >
-                <AudioLines className="h-[18px] w-[18px]" />
-              </button>
-            ) : null}
+              </div>
+            </div>
+            <div className="composer-chat-trail">
+              {/* What the assistant may do: stance glyph, label and chevron. */}
+              {provider && permissionModes.length > 0 && (
+                <span
+                  title={locks?.permissionMode ?? [permissionLabel, permissionDescription].filter(Boolean).join(" — ")}
+                  className="inline-flex min-w-0 shrink-0"
+                >
+                  <Combobox
+                    value={permissionValue}
+                    groups={permissionMenuGroups}
+                    onChange={(v) => void setDraft({ permissionMode: v })}
+                    ariaLabel={permissionLabel ? `${t("agent_chat.pick_permission")}: ${permissionLabel}` : t("agent_chat.pick_permission")}
+                    fallbackLabel={t("agent_chat.pick_permission")}
+                    disabled={Boolean(locks?.permissionMode)}
+                    testId="composer-permission"
+                    triggerHint={false}
+                    panelMinWidth={320}
+                    className={cn(COMPOSER_CONTROL_CLASS, "max-w-[196px] text-muted-foreground")}
+                  />
+                </span>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="sr-only"
+                tabIndex={-1}
+                onChange={(event) => {
+                  const picked = Array.from(event.currentTarget.files ?? []);
+                  event.currentTarget.value = "";
+                  if (picked.length > 0) files.attachFiles(picked);
+                }}
+              />
+              {!voiceMode.live && (
+                <DictationButton
+                  dictating={dictating}
+                  transcribing={transcribingDictation}
+                  sendQueued={dictationSendQueued}
+                  onToggle={toggleDictation}
+                  disabled={!connected || micHeld}
+                  startLabel={t("chats_view.dictation_start")}
+                  stopLabel={t("chats_view.dictation_stop")}
+                  shape="round"
+                  idleClassName="h-8 w-8 [&>svg]:h-4 [&>svg]:w-4"
+                />
+              )}
+              {/* One round action, last in the row: Send while there is a draft,
+                  Start Call when idle. While a call runs, the docked call card
+                  directly above the composer carries the call controls so nothing
+                  is duplicated here. */}
+              {hasDraft ? (
+                <button
+                  type="button"
+                  onClick={() => (awaitingDictation ? stopDictationAndSend() : void onSend())}
+                  disabled={!canSend && !canFinishDictation}
+                  aria-label={t("agent_chat.send")}
+                  title={t("agent_chat.send")}
+                  data-testid="composer-send"
+                  className={cn(
+                    ROUND_ACTION_CLASS,
+                    canSend || canFinishDictation
+                      ? "bg-foreground text-background hover:bg-foreground/85"
+                      : "bg-secondary text-faint-foreground",
+                  )}
+                >
+                  <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
+                </button>
+              ) : !voiceMode.live ? (
+                <button
+                  type="button"
+                  onClick={voiceMode.enter}
+                  // The pointer on its way to the button is the earliest moment
+                  // to warm the call (imports, transport, TTS/STT); issue #154.
+                  onPointerEnter={() => warmVoiceCall()}
+                  onFocus={() => warmVoiceCall()}
+                  disabled={voiceMode.busy}
+                  aria-label={t("assistant_chat.voice_enter")}
+                  title={fill(t("assistant_chat.voice_enter_hint"), { name: assistantName })}
+                  data-testid="composer-voice-mode"
+                  className={cn(ROUND_ACTION_CLASS, "bg-foreground text-background hover:bg-foreground/85 disabled:opacity-60")}
+                >
+                  <AudioLines className="h-4 w-4" />
+                </button>
+              ) : null}
+            </div>
           </div>
+          {hasNotices && <div className="flex flex-col gap-1 px-3 pb-2.5">{notices}</div>}
         </div>
       ) : (
       <>
@@ -1238,59 +1290,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
       </div>
       </>
       )}
-      {backendOutdated && (
-        <div
-          className="flex items-center gap-2 px-1 text-xs text-muted-foreground"
-          data-testid="composer-backend-outdated"
-          role="status"
-        >
-          <span>{t("agent_chat.backend_outdated")}</span>
-          <button
-            type="button"
-            onClick={() => void onRestart()}
-            disabled={restarting}
-            className="font-medium text-primary hover:underline disabled:opacity-60"
-          >
-            {t("agent_chat.restart_now")}
-          </button>
-        </div>
-      )}
-      {provider && !provider.connected && (
-        <div
-          className="flex items-center gap-2 px-1 text-xs text-muted-foreground"
-          data-testid="composer-connect-hint"
-        >
-          <span>
-            {fill(
-              provider.cli_installed === false
-                ? t("agent_chat.hint_not_installed")
-                : t("agent_chat.hint_connect"),
-              { provider: provider.label },
-            )}
-          </span>
-          <button
-            type="button"
-            onClick={() => setActiveSection("apikeys")}
-            className="font-medium text-primary hover:underline"
-          >
-            {t("agent_chat.open_api_keys")}
-          </button>
-        </div>
-      )}
-      {attachError && (
-        <div
-          className="px-1 text-xs text-destructive"
-          role="alert"
-          data-testid="composer-attach-error"
-        >
-          {attachError}
-        </div>
-      )}
-      {lastError && (
-        <div className="px-1 text-xs text-destructive" role="alert" data-testid="composer-error">
-          {lastError}
-        </div>
-      )}
+      {!minimal && notices}
     </div>
   );
 }
@@ -1419,9 +1419,9 @@ export function shortModelLabel(label: string, providerLabel: string): string {
   return rest || label;
 }
 
-/** The front page's one round action — voice mode, Send or Stop. */
+/** The front page's one round action — voice mode or Send. */
 const ROUND_ACTION_CLASS =
-  "ml-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors";
+  "ml-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors";
 
 const BRAIN_SEP ="\u0001";
 
