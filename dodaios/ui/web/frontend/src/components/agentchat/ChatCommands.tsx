@@ -25,7 +25,7 @@ function atWork(timeline: Timeline): boolean {
 export function useChatCommands({ value, setValue, onModel, onClear, agentId = "jarvis", attachments = [], attachmentsBusy = false, onAttachmentsSent }: Options) {
   const t = useT();
   const localeValue = t("slash.locale");
-  const locale = ["en", "de", "es", "pt"].includes(localeValue) ? localeValue : "en";
+  const locale = ["en", "de", "es", "pt", "zh"].includes(localeValue) ? localeValue : "en";
   const store = useAgentChatApi();
   const sid = useAgentChat((s) => s.activeSessionId);
   const surface = useAgentChat((s) => s.surface);

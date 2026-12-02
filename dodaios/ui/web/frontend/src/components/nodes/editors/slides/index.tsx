@@ -1330,7 +1330,7 @@ export default function SlidesEditor({ node, initial, startAt, onDone }: NodeEdi
                   role="status"
                   data-testid="slides-agent-slide"
                 >
-                  {fill(L("live.working_on"), { name: authorName(liveAuthor, assistantName), n: agentSlide + 1 })}
+                  {fill(L("live.working_on"), { author: authorName(liveAuthor, assistantName), n: agentSlide + 1 })}
                 </div>
               )}
               <CanvasArea zoom={zoom}>

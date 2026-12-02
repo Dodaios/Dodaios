@@ -18,7 +18,7 @@
  * its own setting, distinct from the UI and the reply language:
  *   useSttLanguage(), setSttLanguage("auto" | "en" | "de" | "es")
  */
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { create } from "zustand";
 import enJson from "./locales/en.json";
 import { useEventStore } from "@/store/events";
@@ -45,8 +45,22 @@ const UI_LANGUAGE_ENDPOINT = "/api/settings/ui-language";
 const STT_LANGUAGE_ENDPOINT = "/api/settings/stt-language";
 const REPLY_VALUES: readonly ReplyLanguage[] = ["auto", "en", "de", "es", "pt"];
 
+export function normalizeUiLanguage(v: unknown): UiLanguage | null {
+  if (typeof v !== "string") return null;
+  const primary = v.trim().toLowerCase().replace(/_/g, "-").split("-", 1)[0];
+  return isUiLanguage(primary) ? primary : null;
+}
+
 export function isUiLanguage(v: unknown): v is UiLanguage {
   return v === "en" || v === "de" || v === "es" || v === "zh" || v === "pt";
+}
+
+function normalizeReplyLanguage(v: unknown): ReplyLanguage | null {
+  if (typeof v !== "string") return null;
+  const raw = v.trim().toLowerCase();
+  if (raw === "auto") return "auto";
+  const primary = raw.replace(/_/g, "-").split("-", 1)[0];
+  return isReplyLanguage(primary) ? primary : null;
 }
 
 function isReplyLanguage(v: unknown): v is ReplyLanguage {
@@ -139,14 +153,26 @@ const VOICE_LOCALES = import.meta.glob("./locales/voice/*.json");
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function mergeDeep(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...target };
   for (const [key, value] of Object.entries(source)) {
     if (UNSAFE_KEYS.has(key)) continue;
-    const prev = Object.prototype.hasOwnProperty.call(target, key) ? target[key] : undefined;
-    if (value && typeof value === "object" && !Array.isArray(value) && prev && typeof prev === "object") {
-      mergeDeep(prev as Record<string, unknown>, value as Record<string, unknown>);
-    } else target[key] = value;
+    const prev = Object.prototype.hasOwnProperty.call(out, key) ? out[key] : undefined;
+    if (
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      prev &&
+      typeof prev === "object" &&
+      !Array.isArray(prev)
+    ) {
+      out[key] = mergeDeep(prev as Record<string, unknown>, value as Record<string, unknown>);
+    } else if (value && typeof value === "object" && !Array.isArray(value)) {
+      out[key] = mergeDeep({}, value as Record<string, unknown>);
+    } else {
+      out[key] = value;
+    }
   }
-  return target;
+  return out;
 }
 
 /** Every file of one language in a chunk that is split by area (`<area>.<lang>.json`), merged. */
@@ -314,15 +340,22 @@ export function loadLocaleChunk(chunk: LocaleChunk): Promise<void> {
   const pending = CHUNK_PROMISES[chunk];
   if (pending) return pending;
   const loaders = CHUNK_LOADERS[chunk];
+  const langs = Object.keys(loaders) as UiLanguage[];
   const promise = Promise.all(
-    (Object.keys(loaders) as UiLanguage[]).map(async (lang) => {
-      EXTRA[lang].push(unwrapModule(await loaders[lang]()));
-    }),
-  ).then(() => {
-    LOADED_CHUNKS.add(chunk);
-    // Bump the revision so every `useT` consumer re-renders with the strings.
-    useI18nStore.setState((state) => ({ chunkRevision: state.chunkRevision + 1 }));
-  });
+    langs.map(async (lang) => [lang, unwrapModule(await loaders[lang]())] as const),
+  )
+    .then((entries) => {
+      for (const [lang, dict] of entries) {
+        EXTRA[lang].push(dict);
+      }
+      LOADED_CHUNKS.add(chunk);
+      // Bump the revision so every `useT` consumer re-renders with the strings.
+      useI18nStore.setState((state) => ({ chunkRevision: state.chunkRevision + 1 }));
+    })
+    .catch((error: unknown) => {
+      delete CHUNK_PROMISES[chunk];
+      throw error;
+    });
   CHUNK_PROMISES[chunk] = promise;
   return promise;
 }
@@ -340,7 +373,9 @@ const LOADED_CHUNKS = new Set<LocaleChunk>();
 export function useLocaleChunk(chunk: LocaleChunk): boolean {
   const revision = useI18nStore((s) => s.chunkRevision);
   useEffect(() => {
-    void loadLocaleChunk(chunk);
+    void loadLocaleChunk(chunk).catch((error: unknown) => {
+      console.warn(`Locale chunk "${chunk}" could not be loaded`, error);
+    });
   }, [chunk]);
   // `revision` is read so the hook re-evaluates when any chunk lands.
   void revision;
@@ -351,10 +386,16 @@ const UI_KEY = "jarvis.ui.language";
 const REPLY_KEY = "jarvis.reply.language";
 const STT_KEY = "jarvis.stt.language";
 
+// Monotonic epochs incremented on every local write so a slow, in-flight
+// hydrate GET can never overwrite a newer user click.
+let uiWriteEpoch = 0;
+let replyWriteEpoch = 0;
+let sttWriteEpoch = 0;
+
 function readUi(): UiLanguage {
   try {
-    const raw = localStorage.getItem(UI_KEY);
-    if (isUiLanguage(raw)) return raw;
+    const norm = normalizeUiLanguage(localStorage.getItem(UI_KEY));
+    if (norm) return norm;
   } catch {
     /* SSR / private mode */
   }
@@ -363,8 +404,8 @@ function readUi(): UiLanguage {
 
 function readReply(): ReplyLanguage {
   try {
-    const raw = localStorage.getItem(REPLY_KEY);
-    if (isReplyLanguage(raw)) return raw;
+    const norm = normalizeReplyLanguage(localStorage.getItem(REPLY_KEY));
+    if (norm) return norm;
   } catch {
     /* ignore */
   }
@@ -407,12 +448,15 @@ function pushReply(lang: ReplyLanguage): void {
  * app mount. On failure the localStorage value (already in the store) stands.
  */
 export async function hydrateReplyLanguage(): Promise<void> {
+  const epoch = replyWriteEpoch;
   try {
     const res = await fetch(REPLY_LANGUAGE_ENDPOINT);
-    if (!res.ok) return;
+    if (!res.ok || epoch !== replyWriteEpoch) return;
     const body = (await res.json()) as { language?: unknown };
-    if (isReplyLanguage(body.language)) {
-      useI18nStore.getState().setReply(body.language, { push: false });
+    if (epoch !== replyWriteEpoch) return;
+    const norm = normalizeReplyLanguage(body.language);
+    if (norm) {
+      useI18nStore.getState().setReply(norm, { push: false });
     }
   } catch {
     /* keep the local value */
@@ -449,6 +493,7 @@ function pushStt(lang: SttLanguage): void {
  * (AP-4) the first time one is added.
  */
 export async function hydrateSttLanguage(): Promise<void> {
+  const epoch = sttWriteEpoch;
   try {
     const res = await fetch(STT_LANGUAGE_ENDPOINT);
     if (!res.ok) return;
@@ -457,6 +502,7 @@ export async function hydrateSttLanguage(): Promise<void> {
       const options = body.options.filter(isSttLanguage);
       if (options.length) useI18nStore.getState().setSttOptions(options);
     }
+    if (epoch !== sttWriteEpoch) return;
     if (isSttLanguage(body.language)) {
       useI18nStore.getState().setStt(body.language, { push: false });
     }
@@ -490,12 +536,15 @@ function pushUi(lang: UiLanguage): void {
  * shows up). Called on mount and when a ConfigReloaded for ui.language arrives.
  */
 export async function hydrateUiLanguage(): Promise<void> {
+  const epoch = uiWriteEpoch;
   try {
     const res = await fetch(UI_LANGUAGE_ENDPOINT);
-    if (!res.ok) return;
+    if (!res.ok || epoch !== uiWriteEpoch) return;
     const body = (await res.json()) as { language?: unknown };
-    if (isUiLanguage(body.language)) {
-      useI18nStore.getState().setUi(body.language, { push: false });
+    if (epoch !== uiWriteEpoch) return;
+    const norm = normalizeUiLanguage(body.language);
+    if (norm) {
+      useI18nStore.getState().setUi(norm, { push: false });
     }
   } catch {
     /* keep the local value */
@@ -538,6 +587,9 @@ export const useI18nStore = create<I18nState>((set) => ({
   chunkRevision: 0,
   setSttOptions: (options) => set({ sttOptions: options }),
   setUi: (lang, opts) => {
+    if (opts?.push !== false) {
+      uiWriteEpoch += 1;
+    }
     try {
       localStorage.setItem(UI_KEY, lang);
     } catch {
@@ -555,6 +607,9 @@ export const useI18nStore = create<I18nState>((set) => ({
     }
   },
   setReply: (lang, opts) => {
+    if (opts?.push !== false) {
+      replyWriteEpoch += 1;
+    }
     try {
       localStorage.setItem(REPLY_KEY, lang);
     } catch {
@@ -568,6 +623,9 @@ export const useI18nStore = create<I18nState>((set) => ({
     }
   },
   setStt: (lang, opts) => {
+    if (opts?.push !== false) {
+      sttWriteEpoch += 1;
+    }
     try {
       localStorage.setItem(STT_KEY, lang);
     } catch {
@@ -591,7 +649,7 @@ function resolve(lang: UiLanguage, key: string): string {
   const tryLookup = (root: Record<string, unknown>): string | null => {
     let cur: unknown = root;
     for (const p of parts) {
-      if (cur && typeof cur === "object" && p in (cur as Record<string, unknown>)) {
+      if (cur && typeof cur === "object" && Object.prototype.hasOwnProperty.call(cur, p)) {
         cur = (cur as Record<string, unknown>)[p];
       } else {
         return null;
@@ -625,7 +683,9 @@ const NAME_TOKEN = /\{name\}/g;
 
 export function interpolateName(text: string, name: string): string {
   if (!name || !text.includes("{name}")) return text;
-  return text.replace(NAME_TOKEN, name);
+  // Function replacer avoids String.prototype.replace interpreting `$&`, `$1`, `$$`
+  // inside a user-chosen assistant name.
+  return text.replace(NAME_TOKEN, () => name);
 }
 
 /**
@@ -654,21 +714,33 @@ export function translate(key: string): string {
  */
 export function fill(template: string, vars: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (match, key: string) =>
-    key in vars ? String(vars[key]) : match,
+    Object.prototype.hasOwnProperty.call(vars, key) && vars[key] !== undefined
+      ? String(vars[key])
+      : match,
   );
 }
 
-applyDocumentLanguage(useI18nStore.getState().ui);
+const initialUi = useI18nStore.getState().ui;
+applyDocumentLanguage(initialUi);
+if (initialUi !== "en") {
+  void loadUiLocale(initialUi).catch(() => undefined);
+}
 
 export function useT(): (key: string) => string {
   const lang = useI18nStore((s) => s.ui);
   // Re-render when a lazy locale chunk lands, so keys turn into strings.
-  useI18nStore((s) => s.chunkRevision);
+  const chunkRevision = useI18nStore((s) => s.chunkRevision);
   // Reactive: every t() consumer re-renders when the assistant name changes,
   // so a Settings rename live-updates the whole UI. Selector-scoped, so other
   // store mutations (voiceState, transcript, …) do NOT trigger a re-render.
   const assistantName = useEventStore((s) => s.assistantName);
-  return (key: string) => interpolateName(resolve(lang, key), assistantName);
+  return useCallback(
+    (key: string) => {
+      void chunkRevision;
+      return interpolateName(resolve(lang, key), assistantName);
+    },
+    [lang, chunkRevision, assistantName],
+  );
 }
 
 export function useUiLanguage(): UiLanguage {
