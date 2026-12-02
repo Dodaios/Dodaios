@@ -1,10 +1,11 @@
 """No package below ``dodaios.ui`` reaches the provider catalogue through the UI layer.
 
-The catalogue lives in ``dodaios.providers``. Code outside ``dodaios/ui`` imports it from
-there: reading ``dodaios.ui.web.provider_spec`` (or the lazy ``dodaios.ui.PROVIDERS``) from
-below would tie the layer back to the UI. Every import form counts, at module level, inside
-a function and under ``TYPE_CHECKING``, absolute or relative, and a file that cannot be read
-or parsed fails the test instead of being skipped. There is no list of allowed sites.
+The catalogue and its company grouping live in ``dodaios.providers``. Code outside
+``dodaios/ui`` imports them from there: reading ``dodaios.ui.web.provider_spec``,
+``dodaios.ui.web.provider_families`` (or the lazy ``dodaios.ui.PROVIDERS``) from below would
+tie the layer back to the UI. Every import form counts, at module level, inside a function
+and under ``TYPE_CHECKING``, absolute or relative, and a file that cannot be read or parsed
+fails the test instead of being skipped. There is no list of allowed sites.
 """
 
 from __future__ import annotations
@@ -16,7 +17,8 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[3]
 
-SPEC = "dodaios.ui.web.provider_spec"
+SHIMS = ("provider_spec", "provider_families")
+SPECS = tuple(f"dodaios.ui.web.{name}" for name in SHIMS)
 WEB = "dodaios.ui.web"
 UI = "dodaios.ui"
 
@@ -40,20 +42,24 @@ def _absolute(node: ast.ImportFrom, module: str, is_package: bool) -> str:
     return ".".join(base + ([node.module] if node.module else []))
 
 
+def _is_shim(name: str) -> bool:
+    return any(name == spec or name.startswith(spec + ".") for spec in SPECS)
+
+
 def _hits(tree: ast.AST, module: str, is_package: bool) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name == SPEC or alias.name.startswith(SPEC + "."):
+                if _is_shim(alias.name):
                     found.append((node.lineno, f"import {alias.name}"))
         elif isinstance(node, ast.ImportFrom):
             source = _absolute(node, module, is_package)
             names = [a.name for a in node.names]
-            if source == SPEC or source.startswith(SPEC + "."):
+            if _is_shim(source):
                 found.append((node.lineno, f"from {source} import {', '.join(names)}"))
-            elif source == WEB and "provider_spec" in names:
-                found.append((node.lineno, f"from {source} import provider_spec"))
+            elif source == WEB and any(name in SHIMS for name in names):
+                found.append((node.lineno, f"from {source} import {', '.join(names)}"))
             elif source == UI and ("PROVIDERS" in names or "provider_spec" in names):
                 found.append((node.lineno, f"from {source} import {', '.join(names)}"))
             elif source in (UI, WEB) and "*" in names:
@@ -66,7 +72,7 @@ def _hits(tree: ast.AST, module: str, is_package: bool) -> list[tuple[int, str]]
                 name in ("import_module", "__import__")
                 and isinstance(first, ast.Constant)
                 and isinstance(first.value, str)
-                and (first.value == SPEC or first.value.startswith(SPEC + "."))
+                and _is_shim(first.value)
             ):
                 found.append((node.lineno, f"{name}({first.value!r})"))
     return found
@@ -183,6 +189,21 @@ _FORMS: list[tuple[str, str, str]] = [
         "from dodaios.ui.web.provider_spec import PROVIDERS\n",
         "from dodaios.ui.web.provider_spec",
     ),
+    (
+        "self_build/x.py",
+        "def f():\n    from dodaios.ui.web.provider_families import family_of\n",
+        "from dodaios.ui.web.provider_families",
+    ),
+    (
+        "brain/x.py",
+        "from dodaios.ui.web import provider_families\n",
+        "from dodaios.ui.web import provider_families",
+    ),
+    (
+        "brain/x.py",
+        "from ..ui.web.provider_families import build_families\n",
+        "from dodaios.ui.web.provider_families",
+    ),
 ]
 
 
@@ -209,6 +230,7 @@ def test_the_catalogue_package_and_other_ui_imports_are_not_a_hit(tmp_path: Path
             "brain/ok.py": (
                 "from dodaios.providers.catalog import PROVIDERS\n"
                 "from dodaios.providers import catalog\n"
+                "from dodaios.providers.families import family_of\n"
                 "from dodaios.ui.web import launcher\n"
                 "from dodaios.ui import icon_utils\n"
                 "text = 'dodaios.ui.web.provider_spec in a sentence'\n"

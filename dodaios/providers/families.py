@@ -30,7 +30,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from dodaios.core import config as cfg_mod
-
 from dodaios.providers.catalog import PROVIDERS, ProviderSpec, get_spec, provider_billing
 
 # Which company issues each subscription login. Keyed by auth mode, never by a
