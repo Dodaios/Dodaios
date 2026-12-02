@@ -801,7 +801,9 @@ export function createAgentChatStore(
         const revision = selectionRevision;
         const sessionId = get().activeSessionId;
         try {
-          if (surface === "jarvis" && !sessionId) await selectionWrite;
+          // Wait for a pick still on its way, not for its outcome: a refused
+          // one already said so in `lastError`.
+          if (surface === "jarvis" && !sessionId) await selectionWrite.catch(() => undefined);
           const [raw, connections] = await Promise.all([
             fetchAgentChatCatalog(surface, { sessionId: sessionId ?? undefined, cwd: get().draft.cwd || undefined }),
             fetchAgentConnections().catch(() => [] as AgentConnectionRow[]),
@@ -1099,6 +1101,10 @@ export function createAgentChatStore(
           // The mode the pill shows. One the ladder no longer offers (an old
           // thread's acceptEdits) would be refused by the session route.
           const back = planReturnMode(st.draft, st.providerById(st.draft.provider));
+          // Before the catalog has arrived there is no ladder to read and no
+          // pick to go back to: an empty mode would be refused as well, so
+          // Plan stays on until the ladder is known.
+          if (!back) return;
           await st.setDraft({ permissionMode: back });
         }
       },
@@ -1249,7 +1255,10 @@ export function createAgentChatStore(
         // shares an unfinished session creation and reaches the server in order.
         const submission = previous.catch(() => undefined).then(async () => {
         try {
-          await selectionWrite;
+          // A pick still on its way lands first. One the server refused was
+          // already reported and must not fail this message too: it used to
+          // fail every send after it with the same error, until a reload.
+          await selectionWrite.catch(() => undefined);
           if (!lane.sessionId) {
             const d = st.draft;
             const session = await createAgentChatSession({

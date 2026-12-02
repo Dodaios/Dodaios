@@ -612,10 +612,13 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   const planOn = draft.permissionMode === "plan";
   // The front page has no Plan switch (maintainer, 2026-10-05): a chat left
   // in Plan from before would stay read-only with nothing on screen saying
-  // so, so it returns to the stance Build would use.
+  // so, so it returns to the stance Build would use. Only once the seat's
+  // ladder has arrived: before it, the mode to go back to is a guess the
+  // session route refuses (#2103).
+  const ladderKnown = permissionModes.length > 0;
   useEffect(() => {
-    if (minimal && planOn && !locks?.permissionMode) void setPlan(false);
-  }, [minimal, planOn, locks?.permissionMode, setPlan]);
+    if (minimal && planOn && ladderKnown && !locks?.permissionMode) void setPlan(false);
+  }, [minimal, planOn, ladderKnown, locks?.permissionMode, setPlan]);
   // Every mode wears its stance's glyph (permissionIcons.ts) in the list and,
   // once picked, on the pill — the Combobox draws the selected option's icon
   // on its trigger, so the column's shield below only shows for a pick the

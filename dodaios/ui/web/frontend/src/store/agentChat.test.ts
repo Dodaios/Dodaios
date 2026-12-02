@@ -1082,4 +1082,48 @@ describe("the mode Build returns to", () => {
     store.getState().ingest(chatEvent(2, "session_updated", { permission_mode: "default" }));
     expect(store.getState().draft).toMatchObject({ permissionMode: "default", buildMode: "default" });
   });
+
+  it("keeps Plan on rather than sending an empty mode while the ladder is unknown", async () => {
+    // #2103: the front page left Plan before its catalog arrived, sent "" and
+    // the session route refused it with "permission_mode must be one of ...".
+    const row = { ...session("p4", "jarvis"), permission_mode: "plan" };
+    const { store, patches } = openThread(row);
+    store.setState({ catalog: null, draft: { ...draft, permissionMode: "plan", buildMode: "" } });
+
+    await store.getState().setPlan(false);
+
+    expect(patches).toEqual([]);
+    expect(store.getState().draft.permissionMode).toBe("plan");
+  });
+
+  it("sends the next message after the server refused a pick on the front page", async () => {
+    // #2103: a refused PATCH stayed in the pick queue and failed every later
+    // message with its error, so the chat could not be used until a reload.
+    const lead = { ...session("lead", "jarvis"), permission_mode: "ask" };
+    const sent: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "PATCH") {
+          return new Response(JSON.stringify({ detail: "permission_mode must be one of ask, accept-edits, plan, bypass" }), { status: 400 });
+        }
+        if (url.endsWith("/messages")) {
+          sent.push(url);
+          return new Response(JSON.stringify({ turn_id: "t1" }), { status: 200 });
+        }
+        return new Response(JSON.stringify(lead), { status: 200 });
+      }),
+    );
+    const store = createAgentChatStore("jarvis", "refused-pick");
+    store.setState({ activeSessionId: lead.session_id, activeSession: lead, sessions: [lead] });
+
+    await store.getState().setDraft({ permissionMode: "default" });
+    expect(store.getState().lastError).toContain("permission_mode must be one of");
+
+    await store.getState().send("hello");
+
+    expect(sent).toHaveLength(1);
+    store.getState().disconnect();
+  });
 });
