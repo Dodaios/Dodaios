@@ -43,13 +43,14 @@ describe("CallWindow (docked voice call card)", () => {
     expect(screen.queryByTestId("call-window")).toBeNull();
   });
 
-  it("opens with the fluid aurora, timer, and header controls as soon as a call connects", () => {
+  it("opens cleanly with timer and header controls as soon as a call connects, without background glow", () => {
     useEventStore.setState({ voiceState: "connecting" });
     render(<CallWindow />);
     const call = screen.getByTestId("call-window");
     expect(within(call).getByTestId("call-speaker-name").textContent).toBe("Dodaios");
     expect(within(call).getByTestId("call-timer").textContent).toBe("0:00");
-    expect(within(call).getByTestId("call-aurora")).toBeTruthy();
+    expect(within(call).queryByTestId("call-aurora")).toBeNull();
+    expect(within(call).queryByTestId("voice-glow")).toBeNull();
     expect(within(call).getByTestId("call-waiting")).toBeTruthy();
     expect(within(call).queryByTestId("call-transcript")).toBeNull();
     for (const id of ["call-settings", "call-mute", "call-speaker", "call-hang-up"]) {

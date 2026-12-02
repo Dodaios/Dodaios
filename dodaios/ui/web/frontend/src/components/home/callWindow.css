@@ -1,66 +1,24 @@
-/* Cool executive four-tone aurora palette for the docked voice call console:
-   electric sapphire, deep indigo, arctic cyan, and luminous seafoam mint-teal.
-   Tuned separately for light and dark surfaces so the glow reads as depth
-   on charcoal and a clean atmospheric wash on paper. */
-:root {
-  --call-aurora-sapphire-rgb: 37 99 235;
-  --call-aurora-indigo-rgb: 79 70 229;
-  --call-aurora-cyan-rgb: 14 165 233;
-  --call-aurora-mint-rgb: 20 184 166;
-  --call-accent-rgb: 37 99 235;
-  --call-glass-alpha: 0.88;
-  --call-composer-glass-alpha: 0.92;
-  --call-rim-highlight-alpha: 0.14;
-  --call-composer-shadow-alpha: 0.12;
-}
-
-.dark {
-  --call-aurora-sapphire-rgb: 59 130 246;
-  --call-aurora-indigo-rgb: 99 102 241;
-  --call-aurora-cyan-rgb: 56 189 248;
-  --call-aurora-mint-rgb: 45 212 191;
-  --call-accent-rgb: 96 165 250;
-  --call-glass-alpha: 0.72;
-  --call-composer-glass-alpha: 0.82;
-  --call-rim-highlight-alpha: 0.18;
-  --call-composer-shadow-alpha: 0.24;
-}
-
 /* The dock holds the in-flow call card cleanly above the composer so the
-   conversation scroll area shrinks above it and messages are never overlapped.
-   The WebGL CallAurora sits behind the entire dock and extends beyond its
-   left and right edges, spilling luminous liquid wings into the room. */
+   conversation scroll area shrinks above it and messages are never overlapped. */
 .call-dock {
   position: relative;
-  isolation: isolate;
 }
 
-.call-dock-aurora {
-  position: absolute;
-  inset: -44px -120px -24px;
-  z-index: 0;
-  overflow: visible;
-}
-
-/* The docked call card: neutral matte-glass surface so the fluid aurora
-   behind the dock glows softly up through the lower card and across the seam
-   without any coloured wireframe border. */
+/* The docked call card: crisp matte surface with a subtle neutral border,
+   free of background glows or coloured shadows. */
 .call-window {
   position: relative;
   z-index: 10;
   width: 100%;
   height: clamp(200px, 31vh, 300px);
   min-height: 196px;
-  background-color: hsl(var(--card) / var(--call-glass-alpha));
-  border: 1px solid hsl(var(--border) / 0.85);
-  box-shadow: 0 1px 0 inset rgb(var(--sheen-rgb) / 0.06);
+  border: 1px solid hsl(var(--border));
   transform-origin: 50% 100%;
   animation: call-window-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 /* When docked directly over the composer, inset the call card slightly and
-   tuck its bottom edge behind the composer's top rim so both read as one
-   seamless studio console bathed in the shared liquid aurora. */
+   tuck its bottom edge cleanly behind the composer's top rim. */
 .call-dock[data-has-composer="true"] .call-window {
   width: calc(100% - 20px);
   margin-inline: auto;
@@ -70,6 +28,12 @@
   border-radius: 16px 16px 0 0;
 }
 
+.call-dock[data-call-active="true"] .composer-pill,
+.call-dock[data-call-active="true"] .composer-chat-card {
+  position: relative;
+  z-index: 20;
+}
+
 .call-window[data-state="ringing"],
 .call-window[data-state="failed"] {
   height: auto;
@@ -77,27 +41,8 @@
   max-height: min(300px, calc(100vh - 20rem));
 }
 
-/* While a call is active, give the composer shell frosted translucency so the
-   fluid aurora behind the seam catches cleanly across its upper edge. */
-.call-dock[data-call-active="true"] .composer-pill {
-  position: relative;
-  z-index: 20;
-  background-color: hsl(var(--card) / var(--call-composer-glass-alpha));
-  -webkit-backdrop-filter: blur(20px);
-  backdrop-filter: blur(20px);
-  border-color: hsl(var(--border-strong) / 0.8);
-  box-shadow:
-    0 1px 0 inset rgb(var(--call-aurora-cyan-rgb) / var(--call-rim-highlight-alpha)),
-    0 10px 32px -14px rgb(var(--call-aurora-sapphire-rgb) / var(--call-composer-shadow-alpha));
-}
-
-.call-dock[data-call-active="true"] .composer-chat-card {
-  background-color: hsl(var(--card) / var(--call-composer-glass-alpha));
-  border-color: hsl(var(--border-strong) / 0.7);
-}
-
 .call-accent-ink {
-  color: rgb(var(--call-accent-rgb));
+  color: hsl(var(--accent));
 }
 
 /* Three-dot assistant activity mark in the header. */
@@ -119,7 +64,7 @@
 }
 
 .call-speaker-dots[data-active="true"] > span {
-  background-color: rgb(var(--call-accent-rgb));
+  background-color: hsl(var(--accent));
   opacity: 0.95;
   animation: call-dot-wave 1.15s ease-in-out infinite;
 }
@@ -178,15 +123,5 @@
   .call-window,
   .call-speaker-dots[data-active="true"] > span {
     animation: none;
-  }
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .call-window,
-  .call-dock[data-call-active="true"] .composer-pill,
-  .call-dock[data-call-active="true"] .composer-chat-card {
-    background-color: hsl(var(--card));
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
   }
 }
