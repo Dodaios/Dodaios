@@ -41,18 +41,31 @@ _AGY_PRINT_TIMEOUT: Final[str] = f"{365 * 24 * 3600}s"
 
 
 def agy_argv_prefix() -> list[str]:
-    try:
-        from dodaios.google_cli.resolver import resolve_google_cli
+    from dodaios.google_cli.resolver import (
+        GoogleCli,
+        google_cli_compatibility_issue,
+        resolve_google_cli,
+    )
 
+    try:
         cli = resolve_google_cli()
     except Exception:  # noqa: BLE001 — fall back to PATH below
         cli = None
     if cli is not None and cli.kind == "agy":
-        return list(cli.argv_prefix)
-    binary = _rc._which(*CLI_BINARIES["agy-cli"])
-    if not binary:
-        raise CliUnavailable("Antigravity CLI (agy) is not installed or not on PATH.")
-    return [binary]
+        prefix = list(cli.argv_prefix)
+    else:
+        binary = _rc._which(*CLI_BINARIES["agy-cli"])
+        if not binary:
+            raise CliUnavailable("Antigravity CLI (agy) is not installed or not on PATH.")
+        prefix = [binary]
+        cli = GoogleCli(kind="agy", argv_prefix=prefix)
+    # An agy too old for the flags below dies at Go flag parsing with exit 2
+    # before the prompt is read (agy 1.0.8, live 2026-11-30). Fail here with
+    # the update command instead — the turn error shows it verbatim.
+    issue = google_cli_compatibility_issue(cli)
+    if issue:
+        raise CliUnavailable(issue)
+    return prefix
 
 
 #: agy's own model ids as of 1.5.21, for a login whose ``agy models`` has never

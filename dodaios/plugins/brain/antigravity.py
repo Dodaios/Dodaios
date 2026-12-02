@@ -41,7 +41,11 @@ from dodaios.google_cli.isolated_home import (
 )
 from dodaios.google_cli.isolated_home import redirect_home_env
 from dodaios.google_cli.pty_runner import repair_agy_path
-from dodaios.google_cli.resolver import GoogleCli, resolve_google_cli
+from dodaios.google_cli.resolver import (
+    GoogleCli,
+    google_cli_compatibility_issue,
+    resolve_google_cli,
+)
 
 from .cli_prompt_context import (
     extract_reply_language_directive,
@@ -267,6 +271,12 @@ class AntigravityBrain:
                 "No Google CLI found — install Antigravity (agy) or the Gemini "
                 "CLI and sign in with Google."
             )
+        # An agy too old for --output-format/--mode/--effort dies at Go flag
+        # parsing with exit 2 before the prompt is read (agy 1.0.8, live
+        # 2026-11-30). Fail with the update command instead of a bare exit code.
+        issue = google_cli_compatibility_issue(cli)
+        if issue:
+            raise RuntimeError(issue)
 
         prompt = self._render_prompt(req)
         argv = _build_argv(cli, prompt, self._model, _agy_effort(req))

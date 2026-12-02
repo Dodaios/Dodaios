@@ -28,6 +28,13 @@ class _FakeJob:
         self.assigned.append(pid)
 
 
+@pytest.fixture(autouse=True)
+def _agy_compat_ok(monkeypatch):
+    # The CLI-compat probe would spawn a real `agy --help`; tests stub agy as
+    # compatible and override per-test when they exercise the gate.
+    monkeypatch.setattr(mod, "google_cli_compatibility_issue", lambda *a, **k: None)
+
+
 def test_agy_worker_argv_is_print_plus_skip_permissions(tmp_path) -> None:
     argv = _build_agy_worker_argv("agy.exe", "Create a file\nThen stop", tmp_path)
     assert argv[0] == "agy.exe"
@@ -127,6 +134,38 @@ async def test_spawn_agy_timeout_is_error(monkeypatch, tmp_path) -> None:
     ]
     result = next(e for e in events if type(e).__name__ == "ClaudeResult")
     assert result.is_error is True
+
+
+@pytest.mark.asyncio
+async def test_spawn_agy_rejects_incompatible_cli(monkeypatch, tmp_path) -> None:
+    """An agy too old for the worker flags must fail with the update command,
+    not an exit-2 flag-parse crash (agy 1.0.8, live 2026-11-30)."""
+    monkeypatch.setattr(
+        mod, "resolve_google_cli", lambda: GoogleCli(kind="agy", argv_prefix=["agy.exe"])
+    )
+    monkeypatch.setattr(mod, "_oauth_login_present", lambda *_a: True)
+    monkeypatch.setattr(
+        mod,
+        "google_cli_compatibility_issue",
+        lambda *a, **k: "Antigravity CLI 1.0.8 is too old — run `agy update`.",
+    )
+    monkeypatch.setattr(
+        mod,
+        "run_cli_over_pty",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("PTY path must not run")),
+    )
+    worker = GoogleCliWorker()
+    events = [
+        e
+        async for e in worker.spawn(
+            "x", worktree=tmp_path, env={}, job=_FakeJob(), worker_id="w", log_dir=tmp_path / "l"
+        )
+    ]
+    kinds = [type(e).__name__ for e in events]
+    assert "ClaudeSystemInit" in kinds and "ClaudeResult" in kinds
+    result = next(e for e in events if type(e).__name__ == "ClaudeResult")
+    assert result.is_error is True
+    assert "agy update" in result.result
 
 
 @pytest.mark.asyncio

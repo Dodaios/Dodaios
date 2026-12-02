@@ -208,4 +208,5 @@ def test_results_serialize_without_secrets(monkeypatch):
         "searched_path",
         "duration_ms",
         "cli_kind",
+        "compatible",
     }

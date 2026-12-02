@@ -52,6 +52,9 @@ class AgentCliTestResult:
     searched_path: list[str] = field(default_factory=list)
     duration_ms: int = 0
     cli_kind: str | None = None  # antigravity only: "agy" | "gemini"
+    # antigravity/agy only: False when the binary lacks flags the adapters
+    # send (it would die at flag parsing); None when unknown/not applicable.
+    compatible: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -67,6 +70,7 @@ class AgentCliTestResult:
             "searched_path": self.searched_path,
             "duration_ms": self.duration_ms,
             "cli_kind": self.cli_kind,
+            "compatible": self.compatible,
         }
 
 
@@ -201,6 +205,15 @@ def test_antigravity() -> AgentCliTestResult:
     version = _live_version(list(cli.argv_prefix))
     status = GoogleCliAuthService().status()
     kind_label = "Antigravity (agy)" if cli.kind == "agy" else "the Gemini CLI"
+    compatible: bool | None = None
+    if cli.kind == "agy":
+        from dodaios.google_cli.resolver import (
+            AGY_TURN_FLAGS,
+            cli_missing_flags,
+        )
+
+        missing = cli_missing_flags(cli, AGY_TURN_FLAGS)
+        compatible = None if missing is None else not missing
     if version is None:
         message = (
             f"Found {kind_label} at {cli.argv_prefix[0]}, but '--version' did "
@@ -208,9 +221,14 @@ def test_antigravity() -> AgentCliTestResult:
         )
     else:
         message = f"{kind_label.capitalize()} answered. {status.message}"
+    if compatible is False:
+        message += (
+            " The installed agy is too old for Dodaios — run `agy update` "
+            "or reinstall it."
+        )
     return AgentCliTestResult(
         cli="antigravity",
-        ok=version is not None,
+        ok=version is not None and compatible is not False,
         installed=True,
         binary_path=cli.argv_prefix[0] if cli.argv_prefix else None,
         version=version,
@@ -221,6 +239,7 @@ def test_antigravity() -> AgentCliTestResult:
         searched_path=_searched_path_dirs(),
         duration_ms=int((time.monotonic() - t0) * 1000),
         cli_kind=cli.kind,
+        compatible=compatible,
     )
 
 
