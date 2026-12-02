@@ -460,6 +460,19 @@ static gates, runs the tests the diff can reach, pushes, and asks GitHub to
 queue the pull request once it is green. It refuses a dirty worktree and
 never stashes or force-pushes.
 
+The test step shares the computer with the person and with other agents.
+Outside CI, `run_tests_parallel.py` therefore starts half as many processes as
+the processor has threads and works only while no other local run does: a later run waits for
+the earlier one and says so. The wait is an operating-system lock on
+`dodaios-local-test-run.lock` in the temp folder, so a run that dies never
+leaves the next one waiting. On 2026-12-01 two landings at once ran 16
+processes each beside the app's own rebuild; the processor stayed at 100 %
+with 127 threads waiting, and the person's windows lagged. CI runners have the
+machine to themselves and keep one process per thread. The run keeps normal
+priority: at below-normal, Windows gave it almost no processor while other work
+filled the machine, and its wall-clock budgets would have failed healthy tests
+as timeouts.
+
 ### A branch from before a package move
 
 Moving the Python package directory is one commit whose content is exactly

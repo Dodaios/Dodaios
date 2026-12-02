@@ -4,6 +4,7 @@ impact selection, conflict resolution, release cut)."""
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -438,6 +439,90 @@ def test_memory_gate_is_open_where_memory_cannot_be_read():
     gate.acquire()
     assert gate.running == 2
     assert gate.waits == 0
+
+
+# --------------------------------------------------------------------------- sharing the machine
+
+
+def test_a_local_run_uses_half_the_threads_and_ci_uses_all():
+    """Two agents landing at once ran 16 processes each on a 16-thread desktop."""
+    assert run_tests_parallel.default_workers(16, env={}) == 8
+    assert run_tests_parallel.default_workers(16, env={"CI": "true"}) == 16
+    assert run_tests_parallel.default_workers(16, env={"GITHUB_ACTIONS": "true"}) == 16
+    assert run_tests_parallel.default_workers(2, env={}) == 2
+
+
+def test_ci_and_a_run_inside_a_running_run_do_not_wait_for_the_slot():
+    ci = run_tests_parallel.share_the_machine(env={"CI": "true"})
+    nested = run_tests_parallel.share_the_machine(env={"JARVIS_TEST_RUNNER_ISOLATED": "1"})
+    assert not isinstance(ci, run_tests_parallel.LocalSlot)
+    assert not isinstance(nested, run_tests_parallel.LocalSlot)
+    local = run_tests_parallel.share_the_machine(env={})
+    assert isinstance(local, run_tests_parallel.LocalSlot)
+
+
+def test_a_second_local_run_waits_until_the_first_one_ends(tmp_path, capsys):
+    path = tmp_path / "slot.lock"
+    first = run_tests_parallel.LocalSlot(path, poll_seconds=0.01)
+    first.acquire()
+    entered = threading.Event()
+    second = run_tests_parallel.LocalSlot(path, poll_seconds=0.01, notice_seconds=60)
+    worker = threading.Thread(target=lambda: (second.acquire(), entered.set()), daemon=True)
+    worker.start()
+    try:
+        assert not entered.wait(0.3)
+        assert f"process {os.getpid()}" in capsys.readouterr().out
+        first.release()
+        assert entered.wait(5)
+        assert second.waited > 0
+    finally:
+        first.release()
+        worker.join(5)
+        second.release()
+
+
+def test_a_run_that_dies_never_leaves_the_next_one_waiting(tmp_path):
+    """The lock belongs to the operating system: a killed holder frees it."""
+    path = tmp_path / "slot.lock"
+    holder = subprocess.Popen(  # noqa: S603 - our own interpreter and code
+        [
+            sys.executable,
+            "-c",
+            "import sys, time\n"
+            "from scripts.ci import run_tests_parallel as r\n"
+            # Kept in a name: a slot nothing refers to is collected, which frees it.
+            f"slot = r.LocalSlot(r.Path({str(path)!r}))\n"
+            "slot.acquire()\n"
+            "print('held', flush=True)\n"
+            "time.sleep(120)\n",
+        ],
+        cwd=run_tests_parallel.REPO_ROOT,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == "held"
+        entered = threading.Event()
+        slot = run_tests_parallel.LocalSlot(path, poll_seconds=0.02)
+        worker = threading.Thread(target=lambda: (slot.acquire(), entered.set()), daemon=True)
+        worker.start()
+        assert not entered.wait(0.5)
+        assert slot.holder() == str(holder.pid)
+        holder.kill()
+        holder.wait(10)
+        assert entered.wait(10)
+        worker.join(5)
+        slot.release()
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+            holder.wait(10)
+        if holder.stdout is not None:
+            holder.stdout.close()
+
 
 
 # --------------------------------------------------------------------------- ratchet

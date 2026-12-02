@@ -34,11 +34,22 @@ or a new file it left behind (outside its own outputs) fails it, see
 
 The runner exits 1 when any test failed for real; whether that blocks the
 build is ``test_ratchet.py``'s decision (known failures are baselined).
+
+Run on a person's computer (not in CI), it shares the machine with them and
+with other agents. It then starts half as many processes as the processor has
+threads and works only while no other local run does: a later run waits for
+the earlier one (``LocalSlot``). On 2026-12-01 two agents landing at once ran
+16 processes each beside an app build; the processor stayed at 100 % with 127
+threads waiting, and the person's own windows lagged. The run keeps normal
+priority: at below-normal, Windows gave a run almost no processor while other
+work filled it (0 s in 5 minutes measured), so its wall-clock budgets ran out
+and healthy tests would have failed as timeouts.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -50,9 +61,11 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET  # noqa: S405 - parses our own pytest output
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO
 
 try:  # imported as scripts.ci.run_tests_parallel (tests, select_tests.py)
     from scripts.ci import checkout_guard
@@ -84,6 +97,13 @@ _OK_EXIT_CODES = {0, 5}  # 5 = every test deselected / none collected
 # process that allocated next (a Claude Code pane, OBS) died with 0xC0000409.
 MEMORY_RESERVE_BYTES = 6 * 1024**3
 MEMORY_POLL_SECONDS = 2.0
+#: The lock file that lets one local run work at a time (in the temp folder).
+LOCAL_SLOT_NAME = "dodaios-local-test-run.lock"
+#: Where the holder writes its process id: past the locked first byte, so a
+#: waiting run can read it on Windows too.
+_SLOT_PID_OFFSET = 64
+SLOT_POLL_SECONDS = 2.0
+SLOT_NOTICE_SECONDS = 60.0
 
 
 # --------------------------------------------------------------------------- discovery
@@ -179,6 +199,128 @@ def batch_timeout(batch: list[str], durations: dict[str, float]) -> float:
     load = sum(estimate(file, durations) for file in batch)
     slowest = max(file_timeout(file, durations) for file in batch)
     return min(MAX_BATCH_TIMEOUT, max(slowest, BATCH_TIMEOUT_FACTOR * load))
+
+
+# --------------------------------------------------------------------------- the shared machine
+
+
+def is_ci(env: Mapping[str, str] = os.environ) -> bool:
+    """Whether this run is on a CI runner (which has the machine to itself)."""
+    return bool(env.get("CI") or env.get("GITHUB_ACTIONS"))
+
+
+def default_workers(cpus: int | None = None, env: Mapping[str, str] = os.environ) -> int:
+    """One process per processor thread in CI; half of them on a person's computer."""
+    count = cpus or os.cpu_count() or 2
+    return count if is_ci(env) else max(2, count // 2)
+
+
+def _try_lock(handle: BinaryIO) -> bool:
+    """Lock the file's first byte without waiting. ``True`` when it is now ours."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:  # another run holds it; the caller waits and says so
+        return False
+
+
+class LocalSlot:
+    """Lets one local test run work at a time; a later one waits for it.
+
+    An operating-system lock on a file in the temp folder: it is released when
+    its holder ends in any way, a crash included, so a dead run can never
+    leave the next one waiting for ever.
+    """
+
+    def __init__(
+        self,
+        path: Path | None = None,
+        *,
+        poll_seconds: float = SLOT_POLL_SECONDS,
+        notice_seconds: float = SLOT_NOTICE_SECONDS,
+    ):
+        self.path = path or Path(tempfile.gettempdir()) / LOCAL_SLOT_NAME
+        self.poll_seconds = poll_seconds
+        self.notice_seconds = notice_seconds
+        self.waited = 0.0
+        self._handle: BinaryIO | None = None
+
+    def holder(self) -> str:
+        """The process id the current holder wrote, or ``"?"``."""
+        try:
+            with self.path.open("rb") as handle:
+                handle.seek(_SLOT_PID_OFFSET)
+                return handle.read(32).decode("ascii", "replace").strip() or "?"
+        except OSError:
+            return "?"  # unreadable this moment: the notice names no process
+
+    def acquire(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.touch(exist_ok=True)
+        handle = self.path.open("r+b")
+        started = time.monotonic()
+        noticed: float | None = None
+        while not _try_lock(handle):
+            now = time.monotonic()
+            if noticed is None or now - noticed >= self.notice_seconds:
+                waited = f" (waiting {now - started:.0f} s)" if noticed is not None else ""
+                print(
+                    f"[runner] another local test run (process {self.holder()}) is working; "
+                    f"this one starts when it ends, so the computer stays usable{waited}",
+                    flush=True,
+                )
+                noticed = now
+            time.sleep(self.poll_seconds)
+        self.waited = time.monotonic() - started
+        handle.seek(_SLOT_PID_OFFSET)
+        handle.write(f"{os.getpid()}\n".encode("ascii"))
+        handle.truncate()
+        handle.flush()
+        self._handle = handle
+
+    def release(self) -> None:
+        handle, self._handle = self._handle, None
+        if handle is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError as exc:  # closing the file below releases it anyway
+            print(f"[runner] could not unlock {self.path}: {exc}", flush=True)
+        finally:
+            handle.close()
+
+    def __enter__(self) -> LocalSlot:
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.release()
+
+
+def share_the_machine(
+    env: Mapping[str, str] = os.environ,
+) -> contextlib.AbstractContextManager[object]:
+    """One run at a time, for a run on a person's computer.
+
+    Not in CI, and not for a runner started inside a test of a running run
+    (``JARVIS_TEST_RUNNER_ISOLATED``): that one would wait for its own parent.
+    """
+    if is_ci(env) or env.get("JARVIS_TEST_RUNNER_ISOLATED"):
+        return contextlib.nullcontext()
+    print("[runner] local run: one local run at a time", flush=True)
+    return LocalSlot()
 
 
 # --------------------------------------------------------------------------- execution
@@ -515,7 +657,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("roots", nargs="*", default=["tests"], help="Discovery roots.")
     parser.add_argument("--files-from", type=Path, help="Explicit file list (one per line).")
     parser.add_argument("--shard", default="1/1", help="i/n — run shard i of n.")
-    parser.add_argument("--workers", type=int, default=os.cpu_count() or 2)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=default_workers(),
+        help="Processes at once. Default: the processor threads in CI, half of them locally.",
+    )
     parser.add_argument("--markers", default=DEFAULT_MARKERS)
     parser.add_argument("--pytest-args", default="", help="Extra args for every pytest run.")
     parser.add_argument("--durations", type=Path, default=REPO_ROOT / "test_durations.json")
@@ -637,4 +784,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    with share_the_machine():
+        code = main()
+    sys.exit(code)
