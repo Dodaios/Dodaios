@@ -299,8 +299,13 @@ describe("realtime audio client", () => {
     socket.receive({ type: "tts_cancel", epoch: 0 });
     expect(playback.port.postMessage.mock.calls).toHaveLength(flushes);
     context.outputTime = 20;
-    report(spans); // A delayed worklet message from the cancelled generation.
+    playback.port.onmessage?.({ data: {
+      type: "playback", generation: state.generation, spans, played: [[1, 6, 6.01]],
+    } } as MessageEvent); // A delayed worklet message from the cancelled generation.
     expect(readTimedSpeechPlayback("wire-test")?.chars).toBe(5);
+    socket.receive({ type: "playback_marker_request", token: "after-clear" });
+    const afterClear = JSON.parse(socket.sent.at(-1) as string);
+    expect(afterClear.playback.at(-1)).toEqual([1, -500, -490]);
     socket.receive({ type: "speech_timing", epoch: 0, line_id: "stale-wire", text: "Stale",
       char_start: 0, char_end: 5, start_ms: 1000, end_ms: 2000 });
     expect(readTimedSpeechPlayback("stale-wire")).toBeNull();

@@ -117,14 +117,13 @@ class PcmPlayback extends AudioWorkletProcessor {
       };
       if (msg.type === "output_state") {
         const muted = msg.muted === true;
-        if (muted !== this.muted) { this.queue.clear(); this.spans = []; this.played = []; }
+        if (muted !== this.muted) { this.queue.clear(); this.spans = []; }
         if (msg.generation !== undefined) this.generation = msg.generation;
         this.muted = muted;
         this.volume = msg.volume ?? 1;
       } else if (msg.type === "flush") {
         this.queue.clear();
         this.spans = [];
-        this.played = [];
         this.generation = msg.generation ?? this.generation + 1;
       }
       else if (msg.type === "pcm" && msg.data && !this.muted) {
