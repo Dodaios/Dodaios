@@ -65,14 +65,7 @@
 
 ---
 
-<p align="center">
-  <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4">
-    <img src="https://raw.githubusercontent.com/Dodaios/Dodaios/main/assets/demo/readme/hero.webp" alt="Dodaios desktop app walkthrough: one prompt to Nova briefs two parallel coding agents side by side in the Agentic IDE, verifies both branches and opens a generated Release Notes slide deck, inspects the Self-improvement page with real 6-round benchmark measurements (+11.1 points, 40% shorter memory prompts, Stop and Take back controls), and opens the 48-plugin catalog." width="880" />
-  </a>
-</p>
-<p align="center">
-  <sub>Captured from the desktop app at 1920 × 1080, 60 fps: one request to Nova → two coding agents side by side → verified report &amp; release-notes slide deck → Self-improvement judge (real 6-round benchmark) → plugins catalog. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>Watch / download full 1080p MP4</b></a> (55 s, 4.5 MB)</sub>
-</p>
+https://github.com/user-attachments/assets/8cd68ecb-d0e8-46db-b209-8126e7ab219d
 
 ## Quick install
 
