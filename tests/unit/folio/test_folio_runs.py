@@ -524,7 +524,7 @@ async def test_an_approval_waits_for_checks_that_have_not_passed(
     await world.finish_runs()
     run = only_run(world)
     world.host.set(1, checks=checks, head_oid=run.data["head"])
-    assert await world.folio.approve(run.id) == "waits_for_checks"
+    assert await world.folio.approve(run.id) == "Approved. It merges as soon as its checks pass."
     assert ("merge", 1) not in world.host.calls
     assert world.store.run(run.id).state == "review"
 

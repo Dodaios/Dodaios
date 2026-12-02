@@ -461,7 +461,17 @@ function normalizeRun(raw: Partial<FolioRun>): FolioRun {
     stage: (text(raw.stage) || "worktree") as RunStage,
     branch: text(raw.branch),
     host: raw.host === "github" ? "github" : "local",
-    pr: pr ? { number: count(pr.number), url: text(pr.url), draft: Boolean(pr.draft), checks: text(pr.checks) } : null,
+    pr: pr
+      ? {
+          number: count(pr.number),
+          url: text(pr.url),
+          draft: Boolean(pr.draft),
+          checks: text(pr.checks),
+          // Older runs carry neither: left out, not filled in.
+          ...(pr.checked ? { checked: text(pr.checked) } : {}),
+          ...(pr.checks_url ? { checks_url: text(pr.checks_url) } : {}),
+        }
+      : null,
     thread: text(raw.thread),
     provider: text(raw.provider),
     nudges: count(raw.nudges),
