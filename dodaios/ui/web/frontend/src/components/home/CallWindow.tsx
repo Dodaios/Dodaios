@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { AlertCircle, ChevronDown, Mic, MicOff, Phone, Settings2, SlidersHorizontal, Volume2, VolumeX, X } from "lucide-react";
 
 import { useVoiceCall } from "@/components/agentic/useVoiceCall";
-import { VoiceGlow } from "@/components/home/VoiceGlow";
+import { CallAurora } from "@/components/home/CallAurora";
 import { useSpokenCursor } from "@/components/home/useSpokenCursor";
 import { LookSlot } from "@/components/looks/LookSlot";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -28,7 +28,7 @@ const STATUS_KEY: Record<VoiceState, string> = {
 };
 
 const WINDOW =
-  "call-window pointer-events-auto mb-2.5 flex flex-col overflow-hidden rounded-[18px] bg-card/95 backdrop-blur-md";
+  "call-window pointer-events-auto mb-2.5 flex flex-col overflow-hidden rounded-[16px] backdrop-blur-xl";
 
 const ICON_BUTTON =
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary/80 text-muted-foreground transition-colors hover:bg-surface-raised hover:text-foreground disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -175,7 +175,7 @@ function FocusedTranscriptLine({
       )}
       {item.live && !reading && (
         <span
-          className="call-brand-ink ml-1 inline-block h-[0.95em] w-0.5 translate-y-0.5 animate-pulse bg-current motion-reduce:animate-none"
+          className="call-accent-ink ml-1 inline-block h-[0.95em] w-0.5 translate-y-0.5 animate-pulse bg-current motion-reduce:animate-none"
           aria-hidden
         />
       )}
@@ -196,7 +196,10 @@ function FocusedTranscriptLine({
  * word-by-word karaoke highlighting. After hang-up, the conversation receives
  * the post-call summary recap card (`CallRecap`) with full transcript access.
  */
-export function CallWindow() {
+export function CallWindow({ inDock = false }: {
+  /** When mounted inside `CallDock`, the dock owns the shared full-bleed `CallAurora`. */
+  inDock?: boolean;
+} = {}) {
   const t = useT();
   const assistantName = useEventStore((s) => s.assistantName);
   const voiceState = (useEventStore((s) => s.voiceState) ?? "idle") as VoiceState;
@@ -310,9 +313,9 @@ export function CallWindow() {
         aria-label={t("notify.urgent_ring_title")}
         className={WINDOW}
       >
-        <VoiceGlow active={false} palette="brand" className="h-[62%] opacity-70" />
+        {!inDock && <CallAurora active={false} state="ringing" className="inset-0" />}
         <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-5 text-center">
-          <Phone className="call-brand-ink h-6 w-6 animate-pulse" aria-hidden />
+          <Phone className="call-accent-ink h-6 w-6 animate-pulse" aria-hidden />
           <p className="text-sm font-semibold text-foreground-strong">
             {ringing.agent ? `${ringing.agent}: ` : ""}
             {t("notify.urgent_ring_title")}
@@ -371,7 +374,7 @@ export function CallWindow() {
     endedAt.current = 0;
     return (
       <section data-testid="call-window" data-state="failed" role="region" aria-label={label} className={WINDOW}>
-        <VoiceGlow active={false} palette="brand" className="h-[58%] opacity-55" />
+        {!inDock && <CallAurora active={false} state="error" className="inset-0" />}
         <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-5 text-center" role="alert">
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-destructive/15 text-destructive">
             <AlertCircle className="h-4.5 w-4.5" aria-hidden />
@@ -428,14 +431,10 @@ export function CallWindow() {
       aria-label={label}
       className={WINDOW}
     >
-      {/* Dodaios-gold voice-reactive aurora rising softly behind the lower edge. */}
-      <LookSlot state={shown} className="absolute inset-x-0 bottom-0 h-[58%] w-full">
-        <VoiceGlow
-          active={active}
-          thinking={shown === "thinking" || shown === "connecting"}
-          palette="brand"
-          className="h-full opacity-75"
-        />
+      {/* When docked, the shared CallAurora behind CallDock shines through the
+          translucent card; standalone renders host their own aurora inside LookSlot. */}
+      <LookSlot state={shown} className="pointer-events-none absolute inset-x-0 bottom-0 h-[68%] w-full">
+        {!inDock ? <CallAurora active={active} state={shown} className="inset-0" /> : null}
       </LookSlot>
 
       <header className="relative flex items-center justify-between gap-3 border-b border-border/60 px-4 py-2.5">
@@ -444,7 +443,7 @@ export function CallWindow() {
             <Mic
               className={cn(
                 "h-3.5 w-3.5 shrink-0",
-                !ended && !muted ? "call-brand-ink" : "text-muted-foreground",
+                !ended && !muted ? "call-accent-ink" : "text-muted-foreground",
               )}
               aria-hidden
             />
