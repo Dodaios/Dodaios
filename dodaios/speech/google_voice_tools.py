@@ -10,6 +10,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
+from dodaios.core.mcp_names import cli_tool_name
 from dodaios.core.voice_tool_context import voice_tool_scope
 
 _CONTEXT = "get_call_context"
@@ -89,7 +91,7 @@ class GoogleVoiceTools:
             return ""
         call = data.get("toolCall")
         wire = str(call.get("name", "")) if isinstance(call, dict) else ""
-        if wire not in {name, f"mcp_dodaios_{name}", f"mcp__dodaios__{name}"}:
+        if wire not in {name, f"mcp_{MCP_TOOLS_SERVER_NAME}_{name}", cli_tool_name(name)}:
             return ""
         return str(data.get("lastUserInput") or "")[:16000]
 
