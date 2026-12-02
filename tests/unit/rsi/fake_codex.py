@@ -14,6 +14,8 @@ plays a turn with the lines codex-cli 0.172 writes:
 * ``gone``: ends before a first move and says why on its error output;
 * ``refused``: reports an error in its stream and ends;
 * ``noisy``: like ``text``, after more error output than a pipe holds.
+* ``benchmark``: streams no-op output at 10 Hz for <out-dir> seconds. It
+  treats that argument as a duration and records no environment or prompt.
 
 After a call it waits and, if nobody stopped it, writes ``ran-on.txt``.
 """
@@ -24,6 +26,7 @@ import json
 import os
 import sys
 import time
+import uuid
 from pathlib import Path
 
 KIT = {"target": "coding_agent", "task": "Fix the flicker", "options": {"prepare": True}}
@@ -44,7 +47,26 @@ def call(number: int, args: dict, server: str = "dodaios") -> None:
     item("started", number, {**body, "result": None, "error": None, "status": "in_progress"})
 
 
+def benchmark(seconds: float) -> None:
+    sys.stdin.buffer.read()
+    emit({"type": "thread.started", "thread_id": str(uuid.uuid4())})
+    emit({"type": "turn.started"})
+    deadline = time.monotonic() + seconds
+    number = 0
+    while True:
+        item("completed", number, {"type": "agent_message", "text": f"No-op update {number}."})
+        number += 1
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.1, remaining))
+    emit({"type": "turn.completed", "usage": {"input_tokens": 0, "output_tokens": 0}})
+
+
 def main() -> int:
+    if sys.argv[1] == "benchmark":
+        benchmark(float(sys.argv[2]))
+        return 0
     mode, out = sys.argv[1], Path(sys.argv[2])
     args = sys.argv[3:]
     run = {
