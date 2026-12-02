@@ -14,23 +14,6 @@ from dodaios.core.live_config import LiveConfig
 router = APIRouter(prefix="/api/live", tags=["live"])
 
 
-@router.post("/google-account/voice", openapi_extra={"x-jarvis-dangerous": True})
-def open_google_account_voice() -> dict[str, bool]:
-    """Hand the microphone and speaker to the signed-in official CLI."""
-    from dodaios.core.interactive_terminal import InteractiveTerminalUnavailable
-    from dodaios.ui.web.google_account_voice import open_voice_terminal
-
-    try:
-        open_voice_terminal()
-    except FileNotFoundError as exc:
-        raise HTTPException(409, "agy_required") from exc
-    except PermissionError as exc:
-        raise HTTPException(409, "google_account_required") from exc
-    except InteractiveTerminalUnavailable as exc:
-        raise HTTPException(503, "terminal_unavailable") from exc
-    return {"opened": True}
-
-
 @router.get("/login-helper", summary="Check local ChatGPT login helper availability")
 async def get_live_login_helper() -> dict:
     """Verify an existing private helper without installing or signing in."""

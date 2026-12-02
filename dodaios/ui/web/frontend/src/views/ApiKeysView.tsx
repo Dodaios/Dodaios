@@ -9,7 +9,6 @@ import { KeyField } from "@/views/apikeys/KeyField";
 import { ProviderCard } from "@/components/providers/tier/ProviderCard";
 import { BrandedSelect } from "@/components/ui/select";
 import { SettingsGroup, SettingsRow } from "@/views/apikeys/settingsUi";
-import { GeminiLiveAccess } from "@/views/apikeys/GeminiLiveAccess";
 import { VoiceCallStatus } from "@/views/apikeys/VoiceCallStatus";
 import { PROVIDER_BACKEND_UNREACHABLE, sectionHealthForSubject, useProviders, useSectionHealth } from "@/hooks/useProviders";
 import { APIKEYS_TAB_EVENT, takeRequestedApiKeysTab } from "@/lib/apiKeysTab";
@@ -197,7 +196,6 @@ function VoiceTab({
   );
   const active = models.find((p) => p.active);
   const selected = models.find((p) => p.id === picked) ?? active ?? models[0];
-  const DetailGroup = selected?.id === "gemini-live" ? GeminiLiveAccess : SettingsGroup;
   return (
     <div data-testid="apikeys-voice" className="mx-auto flex w-full max-w-3xl flex-col gap-group">
       <VoiceCallStatus />
@@ -237,13 +235,13 @@ function VoiceTab({
               />
             </SettingsGroup>
           ) : (
-            <DetailGroup>
+            <SettingsGroup divided={false}>
               <ProviderCard key={selected.id} descriptor={selected}
                 onChanged={refetch} onActivateOptimistic={setActiveOptimistic}
                 autoActivateOnSave={!providers.some((p) => p.tier === "realtime" && p.active)}
                 health={selected.active ? sectionHealthForSubject(health.realtime, selected.id) : undefined}
               />
-            </DetailGroup>
+            </SettingsGroup>
           )}
         </div>
       ) : (
