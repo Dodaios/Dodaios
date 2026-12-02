@@ -665,6 +665,17 @@ describe("thread running state stays in step with the turn", () => {
 
   const at = (seq: number, kind: string, payload: Record<string, unknown>, ts = Date.now()): AgentChatEvent => ({ seq, ts_ms: ts, kind, payload });
 
+  it("uses the opened thread's own seat when the list arrives before its socket snapshot", async () => {
+    const row = { ...session("linked", "agent"), provider: "antigravity", model: "gemini-4-neon" };
+    stubFetch([row]);
+    const store = make("linked-seat");
+    store.getState().openSession(row.session_id);
+    expect(store.getState().draft.provider).toBe("");
+    await store.getState().loadSessions();
+    expect(store.getState().activeSession?.session_id).toBe(row.session_id);
+    expect(store.getState().draft).toMatchObject({ provider: "antigravity", model: "gemini-4-neon" });
+  });
+
   it("reopens a thread on the seat last confirmed by its socket", () => {
     const row = { ...session("listed", "agent"), provider: "openai-codex", model: "Gemini Neon" };
     const resolved = { ...row, provider: "antigravity", model: "gemini-4-neon" };

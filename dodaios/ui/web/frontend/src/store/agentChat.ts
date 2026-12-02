@@ -938,6 +938,11 @@ export function createAgentChatStore(
               ? sessions.map((row) => row.session_id === sid ? align(row) : row)
               : sessions;
             const shared = reuseHistoryRows(state.sessions, next, (row) => row.session_id);
+            // A linked thread can open before either its list row or its
+            // socket snapshot arrives. The first row supplies its own seat.
+            const opening = surface === "agent" && sid && !state.activeSession
+              ? shared.find((row) => row.session_id === sid) : undefined;
+            if (opening) return { sessions: shared, activeSession: opening, draft: draftFromSession(opening) };
             const active = state.activeSession && state.activeSession.session_id === sid
               ? align(state.activeSession)
               : state.activeSession;
