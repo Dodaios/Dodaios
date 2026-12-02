@@ -1,4 +1,4 @@
-"""The recorded local outgoing-call cue (source and CC0 dedication in NOTICE)."""
+"""The local outgoing-call ringback cue (48 kHz mono WAV asset)."""
 
 from __future__ import annotations
 

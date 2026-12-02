@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 # value is the hangup reason that ends the call.
 _CONTINUE: Any = object()
 _RINGBACK_DELAY_S = 0.25
-_RINGBACK_GAP_S = 2.4
+_RINGBACK_GAP_S = 0.9
 
 
 class RealtimeSessionRunner:
