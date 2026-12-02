@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import sqlite3
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dodaios.agent_chat import service as _s
@@ -16,6 +20,153 @@ if TYPE_CHECKING:
     from dodaios.agent_chat.service_parts._host_state import AgentChatHostState as _HostBase
 else:
     _HostBase = object
+
+
+def _owner_record_path(db_path: str) -> Path | None:
+    if not db_path or db_path == ":memory:":
+        return None
+    return Path(f"{db_path}.owner.json")
+
+
+def _process_create_time(pid: int) -> float:
+    try:
+        import psutil
+    except ImportError:
+        _s.log.debug("agent chat: psutil unavailable; recording db owner without create_time")
+        return 0.0
+    try:
+        return float(psutil.Process(pid).create_time())
+    except (psutil.Error, OSError, ValueError) as exc:
+        _s.log.debug("agent chat: could not read process create_time for pid %d: %s", pid, exc)
+        return 0.0
+
+
+def _pid_alive_stdlib(pid: int) -> bool:
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(0x1000, False, int(pid))
+            if handle:
+                kernel32.CloseHandle(handle)
+                return True
+            return bool(kernel32.GetLastError() != 87)
+        except OSError as exc:
+            _s.log.debug("agent chat: OpenProcess check failed for pid %d: %s", pid, exc)
+            return True
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        _s.log.debug("agent chat: db owner pid %d is no longer running", pid)
+        return False
+    except (PermissionError, OSError) as exc:
+        _s.log.debug("agent chat: os.kill probe inconclusive for pid %d: %s", pid, exc)
+        return True
+    return True
+
+
+def _pid_matches_live_process(pid: int, expected_created: float) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        import psutil
+    except ImportError:
+        _s.log.debug("agent chat: psutil unavailable; falling back to stdlib pid probe")
+        return _pid_alive_stdlib(pid)
+    try:
+        proc = psutil.Process(pid)
+        if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+            return False
+        if expected_created > 0.0 and abs(float(proc.create_time()) - expected_created) > 5.0:
+            return False
+        return True
+    except psutil.NoSuchProcess:
+        _s.log.debug("agent chat: db owner pid %d no longer exists", pid)
+        return False
+    except psutil.AccessDenied:
+        _s.log.debug("agent chat: db owner pid %d exists (access denied)", pid)
+        return True
+    except (psutil.Error, OSError, ValueError) as exc:
+        _s.log.debug("agent chat: could not inspect db owner pid %d: %s", pid, exc)
+        return True
+
+
+def _write_db_owner(db_path: str) -> None:
+    """Record this real app process as the live owner of ``db_path``."""
+    path = _owner_record_path(db_path)
+    if path is None:
+        return
+    from dodaios.agent_chat import turn_host_client
+
+    pid = os.getpid()
+    payload = {
+        "pid": pid,
+        "create_time": _process_create_time(pid),
+        "turn_host_state": str(turn_host_client._state_path()),
+        "turn_host_spool": str(turn_host_client.spool_dir()),
+    }
+    tmp = path.with_name(f"{path.name}.{pid}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as exc:
+        _s.log.debug("agent chat: could not record db owner %s: %s", path, exc)
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError as cleanup_exc:
+            _s.log.debug("agent chat: could not remove temp db owner %s: %s", tmp, cleanup_exc)
+
+
+def _read_db_owner(db_path: str) -> dict[str, Any] | None:
+    path = _owner_record_path(db_path)
+    if path is None or not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        _s.log.debug("agent chat: db owner file %s unreadable: %s", path, exc)
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _owner_is_live_other_process(owner: dict[str, Any] | None) -> int | None:
+    """Return the owner's PID when another live process currently owns this DB."""
+    if not owner:
+        return None
+    try:
+        pid = int(owner.get("pid") or 0)
+    except (TypeError, ValueError) as exc:
+        _s.log.debug("agent chat: invalid db owner pid %r: %s", owner.get("pid"), exc)
+        return None
+    if pid <= 0 or pid == os.getpid():
+        return None
+    try:
+        expected_created = float(owner.get("create_time") or 0.0)
+    except (TypeError, ValueError) as exc:
+        _s.log.debug("agent chat: invalid db owner create_time: %s", exc)
+        expected_created = 0.0
+    return pid if _pid_matches_live_process(pid, expected_created) else None
+
+
+def _recorded_turn_host_may_hold_turns(owner: dict[str, Any] | None) -> bool:
+    """Whether the turn host recorded for this DB is still alive or has spooled turns."""
+    if not owner:
+        return False
+    spool_raw = str(owner.get("turn_host_spool") or "").strip()
+    if spool_raw:
+        try:
+            if any(Path(spool_raw).glob("*.json")):
+                return True
+        except OSError as exc:
+            _s.log.debug("agent chat: recorded turn host spool unreadable: %s", exc)
+    state_raw = str(owner.get("turn_host_state") or "").strip()
+    if not state_raw:
+        return False
+    from dodaios.agent_chat import turn_host_client
+
+    state = turn_host_client._read_state(Path(state_raw))
+    return turn_host_client._host_alive(state)
 
 
 class RestoreMixin(_HostBase):
@@ -72,6 +223,60 @@ class RestoreMixin(_HostBase):
         except Exception:  # noqa: BLE001 - job_status settles a job when it is read
             _s.log.warning("agent chat: open jobs not swept", exc_info=True)
 
+    def _claim_or_check_db_owner(self) -> tuple[bool, dict[str, Any] | None, bool]:
+        """Claim DB ownership in host mode, or report whether another live app owns it."""
+        from dodaios.agent_chat import turn_host_client
+
+        db_path = str(getattr(self.store, "_path", "") or "")
+        in_host_mode = turn_host_client.host_available()
+        if in_host_mode:
+            _write_db_owner(db_path)
+            return True, None, False
+        owner = _read_db_owner(db_path)
+        live_pid = _owner_is_live_other_process(owner)
+        if live_pid is not None:
+            _s.log.info(
+                "agent chat: skipping orphan sealing — process %d owns %s",
+                live_pid,
+                db_path,
+            )
+            return False, owner, True
+        return False, owner, False
+
+    def _partition_orphans(
+        self,
+        orphans: list[tuple[str, str, int, int]],
+        *,
+        has_loop: bool,
+        in_host_mode: bool,
+        owner: dict[str, Any] | None,
+    ) -> tuple[list[tuple[str, str, int, int]], int]:
+        """Defer or preserve turns a live turn host may still hold; seal the rest."""
+        from dodaios.agent_chat import turn_host_client
+
+        hosted_possible: bool | None = None
+        recorded_host_possible: bool | None = None
+        deferred: list[tuple[str, str, int, int]] = []
+        sealed = 0
+        for session_id, turn_id, started_ms, last_ms in orphans:
+            if not turn_id:
+                continue
+            if self._may_be_hosted(session_id):
+                if has_loop:
+                    if hosted_possible is None:
+                        hosted_possible = turn_host_client.may_hold_turns()
+                    if hosted_possible:
+                        deferred.append((session_id, turn_id, started_ms, last_ms))
+                        continue
+                if not in_host_mode:
+                    if recorded_host_possible is None:
+                        recorded_host_possible = _recorded_turn_host_may_hold_turns(owner)
+                    if recorded_host_possible:
+                        continue
+            self.store.append_event(session_id, _s._orphan_event(turn_id, started_ms, last_ms))
+            sealed += 1
+        return deferred, sealed
+
     def _seal_orphaned_turns(self) -> None:
         """Close every turn a previous process left open.
 
@@ -92,6 +297,9 @@ class RestoreMixin(_HostBase):
         handed to :meth:`_reattach_hosted`, which carries on every one the
         host still knows and seals the rest exactly like here.
         """
+        in_host_mode, owner, owned_elsewhere = self._claim_or_check_db_owner()
+        if owned_elsewhere:
+            return
         try:
             orphans = self.store.open_turns()
         except sqlite3.Error:
@@ -105,22 +313,9 @@ class RestoreMixin(_HostBase):
                 "agent chat: built outside the app's loop, so open thread turns "
                 "cannot be carried on"
             )
-        hosted_possible: bool | None = None
-        deferred: list[tuple[str, str, int, int]] = []
-        sealed = 0
-        for session_id, turn_id, started_ms, last_ms in orphans:
-            if not turn_id:
-                continue
-            if loop is not None and self._may_be_hosted(session_id):
-                if hosted_possible is None:
-                    from dodaios.agent_chat import turn_host_client
-
-                    hosted_possible = turn_host_client.may_hold_turns()
-                if hosted_possible:
-                    deferred.append((session_id, turn_id, started_ms, last_ms))
-                    continue
-            self.store.append_event(session_id, _s._orphan_event(turn_id, started_ms, last_ms))
-            sealed += 1
+        deferred, sealed = self._partition_orphans(
+            orphans, has_loop=loop is not None, in_host_mode=in_host_mode, owner=owner
+        )
         if sealed:
             _s.log.info("agent chat: closed %d turn(s) a restart left open", sealed)
         if deferred and loop is not None:
