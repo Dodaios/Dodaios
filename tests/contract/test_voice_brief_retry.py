@@ -100,6 +100,7 @@ async def test_cancellation_before_revision_starts_nothing(voice):
     ({"status": "uncertain"}, False, 1),
     ({}, False, 1),
     ({**REJECTED, "input_written": None}, False, 1),
+    ({**REJECTED, "agents": [{"terminal_id": "id"}]}, False, 1),
     ({"status": "created", "agents": [{"terminal_id": "id"}]}, True, 1),
     (REJECTED, False, 2),
 ])
