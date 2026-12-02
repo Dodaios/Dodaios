@@ -1338,7 +1338,7 @@ async def list_provider_families() -> dict[str, Any]:
     Presence only — never a key value. Built off the event loop: every family
     reads its key slots from the OS keyring.
     """
-    from .provider_families import build_families
+    from dodaios.providers.families import build_families
 
     return {"families": await asyncio.to_thread(build_families)}
 

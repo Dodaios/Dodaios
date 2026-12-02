@@ -9,7 +9,7 @@ import type {
 
 /**
  * The provider catalog grouped by company — mirror of
- * `dodaios/ui/web/provider_families.py::build_families()`.
+ * `dodaios/providers/families.py::build_families()`.
  *
  * The API Keys page shows each company once: its subscription login, the one
  * key that serves every feature, and the features it powers. Membership comes

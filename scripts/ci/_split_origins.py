@@ -61,6 +61,8 @@ ORIGINS: dict[str, str] = {
     "dodaios/ui/web/provider_spec.py": "dodaios/providers/catalog.py",
     "dodaios/providers/polish_families.py": "dodaios/dictation/polish_client.py",
     "dodaios/dictation/polish_client.py": "dodaios/providers/polish_families.py",
+    "dodaios/providers/families.py": "dodaios/ui/web/provider_families.py",
+    "dodaios/ui/web/provider_families.py": "dodaios/providers/families.py",
 }
 
 
