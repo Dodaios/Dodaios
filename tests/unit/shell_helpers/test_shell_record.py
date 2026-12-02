@@ -50,6 +50,10 @@ FILES = {
 }
 
 
+#: Suffix of the observation a scenario has on a POSIX host when it differs from Windows.
+POSIX = "@posix"
+
+
 def _file(name: str) -> str:
     return FILES[name.split(".", 1)[0]]
 
@@ -81,12 +85,18 @@ def test_the_scenario_matches_the_record(
         return
     recorded = record.load(_file(name))
     assert name in recorded, f"{name} has no observation in {_file(name)}"
-    assert observed == recorded[name]
+    # A few answers are facts of the host system (how ``Exec=`` quotes a Windows-style
+    # path, whether the file system ignores case); those keep a second observation,
+    # taken on Linux, under ``<name>@posix``.
+    key = f"{name}{POSIX}" if os.name != "nt" and f"{name}{POSIX}" in recorded else name
+    assert observed == recorded[key]
 
 
 def test_no_observation_is_left_without_a_scenario() -> None:
     for file in set(FILES.values()):
         path = record.HERE / file
         if path.is_file():
-            stale = set(json.loads(path.read_text(encoding="utf-8"))) - set(record.SCENARIOS)
+            keys = json.loads(path.read_text(encoding="utf-8"))
+            names = {key.removesuffix(POSIX) for key in keys}
+            stale = names - set(record.SCENARIOS)
             assert not stale, f"{file} holds observations of scenarios that no longer exist"

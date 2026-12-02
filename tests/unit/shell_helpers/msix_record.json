@@ -443,7 +443,7 @@
    ],
    [
     "DEBUG",
-    "MSIX helper could not run for {'src': WindowsPath('<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk'), 'dst': WindowsPath('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk')}: no powershell"
+    "MSIX helper could not run for {'src': Path('<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk'), 'dst': Path('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk')}: no powershell"
    ]
   ],
   "result": [
@@ -525,7 +525,7 @@
    ],
    [
     "DEBUG",
-    "MSIX helper failed (rc=3) for {'src': WindowsPath('<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk'), 'dst': WindowsPath('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk')}: denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied d"
+    "MSIX helper failed (rc=3) for {'src': Path('<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk'), 'dst': Path('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk')}: denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied d"
    ]
   ],
   "result": [
@@ -607,7 +607,7 @@
    ],
    [
     "DEBUG",
-    "MSIX helper could not run for {'src': WindowsPath('<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk'), 'dst': WindowsPath('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk')}: Command 'powershell' timed out after 60 seconds"
+    "MSIX helper could not run for {'src': Path('<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk'), 'dst': Path('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk')}: Command 'powershell' timed out after 60 seconds"
    ]
   ],
   "result": [
@@ -1067,7 +1067,7 @@
    ],
    [
     "DEBUG",
-    "MSIX helper failed (rc=1) for {'dst': WindowsPath('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk')}: "
+    "MSIX helper failed (rc=1) for {'dst': Path('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk')}: "
    ]
   ],
   "result": [

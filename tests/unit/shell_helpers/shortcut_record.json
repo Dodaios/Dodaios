@@ -1293,7 +1293,7 @@
   ],
   "files": {
    "AppData/Local/DodaiosApp/bin/python311.dll": "d1",
-   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = 3.12.12\n",
+   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
    "AppData/Local/DodaiosApp/bin/vcruntime140.dll": "d2",
    "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
    "base/DodaiosApp.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",

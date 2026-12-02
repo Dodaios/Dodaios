@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import types
 from pathlib import Path
@@ -321,6 +322,10 @@ def _tk_windows(w: World) -> Any:
     w.platform("win32")
     w.python()
     w.icon()
+    # The icon is newer than the interpreter it brands, as on every machine the record
+    # was taken on. A coarse file-system clock would otherwise give both the same time.
+    stamp = w.ico.stat().st_mtime + 10
+    os.utime(w.ico, (stamp, stamp))
     _winreg(w)
     m = icons()
     out: dict[str, Any] = {}

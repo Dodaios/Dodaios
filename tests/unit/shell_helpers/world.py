@@ -28,6 +28,9 @@ from typing import Any
 import pytest
 from loguru import logger
 
+#: The running interpreter's version as ``pyvenv.cfg`` writes it: a fact of the host.
+_PYTHON_VERSION = "version = " + ".".join(str(part) for part in sys.version_info[:3])
+
 #: Where the helpers live. The move changes these three lines and nothing else.
 ICONS = "dodaios.desktop_shell.icon_utils"
 MSIX = "dodaios.desktop_shell.msix_redirection"
@@ -394,6 +397,9 @@ class World:
                 text = text.replace(prefix, "<tmp>")
             if "<tmp>" in text or "<repo>" in text:
                 text = re.sub(r"[\\/]+", "/", text)
+            # The interpreter's version and the concrete path class depend on the host.
+            text = text.replace(_PYTHON_VERSION, "version = <python>")
+            text = re.sub(r"\b(?:Windows|Posix)Path\(", "Path(", text)
             return text
         if isinstance(value, (list, tuple)):
             return [self.norm(item) for item in value]

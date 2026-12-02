@@ -440,6 +440,99 @@
    true
   ]
  },
+ "caller.setup.linux.ensure.with_display@posix": {
+  "calls": [],
+  "files": {
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n",
+   "xdg/applications/dodaios.desktop": "[Desktop Entry]\nType=Application\nName=Dodaios\nComment=Turn your computer into an AI agent\nExec=<tmp>/venv/Scripts/python3 -m dodaios.ui.web.launcher\nPath=<tmp>/project\nTerminal=false\nStartupWMClass=dodaios\nCategories=Utility;\nKeywords=jarvis;assistant;voice;agent;automation;\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "update-desktop-database not installed; the menu entry appears once the desktop rescans (usually at next login)"
+   ],
+   [
+    "DEBUG",
+    "Linux applications .desktop entry written: <tmp>/xdg/applications/dodaios.desktop"
+   ]
+  ],
+  "result": [
+   {
+    "artifacts": [
+     "applications_menu_entry"
+    ],
+    "attempted": true,
+    "managed": true,
+    "ok": true,
+    "platform": "linux",
+    "skipped_reason": null,
+    "warnings": []
+   },
+   true
+  ]
+ },
+ "caller.setup.linux.ensure@posix": {
+  "calls": [],
+  "files": {
+   "applications/dodaios.desktop": "[Desktop Entry]\nType=Application\nName=Dodaios\nComment=Turn your computer into an AI agent\nExec=<tmp>/venv/Scripts/python3 -m dodaios.ui.web.launcher\nPath=<tmp>/project\nTerminal=false\nIcon=<tmp>/assets/dodaios.png\nStartupWMClass=dodaios\nCategories=Utility;\nKeywords=jarvis;assistant;voice;agent;automation;\n",
+   "assets/dodaios.png": "png",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "blocker": "file",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "update-desktop-database not installed; the menu entry appears once the desktop rescans (usually at next login)"
+   ],
+   [
+    "DEBUG",
+    "Linux applications .desktop entry written: <tmp>/applications/dodaios.desktop"
+   ],
+   [
+    "DEBUG",
+    "Linux applications .desktop entry not written: <operating system error>"
+   ]
+  ],
+  "result": {
+   "entry": "[Desktop Entry]\nType=Application\nName=Dodaios\nComment=Turn your computer into an AI agent\nExec=<tmp>/venv/Scripts/python3 -m dodaios.ui.web.launcher\nPath=<tmp>/project\nTerminal=false\nIcon=<tmp>/assets/dodaios.png\nStartupWMClass=dodaios\nCategories=Utility;\nKeywords=jarvis;assistant;voice;agent;automation;\n",
+   "entry_cannot_be_written": {
+    "artifacts": [],
+    "attempted": true,
+    "managed": true,
+    "ok": false,
+    "platform": "linux",
+    "skipped_reason": null,
+    "warnings": [
+     "could not create the Linux application-menu entry"
+    ]
+   },
+   "report": {
+    "artifacts": [
+     "applications_menu_entry"
+    ],
+    "attempted": true,
+    "managed": true,
+    "ok": true,
+    "platform": "linux",
+    "skipped_reason": null,
+    "warnings": []
+   }
+  }
+ },
  "caller.setup.linux.remove": {
   "calls": [],
   "files": {
@@ -1577,7 +1670,7 @@
    ],
    [
     "DEBUG",
-    "MSIX helper failed (rc=1) for {'dst': WindowsPath('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk')}: "
+    "MSIX helper failed (rc=1) for {'dst': Path('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk')}: "
    ]
   ],
   "result": {

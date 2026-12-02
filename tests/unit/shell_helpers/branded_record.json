@@ -227,7 +227,7 @@
   "files": {
    "AppData/Local/DodaiosApp/bin/DodaiosApp.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
    "AppData/Local/DodaiosApp/bin/python311.dll": "d1",
-   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = 3.12.12\n",
+   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
    "AppData/Local/DodaiosApp/bin/vcruntime140.dll": "d2",
    "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
    "base/python311.dll": "d1",
@@ -770,7 +770,7 @@
   ],
   "files": {
    "AppData/Local/DodaiosApp/bin/python311.dll": "d1",
-   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = 3.12.12\n",
+   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
    "AppData/Local/DodaiosApp/bin/vcruntime140.dll": "d2",
    "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
    "base/python311.dll": "d1",
@@ -930,7 +930,7 @@
   ],
   "files": {
    "AppData/Local/DodaiosApp/bin/python311.dll": "d1",
-   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = 3.12.12\n",
+   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
    "AppData/Local/DodaiosApp/bin/vcruntime140.dll": "d2",
    "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
    "base/python311.dll": "d1",
@@ -1378,7 +1378,7 @@
   "files": {
    "AppData/Local/DodaiosApp/bin/DodaiosApp.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
    "AppData/Local/DodaiosApp/bin/python311.dll": "d1",
-   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = 3.12.12\n",
+   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
    "AppData/Local/DodaiosApp/bin/vcruntime140.dll": "d2",
    "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
    "base/python311.dll": "d1",
@@ -1407,7 +1407,7 @@
   "result": [
    "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
    "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
-   "home = <tmp>/base\ninclude-system-site-packages = true\nversion = 3.12.12\n",
+   "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
    [
     true,
     true
@@ -1837,7 +1837,7 @@
   "result": {
    "healed": [
     true,
-    "home = <tmp>/stdlib\ninclude-system-site-packages = true\nversion = 3.12.12\n"
+    "home = <tmp>/stdlib\ninclude-system-site-packages = true\nversion = <python>\n"
    ],
    "inside_a_venv": false,
    "linux": false,
@@ -1850,7 +1850,7 @@
  "branded.home_cfg": {
   "calls": [],
   "files": {
-   "relocated/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = 3.12.12\n"
+   "relocated/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n"
   },
   "log": [],
   "result": {
@@ -2163,7 +2163,7 @@
   ],
   "files": {
    "AppData/Local/DodaiosApp/bin/python311.dll": "d1",
-   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = 3.12.12\n",
+   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
    "AppData/Local/DodaiosApp/bin/vcruntime140.dll": "d2",
    "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
    "base/DodaiosApp.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
