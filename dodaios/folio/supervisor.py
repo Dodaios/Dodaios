@@ -40,6 +40,8 @@ TURN_TIMEOUT_S: Final[float] = 60 * 60.0
 POLL_S: Final[float] = 5.0
 #: Two follow-up orders in a row that left the worktree as it was end the run.
 MAX_STALE: Final[int] = 2
+#: How the supervisor names a turn that ended with an error of the coding CLI.
+TURN_ERROR: Final[str] = "the turn ended with an error: "
 
 DECIDE: Final[str] = (
     "Nobody is at the computer to answer. Decide this yourself: take the option that serves "
@@ -259,7 +261,8 @@ class Supervisor:
         failing CI check). ``turn_id``: the turn that is already running.
         """
         last_print = self._fingerprint()
-        stale = 0
+        # Turns in a row that changed nothing, and how many of those ended in a CLI error.
+        stale = crashed = 0
         if first:
             turn_id = await self.thread.send(session_id, first)
         while True:
@@ -275,8 +278,9 @@ class Supervisor:
                 return outcome
             now_print = self._fingerprint()
             stale = stale + 1 if now_print == last_print else 0
+            crashed = crashed + 1 if stale and reason.startswith(TURN_ERROR) else 0
             last_print = now_print
-            spent = self._spent(stale, reason)
+            spent = self._spent(stale, reason, crashed)
             if spent is not None:
                 return spent
             self._note("nudge", reason)
@@ -321,7 +325,7 @@ class Supervisor:
                 f"Your last turn ended with an error ({problem[:300]}). Look at what is "
                 "already done, carry on from there and finish the goal."
             )
-            return None, order, f"the turn ended with an error: {problem[:160]}"
+            return None, order, f"{TURN_ERROR}{problem[:160]}"
         verdict = await self._assess(goal, text, open_steps(events))
         if not verdict.done:
             return None, verdict.order, verdict.reason or "the work is not finished"
@@ -330,8 +334,16 @@ class Supervisor:
             return Outcome(True, summary=_closing(events) or text), "", ""
         return None, order, "the check of the result found something"
 
-    def _spent(self, stale: int, reason: str) -> Outcome | None:
-        """The outcome when the run used up its follow-up orders; counts this one."""
+    def _spent(self, stale: int, reason: str, crashed: int = 0) -> Outcome | None:
+        """The outcome when the run used up its follow-up orders; counts this one.
+
+        When every turn of that standstill ended in an error of the coding CLI
+        (a process that died, a connection that dropped), the agent never got
+        to work: the run is held and its proposal offered again later, and it
+        counts neither against the project's level nor as a lesson.
+        """
+        if stale > MAX_STALE and crashed >= stale:
+            return Outcome(False, error=f"the coding CLI kept failing: {reason}", held=True)
         if stale > MAX_STALE:
             return Outcome(False, error=f"no progress after {MAX_STALE} follow-up orders: {reason}")
         if self._count("nudges") > MAX_NUDGES:

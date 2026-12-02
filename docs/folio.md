@@ -137,7 +137,10 @@ supervisor (`supervisor.py`) does:
 
 Limits fixed in code: at most 8 follow-up orders and 12 answered questions per
 run, 60 minutes per turn, and an end when two orders in a row changed nothing
-in the worktree. A usage limit ends the run as held: the proposal is offered
+in the worktree. A standstill in which every turn ended in an error of the
+coding CLI itself (a process that died, a dropped connection) also ends the run
+as held: the agent never got to work, so it counts neither against the level
+nor as a lesson. A usage limit ends the run as held: the proposal is offered
 again after half an hour. How the agent works (its tools, its own sub-agents)
 is its harness' business.
 
