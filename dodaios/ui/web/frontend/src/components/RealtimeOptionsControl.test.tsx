@@ -356,4 +356,26 @@ describe("RealtimeOptionsControl", () => {
     ).toBeTruthy();
     expect(getRealtimeOptions).toHaveBeenCalledTimes(2);
   });
+
+  it("expands the model list inline so overflow-hidden cards cannot clip options", async () => {
+    getRealtimeOptions.mockResolvedValue({
+      ...OPTIONS,
+      provider: "gemini-live",
+      models: [
+        { id: "gemini-3.1-flash-live-preview", label: "Gemini 3.1 Flash Live (default)" },
+        { id: "gemini-4-live", label: "Gemini 4 Live" },
+        { id: "gemini-3.8-live", label: "Gemini 3.8 Live" },
+      ],
+    });
+    render(<RealtimeOptionsControl providerId="gemini-live" />);
+
+    const trigger = await openModelPanel();
+    const panelId = trigger.getAttribute("aria-controls");
+    expect(panelId).toBeTruthy();
+    const panel = document.getElementById(panelId!);
+    expect(panel).toBeTruthy();
+    expect(panel?.className).not.toContain("absolute");
+    expect(screen.getByText("Gemini 4 Live")).toBeTruthy();
+    expect(screen.getByText("Gemini 3.8 Live")).toBeTruthy();
+  });
 });
