@@ -750,6 +750,8 @@ class Folio:
             "pr": data.get("pr") if isinstance(data.get("pr"), dict) else None,
             "thread": str(data.get("session_id") or ""),
             "provider": str(data.get("agent") or data.get("provider") or ""),
+            # The coding CLI's id ("codex", "claude-code"), so the page can draw its mark.
+            "agent_id": str(data.get("provider") or ""),
             "nudges": int(data.get("nudges") or 0),
             "tests": str(data.get("tests") or ""),
             "changed": [str(path) for path in data.get("changed") or []],

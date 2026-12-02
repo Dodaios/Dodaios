@@ -19,7 +19,7 @@ import { Switch } from "@/components/ui/switch";
 import type { FolioActions } from "@/hooks/useFolio";
 import { folioApi, type FolioOverview, type FolioProject } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
-import { Blocked, ModeSelect, hostLine } from "./ProjectHead";
+import { Blocked, ModeSwitch, hostLine } from "./ProjectHead";
 import { ErrorLine, TextLink } from "./parts";
 
 function activityLine(t: (key: string) => string, project: FolioProject): string {
@@ -90,7 +90,7 @@ function ProjectRow({ project, actions }: { project: FolioProject; actions: Foli
         {project.blocked && <Blocked title={t("folio.blocked.title")} reason={project.blocked} />}
         {error && <ErrorLine>{error}</ErrorLine>}
       </div>
-      {project.enabled && <ModeSelect project={project} actions={actions} />}
+      {project.enabled && <ModeSwitch project={project} actions={actions} />}
     </li>
   );
 }
