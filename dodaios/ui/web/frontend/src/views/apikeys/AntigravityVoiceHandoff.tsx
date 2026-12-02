@@ -25,29 +25,43 @@ export function AntigravityVoiceHandoff() {
   }
   useEffect(() => close, []);
 
-  async function start() {
+  function start() {
     const id = ++attempt.current;
     setStatus("checking");
-    try {
-      const ticket = await mintWsTicket();
+    function connect(ticket?: string) {
       if (id !== attempt.current) return;
       const url = new URL("/api/voice/antigravity/call", window.location.href);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       if (ticket) url.searchParams.set("ticket", ticket);
-      const ws = new WebSocket(url);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(url);
+      } catch {
+        setStatus("unavailable");
+        return;
+      }
+      let admitted = false;
       socket.current = ws;
       ws.onopen = () => { if (id === attempt.current) ws.send("start"); };
       ws.onmessage = ({ data }) => {
-        if (id === attempt.current && states.some((s) => s === data)) setStatus(data as Status);
+        if (id !== attempt.current || !states.some((s) => s === data)) return;
+        admitted = true;
+        setStatus(data as Status);
       };
-      ws.onclose = () => {
+      ws.onclose = async ({ code }) => {
         if (id !== attempt.current) return;
         socket.current = null;
+        // WebKit can omit the UI cookie on WebSockets. Retry only the local
+        // handshake, before the server has admitted a call.
+        if (code === 4401 && !ticket && !admitted) {
+          const once = await mintWsTicket();
+          if (id !== attempt.current) return;
+          if (once) { connect(once); return; }
+        }
         setStatus((s) => s === "checking" || s === "active" ? "unavailable" : s);
       };
-    } catch {
-      if (id === attempt.current) setStatus("unavailable");
     }
+    connect();
   }
 
   return (

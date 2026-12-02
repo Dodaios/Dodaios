@@ -10,7 +10,7 @@ class TestSocket {
   static instances: TestSocket[] = [];
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
-  onclose?: () => void;
+  onclose?: (event: { code: number }) => void;
   send = vi.fn();
   close = vi.fn();
   constructor(readonly url: URL) { TestSocket.instances.push(this); }
@@ -30,6 +30,7 @@ async function open() {
   const socket = TestSocket.instances[0];
   act(() => socket.onopen?.());
   expect(socket.url.pathname).toBe("/api/voice/antigravity/call");
+  expect(mint).not.toHaveBeenCalled();
   expect(socket.send).toHaveBeenCalledWith("start");
   return { view, socket };
 }
@@ -48,19 +49,31 @@ describe("official voice handoff", () => {
     "keeps the rejection %s visible without starting another connection",
     async (reason) => {
       const { socket } = await open();
-      act(() => { socket.onmessage?.({ data: reason }); socket.onclose?.(); });
+      act(() => { socket.onmessage?.({ data: reason }); socket.onclose?.({ code: 1000 }); });
       expect(screen.getByRole("status").textContent).toBe(`antigravity_voice.${reason}`);
       expect(TestSocket.instances).toHaveLength(1);
       expect(socket.send).toHaveBeenCalledTimes(1);
     },
   );
-  it("cancels a start before a delayed ticket can open the microphone", async () => {
+  it("cancels a rejected handshake before a delayed ticket can open the microphone", async () => {
     let resolve!: (value: string) => void;
     mint.mockImplementation(() => new Promise<string>((done) => { resolve = done; }));
     render(<AntigravityVoiceHandoff />);
     fireEvent.click(screen.getByText("antigravity_voice.start"));
+    act(() => { void TestSocket.instances[0].onclose?.({ code: 4401 }); });
     fireEvent.click(screen.getByText("antigravity_voice.stop"));
     await act(async () => { resolve("late"); });
-    expect(TestSocket.instances).toHaveLength(0);
+    expect(TestSocket.instances).toHaveLength(1);
+  });
+  it("uses a ticket once for a browser that omitted its cookie", async () => {
+    const { socket } = await open();
+    await act(async () => { await socket.onclose?.({ code: 4401 }); });
+    expect(TestSocket.instances).toHaveLength(2);
+    const retried = TestSocket.instances[1];
+    expect(retried.url.searchParams.get("ticket")).toBe("one-use-ticket");
+    act(() => { retried.onopen?.(); retried.onmessage?.({ data: "checking" }); });
+    await act(async () => { await retried.onclose?.({ code: 4401 }); });
+    expect(TestSocket.instances).toHaveLength(2);
+    expect(mint).toHaveBeenCalledOnce();
   });
 });
