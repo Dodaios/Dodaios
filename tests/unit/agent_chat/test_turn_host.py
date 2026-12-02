@@ -1568,3 +1568,102 @@ async def test_a_restarted_app_closes_the_question_cards_only_the_old_process_wa
     assert [a["answer"] for a in final["answers"]] == ["Yes", "Hold"]
     assert events[-1]["kind"] == "turn_finished"
     assert events[-1]["payload"]["status"] == "done"
+
+
+async def test_a_transient_socket_drop_reconnects_and_keeps_the_turn_alive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host, task, _port = await _start_host(tmp_path)
+    state_path = tmp_path / "state.json"
+    monkeypatch.setattr(turn_host_client, "_state_path", lambda: state_path)
+    monkeypatch.setattr(turn_host_client, "_host_alive", lambda _state: True)
+    monkeypatch.setattr(turn_host_client, "host_available", lambda: True)
+    monkeypatch.setattr(turn_host_client, "_client", None)
+    try:
+        client = await turn_host_client.get_client(start=False)
+        assert client is not None
+        cli = await client.spawn(
+            [sys.executable, "-c", _CHILD],
+            cwd=str(tmp_path),
+            env=None,
+            stdin="hi\n",
+            keep_stdin=True,
+            meta={"turn_id": "t-drop", "session_id": "s-drop", "keep_stdin": True},
+        )
+        assert await cli.stdout.readline() == b"got hi\n"
+        assert await cli.stdout.readline() == b"two\n"
+
+        # Abruptly drop the TCP socket from the host side while the host stays alive.
+        assert host._client is not None
+        host._client.close()
+        for _ in range(200):
+            if (
+                turn_host_client._client is not None
+                and turn_host_client._client is not client
+                and turn_host_client._client.connected
+                and cli.host_id in turn_host_client._client._procs
+            ):
+                break
+            await asyncio.sleep(0.02)
+        assert not cli.host_lost
+        assert cli.returncode is None
+        assert cli.stdin is not None
+        cli.stdin.write(b"go\n")
+        await cli.stdin.drain()
+        assert await cli.stdout.readline() == b"three\n"
+        assert await cli.stdout.readline() == b""
+        assert await asyncio.wait_for(cli.wait(), timeout=10) == 3
+        cli.release()
+        turn_host_client.detach_all()
+    finally:
+        turn_host_client.detach_all()
+        await _stop(host, task)
+
+
+async def test_spawn_kills_an_unattached_orphan_for_the_same_session_before_starting(
+    tmp_path: Path,
+) -> None:
+    host, task, port = await _start_host(tmp_path)
+    sleeper = "import time; print('ready', flush=True); time.sleep(60)"
+    try:
+        first = await _client(port)
+        orphan = await first.spawn(
+            [sys.executable, "-c", sleeper],
+            cwd=str(tmp_path),
+            env=None,
+            stdin=None,
+            keep_stdin=False,
+            meta={"turn_id": "t-old", "session_id": "s-same"},
+        )
+        other = await first.spawn(
+            [sys.executable, "-c", sleeper],
+            cwd=str(tmp_path),
+            env=None,
+            stdin=None,
+            keep_stdin=False,
+            meta={"turn_id": "t-other", "session_id": "s-other"},
+        )
+        assert await orphan.stdout.readline() == b"ready\n"
+        assert await other.stdout.readline() == b"ready\n"
+        first.detach()
+        await asyncio.sleep(0.1)
+
+        second = await _client(port)
+        assert host._turns[orphan.host_id].alive
+        assert host._turns[other.host_id].alive
+
+        fresh = await second.spawn(
+            [sys.executable, "-c", "print('fresh', flush=True)"],
+            cwd=str(tmp_path),
+            env=None,
+            stdin=None,
+            keep_stdin=False,
+            meta={"turn_id": "t-new", "session_id": "s-same"},
+        )
+        assert not host._turns[orphan.host_id].alive
+        assert host._turns[other.host_id].alive
+        assert await fresh.stdout.readline() == b"fresh\n"
+        assert await asyncio.wait_for(fresh.wait(), timeout=10) == 0
+        second.detach()
+    finally:
+        await _stop(host, task)
