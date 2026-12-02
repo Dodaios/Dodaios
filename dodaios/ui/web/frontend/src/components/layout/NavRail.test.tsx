@@ -10,6 +10,7 @@ import { useStatusLightStore, type StatusLightData, type StatusRow } from "@/com
 import { translate } from "@/i18n";
 import { useEventStore } from "@/store/events";
 import { useIdeChatStore } from "@/store/ideChat";
+import { useNavSidebarStore } from "@/store/navSidebar";
 
 type Plugin = { id: string; display_name: string; status: string; reauth_at?: string | null };
 
@@ -108,6 +109,7 @@ describe("NavRail", () => {
   });
 
   test("the house leads back to the chat that was open, and from a chat to the assistant's", () => {
+    useNavSidebarStore.setState({ collapsed: false, narrow: false, widenNonce: 0 });
     act(() => useEventStore.setState({ activeSection: "agentic-ide" }));
     renderRail();
     const house = screen.getByTestId("sidebar-home");
@@ -120,6 +122,28 @@ describe("NavRail", () => {
     expect(useEventStore.getState().activeSection).toBe("agentic-ide");
     fireEvent.click(house);
     expect(useEventStore.getState().activeSection).toBe("chats");
+    // Pressing Home from the assistant's chat returns to the coding chats instead of being a no-op.
+    fireEvent.click(house);
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+  });
+
+  test("the house expands a folded sidebar and leaves the assistant's chat for the Agentic IDE", () => {
+    useNavSidebarStore.setState({ collapsed: true, narrow: false, widenNonce: 0 });
+    act(() => useEventStore.setState({ activeSection: "chats" }));
+    renderRail();
+    const house = screen.getByTestId("sidebar-home");
+    fireEvent.click(house);
+    expect(useNavSidebarStore.getState().collapsed).toBe(false);
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+  });
+
+  test("the house expands a folded sidebar on the Agentic IDE without switching away", () => {
+    useNavSidebarStore.setState({ collapsed: true, narrow: false, widenNonce: 0 });
+    act(() => useEventStore.setState({ activeSection: "agentic-ide" }));
+    renderRail();
+    fireEvent.click(screen.getByTestId("sidebar-home"));
+    expect(useNavSidebarStore.getState().collapsed).toBe(false);
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
   });
 
   test("Folio stands on the rail with the other pages, named, and opens its page", () => {
