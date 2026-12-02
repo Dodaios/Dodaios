@@ -712,15 +712,20 @@ export class RealtimeAudioClient {
       // frame may depend on the handshake finishing first.
       this.captureNode.port.onmessage = (event) => this.handleCapture(event);
       this.playbackNode = new AudioWorkletNode(this.ctx, "pcm-playback");
+      const callMarker = this.marker;
       this.playbackNode.port.onmessage = (event: MessageEvent) => {
         // RTP is measured by pcm-level. The unused PCM queue produces zeros
         // and must not erase the real output meter thirty times per second.
         if (this.options.browserAudio && this.options.requiresWebRtcOffer && !this.timedOutput) return;
         if (event.data?.type === "playback") {
+          // A clear cancels queued audio and captions. It cannot undo samples
+          // already rendered by this call, even if their report arrived late.
+          if (this.ctx && this.timedOutput && this.marker === callMarker && event.data.played) {
+            callMarker.rendered(event.data.played, this.ctx);
+          }
           if (!this.ctx || this.outputMuted || event.data.generation !== this.playbackGeneration) return;
           this.deviceTimeline.rendered(event.data.spans as RenderedAudioInterval[]);
           if (this.ctx.state !== "suspended" && this.ctx.state !== "closed") {
-            if (this.timedOutput && event.data.played) this.marker.rendered(event.data.played, this.ctx);
             this.speechTimeline.played(this.deviceTimeline.advance(audibleContextTime(this.ctx)));
           }
           return;
