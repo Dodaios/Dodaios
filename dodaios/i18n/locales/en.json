@@ -8,7 +8,8 @@
     "missing_cli": "Install Antigravity CLI on this computer to use subscription voice.",
     "audio_unavailable": "Antigravity needs a microphone and speakers on this computer.",
     "local_only": "Open Dodaios on the computer with the microphone and speakers.",
-    "busy": "Another Antigravity call is already open."
+    "busy": "Another Antigravity call is already open.",
+    "greeting": "Hi, this is {assistant}. What can I do for you?"
   },
   "brain": {
     "cli_failure": {

@@ -5,7 +5,22 @@
     "subscription": "Beim normalen Dodaios-Anruf übernimmt der offizielle Google-Client die Sprache und nutzt deine freigegebenen Dodaios-Werkzeuge.",
     "entitlement": "Dein persönliches Google-Abo wird vor dem Öffnen des Mikrofons geprüft. Zusatzcredits sind ausgeschaltet.",
     "load_error": "Der gespeicherte Zugang konnte nicht geladen werden. Öffne diese Seite erneut, sobald das Backend bereit ist.",
-    "save_error": "Der Gemini-Live-Zugang konnte nicht gespeichert werden."
+    "save_error": "Der Gemini-Live-Zugang konnte nicht gespeichert werden.",
+    "options_load_error": "Die Anruf-Optionen konnten nicht geladen werden.",
+    "options_save_error": "Die Anruf-Optionen konnten nicht gespeichert werden.",
+    "voice_default": "Standard von Google",
+    "interruptions": "Unterbrechen",
+    "interruptions_hint": "Sprich in die Antwort hinein, um sie zu unterbrechen. Nutze Kopfhörer, sonst hört der Assistent sich selbst.",
+    "speed": "Sprechtempo",
+    "speed_normal": "Normal",
+    "live_model": "Live-Modell",
+    "live_model_fixed": "Von Google festgelegt",
+    "live_model_hint": "Bei Anrufen über dein Abo wählt der Google-Client das Sprachmodell. Mit einem API-Schlüssel wählst du es selbst.",
+    "thinking_fastest": "Schnellstes (empfohlen)",
+    "thinking_hint": "Antworten, die ein Werkzeug brauchen, kommen von diesem Modell. Ein schnelleres hält die Pause kurz.",
+    "instructions_none": "Keine",
+    "instructions_label": "Deine Regeln für Anrufe über das Abo",
+    "models_failed": "Die Modellliste konnte nicht vom Google-Client geladen werden. Deine gespeicherte Auswahl gilt weiter."
   },
   "antigravity_voice": {
     "title": "Google-Konto",

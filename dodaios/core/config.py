@@ -30,6 +30,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from .ack_brain_config import AckBrainConfig
 from .branding import KEYRING_SERVICE_NAME, LEGACY_KEYRING_SERVICE_NAMES
 from .env_prefix import accepted_names
+from .google_auth_config import GoogleAuthConfig
 from .identity_boot import resolve_config_file
 from .instance import current_instance, data_dir_source, resolve_data_dir
 from .live_config import LiveConfig
@@ -2742,26 +2743,6 @@ class AgenticIdeConfig(BaseModel):
         if not text or not text[0].isalpha():
             return "auto"
         return text if text.replace("-", "").replace("_", "").isalnum() else "auto"
-
-
-class GoogleAuthConfig(BaseModel):
-    """Google credential routing: AI Studio vs Vertex express mode (``core.google_genai``).
-
-    Newer AI Studio keys also start with ``AQ.``, so ``auto`` probes an ambiguous key once per
-    process; ``always``/``never`` force the route. The ``vertex_*`` fields are the FULL Vertex
-    path (a Cloud project, ADC); it excludes express mode (``genai.Client`` refuses ``api_key``
-    with ``project``), so a ``vertex_project`` selects it and empty keeps the express key.
-    """
-    model_config = ConfigDict(extra="allow")
-
-    live_access: Literal["api_key", "subscription"] = "api_key"
-    vertex_mode: Literal["auto", "always", "never"] = "auto"
-    vertex_project: str | None = None
-    vertex_location: str = "global"
-    #: Region for the Live socket (``global`` opens none). Empty = ``vertex_location`` if a region.
-    vertex_realtime_location: str | None = None
-    #: Service-account JSON (exported as ``GOOGLE_APPLICATION_CREDENTIALS``); None = ambient ADC.
-    service_account_path: str | None = None
 
 
 #: Voices the local voice engine can load today (ADR-0037). Pocket TTS is the
