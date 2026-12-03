@@ -99,7 +99,7 @@ request, merge queue, and again on the push of the same commit).
 | Stage | What it does | Script |
 | --- | --- | --- |
 | `detect` | Picks the tier and the matrices, then classifies the diff into lanes. Fails open: an empty diff, a pipeline change, the nightly run and a manual run turn every lane on. A merge-queue group is classified against the queue base. Only a push the merge queue already proved turns every lane off. | `scripts/ci/plan_run.py`, `scripts/ci/classify_changes.py` |
-| `static gates` | ~20 repository gates (keys, bundle, AGENTS.md, privacy, docs, CLI coverage, ratchets, bash 3.2, no new German) in one job. Every gate reports. | `scripts/ci/run_gates.py` |
+| `static gates` | About 30 repository gates (keys, bundle, AGENTS.md, privacy, docs, CLI coverage, count ratchets, layers, package interfaces, bash 3.2; on a pull request also no new German and unrelated history) in one job. Every gate reports. On a pull request the job summary also carries the repo health report (section 6), which cannot fail the job. | `scripts/ci/run_gates.py` |
 | `zizmor` / `dependency review` | Workflow security audit on every event (merge queue included, exceptions in `.github/zizmor.yml`); dependency review on pull requests only, failing on an added dependency with a high or critical advisory. `security.yml` keeps the Security-tab uploads. | — |
 | `live third-party sites` | Nightly only and non-blocking: the opt-in live checks of pages the app parses (`DODAIOS_LIVE_NETWORK_TESTS=1`, ollama.com's library). A site redesign shows as a failed step and a run warning, never as a red gate. | — |
 | `python contracts (fast)` | Import cleanliness on the bare install, the named contract guards, skill-routing precision and recall, plugin auth. Blocking, no baseline. | — |
@@ -187,6 +187,10 @@ Five gates in `scripts/ci/` grandfather today's debt and block new debt:
 `source-text-tests` (tests that read product source text). Each has a
 `*-baseline.json` listing every current violation with its current value. The gate
 fails when a violation is new or grew; the failure text says how to fix the code.
+A gate never skips a Python file it cannot read or parse: a ratchet stops with exit
+code 2 and the line `<gate> ratchet cannot run: <file> cannot be parsed`, and `layers`
+and `package-interfaces` fail the same way. There is no baseline for that; fix or
+remove the file.
 In a pull request or the merge queue (`run_gates.py --base`) it judges only the files
 the change touches, because main moves while a PR waits and a whole-tree comparison
 would be stale by merge time; `--all`, `--update` and a run without a base judge the
@@ -216,6 +220,34 @@ public name from the package instead; the packages with a declared interface lis
 `__all__` (lazy names in `_LAZY`, resolved by `dodaios.lazy_attr`, so importing the package
 loads nothing more). The same gate checks that every name in those `__all__` lists
 resolves, without starting the app. `--survey` prints which packages import which.
+
+`layers` (`check_layers.py`) keeps the packages of `dodaios/` in order.
+`scripts/ci/layers.json` names the layers, lowest first: `platform`, `i18n` and
+`assets`; then `core`; then every other package; then `ui`. A lower layer must not
+import a higher one, `dodaios/plugins/` may import only `core`, `platform`, `i18n` and
+itself, and the largest import cycle between top-level packages may not grow (10
+packages on 2026-12-03). Module-level and function-level imports are counted apart,
+and `TYPE_CHECKING` imports are left out. The violations that exist today are listed
+in `layers-baseline.json`, which only shrinks: `--report` lists them, and `--update`
+lowers the baseline by hand, because `ratchet-baselines.yml` does not run this gate.
+`dodaios.core` has no entry left, and
+`tests/unit/ci/test_core_imports_nothing_higher.py` fails on any import of a higher
+package from core. To fix a violation, move the shared name down into the lower
+layer, or let the lower layer publish an event that the higher one subscribes to.
+
+### Code split out of a file
+
+Lanes, the agent-runtime suite and the test selection find code by file name. A
+module that was split out of `a.py` is therefore judged as `a.py` too: it turns on
+every lane and selects every test of the file it came from
+(`scripts/ci/_split_origins.py`, read by `classify_changes.py`,
+`agent_runtime_suite.py` and `select_tests.py`). A route package
+`dodaios/ui/web/<area>_routes/` is recognised by its name. Every other split gets a
+line in `ORIGINS` in that file, in the commit that makes the split.
+`tests/unit/ci/test_split_origins.py` fails when a listed path or its origin no
+longer exists. The gates that scan route code (`cli-coverage`, `danger-metadata`,
+`async-routes`) read a route area as one module or as a package through
+`scripts/ci/_route_sources.py`.
 
 ### Model-text snapshots
 
@@ -858,7 +890,22 @@ cycle in the package import graph, broad `except` and `type: ignore` counts,
 comment share, legacy-name leftovers, files over 1 MB, and tests that read
 source text. It takes about 20 seconds.
 
+The import graph is read the way the `layers` gate reads it: the nodes are the
+top-level packages and single-file modules of `dodaios/`, and imports under
+`if TYPE_CHECKING` are left out of the headline numbers. The report gives the
+cycle size at module level and with function-level imports added, and both
+again with the `TYPE_CHECKING` imports counted.
+
+Every pull request gets the report in the job summary of `static gates`. The
+step only reports: it cannot fail the job, and `check_workflow_policy.py`
+keeps it that way. A tracked Python file the report cannot read or parse stops
+it with exit code 1 and the file's name; in CI that shows as a note in the
+summary.
+
 `python scripts/health_report.py --json PATH` also writes the numbers as JSON.
 `scripts/ci/health-baseline.json` is the first recorded run; regenerate it
-into a scratch file and compare to see which way a number moves. Nothing gates
-on these numbers.
+into a scratch file and compare to see which way a number moves. Its two cycle
+numbers (56 and 79) were counted before the method changed, so compare them
+with `largest_scc_module_level_incl_type_checking` and
+`largest_scc_all_imports_incl_type_checking` of a new run, and only roughly.
+Nothing gates on these numbers.

@@ -12,7 +12,7 @@ import { useEventStore } from "@/store/events";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useNavSidebarStore } from "@/store/navSidebar";
 
-type Plugin = { id: string; display_name: string; status: string; reauth_at?: string | null };
+type Plugin = { id: string; display_name: string; status: string; reauth_at?: string | null; logo_url?: string };
 
 const QUIET: StatusLightData = { counts: { running: 0, needs_you: 0 }, running: [], needs_you: [], trouble: [], findings: [], tone: "calm" };
 
@@ -213,6 +213,39 @@ describe("NavRail", () => {
     expect(tile.getAttribute("aria-label")).toContain("Finish signing in");
   });
 
+  test("Buffer keeps its catalog mark on a contrasting surface and falls back to its initial on failure", async () => {
+    plugins = [
+      { id: "buffer", display_name: "Buffer", status: "needs_reauth" },
+      { id: "gmail", display_name: "Gmail", status: "connected" },
+    ];
+    renderRail();
+    const tile = await screen.findByRole("button", { name: /Buffer is disconnected.*Reconnect Buffer/ });
+    expect(screen.getAllByTestId("rail-notice")).toHaveLength(1);
+    const logo = tile.querySelector("img")!;
+    expect(decodeURIComponent(logo.src)).toContain("Buffer");
+    expect(logo.parentElement?.className).toContain("--plugin-icon-surface");
+    fireEvent.error(logo);
+    expect(tile.textContent).toBe("B");
+    fireEvent.focus(tile);
+    expect(await screen.findByRole("button", { name: "Reconnect Buffer" })).toBeTruthy();
+  });
+
+  test("a plugin error keeps its own action with custom or missing artwork", async () => {
+    plugins = [
+      { id: "custom", display_name: "Atlas", status: "error", logo_url: "/artwork/atlas.png" },
+      { id: "offline-tool", display_name: "", status: "error" },
+    ];
+    renderRail();
+    const atlas = await screen.findByRole("button", { name: /Atlas reports a problem.*Open Plugins/ });
+    expect(atlas.querySelector("img")?.getAttribute("src")).toBe("/artwork/atlas.png");
+    expect(atlas.dataset.ask).toBe("trouble");
+    const unnamed = screen.getByRole("button", { name: /offline-tool reports a problem.*Open Plugins/ });
+    expect(unnamed.textContent).toContain("O");
+    fireEvent.click(atlas);
+    expect(useEventStore.getState().activeSection).toBe("plugins");
+    expect(calls.some((url) => url.endsWith("/connect/start"))).toBe(false);
+  });
+
   test("the bubble beside a tile says what happened and what a click does", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -223,7 +256,7 @@ describe("NavRail", () => {
       await act(async () => { vi.advanceTimersByTime(400); });
       const words = screen.getByTestId("rail-notice-words");
       expect(words.textContent).toContain("Gmail is disconnected");
-      expect(words.textContent).toContain("The sign-in expired. Reconnect to use Gmail again.");
+      expect(words.textContent).toContain("Sign in again to use Gmail.");
       expect(words.textContent).toContain("Reconnect");
     } finally {
       vi.useRealTimers();
@@ -533,7 +566,7 @@ describe("railNotices", () => {
         needs_you: [PANE, card("credential", "c1", "Hacker News", "a1", "Scout")],
         trouble: [{ provider: "openai", account: "", class: "auth", reason: "x", blocked: true }],
       },
-      [{ id: "gmail", name: "Gmail", status: "needs_reauth", reauthAt: null }],
+      [{ id: "gmail", name: "Gmail", status: "needs_reauth", reauthAt: null, artwork: { logoSlug: "" } }],
       t,
     );
     expect(notices.map((notice) => notice.key)).toEqual(["pane:pane:1", "credential:hacker news", "plugin:gmail", "provider:openai"]);

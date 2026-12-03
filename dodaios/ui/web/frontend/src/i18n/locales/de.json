@@ -11902,7 +11902,7 @@
     "connect_detail": "Verbinde {service}, damit es weitergeht.",
     "connect_action": "Verbinden",
     "reconnect_title": "{who} ist getrennt",
-    "reconnect_detail": "Die Anmeldung ist abgelaufen. Verbinde neu, um {who} wieder zu nutzen.",
+    "reconnect_detail": "Melde dich erneut an, um {who} wieder zu nutzen.",
     "reconnect_action": "Neu verbinden",
     "plugin_error_title": "{who} meldet ein Problem",
     "plugin_error_detail": "Öffne die Plugins, um zu sehen, was bei {who} los ist.",

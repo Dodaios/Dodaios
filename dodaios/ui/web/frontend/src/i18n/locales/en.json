@@ -11902,7 +11902,7 @@
     "connect_detail": "Connect {service} so the work can go on.",
     "connect_action": "Connect",
     "reconnect_title": "{who} is disconnected",
-    "reconnect_detail": "The sign-in expired. Reconnect to use {who} again.",
+    "reconnect_detail": "Sign in again to use {who}.",
     "reconnect_action": "Reconnect",
     "plugin_error_title": "{who} reports a problem",
     "plugin_error_detail": "Open Plugins to see what is wrong with {who}.",

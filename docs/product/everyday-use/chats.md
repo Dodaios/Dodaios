@@ -18,10 +18,12 @@ related: [sessions-and-run-inspector, outputs-and-files, instructions-and-person
 Use **Chats** for questions, follow-ups, and conversations you may revisit.
 
 > [!note] Since 2026-11-09 the assistant keeps **one endless conversation**.
-> **Conversation** in the sidebar always opens it; typed messages, voice calls
+> The row with your assistant's name, at the top of the sidebar, always opens
+> it; typed messages, voice calls
 > and agent reports all land there. Long conversations are summarized in the
 > background, so nothing has to start over. Older chats stay in the history
-> and can still be opened (**Earlier chats** in the sidebar).
+> and can still be opened (open the assistant's panel, then **Library** >
+> **Earlier chats**).
 >
 > - `/clear` starts the assistant fresh; the conversation and memory stay.
 > - "What did we say about X?" searches the whole conversation.
@@ -31,7 +33,9 @@ Use **Chats** for questions, follow-ups, and conversations you may revisit.
 >   watchdog found is in the status light, and a routine run that failed or
 >   was skipped is in that routine's run history. A routine's finished
 >   result still arrives in the conversation.
-> - The panel on the right is the assistant itself: one line for what it is
+> - The panel on the right is the assistant itself. It starts closed: select
+>   the pet and name at the top centre of the conversation, or the panel
+>   button at the right end of the top bar, to open it. It shows one line for what it is
 >   doing right now, **Call**, **Slack** and **Telegram**, the computers it
 >   can work on (a green dot marks the one it runs on), the Agentic IDE chats
 >   it sent a task to, and the files it made. A chat or a file opens with a
@@ -69,6 +73,10 @@ than the thread restores later.
 > a dropped file. Use only the protected connection fields for that service.
 
 ## Start and Continue a Chat
+
+**New chat** at the top of the sidebar starts a chat with a coding agent in
+one of your projects. To talk to your assistant, select the row with its name
+instead; `/clear` starts the assistant fresh.
 
 1. Select **Chats**. History is left; the conversation and composer are right.
 2. Select **New chat**. An untouched empty view is not saved. Its text thread is
