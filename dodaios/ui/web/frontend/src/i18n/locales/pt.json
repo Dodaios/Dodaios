@@ -10664,6 +10664,14 @@
       "restore": "Mostrar a barra lateral",
       "close": "Fechar thread (vai para o ficheiro)"
     },
+    "export": {
+      "markdown": "Exportar como Markdown",
+      "failed": "Não foi possível exportar {thread}. Nada foi guardado; tenta novamente.",
+      "you": "Tu",
+      "agent": "Agente",
+      "attached": "Anexos: {files}",
+      "file_fallback": "conversa"
+    },
     "agent_link": {
       "open": "Abrir {thread} ({agent}) no Agentic IDE",
       "agent": "agente de código"
