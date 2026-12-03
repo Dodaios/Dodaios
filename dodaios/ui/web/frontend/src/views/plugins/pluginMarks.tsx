@@ -35,29 +35,14 @@ function glyphColor(tileHex: string): string {
   return luminance > 0.6 ? "111111" : "ffffff";
 }
 
-function resolveLogoUrl(p: {
-  id?: string;
-  logoUrl?: string;
-  logoSlug: string;
-  logoColor?: string;
-}): string {
-  const bundled = p.id ? bundledLogo(p.id) : undefined;
-  if (bundled) return bundled;
-  if (p.logoUrl) return p.logoUrl;
-  return `https://cdn.simpleicons.org/${p.logoSlug}/${glyphColor(brandTile(p))}`;
-}
+type PluginMark = Pick<Plugin, "id" | "name" | "logoSlug" | "logoColor" | "logoUrl">;
 
-/** True when the mark is a full-colour asset that must sit on a neutral tile
- *  rather than on the brand colour (its own colours already carry the brand). */
-function isFullColourMark(p: { id?: string; logoUrl?: string }): boolean {
-  return Boolean((p.id && bundledLogo(p.id)) || p.logoUrl);
-}
-
-export function BrandTile({ plugin, size = "md" }: { plugin: Plugin; size?: "xs" | "sm" | "md" | "row" | "hero" }) {
-  const [failed, setFailed] = useState(false);
+export function BrandTile({ plugin, size = "md" }: { plugin: PluginMark; size?: "xs" | "sm" | "md" | "row" | "hero" }) {
+  const [failedUrl, setFailedUrl] = useState<string>();
   const tile = brandTile(plugin);
-  const fullColour = isFullColourMark(plugin);
-  const showMonogram = failed || !plugin.logoSlug;
+  const fullColour = bundledLogo(plugin.id) || plugin.logoUrl;
+  const src = fullColour || (plugin.logoSlug ? `https://cdn.simpleicons.org/${plugin.logoSlug}/${glyphColor(tile)}` : undefined);
+  const showMonogram = !src || src === failedUrl;
   const small = size === "sm" || size === "xs";
 
   return (
@@ -79,11 +64,11 @@ export function BrandTile({ plugin, size = "md" }: { plugin: Plugin; size?: "xs"
           className={cn("font-semibold", small ? "text-xs" : size === "hero" ? "text-xl" : "text-sm")}
           style={{ color: `#${glyphColor(tile)}` }}
         >
-          {plugin.name.slice(0, 1).toUpperCase()}
+          {Array.from(plugin.name.trim())[0]?.toUpperCase()}
         </span>
       ) : (
         <img
-          src={resolveLogoUrl(plugin)}
+          src={src}
           alt=""
           className={cn(
             fullColour
@@ -92,7 +77,7 @@ export function BrandTile({ plugin, size = "md" }: { plugin: Plugin; size?: "xs"
             ["github", "vercel", "notion", "cal_com"].includes(plugin.id) && "invert",
           )}
           loading="lazy"
-          onError={() => setFailed(true)}
+          onError={() => setFailedUrl(src)}
         />
       )}
     </div>

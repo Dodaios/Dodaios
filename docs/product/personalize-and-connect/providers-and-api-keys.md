@@ -246,10 +246,12 @@ app does not revoke the old key at the provider; revoke it in the provider
 dashboard when rotation requires that.
 
 The delete button removes the saved credential slot. If other cards use the
-same slot, the app names them and asks for confirmation. Deleting a slot does
-not remove a value supplied by the host environment or `.env`, and it does not
-sign out an external CLI. Remove an environment value at its source; use
-**Disconnect** for a subscription login.
+same slot, the app names them and asks for confirmation. Deleting a slot also
+removes that key's line from the project `.env` file and clears it from the
+running app's environment. It cannot change a variable that the host sets,
+which comes back at the next start, and it does not sign out an external CLI.
+Remove a host variable at its source; use **Disconnect** for a subscription
+login.
 
 In-app credentials normally go to the operating system's credential store. If
 that is unavailable, the app can use its protected local credential file. Read

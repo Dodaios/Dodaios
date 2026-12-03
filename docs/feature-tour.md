@@ -19,7 +19,7 @@ Dodaios is the one you talk to, and it runs the rest:
 
 - **Your computer.** It uses the desktop, its own browser, a terminal and the
   services you connected.
-- **Your coding agents.** It briefs Claude Code, Codex, Cursor CLI and six more
+- **Your coding agents.** It briefs Claude Code, Codex, Cursor CLI and seven more
   in your projects, follows their work and checks the result before it
   reports.
 - **Its own agents.** Long jobs, standing tasks and routines run in the

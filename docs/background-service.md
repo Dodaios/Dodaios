@@ -14,8 +14,9 @@ the desktop app is closed.
 - Opening the app again takes over from the service in a couple of seconds.
   Nothing has to be stopped by hand.
 - With nothing to keep, closing the app stops everything, as before.
-- The learning is periodic (one round at most every 20 hours, when the person
-  has been away for 15 minutes; [self-improvement.md](self-improvement.md)),
+- The learning is periodic (one round at most every 20 hours, or two hours
+  after a round whose replays kept failing, when the person has been away for
+  15 minutes; [self-improvement.md](self-improvement.md)),
   so while it is not stopped the service stays for as long as the computer
   runs. Stopping the loop on the Self-improvement page, or turning **Keep
   agents running after closing** off, ends that. The setting is the general
