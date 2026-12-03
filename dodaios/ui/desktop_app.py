@@ -5052,13 +5052,13 @@ class DesktopApp:
         except Exception:  # noqa: BLE001, S110 - the share bridge is never load-bearing
             pass
 
-        # macOS: Cmd+W goes to the page (closes a code-editor tab) instead of
-        # closing the window; a logged no-op everywhere else. Before start().
+        # macOS, before start(): Cmd+W goes to the page (closes a code-editor tab),
+        # and the page's microphone follows the system permission. No-ops elsewhere.
         try:
-            from dodaios.ui.macos_editor_keys import install_macos_editor_keys
+            from dodaios.ui.macos_webview_fixes import install_macos_webview_fixes
 
-            install_macos_editor_keys()
-        except Exception:  # noqa: BLE001, S110 - key routing is never load-bearing
+            install_macos_webview_fixes(self._url)
+        except Exception:  # noqa: BLE001, S110 - neither fix is load-bearing
             pass
 
         # webview.start blocks the main thread. func/args gets called after
