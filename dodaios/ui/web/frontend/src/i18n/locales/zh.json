@@ -3714,7 +3714,12 @@
       "orb": "语音球（默认）",
       "by": "作者：{author}",
       "saved": "外观已切换。",
-      "failed": "此外观未能启动，因此显示语音球。"
+      "failed": "此外观未能启动，因此显示语音球。",
+      "customize": "自定义外观",
+      "reset_defaults": "恢复默认",
+      "reset_size": "重置大小",
+      "reset_placement": "重置位置和大小",
+      "drag_resize_hint": "拖动以移动，滚轮缩放大小"
     },
     "node_live": {
       "title": "节点实时构建",

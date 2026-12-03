@@ -47,6 +47,7 @@ import {
   type DragEvent,
   Fragment,
   type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -60,12 +61,14 @@ import {
   Mic,
   MicOff,
   Paperclip,
+  RotateCcw,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useEventStore, type VoiceState } from "@/store/events";
+import { useActiveLook } from "@/store/looks";
 import { SPEAKER_MUTE_EVENT } from "@/lib/speakerMute";
 import {
   fetchSpeakerMute,
@@ -89,76 +92,31 @@ import {
 import { useDragSessionEnd } from "./dragSessionEnd";
 import { VoiceOrb } from "./VoiceOrb";
 import { LookSlot } from "@/components/looks/LookSlot";
+import { LookSettingsPopover } from "@/components/looks/LookSettingsPanel";
 import { VoiceBubbleNotice } from "./VoiceBubbleNotice";
 import { useVoiceCall } from "./useVoiceCall";
+import {
+  type BubblePos,
+  bubbleWidthFor,
+  clampOrbSize,
+  clampPos,
+  DEFAULT_ORB_SIZE_PX,
+  ORB_SIZE_STEP_PX,
+  ORB_STAGE_PADDING_PX,
+  defaultPos,
+  storeOrbSize,
+  storePos,
+  storedOrbSize,
+  storedPos,
+} from "./voiceBubblePlacement";
 
-const OPEN_KEY = "jarvis.agenticIde.voiceBubbleOpen";
-const POS_KEY = "jarvis.agenticIde.voiceBubblePos";
-
-/** The bubble's fixed width; the drag clamp keeps this much reachable. */
-const BUBBLE_WIDTH_PX = 256;
-/** How much of the bubble must stay inside the window after a drag/resize. */
-const MIN_VISIBLE_PX = 88;
-
-export function storedVoiceBubbleOpen(): boolean {
-  try {
-    return window.localStorage.getItem(OPEN_KEY) === "open";
-  } catch {
-    return false;
-  }
-}
-
-export function storeVoiceBubbleOpen(open: boolean): void {
-  try {
-    window.localStorage.setItem(OPEN_KEY, open ? "open" : "closed");
-  } catch {
-    /* private mode — the preference just will not survive this session */
-  }
-}
-
-interface BubblePos {
-  x: number;
-  y: number;
-}
-
-/** Under the toolbar, hugging the right edge — where the old panel lived. */
-function defaultPos(): BubblePos {
-  return {
-    x: Math.max(8, window.innerWidth - BUBBLE_WIDTH_PX - 24),
-    y: 88,
-  };
-}
-
-/** Keep enough of the bubble inside the window to grab it back. */
-function clampPos(pos: BubblePos): BubblePos {
-  return {
-    x: Math.min(
-      Math.max(pos.x, MIN_VISIBLE_PX - BUBBLE_WIDTH_PX),
-      window.innerWidth - MIN_VISIBLE_PX,
-    ),
-    y: Math.min(Math.max(pos.y, 0), window.innerHeight - MIN_VISIBLE_PX),
-  };
-}
-
-function storedPos(): BubblePos | null {
-  try {
-    const raw = window.localStorage.getItem(POS_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<BubblePos>;
-    if (typeof parsed.x !== "number" || typeof parsed.y !== "number") return null;
-    return clampPos({ x: parsed.x, y: parsed.y });
-  } catch {
-    return null;
-  }
-}
-
-function storePos(pos: BubblePos): void {
-  try {
-    window.localStorage.setItem(POS_KEY, JSON.stringify(pos));
-  } catch {
-    /* private mode — the bubble simply opens at the default spot next time */
-  }
-}
+export {
+  DEFAULT_ORB_SIZE_PX,
+  MAX_ORB_SIZE_PX,
+  MIN_ORB_SIZE_PX,
+  storeVoiceBubbleOpen,
+  storedVoiceBubbleOpen,
+} from "./voiceBubblePlacement";
 
 /** Locale keys for the status line, per state. */
 const STATUS_KEY: Record<VoiceState, string> = {
@@ -258,6 +216,11 @@ export function VoiceBubble({
    * and a drag that actually moved suppresses the click that follows it —
    * otherwise every reposition would also toggle the conversation.
    */
+  const activeLook = useActiveLook();
+  const [orbSize, setOrbSize] = useState<number>(() => storedOrbSize());
+  const orbSizeRef = useRef<number>(orbSize);
+  orbSizeRef.current = orbSize;
+
   const [pos, setPos] = useState<BubblePos | null>(null);
   const posRef = useRef<BubblePos | null>(null);
   posRef.current = pos;
@@ -276,15 +239,52 @@ export function VoiceBubble({
   // depends on the window size at the moment of opening.
   useEffect(() => {
     if (!mounted) return;
-    setPos((current) => current ?? storedPos() ?? defaultPos());
+    const size = storedOrbSize();
+    setOrbSize(size);
+    setPos((current) => current ?? storedPos(size) ?? defaultPos(size));
   }, [mounted]);
 
   useEffect(() => {
     if (!mounted) return;
-    const onResize = () => setPos((p) => (p ? clampPos(p) : p));
+    const onResize = () => {
+      const clampedSize = clampOrbSize(orbSizeRef.current);
+      if (clampedSize !== orbSizeRef.current) {
+        setOrbSize(clampedSize);
+        storeOrbSize(clampedSize);
+      }
+      setPos((p) => (p ? clampPos(p, clampedSize) : p));
+    };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [mounted]);
+
+  const applyOrbSize = useCallback((nextRaw: number) => {
+    const nextSize = clampOrbSize(nextRaw);
+    if (nextSize === orbSizeRef.current) return;
+    setOrbSize(nextSize);
+    storeOrbSize(nextSize);
+    setPos((current) => {
+      if (!current) return current;
+      const clamped = clampPos(current, nextSize);
+      storePos(clamped);
+      return clamped;
+    });
+  }, []);
+
+  const resetOrbSize = useCallback(() => {
+    applyOrbSize(DEFAULT_ORB_SIZE_PX);
+  }, [applyOrbSize]);
+
+  const onOrbWheel = useCallback(
+    (event: ReactWheelEvent<HTMLDivElement>) => {
+      if (event.deltaY === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const delta = event.deltaY < 0 ? ORB_SIZE_STEP_PX : -ORB_SIZE_STEP_PX;
+      applyOrbSize(orbSizeRef.current + delta);
+    },
+    [applyOrbSize],
+  );
 
   const onDragPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -323,7 +323,7 @@ export function VoiceBubble({
     const dy = event.clientY - drag.startY;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     drag.moved = true;
-    setPos(clampPos({ x: drag.originX + dx, y: drag.originY + dy }));
+    setPos(clampPos({ x: drag.originX + dx, y: drag.originY + dy }, orbSizeRef.current));
   }, []);
 
   const onDragPointerEnd = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -603,13 +603,16 @@ export function VoiceBubble({
 
   /** Nothing is happening and nothing is being dropped — say nothing. */
   const quiet = voiceState === "idle" && dropPhase === "idle";
+  const stageSize = orbSize + ORB_STAGE_PADDING_PX;
+  const bubbleWidth = bubbleWidthFor(orbSize);
+  const lookHasSettings = Boolean(activeLook && (activeLook.settings?.length ?? 0) > 0);
 
   return (
     <div
       data-testid="voice-bubble"
       role="dialog"
       aria-label={t("agentic_grid.voice_bubble.button_label")}
-      style={{ left: pos.x, top: pos.y }}
+      style={{ left: pos.x, top: pos.y, width: bubbleWidth }}
       onPointerDown={onDragPointerDown}
       onPointerMove={onDragPointerMove}
       onPointerUp={onDragPointerEnd}
@@ -625,7 +628,7 @@ export function VoiceBubble({
       className={cn(
         // No card: the wrapper is only a column of floating pieces, and it lets
         // every click it does not need through to the terminals underneath.
-        "pointer-events-none fixed z-50 flex w-64 cursor-grab select-none",
+        "pointer-events-none fixed z-50 flex cursor-grab select-none",
         "flex-col items-center gap-2",
         "active:cursor-grabbing",
       )}
@@ -641,7 +644,9 @@ export function VoiceBubble({
               ? "ready"
               : dropPhase
         }
-        className="agentic-voice-orb-stage pointer-events-auto relative grid h-40 w-40 shrink-0 place-items-center"
+        onWheel={onOrbWheel}
+        style={{ width: stageSize, height: stageSize }}
+        className="agentic-voice-orb-stage pointer-events-auto relative grid shrink-0 place-items-center"
       >
         <span aria-hidden="true" className="agentic-voice-orb-ring agentic-voice-orb-ring-a" />
         <span aria-hidden="true" className="agentic-voice-orb-ring agentic-voice-orb-ring-b" />
@@ -700,8 +705,8 @@ export function VoiceBubble({
             (busy || connecting || dropPhase === "reading") && "cursor-wait opacity-80",
           )}
         >
-          <LookSlot state={voiceState} className="h-[132px] w-[132px]">
-            <VoiceOrb state={voiceState} size={132} />
+          <LookSlot state={voiceState} style={{ width: orbSize, height: orbSize }}>
+            <VoiceOrb state={voiceState} size={orbSize} />
           </LookSlot>
         </button>
       </div>
@@ -929,6 +934,28 @@ export function VoiceBubble({
             <Volume2 className="h-4 w-4" aria-hidden="true" />
           )}
         </button>
+        {lookHasSettings && activeLook ? (
+          <LookSettingsPopover
+            look={activeLook}
+            buttonClassName={BUBBLE_BTN}
+            canResetPlacement={orbSize !== DEFAULT_ORB_SIZE_PX}
+            onResetPlacement={resetOrbSize}
+          />
+        ) : (
+          orbSize !== DEFAULT_ORB_SIZE_PX && (
+            <button
+              type="button"
+              data-no-drag
+              data-testid="voice-bubble-reset-size"
+              onClick={resetOrbSize}
+              title={t("settings_view.look.reset_size")}
+              aria-label={t("settings_view.look.reset_size")}
+              className={BUBBLE_BTN}
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )
+        )}
       </div>
 
       {/* What finished while the user was talking — one card, newest unread
