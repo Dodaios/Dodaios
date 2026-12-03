@@ -99,8 +99,12 @@ class _ClaudeState:
     #: The task list the last ``background_wait`` event named.
     wait_sent: tuple[str, ...] = ()
     #: Which open tasks run beside the agent (task id -> shell | agent | task).
-    #: A sub-agent the agent waits for in its own message is open, not beside it.
+    #: A command or sub-agent the agent waits for in its own message is open,
+    #: not beside it.
     task_kinds: dict[str, str] = field(default_factory=dict)
+    #: What every open task is (task id -> shell | agent | task), also the
+    #: ones the agent waits for: one of them may be sent to the background later.
+    task_types: dict[str, str] = field(default_factory=dict)
     #: The list the last ``background_tasks`` event named, as (id, text, kind, agent).
     tasks_sent: tuple[tuple[str, str, str, str], ...] = ()
     #: Grok Build: its stream has no task lines, so open background work is
@@ -342,18 +346,26 @@ def _claude_subagent_line(
     return out
 
 
-def _claude_task_kind(obj: dict[str, Any]) -> str:
-    """What a started task is when it runs beside the agent; "" when the agent waits for it.
-
-    A shell only becomes a task when it was sent to the background. A
-    sub-agent is a task either way, so it counts only when Claude Code says it
-    runs in the background (``is_backgrounded``). Any other task type (a
-    monitor, a remote run) is taken as running beside it.
-    """
+def _claude_task_type(obj: dict[str, Any]) -> str:
+    """What a started task is: a shell, an agent, or another kind of task."""
     task_type = str(obj.get("task_type") or "")
     if obj.get("subagent_type") or "agent" in task_type:
-        return "agent" if obj.get("is_backgrounded") else ""
+        return "agent"
     return "shell" if "bash" in task_type or "shell" in task_type else "task"
+
+
+def _claude_runs_beside(obj: dict[str, Any], kind: str) -> bool:
+    """Whether a started task runs beside the agent, not in its own message.
+
+    Claude Code makes a task of every command that runs for more than a
+    moment and of every sub-agent, also the ones the agent waits for, and
+    says which it is (``is_backgrounded``). A line without the flag: a
+    sub-agent is waited for, anything else runs beside the agent.
+    """
+    flag = obj.get("is_backgrounded")
+    if isinstance(flag, bool):
+        return flag
+    return kind != "agent"
 
 
 def _claude_track_task(obj: dict[str, Any], st: _ClaudeState) -> None:
@@ -365,20 +377,21 @@ def _claude_track_task(obj: dict[str, Any], st: _ClaudeState) -> None:
     if subtype == "task_started":
         what = str(obj.get("description") or "").strip().splitlines()
         st.open_tasks[task_id] = what[0][:120] if what else str(obj.get("task_type") or "task")
-        kind = _claude_task_kind(obj)
-        if kind:
+        kind = st.task_types[task_id] = _claude_task_type(obj)
+        if _claude_runs_beside(obj, kind):
             st.task_kinds[task_id] = kind
         return
     if subtype == "task_updated":
         raw_patch = obj.get("patch")
         patch: dict[str, Any] = raw_patch if isinstance(raw_patch, dict) else {}
         if patch.get("is_backgrounded") is True and task_id in st.open_tasks:
-            # A sub-agent the agent stopped waiting for runs beside it from here on.
-            st.task_kinds.setdefault(task_id, "agent")
+            # What the agent stopped waiting for runs beside it from here on.
+            st.task_kinds.setdefault(task_id, st.task_types.get(task_id, "task"))
         if str(patch.get("status") or "").lower() not in _TASK_ENDED_STATUSES:
             return
     if subtype in {"task_updated", "task_notification"}:
         st.task_kinds.pop(task_id, None)
+        st.task_types.pop(task_id, None)
         if st.open_tasks.pop(task_id, None) is not None and st.saw_result:
             # Claude Code wakes the agent with the task's outcome: the
             # result already sent is no longer the turn's last word.
