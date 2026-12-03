@@ -191,7 +191,9 @@ def test_the_tool_offers_the_mode_and_names_chat_the_default():
     assert "default" in mode["description"]
     assert "chat threads" in WorkspaceOrchestrationTool.description
     # What the person names about the agent goes through the same call.
-    assert {"model", "effort"} <= set(WorkspaceOrchestrationTool.schema["properties"])
+    properties = WorkspaceOrchestrationTool.schema["properties"]
+    assert {"model", "effort", "speed"} <= set(properties)
+    assert "speed" in properties["agents"]["items"]["properties"]
 
 
 async def test_a_new_agent_opens_as_a_chat_thread_not_a_pane(rig: Rig):
