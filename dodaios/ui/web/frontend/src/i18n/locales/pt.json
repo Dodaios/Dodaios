@@ -5,7 +5,22 @@
     "subscription": "Na chamada normal do Dodaios, o cliente oficial do Google cuida da voz e usa as ferramentas habilitadas do Dodaios.",
     "entitlement": "Seu plano pessoal do Google é verificado antes de abrir o microfone. Os créditos extras estão desativados.",
     "load_error": "Não foi possível carregar o acesso salvo. Abra a página novamente quando o serviço estiver pronto.",
-    "save_error": "Não foi possível salvar o acesso ao Gemini Live."
+    "save_error": "Não foi possível salvar o acesso ao Gemini Live.",
+    "options_load_error": "Não foi possível carregar as opções de chamada.",
+    "options_save_error": "Não foi possível salvar as opções de chamada.",
+    "voice_default": "Padrão do Google",
+    "interruptions": "Interrupções",
+    "interruptions_hint": "Fale por cima da resposta para interrompê-la. Use fones de ouvido, senão o assistente ouve a si mesmo.",
+    "speed": "Velocidade da fala",
+    "speed_normal": "Normal",
+    "live_model": "Modelo ao vivo",
+    "live_model_fixed": "Definido pelo Google",
+    "live_model_hint": "Nas chamadas com sua assinatura, o cliente do Google escolhe o modelo de voz. Com uma chave de API, você mesmo escolhe.",
+    "thinking_fastest": "O mais rápido (recomendado)",
+    "thinking_hint": "As respostas que precisam de uma ferramenta vêm deste modelo. Um mais rápido encurta a pausa.",
+    "instructions_none": "Nenhuma",
+    "instructions_label": "Suas regras para chamadas com a assinatura",
+    "models_failed": "Não foi possível carregar a lista de modelos do cliente do Google. Sua escolha salva continua valendo."
   },
   "antigravity_voice": {
     "title": "Conta do Google",

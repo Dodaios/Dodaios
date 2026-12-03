@@ -85,6 +85,9 @@ vi.mock("@/views/TelephonyView", () => ({
 }));
 vi.mock("@/views/PetsView", () => ({ PetsView: stub("TAB_PETS") }));
 vi.mock("@/views/CostsView", () => ({ CostsView: stub("TAB_COSTS") }));
+vi.mock("@/views/NotificationsView", () => ({ NotificationsView: stub("TAB_NOTIFICATIONS") }));
+vi.mock("@/views/ShortcutsView", () => ({ ShortcutsView: stub("TAB_SHORTCUTS") }));
+vi.mock("@/views/TrustView", () => ({ TrustView: stub("TAB_TRUST") }));
 vi.mock("@/views/feedback/FeedbackView", () => ({
   FeedbackView: stub("TAB_FEEDBACK"),
 }));
@@ -94,12 +97,12 @@ import { SettingsHubDialog, SettingsHubView as HubView } from "@/views/SettingsH
 const SettingsHubView = () => <HubView />;
 
 const NAV_IDS = [
-  "pets",
   "profile",
-  "agent-instructions",
+  "notifications",
+  "shortcuts",
   "apikeys",
-  "costs",
-  "feedback",
+  "agent-instructions",
+  "trust",
 ] as const;
 
 beforeEach(() => {
@@ -153,7 +156,7 @@ describe("SettingsHubView header and navigation", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("lists every mocked entry in the left navigation", async () => {
+  it("lists every essential entry in the left navigation", async () => {
     render(<SettingsHubView />);
 
     for (const id of NAV_IDS) {
@@ -162,21 +165,38 @@ describe("SettingsHubView header and navigation", () => {
     await screen.findByTestId("TAB_SETTINGS");
   });
 
-  it("lists neither the whole General page nor the socials links", async () => {
+  it("omits non-essential tabs, the whole General page, and external page links", async () => {
     render(<SettingsHubView />);
 
     await screen.findByTestId("TAB_SETTINGS");
-    expect(screen.queryByTestId("settings-hub-nav-settings")).toBeNull();
-    expect(screen.queryByTestId("settings-hub-nav-socials")).toBeNull();
+    for (const omitted of [
+      "settings",
+      "socials",
+      "designs",
+      "computers",
+      "phone",
+      "costs",
+      "appshots",
+      "pets",
+      "feedback",
+      "page-behavior",
+      "link-memory",
+      "link-dictation",
+      "link-plugins",
+      "link-visualization",
+      "link-marketplace",
+    ]) {
+      expect(screen.queryByTestId(`settings-hub-nav-${omitted}`)).toBeNull();
+    }
   });
 
   it("marks the active entry current", async () => {
-    mockState.activeSection = "costs";
+    mockState.activeSection = "notifications";
     render(<SettingsHubView />);
 
-    await screen.findByTestId("TAB_COSTS");
+    await screen.findByTestId("TAB_NOTIFICATIONS");
     expect(
-      screen.getByTestId("settings-hub-nav-costs").getAttribute("aria-current"),
+      screen.getByTestId("settings-hub-nav-notifications").getAttribute("aria-current"),
     ).toBe("page");
     expect(
       screen.getByTestId("settings-hub-nav-page-language").getAttribute("aria-current"),
@@ -188,8 +208,8 @@ describe("SettingsHubView header and navigation", () => {
     render(<SettingsHubView />);
     await screen.findByTestId("TAB_SETTINGS");
 
-    fireEvent.click(screen.getByTestId("settings-hub-nav-costs"));
-    expect(mockState.setActiveSection).toHaveBeenCalledWith("costs");
+    fireEvent.click(screen.getByTestId("settings-hub-nav-notifications"));
+    expect(mockState.setActiveSection).toHaveBeenCalledWith("notifications");
   });
 });
 
@@ -242,14 +262,14 @@ describe("SettingsHubView tab resolution", () => {
 });
 
 describe("SettingsHubView search", () => {
-  it("finds a field on another Settings page", async () => {
+  it("finds a field on another visible Settings page", async () => {
     render(<SettingsHubView />);
     await screen.findByTestId("TAB_SETTINGS");
     fireEvent.change(screen.getByPlaceholderText("settings_hub.search_placeholder"), {
-      target: { value: "What is it?" },
+      target: { value: "Quiet hours" },
     });
-    fireEvent.click(screen.getByTestId("settings-hub-page-feedback"));
-    expect(mockState.setActiveSection).toHaveBeenCalledWith("feedback");
+    fireEvent.click(screen.getByTestId("settings-hub-page-notifications"));
+    expect(mockState.setActiveSection).toHaveBeenCalledWith("notifications");
   });
 
   it("finds an option inside Settings and opens its group", async () => {
@@ -281,10 +301,10 @@ describe("SettingsHubView search", () => {
     await screen.findByTestId("TAB_SETTINGS");
 
     fireEvent.change(screen.getByPlaceholderText("settings_hub.search_placeholder"), {
-      target: { value: "spend" },
+      target: { value: "notifications" },
     });
 
-    expect(screen.getByTestId("settings-hub-nav-costs")).toBeTruthy();
+    expect(screen.getByTestId("settings-hub-nav-notifications")).toBeTruthy();
     expect(screen.queryByTestId("settings-hub-nav-profile")).toBeNull();
     expect(screen.queryByTestId("settings-hub-nav-apikeys")).toBeNull();
   });
@@ -325,14 +345,16 @@ describe("SettingsHubView health signals", () => {
   });
 });
 
-describe("SettingsHubView five groups", () => {
-  it("shows You, Voice, Connections, Agents and Advanced", async () => {
+describe("SettingsHubView three groups", () => {
+  it("shows only You, Voice, and Assistant groups", async () => {
     render(<SettingsHubView />);
     await screen.findByTestId("TAB_SETTINGS");
-    for (const id of ["you", "voice", "connections", "agents", "advanced"]) {
+    for (const id of ["you", "voice", "agents"]) {
       expect(screen.getByTestId(`settings-hub-group-${id}`)).toBeTruthy();
     }
-    expect(screen.getByText("design.settings.group_connections")).toBeTruthy();
+    for (const removed of ["connections", "tools", "advanced"]) {
+      expect(screen.queryByTestId(`settings-hub-group-${removed}`)).toBeNull();
+    }
   });
 
   it("opens a slice of the General page and highlights it", async () => {
@@ -351,7 +373,7 @@ describe("SettingsHubView five groups", () => {
   it("never shows the whole General page: a bare settings link opens the first slice", async () => {
     render(<SettingsHubView />);
     const tab = await screen.findByTestId("TAB_SETTINGS");
-    expect(tab.getAttribute("data-sections")).toBe("languages,app,overlay-taskbar,music");
+    expect(tab.getAttribute("data-sections")).toBe("languages,app");
     expect(tab.getAttribute("data-title")).toBe("design.settings.language_app");
     expect(screen.getByTestId("settings-hub-nav-page-language").getAttribute("aria-current")).toBe("page");
   });
@@ -374,8 +396,8 @@ describe("SettingsHubView five groups", () => {
     render(<SettingsHubView />);
     await screen.findByTestId("TAB_SETTINGS");
     const search = screen.getByPlaceholderText("settings_hub.search_placeholder");
-    // Rows that left the General page long ago must not come back as hits.
-    for (const gone of ["Privacy Mode", "Project Scope", "Safety Whitelist", "shared key proxy"]) {
+    // Rows that left the General page must not come back as hits.
+    for (const gone of ["Privacy Mode", "Project Scope", "Safety Whitelist", "shared key proxy", "Self-building", "Independent agent server"]) {
       fireEvent.change(search, { target: { value: gone } });
       expect(screen.queryByTestId("settings-hub-option-results")).toBeNull();
     }
@@ -389,18 +411,7 @@ describe("SettingsHubView five groups", () => {
     mockState.activeSection = "languages";
     render(<SettingsHubView />);
     const tab = await screen.findByTestId("TAB_SETTINGS");
-    expect(tab.getAttribute("data-sections")).toBe("languages,app,overlay-taskbar,music");
+    expect(tab.getAttribute("data-sections")).toBe("languages,app");
     expect(screen.getByTestId("settings-hub-nav-page-language").getAttribute("aria-current")).toBe("page");
-  });
-
-  it("leaves Settings for a page of its own", async () => {
-    render(<SettingsHubView />);
-    await screen.findByTestId("TAB_SETTINGS");
-    const link = screen.getByTestId("settings-hub-nav-link-dictation");
-    expect(link.getAttribute("title")).toBe("design.settings.opens_page");
-    fireEvent.click(link);
-    expect(mockState.setActiveSection).toHaveBeenCalledWith("dictation");
-    fireEvent.click(screen.getByTestId("settings-hub-nav-link-memory"));
-    expect(mockState.setActiveSection).toHaveBeenCalledWith("memory");
   });
 });

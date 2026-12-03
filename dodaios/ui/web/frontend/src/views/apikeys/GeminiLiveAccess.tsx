@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { switchRealtimeProvider } from "@/hooks/useProviders";
 import { useRestartApp } from "@/hooks/useRestartApp";
 import { useT } from "@/i18n";
+import { GeminiSubscriptionOptions } from "./GeminiSubscriptionOptions";
 import { Segmented, SettingsGroup, SettingsRow, SettingsSection } from "./settingsUi";
 
 type Access = "api_key" | "subscription";
@@ -121,6 +122,7 @@ export function GeminiLiveAccess({ descriptor, onChanged, preferConnectedSubscri
       {(message || (pending && (!subscription || supportsSubscription))) && (
         <p role="status" className="text-xs text-muted-foreground">{message || t("live.billing_pending")}</p>
       )}
+      {subscription && supportsSubscription && <GeminiSubscriptionOptions />}
       {!subscription && keyReady && (
         <SettingsSection title={t("live.conversation_heading")}>
           <div className="px-4 py-3"><RealtimeOptionsControl providerId={descriptor.id} healthActive={descriptor.active} /></div>
