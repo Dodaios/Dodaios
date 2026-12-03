@@ -7920,6 +7920,7 @@
       "runtime_updating": "O ambiente do agente está atualizando os dados. Tente novamente em instantes.",
       "still_starting": "O agente ainda está iniciando. Tente novamente em instantes.",
       "app_restarted": "A app reiniciou enquanto este turno estava em andamento. Envie de novo.",
+      "missing_workdir": "A pasta de trabalho desta conversa não existe mais. Escolha uma pasta existente ou inicie uma nova conversa.",
       "stall": "{runtime} não recebeu resposta do modelo por {minutes} min, então o turno foi interrompido. Tente novamente.",
       "stall_local": "{runtime} não recebeu resposta do modelo local por {minutes} min, então o turno foi interrompido. O modelo pode estar ocupado, lento ou ainda carregando atrás de outro modelo. Tente novamente ou escolha um modelo menor.",
       "internal": "{runtime} teve um erro interno e interrompeu este turno. Tente novamente.",

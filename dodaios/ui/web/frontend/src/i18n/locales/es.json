@@ -7920,6 +7920,7 @@
       "runtime_updating": "El entorno del agente está actualizando sus datos. Inténtalo de nuevo en un momento.",
       "still_starting": "El agente todavía se está iniciando. Inténtalo de nuevo en un momento.",
       "app_restarted": "La app se reinició mientras este turno estaba en curso. Envíalo de nuevo.",
+      "missing_workdir": "La carpeta de trabajo de este hilo ya no existe. Elige una carpeta existente o inicia un hilo nuevo.",
       "stall": "{runtime} no recibió respuesta del modelo durante {minutes} min, así que el turno se detuvo. Inténtalo de nuevo.",
       "stall_local": "{runtime} no recibió respuesta del modelo local durante {minutes} min, así que el turno se detuvo. Puede que el modelo esté ocupado, sea lento o siga cargando detrás de otro modelo. Inténtalo de nuevo o elige un modelo más pequeño.",
       "internal": "{runtime} tuvo un error interno y detuvo este turno. Inténtalo de nuevo.",

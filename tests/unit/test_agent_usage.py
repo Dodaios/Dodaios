@@ -294,6 +294,49 @@ def test_codex_reads_the_usage_endpoints_current_answer(
         assert not agent_usage._codex_rate_limit_windows(agent_usage._codex_answer_limits(odd))
 
 
+def test_codex_keeps_additional_model_scoped_rate_limits_beside_the_main_bar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Separately metered Codex models appear as weekly_scoped rows beside the main bar."""
+    _codex_signed_in(tmp_path)
+    answer: dict[str, Any] = {
+        "plan_type": "prolite",
+        "rate_limit": {
+            "primary_window": {
+                "used_percent": 3,
+                "limit_window_seconds": 604800,
+                "reset_at": 1796806620,
+            },
+            "secondary_window": None,
+        },
+        "additional_rate_limits": [
+            {
+                "limit_name": "GPT-6.2-Sol",
+                "metered_feature": "codex_sol",
+                "rate_limit": {
+                    "primary_window": {
+                        "used_percent": 100,
+                        "limit_window_seconds": 604800,
+                        "reset_at": 1796806620,
+                    },
+                    "secondary_window": {
+                        "used_percent": 40,
+                        "limit_window_seconds": 18000,
+                    },
+                },
+            }
+        ],
+    }
+    monkeypatch.setattr(agent_usage, "_http_get_json", lambda url, headers: answer)
+    usage = agent_usage.read_usage(_account("codex", tmp_path))
+    assert (usage.status, usage.plan) == ("ok", "Prolite")
+    assert [(w.kind, w.percent, w.scope_label) for w in usage.windows] == [
+        ("weekly", 3.0, None),
+        ("weekly_scoped", 100.0, "GPT-6.2-Sol"),
+    ]
+    assert usage.windows[1].severity == "critical"
+
+
 def test_codex_reads_the_newest_rate_limits_out_of_a_session_transcript(
     tmp_path: Path,
 ) -> None:
