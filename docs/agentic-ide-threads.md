@@ -30,15 +30,24 @@ connected project folder that holds the thread's folder.
 ## Sidebar
 
 The sidebar has two columns on two grounds. The rail on the left shares the
-window frame's darkest ground with the caption: the house (back to the chat
-that was open; from a chat, to the assistant's), the pages reached most
-(Extensions, Voice, Nodes, Folio, Appshots), what needs the person, and at its
+window frame's darkest ground with the caption: the house (it always brings
+the list back; from another page it returns to the chat page that was open
+last, from the assistant's conversation it shows the coding chats, and from a
+coding chat it opens the assistant's conversation), the pages reached most
+(Extensions, Voice, Nodes, Folio, Factory, Appshots), what needs the person, and at its
 foot the marketplace, the update button and the person's own button. It is
 52 px wide with 36 px tiles. The list beside it is a panel one step lighter,
 with a line along its left and top edge; the top line runs straight on over
 the main area, whose corner is square. The first caption button folds the list
 away and brings it back, and the list can be dragged wider or shut; shut, the
-rail stands alone with the assistant under the house.
+rail stands alone with the assistant under the house. On a page that fills the
+window (Agents, Docs, Memory, Factory) or lies over it (Plugins, MCPs, Skills
+and the Settings pages) there is no sidebar, so the first caption button is
+Home there and does what the house does (`SectionNavButtons.tsx`,
+`lib/fullscreenSections.ts`). Beside it stand Back and Forward over the pages
+visited (`useSectionHistory.ts`). The Settings pages share one history entry:
+one Back leaves Settings, and Forward reopens the Settings page that was open
+last.
 
 Every row of the list is 30 px high. Groups are set apart by space and a
 quiet heading, with no lines between them. Top to bottom:
@@ -59,7 +68,11 @@ quiet heading, with no lines between them. Top to bottom:
 - **Projects:** every connected folder (the folder icon connects another). A
   folder with threads is open until the person shuts it; it lists twenty of
   its threads, newest first, with day lines, then "Show more", and its
-  archive. The chats' names stand flush under the folder's name. A shut
+  archive. The chats' names stand flush under the folder's name. The person
+  can set an order of their own: drag a thread within its folder, press Alt
+  with Arrow Up or Down on its row, or use "Move up" and "Move down" in the
+  row menu. A folder ordered by hand shows no day lines, and "Sort project by
+  recent activity" in the row menu returns it to newest first. A shut
   project with a working thread shows a spinner. The folder's menu also starts a terminal workspace in it.
 - **Terminals:** the terminal grid's workspaces, under the projects that have
   one, folded until opened (the heading then says how many are open). Its `⋯`
@@ -68,8 +81,8 @@ quiet heading, with no lines between them. Top to bottom:
 There is no "Recent" group: one was tried for half a day (2026-12-01) and
 listed every thread a second time.
 
-Pins and the archive are kept in this browser profile (`localStorage`), like
-the flags.
+Pins, the archive and a folder's manual order are kept in this browser
+profile (`localStorage`), like the flags.
 
 A thread is named by the title its
 CLI gave the conversation (Claude Code's session title, Codex's thread name —
@@ -81,7 +94,7 @@ news since it was last opened.
 
 ## Thread view
 
-- **New thread:** the top row, or the pen on a hovered project row. The empty thread asks what
+- **New thread:** the "New chat" row in the sidebar's head, or the pen on a hovered project row. The empty thread asks what
   to build in the project; the project name is a picker.
 - **Title bar:** an open thread has the same controls as a grid pane's
   header: review the changes in the thread's folder, show them in the Git
@@ -109,7 +122,8 @@ news since it was last opened.
   (`config.py · L3134`). Two named files with the same name get the parent
   folder that tells them apart (`memory.py · society`). The path as written
   shows on hover. A click opens a file in the side panel's File tab at that
-  line, marked and in view, and a folder of the project in the Files tab.
+  line, marked and in view. A folder opens there too, as a list of its
+  entries, and each entry opens the same way.
   A relative path that is not in the thread's folder as written is looked
   for in the project: the one file or folder whose path ends in it (agents
   often name a file from inside a package, `core/config.py` for
@@ -146,6 +160,16 @@ news since it was last opened.
   `CLAUDE_CODE_ENABLE_TODO_TOOLS=true`; the variable set to `false` in the
   app's own environment leaves them off. Codex's stream says only whether an
   entry is done, so a Codex list has checks and open entries and no ring.
+- **Sub-agents:** an agent that starts sub-agents shows each one in the
+  conversation. Every runner, the ACP ones included, reports them as
+  `subagent_started` and `subagent_finished` from one shared table of spawn
+  tools (`dodaios/agent_chat/subagent_events.py`; the frontend copy in
+  `threads/subagents.ts` must stay in step). Codex, Antigravity, OpenCode and
+  Grok Build do not name every sub-agent in their stream, so the thread also
+  reads their transcripts from disk while a turn runs
+  (`GET /api/agent-chat/sessions/{session_id}/subagents`, every four seconds,
+  up to four levels deep). The catalog row's `subagent_discovery` flag says
+  which runners need that.
 - **When a turn ends:** as soon as the CLI sent its final answer, is idle
   and has nothing running in the background. A background task that ends
   after an answer wakes the agent again, and its next answer still belongs
@@ -157,7 +181,11 @@ news since it was last opened.
 - **Composer:** one toolbar — coding agent and model, reasoning effort, access
   mode — beside the paperclip and the send button. A new thread starts on the
   agent, model, effort and access the person picked last (else the newest
-  thread's). Files and images go in by drop, paste or paperclip; `/` `@` `$`
+  thread's). The model list of Codex, Antigravity, Grok Build and OpenCode is
+  the CLI's own, saved in `agent_chat/cli_models.json` in the data folder and
+  read again in the background; the catalog answers at once and sets
+  `models_loading` while a read runs (`dodaios/agent_chat/model_lists.py`).
+  Files and images go in by drop, paste or paperclip; `/` `@` `$`
   open the typeahead where the CLI offers it. On Claude Code and GLM the `/`
   list is the one the CLI itself reports: its built-in commands (`/goal`,
   `/compact`, `/context`, ...), the skills and the plugin commands, each with
@@ -166,7 +194,20 @@ news since it was last opened.
   list (about a second, no model call, no session kept, no hook run); a turn
   refreshes it as it runs. The message goes to the CLI as typed, so the
   command runs there and its answer is the turn's answer (`/btw` and `/clear`
-  are the two Dodaios carries out itself, below). Nothing is put in
+  are the two Dodaios carries out itself, below). Every other coding agent
+  has a `/` list too (`TRIGGERS_BY_RUNNER` in
+  `dodaios/agent_chat/typeahead.py`; only a custom CLI has none). The list has
+  two parts. The first is the commands the thread carries out itself, with no
+  model turn (`dodaios/agent_chat/thread_commands.py`): `/clear`, `/rename`,
+  `/status` and `/diff` everywhere, `/model`, `/effort`, `/plan` and
+  `/permissions` where the CLI has that switch, `/usage` on Grok Build and
+  `/ask` on Cursor. Their answer is a notice in the thread (`thread_command`).
+  The second part is the CLI's own: its skills and saved commands read from
+  disk, or the list the CLI reports (Devin reports it over ACP). Codex
+  `/review` runs `codex exec review`, Codex `/compact` compacts the
+  conversation through the Codex app server, and an OpenCode command goes to
+  the CLI as `--command <name>`. A message with an attachment is never read
+  as a thread command. Nothing is put in
   front of a message that opens with a command (not even the effort note),
   because the CLI runs a command only as the message's first word. The list is plain,
   like the CLI's own: one line per entry, no icons, files by their whole path.
@@ -226,7 +267,9 @@ news since it was last opened.
   window buttons. In threads there are two: the terminal drawer, then the side
   panel. The grid has only the side panel button, since its panes are
   terminals already. Over the assistant's conversation the same place holds
-  the button of the assistant's own panel. A shut side panel leaves no rail on the window edge. Its
+  the button of the assistant's own panel. That panel starts shut; a badge at
+  the top centre of the conversation (the assistant's pet above its name)
+  opens and shuts it too, and the choice is kept in `localStorage`. A shut side panel leaves no rail on the window edge. Its
   button gets an amber dot while an agent of the active workspace waits for
   the person.
 - **Terminal drawer:** plain shells under the conversation, in the open
@@ -294,11 +337,13 @@ runner names:
 | Runner | Mode | Environment / project ID | CLI execution (`cloud_runner.py` / `drive.py`) |
 |---|---|---|---|
 | `agy-cli` | `stream` | Optional (`--project <id>`) | `agy --remote-agent --output-format stream-json`, resumed via `--conversation` |
-| `claude-cli` | `session` | Optional | `claude -p --output-format json --cloud [session_id]` (`stream-json` is unsupported with `--cloud`); supports local apply/teleport and portal links |
-| `codex-cli` | `task` | Required (`--env <env_id>`) | Discovers environments via `codex cloud list --json --limit 20`, submits via `codex cloud exec --env <env_id>`, inspects/applies via `codex cloud status\|diff\|apply` |
+| `claude-cli` | `session` | Optional | `claude -p --output-format json --cloud [session_id]`, with `--environment <id>` on a new session when one is picked (`stream-json` is unsupported with `--cloud`); supports local apply/teleport and portal links |
+| `codex-cli` | `task` | Required (`--env <env_id>`) | Discovers environments via `codex cloud list --json --limit 20`, submits via `codex cloud exec --env <env_id>` (with `--branch <branch>` when the folder is on one), inspects/applies via `codex cloud status\|diff\|apply` |
 
 All other CLI runners and ACP runtimes report `cloud_capability() -> None` and
-omit cloud targets from the picker.
+omit cloud targets from the picker. A thread moves to another computer or
+to the cloud only while no turn runs (409 otherwise), and it starts a new
+conversation there.
 
 For async cloud threads (`mode` `"session"` or `"task"`), `ThreadCloudBar.tsx`
 renders a compact action bar above the composer to open the session in the
@@ -320,7 +365,7 @@ Every coding agent gets the same cards at the top of the composer
 |---|---|---|
 | The agent has a question | Its own `AskUserQuestion` opens the question card mid-turn; the answers go back on the control protocol and it keeps working | It ends its reply with a `jarvis-ask` block (the protocol rides in front of every prompt); the card opens when the turn ends and the answers are the next message |
 | The plan is ready | `ExitPlanMode` opens a plan card with the plan itself; **Build it** switches the thread back to the access mode its permission pill names and the same turn starts building | A turn that finished in plan mode opens a plan card; **Build it** switches the thread back to the access mode its permission pill names and sends the go-ahead |
-| A tool needs permission | The approval card (Approve, Always allow, Decline) | The CLI cannot ask from a headless run: the access mode decides, as each mode's description says |
+| A tool needs permission | The approval card (Approve, Always allow, Decline) | The CLI cannot ask from a headless run: the access mode decides, as each mode's description says. Devin is the exception: it asks over ACP and the approval card opens. In Plan every request is declined, in Auto-accept edits a command waits for the card, and in Bypass only what the organisation's Devin rules require asks |
 
 While Plan Mode is on, the permission pill names the access mode **Build it**
 returns to: the mode the thread had when Plan Mode was switched on, or the one
@@ -426,7 +471,21 @@ only when you ask for one: a terminal, a pane, or the grid.
   model you named ("a Fable 5.2 agent"), else the one your newest thread runs
   on, else the first one installed.
 - **Model and effort:** the ones you named ("Fable 5.2 on max"), else the
-  coding agent's own defaults.
+  coding agent's own defaults. A model name is looked up in the installed
+  coding agents' own model lists before any thread or worktree is made
+  (`dodaios/agent_chat/launch_models.py`). When several models fit, Dodaios
+  asks which one you mean and starts nothing (`needs_clarification`). When no
+  installed agent has the model, or the agent you named does not have it, the
+  request is refused with the reason (`not_accepted`). A thread started
+  without a model takes over the model its CLI reports, so the composer names
+  the real one (Claude Code, Codex, OpenCode and Antigravity;
+  `dodaios/agent_chat/thread_model.py`).
+- **Several at once:** one request can start any number of agents, in
+  different folders and on different coding agents, with at most 16 threads
+  in one group. The same call again is a retry and returns the first receipt,
+  not a second thread. The same brief or agent name with other details is
+  refused unless the call carries a new `request_id` of its own
+  (`dodaios/agentic_ide/creation_claims.py`).
 - **Access:** the app's default access mode, the one a grid pane opens in
   too. For Claude Code and Codex that is the mode that never asks (bypass
   permissions, full access). You can lower it in the thread's composer.
@@ -515,6 +574,15 @@ every line the CLI prints and streams them to the app.
   even when a process the CLI started still holds its output open.
 - **Another app process takes over** (a second start of the same instance):
   the old process hands its turns over without ending them.
+- **The connection to the host drops:** the app connects again and attaches
+  to its running turns (`turn_host_client.py`, `_recover_or_fail` and
+  `reattach`). Only when that fails do the turns end with an error. Before a
+  thread starts a new turn, a turn of the same thread that no app reads is
+  ended, so two CLIs never write one conversation.
+- **Other processes on the same data:** the app writes an owner record beside
+  the chat database (`<database>.owner.json`). A test or script that opens the
+  same database does not mark an open turn as ended while another process
+  owns it (`service_parts/restore.py`).
 - **Input after the answer:** Claude Code reads its input on while it waits
   for background tasks. The host keeps that input open while an app reads
   the turn, and the app closes it when the turn is over. A turn no app has
@@ -608,7 +676,7 @@ What the person sees:
 
 | What happens | Are the earlier rows still there? |
 |---|---|
-| A switch between Chat and Grid, or to another workspace and back | Yes |
+| Another page, a thread or another workspace comes on screen, and the grid comes back | Yes |
 | The pane is resized, maximized or moved | Yes. The agent draws its current screen again for the new size; the rows above it stay |
 | The window is reloaded, or the app is closed and opened while the agent keeps running | Yes. The PTY host keeps them with the agent |
 | The pane is restarted or closed, or the computer restarts | No. The rows belong to the process that printed them. A resumed CLI prints what it shows of its own conversation |

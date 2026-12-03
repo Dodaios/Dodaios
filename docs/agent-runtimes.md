@@ -238,6 +238,13 @@ capabilities are read from the `initialize` answer, not from version strings.
 answering `session/request_permission` from the chat's approval card. History
 replayed during `session/load` is swallowed because the chat already shows it.
 
+The same client runs Devin's coding threads
+(`dodaios/agent_chat/runner_cli/devin.py`, `devin acp`). For a thread it sets
+the access mode and the model before the prompt (`session/set_mode`,
+`session/set_config_option`), and it also passes on sub-agents
+(`subagent_started`, `subagent_finished`), the agent's to-do list and the
+command list the agent reports.
+
 ## Turns, folders and approvals (both runtimes)
 
 - **One turn at a time per folder.** A runtime's config is written per turn,
@@ -322,7 +329,8 @@ replayed during `session/load` is swallowed because the chat already shows it.
   may finish its own setup first); afterwards the model must say something
   within 5 minutes. The counter resets on every ACP frame and pauses while a
   tool runs or an approval card is open. A stalled turn ends with a plain
-  reason instead of holding the agent's folder for the full hour.
+  reason instead of holding the agent's folder for the full hour. A Devin
+  thread runs without the idle limit (`idle_limit=False`).
 - **Incomplete answers say so.** `stopReason` `max_tokens`,
   `max_turn_requests` or `cancelled` without any text is the turn's error;
   with text the answer stands and a `stop_reason` notice marks it incomplete.

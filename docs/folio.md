@@ -9,6 +9,10 @@ per project how far it goes.
 Code: `dodaios/folio/`. Routes: `dodaios/ui/web/folio_routes.py`
 (`/api/folio`). The page is the sidebar section `folio`.
 
+This guide says "seal" for the person's go-ahead on a proposal, as the code and
+the route do (`POST /api/folio/proposals/{id}/seal`). On the page the button
+reads "Build it", and the list of settled runs is the "History".
+
 ```
  read the project ──> propose ──> (seal) ──> worktree ──> coding agent ──> judge ──> critic ──> review ──> merged / closed
  (git, GitHub)        (scouts,    mode 1     (branch)     (looked after)   (checks)  (1 call)   (PR or     (learned)
@@ -157,7 +161,7 @@ such a turn as finished and the worktree holds no change, the run ends as
 - it does not count for the project's level, in either direction;
 - it counts against the source of the proposal (the record, below).
 
-The page shows it in the chronicle as "declined by the agent", with the
+The page shows it in the history as "declined by the agent", with the
 explanation, and does not strike it through. A pull request the agent opened
 from a branch of its own is still adopted, as before; a follow-up order on a
 change that is already in review and changes nothing more leaves that review
@@ -207,6 +211,12 @@ lint runner and holds no shell syntax. A check that keeps failing is archived.
 
 **Lessons** are found by words (SQLite FTS5 where the build has it) and put in
 front of the next agent that works on something similar in that project.
+
+**Runs from earlier versions.** When the file opens, a run an earlier version
+wrote down as failed because the agent changed nothing is read as declined.
+One written down as failed because the coding CLI kept failing is read as
+stopped: its proposal is offered again and its lesson is dropped (`store.py`,
+`_adopt_declined` and `_adopt_crashed`).
 
 ## The level
 
