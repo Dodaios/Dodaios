@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+import dodaios
 from tests.unit.shell_helpers import record, scen_callers, scen_other, scen_windows
 
 #: Importing the modules is what registers their scenarios.
@@ -74,6 +75,11 @@ def test_the_scenario_matches_the_record(
     if name in record.NT_ONLY and os.name != "nt":
         pytest.skip("the answer depends on the case rules of a Windows file system")
     observed = record.observe(name, tmp_path / "machine", monkeypatch)
+    # Keep the registry write in the recording without tying it to a release.
+    for call in observed["calls"]:
+        if call[:2] == ["SetValueEx", "DisplayVersion"]:
+            assert call[4] == dodaios.__version__
+            call[4] = "<runtime version>"
     out = os.environ.get("SHELL_RECORD_OUT")
     if out:
         target = Path(out) / _file(name)
