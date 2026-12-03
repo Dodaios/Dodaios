@@ -2,12 +2,13 @@
  * Copying a thread message, as a button under it and as right-click entries
  * on it (see lib/contextActions.ts).
  */
-import { useState } from "react";
-import { Check, Copy, Volume2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Copy, Loader2, Square, Volume2, VolumeX } from "lucide-react";
 
-import { useT } from "@/i18n";
+import { fill, useT } from "@/i18n";
 import { robustCopy } from "@/lib/clipboard";
-import { toggleReadAloud } from "@/lib/readAloud";
+import { isReadingAloud, stopReadAloud, toggleReadAloud, useReadAloud } from "@/lib/readAloud";
+import { cn } from "@/lib/utils";
 import { useContextActions } from "@/hooks/useContextActions";
 
 /** For a right-click entry: a refused clipboard surfaces as the menu's error toast. */
@@ -21,6 +22,28 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
     onClick={() => { void robustCopy(text).then(() => { setDone(true); window.setTimeout(() => setDone(false), 1200); }); }}
     className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
     {done ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+  </button>;
+}
+
+/**
+ * Reads the answer aloud with the person's own voice; while it reads, the
+ * same button stops it. Leaving the conversation stops it too.
+ */
+export function ReadAloudButton({ id, text }: { id: string; text: string }) {
+  const t = useT();
+  const { phase, error } = useReadAloud(id);
+  const active = phase === "loading" || phase === "playing";
+  useEffect(() => () => { if (isReadingAloud(id)) stopReadAloud(); }, [id]);
+  const label = phase === "error" ? fill(t("thread_turn.read_aloud_failed"), { error })
+    : active ? t("thread_turn.stop_reading") : t("thread_turn.read_aloud");
+  return <button type="button" aria-label={label} title={label} aria-pressed={active} data-testid="thread-read-aloud" data-phase={phase ?? "idle"}
+    onClick={() => { void toggleReadAloud(id, text); }}
+    className={cn("rounded p-1 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      phase === "error" ? "text-destructive" : active ? "text-foreground" : "text-muted-foreground")}>
+    {phase === "loading" ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+      : phase === "playing" ? <Square className="h-3 w-3 fill-current" />
+        : phase === "error" ? <VolumeX className="h-3.5 w-3.5" />
+          : <Volume2 className="h-3.5 w-3.5" />}
   </button>;
 }
 
