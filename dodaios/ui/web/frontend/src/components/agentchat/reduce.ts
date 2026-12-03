@@ -6,6 +6,7 @@ import { hideMeetingPass } from "./meetingPass";
 import { readToolChoices, type ToolChoice } from "./toolChoices";
 import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type ApprovalEdits, type RuleScope, type SavedApprovalRule } from "./actionCard/approvalInfo";
 import { userAttachments, type UserAttachment } from "./userAttachment";
+import { backgroundTasksFrom, type BackgroundTask } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
 
 export { userAttachments, type UserAttachment };
@@ -376,6 +377,8 @@ export interface TurnItem {
    * the turn is held open until the agents it sent out report back.
    */
   waitingOn?: string[];
+  /** What runs beside the agent right now (`background_tasks`), also while it still writes. */
+  backgroundTasks?: BackgroundTask[];
   /**
    * The setup steps of a turn placed on another computer (`setup_step`), in
    * the order they began; shown until the agent's first output.
@@ -594,14 +597,7 @@ function updateTurn(tl: Timeline, turnId: string, fn: (turn: TurnItem) => TurnIt
   return { ...tl, items: replaceAt(tl.items, idx, next) };
 }
 
-/**
- * The turn is open but nobody is writing: it has said what it had to say and
- * only waits for work it started elsewhere (background tasks, agents it sent
- * out). Such a turn is not the assistant typing.
- */
-export function waitsInBackground(turn: Pick<TurnItem, "status" | "waitingOn">): boolean {
-  return turn.status === "running" && (turn.waitingOn?.length ?? 0) > 0;
-}
+export { waitsInBackground } from "./backgroundWork";
 
 /** A live reasoning block that text or a tool call is about to follow is over. */
 function closeLiveReasoning(turn: TurnItem, nowMs: number): TurnItem {
@@ -1470,6 +1466,10 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       const tasks = Array.isArray(p.tasks) ? p.tasks.map((task) => str(task)).filter(Boolean) : [];
       return updateTurn(base, turnId, (turn) => ({ ...turn, waitingOn: tasks }));
     }
+
+    case "background_tasks":
+      if (agentId) return base;
+      return updateTurn(base, turnId, (turn) => ({ ...turn, backgroundTasks: backgroundTasksFrom(p.tasks, ev.ts_ms, turn.backgroundTasks) }));
 
     case "setup_step": {
       const step = str(p.step);

@@ -10926,7 +10926,10 @@
       "hide": "Ocultar resumen",
       "open_tab": "Abrir {tab} en el panel lateral",
       "edited_files": "Archivos editados",
-      "show_todos": "Mostrar la lista de tareas"
+      "show_todos": "Mostrar la lista de tareas",
+      "background_tasks": "Tareas en segundo plano",
+      "links": "Enlaces",
+      "open_agent": "Abrir la conversación de este agente"
     },
     "plan_usage": {
       "heading": "Uso del plan",

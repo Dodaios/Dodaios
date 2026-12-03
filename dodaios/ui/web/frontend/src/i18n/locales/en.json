@@ -10926,7 +10926,10 @@
       "hide": "Hide overview",
       "open_tab": "Open {tab} in the side panel",
       "edited_files": "Edited files",
-      "show_todos": "Show the to-do list"
+      "show_todos": "Show the to-do list",
+      "background_tasks": "Background tasks",
+      "links": "Links",
+      "open_agent": "Open this agent's conversation"
     },
     "plan_usage": {
       "heading": "Plan usage",
