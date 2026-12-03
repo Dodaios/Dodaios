@@ -101,7 +101,7 @@ _JOB_TEXT_RE = re.compile(r"job_id:\s*(job_[0-9a-f]+)")
 
 #: What ``options`` of a ``coding_agent`` hand-off may carry (``create``'s own arguments).
 _CODING_AGENT_OPTIONS: Final[tuple[str, ...]] = (
-    "cli", "model", "effort", "count", "agents", "folder", "project", "project_id",
+    "cli", "model", "effort", "speed", "count", "agents", "folder", "project", "project_id",
     "workspace", "workspace_id", "mode", "name", "image_refs",
 )
 
@@ -250,9 +250,10 @@ class DelegateTool:
         "needs_clarification: ask first. Not for answers you can give yourself or status "
         "reads (work_board, society_status). "
         + AGENT_BRIEF_RULE
-        + " options by target: coding_agent: cli, model, effort, count, folder/project/"
-        "workspace, mode grid only when a terminal, pane or grid was asked for; pane: "
-        "workspace_id, request_id, while_busy; team_thread: cwd, seats, mode, title; "
+        + " options by target: coding_agent: cli, model, effort, speed (e.g. Fast, separate "
+        "from model), count, folder/project/workspace, mode grid only when a terminal, pane "
+        "or grid was asked for; pane: workspace_id, request_id, while_busy; "
+        "team_thread: cwd, seats, mode, title; "
         "mission: action; routine: agent, title, schedule, announce_on_success, services "
         "(every service or site a run needs an account for; 'blocked' means set up but "
         "cannot run until its readiness blockers are fixed); agent: refs."
