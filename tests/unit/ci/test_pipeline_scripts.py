@@ -679,6 +679,31 @@ def test_selection_maps_a_module_to_the_tests_that_import_it():
     assert chosen == ["tests/unit/a/test_widget.py"]
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from dodaios.folio import activity, scouts",
+        "from dodaios.folio import (\n    activity,\n    scouts,\n)\n",
+        "from dodaios.folio import activity, scouts as folio_scouts",
+        "from dodaios.folio import activity, \\\n    scouts",
+        "from dodaios \\\n . folio import activity, scouts",
+    ],
+)
+def test_selection_finds_modules_after_the_first_import(source: str) -> None:
+    importing = "tests/unit/folio/test_folio_parts.py"
+    unrelated = "tests/unit/other/test_other_parts.py"
+    tests = [importing, unrelated, "tests/unit/test_x.py", "tests/unit/test_y.py"]
+    texts = {
+        importing: source,
+        unrelated: "from dodaios.other import activity, scouts",
+    }
+
+    assert select_tests.select(["dodaios/folio/scouts.py"], tests, texts) == (
+        "selected",
+        [importing],
+    )
+
+
 def test_selection_falls_back_to_everything_for_shared_fixtures():
     tests = ["tests/unit/a/test_x.py"]
     mode, chosen = select_tests.select(["tests/conftest.py"], tests, {tests[0]: ""})
