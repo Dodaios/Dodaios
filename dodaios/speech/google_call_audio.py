@@ -1,0 +1,187 @@
+"""A call on the Google subscription, heard and played by the app's own devices.
+
+Google's client used to record and play by itself. It always takes the
+computer's default input, and what it recorded there did not always reach
+Google as words: on a Mac with a headset in the jack every call saw speech
+start and end and never one sentence, while the same microphone worked for
+dictation and for every other call (December 2026). Nothing in the client
+chooses another input or says what went wrong.
+
+So the call takes the microphone the person chose in this app and plays on the
+app's own speaker, exactly like the other live calls, and hands both to the
+client over its microphone-server protocol (``dodaios.live.client_audio``).
+Mute, speaker mute and volume then work where they work everywhere else, and
+nothing is typed into the client for them. A client that does not take the
+app's audio keeps its own devices (``release``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import numpy as np
+
+log = logging.getLogger(__name__)
+
+#: The client's voice arrives at this rate unless it says otherwise.
+_VOICE_RATE = 24_000
+#: A room still carries the voice for a moment after its last sample.
+_ECHO_TAIL_S = 0.25
+
+
+class CallAudio:
+    """One call's microphone and speaker, on the app's own devices."""
+
+    def __init__(self, pipe: Any, *, interruptions: bool) -> None:
+        from dodaios.live.client_audio import ClientAudio
+
+        self.pipe = pipe
+        #: Whether the person may talk over the answer (their choice for calls).
+        self.interruptions = interruptions
+        self.server = ClientAudio(self._play, self._finish, self._clear)
+        #: The client hears the person: set while the line is open.
+        self.open = False
+        #: A dictation beside the call has the microphone.
+        self.held = False
+        #: Set when the microphone ended although the call still runs.
+        self.lost = asyncio.Event()
+        self._playback: Any = None
+        self._rate = _VOICE_RATE
+        self._pump: asyncio.Task[None] | None = None
+        self._stopped = False
+        self._talking = False
+        self._quiet_until = 0.0
+        self._speaker_warned = False
+        #: What the call carried, for the one log line that tells a deaf
+        #: microphone from words Google did not understand.
+        self._heard_bytes = 0
+        self._loudest = 0
+        self._played_bytes = 0
+
+    async def start(self) -> str:
+        """Open the microphone and the address the client connects to."""
+        from dodaios.realtime.desktop import DesktopRealtimePlayback
+
+        self._playback = DesktopRealtimePlayback(self.pipe._player, sample_rate=self._rate)
+        address = await self.server.start()
+        self._pump = asyncio.create_task(self._record(), name="google-call-microphone")
+        self._pump.add_done_callback(self._recorded)
+        return address
+
+    def release(self) -> None:
+        """Give the devices back: this client records and plays by itself."""
+        self.open = False
+        self._stopped = True
+        if self._pump is not None:
+            self._pump.cancel()
+
+    async def stop(self) -> None:
+        """Silence at once and close the microphone; the call is over."""
+        from dodaios.live.client_audio import MIC_RATE
+
+        if self._pump is not None and (self._heard_bytes or self._played_bytes):
+            log.info(
+                "Google call: %.0f s of microphone handed to the client (loudest sample "
+                "%d of 32767), %.0f s of its voice played",
+                self._heard_bytes / (2 * MIC_RATE), self._loudest,
+                self._played_bytes / (2 * self._rate),
+            )
+        self.release()
+        pump, self._pump = self._pump, None
+        if pump is not None:
+            await asyncio.gather(pump, return_exceptions=True)
+        playback, self._playback = self._playback, None
+        if playback is not None:
+            self._speaker_warned = False
+            await self._on_speaker(playback.close)
+
+    async def _record(self) -> None:
+        pipe = self.pipe
+        # A capture of this call's own: the stream the wake word listened on was
+        # released for the call, and a client that records by itself needs the
+        # device free again (``release``).
+        async with pipe._session_input_source(None) as chunks:
+            async for chunk in pipe._session_input_stream(chunks):
+                if self.open and not self.held and not self._hears_itself():
+                    self._heard(chunk.pcm)
+                    self.server.feed(chunk.pcm)
+
+    def _heard(self, pcm: bytes) -> None:
+        if not self.server.taken.is_set():
+            return
+        self._heard_bytes += len(pcm)
+        samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2")
+        if samples.size:
+            self._loudest = max(self._loudest, int(np.abs(samples.astype(np.int32)).max()))
+
+    def _recorded(self, task: asyncio.Task[None]) -> None:
+        if task.cancelled() or self._stopped:
+            return
+        error = task.exception()
+        log.warning(
+            "Google call: the microphone ended (%s)",
+            f"{type(error).__name__}: {error}" if error is not None else "no more audio",
+        )
+        self.lost.set()
+
+    def _hears_itself(self) -> bool:
+        """Whether the microphone would pick up the call's own voice now.
+
+        Only without interruptions: the client then closes its ear while it
+        sends an answer, but it sends about half a second ahead of the speaker,
+        so the end of each answer would come back as the person's next words.
+        With interruptions on, everything is passed on (the option says that
+        this needs headphones).
+        """
+        if self.interruptions or getattr(self.pipe._player, "output_muted", False):
+            return False
+        return self._talking or time.monotonic() < self._quiet_until
+
+    def _answer_over(self) -> None:
+        if self._talking:
+            self._talking = False
+            latency = float(getattr(self.pipe._player, "output_latency_s", 0.0) or 0.0)
+            self._quiet_until = time.monotonic() + _ECHO_TAIL_S + max(0.0, min(latency, 1.0))
+        self._speaker_warned = False
+
+    async def _on_speaker(self, step: Callable[[], Awaitable[object]]) -> None:
+        """One step on the app's speaker. A fault there never cuts the line:
+        the person is still heard, and the next answer opens the speaker anew."""
+        try:
+            await step()
+        except Exception as exc:  # broad-except: an audio backend's faults share no type; logged
+            if not self._speaker_warned:
+                # Once per answer: the frames of one answer fail the same way.
+                self._speaker_warned = True
+                log.warning("Google call: the speaker failed (%s: %s)", type(exc).__name__, exc)
+
+    async def _play(self, pcm: bytes, rate: int) -> None:
+        playback = self._playback
+        if playback is None:
+            return
+        self._talking = True
+        self._played_bytes += len(pcm)
+
+        async def send() -> None:
+            if rate != self._rate:
+                playback.set_sample_rate(rate)
+                self._rate = rate
+            await playback.send_binary(pcm)
+
+        await self._on_speaker(send)
+
+    async def _finish(self) -> None:
+        playback = self._playback
+        if playback is not None:
+            await self._on_speaker(playback.finish_turn)
+        self._answer_over()
+
+    async def _clear(self) -> None:
+        playback = self._playback
+        if playback is not None:
+            await self._on_speaker(playback.cancel)
+        self._answer_over()

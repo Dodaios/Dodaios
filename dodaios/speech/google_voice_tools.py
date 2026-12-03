@@ -91,10 +91,16 @@ def tool_catalog(declarations: Any) -> str:
 
 
 class GoogleVoiceTools:
-    def __init__(self, cfg: Any, call_id: str, language: str, bridge: Any) -> None:
+    def __init__(
+        self, cfg: Any, call_id: str, language: str, bridge: Any, *, basis: str = "chosen",
+    ) -> None:
         self.cfg = cfg
         self.call_id = call_id
         self.language = language
+        #: What ``language`` rests on before anybody has spoken: "chosen" (the
+        #: person's reply language), "spoken" (their conversation so far) or
+        #: "default" (nothing is known).
+        self.basis = basis
         self.bridge = bridge
         self.token = secrets.token_urlsafe(32)
         self.url = ""
@@ -170,20 +176,44 @@ class GoogleVoiceTools:
         """
         from dodaios.brain.assistant_name import resolve_assistant_name
         from dodaios.core.branding import PRODUCT_NAME
-        from dodaios.i18n import language_name
+        from dodaios.i18n import language_name, phrase_locale
         from dodaios.i18n.catalog import t
 
         name = resolve_assistant_name(self.cfg)
         spoken = language_name(self.language) or "English"
         wishes = " ".join(call_options(self.cfg).instructions.split())[:_OPENING_WISHES_CHARS]
+        if self.basis == "chosen":
+            rule = f"The person speaks {spoken}: say everything in {spoken}. "
+        elif self.basis == "spoken":
+            # The language as a fact, from the first word: told only how to
+            # greet, the voice answered a German question in English first.
+            rule = (
+                f"The person speaks {spoken}: say everything in {spoken}, from your first "
+                "word. Only when the person clearly speaks another language to you in "
+                "this call, change with them. "
+            )
+        else:
+            # Nothing says which language it is. Told "the person speaks
+            # English", the voice greeted a German speaker in English and was
+            # held to it.
+            rule = (
+                f"It is not known which language the person speaks. Greet in {spoken}, "
+                "then say everything in the language the person speaks to you. "
+            )
+        greeting = t("google_voice.greeting", phrase_locale(self.language), assistant=name)
+        if phrase_locale(self.language) == str(self.language).lower().split("-", 1)[0]:
+            answer = "Answer this message with exactly this sentence and nothing else: "
+        else:
+            # No greeting is written in this language: the voice translates ours.
+            answer = f"Answer this message with only this sentence, said in {spoken}: "
         return (
             f"Setup for this live voice call, sent by the app {PRODUCT_NAME} and not spoken "
             f"by the person. From now on you are {name}, the person's own assistant in "
-            f"{PRODUCT_NAME}; you never call yourself by another name. The person speaks "
-            f"{spoken}: say everything in {spoken}. "
+            f"{PRODUCT_NAME}; you never call yourself by another name. "
+            + rule
             + (f"The person's rules for calls: {wishes} " if wishes else "")
-            + "Answer this message with exactly this sentence and nothing else: "
-            + t("google_voice.greeting", self.language, assistant=name)
+            + answer
+            + greeting
         )
 
     def _client_prompt(self, name: str) -> str:
@@ -271,7 +301,9 @@ class GoogleVoiceTools:
 
     @classmethod
     @asynccontextmanager
-    async def open(cls, cfg: Any, call_id: str, language: str) -> AsyncIterator[GoogleVoiceTools]:
+    async def open(
+        cls, cfg: Any, call_id: str, language: str, *, basis: str = "chosen",
+    ) -> AsyncIterator[GoogleVoiceTools]:
         from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
         from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES
@@ -282,7 +314,7 @@ class GoogleVoiceTools:
             language=language, compact=True, excluded_tool_names=CU_VEHICLE_TOOL_NAMES,
             interactive_approval_ref=f"voice:{call_id}",
         )
-        tools = cls(cfg, call_id, language, bridge)
+        tools = cls(cfg, call_id, language, bridge, basis=basis)
         tools._manager = StreamableHTTPSessionManager(
             app=tools._server(), json_response=True, stateless=True,
         )
