@@ -1,0 +1,55 @@
+{
+  "about": "The node yardstick's requests (scripts/bench/node_yardstick.py, docs/node-yardstick.md). Each is written the way a person asks the assistant for a node: some bring their material, some are one loose sentence. Companies, people and figures are invented. Changing a request breaks the comparison with every earlier round: add a new one instead.",
+  "requests": [
+    {
+      "id": "pitch-deck",
+      "language": "de",
+      "request": "Bau mir ein Pitch Deck für Nordlicht Solar, damit gehe ich nächste Woche zu zwei Business Angels. Fakten: Wir vermieten Balkonkraftwerke im Abo für 19 Euro im Monat, Zielgruppe sind Mieter in Großstädten. Seit dem Start im März 2026 haben wir 1.840 aktive Abos, die Kündigungsrate liegt bei 1,9 Prozent im Monat, der Rohertrag pro Abo bei 11 Euro. Team: drei Gründer (Elektrotechnik, Vertrieb, Software). Wir suchen 600.000 Euro für Lagerbestand und zwei Monteure, Ziel sind 10.000 Abos bis Ende 2027."
+    },
+    {
+      "id": "quarter-report",
+      "language": "de",
+      "request": "Schreib mir den Quartalsbericht Q3 2026 für unseren Onlineshop für Fahrradzubehör als Dokument für die Gesellschafter. Zahlen: Umsatz 412.000 Euro (Q2: 368.000), Bestellungen 9.150 (Q2: 8.400), Retourenquote 7,2 Prozent (Q2: 9,1), Werbekosten 61.000 Euro (Q2: 58.000), Neukunden 3.900. Die neue Eigenmarke für Fahrradtaschen macht schon 14 Prozent vom Umsatz. Problem: Lieferzeit im August im Schnitt 6 Tage wegen Lagerumzug. Ausblick: Q4 mit Black Friday, Ziel 520.000 Euro."
+    },
+    {
+      "id": "launch-plan",
+      "language": "en",
+      "request": "I need a plan for launching our meal-planning app Tavola in the UK on 2 March 2027. We are four people: one designer, two developers, me for marketing. The app is live in Germany with 22,000 monthly users. Open work: English recipes (about 300 to translate), pounds and imperial units, a UK payment provider, App Store pages, a launch offer. Budget for marketing is 15,000 pounds. Make it something I can run the weekly meeting from."
+    },
+    {
+      "id": "tool-comparison",
+      "language": "en",
+      "request": "Compare three ways to do our customer support and tell me which one to take: (A) keep the shared mailbox, free, but two of us lose about 6 hours a week sorting mail; (B) a help desk tool for 49 euros per seat per month for 4 seats, with macros and a knowledge base; (C) an outsourced support team for 2,400 euros a month, weekdays 8 to 18, they answer first-level questions only. We get about 900 requests a month, 70 percent are order status and returns. Make it a document I can send to my co-founder."
+    },
+    {
+      "id": "budget-sheet",
+      "language": "de",
+      "request": "Mach mir eine Tabelle für das Budget unseres Sommerfests am 18. Juli mit 120 Gästen. Posten: Location 2.400 Euro, Catering 38 Euro pro Person, Getränke pauschal 1.900 Euro, Band 1.500 Euro, Technik 650 Euro, Deko 400 Euro, Fotograf 700 Euro, Shuttlebus 520 Euro. Gesamtbudget 13.000 Euro. Ich will sehen, was geplant ist, was schon bezahlt ist (Location und Band), und wie viel Puffer bleibt."
+    },
+    {
+      "id": "sales-analysis",
+      "language": "en",
+      "request": "Here are our monthly figures for 2026, make an analysis I can show the team. Month, revenue in euros, orders, new customers: Jan 48200, 612, 210; Feb 45100, 580, 188; Mar 52900, 671, 240; Apr 55400, 690, 232; May 61800, 760, 281; Jun 59300, 741, 255; Jul 50100, 640, 201; Aug 47800, 603, 190; Sep 63500, 790, 300; Oct 68900, 842, 322. I want to know what is going well, what is not, and what to look at next."
+    },
+    {
+      "id": "loose-deck",
+      "language": "de",
+      "request": "Mach mir bitte eine kurze Präsentation über unser neues Feature, den Markdown-Export für Chats. Die will ich morgen im Team zeigen."
+    },
+    {
+      "id": "meeting-decision",
+      "language": "de",
+      "request": "Aus meinen Notizen vom Meeting heute bitte ein sauberes Entscheidungsdokument machen: preise erhöhen ja oder nein. marie sagt ja, kosten für versand plus 12 prozent seit januar, marge bei den kleinen paketen nur noch 4 prozent. jonas dagegen, zwei wettbewerber haben gerade gesenkt, angst vor kündigungen bei den abo kunden (1.300 stück). kompromiss diskutiert: nur neukunden ab 1.2., bestandskunden bleiben bis sommer, dafür mindestbestellwert von 15 auf 19 euro. entscheidung: kompromiss, marie rechnet bis freitag durch, jonas schreibt den text für die kunden, review am 20.1."
+    },
+    {
+      "id": "one-pager",
+      "language": "en",
+      "request": "Write a one-page product sheet for Lumen Desk, our height-adjustable desk for home offices. Facts: 120 by 60 cm top in oak or white, lifts 62 to 127 cm, two motors, carries 100 kg, four memory heights, assembly in 20 minutes, 5 years warranty, 449 euros, ships in 3 days within the EU. It is for people who work at the kitchen table today. A reseller wants to hand it out at a trade fair."
+    },
+    {
+      "id": "workshop-deck",
+      "language": "en",
+      "request": "I am running a 90-minute workshop for our new sales hires on Thursday: how to run a first customer call. Build me the slides. It should cover preparing the call, the first two minutes, asking questions instead of pitching, handling the price objection, and agreeing on a next step, with one short exercise in the middle."
+    }
+  ]
+}
