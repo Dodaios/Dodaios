@@ -11969,7 +11969,8 @@
       "kept_current": "aktuell gehalten",
       "paused": "pausiert",
       "building": "Wird erstellt …",
-      "failed": "Fehlgeschlagen"
+      "failed": "Fehlgeschlagen",
+      "unfinished": "Unfertig"
     },
     "new": {
       "request": "Erstelle mir einen neuen Node vom Typ {0}: {1}",

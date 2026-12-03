@@ -11969,7 +11969,8 @@
       "kept_current": "mantido em dia",
       "paused": "em pausa",
       "building": "A criar…",
-      "failed": "Falhou"
+      "failed": "Falhou",
+      "unfinished": "Por terminar"
     },
     "new": {
       "request": "Cria-me um novo node do tipo {0}: {1}",
