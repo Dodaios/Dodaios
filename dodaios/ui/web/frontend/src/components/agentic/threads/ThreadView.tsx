@@ -8,6 +8,8 @@ import { useEventStore } from "@/store/events";
 import { fill, translate, useT } from "@/i18n";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
+import { useIdeSidePanelStore } from "@/store/ideSidePanel";
+import { useThreadOverviewStore } from "@/store/threadOverview";
 import { threadPanelWorkspace } from "@/store/panelWorkspace";
 import { isCloudTarget } from "@/lib/agentCloudApi";
 import { useIdeThreadsStore, type SplitThread, type ThreadSelection } from "@/store/ideThreads";
@@ -18,6 +20,8 @@ import { ThreadCloudBar } from "./ThreadCloudBar";
 import { ThreadComposer } from "./ThreadComposer";
 import { ThreadHeader } from "./ThreadHeader";
 import { ThreadMenuItem, ThreadPopover } from "./ThreadPopover";
+import { ThreadOverview } from "./ThreadOverview";
+import { overviewFit } from "./threadOverviewModel";
 import { MagicWords, SlashCommands, ThreadTimeline } from "./ThreadTimeline";
 import { MAGIC_WORD_RUNNERS } from "@/lib/magicWords";
 import { OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
@@ -27,6 +31,12 @@ import { projectIdFor, rememberedSeat, useThreadChat, useThreadChatStore } from 
 import { TeamThreadView } from "./team/TeamThreadView";
 
 const NO_ITEMS: TimelineItem[] = [];
+/** The thread's title bar and a team member's "back to the team" line (`h-9`). */
+const BAR_PX = 36;
+/** The overview card's distance from the title bar above and the composer below. */
+const OVERVIEW_GAP_PX = 12;
+/** The card never gets shorter than this; a very low window scrolls it instead. */
+const OVERVIEW_MIN_HEIGHT_PX = 160;
 /** Fallback when an older catalog omits `subagent_discovery` on provider rows. */
 const DISCOVERY_FALLBACK_RUNNERS = new Set(["codex-cli", "agy-cli", "opencode-cli", "grok-cli"]);
 
@@ -74,6 +84,12 @@ export function ThreadView({ onScreen, column }: {
   const [base, setBase] = useState("");
   const [projectMenu, setProjectMenu] = useState(false);
   const [composerHeight, setComposerHeight] = useState(160);
+  // The overview card shows while no side panel is open, and gives way to one.
+  const sidePanelOpen = useIdeSidePanelStore((state) => state.open);
+  const overviewHidden = useThreadOverviewStore((state) => state.hidden);
+  // A column too narrow to hold the card beside the conversation opens it over it, until it is used or left.
+  const [overviewPeek, setOverviewPeek] = useState(false);
+  const [viewBox, setViewBox] = useState({ width: 0, height: 0 });
   // The sub-agent whose conversation shows instead of the main thread's, by its spawn
   // call. It lives in a store so the sidebar's sub-agent rows open it too.
   const openAgent = useThreadSubagentsStore((state) => openSubagentOf(state.open, selection.sessionId));
@@ -206,6 +222,39 @@ export function ThreadView({ onScreen, column }: {
     composerObserver.current = observer;
   }, []);
 
+  // How wide and tall the thread's column is: whether the overview card fits beside the conversation.
+  const viewObserver = useRef<ResizeObserver | null>(null);
+  const viewRoot = useCallback((node: HTMLDivElement | null) => {
+    viewObserver.current?.disconnect();
+    viewObserver.current = null;
+    if (!node) return;
+    const measure = () => setViewBox((prev) => (
+      prev.width === node.clientWidth && prev.height === node.clientHeight ? prev : { width: node.clientWidth, height: node.clientHeight }
+    ));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    viewObserver.current = observer;
+  }, []);
+  // Another thread starts without a card lying over it.
+  useEffect(() => setOverviewPeek(false), [selection.sessionId]);
+  // A card lying over the conversation closes on a press elsewhere and on Escape.
+  useEffect(() => {
+    if (!overviewPeek) return;
+    const away = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest("[data-testid=thread-overview], [data-testid=thread-header-overview]")) setOverviewPeek(false);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOverviewPeek(false); };
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [overviewPeek]);
+
   const prepareDraft = useCallback(async (): Promise<string | null> => {
     if (!project) {
       pushToast("error", translate("ide_threads.connect_folder_first"));
@@ -337,6 +386,19 @@ export function ThreadView({ onScreen, column }: {
   const contextSessionId = session && !computerId && activeSessionId === session.session_id
     && catalog?.providers.find((row) => row.id === session.provider)?.runner === "claude-cli" ? session.session_id : "";
 
+  // The overview card: the main column's thread only (the side panel it leads into
+  // shows that thread's folder), and only while no side panel is open.
+  const overviewFits = overviewFit(viewBox.width);
+  const overviewAvailable = !column && Boolean(session) && !empty && !sidePanelOpen;
+  const overviewShown = overviewAvailable && (overviewFits.beside ? !overviewHidden : overviewPeek);
+  const overviewInset = overviewShown && overviewFits.beside ? overviewFits.inset : 0;
+  const toggleOverview = () => {
+    if (overviewFits.beside) useThreadOverviewStore.getState().setHidden(!overviewHidden);
+    else setOverviewPeek(!overviewPeek);
+  };
+  const overviewMaxHeight = Math.max(OVERVIEW_MIN_HEIGHT_PX,
+    viewBox.height - BAR_PX * (memberOf ? 2 : 1) - composerHeight - 2 * OVERVIEW_GAP_PX);
+
   // The bar tucks under the composer card, so it must come right after it.
   const strip = <ThreadBranchBar folder={folder} project={project} projects={visible}
     onProject={(id) => useIdeThreadsStore.getState().newThread(id)} onConnect={connectProject}
@@ -344,9 +406,16 @@ export function ThreadView({ onScreen, column }: {
     onComputer={(computerId) => void chatStore.getState().setDraft({ computerId })}
     draft={isDraft} checkout={checkout} onCheckout={setCheckout} base={base} onBase={setBase} locked={running} />;
 
-  return <div className="relative flex h-full min-h-0 flex-col" data-testid="thread-view">
+  return <div ref={viewRoot} className="relative flex h-full min-h-0 flex-col" data-testid="thread-view">
     {memberOf && <BackToTeam teamId={memberOf} projectId={project.id} />}
-    {session && !empty && <ThreadHeader session={session} projectId={project.id} folder={folder} workspaceId={activeWorkspaceId} />}
+    {session && !empty && <ThreadHeader session={session} projectId={project.id} folder={folder} workspaceId={activeWorkspaceId}
+      overview={overviewAvailable ? { shown: overviewShown, onToggle: toggleOverview } : undefined} />}
+    {/* No height of its own: the card hangs from the title bar's lower edge, over the column's right margin. */}
+    {session && overviewShown && <div className="relative z-20 h-0 shrink-0">
+      <ThreadOverview sessionId={session.session_id} updatedMs={session.updated_ms} folder={folder} workspaceId={activeWorkspaceId}
+        items={items} running={running} floating={!overviewFits.beside} maxHeight={overviewMaxHeight}
+        onHide={toggleOverview} onNavigate={() => setOverviewPeek(false)} />
+    </div>}
     {empty
       ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-5 pb-10">
         <h2 className="text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">
@@ -371,13 +440,14 @@ export function ThreadView({ onScreen, column }: {
       </div>
       : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}>
         {agent
-          ? <ThreadTimeline items={agentItems} sessionId={`agent:${agent.id}`} bottomInset={composerHeight} folder={folder}
+          ? <ThreadTimeline items={agentItems} sessionId={`agent:${agent.id}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} />} />
-          : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} folder={folder} />}
+          : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder} />}
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}
-        <div ref={composerBox} className="selection-text-only pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-[length:calc(100%-1.5rem)] to-transparent px-5 pb-4 pt-6">
+        <div ref={composerBox} style={overviewInset ? { paddingRight: `calc(1.25rem + ${overviewInset}px)` } : undefined}
+          className="selection-text-only pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-[length:calc(100%-1.5rem)] to-transparent px-5 pb-4 pt-6">
           <div className="selection-text-only pointer-events-auto">
             {session && isCloud && activeProvider?.cloud && (
               <ThreadCloudBar session={session} cloud={activeProvider.cloud} />

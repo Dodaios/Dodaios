@@ -10915,6 +10915,15 @@
     "drop_mention": "Drop here to name this agent in your message",
     "drop_replace": "Drop to replace this thread",
     "close_column": "Close {target}",
+    "overview": {
+      "label": "Overview",
+      "aria": "Overview of this thread",
+      "show": "Show overview",
+      "hide": "Hide overview",
+      "open_tab": "Open {tab} in the side panel",
+      "edited_files": "Edited files",
+      "show_todos": "Show the to-do list"
+    },
     "plan_usage": {
       "heading": "Plan usage",
       "session": "Session",
