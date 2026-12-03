@@ -1,17 +1,18 @@
 import { useState } from "react";
-import { Construction, LogOut, RadioTower, X } from "lucide-react";
+import { Compass, Construction, Footprints, LogOut, Moon, RadioTower, Sun, X } from "lucide-react";
 
 import { AgentMark } from "@/components/agentic/AgentMark";
 
+import { DISTRICT_ORDER, DISTRICTS, type CameraPreset } from "../campus/contracts";
 import type { FactoryOrder } from "../data/orders";
 import type { Say } from "../line/plateArt";
 import { hashUnit } from "../world/textures";
 import type { HudState, Prompt } from "../world/engine";
 
 /**
- * What lies over the world: where the person is, whose order the line in
- * front of them works on, what a key does right now, and the handheld's
- * button with the number of agents that wait for an answer.
+ * What lies over the world: where the person is, district quick-jumps,
+ * Day/Night shift switch, hovered/followed agent status, and the handheld
+ * button with the number of agents waiting for an answer.
  */
 
 export interface HudProps {
@@ -26,6 +27,8 @@ export interface HudProps {
   asking: FactoryOrder | null;
   onHandheld: () => void;
   onAnswer: (sessionId: string) => void;
+  onPreset?: (preset: CameraPreset) => void;
+  onToggleMood?: () => void;
   onExit: () => void;
 }
 
@@ -45,18 +48,29 @@ function promptText(prompt: Prompt, say: Say, orders: FactoryOrder[], hud: HudSt
   }
 }
 
-export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, onAnswer, onExit }: HudProps) {
+export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, onAnswer, onPreset, onToggleMood, onExit }: HudProps) {
   const [betaBannerOpen, setBetaBannerOpen] = useState(true);
   const here = hud?.sessionId ? orders.find((order) => order.session_id === hud.sessionId) ?? null : null;
   const waiting = orders.filter((order) => order.question !== null).length;
+  const campus = hud?.campus ?? null;
+
   let place = "";
-  if (hud) {
+  if (campus) {
+    place = campus.activeDistrict
+      ? say(`campus.district.${campus.activeDistrict}`)
+      : campus.preset === "walk"
+        ? say("campus.walk")
+        : campus.preset === "tactical"
+          ? say("campus.tactical")
+          : say("campus.overview");
+  } else if (hud) {
     if (hud.aboard) {
       place = hud.tram.atStop !== null ? say("hud.tram_at", { n: hud.tram.atStop + 1 }) : say("hud.tram_to", { n: hud.tram.next + 1 });
     } else if (hud.stop !== null) {
       place = `${say("stop.name", { n: hud.stop + 1 })} · ${say(LEVEL_KEY[hud.level])}`;
     }
   }
+
   return (
     <div className="factory-hud" data-testid="factory-hud">
       <div className="factory-hud-top">
@@ -77,6 +91,17 @@ export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, on
           )}
         </div>
         <span className="flex-1" />
+        {campus && onToggleMood && (
+          <button
+            type="button"
+            className="factory-button"
+            data-testid="factory-mood-toggle"
+            onClick={onToggleMood}
+          >
+            {campus.mood === "day" ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+            {say(campus.mood === "day" ? "campus.night" : "campus.day")}
+          </button>
+        )}
         {fixture && <span className="factory-chip" data-tone="ask" data-testid="factory-fixture-badge">{say("hud.fixture")}</span>}
         {offline && <span className="factory-chip" data-tone="bad">{say("hud.offline")}</span>}
       </div>
@@ -143,6 +168,44 @@ export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, on
       )}
 
       <div className="factory-hud-bottom">
+        {campus && onPreset && (
+          <div className="factory-district-bar" data-testid="factory-district-bar">
+            <button
+              type="button"
+              className="factory-district-pill"
+              data-active={campus.preset === "overview" ? "1" : "0"}
+              onClick={() => onPreset("overview")}
+            >
+              <Compass className="h-3 w-3" />{say("campus.overview")}
+            </button>
+            {DISTRICT_ORDER.map((id) => {
+              const spec = DISTRICTS[id];
+              const count = campus.districtCounts[id] ?? 0;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className="factory-district-pill"
+                  data-active={campus.activeDistrict === id ? "1" : "0"}
+                  style={{ ["--district-accent" as string]: spec.accentCss }}
+                  onClick={() => onPreset(id)}
+                >
+                  <span className="factory-district-dot" aria-hidden />
+                  <span>{say(`campus.district.${id}`)}</span>
+                  {count > 0 && <span className="factory-district-count">{count}</span>}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className="factory-district-pill"
+              data-active={campus.preset === "walk" ? "1" : "0"}
+              onClick={() => onPreset("walk")}
+            >
+              <Footprints className="h-3 w-3" />{say("campus.walk")}
+            </button>
+          </div>
+        )}
         <div className="factory-prompts" data-testid="factory-prompts">
           {hud?.gettingOff && (
             <span className="factory-prompt" data-action="gettingOff" data-testid="factory-getting-off">
@@ -156,8 +219,7 @@ export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, on
           ))}
         </div>
         <p className="factory-hint">
-          {hud?.aboard ? say("hud.hint_aboard") : hud?.looking ? say("hud.hint_looking") : say("hud.hint")}
-          {hud ? ` · ${say(hud.view === "first" ? "hud.view_first" : "hud.view_third")}` : ""}
+          {campus ? say("campus.hint") : hud?.aboard ? say("hud.hint_aboard") : hud?.looking ? say("hud.hint_looking") : say("hud.hint")}
         </p>
       </div>
     </div>
