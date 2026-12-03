@@ -26,12 +26,19 @@ def test_hook_settings_survive_an_npm_cmd_shim(tmp_path: Path) -> None:
     settings = json.dumps(vault_guard.hook_settings())
     assert "|" in settings  # the matcher: the character cmd.exe turns into a pipe
 
-    inline = subprocess.run([str(shim), "--settings", settings], capture_output=True, text=True)
+    inline = subprocess.run(
+        [str(shim), "--settings", settings],
+        capture_output=True,
+        text=True,
+        errors="replace",  # cmd.exe answers in the OEM codepage, not UTF-8
+    )
     assert "not recognized" in inline.stderr or "Read" in inline.stderr or inline.returncode != 0
 
     value = runner_cli._json_flag_value([str(shim)], settings)
     assert Path(value).read_text(encoding="utf-8") == settings
-    fixed = subprocess.run([str(shim), "--settings", value], capture_output=True, text=True)
+    fixed = subprocess.run(
+        [str(shim), "--settings", value], capture_output=True, text=True, errors="replace"
+    )
     assert fixed.returncode == 0, fixed.stderr
     assert fixed.stderr.strip() == ""
     assert "ARGS: --settings" in fixed.stdout
