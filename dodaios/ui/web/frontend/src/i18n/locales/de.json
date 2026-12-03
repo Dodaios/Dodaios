@@ -10664,6 +10664,14 @@
       "restore": "Seitenleiste einblenden",
       "close": "Thread schließen (kommt ins Archiv)"
     },
+    "export": {
+      "markdown": "Als Markdown exportieren",
+      "failed": "{thread} konnte nicht exportiert werden. Es wurde nichts gespeichert; versuch es noch einmal.",
+      "you": "Du",
+      "agent": "Agent",
+      "attached": "Angehängt: {files}",
+      "file_fallback": "unterhaltung"
+    },
     "agent_link": {
       "open": "{thread} ({agent}) in der Agentic IDE öffnen",
       "agent": "Coding-Agent"

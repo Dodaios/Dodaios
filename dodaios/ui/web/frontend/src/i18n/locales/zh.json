@@ -10664,6 +10664,14 @@
       "restore": "显示侧边栏",
       "close": "关闭线程（移入归档）"
     },
+    "export": {
+      "markdown": "导出为 Markdown",
+      "failed": "无法导出{thread}。未保存任何内容，请重试。",
+      "you": "你",
+      "agent": "智能体",
+      "attached": "附件：{files}",
+      "file_fallback": "对话"
+    },
     "agent_link": {
       "open": "在 Agentic IDE 中打开 {thread}（{agent}）",
       "agent": "编程智能体"
