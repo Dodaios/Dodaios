@@ -18,6 +18,7 @@
  */
 import type { LucideIcon } from "lucide-react";
 import { AudioLines, Languages } from "lucide-react";
+import { WikiIcon } from "@/components/icons/sectionIcons";
 import type { SectionId } from "@/store/events";
 
 /** Section ids the hub renders as its own tabs. */
@@ -90,6 +91,7 @@ export const HUB_GROUPS: readonly { id: string; labelKey: string; entries: reado
       { kind: "tab", id: "profile" },
       page("language", "design.settings.language_app", Languages),
       { kind: "tab", id: "notifications" },
+      { kind: "tab", id: "costs" },
     ],
   },
   {
@@ -106,6 +108,8 @@ export const HUB_GROUPS: readonly { id: string; labelKey: string; entries: reado
     entries: [
       { kind: "tab", id: "apikeys" },
       { kind: "tab", id: "agent-instructions" },
+      { kind: "link", id: "memory", labelKey: "design.settings.memory", icon: WikiIcon },
+      { kind: "tab", id: "pets" },
       { kind: "tab", id: "trust" },
     ],
   },

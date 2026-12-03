@@ -729,8 +729,8 @@ describe("the sidebar's rail holds the pages reached most and what needs the per
     for (const id of SETTINGS_HUB_IDS) {
       expect(isSectionId(id)).toBe(true);
     }
-    // Settings stays focused on settings instead of duplicating external pages.
-    const hubLinks = HUB_GROUPS.flatMap((group) => group.entries).filter((entry) => entry.kind === "link");
-    expect(hubLinks).toEqual([]);
+    // Settings stays focused on settings, keeping only Memory under Assistant.
+    const hubLinks = HUB_GROUPS.flatMap((group) => group.entries).flatMap((entry) => (entry.kind === "link" ? [entry.id] : []));
+    expect(hubLinks).toEqual(["memory"]);
   });
 });
