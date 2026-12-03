@@ -7,8 +7,31 @@ from pathlib import Path
 import anyio
 import pytest
 
+from dodaios.core.google_access import CallOptions, clean_call_options
+from dodaios.live import antigravity_handoff as handoff
 from dodaios.live.antigravity_handoff import run_voice_client
 from tests.fakes.fake_pty_manager import FakePtyManager
+
+TID = "fake-pty-1"
+HANG_UP = "\x1b[18~"
+#: Where the state word starts in the status row (after "● Live 00:03 · ").
+STATE_COLUMN = 16
+
+
+@pytest.fixture(autouse=True)
+def _short_waits(monkeypatch):
+    # The stand-in terminal never confirms a hang-up; one test below does.
+    monkeypatch.setattr(handoff, "_HANG_UP_WAIT", 0.05)
+
+
+def row(state: str, clock: str = "00:03") -> str:
+    """The client's status row, drawn at its own place like a full repaint."""
+    return f"\x1b[12;1H\x1b[2K● Live {clock} · {state} · f6 mute · esc hang up"
+
+
+def repaint(text: str) -> str:
+    """Only the cells from the state word on, as the client repaints them."""
+    return f"\x1b[12;{STATE_COLUMN}H{text}"
 
 
 async def wait_for(check):
@@ -17,11 +40,11 @@ async def wait_for(check):
             await asyncio.sleep(0.01)
 
 
-async def start(fake, statuses):
+async def start(fake, statuses, **options):
     async def report(state):
         statuses.append(state)
 
-    task = asyncio.create_task(run_voice_client(fake, "agy", report))
+    task = asyncio.create_task(run_voice_client(fake, "agy", report, **options))
     await wait_for(lambda: fake.spawns or task.done())
     return task
 
@@ -40,6 +63,28 @@ def publish(fake, tier, remaining=1):
     )
 
 
+async def settings_of(fake) -> dict:
+    argv = fake.spawns[0]["argv"]
+    return json.loads(await anyio.Path(argv[argv.index("--settings") + 1]).read_text("utf-8"))
+
+
+async def open_line(fake, states, **options):
+    """A call up to the moment the client hears the person."""
+    task = await start(fake, states, **options)
+    publish(fake, "Google AI Pro")
+    await wait_for(lambda: fake.typed[-2:] == ["/voice live", "\r"])
+    await fake.emit(TID, "Started voice chat")
+    await fake.emit(TID, row("listening"))
+    await wait_for(lambda: "active" in states)
+    return task
+
+
+async def hang_up(task):
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
 @pytest.mark.parametrize("tier", ["Google AI Ultra", "Pro", "Google AI Plus"])
 async def test_entitled_client_starts_only_after_its_own_plan_report(monkeypatch, tier):
     monkeypatch.setenv("GEMINI_API_KEY", "excluded-test-value")
@@ -50,23 +95,300 @@ async def test_entitled_client_starts_only_after_its_own_plan_report(monkeypatch
     spawn = fake.spawns[0]
     assert "GEMINI_API_KEY" not in spawn["env"]
     assert "GOOGLE_GENAI_USE_VERTEXAI" not in spawn["env"]
-    argv = spawn["argv"]
-    settings = json.loads(await anyio.Path(argv[argv.index("--settings") + 1]).read_text("utf-8"))
+    settings = await settings_of(fake)
     assert settings["useG1Credits"] is False
     assert settings["modelProvider"] == ""
-    await fake.emit("fake-pty-1", "Signed in with Google")
+    await fake.emit(TID, "Signed in with Google")
     assert not fake.writes
     publish(fake, tier)
     await wait_for(lambda: any("/voice live" in data for _, data in fake.writes))
     await wait_for(lambda: any(data == "\r" for _, data in fake.writes))
     assert "active" not in states
-    await fake.emit("fake-pty-1", "Started voice chat")
+    await fake.emit(TID, "Started voice chat")
+    await fake.emit(TID, row("listening"))
     await wait_for(lambda: "active" in states)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    await hang_up(task)
     assert fake.closed
     assert not await anyio.Path(spawn["cwd"]).exists()
+
+
+async def test_the_call_opens_when_the_client_listens_not_when_it_says_started():
+    """The client prints "Started voice chat" seconds before it hears anything.
+
+    Reported as open at that line, a call lost the person's first words: the
+    assistant stayed silent and the call looked dead.
+    """
+    fake = FakePtyManager()
+    states = []
+    task = await start(fake, states)
+    publish(fake, "Google AI Pro")
+    await wait_for(lambda: "\r" in fake.typed)
+    await fake.emit(TID, "Started voice chat")
+    await asyncio.sleep(0.2)
+    assert states == []
+    await fake.emit(TID, row("starting", "00:01"))
+    await asyncio.sleep(0.2)
+    assert states == []
+    await fake.emit(TID, row("listening", "00:04"))
+    await wait_for(lambda: states == ["active"])
+    await hang_up(task)
+
+
+async def test_the_spoken_greeting_is_over_before_the_call_opens(monkeypatch):
+    """The microphone is muted while the client speaks; words said then are lost."""
+    monkeypatch.setattr(handoff, "_GREETING_SETTLE", 60.0)
+    fake = FakePtyManager()
+    states = []
+    task = await start(fake, states)
+    publish(fake, "Google AI Pro")
+    await wait_for(lambda: "\r" in fake.typed)
+    await fake.emit(TID, "Started voice chat")
+    # The row says "listening", but the thinking model still writes the greeting.
+    await fake.emit(TID, row("listening", "00:04") + "\x1b[5;1H⠋ Working")
+    await asyncio.sleep(0.3)
+    assert states == []
+    await fake.emit(TID, repaint("speaking · f6 mute · esc hang up\x1b[K"))
+    # However long the model has been quiet: a client that speaks does not listen.
+    monkeypatch.setattr(handoff, "_GREETING_SETTLE", 0.0)
+    await asyncio.sleep(0.3)
+    assert states == []
+    await fake.emit(TID, row("listening", "00:07"))
+    await wait_for(lambda: states == ["active"])
+    await hang_up(task)
+
+
+async def test_a_client_whose_status_row_cannot_be_read_still_opens(monkeypatch):
+    monkeypatch.setattr(handoff, "_UNREAD_LINE_GRACE", 0.2)
+    fake = FakePtyManager()
+    states = []
+    task = await start(fake, states)
+    publish(fake, "Google AI Pro")
+    await wait_for(lambda: "\r" in fake.typed)
+    await fake.emit(TID, "Started voice chat")
+    assert states == []
+    await wait_for(lambda: states == ["active"])
+    await hang_up(task)
+
+
+async def test_a_client_that_never_listens_ends_the_call(monkeypatch):
+    monkeypatch.setattr(handoff, "_LINE_TIMEOUT", 0.3)
+    fake = FakePtyManager()
+    states = []
+    task = await start(fake, states)
+    publish(fake, "Google AI Pro")
+    await wait_for(lambda: "\r" in fake.typed)
+    await fake.emit(TID, "Started voice chat")
+    await fake.emit(TID, row("starting", "00:01"))
+    await asyncio.wait_for(task, 4)
+    assert states == ["unavailable"]
+    assert fake.typed[-1] == HANG_UP
+    assert fake.closed
+
+
+async def test_phases_are_read_from_the_drawn_screen(monkeypatch):
+    """The client repaints only changed cells; one chunk rarely holds the row."""
+    fake = FakePtyManager()
+    states, phases = [], []
+
+    async def phase(state):
+        phases.append(state)
+
+    task = await open_line(fake, states, phase=phase)
+    await wait_for(lambda: phases == ["listening"])
+    await fake.emit(TID, repaint("thinking · f6 mute · esc hang up\x1b[K"))
+    await wait_for(lambda: phases[-1] == "thinking")
+    # "thinking" becomes "speaking": four letters are all the client sends.
+    await fake.emit(TID, repaint("spea"))
+    await wait_for(lambda: phases[-1] == "speaking")
+    # The person's own words stand in the row while they talk.
+    await fake.emit(TID, repaint("You: what time is it · f6 mute · esc hang up\x1b[K"))
+    await wait_for(lambda: phases[-1] == "listening")
+    # Back on "listening", but the thinking model's spinner still moves.
+    monkeypatch.setattr(handoff, "_BUSY_HOLD", 60.0)
+    await fake.emit(TID, repaint("listening · f6 mute · esc hang up\x1b[K") + "\x1b[5;1H⠙")
+    await wait_for(lambda: phases[-1] == "thinking")
+    monkeypatch.setattr(handoff, "_BUSY_HOLD", 0.0)
+    await wait_for(lambda: phases[-1] == "listening")
+    assert phases == ["listening", "thinking", "speaking", "listening", "thinking", "listening"]
+    await hang_up(task)
+
+
+async def test_a_stale_copy_of_the_status_row_does_not_win():
+    """A redraw can leave an old row behind; the row whose clock ticks is live."""
+    fake = FakePtyManager()
+    states, phases = [], []
+
+    async def phase(state):
+        phases.append(state)
+
+    task = await open_line(fake, states, phase=phase)
+    await wait_for(lambda: phases == ["listening"])
+    # The live row moves one line up; the old copy stays below it.
+    await fake.emit(TID, "\x1b[11;1H\x1b[2K● Live 00:05 · speaking · f6 mute · esc hang up")
+    await wait_for(lambda: phases[-1] == "speaking")
+    await fake.emit(TID, "\x1b[11;1H\x1b[2K● Live 00:06 · thinking · f6 mute · esc hang up")
+    await wait_for(lambda: phases[-1] == "thinking")
+    await hang_up(task)
+
+
+async def test_hanging_up_uses_the_clients_own_key_and_waits_for_it(monkeypatch):
+    """Closing the terminal alone left the client's record of the call empty."""
+    monkeypatch.setattr(handoff, "_HANG_UP_WAIT", 3.0)
+    fake = FakePtyManager()
+    states = []
+    task = await open_line(fake, states)
+    task.cancel()
+    await wait_for(lambda: fake.typed[-1] == HANG_UP)
+    await asyncio.sleep(0.1)
+    assert not fake.closed
+    await fake.emit(TID, "Stopped voice chat")
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert fake.closed == [TID]
+    assert states == ["active"]
+
+
+async def test_the_persons_choices_start_the_client():
+    fake = FakePtyManager()
+    states = []
+    chosen = clean_call_options("Cleo", True, 1.25, "gemini-4-neon-high")
+    task = await start(fake, states, call=chosen)
+    argv = fake.spawns[0]["argv"]
+    assert argv[argv.index("--model") + 1] == "gemini-4-neon-high"
+    settings = await settings_of(fake)
+    assert settings["voice"] == {"fullDuplex": True, "playbackSpeed": 1.25, "voice": "Cleo"}
+    await hang_up(task)
+    assert HANG_UP not in fake.typed  # no call was open yet
+
+
+async def test_without_a_choice_the_call_uses_the_quick_model_and_googles_voice():
+    fake = FakePtyManager()
+    states = []
+    task = await start(fake, states, call=CallOptions())
+    argv = fake.spawns[0]["argv"]
+    assert argv[argv.index("--model") + 1] == "gemini-4-hydrogen-low"
+    assert (await settings_of(fake))["voice"] == {"fullDuplex": False, "playbackSpeed": 1.0}
+    await hang_up(task)
+
+
+@pytest.mark.parametrize(("volume", "percent"), [(1.0, 100), (0.35, 35), (0.0, 0), (7, 100)])
+async def test_every_call_starts_at_the_apps_own_volume(volume, percent):
+    """The client keeps a typed volume: a call after a muted one stayed silent."""
+    fake = FakePtyManager()
+    states = []
+    task = await start(fake, states, call=CallOptions(), volume=volume)
+    assert (await settings_of(fake))["voice"]["volume"] == percent
+    await hang_up(task)
+
+
+async def test_a_volume_changed_in_the_call_is_put_back_after_the_hang_up(monkeypatch):
+    """The client saves a typed volume for the person's own conversations too."""
+    monkeypatch.setattr(handoff, "_HANG_UP_WAIT", 3.0)
+    monkeypatch.setattr(handoff, "_VOLUME_SAVE_WAIT", 0.0)
+    monkeypatch.setattr(handoff, "_client_volume", lambda: 60)
+    fake = FakePtyManager()
+    states, handles = [], []
+    task = await open_line(fake, states, controls=handles.append)
+    handles[0].volume(0.0)
+    handles[0].volume(0.8)
+    assert fake.typed[-2:] == ["/voice volume 0\r", "/voice volume 80\r"]
+    task.cancel()
+    await wait_for(lambda: fake.typed[-1] == HANG_UP)
+    # The call is still open for the client: nothing becomes audible again.
+    await asyncio.sleep(0.1)
+    assert fake.typed[-1] == HANG_UP
+    await fake.emit(TID, "Stopped voice chat")
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert fake.typed[-2:] == [HANG_UP, "/voice volume 60\r"]
+    assert handles == [handles[0], None]
+    assert fake.closed == [TID]
+
+
+async def test_a_call_that_left_the_volume_alone_types_nothing_after_the_hang_up(monkeypatch):
+    monkeypatch.setattr(handoff, "_client_volume", lambda: 60)
+    fake = FakePtyManager()
+    states, handles = [], []
+    task = await open_line(fake, states, controls=handles.append)
+    handles[0].mic(True)
+    await hang_up(task)
+    assert fake.typed[-1] == HANG_UP
+    assert not any("volume" in text for text in fake.typed)
+
+
+@pytest.mark.parametrize(
+    ("saved", "percent"),
+    [
+        ('{"voice": {"volume": 35}}', 35),
+        ('{"voice": {"volume": 0}}', 0),
+        ('{"trustedWorkspaces": []}', 100),
+        ('{"voice": {"volume": 400}}', 100),
+        ('{"voice": {"volume": true}}', 100),
+        ('{"voice": "loud"}', 100),
+        ("not json", 100),
+        (None, 100),
+    ],
+)
+def test_the_clients_own_volume_is_read_from_its_settings(monkeypatch, tmp_path, saved, percent):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    if saved is not None:
+        folder = tmp_path / ".gemini" / "antigravity-cli"
+        folder.mkdir(parents=True)
+        (folder / "settings.json").write_text(saved, encoding="utf-8")
+    assert handoff._client_volume() == percent
+
+
+async def test_the_plan_check_starts_no_model_and_no_voice():
+    fake = FakePtyManager()
+    states = []
+    task = await start(fake, states, call=CallOptions(), check_only=True)
+    assert "--model" not in fake.spawns[0]["argv"]
+    publish(fake, "Google AI Pro")
+    await asyncio.wait_for(task, 4)
+    assert states == ["eligible"]
+    assert fake.writes == []
+
+
+class _Harness:
+    """Stands in for the call's tool server."""
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    def configure(self, workspace, options) -> None:
+        self.events.append("configure")
+        options["agentMode"] = ""
+
+    async def admit(self, workspace) -> None:
+        self.events.append("admit")
+
+    def opening(self) -> str:
+        return "Setup for this call:\n you are Nova.\x1b[201~\tSay hello."
+
+    def revoke(self) -> None:
+        self.events.append("revoke")
+
+
+async def test_the_opening_message_goes_in_as_one_paste_before_voice_starts():
+    """The voice only knows the conversation: its name and language go in first."""
+    fake = FakePtyManager()
+    states = []
+    harness = _Harness()
+    task = await start(fake, states, harness=harness)
+    assert (await settings_of(fake))["agentMode"] == ""
+    assert harness.events == ["configure"]
+    publish(fake, "Google AI Pro")
+    await wait_for(lambda: fake.typed[-2:] == ["/voice live", "\r"])
+    assert harness.events == ["configure", "admit"]
+    # One line of printable text: nothing in it ends the paste or acts as a key.
+    assert fake.typed == [
+        "\x1b[200~Setup for this call: you are Nova.[201~ Say hello.\x1b[201~",
+        "\r",
+        "/voice live",
+        "\r",
+    ]
+    await hang_up(task)
+    assert harness.events == ["configure", "admit", "revoke"]
 
 
 @pytest.mark.parametrize(
@@ -93,7 +415,7 @@ async def test_expired_login_stops_before_requesting_audio():
     fake = FakePtyManager()
     states = []
     task = await start(fake, states)
-    await fake.emit("fake-pty-1", "Your session has expired. Sign in again.")
+    await fake.emit(TID, "Your session has expired. Sign in again.")
     await asyncio.wait_for(task, 4)
     assert states[-1] == "sign_in"
     assert fake.writes == []
@@ -104,14 +426,23 @@ async def test_expired_login_stops_before_requesting_audio():
 async def test_provider_rejection_after_local_start_still_ends_without_fallback():
     fake = FakePtyManager()
     states = []
-    task = await start(fake, states)
-    publish(fake, "Google AI Pro")
-    await wait_for(lambda: "\r" in fake.typed)
-    await fake.emit("fake-pty-1", "Started voice chat")
-    await wait_for(lambda: "active" in states)
-    await fake.emit("fake-pty-1", "Error: Your session has expired. Sign in again.")
+    task = await open_line(fake, states)
+    await fake.emit(TID, "Error: Your session has expired. Sign in again.")
     await asyncio.wait_for(task, 4)
     assert states[-1] == "sign_in"
     assert fake.typed.count("/voice live") == 1
     assert len(fake.spawns) == 1
     assert fake.closed
+
+
+async def test_a_refusal_before_the_line_opens_is_reported_without_opening():
+    fake = FakePtyManager()
+    states = []
+    task = await start(fake, states)
+    publish(fake, "Google AI Pro")
+    await wait_for(lambda: "\r" in fake.typed)
+    await fake.emit(TID, "Started voice chat")
+    await fake.emit(TID, row("starting", "00:01"))
+    await fake.emit(TID, "Error: usage limit reached")
+    await asyncio.wait_for(task, 4)
+    assert states == ["quota_exhausted"]

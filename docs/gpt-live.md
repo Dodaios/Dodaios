@@ -218,13 +218,104 @@ access modes on the Gemini Live card:
     optional loopback `ANTIGRAVITY_MIC`), and a generated
     `session-settings.json` (`useG1Credits: false`, `modelProvider: ""`,
     `agentMode: "plan"`, `toolPermission: "strict"`,
-    `allowNonWorkspaceAccess: false`).
+    `allowNonWorkspaceAccess: false`). A regular call sets `agentMode: ""`
+    and `toolPermission: "request-review"` instead, through
+    `GoogleVoiceTools.configure` (see below).
   - **Entitlement gate and lifetime.** Voice (`/voice live`) starts only after
     the client's `statusLine` snapshot reports an eligible personal plan
     (`Plus`, `Pro`, or `Ultra`) with remaining `gemini-weekly` and `gemini-5h`
     quota; snapshot files are deleted before opening the microphone. Audio
     stays in the official client, and closing the tab or WebSocket tears down
     the PTY child process.
+
+### How a subscription call runs
+
+The client has two models. Its **voice** (the live model, chosen by Google)
+answers small talk within a second or two. Anything that needs a tool goes to
+its **thinking model**, which reads the workspace's `AGENTS.md` and reaches
+Dodaios through the client's own tool `call_mcp_tool`. A tool request takes
+about 8 to 15 seconds end to end, most of it inside the client; the voice says
+a short filler sentence first. `run_voice_client` is built around six facts
+that were measured against the real client:
+
+- **The call opens when the client listens, not when it says so.** The client
+  prints `Started voice chat` about four seconds before it hears anything. The
+  call stays on "connecting" until the client's status row
+  (`● Live 00:07 · listening · f6 mute · esc hang up`) leaves `starting` and
+  the client is not speaking. Only then does Dodaios report `LISTENING` and
+  play the listening cue. A call reported open earlier lost the person's first
+  words.
+- **The state is read from the drawn screen.** The client repaints only the
+  cells that changed, so a single chunk rarely holds the status row. `_Screen`
+  feeds a terminal emulator and reads the row from it; the middle part of the
+  row is the state (`listening`, `thinking`, `speaking`) or `You: ...` while
+  the person talks. A moving spinner counts as thinking.
+- **The voice only knows the conversation.** `GoogleVoiceTools.opening()` is
+  pasted as the first message: the assistant's name, the reply language and the
+  person's own rules. Without it the voice introduced itself under the
+  client's name, in English.
+- **Tools must not wait for an answer nobody can give.** The client asks about
+  a tool in its own window, which is invisible in a call. Every declared
+  Dodaios tool is therefore allowed at client level (shell commands and file
+  writes stay denied), and the approval card of this app remains the gate for
+  a tool that changes something (`RealtimeToolBridge._execute_tool`). The
+  thinking model runs in the client's normal mode: plan mode drafted a plan
+  instead of calling a tool.
+- **The person's words reach the tool checks.** A `PreToolUse` hook in the
+  call's workspace writes the client's note about each `call_mcp_tool` call to
+  `tool-request.json`. `spoken_request()` takes the person's last words out of
+  the voice's briefing in it, so the intent checks never read the briefing's
+  own wording.
+- **Every call starts at the app's own volume.** The client saves a typed
+  `/voice volume` for every later conversation, so a call after one with the
+  speaker off stayed silent. The start volume goes in as a session-only
+  setting (`voice.volume`), which wins over the saved one. A change during the
+  call still has to be typed, because the client does not read the session
+  file again. Once the call has ended, `_restore_volume` types the value the
+  person's own client had before (read from its
+  `~/.gemini/antigravity-cli/settings.json`), so the client sounds the same
+  when the person uses it on its own.
+
+Hanging up sends the client's own hang-up key (F7) before the terminal closes:
+the audio stops at once and the client writes its record of the call. The
+person's call ends immediately; the client finishes behind it.
+
+Not built yet: the call's text is neither shown as live captions nor added to
+the chat. The client writes its record (`voice_chats/<id>.json` in its own
+folder) about three seconds after the call has ended, which is after
+`VoiceSessionEnded`. The recap card of such a call therefore says that no
+conversation was recorded.
+
+### Options for subscription calls
+
+`GeminiSubscriptionOptions.tsx` shows them on the Gemini Live card when
+**Subscription** is selected. They are saved in `[google]` through
+`dodaios/core/google_access.py::set_call_options` and applied to the next call
+only, as session settings of the client; the person's own settings in the
+client stay untouched.
+
+| Setting | Key | Effect |
+|---|---|---|
+| Voice | `live_voice` | One of the client's voices; empty keeps Google's default |
+| Interruptions | `live_interruptions` | The person may talk over the answer (the client's full duplex); needs headphones |
+| Speaking speed | `live_speed` | Playback speed, 0.5 to 3.0 |
+| Thinking model | `live_thinking_model` | The model that thinks and uses tools; empty starts the quickest one (`FAST_THINKING_MODEL`) |
+| Custom instructions | `live_instructions` | The person's rules, added to the first message and to `AGENTS.md` |
+
+The live model itself cannot be chosen on a subscription: the client picks it.
+The model picker with `gemini-4-live` belongs to API key mode.
+
+- `GET /api/voice/gemini/options` returns the saved choices, the voices, the
+  speed range and the default thinking model. `PUT` saves them and answers 400
+  (`unknown-voice-or-model`) for a voice the client does not have or a model id
+  that could not go on its command line.
+- `GET /api/voice/gemini/models` lists the thinking models of the signed-in
+  account. The list comes from the client's own `models` command
+  (`dodaios/live/google_access.py::client_models`) and is kept for ten minutes.
+
+To try a call without a microphone, point `ANTIGRAVITY_MIC` at a loopback
+bridge that streams 16 kHz mono PCM: the client then takes its audio from
+there instead of the sound devices.
 
 ## WebRTC wire limits
 

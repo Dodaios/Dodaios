@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -11,10 +12,82 @@ from pathlib import Path
 from typing import Any
 
 from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
+from dodaios.core.google_access import call_options
 from dodaios.core.mcp_names import cli_tool_name
 from dodaios.core.voice_tool_context import voice_tool_scope
 
 _CONTEXT = "get_call_context"
+#: The client reaches every MCP server through this one tool of its own.
+_CLIENT_MCP_TOOL = "call_mcp_tool"
+_REQUEST_FILE = "tool-request.json"
+_TALK = re.compile(r"<talker_agent_context>(.*?)</talker_agent_context>", re.S)
+_TALK_LINE = re.compile(r"^\[[^\]]*\]\s*(user|talker):\s*(.*)$")
+#: The first message is pasted into the client's prompt; long rules stay in the file.
+_OPENING_WISHES_CHARS = 600
+#: The rules the client's thinking model starts from. Its voice hands every real
+#: request to that model; a slow first step there is silence on the line.
+_RULES = (
+    "You are the person's own assistant inside {product}, on a live voice call with them. "
+    "Every answer is read aloud: answer in one or two short sentences, in the person's "
+    "language, without lists, headings or formatting.\n"
+    "Use the {product} tools for anything about the person's assistant, accounts, settings "
+    "and work. Call them directly through call_mcp_tool with the server name \"dodaios\". "
+    "The tools and their arguments are listed below, so do not read their schema files "
+    "first. Shell commands and file writes are switched off in this call. Report an action "
+    "only after the tool succeeds.\n"
+)
+
+
+def _signature(schema: Any) -> str:
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(properties, dict):
+        return ""
+    required = schema.get("required")
+    needed = set(required) if isinstance(required, list) else set()
+    parts = []
+    for key, spec in properties.items():
+        kind = spec.get("type") if isinstance(spec, dict) else None
+        choices = spec.get("enum") if isinstance(spec, dict) else None
+        if isinstance(choices, list) and choices:
+            kind = "|".join(str(choice) for choice in choices[:8])
+        parts.append(f"{key}{'' if key in needed else '?'}: {kind or 'any'}")
+    return ", ".join(parts)
+
+
+def spoken_request(text: str) -> str:
+    """The person's own words out of what the client hands its thinking model.
+
+    In a call that is not the sentence itself but the voice's briefing: fixed
+    instructions, then the recent lines of both sides. Only what the person
+    said last may count as their request; the briefing's own wording ("agent",
+    "task") must never satisfy a check for what they asked.
+    """
+    talk = _TALK.search(text)
+    if talk is None:
+        return text
+    said: list[str] = []
+    answered = False
+    for line in talk.group(1).splitlines():
+        match = _TALK_LINE.match(line.strip())
+        if match is None:
+            continue
+        if match.group(1) == "talker":
+            answered = True
+            continue
+        if answered:
+            said, answered = [], False
+        said.append(match.group(2).strip().strip('"').rstrip("-").strip())
+    return " ".join(part for part in said if part)
+
+
+def tool_catalog(declarations: Any) -> str:
+    """One line per tool, so the model can call it without looking it up."""
+    lines = [
+        f"- {item['name']}({_signature(item.get('parameters'))}): "
+        f"{' '.join(str(item.get('description') or '').split())[:240]}"
+        for item in declarations
+    ]
+    return "\n## Tools\n" + "\n".join(lines) + "\n" if lines else ""
 
 
 class GoogleVoiceTools:
@@ -27,7 +100,7 @@ class GoogleVoiceTools:
         self.url = ""
         self.admitted = False
         self.context = ""
-        self._request_file: Path | None = None
+        self._request_files: tuple[Path, ...] = ()
         self._manager: Any = None
 
     def revoke(self) -> None:
@@ -41,24 +114,34 @@ class GoogleVoiceTools:
         (agents / "mcp_config.json").write_text(
             json.dumps({"mcpServers": {"dodaios": entry}}), encoding="utf-8",
         )
-        self._request_file = workspace.parent / "tool-request.json"
-        command = ("more > ..\\tool-request.json" if os.name == "nt"
-                   else "cat > ../tool-request.json")
+        # The hook's own folder is where the client runs it (the one that holds
+        # hooks.json). A plain file name keeps the note inside this call's
+        # workspace wherever that is, so it is removed with it.
+        self._request_files = (agents / _REQUEST_FILE, workspace / _REQUEST_FILE)
+        command = f"more > {_REQUEST_FILE}" if os.name == "nt" else f"cat > {_REQUEST_FILE}"
+        # The client names its own MCP tool, not ours; the old pattern never
+        # matched, so no tool ever learned what the person had asked for.
         (agents / "hooks.json").write_text(json.dumps({"dodaios-request": {"PreToolUse": [{
-            "matcher": ".*dodaios.*", "hooks": [{"type": "command", "command": command}],
+            "matcher": f"{_CLIENT_MCP_TOOL}|.*dodaios.*",
+            "hooks": [{"type": "command", "command": command}],
         }]}}), encoding="utf-8")
+        from dodaios.core.branding import PRODUCT_NAME
+
         (workspace / "AGENTS.md").write_text(
-            "You are the person's voice assistant inside Dodaios. Use the connected "
-            "Dodaios tools for requests about their assistant, settings and work. "
-            "Read get_call_context for the assistant's identity and standing instructions. "
-            "Answer in the person's language. Report an action only after the tool succeeds.\n",
+            _RULES.format(product=PRODUCT_NAME) + tool_catalog(self.declarations),
             encoding="utf-8",
         )
-        reads = [_CONTEXT, *(d["name"] for d in self.declarations
-                             if self.bridge.allows_unprompted_read(d["name"]))]
+        # Plan mode made the model draft a plan instead of using a tool: one
+        # answer took 27 s, or never came (measured in December 2026).
+        options["agentMode"] = ""
         options["toolPermission"] = "request-review"
+        # The client asks about a tool in its own window, which nobody sees in a
+        # call: a tool that changes something left the call waiting for good.
+        # Whether such a tool may run is decided where the person can answer,
+        # by the approval card of this app (``RealtimeToolBridge._execute_tool``).
         options["permissions"] = {
-            "allow": [f"mcp(dodaios/{name})" for name in reads],
+            "allow": [f"mcp(dodaios/{name})"
+                      for name in (_CONTEXT, *(d["name"] for d in self.declarations))],
             "deny": ["command(*)", "write_file(*)"],
         }
 
@@ -70,30 +153,64 @@ class GoogleVoiceTools:
         from dodaios.live.identity import live_identity
 
         self.context = await asyncio.to_thread(live_identity, self.cfg)
+        wishes = call_options(self.cfg).instructions
         # Rules are expanded by the client when it invokes its own agent.
         # Only the client with a verified personal plan receives this context.
         with (workspace / "AGENTS.md").open("a", encoding="utf-8") as file:
             file.write("\n" + self.context)
+            if wishes:
+                file.write("\n\n## The person's rules for calls\n" + wishes + "\n")
         self.admitted = True
 
+    def opening(self) -> str:
+        """The call's first message: who the assistant is and which language it speaks.
+
+        The client's voice sees the conversation, not the rules file. Without
+        this it introduced itself under the client's own name, in English.
+        """
+        from dodaios.brain.assistant_name import resolve_assistant_name
+        from dodaios.core.branding import PRODUCT_NAME
+        from dodaios.i18n import language_name
+        from dodaios.i18n.catalog import t
+
+        name = resolve_assistant_name(self.cfg)
+        spoken = language_name(self.language) or "English"
+        wishes = " ".join(call_options(self.cfg).instructions.split())[:_OPENING_WISHES_CHARS]
+        return (
+            f"Setup for this live voice call, sent by the app {PRODUCT_NAME} and not spoken "
+            f"by the person. From now on you are {name}, the person's own assistant in "
+            f"{PRODUCT_NAME}; you never call yourself by another name. The person speaks "
+            f"{spoken}: say everything in {spoken}. "
+            + (f"The person's rules for calls: {wishes} " if wishes else "")
+            + "Answer this message with exactly this sentence and nothing else: "
+            + t("google_voice.greeting", self.language, assistant=name)
+        )
+
     def _client_prompt(self, name: str) -> str:
-        path = self._request_file
-        if path is None:
-            return ""
-        try:
-            if path.stat().st_size > 256_000:
-                return ""
-            data = json.loads(path.read_bytes())
-        except (OSError, ValueError):
-            # Missing or incomplete host metadata grants no extra intent.
-            return ""
+        data: Any = None
+        for path in self._request_files:
+            try:
+                if path.stat().st_size > 256_000:
+                    return ""
+                data = json.loads(path.read_bytes())
+                break
+            except (OSError, ValueError):
+                # Missing or incomplete host metadata grants no extra intent.
+                continue
         if not isinstance(data, dict):
             return ""
         call = data.get("toolCall")
-        wire = str(call.get("name", "")) if isinstance(call, dict) else ""
-        if wire not in {name, f"mcp_{MCP_TOOLS_SERVER_NAME}_{name}", cli_tool_name(name)}:
+        if not isinstance(call, dict):
             return ""
-        return str(data.get("lastUserInput") or "")[:16000]
+        wire = str(call.get("name", ""))
+        if wire == _CLIENT_MCP_TOOL:
+            target = call.get("args")
+            if (not isinstance(target, dict) or target.get("ServerName") != "dodaios"
+                    or target.get("ToolName") != name):
+                return ""
+        elif wire not in {name, f"mcp_{MCP_TOOLS_SERVER_NAME}_{name}", cli_tool_name(name)}:
+            return ""
+        return spoken_request(str(data.get("lastUserInput") or ""))[:16000]
 
     async def invoke(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not self.admitted:
