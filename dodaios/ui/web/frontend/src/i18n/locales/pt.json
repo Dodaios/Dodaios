@@ -11899,7 +11899,7 @@
     "connect_detail": "Conecte {service} para o trabalho continuar.",
     "connect_action": "Conectar",
     "reconnect_title": "{who} está desconectado",
-    "reconnect_detail": "O login expirou. Reconecte para usar {who} de novo.",
+    "reconnect_detail": "Faça login novamente para usar {who}.",
     "reconnect_action": "Reconectar",
     "plugin_error_title": "{who} informa um problema",
     "plugin_error_detail": "Abra Plugins para ver o que há com {who}.",

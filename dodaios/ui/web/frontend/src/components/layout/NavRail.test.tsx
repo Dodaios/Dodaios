@@ -12,7 +12,7 @@ import { useEventStore } from "@/store/events";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useNavSidebarStore } from "@/store/navSidebar";
 
-type Plugin = { id: string; display_name: string; status: string; reauth_at?: string | null; logo_url?: string; logo_slug?: string };
+type Plugin = { id: string; display_name: string; status: string; reauth_at?: string | null; logo_url?: string };
 
 const QUIET: StatusLightData = { counts: { running: 0, needs_you: 0 }, running: [], needs_you: [], trouble: [], findings: [], tone: "calm" };
 
@@ -256,7 +256,7 @@ describe("NavRail", () => {
       await act(async () => { vi.advanceTimersByTime(400); });
       const words = screen.getByTestId("rail-notice-words");
       expect(words.textContent).toContain("Gmail is disconnected");
-      expect(words.textContent).toContain("The sign-in expired. Reconnect to use Gmail again.");
+      expect(words.textContent).toContain("Sign in again to use Gmail.");
       expect(words.textContent).toContain("Reconnect");
     } finally {
       vi.useRealTimers();
