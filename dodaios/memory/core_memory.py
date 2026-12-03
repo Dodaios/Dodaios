@@ -24,13 +24,13 @@ def default_core_memory() -> dict[str, Any]:
         # No "name": the assistant's name is the user's wake word, which the
         # identity card renders; a stored name here would contradict it.
         "persona": {
-            "role": "Voice-gesteuerter Meta-Orchestrator",
-            "style": "hilfsbereit, präzise, auf Deutsch",  # i18n-allow
+            "role": "Voice-controlled meta-orchestrator",
+            "style": "helpful, concise, clear",
         },
         "user_facts": {},
         "preferences": {
             "confirmation_fatigue": "low",
-            "language_default": "de",
+            "language_default": "auto",
             "voice": "Algieba",
         },
         "current_projects": {},

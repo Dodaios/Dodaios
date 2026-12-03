@@ -416,19 +416,13 @@ REALTIME_MODELS: dict[str, list[ModelInfo]] = {
         ]
     ),
     # gemini-live — verified 2026-12-02 against ai.google.dev/gemini-api/docs/models.
-    # Adapter default first (``_MODEL`` in ``gemini_live.py``), then Gemini 4/3.8/2.5.
-    # ``gemini-4-live-translate`` (translation-only) and retiring 2.0-live omitted.
+    # Curated to the two flagship Live models only: Gemini 4 Live (adapter default,
+    # matches ``_MODEL`` in ``gemini_live.py``) and Gemini 3.8 Live as fallback.
+    # Legacy 3.1/2.5/2.0 previews and translation-only variants are omitted.
     "gemini-live": _curated(
         [
-            ("gemini-3.1-flash-live-preview", "Gemini 3.1 Flash Live (default)"),
-            ("gemini-4-live", "Gemini 4 Live"),
+            ("gemini-4-live", "Gemini 4 Live (default)"),
             ("gemini-3.8-live", "Gemini 3.8 Live"),
-            ("gemini-3.8-live-extended-thinking", "Gemini 3.8 Live (Extended Thinking)"),
-            (
-                "gemini-2.5-flash-native-audio-latest",
-                "Gemini 2.5 Flash Native Audio (latest alias)",
-            ),
-            ("gemini-2.5-flash-native-audio-preview-12-2025", "Gemini 2.5 Flash Native Audio"),
         ]
     ),
     # Vertex publishes its OWN Live model ids — the AI Studio ids above 404

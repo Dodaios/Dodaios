@@ -1,4 +1,15 @@
 {
+  "google_voice": {
+    "sign_in": "Entre novamente com sua conta pessoal do Google no Antigravity e tente de novo.",
+    "plan_required": "Esta conta não tem uma assinatura pessoal do Google AI compatível.",
+    "quota_exhausted": "Sua cota incluída do Gemini acabou. Aguarde a renovação.",
+    "unavailable": "O Antigravity não conseguiu iniciar a chamada. Verifique o acesso ao modo de voz, o microfone e os alto-falantes no cliente oficial.",
+    "update_cli": "Atualize a CLI do Antigravity para uma versão com voz ao vivo e configurações por sessão.",
+    "missing_cli": "Instale a CLI do Antigravity neste computador para conversar com sua assinatura.",
+    "audio_unavailable": "O Antigravity precisa de um microfone e de alto-falantes neste computador.",
+    "local_only": "Abra o Dodaios no computador que tem o microfone e os alto-falantes.",
+    "busy": "Já existe uma chamada com o Antigravity aberta."
+  },
   "brain": {
     "cli_failure": {
       "cause": "O comando falhou: {cause}",
@@ -158,7 +169,11 @@
     },
     "local_action_gate": {
       "unsupported_response": "Ainda não consigo fazer isso. Não tenho nenhuma ferramenta registada para isso. Diz-me que MCP ou integração deve tratar disso e posso aprender."
-    }
+    },
+    "unsupported_intent": "Ainda não consigo fazer isso. Não tenho uma ferramenta registada para tal. Diz-me qual o MCP ou a integração que deve tratar disso e posso aprender.",
+    "lang_switch_confirm_auto_session": "Nesta sessão vou responder automaticamente no teu idioma — não foi possível guardar permanentemente.",
+    "lang_switch_confirm_named": "Feito — a partir de agora vou responder em {language}.",
+    "lang_switch_confirm_named_session": "Nesta sessão vou responder em {language} — não foi possível guardar permanentemente."
   },
   "tool_loop": {
     "anti_silence": "Neste momento não consigo fazer isso — falta-me a ferramenta adequada.",
@@ -518,6 +533,10 @@
         "cap_fired": "algumas pequenas dúvidas pendentes",
         "fail": "um defeito de arquitetura"
       }
+    },
+    "spawn_worker": {
+      "init_failed": "Não foi possível inicializar o worker em segundo plano — consulta o registo.",
+      "not_ready": "O worker em segundo plano ainda não está pronto — ainda está a iniciar. Aguarda um momento e tenta novamente."
     }
   },
   "telephony": {
@@ -563,17 +582,17 @@
   "self_build": {
     "code": {
       "title": "Resolver o issue #{number} em {repo}: {title}",
-      "case": "O issue #{number} de {repo} parece adequado para um agente sem supervisão ({signal}). Um agente de programação trabalharia nele com a sua assinatura enquanto você está ausente, no seu próprio worktree e branch, e executaria os testes ({tests}). O resultado é um pull request que fecha o issue, como rascunho, a menos que você deixe este repositório fazer o merge sozinho. {url}"
+      "case": "O issue #{number} de {repo} parece adequado para um agente sem supervisão ({signal}). Um agente de programação trabalharia nele com a tua assinatura enquanto estás ausente, no seu próprio worktree e branch, e executaria os testes ({tests}). O resultado é um pull request que fecha o issue, como rascunho, a menos que deixes este repositório fazer o merge sozinho. {url}"
     }
   },
   "notify": {
     "reminder_title": "Lembrete",
     "trigger_ask": "Um evento de «{source}» corresponde à tua regra «{policy}»: {summary}. Queres que eu trate disso?",
     "an_agent": "Um agente",
-    "needs_you_title": "{agent} precisa de você",
-    "needs_you_body": "Abra a conversa para responder.",
-    "approval_title": "{agent} aguarda a sua aprovação",
-    "approval_body": "Permita ou recuse no app.",
+    "needs_you_title": "{agent} precisa de ti",
+    "needs_you_body": "Abre a conversa para responder.",
+    "approval_title": "{agent} aguarda a tua aprovação",
+    "approval_body": "Permite ou recusa na app.",
     "finished_title": "{agent} terminou",
     "finished_body": "O resultado está na conversa.",
     "telegram_approval": "{agent} quer executar {tool}: {summary}",
@@ -582,8 +601,8 @@
     "telegram_allowed": "Permitido pelo Telegram.",
     "telegram_denied": "Recusado pelo Telegram.",
     "slack_allowed": "Permitido pelo Slack.",
-    "slack_denied": "Negado pelo Slack.",
-    "telegram_settled": "Decidido no app.",
+    "slack_denied": "Recusado pelo Slack.",
+    "telegram_settled": "Decidido na app.",
     "telegram_expired": "Este pedido já não está aberto.",
     "telegram_coding_agent": "Agente de código «{title}»",
     "telegram_wants_command": "{agent} quer executar um comando.",
@@ -601,27 +620,27 @@
     "telegram_irreversible": "Isto não pode ser desfeito.",
     "telegram_settled_allowed": "Permitido na app.",
     "telegram_settled_denied": "Recusado na app.",
-    "call_ring_title": "{agent} está ligando por uma decisão urgente",
-    "call_opening_approval": "{agent} precisa de uma decisão sua: {summary}. Diga sim para permitir, não para recusar ou depois para deixar em aberto.",
-    "call_opening_question": "{agent} tem uma pergunta que não pode esperar: {summary}. A resposta recomendada é {answer}. Diga sim para aceitá-la ou depois para deixar em aberto.",
-    "call_opening_notice": "{agent} precisa de você para algo urgente: {summary}. Abra o app para responder.",
-    "call_reprompt": "Desculpe, não entendi. Sim, não ou depois?",
-    "call_done_allowed": "Pronto, está permitido. Tchau.",
-    "call_done_denied": "Pronto, está recusado. Tchau.",
-    "call_done_answered": "Pronto, usei a resposta recomendada. Tchau.",
-    "call_done_open": "Certo, continua em aberto para você no app. Tchau.",
-    "call_done_gone": "Essa decisão não está mais em aberto. Tchau.",
+    "call_ring_title": "{agent} está a ligar por uma decisão urgente",
+    "call_opening_approval": "{agent} precisa de uma decisão tua: {summary}. Diz sim para permitir, não para recusar ou mais tarde para deixar em aberto.",
+    "call_opening_question": "{agent} tem uma pergunta que não pode esperar: {summary}. A resposta recomendada é {answer}. Diz sim para a aceitar ou mais tarde para deixar em aberto.",
+    "call_opening_notice": "{agent} precisa de ti para algo urgente: {summary}. Abre a app para responder.",
+    "call_reprompt": "Desculpa, não percebi. Sim, não ou mais tarde?",
+    "call_done_allowed": "Feito, está permitido. Adeus.",
+    "call_done_denied": "Feito, está recusado. Adeus.",
+    "call_done_answered": "Feito, usei a resposta recomendada. Adeus.",
+    "call_done_open": "Certo, continua em aberto para ti na app. Adeus.",
+    "call_done_gone": "Essa decisão já não está em aberto. Adeus.",
     "test_title": "As notificações estão ativadas",
-    "test_body": "É assim que o Dodaios avisa você enquanto o app está em segundo plano.",
+    "test_body": "É assim que o Dodaios te avisa enquanto a app está em segundo plano.",
     "voice": {
-      "busy": "um horário bloqueado",
+      "busy": "um horário ocupado",
       "reminder": "Só para lembrar: {title}.",
-      "all_day": "Hoje tem {title}.",
+      "all_day": "Hoje há {title}.",
       "appointment_range": "Às {start} começa {title}, até às {end}.",
       "appointment_at": "Às {start} começa {title}.",
       "appointment": "Agora é a vez de {title}.",
-      "tidy": "Arrumei o que lembro de você: {changes}. Você pode conferir em Memória.",
-      "tidy_plain": "Arrumei o que lembro de você. Você pode conferir em Memória.",
+      "tidy": "Arrumei o que lembro sobre ti: {changes}. Podes verificar em Memória.",
+      "tidy_plain": "Arrumei o que lembro sobre ti. Podes verificar em Memória.",
       "tidy_merged": "juntei {n} duplicados",
       "tidy_resolved": "resolvi {n} contradições",
       "tidy_retired": "removi {n} entradas antigas",
@@ -631,8 +650,8 @@
       "tidy_resolved_one": "resolvi uma contradição",
       "tidy_retired_one": "removi uma entrada antiga",
       "tidy_reworded_one": "reescrevi uma lição com mais clareza",
-      "retired": "Arquivei os agentes com nome que você criou antes: {names}. Nada foi apagado. O Dodaios agora trabalha com um só assistente e posso assumir o que eles faziam por você.",
-      "retired_routines": "Arquivei os agentes com nome que você criou antes: {names}. As {n} rotina(s) deles foram desligadas e não rodam mais; nada foi apagado. O Dodaios agora trabalha com um só assistente: diga quais devo assumir."
+      "retired": "Arquivei os agentes com nome que criaste antes: {names}. Nada foi apagado. O Dodaios agora trabalha com um só assistente e posso assumir o que eles faziam por ti.",
+      "retired_routines": "Arquivei os agentes com nome que criaste antes: {names}. As {n} rotina(s) deles foram desativadas e já não correm; nada foi apagado. O Dodaios agora trabalha com um só assistente: diz-me quais devo assumir."
     }
   },
   "folio": {
@@ -641,61 +660,61 @@
       "no_commit": "Este repositório ainda não tem nenhum commit."
     },
     "scout": {
-      "issue_why": "A issue #{number} está aberta, ninguém trabalha nela e ela serve para trabalho sem supervisão ({signal}).",
+      "issue_why": "O issue #{number} está aberto, ninguém trabalha nele e serve para trabalho sem supervisão ({signal}).",
       "untested_title": "Adicionar testes para {path}",
-      "untested_why": "Nenhum teste menciona {path}, e você o alterou {changes} vezes nos últimos 30 dias.",
+      "untested_why": "Nenhum teste menciona {path}, e alteraste-o {changes} vezes nos últimos 30 dias.",
       "setup_title": "Configurar um comando de testes",
       "setup_why": "Este projeto não tem comando de testes. Sem ele nada aqui pode ser verificado, por isso vem primeiro.",
       "todo_title": "Resolver as {count} notas abertas em {path}",
-      "todo_why": "{path} contém {count} notas TODO ou FIXME, mais do que qualquer outro arquivo aqui.",
-      "person_why": "Sua própria ideia."
+      "todo_why": "{path} contém {count} notas TODO ou FIXME, mais do que qualquer outro ficheiro aqui.",
+      "person_why": "A tua própria ideia."
     },
     "journal": {
       "worktree": "Criado um worktree próprio no branch {branch}.",
       "coding": "{agent} começou a tarefa.",
-      "answer_question": "O agente fez uma pergunta. Resposta: decida você mesmo e continue.",
-      "answer_plan": "O agente parou em um plano. Resposta: construa tudo.",
+      "answer_question": "O agente fez uma pergunta. Resposta: decide tu mesmo e continua.",
+      "answer_plan": "O agente parou num plano. Resposta: constrói tudo.",
       "nudge": "O agente parou cedo demais e voltou ao trabalho. Motivo: {reason}",
       "judge_failed": "As verificações falharam e voltaram ao agente. {detail}",
-      "judge_passed": "As verificações passaram ({count} arquivos alterados).",
+      "judge_passed": "As verificações passaram ({count} ficheiros alterados).",
       "critic_object": "A revisão independente levantou {count} pontos; voltaram ao agente.",
       "critic_pass": "A revisão independente não encontrou nada a objetar.",
       "critic_none": "Não houve revisão independente: nenhum modelo estava livre.",
-      "local_review": "A alteração aguarda sua revisão no branch local {branch}.",
+      "local_review": "A alteração aguarda a tua revisão no branch local {branch}.",
       "pull_opened": "Pull request #{number} aberto.",
       "pull_adopted": "O agente abriu o pull request #{number} por conta própria; assumido.",
-      "pull_held": "O pull request fica como rascunho e sem merge automático, para que nada seja mesclado sem ser visto.",
-      "ci_failed": "Verificações do pull request falharam ({checks}); de volta ao agente.",
-      "merge_refused": "Não mesclado: {reason}",
-      "merged": "Mesclado como foi construído.",
-      "merged_corrected": "Mesclado depois de você alterá-lo.",
-      "closed": "Fechado sem merge.",
-      "approved": "Você aprovou.",
-      "rejected": "Você rejeitou. O branch foi removido.",
-      "changes_asked": "Você pediu alterações; enviadas ao agente.",
+      "pull_held": "O pull request fica como rascunho e sem merge automático, para que nada seja integrado sem ser visto.",
+      "ci_failed": "As verificações do pull request falharam ({checks}); de volta ao agente.",
+      "merge_refused": "Não integrado: {reason}",
+      "merged": "Integrado tal como foi construído.",
+      "merged_corrected": "Integrado depois de o alterares.",
+      "closed": "Fechado sem integração.",
+      "approved": "Aprovaste.",
+      "rejected": "Rejeitaste. O branch foi removido.",
+      "changes_asked": "Pediste alterações; enviadas ao agente.",
       "failed": "A execução falhou: {reason}",
       "held": "A execução foi adiada: {reason}",
-      "declined": "O agente não alterou nada e explicou por quê: {reason}",
+      "declined": "O agente não alterou nada e explicou porquê: {reason}",
       "declined_silent": "O agente não alterou nada e não deu nenhum motivo."
     },
     "choice": {
-      "sealed": "Iniciada porque você a aprovou.",
+      "sealed": "Iniciada porque a aprovaste.",
       "only": "Escolhida porque é a única proposta que pode começar sozinha agora.",
       "new": "Escolhida porque nenhuma execução deste tipo de trabalho terminou aqui ainda.",
       "fewest": "Escolhida porque este é o tipo de trabalho que o Folio menos conhece aqui. Execuções deste tipo concluídas até agora: {n}.",
-      "uncertain": "Escolhida porque o resultado deste tipo de trabalho é o mais incerto aqui: {clean} de {n} execuções mescladas sem alterações.",
+      "uncertain": "Escolhida porque o resultado deste tipo de trabalho é o mais incerto aqui: {clean} de {n} execuções integradas sem alterações.",
       "unmastered": "Escolhida porque qualquer outro tipo de trabalho que poderia começar já está dominado aqui. Execuções deste tipo concluídas até agora: {n}.",
-      "mastered": "Escolhida embora este tipo de trabalho já esteja dominado aqui ({clean} das últimas {n} execuções mescladas sem alterações): nada mais pode começar sozinho.",
+      "mastered": "Escolhida embora este tipo de trabalho já esteja dominado aqui ({clean} das últimas {n} execuções integradas sem alterações): nada mais pode começar sozinho.",
       "order": "Escolhida na ordem habitual: sabe-se o mesmo aqui sobre cada tipo de trabalho que poderia começar. Execuções concluídas de cada um: {n}."
     },
     "status": {
       "paused": "Em pausa: nada novo começa.",
-      "holding": "Aguardando após um limite de uso ou porque nenhum agente de código estava livre. A próxima tentativa vem em meia hora.",
+      "holding": "À espera após um limite de uso ou porque nenhum agente de código estava livre. A próxima tentativa é daqui a meia hora.",
       "idle": "Nada aguarda para começar."
     },
     "note": {
-      "refused": "Ainda não mesclado. O motivo está escrito no diário desta execução.",
-      "waits_for_checks": "Aprovado. Será mesclado assim que as verificações passarem."
+      "refused": "Ainda não integrado. O motivo está escrito no diário desta execução.",
+      "waits_for_checks": "Aprovado. Será integrado assim que as verificações passarem."
     }
   }
 }

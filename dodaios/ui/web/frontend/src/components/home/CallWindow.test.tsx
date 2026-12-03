@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { CallWindow, formatCallElapsed, selectFocusedTurn } from "@/components/home/CallWindow";
+import { clearApiKeysTabRequest, requestedApiKeysTab } from "@/lib/apiKeysTab";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
@@ -31,9 +32,11 @@ describe("CallWindow (docked voice call card)", () => {
     }));
     useEventStore.setState({ voiceState: "idle", assistantName: "Dodaios", transcription: "", transcriptionFinal: true });
     useHomeStore.setState({ transcript: [], liveReply: "", callPending: false, callProblem: null, callNotice: null, callStartedMs: null, ringing: null });
+    clearApiKeysTabRequest();
   });
 
   afterEach(() => {
+    clearApiKeysTabRequest();
     cleanup();
     vi.unstubAllGlobals();
   });
@@ -159,7 +162,9 @@ describe("CallWindow (docked voice call card)", () => {
     render(<CallWindow />);
     fireEvent.click(screen.getByTestId("call-settings"));
     await waitFor(() => expect(screen.getByTestId("call-voice-none")).toBeTruthy());
-    expect(screen.getByTestId("call-voice-all-settings")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("call-voice-all-settings"));
+    expect(useEventStore.getState().activeSection).toBe("apikeys");
+    expect(requestedApiKeysTab()).toBe("voice");
   });
 
   it("turns the microphone off and on through the backend", async () => {
@@ -202,7 +207,8 @@ describe("CallWindow (docked voice call card)", () => {
     expect(screen.getByTestId("call-problem").textContent).toBe("The selected account is not offered subscription voice.");
     expect(screen.queryByTestId("call-hang-up")).toBeNull();
     fireEvent.click(screen.getByTestId("call-settings"));
-    expect(useEventStore.getState().activeSection).toBe("voice-api-keys");
+    expect(useEventStore.getState().activeSection).toBe("apikeys");
+    expect(requestedApiKeysTab()).toBe("voice");
     useEventStore.setState({ voiceState: "idle" });
     rerender(<CallWindow />);
     expect(screen.getByTestId("call-window")).toBeTruthy();

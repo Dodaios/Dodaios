@@ -1,4 +1,15 @@
 {
+  "google_voice": {
+    "sign_in": "Vuelve a iniciar sesión con tu cuenta personal de Google en Antigravity e inténtalo de nuevo.",
+    "plan_required": "Esta cuenta no tiene una suscripción personal de Google AI compatible.",
+    "quota_exhausted": "Has agotado la cuota de Gemini incluida. Espera a que se renueve.",
+    "unavailable": "Antigravity no pudo iniciar la llamada. Comprueba el acceso al modo de voz, el micrófono y los altavoces en el cliente oficial.",
+    "update_cli": "Actualiza la CLI de Antigravity a una versión con voz en directo y ajustes por sesión.",
+    "missing_cli": "Instala la CLI de Antigravity en este equipo para hablar con tu suscripción.",
+    "audio_unavailable": "Antigravity necesita un micrófono y altavoces en este equipo.",
+    "local_only": "Abre Dodaios en el equipo que tiene el micrófono y los altavoces.",
+    "busy": "Ya hay una llamada con Antigravity abierta."
+  },
   "brain": {
     "cli_failure": {
       "cause": "El comando ha fallado: {cause}",
@@ -158,7 +169,11 @@
     },
     "local_action_gate": {
       "unsupported_response": "Eso todavía no lo sé hacer. No tengo ninguna herramienta registrada para ello. Dime qué MCP o integración debería encargarse y puedo aprenderlo."
-    }
+    },
+    "unsupported_intent": "Todavía no puedo hacer eso. No tengo una herramienta registrada para ello. Dime qué MCP o integración debería encargarse y puedo aprenderlo.",
+    "lang_switch_confirm_auto_session": "Durante esta sesión responderé automáticamente en tu idioma — no se pudo guardar de forma permanente.",
+    "lang_switch_confirm_named": "Listo — a partir de ahora responderé en {language}.",
+    "lang_switch_confirm_named_session": "Durante esta sesión responderé en {language} — no se pudo guardar de forma permanente."
   },
   "tool_loop": {
     "anti_silence": "Ahora mismo no puedo hacerlo — me falta la herramienta adecuada.",
@@ -328,7 +343,7 @@
         "cu_crashed": "Algo salió mal al hacerlo en la pantalla.",
         "cu_exit_gave_up": "Lo intenté en la pantalla, pero no pude completarlo.",
         "cu_exit_no_view": "No pude ver bien la pantalla, así que lo detuve.",
-        "cu_exit_confused": "No pude obtener una respuesta valida para controlar la pantalla, asi que me detuve.",
+        "cu_exit_confused": "No pude obtener una respuesta válida para controlar la pantalla, así que me detuve.",
         "cu_exit_no_provider": "Ahora mismo no tengo un modelo de IA que pueda ver la pantalla. Revisa tus claves de API o tu saldo en los ajustes.",
         "cu_exit_too_many_steps": "Hicieron falta demasiados pasos en la pantalla, así que lo detuve.",
         "cu_exit_action_failed": "Una acción en la pantalla falló, así que lo detuve.",
@@ -490,7 +505,7 @@
     "delegate": {
       "ack": "{name} se encarga, te aviso.",
       "quiet_ack": "{name} se encarga.",
-      "error_ack": "{name} se encarga; te avisare si hay impedimentos.",
+      "error_ack": "{name} se encarga; te avisaré si hay impedimentos.",
       "queued": "La tarea para {name} está registrada; su inicio aún no está confirmado.",
       "no_agent": "No conozco ningún agente llamado {target}.",
       "ask_agent": "¿Te refieres a {names}?",
@@ -518,6 +533,10 @@
         "cap_fired": "algunas pequeñas dudas pendientes",
         "fail": "un defecto de arquitectura"
       }
+    },
+    "spawn_worker": {
+      "init_failed": "No se pudo inicializar el trabajador en segundo plano — revisa el registro.",
+      "not_ready": "El trabajador en segundo plano aún no está listo — todavía se está iniciando. Espera un momento e inténtalo de nuevo."
     }
   },
   "telephony": {

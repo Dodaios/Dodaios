@@ -6,8 +6,9 @@ import json
 import pytest
 
 from dodaios.brain.workspace_tool import WorkspaceOrchestrationTool
-from dodaios.core.protocols import ExecutionContext, SupervisorToolDescriptor
+from dodaios.core.protocols import ExecutionContext, SupervisorToolDescriptor, ToolResult
 from dodaios.i18n import t
+from tests.fakes.fake_native_voice import FakeToolGateway
 from tests.fakes.fake_subscription_session import (
     PausingSubscriptionReasoning,
     SubscriptionGateway,
@@ -202,13 +203,28 @@ async def test_status_returns_before_the_requested_agent_is_launched(
         await settle(session)
 
 
-@pytest.mark.parametrize("receipt", [
-    {"status": "unavailable", "reason": "The fixture launcher is offline."},
-    {"status": "needs_clarification", "reason": "Choose a project."},
-    {"status": "created", "agents": []},
-    {**CREATED, "deliveries": [{"terminal_id": "thread:sample-guide", "status": "uncertain"}]},
+def assert_recorded_create(operation, receipt):
+    output = operation["output"]
+    assert output["status"] == receipt["status"]
+    assert output.get("reason") == receipt.get("reason")
+    assert output.get("terminal_id") == receipt.get("terminal_id")
+    assert output.get("agents", []) == receipt.get("agents", [])
+    assert output.get("deliveries", []) == receipt.get("deliveries", [])
+    if receipt.get("agents"):
+        assert operation["success"] is True  # The pane exists, even if delivery is uncertain.
+    else:
+        assert operation["success"] is False
+        assert output["success"] is False
+
+
+@pytest.mark.parametrize(("receipt", "reply"), [
+    ({"status": "unavailable", "reason": "The fixture launcher is offline."}, "launch_unconfirmed"),
+    ({"status": "needs_clarification", "reason": "Choose a project."}, "launch_clarify"),
+    ({"status": "created", "agents": []}, "launch_unconfirmed"),
+    ({**CREATED, "deliveries": [{"terminal_id": "thread:sample-guide", "status": "uncertain"}]},
+     "launch_delivery_unconfirmed"),
 ], ids=["failed", "tool-returned-without-a-create", "missing-id", "uncertain-brief-delivery"])
-async def test_failed_or_unconfirmed_launch_cannot_be_announced(make_session, receipt):
+async def test_failed_or_unconfirmed_launch_cannot_be_announced(make_session, receipt, reply):
     launcher = Workspace(receipt)
     session, _, _, _, _, _ = make_session([
         tool_round("attempt", CREATE), say("unfounded", START_ANSWER),
@@ -217,9 +233,27 @@ async def test_failed_or_unconfirmed_launch_cannot_be_announced(make_session, re
     await live.delegate_input(session, "first", LAUNCH)
     await settle(session)
     assert [args["action"] for args in launcher.calls] == ["create"]
-    assert session._ledger.operation(session.session_id, "attempt")["output"] == receipt
-    assert spoken(session)
-    assert START_ANSWER not in spoken(session)
+    assert_recorded_create(session._ledger.operation(session.session_id, "attempt"), receipt)
+    assert spoken(session) == [t(f"speech.{reply}", "en")]
+
+
+async def test_successful_gateway_reply_requesting_clarification_does_not_confirm_a_start(
+    make_session,
+):
+    name = WorkspaceOrchestrationTool.name
+    receipt = {"status": "needs_clarification", "reason": "Choose a project."}
+    gateway = FakeToolGateway(Workspace(receipt).catalog())
+    gateway.results[name] = ToolResult(True, receipt)
+    session, _, _, _, _, _ = make_session([
+        tool_round("attempt", CREATE), say("unfounded", START_ANSWER),
+    ], gateway)
+    await live.delegate_input(session, "first", LAUNCH)
+    await settle(session)
+    assert gateway.calls == [(name, CREATE)]
+    stored = session._ledger.operation(session.session_id, "attempt")
+    assert stored["success"] is True and stored["output"]["status"] == "needs_clarification"
+    assert not stored["output"].get("agents") and not stored["output"].get("terminal_id")
+    assert spoken(session) == [t("speech.launch_clarify", "en")]
 
 
 @pytest.mark.parametrize("created", [True, False], ids=["delivered", "failed"])
@@ -241,11 +275,14 @@ async def test_language_repair_respects_the_create_receipt(make_session, created
         assert spoken(session) == [t("speech.launch_unconfirmed", "en")]
 
 
-@pytest.mark.parametrize("receipt", [
-    {"status": "unavailable"},
-    {**CREATED, "deliveries": [{"terminal_id": "thread:sample-guide", "status": "uncertain"}]},
+@pytest.mark.parametrize(("receipt", "reply"), [
+    ({"status": "unavailable"}, "launch_unconfirmed"),
+    ({**CREATED, "deliveries": [{"terminal_id": "thread:sample-guide", "status": "uncertain"}]},
+     "launch_delivery_unconfirmed"),
 ], ids=["failed", "uncertain-delivery"])
-async def test_background_launch_report_uses_the_finished_tool_receipt(make_session, receipt):
+async def test_background_launch_report_uses_the_finished_tool_receipt(
+    make_session, receipt, reply,
+):
     launcher = Workspace(receipt)
     session, _, _, _, _, _ = make_session([say("report", START_ANSWER)], launcher)
     release = asyncio.Event()
@@ -269,8 +306,8 @@ async def test_background_launch_report_uses_the_finished_tool_receipt(make_sess
         await settle(session)
         assert [args["action"] for args in launcher.calls] == ["create"]
         persisted = session._ledger.operation(session.session_id, "slow-create")
-        assert persisted["output"] == receipt
-        assert all(START_ANSWER not in text for text in spoken(session))
+        assert_recorded_create(persisted, receipt)
+        assert spoken(session) == [t(f"speech.{reply}", "en")]
     finally:
         release.set()
         await asyncio.gather(*session._background_work)

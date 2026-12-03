@@ -608,7 +608,9 @@ def _one_line(text: str, limit: int) -> str:
 
 def compact_line(preview: dict[str, Any], lang: str = "en") -> str:
     """The essentials of ``preview`` on one short line, for a phone channel."""
-    words = _LABELS.get(lang) or _LABELS["en"]
+    from dodaios.i18n.locales import phrase_locale
+
+    words = _LABELS.get(phrase_locale(lang)) or _LABELS["en"]
     fields = _fields(preview)
     klass = preview.get("class")
     parts: list[str] = []

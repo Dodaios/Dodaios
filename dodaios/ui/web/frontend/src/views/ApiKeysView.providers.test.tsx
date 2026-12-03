@@ -118,6 +118,7 @@ beforeEach(() => {
     "/api/society/provider-prefs": prefs,
     "/api/agent-chat/catalog": CATALOG,
     "/api/live/profile": LIVE,
+    "/api/voice/gemini/access": { mode: "api_key", installed: true },
   };
   vi.stubGlobal(
     "fetch",
@@ -164,6 +165,30 @@ beforeEach(() => {
 });
 
 describe("ApiKeysView — Live calls", () => {
+  it("keeps the Google subscription and API key inside Gemini's Access row", async () => {
+    renderPage();
+    const voice = await screen.findByTestId("apikeys-voice");
+    const chooser = await within(voice).findByTestId("gemini-live-access");
+    expect(within(chooser).getByRole("radio", { name: "API key" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(chooser).getByRole("radio", { name: "Subscription" }));
+    expect(within(voice).queryByText("Talk with Antigravity")).toBeNull();
+    expect(within(voice).queryByRole("button", { name: /^Test$/i })).toBeNull();
+    expect(within(voice).queryByRole("button", { name: /^Set active$/i })).toBeNull();
+    expect(calls.filter((c) => c.url === "/api/realtime/switch")).toHaveLength(0);
+    fireEvent.click(await within(voice).findByRole("button", { name: "Save and use Gemini Live" }));
+    await waitFor(() => expect(calls.find((c) => c.url === "/api/realtime/switch")?.body)
+      .toMatchObject({ provider: "gemini-live", gemini_access: "subscription", persist: true }));
+    expect(within(voice).queryByRole("button", { name: "Open Gemini Live" })).toBeNull();
+    fireEvent.click(within(chooser).getByRole("radio", { name: "API key" }));
+    fireEvent.click(await within(voice).findByRole("button", { name: "Save and use Gemini Live" }));
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/realtime/switch").at(-1)?.body)
+      .toMatchObject({ provider: "gemini-live", gemini_access: "api_key" }));
+    fireEvent.click(within(voice).getByTestId("live-model-picker"));
+    fireEvent.click(await screen.findByRole("option", { name: "GPT-Live" }));
+    expect(within(voice).queryByTestId("gemini-live-access")).toBeNull();
+    expect(within(voice).queryByText("Talk with Antigravity")).toBeNull();
+  });
+
   it("opens on live calls with the GPT-Live pane and one OpenAI key row", async () => {
     renderPage();
     const voice = await screen.findByTestId("apikeys-voice");

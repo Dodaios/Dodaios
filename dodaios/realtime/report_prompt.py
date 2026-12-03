@@ -11,6 +11,8 @@ native Gemini) builds its request here, so they all ask the same thing.
 
 from __future__ import annotations
 
+from dodaios.i18n.locales import LANGUAGE_NAMES as _LANGUAGE_NAMES
+
 __all__ = [
     "REPORT_PROMPT_CHARS",
     "clip_report",
@@ -21,10 +23,6 @@ __all__ = [
 #: How much of a report the model is shown. Far above a normal final message; a
 #: runaway log keeps both ends, where the ask and the verdict are.
 REPORT_PROMPT_CHARS = 6000
-
-_LANGUAGE_NAMES = {
-    "de": "German", "en": "English", "es": "Spanish", "pt": "European Portuguese",
-}
 
 
 def clip_report(report: str) -> str:

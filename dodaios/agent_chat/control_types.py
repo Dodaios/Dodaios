@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+_SLASH_LOCALES = frozenset({"en", "de", "es", "pt", "zh"})
 
 CommandName = Literal[
     "help",
@@ -33,8 +35,16 @@ class CommandRequest(BaseModel):
     command: CommandName
     arguments: str = Field(default="", max_length=16000)
     request_id: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_-]+$")
-    locale: Literal["en", "de", "es", "pt"] = "en"
+    locale: str = Field(default="en", min_length=2, max_length=16)
     attachments: list[dict] = Field(default_factory=list)
+
+    @field_validator("locale")
+    @classmethod
+    def _validate_locale(cls, value: str) -> str:
+        norm = value.strip().lower().replace("_", "-").split("-", 1)[0]
+        if norm not in _SLASH_LOCALES:
+            raise ValueError(f"Unsupported slash command locale: {value!r}")
+        return norm
 
 
 class GoalState(BaseModel):

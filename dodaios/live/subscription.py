@@ -718,41 +718,17 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             # consume the queue or start another inference with old authority.
             if self._closing or revision != self._tools.revision:
                 return
-            requests = [latest]
-            if not application_event and not side_order and identifier in self._queued_requests:
-                requests = [text for _, text in self._queued_requests.values()]
-                self._queued_requests.clear()
-            request_items = [
-                {"role": "user", "content": [{"type": "input_text", "text": text}]}
-                for text in requests
-            ]
-            if not application_event:
-                # Save accepted input before inference: cancelling an unfinished
-                # round must not erase the original task or intervening requests.
-                self._remember(request_items, unfinished=not side_order)
-            if not application_event and not side_order:
-                if self._pending_images:
-                    self._image_context = self._pending_images
-                    self._pending_images = []
-                if self._image_context:
-                    items.append({"role": "user", "content": [
-                        {
-                            "type": "input_text",
-                            "text": "[Earlier screen snapshot, not a new capture for the "
-                            "request below. A new appshot request requires take_appshot.]",
-                        },
-                        *self._image_context,
-                    ]})
-            # Put the actual request after retained image context. A previous
-            # appshot's framing must not override a request for a fresh capture.
-            items.extend(request_items)
+            last_request = self._append_request_items(
+                items, identifier, latest, application_event=application_event,
+                independent=bool(side_order),
+            )
             backend = await self._backend_config(latest, application_event=application_event)
             # Search runs through Jarvis's tools; never imply a hosted API tool
             # is authorized by this different Codex subscription credential.
             tools = [tool for tool in backend["tools"] if tool.get("type") == "function"]
             inspection_progress = (
                 identifier
-                if not application_event and is_coding_agent_inspection(requests[-1])
+                if not application_event and is_coding_agent_inspection(last_request)
                 else None
             )
             backend["instructions"] += (
@@ -925,6 +901,41 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             "delegation_id": None if identifier in self._local_delegations else identifier,
             "content": text,
         })
+
+    def _append_request_items(
+        self, items: list[dict], identifier: str, latest: str, *,
+        application_event: bool, independent: bool,
+    ) -> str:
+        """Append this delegation's input and return the last request for intent checks."""
+        requests = [latest]
+        if not application_event and not independent and identifier in self._queued_requests:
+            requests = [text for _, text in self._queued_requests.values()]
+            self._queued_requests.clear()
+        request_items = [
+            {"role": "user", "content": [{"type": "input_text", "text": text}]}
+            for text in requests
+        ]
+        if not application_event:
+            # Save accepted input before inference: cancelling an unfinished
+            # round must not erase the original task or intervening requests.
+            self._remember(request_items, unfinished=not independent)
+        if not application_event and not independent:
+            if self._pending_images:
+                self._image_context = self._pending_images
+                self._pending_images = []
+            if self._image_context:
+                items.append({"role": "user", "content": [
+                    {
+                        "type": "input_text",
+                        "text": "[Earlier screen snapshot, not a new capture for the "
+                        "request below. A new appshot request requires take_appshot.]",
+                    },
+                    *self._image_context,
+                ]})
+        # Put the actual request after retained image context. A previous
+        # appshot's framing must not override a request for a fresh capture.
+        items.extend(request_items)
+        return requests[-1]
 
     async def _backend_config(self, query: str, *, application_event: bool) -> dict:
         assert self._tools is not None

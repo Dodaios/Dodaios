@@ -78,6 +78,8 @@ _HANGUP_PATTERNS: Final[tuple[str, ...]] = (
     r"\bexit\b",
     r"\bquit\b",
     r"\bciao\b",
+    # Spanish and Portuguese commands can take the same polite framing.
+    r"\b(?:cuelga|colgar|desliga|desligar)\b",
     # REMOVED 2026-07-07: the "English mis-hearings of auflegen" aliases
     # ("let's get up", "let us get up", "just get up"). Live incident: right
     # after a vosk wake, Groq garbled the 448 ms wake-phrase tail into
@@ -99,10 +101,10 @@ _ACKNOWLEDGEMENT = (
 
 # A closing word inside a task, quotation or negation is never call control.
 HANGUP_RE: Final[re.Pattern[str]] = re.compile(
-    rf"\A\s*(?:(?:{_ACKNOWLEDGEMENT}|please|bitte|jarvis|can you|could you|"  # i18n-allow
-    r"kannst du|könntest du|du kannst)[\s,.!]+)*"  # i18n-allow
+    rf"\A\s*(?:(?:{_ACKNOWLEDGEMENT}|please|bitte|por favor|jarvis|can you|could you|"
+    r"kannst du|könntest du|du kannst|puedes|podrías|podes|podias)[\s,.!]+)*"  # i18n-allow
     r"(?:" + "|".join(_HANGUP_PATTERNS) + r")"
-    r"(?:[\s,]+(?:please|bitte|now|jetzt|jarvis))*[\s.!?]*\Z",  # i18n-allow
+    r"(?:[\s,]+(?:please|bitte|por favor|now|jetzt|ahora|agora|jarvis))*[\s.!?]*\Z",  # i18n-allow
     re.IGNORECASE,
 )
 
@@ -187,21 +189,25 @@ def confirms_hangup(text: str) -> bool:
     return _CONFIRM_HANGUP_RE.fullmatch(text) is not None
 
 
-def hangup_confirmation_question(language: str) -> str:
+def _hangup_lang(language: str | None) -> str:
+    return str(language or "").strip().lower().replace("_", "-").split("-")[0]
+
+
+def hangup_confirmation_question(language: str | None) -> str:
     """Use the caller's already resolved output language."""
     return {
         "de": "Möchtest du wirklich auflegen?",  # i18n-allow
         "es": "¿De verdad quieres colgar?",
         "pt": "Queres mesmo desligar?",  # i18n-allow
-    }.get(language.split("-")[0].lower(), "Do you really want to hang up?")
+    }.get(_hangup_lang(language), "Do you really want to hang up?")
 
 
-def hangup_cancelled_reply(language: str) -> str:
+def hangup_cancelled_reply(language: str | None) -> str:
     return {
         "de": "Okay, ich bleibe dran.",  # i18n-allow
         "es": "Vale, seguimos hablando.",
         "pt": "Ok, continuamos a falar.",  # i18n-allow
-    }.get(language.split("-")[0].lower(), "Okay, I'll stay on the call.")
+    }.get(_hangup_lang(language), "Okay, I'll stay on the call.")
 
 
 class HangupConfirmation:

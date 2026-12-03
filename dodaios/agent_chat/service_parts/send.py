@@ -329,7 +329,11 @@ class SendMixin(_HostBase):
         if done:
             return True
         if st.session.surface == "agent":
-            if st.session.model and not st.session.computer_id:
+            from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+
+            if st.session.model and (
+                not st.session.computer_id or is_cloud_target(st.session.computer_id)
+            ):
                 from dodaios.agent_chat.launch_models import check_stored_model
 
                 await asyncio.to_thread(check_stored_model, st.session)
@@ -884,6 +888,14 @@ class SendMixin(_HostBase):
             ),
         )
 
+    @staticmethod
+    def _lead_language_sample(st: _SendState) -> str:
+        from dodaios.agent_chat.turn_prompts import PLAN_GO_AHEAD
+
+        if st.background_result or st.text == PLAN_GO_AHEAD:
+            return ""
+        return st.display_text if st.display_text is not None else st.text
+
     async def _send_lead_and_language(self, st: _SendState) -> None:
         """The lead's turn contract and the reply language of this turn."""
         st.bus = self._bus()
@@ -919,10 +931,10 @@ class SendMixin(_HostBase):
                     # a short question beside it keeps its language.
                     spoken = await asyncio.to_thread(self.store.list_events, parent) + st.history
                 st.output_language = lead_turn_contract.resolve_language(
-                    # A background result's prompt is composed here, in
-                    # English: the answer stays in the conversation's
-                    # language, which the person's own messages set.
-                    "" if st.background_result else st.text,
+                    # A background result, plan go-ahead, or card-answer wrapper
+                    # is composed in English: the answer stays in the
+                    # conversation's language set by the person's own words.
+                    self._lead_language_sample(st),
                     spoken,
                     getattr(manager, "reply_language", "auto"),
                 )

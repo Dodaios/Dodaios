@@ -1,4 +1,15 @@
 {
+  "google_voice": {
+    "sign_in": "Sign in again to your personal Google account in Antigravity, then retry.",
+    "plan_required": "This account has no eligible personal Google AI subscription.",
+    "quota_exhausted": "Your included Gemini quota is used up. Wait for it to reset.",
+    "unavailable": "Antigravity could not open voice. Check voice availability, the microphone and speakers in the official client.",
+    "update_cli": "Update Antigravity CLI to a version with live voice and session settings.",
+    "missing_cli": "Install Antigravity CLI on this computer to use subscription voice.",
+    "audio_unavailable": "Antigravity needs a microphone and speakers on this computer.",
+    "local_only": "Open Dodaios on the computer with the microphone and speakers.",
+    "busy": "Another Antigravity call is already open."
+  },
   "brain": {
     "cli_failure": {
       "cause": "The command failed: {cause}",
@@ -158,7 +169,11 @@
     },
     "local_action_gate": {
       "unsupported_response": "I can't do that yet. I don't have a registered tool for it. Tell me which MCP or integration should handle it and I can learn."
-    }
+    },
+    "unsupported_intent": "I can't do that yet. I don't have a registered tool for it. Tell me which MCP or integration should handle it and I can learn.",
+    "lang_switch_confirm_auto_session": "For this session I'll match your language automatically — saving it permanently didn't work.",
+    "lang_switch_confirm_named": "Done — I'll reply in {language} from now on.",
+    "lang_switch_confirm_named_session": "For this session I'll reply in {language} — saving it permanently didn't work."
   },
   "tool_loop": {
     "anti_silence": "I can't do that right now — I'm missing the right tool for it.",
@@ -518,6 +533,10 @@
         "cap_fired": "a few minor remaining concerns",
         "fail": "an architectural defect"
       }
+    },
+    "spawn_worker": {
+      "init_failed": "The background worker could not be initialised — check the log.",
+      "not_ready": "The background worker is not ready yet — it is still starting up. Please wait a moment and try again."
     }
   },
   "telephony": {

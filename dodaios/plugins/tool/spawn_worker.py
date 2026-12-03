@@ -476,6 +476,19 @@ class SpawnWorkerTool:
         self._last_spawn_turn: str = ""
         self._last_spawn_order: str = ""
 
+    @staticmethod
+    def _resolve_mission_language(turn_language: str | None, utterance: str) -> str:
+        detected: str | None = None
+        if not turn_language and utterance:
+            from dodaios.core.turn_language import detect_text_language
+
+            candidate = detect_text_language(utterance)
+            if candidate != "unknown":
+                detected = candidate
+        return coerce_mission_language(
+            turn_language or detected or resolve_ambient_language()
+        )
+
     def _resolve_manager(self) -> MissionManager | None:
         """Returns the active MissionManager or None if not yet bootstrapped.
 
@@ -548,9 +561,7 @@ class SpawnWorkerTool:
         # supported reply language. Coerce so an unsupported value never
         # reaches the ``MissionLanguage`` dispatch contract; a turn without a
         # language follows the ambient answer language (reply pin → locale).
-        mission_language = coerce_mission_language(
-            turn_language or resolve_ambient_language()
-        )
+        mission_language = self._resolve_mission_language(turn_language, utterance)
 
         # Spawn cooldown — suppress duplicate spawns while a dispatch is in
         # flight AND within _COOLDOWN_SECONDS of the last arm. Live regression
@@ -620,13 +631,12 @@ class SpawnWorkerTool:
                     "spawn_worker invoked but bootstrap was marked failed — "
                     "returning permanent-failure ack"
                 )
+                from dodaios.i18n import catalog as i18n_catalog
+
                 return ToolResult(
                     success=False,
                     output="",
-                    error=(
-                        "Der Hintergrund-Worker konnte nicht initialisiert "
-                        "werden — siehe Log."
-                    ),
+                    error=i18n_catalog.t("tools.spawn_worker.init_failed", mission_language),
                 )
         except ImportError:
             # Older factory without the sentinel — fall through to the
@@ -643,14 +653,12 @@ class SpawnWorkerTool:
                 "spawn_worker invoked but MissionManager not yet available — "
                 "backend bootstrap incomplete"
             )
+            from dodaios.i18n import catalog as i18n_catalog
+
             return ToolResult(
                 success=False,
                 output="",
-                error=(
-                    "Der Hintergrund-Worker ist noch nicht bereit — er "
-                    "wird gerade initialisiert. Bitte einen Moment warten und "
-                    "erneut versuchen."
-                ),
+                error=i18n_catalog.t("tools.spawn_worker.not_ready", mission_language),
             )
 
         # On a context bleed the brain's action/target belong to the wrong turn

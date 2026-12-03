@@ -253,3 +253,18 @@ def http_error_from_response(response: Any, *, vendor: str) -> STTHTTPError:
     return STTHTTPError(
         message, status=status, headers=getattr(response, "headers", None)
     )
+
+
+def resolve_stt_language(
+    language: str | None,
+    configured: str | None,
+    *,
+    auto_label: str = "auto",
+) -> str | None:
+    """Resolve the per-call STT language, normalizing BCP-47/underscore tags."""
+    if language is None or not str(language).strip():
+        return configured
+    raw = str(language).strip().lower()
+    if raw == auto_label:
+        return None
+    return raw.replace("_", "-").split("-", 1)[0]

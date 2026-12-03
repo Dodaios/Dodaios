@@ -85,7 +85,9 @@ def _browser_call(request: Request, pipeline: Any) -> bool:
     if bool(getattr(state, "native_file_actions", False)):
         return False
     cfg = getattr(state, "config", None) or getattr(state, "cfg", None)
-    return cfg is not None
+    from dodaios.core.google_access import subscription_selected
+
+    return cfg is not None and not subscription_selected(cfg)
 
 
 @router.get("/state")
@@ -145,7 +147,7 @@ async def voice_state(request: Request) -> dict[str, Any]:
 
 
 @router.post("/call")
-async def voice_call() -> dict[str, Any]:
+async def voice_call(request: Request) -> dict[str, Any]:
     """Start a voice conversation — functionally the wake word, by click.
 
     ``armed`` is ``False`` when the pipeline refused — that is an answer, not
@@ -153,6 +155,11 @@ async def voice_call() -> dict[str, Any]:
     ``dodaios.speech.start_refusal``, so the control can say what actually
     stopped the start. ``reason`` is ``""`` when the call was armed.
     """
+    from dodaios.core.google_access import subscription_selected
+    from dodaios.ui.web.surface_security import is_loopback_request
+
+    if subscription_selected(_config(request)) and not is_loopback_request(request.scope):
+        raise HTTPException(status_code=403, detail="google-voice-local-only")
     pipeline = _pipeline()
     if pipeline is None or not hasattr(pipeline, "start_voice_session"):
         raise HTTPException(status_code=503, detail="voice-pipeline-unavailable")
@@ -199,6 +206,14 @@ async def voice_hangup() -> dict[str, Any]:
 def _config(request: Request) -> Any:
     state = request.app.state
     return getattr(state, "config", None) or getattr(state, "cfg", None)
+
+
+@router.get("/gemini/access")
+def gemini_voice_access(request: Request) -> dict[str, Any]:
+    """Return saved access. Reading settings does not touch Google or open a call."""
+    from dodaios.core.google_access import access_mode, client_path
+
+    return {"mode": access_mode(_config(request)), "installed": bool(client_path())}
 
 
 @router.post("/warm")

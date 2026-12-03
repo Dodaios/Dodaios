@@ -30,7 +30,7 @@ import { PluginReconnectHost } from "@/components/PluginReconnectHost";
 import { AppshotEditorHost } from "@/components/appshot/AppshotEditorHost";
 import { EditContextMenu } from "@/components/EditContextMenu";
 import { useMacWindowCloseFallback } from "@/lib/macWindowClose";
-import { useT } from "@/i18n";
+import { hydrateReplyLanguage, hydrateUiLanguage, useT } from "@/i18n";
 /*
   Lazy on purpose. The overlay pulls in the dialog primitives, the keyboard
   layout table and the keybind hook — none of which anything needs before
@@ -116,6 +116,10 @@ export default function App() {
     Escape and focus restoration are the dialog's own.
   */
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  useEffect(() => {
+    void hydrateUiLanguage();
+    void hydrateReplyLanguage();
+  }, []);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!shouldOpenShortcutOverlay(event, appChord("shortcut_overlay"))) return;

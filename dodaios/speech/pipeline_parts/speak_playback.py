@@ -442,14 +442,17 @@ class SpeakPlaybackMixin(_HostBase):
 
     @classmethod
     def _bcp47(cls, lang: object) -> str | None:
-        """Map a de/en/es/pt turn-language code to a TTS BCP-47 locale, else None.
+        """Map a turn-language code to a TTS BCP-47 locale, else None.
 
         Single source for the whole pipeline — replaces four hand-copied maps,
         one of which (the task-ack prerender) had silently dropped ``es``, so a
         Spanish turn there got no language pin and the multilingual TTS could
         code-switch.
         """
-        return cls._BCP47.get(str(lang or "").lower())
+        raw = str(lang or "").strip().lower().replace("_", "-")
+        if not raw:
+            return None
+        return cls._BCP47.get(raw) or cls._BCP47.get(raw.split("-", 1)[0])
 
     def _output_language(self, stt_language: object, text: str) -> str:
         """Resolve THIS turn's output language for EVERY spoken/written layer.
@@ -471,9 +474,10 @@ class SpeakPlaybackMixin(_HostBase):
         if pin is None:
             cfg = getattr(self, "_config", None)
             pin = getattr(getattr(cfg, "brain", None), "reply_language", None)
+        pin_norm = str(pin or "").strip().lower().replace("_", "-").split("-", 1)[0]
         # French is a spoken pin without a translated phrase catalog. Canned
         # phrases still fall back to English; the TTS voice follows the pin.
-        if str(pin or "").strip().lower() == "fr":
+        if pin_norm == "fr":
             return "fr"
         # Conversation stickiness: a thin interjection ("Now") inherits the
         # running conversation language instead of flipping ack/phrases/TTS
@@ -482,6 +486,16 @@ class SpeakPlaybackMixin(_HostBase):
         # the UI language: the interface language says nothing about the
         # language spoken (forensic 2026-10-19).
         conv = getattr(brain, "conversation_language", "")
+        if not pin_norm or pin_norm == "auto":
+            from dodaios.core.turn_language import (  # noqa: PLC0415
+                resolve_conversation_language,
+            )
+
+            conv_lang = resolve_conversation_language(
+                pin, stt_language, text, conversation_language=conv,
+            )
+            if conv_lang in self._BCP47:
+                return conv_lang
         return _pl.resolve_output_language(
             pin, stt_language, text, conversation_language=conv,
             default=_pl.DEFAULT_LOCALE,

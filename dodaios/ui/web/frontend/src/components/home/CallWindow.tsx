@@ -7,6 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { fill, useT } from "@/i18n";
 import { resolveAgentChatApproval } from "@/lib/agentChatApi";
+import { requestApiKeysTab } from "@/lib/apiKeysTab";
 import type { TranscriptLine } from "@/lib/homeTranscript";
 import { cn } from "@/lib/utils";
 import { useEventStore, type VoiceState } from "@/store/events";
@@ -291,7 +292,10 @@ export function CallWindow() {
 
   const name = assistantName || t("agentic_grid.voice_bubble.assistant_fallback");
   const label = fill(t("home.call.label"), { name });
-  const openSettings = () => setActiveSection("voice-api-keys");
+  const openSettings = () => {
+    requestApiKeysTab("voice");
+    setActiveSection("apikeys");
+  };
 
   if (ringing && !live && !pending) {
     const answer = (decision: "allow" | "deny") => {

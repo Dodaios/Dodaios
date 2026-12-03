@@ -17,25 +17,45 @@ def runtime(tmp_path):
     ledger.close()
 
 
-@pytest.mark.parametrize("request_text", ["All right, hang up.", "Okay, great. Hang up."])
-async def test_prefaced_hangup_still_needs_a_separate_confirmed_receipt(runtime, request_text):
+@pytest.mark.parametrize(("language", "request_text", "answer"), [
+    ("en", "All right, hang up.", "Yep."),
+    ("en", "Okay, great. Hang up.", "Yep."),
+    ("de", "Gut, super. Leg auf.", "Ja."),  # i18n-allow: synthetic speech
+    ("es", "Vale, perfecto. Por favor, cuelga.", "Sí."),
+    ("pt", "Sim, ótimo. Por favor, desliga.", "Sim."),
+])
+async def test_prefaced_hangup_still_needs_a_separate_confirmed_receipt(
+    runtime, language, request_text, answer,
+):
     questions = []
 
     async def ask(question):
         questions.append(question)
 
     runtime.ask_hangup = ask
+    runtime.language = language
     runtime.user_text = request_text
     first = await runtime.execute("request-close", "end_call", {}, runtime.revision)
     assert first.get("confirmation_required") and questions == [first["question"]]
     assert not runtime.end_requested
 
     runtime.revision += 1
-    runtime.user_text = "Yep."
+    runtime.user_text = answer
     second = await runtime.execute("confirm-close", "end_call", {}, runtime.revision)
     assert second["status"] == "closing_voice" and runtime.end_requested
     receipt = runtime.ledger.operation("call", "confirm-close")
     assert receipt["success"] and receipt["status"] == second["status"]
+
+
+@pytest.mark.parametrize("request_text", [
+    "Vale, perfecto. Por favor, cuelga el cuadro.",
+    "Sim, ótimo. Por favor, desliga a luz.",
+])
+async def test_an_explicit_object_keeps_a_polite_request_out_of_call_control(runtime, request_text):
+    runtime.user_text = request_text
+    receipt = await runtime.execute("ordinary-task", "end_call", {}, runtime.revision)
+    assert receipt["success"] is False and receipt["executed"] is False
+    assert not receipt.get("confirmation_required") and not runtime.end_requested
 
 
 async def test_internal_message_is_an_effect_even_when_permission_tier_is_safe(runtime):

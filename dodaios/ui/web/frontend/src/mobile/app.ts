@@ -266,7 +266,13 @@ export class PhoneApp {
       this.setNote("");
       await this.refresh(true);
     } catch (cause) {
-      this.setNote(cause instanceof Unpaired ? t("unpaired") : (cause as Error).message || t("send_failed"));
+      this.setNote(
+        cause instanceof Unpaired
+          ? t("unpaired")
+          : cause instanceof ApiError && cause.message
+            ? cause.message
+            : t("send_failed"),
+      );
     } finally {
       this.state.busy = "";
       if (button) button.disabled = false;

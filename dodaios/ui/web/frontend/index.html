@@ -504,7 +504,13 @@
         }
 
         function texts() {
-          var lang = (navigator.language || "en").slice(0, 2);
+          var lang = "";
+          try {
+            lang = (localStorage.getItem("jarvis.ui.language") || "").trim().toLowerCase().slice(0, 2);
+          } catch (e) {
+            /* storage blocked */
+          }
+          if (!lang) lang = (navigator.language || "en").toLowerCase().slice(0, 2);
           if (lang === "de") {
             return {
               title: "Die Oberfläche wurde nicht geladen.", // i18n-allow
@@ -530,6 +536,15 @@
               unknown: "No se informó ningún motivo.", // i18n-allow
               hint: "Ocurre cuando una sección falla al abrirse o la interfaz se reconstruye con la ventana abierta.", // i18n-allow
               button: "Recargar", // i18n-allow
+            };
+          }
+          if (lang === "pt") {
+            return {
+              title: "A interface não foi carregada.", // i18n-allow
+              why: "Motivo: ", // i18n-allow
+              unknown: "Nenhum motivo foi comunicado.", // i18n-allow
+              hint: "Isto acontece quando uma secção falha ao abrir ou a interface é reconstruída com a janela aberta.", // i18n-allow
+              button: "Recarregar", // i18n-allow
             };
           }
           return {
