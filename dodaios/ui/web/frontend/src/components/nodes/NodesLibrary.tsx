@@ -801,7 +801,7 @@ function useCardInteractions(
   return { pending, dragProps, onContextMenu, onKeyDown, onMore };
 }
 
-/** What a card says about itself besides its date: being built, failed, kept current. */
+/** What a card says about itself besides its date: being built, failed, unfinished, kept current. */
 function CardState({ card }: { card: NodeCard }) {
   const t = useT();
   if (cardIsWorking(card)) {
@@ -817,6 +817,14 @@ function CardState({ card }: { card: NodeCard }) {
       <span className="inline-flex min-w-0 items-center gap-1.5" data-testid="node-card-state" data-state="error">
         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" aria-hidden />
         <span className="truncate">{t("nodes.card.failed")}</span>
+      </span>
+    );
+  }
+  if (card.unfinished) {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1.5" data-testid="node-card-state" data-state="unfinished">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" aria-hidden />
+        <span className="truncate">{t("nodes.card.unfinished")}</span>
       </span>
     );
   }

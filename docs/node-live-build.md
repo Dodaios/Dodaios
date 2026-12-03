@@ -252,6 +252,9 @@ with its title and a skeleton spec, then fills it with several `update` calls
 with `changes`, in reading order. Each call is one batch. The playback only
 smooths each step.
 
+Every write's answer names the places that are still empty, so a skeleton is
+not left as it is (`docs/nodes.md`, "Unfinished nodes").
+
 A sheet's skeleton names each column's type and unit. The grid infers an
 untyped column's type from its cells, so an empty column counts as text: it
 is 160 px wide and shares the free width. When the first number arrives, the
