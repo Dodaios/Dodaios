@@ -228,22 +228,6 @@
     "fallback": {
       "title": "Die Fabrik braucht 3D-Grafik",
       "body": "Dieser Computer oder dieses Fenster hat gerade keine 3D-Grafik. Deine Aufträge stehen weiterhin im Handgerät, und du kannst Agenten von dort antworten."
-    },
-    "campus": {
-      "overview": "Campus",
-      "tactical": "Taktik",
-      "walk": "Rundgang",
-      "day": "Tag",
-      "night": "Nacht",
-      "hint": "Ziehen zum Drehen · Shift+Ziehen oder W A S D zum Schwenken · Scrollen zum Zoomen · 1–6 Distrikte · N Tag/Nacht · V Kamera · Tab Handheld",
-      "district": {
-        "spire": "Kommandoturm",
-        "studio": "Entwurfsstudio",
-        "foundry": "Code-Schmiede",
-        "swarm": "Schwarm-Hangar",
-        "arena": "Prüfarena",
-        "dock": "Versanddock"
-      }
     }
   }
 }

@@ -3,10 +3,9 @@ import { useEffect, useRef, type MutableRefObject } from "react";
 import { useCanvasAwake } from "@/hooks/useCanvasAwake";
 import { useWebglSurface } from "@/hooks/useWebglSurface";
 
-import { CampusFactoryEngine } from "./campus/campusEngine";
 import type { FactoryOrder } from "./data/orders";
 import type { Say } from "./line/plateArt";
-import type { EngineCallbacks, Quality } from "./world/engine";
+import { FactoryEngine, type EngineCallbacks, type Quality } from "./world/engine";
 
 /**
  * The element the Factory's world is drawn into, and its life cycle.
@@ -28,11 +27,11 @@ export interface FactoryWorldProps {
   /** False while an overlay (the handheld, the bench) has the keyboard. */
   inputEnabled: boolean;
   callbacks: EngineCallbacks;
-  engineRef: MutableRefObject<CampusFactoryEngine | null>;
+  engineRef: MutableRefObject<FactoryEngine | null>;
 }
 
 /** The engine on its element, for checks driven from outside the page. */
-type FactoryHost = HTMLDivElement & { factoryEngine?: CampusFactoryEngine | null };
+type FactoryHost = HTMLDivElement & { factoryEngine?: FactoryEngine | null };
 
 export function FactoryWorld({ orders, quality, say, still, inputEnabled, callbacks, engineRef }: FactoryWorldProps) {
   const host = useRef<FactoryHost>(null);
@@ -46,7 +45,7 @@ export function FactoryWorld({ orders, quality, say, still, inputEnabled, callba
     const element = host.current;
     if (!element) return;
     const now = latest.current;
-    const engine = new CampusFactoryEngine(element, {
+    const engine = new FactoryEngine(element, {
       quality,
       say: (key, vars) => latest.current.say(key, vars),
       still: now.still,
