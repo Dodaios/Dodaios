@@ -244,6 +244,8 @@ class RepoInfo:
     suggested_branch: str = ""
     # Where :func:`prepare` would put a worktree for ``suggested_branch``.
     worktree_dir: str = ""
+    # Auto-detected or user-bound GitHub repository slug (``owner/repo``).
+    github_repo: str = ""
 
     @property
     def dirty(self) -> bool:
@@ -448,6 +450,9 @@ def inspect(folder: str | Path) -> RepoInfo:
     info.default_branch = _default_branch(root, info.branches, info.branch)
     info.suggested_branch = suggest_branch_name(root)
     info.worktree_dir = str(worktree_path(Path(info.main_root), info.suggested_branch))
+    from dodaios.agentic_ide import github_link
+
+    info.github_repo = github_link.bound_repository(root) or github_link.remote_repository(root)
     return info
 
 

@@ -13,6 +13,10 @@ export interface ComposerDraft {
   cwd: string;
   /** The connected computer a new thread runs on; empty or absent = this computer. */
   computerId?: string;
+  /** GitHub repository slug (owner/repo) selected for provider cloud execution. */
+  cloudRepo?: string;
+  /** Remote branch name selected for provider cloud execution. */
+  cloudBranch?: string;
 }
 
 /**
@@ -72,5 +76,7 @@ export function draftFromSession(session: AgentChatSession): ComposerDraft {
     buildMode: plan ? session.build_mode || "" : session.permission_mode,
     cwd: session.cwd,
     computerId: session.computer_id ?? "",
+    cloudRepo: session.cloud_repo ?? "",
+    cloudBranch: session.cloud_branch ?? "",
   };
 }

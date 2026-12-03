@@ -1012,6 +1012,7 @@ export function createAgentChatStore(
         if (patch.provider && patch.provider !== st.draft.provider) {
           const p = st.providerById(patch.provider);
           if (p) {
+            const wasCloud = Boolean(draft.computerId && (draft.computerId === "cloud" || draft.computerId.startsWith("cloud:")));
             draft = {
               ...draft,
               model: patch.model ?? p.default_model,
@@ -1020,6 +1021,7 @@ export function createAgentChatStore(
               speed: patch.speed ?? "",
               permissionMode: patch.permissionMode ?? p.default_permission_mode,
               buildMode: patch.permissionMode ?? p.default_permission_mode,
+              ...(wasCloud && !p.cloud ? { computerId: "" } : {}),
             };
           }
           void get().loadModels(patch.provider);
@@ -1056,6 +1058,8 @@ export function createAgentChatStore(
           }
           if (patch.cwd !== undefined) body.cwd = draft.cwd;
           if (patch.computerId !== undefined) body.computer_id = patch.computerId;
+          if (patch.cloudRepo !== undefined) body.cloud_repo = patch.cloudRepo;
+          if (patch.cloudBranch !== undefined) body.cloud_branch = patch.cloudBranch;
           const revision = (patchRevisions.get(sid) ?? 0) + 1;
           patchRevisions.set(sid, revision);
           const previous = surface === "jarvis"
@@ -1272,6 +1276,8 @@ export function createAgentChatStore(
               // A thread that starts in Plan: the pill's mode is where Build returns to.
               ...(d.permissionMode === "plan" && d.buildMode && d.buildMode !== "plan" ? { build_mode: d.buildMode } : {}),
               ...(d.computerId ? { computer_id: d.computerId } : {}),
+              ...(d.cloudRepo ? { cloud_repo: d.cloudRepo } : {}),
+              ...(d.cloudBranch ? { cloud_branch: d.cloudBranch } : {}),
               surface,
             });
             const visible = isVisible();

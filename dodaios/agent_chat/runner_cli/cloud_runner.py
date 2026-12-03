@@ -3,15 +3,15 @@
 Handles runners whose CLI cloud mode is asynchronous rather than live
 ``stream-json``:
 
-* ``claude-cli``: ``claude -p --output-format json --cloud [session_id]``
-  returns ``{ok, session_id, url}`` and accepts follow-up messages into the
-  same cloud session.
+* ``claude-cli``: ``claude --cloud "<prompt>"`` creates a cloud session on
+  ``claude.ai/code`` and ``claude -p --output-format json --cloud <session_id>``
+  sends follow-up messages into the same cloud session.
 * ``codex-cli``: ``codex cloud exec --env <env_id>`` submits a cloud task,
   polled via ``codex cloud status <task_id>``, inspected via
   ``codex cloud diff <task_id>`` and applied via ``codex cloud apply``.
-
-Streaming cloud runners (``agy-cli --remote-agent``) stay on the standard
-streaming pipeline in :mod:`dodaios.agent_chat.runner_cli.drive`.
+* ``devin-cli``: ``devin --cloud -p "<prompt>"`` starts a cloud session on
+  ``app.devin.ai`` and ``devin --cloud -r <session_id> -p "<prompt>"``
+  sends follow-ups.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import subprocess
 import uuid
@@ -28,7 +29,11 @@ from typing import Any, Final
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_cli.base import CliUnavailable
-from dodaios.agent_chat.runner_cli.cloud import cloud_capability, cloud_session_url
+from dodaios.agent_chat.runner_cli.cloud import (
+    cloud_capability,
+    cloud_session_url,
+    resolve_codex_environment,
+)
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.cloud_runner")
@@ -40,34 +45,80 @@ _POLL_INITIAL_S: Final[float] = 3.0
 _POLL_MAX_S: Final[float] = 10.0
 _POLL_LIMIT_S: Final[float] = 1800.0
 _DIFF_PREVIEW_CHARS: Final[int] = 12_000
+_WIN_ARGV_MAX_CHARS: Final[int] = 28_000
 
+_ANSI_RE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _CLAUDE_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:Session ID:\s*|claude\.ai/code/)([A-Za-z0-9_-]{8,})"
 )
 _CLAUDE_URL_RE: Final[re.Pattern[str]] = re.compile(r"(https://claude\.ai/code/[^\s)\"']+)")
+_CODEX_URL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(https://chatgpt\.com/codex/tasks/([A-Za-z0-9_-]{4,}))"
+)
 _CODEX_TASK_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:chatgpt\.com/codex/tasks/|task[_-]id[\":\s=]+|\b)(task_[A-Za-z0-9_-]{4,}|[a-f0-9-]{16,})",
+    r"(?:task[_-]id[\":\s=]+|\b)(task_[A-Za-z0-9_-]{4,}|[a-f0-9]{8}-[a-f0-9-]{8,})",
     re.IGNORECASE,
 )
-_CODEX_URL_RE: Final[re.Pattern[str]] = re.compile(
-    r"(https://chatgpt\.com/codex/tasks/[^\s)\"']+)"
+_CODEX_HEADER_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*\[(PENDING|READY|APPLIED|ERROR|FAILED|CANCELLED|CANCELED|RUNNING|QUEUED)\b",
+    re.IGNORECASE,
 )
-_CODEX_READY_TOKENS: Final[tuple[str, ...]] = (
-    "ready",
-    "completed",
-    "complete",
-    "succeeded",
-    "done",
-    "finished",
+_DEVIN_URL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(https://app\.devin\.ai/sessions/([A-Za-z0-9_-]{6,}))"
 )
-_CODEX_FAIL_TOKENS: Final[tuple[str, ...]] = ("failed", "error", "cancelled", "canceled")
+_DEVIN_ID_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:session[_\s-]*id[\":\s=]+)(devin-[A-Za-z0-9_-]{4,}|[A-Za-z0-9_-]{8,})",
+    re.IGNORECASE,
+)
 
 
-def _git_branch(cwd: Path) -> str:
-    """Current git branch name in ``cwd``, or ``""`` when detached/not a repo."""
+def _strip_ansi(text: str) -> str:
+    """Remove ANSI terminal escape sequences from CLI output."""
+    return _ANSI_RE.sub("", text or "")
+
+
+def _safe_cwd(cwd: Path) -> Path:
+    """Return ``cwd`` when it exists on disk, otherwise the user's home folder."""
+    return cwd if cwd.is_dir() else Path.home()
+
+
+def _detect_github_repo(cwd: Path) -> str:
+    """Best-effort ``owner/repo`` detected from ``cwd``'s git remote or binding."""
+    if not cwd.is_dir():
+        return ""
+    try:
+        from dodaios.agentic_ide import github_link
+
+        return github_link.bound_repository(cwd) or github_link.remote_repository(cwd)
+    except (OSError, ImportError) as exc:
+        log.debug("github repo detection skipped for %s: %s", cwd, exc)
+        return ""
+
+
+def _linked_folder_for_repo(repo: str) -> Path | None:
+    """Return a locally connected folder for ``owner/repo`` when one exists."""
+    clean = (repo or "").strip().lower()
+    if not clean:
+        return None
+    try:
+        from dodaios.agentic_ide import github_clone
+
+        folders = github_clone.linked_folders()
+        match = folders.get(clean)
+        if match:
+            candidate = Path(match)
+            if candidate.is_dir():
+                return candidate
+    except (OSError, ImportError) as exc:
+        log.debug("linked folder lookup failed for %s: %s", repo, exc)
+    return None
+
+
+def _run_git(cwd: Path, *args: str) -> tuple[int, str]:
+    """Run a short read-only git query in ``cwd``."""
     try:
         proc = subprocess.run(  # noqa: S603 — fixed git argv, no shell
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            ["git", *args],
             cwd=str(cwd),
             capture_output=True,
             text=True,
@@ -78,12 +129,43 @@ def _git_branch(cwd: Path) -> str:
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        log.debug("git branch lookup failed for %s: %s", cwd, exc)
+        log.debug("git %s failed for %s: %s", " ".join(args), cwd, exc)
+        return -1, ""
+    return proc.returncode, proc.stdout.strip()
+
+
+def _git_branch(cwd: Path) -> str:
+    """Current git branch name in ``cwd``, or ``""`` when detached/not a repo."""
+    if not cwd.is_dir():
         return ""
-    if proc.returncode != 0:
+    code, branch = _run_git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
+    if code != 0 or not branch or branch == "HEAD":
         return ""
-    branch = proc.stdout.strip()
-    return "" if not branch or branch == "HEAD" else branch
+    return branch
+
+
+def _remote_cloud_branch(cwd: Path, explicit_branch: str = "") -> str:
+    """Resolve a GitHub-safe branch for Codex Cloud.
+
+    Prefers ``explicit_branch`` (from the cloud branch picker). Otherwise uses
+    the local branch only when ``refs/remotes/origin/<branch>`` exists locally;
+    unpushed local branches fall back to ``origin/HEAD`` so cloud checkout
+    never fails on a local-only branch.
+    """
+    picked = (explicit_branch or "").strip()
+    if picked:
+        return picked
+    if not cwd.is_dir():
+        return ""
+    local = _git_branch(cwd)
+    if local:
+        code, _ = _run_git(cwd, "show-ref", "--verify", "--quiet", f"refs/remotes/origin/{local}")
+        if code == 0:
+            return local
+    code, ref = _run_git(cwd, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    if code == 0 and ref:
+        return ref.split("/", 1)[-1]
+    return ""
 
 
 async def _run_subproc(
@@ -96,9 +178,10 @@ async def _run_subproc(
     timeout_s: float = _EXEC_TIMEOUT_S,
 ) -> tuple[int, str, str, bool]:
     """Run ``argv`` asynchronously with UTF-8 pipes, timeout and cancellation."""
+    work = _safe_cwd(cwd)
     proc = await asyncio.create_subprocess_exec(
         *argv,
-        cwd=str(cwd),
+        cwd=str(work),
         env=env,
         stdin=asyncio.subprocess.PIPE if stdin_text is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
@@ -138,9 +221,24 @@ async def _run_subproc(
             cancel_task.cancel()
 
 
+def _persist_conversation(handle: Any, sid: str) -> None:
+    """Persist ``vendor_session`` immediately if ``handle`` exposes a hook."""
+    clean = (sid or "").strip()
+    if not clean:
+        return
+    hook = getattr(handle, "on_conversation", None)
+    if callable(hook):
+        try:
+            hook(clean)
+        except Exception as exc:  # noqa: BLE001 — persistence hook must not break turn output
+            log.debug("cloud on_conversation hook failed: %s", exc)
+
+
 def _parse_claude_cloud_output(stdout: str, stderr: str) -> tuple[str, str, str | None]:
-    """Return ``(session_id, url, error)`` from ``claude --cloud -p --output-format json``."""
-    raw = stdout.strip()
+    """Return ``(session_id, url, error)`` from ``claude --cloud`` output."""
+    clean_out = _strip_ansi(stdout)
+    clean_err = _strip_ansi(stderr)
+    raw = clean_out.strip()
     if raw:
         for line in reversed(raw.splitlines()):
             line = line.strip()
@@ -158,14 +256,14 @@ def _parse_claude_cloud_output(stdout: str, stderr: str) -> tuple[str, str, str 
                 url = str(obj.get("url") or "").strip()
                 if sid or url:
                     return sid, url or cloud_session_url("claude-cli", sid), None
-    combined = f"{stdout}\n{stderr}"
+    combined = f"{clean_out}\n{clean_err}"
     url_m = _CLAUDE_URL_RE.search(combined)
     id_m = _CLAUDE_ID_RE.search(combined)
     sid = id_m.group(1).strip() if id_m else ""
-    url = url_m.group(1).strip() if url_m else cloud_session_url("claude-cli", sid)
+    url = url_m.group(1).strip().rstrip(".,;:") if url_m else cloud_session_url("claude-cli", sid)
     if sid or url:
         return sid, url, None
-    err = (stderr or stdout).strip() or "Claude Cloud returned no session identifier."
+    err = (clean_err or clean_out).strip() or "Claude Cloud returned no session identifier."
     return "", "", err
 
 
@@ -189,33 +287,69 @@ async def _run_claude_cloud_turn(
     effort: str,
     resume: str | None,
     cloud_env: str,
+    cloud_repo: str = "",
 ) -> tuple[str, str | None, str | None]:
-    argv = [*_rc.claude_argv_prefix(), "-p", "--output-format", "json"]
-    if model:
-        argv += ["--model", model]
-    if effort:
-        argv += ["--effort", effort]
-    if cloud_env and not resume:
-        argv += ["--environment", cloud_env]
-    argv.append("--cloud")
+    prefix = _rc.claude_argv_prefix()
+    work = _safe_cwd(cwd)
+    if cloud_repo:
+        linked = await asyncio.to_thread(_linked_folder_for_repo, cloud_repo)
+        if linked is not None:
+            work = linked
+
     if resume:
-        argv.append(resume)
+        # Follow-ups use headless JSON mode with prompt on stdin; model/effort
+        # belong to the existing remote session.
+        argv = [*prefix, "-p", "--output-format", "json", "--cloud", resume]
+        stdin_text: str | None = prompt
+    else:
+        # Creating a new Claude Cloud session takes the prompt as the argument
+        # to ``--cloud`` without ``-p`` (Claude Code rejects ``-p --cloud``
+        # without an existing session id).
+        if os.name == "nt" and len(prompt) > _WIN_ARGV_MAX_CHARS:
+            return (
+                "error",
+                "This prompt is too long for a new Claude Cloud session on Windows. "
+                "Shorten the opening message and send details as a follow-up.",
+                None,
+            )
+        argv = [*prefix]
+        if model:
+            argv += ["--model", model]
+        if effort == "ultracode":
+            argv += ["--effort", "xhigh", "--settings", json.dumps({"ultracode": True})]
+        elif effort:
+            argv += ["--effort", effort]
+        if cloud_env:
+            if not cloud_env.startswith("ccpool_"):
+                return (
+                    "error",
+                    "Claude Cloud CLI --environment only accepts self-hosted ccpool_... IDs. "
+                    "Use the default Claude Cloud target for Anthropic-hosted environments.",
+                    None,
+                )
+            argv += ["--environment", cloud_env]
+        argv += ["--cloud", prompt]
+        stdin_text = None
+
     env = _rc._account_env("claude")
     code, stdout, stderr, cancelled = await _run_subproc(
-        argv, cwd=cwd, env=env, stdin_text=prompt, cancel=getattr(handle, "cancel", None)
+        argv, cwd=work, env=env, stdin_text=stdin_text, cancel=getattr(handle, "cancel", None)
     )
     if cancelled:
         return "cancelled", None, resume
     sid, url, err = _parse_claude_cloud_output(stdout, stderr)
     if code != 0 or err:
-        msg = err or (stderr or stdout).strip() or f"Claude Cloud failed (exit {code})."
+        msg = err or _strip_ansi(stderr or stdout).strip() or f"Claude Cloud failed (exit {code})."
         return "error", msg, resume
     final_sid = sid or resume or ""
     final_url = url or cloud_session_url("claude-cli", final_sid)
+    _persist_conversation(handle, final_sid)
     if resume:
         lines = [f"Sent your follow-up to **Claude Cloud** session `{final_sid}`."]
     else:
         lines = ["Started a **Claude Cloud** session."]
+        if cloud_repo:
+            lines.append(f"- Repository: `{cloud_repo}`")
         if final_sid:
             lines.append(f"- Session: `{final_sid}`")
     if final_url:
@@ -230,8 +364,9 @@ async def _run_claude_cloud_turn(
 
 def _parse_codex_exec_output(stdout: str, stderr: str) -> tuple[str, str]:
     """Extract ``(task_id, url)`` from ``codex cloud exec`` output."""
-    combined = f"{stdout}\n{stderr}".strip()
-    for line in combined.splitlines():
+    clean_out = _strip_ansi(stdout)
+    clean_err = _strip_ansi(stderr)
+    for line in clean_out.splitlines():
         text = line.strip()
         if text.startswith("{"):
             try:
@@ -244,21 +379,62 @@ def _parse_codex_exec_output(stdout: str, stderr: str) -> tuple[str, str]:
                 url = str(obj.get("url") or "").strip()
                 if tid or url:
                     return tid, url or cloud_session_url("codex-cli", tid)
+    combined = f"{clean_out}\n{clean_err}"
     url_m = _CODEX_URL_RE.search(combined)
-    id_m = _CODEX_TASK_RE.search(combined)
+    if url_m:
+        url = url_m.group(1).strip().rstrip(".,;:")
+        tid = url_m.group(2).strip()
+        return tid, url
+    # Only scan stdout (never stderr) for bare task IDs to avoid matching request UUIDs.
+    id_m = _CODEX_TASK_RE.search(clean_out)
     tid = id_m.group(1).strip() if id_m else ""
-    url = url_m.group(1).strip() if url_m else cloud_session_url("codex-cli", tid)
-    return tid, url
+    return tid, cloud_session_url("codex-cli", tid)
 
 
 def _classify_codex_status(text: str) -> str:
-    """Map ``codex cloud status`` output to ``ready | failed | pending``."""
-    low = text.lower()
-    if any(tok in low for tok in _CODEX_FAIL_TOKENS):
-        return "failed"
-    if any(tok in low for tok in _CODEX_READY_TOKENS):
+    """Map ``codex cloud status`` output to ``ready | applied | failed | pending``.
+
+    Matches only the leading bracketed status header (``[PENDING]``, ``[READY]``,
+    ``[APPLIED]``, ``[ERROR]``) so words like "error" or "ready" inside the
+    user's task title never misclassify the task.
+    """
+    clean = _strip_ansi(text).strip()
+    if not clean:
+        return "pending"
+    first_line = clean.splitlines()[0].strip()
+    m = _CODEX_HEADER_RE.match(first_line)
+    if m:
+        state_tag = m.group(1).upper()
+        if state_tag in ("ERROR", "FAILED", "CANCELLED", "CANCELED"):
+            return "failed"
+        if state_tag == "APPLIED":
+            return "applied"
+        if state_tag == "READY":
+            return "ready"
+        return "pending"
+    low = first_line.lower()
+    if low in ("ready", "completed", "complete", "succeeded", "done", "finished"):
         return "ready"
+    if low == "applied":
+        return "applied"
+    if low in ("error", "failed", "cancelled", "canceled"):
+        return "failed"
     return "pending"
+
+
+async def _sleep_cancellable(delay: float, cancel: asyncio.Event | None) -> bool:
+    """Sleep up to ``delay`` seconds; return ``True`` if cancelled."""
+    if cancel is None:
+        await asyncio.sleep(delay)
+        return False
+    if cancel.is_set():
+        return True
+    try:
+        await asyncio.wait_for(cancel.wait(), timeout=delay)
+        return True
+    except TimeoutError:
+        log.debug("codex cloud poll interval elapsed (%.1fs)", delay)
+        return False
 
 
 async def _poll_codex_task(
@@ -269,7 +445,12 @@ async def _poll_codex_task(
     env: dict[str, str],
     cancel: asyncio.Event | None,
 ) -> tuple[str, str, bool]:
-    """Poll ``codex cloud status <task_id>`` until terminal or cancelled."""
+    """Poll ``codex cloud status <task_id>`` until terminal or cancelled.
+
+    ``codex cloud status`` exits with code 1 whenever the task is not READY
+    (including PENDING, APPLIED and ERROR), so stdout is always parsed before
+    treating exit code 1 as a transport failure.
+    """
     deadline = asyncio.get_running_loop().time() + _POLL_LIMIT_S
     delay = _POLL_INITIAL_S
     last_output = ""
@@ -283,14 +464,17 @@ async def _poll_codex_task(
         )
         if cancelled:
             return "cancelled", last_output, True
-        last_output = (stdout or stderr).strip()
-        if code == 0:
-            state = _classify_codex_status(last_output)
-            if state in ("ready", "failed"):
+        raw_out = _strip_ansi(stdout).strip()
+        raw_err = _strip_ansi(stderr).strip()
+        last_output = raw_out or raw_err
+        if raw_out:
+            state = _classify_codex_status(raw_out)
+            if state in ("ready", "applied", "failed"):
                 return state, last_output, False
-        if cancel is not None and cancel.is_set():
+        elif code != 0 and raw_err and "not found" in raw_err.lower():
+            return "failed", raw_err, False
+        if await _sleep_cancellable(delay, cancel):
             return "cancelled", last_output, True
-        await asyncio.sleep(delay)
         delay = min(delay * 1.4, _POLL_MAX_S)
     return "pending", last_output, False
 
@@ -301,33 +485,67 @@ async def _run_codex_cloud_turn(
     prompt: str,
     cwd: Path,
     cloud_env: str,
+    cloud_repo: str = "",
+    cloud_branch: str = "",
 ) -> tuple[str, str | None, str | None]:
-    if not cloud_env:
-        return (
-            "error",
-            "Codex Cloud requires an environment ID. Open the machine menu under the "
-            "composer to choose or enter your Codex Cloud environment (chatgpt.com/codex).",
-            None,
-        )
+    work = _safe_cwd(cwd)
+    repo = (cloud_repo or "").strip() or await asyncio.to_thread(_detect_github_repo, work)
+    resolved_env = (cloud_env or "").strip()
+    env_label = ""
+    if not resolved_env:
+        resolution = await asyncio.to_thread(resolve_codex_environment, repo, work)
+        if resolution.env_id:
+            resolved_env = resolution.env_id
+            env_label = resolution.label
+        elif resolution.caas_only:
+            return (
+                "error",
+                "Your Codex Cloud account currently uses newer Codex Cloud environments that "
+                "the Codex CLI cannot target yet. Create or connect a compatible environment "
+                "at https://chatgpt.com/codex, then try again.",
+                None,
+            )
+        elif repo:
+            return (
+                "error",
+                f"No Codex Cloud environment is connected for `{repo}` yet. "
+                "Connect this repository at https://chatgpt.com/codex, then try again.",
+                None,
+            )
+        else:
+            return (
+                "error",
+                "No Codex Cloud environment was found for your account. "
+                "Connect a GitHub repository at https://chatgpt.com/codex, then try again.",
+                None,
+            )
+
     base = _rc.codex_argv_prefix()
-    branch = await asyncio.to_thread(_git_branch, cwd)
-    argv = [*base, "cloud", "exec", "--env", cloud_env]
+    branch = await asyncio.to_thread(_remote_cloud_branch, work, cloud_branch)
+    argv = [*base, "cloud", "exec", "--env", resolved_env]
     if branch:
         argv += ["--branch", branch]
-    argv.append(prompt)
+    # Pass prompt via stdin ("-") so prompts starting with "-" and long prompts
+    # on Windows never break CLI argument parsing.
+    argv.append("-")
     env = _rc._account_env("codex")
     cancel = getattr(handle, "cancel", None)
     code, stdout, stderr, cancelled = await _run_subproc(
-        argv, cwd=cwd, env=env, cancel=cancel, timeout_s=_EXEC_TIMEOUT_S
+        argv, cwd=work, env=env, stdin_text=prompt, cancel=cancel, timeout_s=_EXEC_TIMEOUT_S
     )
     if cancelled:
         return "cancelled", None, None
     if code != 0:
-        msg = (stderr or stdout).strip() or f"Codex Cloud failed (exit {code})."
+        msg = _strip_ansi(stderr or stdout).strip() or f"Codex Cloud failed (exit {code})."
         return "error", msg, None
     task_id, url = _parse_codex_exec_output(stdout, stderr)
+    if task_id:
+        _persist_conversation(handle, task_id)
     intro = [f"Submitted **Codex Cloud** task{f' `{task_id}`' if task_id else ''}."]
-    intro.append(f"- Environment: `{cloud_env}`")
+    if repo:
+        intro.append(f"- Repository: `{repo}`")
+    elif env_label:
+        intro.append(f"- Environment: `{env_label}`")
     if branch:
         intro.append(f"- Branch: `{branch}`")
     if url:
@@ -337,7 +555,7 @@ async def _run_codex_cloud_turn(
         return "done", None, None
 
     state, status_text, poll_cancelled = await _poll_codex_task(
-        base, task_id, cwd=cwd, env=env, cancel=cancel
+        base, task_id, cwd=work, env=env, cancel=cancel
     )
     if poll_cancelled:
         await _emit_text(
@@ -347,10 +565,10 @@ async def _run_codex_cloud_turn(
         return "cancelled", None, task_id
     if state == "failed":
         return "error", status_text or f"Codex Cloud task {task_id} failed.", task_id
-    if state == "ready":
+    if state in ("ready", "applied"):
         _, diff_out, _, _ = await _run_subproc(
             [*base, "cloud", "diff", task_id],
-            cwd=cwd,
+            cwd=work,
             env=env,
             cancel=cancel,
             timeout_s=_ACTION_TIMEOUT_S,
@@ -376,6 +594,72 @@ async def _run_codex_cloud_turn(
     return "done", None, task_id
 
 
+def _parse_devin_cloud_output(stdout: str, stderr: str) -> tuple[str, str]:
+    """Extract ``(session_id, url)`` from ``devin --cloud`` output."""
+    combined = _strip_ansi(f"{stdout}\n{stderr}")
+    url_m = _DEVIN_URL_RE.search(combined)
+    if url_m:
+        url = url_m.group(1).strip().rstrip(".,;:")
+        sid = url_m.group(2).strip()
+        return sid, url
+    id_m = _DEVIN_ID_RE.search(combined)
+    sid = id_m.group(1).strip() if id_m else ""
+    return sid, cloud_session_url("devin-cli", sid)
+
+
+async def _run_devin_cloud_turn(
+    handle: Any,
+    *,
+    prompt: str,
+    cwd: Path,
+    resume: str | None,
+    cloud_repo: str = "",
+) -> tuple[str, str | None, str | None]:
+    if os.name == "nt" and len(prompt) > _WIN_ARGV_MAX_CHARS:
+        return (
+            "error",
+            "This prompt is too long for Devin Cloud on Windows. "
+            "Shorten the message and try again.",
+            resume,
+        )
+    work = _safe_cwd(cwd)
+    if cloud_repo:
+        linked = await asyncio.to_thread(_linked_folder_for_repo, cloud_repo)
+        if linked is not None:
+            work = linked
+    argv = [*_rc.devin_argv_prefix(), "--cloud"]
+    if resume:
+        argv += ["-r", resume]
+    argv += ["-p", prompt]
+    env = _rc._registry_env("devin", _rc._account_env("devin"))
+    code, stdout, stderr, cancelled = await _run_subproc(
+        argv, cwd=work, env=env, cancel=getattr(handle, "cancel", None)
+    )
+    if cancelled:
+        return "cancelled", None, resume
+    sid, url = _parse_devin_cloud_output(stdout, stderr)
+    if code != 0:
+        msg = _strip_ansi(stderr or stdout).strip() or f"Devin Cloud failed (exit {code})."
+        return "error", msg, resume
+    final_sid = sid or resume or ""
+    final_url = url or cloud_session_url("devin-cli", final_sid)
+    _persist_conversation(handle, final_sid)
+    clean_out = _strip_ansi(stdout).strip()
+    lines = [
+        f"Sent your follow-up to **Devin Cloud** session `{final_sid}`."
+        if resume
+        else "Started a **Devin Cloud** session."
+    ]
+    if cloud_repo and not resume:
+        lines.append(f"- Repository: `{cloud_repo}`")
+    if final_url:
+        lines.append(f"- Web: [Open in Devin Cloud]({final_url})")
+    if clean_out and clean_out != final_url:
+        lines.append(f"\n{clean_out}")
+    await _emit_text(handle, "\n".join(lines))
+    return "done", None, final_sid or None
+
+
 async def run_async_cloud_turn(
     handle: Any,
     *,
@@ -386,8 +670,10 @@ async def run_async_cloud_turn(
     effort: str,
     resume: str | None,
     cloud_env: str,
+    cloud_repo: str = "",
+    cloud_branch: str = "",
 ) -> tuple[str, str | None, str | None]:
-    """Execute one turn against an async provider cloud CLI (Claude or Codex)."""
+    """Execute one turn against an async provider cloud CLI."""
     try:
         if runner == "claude-cli":
             return await _run_claude_cloud_turn(
@@ -398,6 +684,7 @@ async def run_async_cloud_turn(
                 effort=effort,
                 resume=resume,
                 cloud_env=cloud_env,
+                cloud_repo=cloud_repo,
             )
         if runner == "codex-cli":
             return await _run_codex_cloud_turn(
@@ -405,6 +692,16 @@ async def run_async_cloud_turn(
                 prompt=prompt,
                 cwd=cwd,
                 cloud_env=cloud_env,
+                cloud_repo=cloud_repo,
+                cloud_branch=cloud_branch,
+            )
+        if runner == "devin-cli":
+            return await _run_devin_cloud_turn(
+                handle,
+                prompt=prompt,
+                cwd=cwd,
+                resume=resume,
+                cloud_repo=cloud_repo,
             )
     except CliUnavailable as exc:
         log.warning("cloud turn unavailable for %s: %s", runner, exc)
@@ -415,7 +712,7 @@ async def run_async_cloud_turn(
 def _run_sync(argv: list[str], cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 — fixed argv, no shell
         argv,
-        cwd=str(cwd),
+        cwd=str(_safe_cwd(cwd)),
         env=env,
         capture_output=True,
         text=True,
@@ -440,8 +737,8 @@ def read_cloud_status(runner: str, vendor_session: str, cwd: Path) -> dict[str, 
             "status": "idle",
             "url": url,
             "summary": "",
-            "can_diff": bool(cap and cap.supports_diff and sid),
-            "can_apply": bool(cap and cap.supports_apply and sid),
+            "can_diff": False,
+            "can_apply": False,
         }
     if runner == "codex-cli":
         proc = _run_sync(
@@ -449,8 +746,17 @@ def read_cloud_status(runner: str, vendor_session: str, cwd: Path) -> dict[str, 
             cwd,
             _rc._account_env("codex"),
         )
-        summary = (proc.stdout or proc.stderr).strip()
-        state = _classify_codex_status(summary) if proc.returncode == 0 else "error"
+        raw_out = _strip_ansi(proc.stdout).strip()
+        raw_err = _strip_ansi(proc.stderr).strip()
+        summary = raw_out or raw_err
+        # ``codex cloud status`` exits 1 for PENDING, APPLIED and ERROR; only
+        # treat exit != 0 as an unknown error when stdout has no status header.
+        if raw_out:
+            state = _classify_codex_status(raw_out)
+        elif proc.returncode == 0:
+            state = "pending"
+        else:
+            state = "error"
         return {
             "runner": runner,
             "mode": cap.mode,
@@ -458,8 +764,8 @@ def read_cloud_status(runner: str, vendor_session: str, cwd: Path) -> dict[str, 
             "status": state,
             "url": url,
             "summary": summary,
-            "can_diff": cap.supports_diff,
-            "can_apply": cap.supports_apply,
+            "can_diff": bool(cap.supports_diff and state in ("ready", "applied")),
+            "can_apply": bool(cap.supports_apply and state == "ready"),
         }
     return {
         "runner": runner,
@@ -485,7 +791,9 @@ def read_cloud_diff(runner: str, vendor_session: str, cwd: Path) -> dict[str, An
         _rc._account_env("codex"),
     )
     if proc.returncode != 0:
-        raise RuntimeError((proc.stderr or proc.stdout).strip() or "Could not fetch cloud diff.")
+        raise RuntimeError(
+            _strip_ansi(proc.stderr or proc.stdout).strip() or "Could not fetch cloud diff."
+        )
     return {"task_id": sid, "diff": proc.stdout}
 
 
@@ -501,7 +809,7 @@ def apply_cloud_result(runner: str, vendor_session: str, cwd: Path) -> dict[str,
             cwd,
             _rc._account_env("codex"),
         )
-        output = (proc.stdout or proc.stderr).strip()
+        output = _strip_ansi(proc.stdout or proc.stderr).strip()
         if proc.returncode != 0:
             raise RuntimeError(output or "Could not apply Codex Cloud diff.")
         return {
@@ -512,11 +820,13 @@ def apply_cloud_result(runner: str, vendor_session: str, cwd: Path) -> dict[str,
             "command": f"codex cloud apply {sid}",
             "url": cloud_session_url(runner, sid),
         }
-    return {
-        "ok": True,
-        "applied": False,
-        "task_id": sid,
-        "output": "",
-        "command": f"claude --teleport {sid}",
-        "url": cloud_session_url(runner, sid),
-    }
+    if runner == "claude-cli":
+        return {
+            "ok": True,
+            "applied": False,
+            "task_id": sid,
+            "output": "",
+            "command": f"claude --teleport {sid}",
+            "url": cloud_session_url(runner, sid),
+        }
+    raise ValueError("Applying cloud changes is not supported for this thread.")

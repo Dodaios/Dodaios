@@ -246,11 +246,19 @@ def _apply_computer_patch(
             fields["computer_id"] = new_computer
             fields["vendor_session"] = ""
         return
-    from dodaios.agent_chat.runner_cli.cloud import is_cloud_target, supports_cloud
+    from dodaios.agent_chat.runner_cli.cloud import (
+        CLOUD_TARGET,
+        is_cloud_target,
+        supports_cloud,
+    )
 
-    if is_cloud_target(current.computer_id) and not supports_cloud(runner):
-        fields["computer_id"] = ""
-        fields["vendor_session"] = ""
+    if is_cloud_target(current.computer_id):
+        if not supports_cloud(runner):
+            fields["computer_id"] = ""
+            fields["vendor_session"] = ""
+        elif fields.get("provider") and fields["provider"] != current.provider:
+            fields["computer_id"] = CLOUD_TARGET
+            fields["vendor_session"] = ""
 
 
 @router.patch("/sessions/{session_id}")
@@ -294,9 +302,25 @@ async def patch_session(
             # A CLI keeps its conversations per folder: the old id cannot be
             # resumed from the new one.
             fields["vendor_session"] = ""
+    if body.cloud_repo is not None:
+        from dodaios.agent_chat.runner_cli.cloud import validate_cloud_repo
+
+        try:
+            clean_repo = validate_cloud_repo(body.cloud_repo)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if clean_repo != current.cloud_repo:
+            fields["cloud_repo"] = clean_repo
+            fields["vendor_session"] = ""
+    if body.cloud_branch is not None:
+        clean_branch = body.cloud_branch.strip()
+        if clean_branch != current.cloud_branch:
+            fields["cloud_branch"] = clean_branch
+    effective_account = fields.get("account_id", current.account_id)
     runner = _r.resolve_runner(
         fields.get("provider") or current.provider,
         surface=current.surface,
+        account_id=effective_account,
         runtime=str(getattr(current, "runtime", "") or ""),
     )
     _apply_computer_patch(svc, session_id, current, body.computer_id, runner, fields)

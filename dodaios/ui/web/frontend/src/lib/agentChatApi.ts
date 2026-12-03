@@ -166,6 +166,10 @@ export interface AgentChatSession {
   account_id?: string;
   /** A coding thread's placement: the computer its turns run on; empty = this one. */
   computer_id?: string;
+  /** GitHub repository slug (owner/repo) targeted in provider cloud mode. */
+  cloud_repo?: string;
+  /** Remote branch name targeted in provider cloud mode. */
+  cloud_branch?: string;
   vendor_session: string | null;
   created_ms: number;
   updated_ms: number;
@@ -568,6 +572,10 @@ export interface CreateSessionInput {
   surface?: AgentChatSurface;
   /** A coding thread's placement; empty or absent = this computer. */
   computer_id?: string;
+  /** GitHub repository slug (owner/repo) targeted in provider cloud mode. */
+  cloud_repo?: string;
+  /** Remote branch name targeted in provider cloud mode. */
+  cloud_branch?: string;
   /** Continue an existing Claude Code / Codex session (a uuid). */
   vendor_session?: string;
 }
@@ -586,7 +594,20 @@ export async function createAgentChatSession(input: CreateSessionInput): Promise
 }
 
 export type PatchSessionInput = Partial<
-  Pick<AgentChatSession, "title" | "provider" | "model" | "effort" | "speed" | "cwd" | "permission_mode" | "build_mode" | "computer_id">
+  Pick<
+    AgentChatSession,
+    | "title"
+    | "provider"
+    | "model"
+    | "effort"
+    | "speed"
+    | "cwd"
+    | "permission_mode"
+    | "build_mode"
+    | "computer_id"
+    | "cloud_repo"
+    | "cloud_branch"
+  >
 >;
 
 export async function patchAgentChatSession(

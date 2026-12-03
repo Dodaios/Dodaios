@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, ChevronDown, FolderPlus } from "lucide-react";
-import { prepareGit } from "@/lib/gitApi";
+import { fetchLinkedRepos, prepareGit } from "@/lib/gitApi";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { TimelineItem } from "@/components/agentchat/reduce";
@@ -306,6 +306,18 @@ export function ThreadView({ onScreen, column }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [openAgent, onScreen, agentPath]);
 
+  const currentComputerId = session?.computer_id ?? draft.computerId ?? "";
+  const currentIsCloud = isCloudTarget(currentComputerId);
+  const [linkedRepos, setLinkedRepos] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!currentIsCloud || !project) return;
+    const controller = new AbortController();
+    void fetchLinkedRepos(controller.signal)
+      .then((links) => { if (!controller.signal.aborted) setLinkedRepos(links); })
+      .catch(() => { /* best-effort */ });
+    return () => controller.abort();
+  }, [currentIsCloud, project?.id]);
+
   if (!project) {
     return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center" data-testid="thread-view-empty">
       <FolderPlus className="h-8 w-8 text-muted-foreground/70" />
@@ -327,21 +339,38 @@ export function ThreadView({ onScreen, column }: {
   // The CLI the thread runs, whose plan usage the bar shows. A thread placed on
   // another SSH computer spends that machine's login, which this one cannot read;
   // a provider-cloud thread still uses this computer's subscription.
-  const computerId = session?.computer_id ?? draft.computerId ?? "";
-  const isCloud = isCloudTarget(computerId);
+  const computerId = currentComputerId;
+  const isCloud = currentIsCloud;
   const isRemoteComputer = Boolean(computerId) && !isCloud;
   const providerId = session?.provider ?? draft.provider;
   const activeProvider = catalog?.providers.find((row) => row.id === providerId) ?? null;
   const platform = isRemoteComputer ? "" : activeProvider?.agent ?? "";
+  const cloudRepo = session?.cloud_repo ?? draft.cloudRepo ?? "";
+  const cloudBranch = session?.cloud_branch ?? draft.cloudBranch ?? "";
+  const effectiveCloudRepo = (cloudRepo || linkedRepos[project.id] || "").trim();
+  const handleProjectPick = (id: string) => {
+    void chatStore.getState().setDraft({ cloudRepo: "", cloudBranch: "" });
+    useIdeThreadsStore.getState().newThread(id);
+  };
   // The context ring: a Claude Code thread on this computer, whose CLI names its window.
   const contextSessionId = session && !computerId && activeSessionId === session.session_id
     && catalog?.providers.find((row) => row.id === session.provider)?.runner === "claude-cli" ? session.session_id : "";
 
   // The bar tucks under the composer card, so it must come right after it.
   const strip = <ThreadBranchBar folder={folder} project={project} projects={visible}
-    onProject={(id) => useIdeThreadsStore.getState().newThread(id)} onConnect={connectProject}
+    onProject={handleProjectPick} onConnect={connectProject}
     computerId={computerId} provider={activeProvider} platform={platform} contextSessionId={contextSessionId} context={timeline.context}
-    onComputer={(computerId) => void chatStore.getState().setDraft({ computerId })}
+    onComputer={(nextComputerId) => {
+      const nextCloud = isCloudTarget(nextComputerId);
+      void chatStore.getState().setDraft({
+        computerId: nextComputerId,
+        ...(nextCloud && !cloudRepo && linkedRepos[project.id] ? { cloudRepo: linkedRepos[project.id] } : {}),
+      });
+    }}
+    cloudRepo={effectiveCloudRepo}
+    onCloudRepo={(repo) => void chatStore.getState().setDraft({ cloudRepo: repo, cloudBranch: "" })}
+    cloudBranch={cloudBranch}
+    onCloudBranch={(branch) => void chatStore.getState().setDraft({ cloudBranch: branch })}
     draft={isDraft} checkout={checkout} onCheckout={setCheckout} base={base} onBase={setBase} locked={running} />;
 
   return <div className="relative flex h-full min-h-0 flex-col" data-testid="thread-view">
@@ -354,14 +383,14 @@ export function ThreadView({ onScreen, column }: {
           <button ref={projectAnchor} type="button" aria-haspopup="menu" aria-expanded={projectMenu} onClick={() => setProjectMenu(!projectMenu)}
             className="inline-flex items-center gap-1 rounded-md font-semibold text-foreground-strong hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             data-testid="thread-project-picker">
-            {project.name}<ChevronDown aria-hidden className="h-4 w-4 text-muted-foreground" />
+            {isCloud && effectiveCloudRepo ? effectiveCloudRepo : project.name}<ChevronDown aria-hidden className="h-4 w-4 text-muted-foreground" />
           </button>{buildAfter}
         </h2>
         <ThreadPopover anchor={projectAnchor} open={projectMenu} onClose={() => setProjectMenu(false)} label={t("ide_threads.projects")} width={260}>
           <div role="menu">
             {visible.map((entry) => <ThreadMenuItem key={entry.id} label={entry.name} selected={entry.id === project.id}
               hint={entry.id === project.id ? <Check className="h-3.5 w-3.5" /> : undefined}
-              onSelect={() => { setProjectMenu(false); useIdeThreadsStore.getState().newThread(entry.id); }} />)}
+              onSelect={() => { setProjectMenu(false); handleProjectPick(entry.id); }} />)}
             <ThreadMenuItem icon={<FolderPlus className="h-3.5 w-3.5" />} label={t("ide_threads.connect_another")} onSelect={() => { setProjectMenu(false); connectProject(); }} />
           </div>
         </ThreadPopover>
@@ -380,7 +409,7 @@ export function ThreadView({ onScreen, column }: {
         <div ref={composerBox} className="selection-text-only pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-[length:calc(100%-1.5rem)] to-transparent px-5 pb-4 pt-6">
           <div className="selection-text-only pointer-events-auto">
             {session && isCloud && activeProvider?.cloud && (
-              <ThreadCloudBar session={session} cloud={activeProvider.cloud} />
+              <ThreadCloudBar key={session.session_id} session={session} cloud={activeProvider.cloud} />
             )}
             <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}

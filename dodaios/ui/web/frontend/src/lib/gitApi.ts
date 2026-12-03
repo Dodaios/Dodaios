@@ -73,6 +73,7 @@ export interface GitRepoInfo {
   changes: GitChange[];
   suggested_branch: string;
   worktree_dir: string;
+  github_repo?: string;
 }
 
 /** What a workspace or agent should do with git before it starts. */
@@ -247,6 +248,24 @@ export interface GitHubClone {
 /** Bring `owner/name` onto this computer (or find the clone made earlier). Can take minutes. */
 export function cloneGitHubRepo(repo: string): Promise<GitHubClone> {
   return post<GitHubClone>("/github/clone", { repo });
+}
+
+export interface GitHubBranches {
+  connected: boolean;
+  repo: string;
+  default_branch: string;
+  branches: string[];
+  reason?: string;
+}
+
+/** Remote branches of `owner/name` on GitHub without requiring a local clone. */
+export async function fetchGitHubBranches(
+  repo: string,
+  signal?: AbortSignal,
+): Promise<GitHubBranches> {
+  const res = await fetch(`${BASE}/github/branches?repo=${encodeURIComponent(repo)}`, { signal });
+  if (!res.ok) throw await failure(res);
+  return (await res.json()) as GitHubBranches;
 }
 
 /** The plan that changes nothing: run in the folder as it is. */

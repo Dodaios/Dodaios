@@ -73,7 +73,9 @@ def fork_session(
     cwd: str | None = None,
     title: str = "",
 ) -> AgentChatSession:
-    """A new thread that carries ``source``'s picks, transcript and (where possible) conversation."""
+    """A new thread carrying ``source``'s picks, transcript and (when local) conversation."""
+    from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+
     copy = svc.store.create_session(
         provider=source.provider,
         model=source.model,
@@ -87,6 +89,9 @@ def fork_session(
         surface=source.surface,
         account_id=source.account_id,
         runtime=source.runtime,
+        computer_id=source.computer_id,
+        cloud_repo=source.cloud_repo,
+        cloud_branch=source.cloud_branch,
     )
     events = svc.store.list_events(source.session_id)
     # Only whole turns: a turn still running (or cut off) in the source would
@@ -103,7 +108,7 @@ def fork_session(
                 },
             )
     vendor = source.vendor_session or ""
-    if vendor and runner in FORKING_RUNNERS:
+    if vendor and runner in FORKING_RUNNERS and not is_cloud_target(source.computer_id):
         # An unforked source that is itself a pending fork forks its own source.
         _, pending = split_fork(vendor)
         marker = FORK_PREFIX + (pending or vendor)
