@@ -12,14 +12,14 @@
 <h1>Dodaios</h1>
 
 <!-- the promise: word for word everywhere (docs/positioning.md) -->
-<h3>One desktop assistant for every model and coding agent you already use.</h3>
+<h3>The open-source desktop app with a voice-controlled, self-improving AI agent.</h3>
 
 <p>
-  Dodaios solves the fragmentation of daily AI work across isolated chat, dictation, document, and coding-agent tools from different providers that know nothing about each other — bringing everything together locally in one open-source desktop app around a central, self-improving assistant that keeps track and directs your coding agents for you.
+  Speak the goal and Dodaios directs your coding agents, tools, and documents in one place. It notices what you repeat, sets its own learning goals, and improves itself through a judge it cannot edit.
 </p>
 
 <p>
-  Built for Windows, macOS and Linux. Talk or write to your assistant, run on the plans and keys you already pay for, and let it improve itself by measurement on your own work.
+  Built for Windows, macOS and Linux. Talk or write to your assistant, run on the plans and keys you already pay for, and inspect every measured change on your own work.
 </p>
 
 <p>
