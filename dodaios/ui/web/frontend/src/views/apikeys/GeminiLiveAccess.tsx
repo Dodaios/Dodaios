@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from "react";
+import { useId, useState, type ComponentProps } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RealtimeOptionsControl } from "@/components/RealtimeOptionsControl";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
@@ -18,6 +18,7 @@ const refusals = new Set(["missing_cli", "update_cli", "sign_in", "plan_required
 
 export function GeminiLiveAccess({ descriptor, onChanged }: ComponentProps<typeof ProviderCard>) {
   const t = useT();
+  const saveHintId = useId();
   const cache = useQueryClient();
   const restart = useRestartApp();
   const [draft, setDraft] = useState<Access | null>(null);
@@ -47,6 +48,11 @@ export function GeminiLiveAccess({ descriptor, onChanged }: ComponentProps<typeo
   const saved = Boolean(profile.data && !pending && descriptor.active);
   const subscription = mode === "subscription";
 
+  const saveBlocker = !profile.data
+    ? (profile.isError ? "google_live.load_error" : "live.loading")
+    : subscription && !supportsSubscription ? "settings_view.wake_word.restart_required"
+    : !subscription && !keyReady ? "custom_apis.errors.key_required" : null;
+
   async function save() {
     if (saving || !profile.data || (subscription && !supportsSubscription)) return;
     setSaving(true);
@@ -73,10 +79,11 @@ export function GeminiLiveAccess({ descriptor, onChanged }: ComponentProps<typeo
           {descriptor.label}
         </h2>
         {saved ? <span className="text-xs text-muted-foreground">{t("google_live.selected")}</span> : (
-          <Button size="sm" variant="outline" disabled={!profile.data || saving || (subscription ? !supportsSubscription : !keyReady)}
+          <Button size="sm" variant="outline" disabled={saving || Boolean(saveBlocker)} aria-describedby={saveBlocker ? saveHintId : undefined}
             onClick={() => void save()}>{t("google_live.save")}</Button>
         )}
       </div>
+      {!saved && saveBlocker && !profile.isError && <p id={saveHintId} role="status" className="text-xs text-muted-foreground">{t(saveBlocker)}</p>}
       <SettingsGroup>
         <SettingsRow title={t("providers_page.access_title")} control={
           <Segmented<Access> size="xs" testId="gemini-live-access" label={t("providers_page.access_title")}
@@ -105,7 +112,7 @@ export function GeminiLiveAccess({ descriptor, onChanged }: ComponentProps<typeo
       </SettingsGroup>
       {profile.isError && (
         <div role="alert" className="flex items-center gap-2 text-xs text-destructive">
-          <span>{t("google_live.load_error")}</span>
+          <span id={saveHintId}>{t("google_live.load_error")}</span>
           <Button size="sm" variant="ghost" className="h-auto px-2 py-0.5 text-xs"
             onClick={() => void profile.refetch()}>{t("apikeys_view.retry")}</Button>
         </div>
