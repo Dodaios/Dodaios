@@ -517,6 +517,9 @@ class World:
 
         mp.setattr("importlib.util.find_spec", find_spec)
         mp.setattr("os.getpid", lambda: 5151)
+        # Recorded observations were captured at 5.7.0; pin __version__ so release bumps
+        # do not break callers_record.json (DisplayVersion).
+        mp.setattr(importlib.import_module("dodaios"), "__version__", "5.7.0")
         frozen = importlib.import_module("dodaios.core.frozen")
         mp.setattr(frozen, "is_frozen", lambda: False)
         config = importlib.import_module("dodaios.core.config")
