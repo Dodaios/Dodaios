@@ -11699,6 +11699,7 @@
     "quiet_hint": "No notifications between these times.",
     "quiet_from": "From",
     "quiet_to": "Until",
+    "channels_title": "Chat approvals",
     "telegram_title": "Approvals in Telegram",
     "telegram_hint": "A waiting approval also reaches your Telegram chat, with Allow and Deny buttons.",
     "telegram_not_connected": "Connect Telegram under Plugins to use this.",

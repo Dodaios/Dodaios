@@ -11699,6 +11699,7 @@
     "quiet_hint": "在这段时间内不发送通知。",
     "quiet_from": "从",
     "quiet_to": "到",
+    "channels_title": "聊天审批",
     "telegram_title": "在 Telegram 中审批",
     "telegram_hint": "等待中的审批也会发送到你的 Telegram 聊天，并带有“允许”和“拒绝”按钮。",
     "telegram_not_connected": "请先在“插件”中连接 Telegram。",
