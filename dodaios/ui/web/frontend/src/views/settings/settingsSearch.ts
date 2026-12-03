@@ -17,18 +17,10 @@ const localeTree = (language: UiLanguage): LocaleTree => LOCALES[language] ?? ui
  */
 const SEARCH_GROUPS = [
   { id: "languages", keys: ["language", "languages_group_title"] },
-  { id: "app", keys: ["app_settings_group_title", "autostart", "appearance", "look", "background_agents"] },
-  { id: "system-prompt", keys: ["system_prompt"] },
-  { id: "agent-briefs", keys: ["agent_briefs"] },
-  { id: "approvals", keys: ["approvals"] },
-  { id: "node-live", keys: ["node_live"] },
-  { id: "self-build", keys: ["self_build"] },
+  { id: "app", keys: ["app_settings_group_title", "autostart", "appearance"] },
   { id: "wake-word", keys: ["wake_word"] },
   { id: "volume", keys: ["volume"] },
   { id: "audio-devices", keys: ["audio_devices"] },
-  { id: "music", keys: ["music", "music_group_title"] },
-  { id: "more", keys: ["rows.toasts_title", "rows.toasts_description"] },
-  { id: "overlay-taskbar", keys: ["overlay_style", "bar_size", "overlay_taskbar_group_title"] },
 ] as const;
 
 const SEARCH_PAGES = [
@@ -39,15 +31,9 @@ const SEARCH_PAGES = [
     id: "apikeys",
     keys: ["apikeys_view", "apikeys_voice", "apikeys_model", "apikeys_cu_model", "settings_view.jarvis_api", "settings_view.realtime_voice"],
   },
-  { id: "appshots", keys: ["appshots"] },
   { id: "shortcuts", keys: ["shortcuts_view", "settings_view.keybinds", "settings_view.quick_switch"] },
-  { id: "pets", keys: ["pets"] },
-  { id: "designs", keys: ["designs"] },
-  { id: "phone", keys: ["mobile.settings"] },
   { id: "notifications", keys: ["notify"] },
   { id: "trust", keys: ["trust"] },
-  { id: "costs", keys: ["costs_view"] },
-  { id: "feedback", keys: ["feedback"] },
 ] as const;
 
 export interface SettingsOptionMatch {
@@ -94,14 +80,7 @@ export function searchSettingsOptions(
   const settings = atPath(locale, "settings_view") as LocaleTree;
 
   return SEARCH_GROUPS.flatMap(({ id, keys }) => {
-    const navKey = `settings_view.nav.${id.replaceAll("-", "_")}`;
-    const rawLabel = translate(navKey);
-    const label =
-      rawLabel !== navKey
-        ? rawLabel
-        : id === "agent-briefs"
-          ? translate("settings_view.agent_briefs.title")
-          : rawLabel;
+    const label = translate(`settings_view.nav.${id.replaceAll("-", "_")}`);
     const matches = [
       ...matchingCopy(settings, keys, needle),
       ...(id === "languages" ? matchingCopy(locale, ["languages_view"], needle) : []),
