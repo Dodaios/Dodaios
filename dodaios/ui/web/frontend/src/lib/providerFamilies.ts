@@ -74,7 +74,7 @@ export function subscriptionStatusUrl(kind: SubscriptionKind): string {
  * also run on an API key; that mode is the key section's business, so it does
  * not count as "subscription connected" here.
  */
-export function subscriptionConnected(status: SubscriptionStatus | null | undefined): boolean {
+export function subscriptionConnected(status: { connected?: boolean; mode?: string | null } | null | undefined): boolean {
   return Boolean(status?.connected) && status?.mode !== "api_key";
 }
 

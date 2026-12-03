@@ -149,7 +149,7 @@ it("lists one row per provider, marks a signed-in one as ready and records a ski
   cliStatus["/api/claude/status"] = { installed: true, connected: true, mode: "subscription", user_email: "a@b.c" };
   const onb = fakeOnb({ current_step: "connect" });
   render(<SetupTour onb={onb} preview={false} onFinished={vi.fn()} />);
-  for (const id of ["claude", "openai", "google", "grok"]) await screen.findByTestId(`setup-sub-${id}`);
+  for (const id of ["claude", "openai", "google", "grok", "devin"]) await screen.findByTestId(`setup-sub-${id}`);
   await waitFor(() => expect(screen.getByTestId("setup-sub-claude").dataset.state).toBe("ready"));
   expect(screen.getByTestId("setup-sub-claude").textContent).toContain("a@b.c");
   // Something is connected: Continue moves on without a skip.
@@ -185,6 +185,16 @@ it("shows the install command when a subscription's app is missing", async () =>
   const install = await screen.findByTestId("setup-sub-openai-install");
   expect(install.textContent).toContain("npm i -g @openai/codex");
   expect(calls.some((c) => c.url === "/api/codex/login" && c.method === "POST")).toBe(true);
+});
+
+it("recognizes a newly available subscription before launching another login", async () => {
+  cliStatus["/api/codex/status"] = { installed: true, connected: true, mode: "api_key" };
+  render(<SetupTour onb={fakeOnb({ current_step: "connect" })} preview={false} onFinished={vi.fn()} />);
+  const connect = await screen.findByTestId("setup-sub-openai-connect");
+  cliStatus["/api/codex/status"] = { installed: true, connected: true, mode: "chatgpt" };
+  fireEvent.click(connect);
+  await waitFor(() => expect(screen.getByTestId("setup-sub-openai").dataset.state).toBe("ready"));
+  expect(calls.some((call) => call.url === "/api/codex/login")).toBe(false);
 });
 
 it("takes an API key right in the provider's row", async () => {
