@@ -48,16 +48,10 @@ async def get_cloud_environments(
     provider: str = Query(..., min_length=1),
     surface: SurfaceName = "agent",
     account_id: str = "",
-    cwd: str | None = None,
 ) -> dict[str, Any]:
     """List provider-cloud capability and discovered environments for ``provider``."""
     runner = _r.resolve_runner(provider, surface=surface, account_id=account_id)
-    folder = _r._folder_for(surface, cwd)
-    return await asyncio.to_thread(
-        list_cloud_environments,
-        runner,
-        Path(folder) if folder else None,
-    )
+    return await asyncio.to_thread(list_cloud_environments, runner)
 
 
 @router.get("/sessions/{session_id}/cloud/status", openapi_extra={"x-jarvis-readonly": True})
