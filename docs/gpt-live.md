@@ -31,6 +31,17 @@ control connection, or a primary WebSocket for server audio integrations.
 Browser/WebView capture owns echo cancellation; the voice engine does not mute
 the microphone merely because it is speaking.
 
+A call started on purpose (the call button, the call shortcut, the bar) plays
+a short local ringback while it connects; a wake-word call does not. The sound
+is `dodaios/assets/audio/outgoing-ringback.wav` (48 kHz mono). It starts after
+250 ms, repeats with a 0.9 s pause, and stops when the provider connection is
+up, on an error or on a hang-up. It follows the Sound effects switch, the
+speaker mute, the microphone mute and the voice volume. The ring never reaches
+the provider: on the native path the microphone chunks captured while it
+sounded are dropped (`RealtimeSessionRunner._contains_ringback`), and in the
+WebView the microphone gain is closed for each ring
+(`lib/outgoingRingback.ts`).
+
 Tool execution remains behind the supervisor gateway and ToolExecutor. The
 Responses adapter retains complete function calls, sends all required outputs
 and explicitly continues the response. Discovery keeps tools reachable beyond
@@ -71,6 +82,19 @@ Transcripts keep their original fragments and timestamps. The legacy archive
 stores one compatibility group at close, not a fabricated provider turn boundary.
 Voice duration updates are cumulative snapshots. Backend completion, generated
 speech and actual playback are separate states.
+
+A call belongs to one chat: the chat the page bound, else the lead's
+conversation. Its spoken turns are filed there as context for the next typed
+turn, marked with the call id (`voice_transcript`), and are not drawn as
+messages. When the call ends, `dodaios/agent_chat/voice_mirror.py` posts one
+recap card (a `call_recap` notice written by `agent_chat/call_recap.py`): what
+the caller wanted and what came of it, in the language most of the call was
+held in, at most 700 characters. If no model can write it, the card shows the
+first and the last line of the call. The card opens the full transcript in a
+window of its own (`view=call-transcript`). A message the assistant sends on
+purpose with `show_on_screen` appears in that chat as a `call_message`
+notice, and a coding agent's report that was ordered in the call and not
+spoken before the hang-up is posted there too (`core/call_reports.py`).
 
 ### Diagnosing gaps during speech
 
@@ -132,28 +156,59 @@ buttons open directly), `GeminiLiveAccess.tsx`
 access modes on the Gemini Live card:
 
 - **Access mode persistence and discovery.** `GET /api/voice/gemini/access`
-  reports `{mode, installed}` (`"api_key"` or `"subscription"`). Saving calls
-  `POST /api/providers/realtime/switch` with `gemini_access`, which validates
-  credentials or subscription entitlement and writes `[google].live_access`
-  together with `[brain.realtime].provider = "gemini-live"` through
+  reports `{mode, installed}` (`"api_key"` or `"subscription"`). A backend
+  that predates the route answers 404, for example when a rebuilt frontend is
+  served before the app restarted. The card then treats the mode as API key,
+  sends the switch without `gemini_access`, and offers a restart instead of
+  the subscription choice. Saving calls `POST /api/realtime/switch` with
+  `gemini_access`. In API-key mode the route checks the saved credential as
+  for every realtime provider and answers 409 without one. In subscription
+  mode it asks the official client for the plan
+  (`dodaios/ui/web/realtime_switch_access.py`) and returns the answer as
+  `access_status`; the choice is saved whatever the answer is, and the card
+  shows the reason. A subscription switch from another computer is refused
+  with 403 `local_only`, and `gemini_access` with another provider with 400.
+  The route writes `[google].live_access` (default `api_key`) together with
+  `[brain.realtime].provider = "gemini-live"` through
   `dodaios/core/google_access.py::set_google_live_access`.
 - **API key mode (`api_key`).** Calls run on `dodaios/plugins/realtime/gemini_live.py`
   using the saved Gemini API key, with model/voice selection and the provider
   test control shown directly on the card.
-- **Personal Google AI subscription mode (`subscription`).** Regular Dodaios
-  calls route through `dodaios/speech/google_subscription_call.py::run_subscription_call`
-  and drive the sandboxed official `agy` client via
-  `dodaios/live/antigravity_handoff.py::run_voice_client`. Dodaios tools are
-  bridged into the local voice session over a loopback MCP server
-  (`dodaios/core/loopback_mcp.py`, `dodaios/speech/google_voice_tools.py`). The
-  direct handoff route `WS /api/voice/antigravity/call`
+- **Personal Google AI subscription mode (`subscription`).**
+  `RealtimeSessionRunner.run` hands the call to
+  `dodaios/speech/google_subscription_call.py::run_subscription_call`, which
+  drives the sandboxed official `agy` client through
+  `dodaios/live/antigravity_handoff.py::run_voice_client`. The client owns the
+  microphone and the speaker, and the wake stream is released before the
+  hand-over. The model list above applies to API-key mode; here the client
+  chooses the model and the call reports `Gemini Live`. Mute, hold and speaker
+  volume are passed on to the client.
+  - **No other provider takes the call.** While this mode is selected,
+    `dodaios/realtime/factory.py` offers no realtime provider: there is no
+    fallback to an API key, no browser-held call over `/ws/audio` and no phone
+    call. `POST /api/voice/call` from another computer answers 403
+    `google-voice-local-only`. A refusal (`missing_cli`, `update_cli`,
+    `plan_required`, `quota_exhausted`, `audio_unavailable` and the like) is
+    reported as the start error with its `google_voice.*` sentence.
+  - **Tools.** Dodaios tools reach the client over a loopback MCP server
+    (`dodaios/core/loopback_mcp.py`, `dodaios/speech/google_voice_tools.py`)
+    for this call only. Here `toolPermission` is `request-review`: the
+    read-only tools and `get_call_context` are allowed without a prompt, and
+    the client's own `command(*)` and `write_file(*)` are denied. The
+    computer-use vehicles are not offered. An action that needs approval asks
+    in the Dodaios window (`interactive_approval_ref`), never by a spoken yes.
+  - **Test.** The provider test checks the plan only
+    (`_test_google_subscription` in `dodaios/brain/provider_test.py`). It
+    opens no voice and makes no API-key probe.
+- **Direct handoff route.** `WS /api/voice/antigravity/call`
   (`dodaios/ui/web/voice_call_routes.py` →
-  `dodaios/ui/web/antigravity_voice.py::antigravity_voice_call`) remains
-  available with the same isolation guarantees:
+  `dodaios/ui/web/antigravity_voice.py::antigravity_voice_call`) still exists,
+  without Dodaios tools and with the stricter settings below. No page opens it
+  since the handoff card was removed;
+  `tests/unit/ui_web/test_antigravity_voice_routes.py` covers it.
   - **Local and single-call only.** The WebSocket route requires valid UI
-    credentials (existing session cookie, or a one-time WebSocket ticket retry
-    on `4401` when WebKit omits cookies), refuses non-loopback requests
-    (`local_only`), and allows one active handoff at a time via
+    credentials and closes with `4401` without them, refuses non-loopback
+    requests (`local_only`), and allows one active handoff at a time via
     `app.state.antigravity_voice_lock` (`busy`).
   - **Sandboxed official client without API/Cloud billing.** The backend
     locates `agy` (`agy.exe` / `agy` on `PATH`, `%LOCALAPPDATA%\agy\bin`, or
@@ -199,6 +254,16 @@ text goes out as the first start message with the `developer` role. The brief
 and the history share the limit (`core/live_limits.py`). The reasoning model
 that carries out actions receives more history. Older parts are found with `memory-search`. The log line "Live call starts with N
 earlier messages" gives the amount, never the words.
+
+Memory follows the call. A native session sends the standing memory (the
+remember rule and the learned notes) when it opens and again after a
+reconnect. When the person has spoken, it looks up the memories that match
+what they said (`recall_memory` in `live/identity.py`) and updates the
+session's instructions when the memory text changed. The subscription route
+adds the same matching memories to the instructions of the model that carries
+out an action; an event of the app itself looks nothing up. The lookup is
+local and has 150 ms; past that the reply starts without it, and the log says
+so.
 
 Live sessions keep replies in the speaker's language (`dodaios/live/session.py`,
 `dodaios/live/subscription.py`, `dodaios/live/native.py`): finalized user
