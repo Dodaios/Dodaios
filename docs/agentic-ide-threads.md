@@ -219,7 +219,9 @@ news since it was last opened.
   CLI's own line points to `/resume`, which a thread does not have).
 - **Under the composer:** a strip that says where the agent works — the
   current checkout or a fresh git worktree for a new thread — and on which
-  branch (the base of the worktree, or the branch to switch the checkout to).
+  branch (the base of the worktree, or the branch to switch the checkout to),
+  plus the machine picker (`ThreadMachineChip.tsx`) for targeting this
+  computer, a paired SSH computer, or the active runner's subscription cloud.
 - **Caption buttons:** at the right end of the window caption, beside the
   window buttons. In threads there are two: the terminal drawer, then the side
   panel. The grid has only the side panel button, since its panes are
@@ -273,6 +275,41 @@ news since it was last opened.
   "Show older" lists the rest. A switch picks the project in view or all
   projects. GitHub is not asked again about a resting thread whose pull
   requests are finished.
+
+### Cloud execution in the machine picker
+
+Coding-agent runners that ship a subscription-backed cloud execution mode can
+be targeted directly from the thread machine picker (`ThreadMachineChip.tsx`).
+When a cloud target is selected, `Session.computer_id` stores `"cloud"`
+(`CLOUD_TARGET`) or `"cloud:<env>"` (`CLOUD_PREFIX`), where `<env>` is an
+environment or project identifier validated against
+`^[A-Za-z0-9._:/@-]{1,160}$`.
+
+Capabilities are declared in one shared table in
+`dodaios/agent_chat/runner_cli/cloud.py` (`RUNNER_CLOUD` and
+`cloud_capability()`) and exposed via `GET /api/agent-chat/catalog`; routes and
+frontend views gate strictly on `cloud_capability()` rather than hardcoding
+runner names:
+
+| Runner | Mode | Environment / project ID | CLI execution (`cloud_runner.py` / `drive.py`) |
+|---|---|---|---|
+| `agy-cli` | `stream` | Optional (`--project <id>`) | `agy --remote-agent --output-format stream-json`, resumed via `--conversation` |
+| `claude-cli` | `session` | Optional | `claude -p --output-format json --cloud [session_id]` (`stream-json` is unsupported with `--cloud`); supports local apply/teleport and portal links |
+| `codex-cli` | `task` | Required (`--env <env_id>`) | Discovers environments via `codex cloud list --json --limit 20`, submits via `codex cloud exec --env <env_id>`, inspects/applies via `codex cloud status\|diff\|apply` |
+
+All other CLI runners and ACP runtimes report `cloud_capability() -> None` and
+omit cloud targets from the picker.
+
+For async cloud threads (`mode` `"session"` or `"task"`), `ThreadCloudBar.tsx`
+renders a compact action bar above the composer to open the session in the
+provider portal, refresh status, inspect a unified diff (where `supports_diff`
+is true), and apply the finished result locally or copy the CLI teleport
+command. The backing routes live in `dodaios/ui/web/agent_chat_routes/cloud.py`:
+
+- `GET /api/agent-chat/cloud/environments?provider=...&surface=...&account_id=...`
+- `GET /api/agent-chat/sessions/{session_id}/cloud/status`
+- `GET /api/agent-chat/sessions/{session_id}/cloud/diff`
+- `POST /api/agent-chat/sessions/{session_id}/cloud/apply`
 
 ## Questions, approvals and plans
 

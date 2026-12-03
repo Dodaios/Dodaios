@@ -8,7 +8,7 @@ order: 2
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-03
 phase: "-"
 audience: end-user
 tags: [voice, microphone, wake-word, speech-recognition, realtime, language]
@@ -88,7 +88,7 @@ separate speech-to-text, Brain, and text-to-speech chain for calls.
 |---|---|---|
 | **OpenAI GPT-Live** | An OpenAI API key | Has its own voice, thinking model, and instructions settings on the same tab |
 | **OpenAI GPT-Live (ChatGPT subscription)** | A ChatGPT sign-in | Experimental; uses the subscription's access and limits and never switches to an API key on its own |
-| **Gemini Live** | A Gemini API key | |
+| **Gemini Live** | A Gemini API key or a personal Google AI subscription | Uses `gemini-4-live` by default (`gemini-3.8-live` also available); choose API key or subscription on the card |
 | **Vertex AI Live** | A Vertex AI key | |
 | **xAI Grok Live** | The xAI API key, the same key as the xAI Grok Brain and xAI Text to Speech | Models `grok-voice-latest` (default) and `grok-voice-3.0`; voices such as Eve (default), Ara, Leo, Rex, and Sal; billed per minute on your xAI account |
 | **Local voice** | No account | Experimental cards that run the call on this computer or on a local server you set up |

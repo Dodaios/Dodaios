@@ -43,6 +43,25 @@ and already-started work can finish after speech closes. Subscription tasks use
 the same gateway with a scoped tool grant; unsupported isolation is reported
 instead of silently using another account.
 
+### Gemini tool schema restrictions
+
+Gemini accepts `enum` only on `type: "string"` nodes with string members.
+Passing an integer or numeric enum (such as the clip tool's `fps` values
+`24, 30, 60`) fails the entire `GenerateContentConfig`, and stringifying
+members on a numeric type is rejected by the API (`enum: only allowed for
+STRING type`). Both `dodaios/plugins/brain/gemini.py` (`_sanitize_for_gemini`
+and `_gemini_enum`) and `dodaios/plugins/realtime/gemini_live.py`
+(`_sanitize_schema_for_gemini` and `_string_only_enum`) rewrite tool parameter
+schemas at the adapter boundary:
+
+- String enums retain `enum` with stringified members.
+- Non-string enums (integer, number, boolean) keep their JSON type and move the
+  allowed values into `description` (`One of: ...`) so the model still sees
+  them while the tool receives the expected typed value.
+- An untyped enum infers its type from its members in the brain adapter (or
+  defaults to `string` in the Live adapter), and a `null` member becomes
+  `nullable: true`.
+
 An explicit task cancellation invalidates queued calls and pending approvals.
 The next user request gets a new cancellation token, while interrupted work
 retains its cancelled token. Scheduled turns keep their starting agent selection
@@ -99,34 +118,58 @@ capture lives in `dodaios/live/playback_marker.py` on the backend and
 `dodaios/ui/web/frontend/src/lib/livePlaybackMarker.ts`, `pcm-worklet.ts`,
 `realtimeAudio.ts`, and `browserSpeechFallback.ts` in the WebView.
 
-## Personal Google subscription voice handoff
+## Gemini Live defaults and access modes
 
-For a personal Google AI subscription, **API Keys & Providers → Live calls**
-offers a local voice handoff (`AntigravityVoiceHandoff.tsx`) over
-`WS /api/voice/antigravity/call` (`dodaios/ui/web/voice_call_routes.py` →
-`dodaios/ui/web/antigravity_voice.py::antigravity_voice_call`), driven by
-`dodaios/live/antigravity_handoff.py::run_voice_client`. This replaces the
-reverted external Google account voice terminal.
+Gemini Live (`gemini-live`) defaults to `gemini-4-live` (`_MODEL` in
+`dodaios/plugins/realtime/gemini_live.py`). Its curated catalog in
+`dodaios/brain/model_catalog.py` (`REALTIME_MODELS["gemini-live"]`) lists only
+the two flagship Live models — `gemini-4-live` (default) and `gemini-3.8-live`
+— omitting legacy 3.1/2.5/2.0 previews and translation-only variants.
 
-- **Local and single-call only.** The WebSocket route requires valid UI
-  credentials (existing session cookie, or a one-time WebSocket ticket retry on
-  `4401` when WebKit omits cookies), refuses non-loopback requests
-  (`local_only`), and allows one active handoff at a time via
-  `app.state.antigravity_voice_lock` (`busy`).
-- **Sandboxed official client without API/Cloud billing.** The backend locates
-  the official `agy` client (`agy.exe` / `agy` on `PATH`, `%LOCALAPPDATA%\agy\bin`,
-  or `~/.local/bin`) and spawns it in an isolated temporary workspace with
-  `--sandbox`, an OS-only environment (`_client_env()`, stripping provider keys,
-  Cloud project selectors, and alternate endpoints while keeping optional
-  loopback `ANTIGRAVITY_MIC`), and a generated `session-settings.json`
-  (`useG1Credits: false`, `modelProvider: ""`, `agentMode: "plan"`,
-  `toolPermission: "strict"`, `allowNonWorkspaceAccess: false`).
-- **Entitlement gate and lifetime.** Voice (`/voice live`) is started only
-  after the client's `statusLine` snapshot reports an eligible personal plan
-  (`Plus`, `Pro`, or `Ultra`) with remaining `gemini-weekly` and `gemini-5h`
-  quota; snapshot files are deleted before opening the microphone. Audio stays
-  in the official client, and closing the tab or WebSocket tears down the PTY
-  child process.
+Under **API Keys & Providers → Live calls** (which the call-window settings
+buttons open directly), `GeminiLiveAccess.tsx`
+(`dodaios/ui/web/frontend/src/views/apikeys/GeminiLiveAccess.tsx`) groups both
+access modes on the Gemini Live card:
+
+- **Access mode persistence and discovery.** `GET /api/voice/gemini/access`
+  reports `{mode, installed}` (`"api_key"` or `"subscription"`). Saving calls
+  `POST /api/providers/realtime/switch` with `gemini_access`, which validates
+  credentials or subscription entitlement and writes `[google].live_access`
+  together with `[brain.realtime].provider = "gemini-live"` through
+  `dodaios/core/google_access.py::set_google_live_access`.
+- **API key mode (`api_key`).** Calls run on `dodaios/plugins/realtime/gemini_live.py`
+  using the saved Gemini API key, with model/voice selection and the provider
+  test control shown directly on the card.
+- **Personal Google AI subscription mode (`subscription`).** Regular Dodaios
+  calls route through `dodaios/speech/google_subscription_call.py::run_subscription_call`
+  and drive the sandboxed official `agy` client via
+  `dodaios/live/antigravity_handoff.py::run_voice_client`. Dodaios tools are
+  bridged into the local voice session over a loopback MCP server
+  (`dodaios/core/loopback_mcp.py`, `dodaios/speech/google_voice_tools.py`). The
+  direct handoff route `WS /api/voice/antigravity/call`
+  (`dodaios/ui/web/voice_call_routes.py` →
+  `dodaios/ui/web/antigravity_voice.py::antigravity_voice_call`) remains
+  available with the same isolation guarantees:
+  - **Local and single-call only.** The WebSocket route requires valid UI
+    credentials (existing session cookie, or a one-time WebSocket ticket retry
+    on `4401` when WebKit omits cookies), refuses non-loopback requests
+    (`local_only`), and allows one active handoff at a time via
+    `app.state.antigravity_voice_lock` (`busy`).
+  - **Sandboxed official client without API/Cloud billing.** The backend
+    locates `agy` (`agy.exe` / `agy` on `PATH`, `%LOCALAPPDATA%\agy\bin`, or
+    `~/.local/bin`) and spawns it in an isolated temporary workspace with
+    `--sandbox`, an OS-only environment (`_client_env()`, stripping provider
+    keys, Cloud project selectors, and alternate endpoints while keeping
+    optional loopback `ANTIGRAVITY_MIC`), and a generated
+    `session-settings.json` (`useG1Credits: false`, `modelProvider: ""`,
+    `agentMode: "plan"`, `toolPermission: "strict"`,
+    `allowNonWorkspaceAccess: false`).
+  - **Entitlement gate and lifetime.** Voice (`/voice live`) starts only after
+    the client's `statusLine` snapshot reports an eligible personal plan
+    (`Plus`, `Pro`, or `Ultra`) with remaining `gemini-weekly` and `gemini-5h`
+    quota; snapshot files are deleted before opening the microphone. Audio
+    stays in the official client, and closing the tab or WebSocket tears down
+    the PTY child process.
 
 ## WebRTC wire limits
 
@@ -154,9 +197,14 @@ kept only its first 800 characters, which left a call with the oldest lines
 only. That route also accepts `instructions` without following them, so the same
 text goes out as the first start message with the `developer` role. The brief
 and the history share the limit (`core/live_limits.py`). The reasoning model
-that carries out actions receives more history. Older
-parts are found with `memory-search`. The log line "Live call starts with N
+that carries out actions receives more history. Older parts are found with `memory-search`. The log line "Live call starts with N
 earlier messages" gives the amount, never the words.
+
+Live sessions keep replies in the speaker's language (`dodaios/live/session.py`,
+`dodaios/live/subscription.py`, `dodaios/live/native.py`): finalized user
+captions carry the conversation language across progress cues, tool rounds, and
+spoken reports, explicit language choices are preserved, and a mismatched
+delegated answer is translated once without granting tools or repeating work.
 
 ## Start failures
 
@@ -220,7 +268,7 @@ These probes do not replace long-call or native-device qualification.
 Run `python scripts/verify_gpt_live.py --run-live` for the opt-in OpenAI synthetic
 probe. The test uses configured credentials and incurs normal API usage; it
 captures neither microphone nor screen data. Gemini is selectable with
-`--provider gemini --model gemini-3.1-flash-live-preview`.
+`--provider gemini --model gemini-4-live`.
 Add `--reconnect` to verify recovery after a forced connection loss.
 
 The architecture decision and remaining acceptance requirements are recorded in
