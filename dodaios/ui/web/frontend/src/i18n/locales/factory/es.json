@@ -228,6 +228,22 @@
     "fallback": {
       "title": "La Fábrica necesita gráficos 3D",
       "body": "Este equipo o esta ventana no tiene gráficos 3D ahora mismo. Tus pedidos siguen en el terminal de mano y desde allí puedes responder a los agentes."
+    },
+    "campus": {
+      "overview": "Campus",
+      "tactical": "Táctica",
+      "walk": "Recorrido",
+      "day": "Día",
+      "night": "Noche",
+      "hint": "Arrastra para orbitar · Shift+arrastrar o W A S D para mover · Rueda para zoom · 1–6 distritos · N día/noche · V cámara · Tab consola",
+      "district": {
+        "spire": "Torre de mando",
+        "studio": "Estudio de planos",
+        "foundry": "Forja de código",
+        "swarm": "Hangar de enjambre",
+        "arena": "Arena de pruebas",
+        "dock": "Muelle de entrega"
+      }
     }
   }
 }
