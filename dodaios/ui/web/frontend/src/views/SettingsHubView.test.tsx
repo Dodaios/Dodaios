@@ -99,9 +99,11 @@ const SettingsHubView = () => <HubView />;
 const NAV_IDS = [
   "profile",
   "notifications",
+  "costs",
   "shortcuts",
   "apikeys",
   "agent-instructions",
+  "pets",
   "trust",
 ] as const;
 
@@ -175,9 +177,7 @@ describe("SettingsHubView header and navigation", () => {
       "designs",
       "computers",
       "phone",
-      "costs",
       "appshots",
-      "pets",
       "feedback",
       "page-behavior",
       "link-memory",

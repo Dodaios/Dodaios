@@ -16,8 +16,12 @@ describe("searchSettingsOptions", () => {
   });
 
   it("finds a field in another visible Settings page", () => {
-    const matches = searchSettingsPages("en", "Quiet hours", translate);
-    expect(matches.some((match) => match.id === "notifications")).toBe(true);
+    const notifyMatches = searchSettingsPages("en", "Quiet hours", translate);
+    expect(notifyMatches.some((match) => match.id === "notifications")).toBe(true);
+    const costMatches = searchSettingsPages("en", "Spend", translate);
+    expect(costMatches.some((match) => match.id === "costs")).toBe(true);
+    const petMatches = searchSettingsPages("en", "Create pet", translate);
+    expect(petMatches.some((match) => match.id === "pets")).toBe(true);
   });
 
   it("does not return settings removed from the simplified UI", () => {

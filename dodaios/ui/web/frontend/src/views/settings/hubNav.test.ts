@@ -11,9 +11,11 @@ import { HUB_GROUPS, HUB_PAGES, PAGE_ENTRIES, entryKey, pageForTarget, resolveHu
 const LISTED_TABS = [
   "profile",
   "notifications",
+  "costs",
   "shortcuts",
   "apikeys",
   "agent-instructions",
+  "pets",
   "trust",
 ];
 
@@ -21,11 +23,9 @@ const LISTED_TABS = [
 const UNLISTED_IDS = [
   "socials",
   "appshots",
-  "pets",
   "designs",
   "computers",
   "phone",
-  "costs",
   "feedback",
 ];
 
