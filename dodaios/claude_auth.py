@@ -341,6 +341,20 @@ def claude_cli_argv_prefix(binary: str) -> list[str]:
             # Path.is_file() answers False for an unreadable path; nothing is swallowed.
             if (native / name).is_file():
                 return [str(native / name)]
+        # An interrupted self-update can leave ``bin`` without the program
+        # (the old exe renamed to ``claude.exe.old.<ts>``) while the platform
+        # package npm installed beside it still holds the same binary — nested
+        # under the package or hoisted to the install's own node_modules.
+        roots = (
+            native.parent / "node_modules" / "@anthropic-ai",
+            path.resolve().parent / "node_modules" / "@anthropic-ai",
+        )
+        for name in ("claude.exe", "claude"):
+            for vendor in roots:
+                # is_file() answers False for an unreadable path; nothing is swallowed.
+                for candidate in sorted(vendor.glob(f"claude-code-*/{name}")):
+                    if candidate.is_file():
+                        return [str(candidate)]
     node = shutil.which("node") or shutil.which("node.exe")
     if node:
         cli_dir = path.resolve().parent

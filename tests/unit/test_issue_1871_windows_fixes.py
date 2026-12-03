@@ -54,6 +54,30 @@ def test_claude_prefix_prefers_the_native_program_behind_the_shim(tmp_path: Path
     assert claude_auth.claude_cli_argv_prefix(str(shim)) == [str(native)]
 
 
+def test_claude_prefix_finds_the_platform_package_when_bin_lost_its_exe(
+    tmp_path: Path,
+) -> None:
+    """An interrupted self-update renames ``bin/claude.exe`` to ``.old.<ts>``;
+    the platform package npm installed inside ``claude-code`` still has it."""
+    from dodaios import claude_auth
+
+    package = tmp_path / "node_modules" / "@anthropic-ai" / "claude-code"
+    (package / "bin").mkdir(parents=True)
+    (package / "bin" / "claude.exe.old.1793747261993").write_text("", encoding="utf-8")
+    platform_pkg = (
+        package
+        / "node_modules"
+        / "@anthropic-ai"
+        / "claude-code-win32-x64"
+    )
+    platform_pkg.mkdir(parents=True)
+    native = platform_pkg / "claude.exe"
+    native.write_text("", encoding="utf-8")
+    shim = tmp_path / "claude.cmd"
+    shim.write_text("@echo off", encoding="utf-8")
+    assert claude_auth.claude_cli_argv_prefix(str(shim)) == [str(native)]
+
+
 # --------------------------------------------- 3: vault_guard in a frozen build
 
 
