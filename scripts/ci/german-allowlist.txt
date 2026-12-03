@@ -509,3 +509,7 @@ tests/unit/life_admin/*
 # --- Model-text snapshots: verbatim copies of tool schemas whose examples are German on purpose ---
 tests/snapshots/model_texts/lead_tool_descriptions.txt
 tests/snapshots/model_texts/lead_tool_schemas.txt
+
+# --- Node yardstick (2026-12-03): requests the way a person asks the assistant for a node,
+#     half of them German on purpose (the builds are judged in the language asked) ---
+tests/fixtures/node_quality/requests.json
