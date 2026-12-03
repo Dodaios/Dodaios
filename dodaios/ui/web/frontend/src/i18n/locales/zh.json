@@ -11899,7 +11899,7 @@
     "connect_detail": "连接 {service} 后即可继续。",
     "connect_action": "连接",
     "reconnect_title": "{who} 已断开连接",
-    "reconnect_detail": "登录已过期。重新连接后即可继续使用 {who}。",
+    "reconnect_detail": "请重新登录以继续使用 {who}。",
     "reconnect_action": "重新连接",
     "plugin_error_title": "{who} 报告了一个问题",
     "plugin_error_detail": "打开插件页面，查看 {who} 出了什么问题。",

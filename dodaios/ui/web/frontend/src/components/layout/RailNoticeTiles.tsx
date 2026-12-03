@@ -26,6 +26,7 @@ import { submitAgentChatCredential } from "@/lib/agentChatApi";
 import { requestPluginFocus } from "@/lib/customConnector";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
+import { BrandTile } from "@/views/plugins/pluginMarks";
 
 import {
   NOTICE_GAP_PX, NOTICE_TILE_PX, NOTICES_SHOWN, noticePlaces, type NoticeAsk,
@@ -131,6 +132,9 @@ function ServiceMark({ name, size }: { name: string; size: number }) {
 /** Who the notice is about: a logo kept in its own colours, a face, or a plain sign. */
 function SubjectMark({ notice, size }: { notice: RailNotice; size: number }) {
   const { mark, subject } = notice;
+  if (mark.type === "plugin" && mark.artwork) {
+    return <BrandTile plugin={{ id: mark.id, name: subject, ...mark.artwork }} size="sm" />;
+  }
   if (mark.type === "plugin" || mark.type === "tool") {
     return <ToolChoiceIcon row={serviceIconRow(mark.type === "tool" ? "cli" : "plugin", mark.id, subject)} size={size} />;
   }
@@ -385,7 +389,7 @@ function NoticeTile({ notice, onMenu }: { notice: RailNotice; onMenu: OpenMenu }
           close();
           onMenu(menuAt(event, notice, go));
         }} data-ask={notice.ask} data-tone={notice.tone} data-key={notice.key}
-        aria-busy={busy || undefined} aria-label={[notice.title, note ?? notice.detail, notice.action].filter(Boolean).join(" · ")}
+        aria-busy={busy || undefined} aria-label={[notice.title, note ?? notice.detail, !busy && notice.action].filter(Boolean).join(" · ")}
         className={TILE}>
         <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-lg">
           <SubjectMark notice={notice} size={18} />
