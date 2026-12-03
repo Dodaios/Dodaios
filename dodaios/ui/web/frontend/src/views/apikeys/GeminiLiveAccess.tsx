@@ -16,7 +16,7 @@ const queryKey = ["gemini-live-access"] as const;
 const refusals = new Set(["missing_cli", "update_cli", "sign_in", "plan_required",
   "quota_exhausted", "unavailable", "local_only", "audio_unavailable", "busy"]);
 
-export function GeminiLiveAccess({ descriptor, onChanged }: ComponentProps<typeof ProviderCard>) {
+export function GeminiLiveAccess({ descriptor, onChanged, preferConnectedSubscription }: ComponentProps<typeof ProviderCard> & { preferConnectedSubscription?: boolean }) {
   const t = useT();
   const cache = useQueryClient();
   const restart = useRestartApp();
@@ -40,10 +40,11 @@ export function GeminiLiveAccess({ descriptor, onChanged }: ComponentProps<typeo
     retry: false,
   });
   const supportsSubscription = profile.data?.supportsSubscription !== false;
-  const mode = draft ?? profile.data?.mode ?? "api_key";
-  const pending = draft !== null && draft !== profile.data?.mode;
   const keyReady = descriptor.secret_keys.some((k) =>
     descriptor.secrets_effective?.[k] || descriptor.secrets_set?.[k]) || descriptor.configured;
+  const suggestSubscription = preferConnectedSubscription && supportsSubscription && !keyReady && !descriptor.active;
+  const mode = draft ?? (suggestSubscription ? "subscription" : profile.data?.mode ?? "api_key");
+  const pending = mode !== profile.data?.mode;
   const saved = Boolean(profile.data && !pending && descriptor.active);
   const subscription = mode === "subscription";
 

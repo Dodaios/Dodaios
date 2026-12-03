@@ -95,7 +95,8 @@ const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slic
  * tools — the Voice tab of the API Keys page, in the page's compact row
  * grammar.
  */
-export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyField }: {
+export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyField, preferConnectedSubscription }: {
+  preferConnectedSubscription?: boolean;
   onSaved?: () => void;
   /** The API-key row, shown under the access choice while the key route is picked. */
   keyField?: ReactNode;
@@ -114,12 +115,13 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const storedValue = draft ?? profile.data?.profile;
-  const authMode = selectedAuthMode ?? storedValue?.auth_mode ?? "api_key";
   const supportsSubscription = profile.data?.profile.auth_mode !== undefined && profile.data.subscription !== undefined;
+  const suggested = preferConnectedSubscription && supportsSubscription && !draft && !profile.data?.profile.configured && !profile.data?.key_ready;
+  const authMode = selectedAuthMode ?? (suggested ? "chatgpt_subscription" : storedValue?.auth_mode ?? "api_key");
   // An older backend rejects unknown fields. Keep API saves on its original
   // shape until the backend has advertised the new subscription contract.
-  const value = storedValue && selectedAuthMode && (supportsSubscription || selectedAuthMode === "chatgpt_subscription")
-    ? { ...storedValue, auth_mode: selectedAuthMode } : storedValue;
+  const value = storedValue && (selectedAuthMode || suggested) && (supportsSubscription || selectedAuthMode === "chatgpt_subscription")
+    ? { ...storedValue, auth_mode: authMode } : storedValue;
   const subscription = authMode === "chatgpt_subscription";
   const accounts = useQuery({
     queryKey: ["live-subscription-accounts"],
