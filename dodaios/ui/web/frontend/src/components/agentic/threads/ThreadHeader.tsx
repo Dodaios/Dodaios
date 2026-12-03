@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Archive, Check, FileDiff, FileDown, FolderGit2, GitBranch, GitFork, Hash, Loader2, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, SquarePlus, X } from "lucide-react";
+import { Archive, Check, FileDiff, FileDown, FolderGit2, GitBranch, GitFork, Hash, LayoutList, Loader2, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, SquarePlus, X } from "lucide-react";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { patchAgentChatSession, type AgentChatSession } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
@@ -47,17 +47,19 @@ function Action({ label, onClick, disabled, pressed, busy, testId, onPointerEnte
  * The open thread's title bar: the same controls a grid pane's header has,
  * for a conversation instead of a terminal. Review the changes in the
  * thread's folder, show them in the Git tab, save the conversation as a
- * Markdown file, more actions, make room by
- * folding the sidebar, start another thread, and close this one (it moves to
- * the archive, where the sidebar can bring it back).
+ * Markdown file, show or fold the thread's overview card, more actions, make
+ * room by folding the sidebar, start another thread, and close this one (it
+ * moves to the archive, where the sidebar can bring it back).
  */
-export function ThreadHeader({ session, projectId, folder, workspaceId }: {
+export function ThreadHeader({ session, projectId, folder, workspaceId, overview }: {
   session: AgentChatSession;
   projectId: string;
   /** Where the thread's agent works: the project's checkout or the thread's worktree. */
   folder: string;
   /** The IDE's active workspace, which the Git tab shows. */
   workspaceId: string | null;
+  /** The thread's overview card, while it can show (no side panel is open): whether it does, and its switch. */
+  overview?: { shown: boolean; onToggle: () => void };
 }) {
   const t = useT();
   const pushToast = useEventStore((state) => state.pushToast);
@@ -169,6 +171,10 @@ export function ThreadHeader({ session, projectId, folder, workspaceId }: {
         <Action label={t("ide_threads.export.markdown")} onClick={() => void exportMarkdown()} busy={exporting} testId="thread-header-export-markdown">
           {exporting ? <Loader2 aria-hidden className="h-[15px] w-[15px] animate-spin motion-reduce:animate-none" /> : <FileDown aria-hidden className="h-[15px] w-[15px]" />}
         </Action>
+        {overview && <Action label={t(overview.shown ? "ide_threads.overview.hide" : "ide_threads.overview.show")} onClick={overview.onToggle}
+          pressed={overview.shown} testId="thread-header-overview">
+          <LayoutList className="h-[15px] w-[15px]" />
+        </Action>}
         <button ref={moreRef} type="button" aria-label={fill(t("ide_threads.header.more"), { thread: title })} title={fill(t("ide_threads.header.more"), { thread: title })}
           aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)} data-testid="thread-header-more" className={ACTION}>
           <MoreHorizontal className="h-4 w-4" />

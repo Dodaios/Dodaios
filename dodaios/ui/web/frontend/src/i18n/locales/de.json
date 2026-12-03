@@ -10900,6 +10900,15 @@
     "drop_mention": "Hier loslassen, um diesen Agent in deiner Nachricht zu nennen",
     "drop_replace": "Loslassen, um diesen Thread zu ersetzen",
     "close_column": "{target} schließen",
+    "overview": {
+      "label": "Übersicht",
+      "aria": "Übersicht dieses Threads",
+      "show": "Übersicht anzeigen",
+      "hide": "Übersicht ausblenden",
+      "open_tab": "{tab} in der Seitenleiste öffnen",
+      "edited_files": "Bearbeitete Dateien",
+      "show_todos": "Aufgabenliste anzeigen"
+    },
     "plan_usage": {
       "heading": "Abo-Verbrauch",
       "session": "Sitzung",

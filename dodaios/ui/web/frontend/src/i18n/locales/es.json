@@ -10900,6 +10900,15 @@
     "drop_mention": "Suelta aquí para nombrar a este agente en tu mensaje",
     "drop_replace": "Suelta para reemplazar este hilo",
     "close_column": "Cerrar {target}",
+    "overview": {
+      "label": "Resumen",
+      "aria": "Resumen de este hilo",
+      "show": "Mostrar resumen",
+      "hide": "Ocultar resumen",
+      "open_tab": "Abrir {tab} en el panel lateral",
+      "edited_files": "Archivos editados",
+      "show_todos": "Mostrar la lista de tareas"
+    },
     "plan_usage": {
       "heading": "Uso del plan",
       "session": "Sesión",
