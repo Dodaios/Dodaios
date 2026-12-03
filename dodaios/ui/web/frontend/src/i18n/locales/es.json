@@ -5,7 +5,22 @@
     "subscription": "En la llamada habitual de Dodaios, el cliente oficial de Google gestiona la voz y usa tus herramientas habilitadas de Dodaios.",
     "entitlement": "Se comprueba tu plan personal de Google antes de abrir el micrófono. Los créditos adicionales están desactivados.",
     "load_error": "No se pudo cargar el acceso guardado. Vuelve a abrir la página cuando el servicio esté listo.",
-    "save_error": "No se pudo guardar el acceso de Gemini Live."
+    "save_error": "No se pudo guardar el acceso de Gemini Live.",
+    "options_load_error": "No se pudieron cargar las opciones de llamada.",
+    "options_save_error": "No se pudieron guardar las opciones de llamada.",
+    "voice_default": "Predeterminada de Google",
+    "interruptions": "Interrupciones",
+    "interruptions_hint": "Habla sobre la respuesta para interrumpirla. Usa auriculares; si no, el asistente se oye a sí mismo.",
+    "speed": "Velocidad de habla",
+    "speed_normal": "Normal",
+    "live_model": "Modelo en vivo",
+    "live_model_fixed": "Lo define Google",
+    "live_model_hint": "En las llamadas con tu suscripción, el cliente de Google elige el modelo de voz. Con una clave de API lo eliges tú.",
+    "thinking_fastest": "El más rápido (recomendado)",
+    "thinking_hint": "Las respuestas que necesitan una herramienta vienen de este modelo. Uno más rápido acorta la pausa.",
+    "instructions_none": "Ninguna",
+    "instructions_label": "Tus reglas para las llamadas con la suscripción",
+    "models_failed": "No se pudo cargar la lista de modelos del cliente de Google. Tu elección guardada sigue vigente."
   },
   "antigravity_voice": {
     "title": "Cuenta de Google",
@@ -11966,7 +11981,8 @@
       "kept_current": "se mantiene al día",
       "paused": "en pausa",
       "building": "Creando…",
-      "failed": "Falló"
+      "failed": "Falló",
+      "unfinished": "Sin terminar"
     },
     "new": {
       "request": "Créame un nuevo node de tipo {0}: {1}",

@@ -8,7 +8,8 @@
     "missing_cli": "Instale a CLI do Antigravity neste computador para conversar com sua assinatura.",
     "audio_unavailable": "O Antigravity precisa de um microfone e de alto-falantes neste computador.",
     "local_only": "Abra o Dodaios no computador que tem o microfone e os alto-falantes.",
-    "busy": "Já existe uma chamada com o Antigravity aberta."
+    "busy": "Já existe uma chamada com o Antigravity aberta.",
+    "greeting": "Olá, fala {assistant}. Em que posso ajudar?"
   },
   "brain": {
     "cli_failure": {

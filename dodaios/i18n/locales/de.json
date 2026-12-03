@@ -8,7 +8,8 @@
     "missing_cli": "Installiere die Antigravity-CLI auf diesem Computer, um mit deinem Abo zu sprechen.",
     "audio_unavailable": "Antigravity benötigt ein Mikrofon und Lautsprecher auf diesem Computer.",
     "local_only": "Öffne Dodaios auf dem Computer mit Mikrofon und Lautsprechern.",
-    "busy": "Ein Gespräch mit Antigravity ist bereits geöffnet."
+    "busy": "Ein Gespräch mit Antigravity ist bereits geöffnet.",
+    "greeting": "Hallo, hier ist {assistant}. Was kann ich für dich tun?"
   },
   "brain": {
     "cli_failure": {

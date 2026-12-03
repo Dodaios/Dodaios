@@ -5,7 +5,22 @@
     "subscription": "Your regular Dodaios call uses the official Google client for voice with your enabled Dodaios tools.",
     "entitlement": "Your personal Google plan is checked before the microphone opens. Extra credits are off.",
     "load_error": "The saved access could not be loaded. Reopen this page after the backend is ready.",
-    "save_error": "Gemini Live access could not be saved."
+    "save_error": "Gemini Live access could not be saved.",
+    "options_load_error": "The call options could not be loaded.",
+    "options_save_error": "The call options could not be saved.",
+    "voice_default": "Google's default",
+    "interruptions": "Interruptions",
+    "interruptions_hint": "Talk over the answer to interrupt it. Use headphones, or the assistant hears itself.",
+    "speed": "Speaking speed",
+    "speed_normal": "Normal",
+    "live_model": "Live model",
+    "live_model_fixed": "Set by Google",
+    "live_model_hint": "For calls on your subscription, Google's client picks the voice model. With an API key you choose it yourself.",
+    "thinking_fastest": "Fastest (recommended)",
+    "thinking_hint": "Answers that need a tool come from this model. A faster one keeps the pause short.",
+    "instructions_none": "None",
+    "instructions_label": "Your rules for calls on the subscription",
+    "models_failed": "The model list could not be loaded from the Google client. Your saved choice still applies."
   },
   "antigravity_voice": {
     "title": "Google account",
@@ -11966,7 +11981,8 @@
       "kept_current": "kept current",
       "paused": "paused",
       "building": "Building…",
-      "failed": "Failed"
+      "failed": "Failed",
+      "unfinished": "Unfinished"
     },
     "new": {
       "request": "Create a new node of type {0} for me: {1}",
