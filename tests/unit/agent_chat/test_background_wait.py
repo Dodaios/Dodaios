@@ -89,6 +89,28 @@ def test_a_sub_agent_counts_as_beside_the_agent_only_in_the_background() -> None
     ]
 
 
+def test_a_command_the_agent_waits_for_does_not_run_beside_it() -> None:
+    # Claude Code 2.x makes a task of every command that runs for more than a
+    # moment, and says whether the agent waits for it (line shapes from a real run).
+    lines = [
+        _task("task_started", "f1", task_type="local_bash", description="Sleep then echo",
+              is_backgrounded=False, tool_use_id="toolu_fg"),
+        _task("task_started", "b1", task_type="local_bash", description="Run the suite",
+              is_backgrounded=True, tool_use_id="toolu_bg"),
+        _task("task_notification", "f1", status="completed"),
+        _task("task_started", "f2", task_type="local_bash", description="Build the bundle",
+              is_backgrounded=False, tool_use_id="toolu_fg2"),
+        # The agent stops waiting for the build: it runs beside it from here on.
+        _task("task_updated", "f2", patch={"is_backgrounded": True}),
+        _task("task_updated", "b1", patch={"status": "completed"}),
+    ]
+    assert _beside(lines) == [
+        [("Run the suite", "shell")],
+        [("Run the suite", "shell"), ("Build the bundle", "shell")],
+        [("Build the bundle", "shell")],
+    ]
+
+
 def test_a_background_agent_names_the_call_that_opens_its_conversation() -> None:
     st = _ClaudeState(turn_id="t1")
     lines = [
