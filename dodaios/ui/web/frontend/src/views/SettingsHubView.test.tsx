@@ -180,7 +180,6 @@ describe("SettingsHubView header and navigation", () => {
       "appshots",
       "feedback",
       "page-behavior",
-      "link-memory",
       "link-dictation",
       "link-plugins",
       "link-visualization",
@@ -188,6 +187,9 @@ describe("SettingsHubView header and navigation", () => {
     ]) {
       expect(screen.queryByTestId(`settings-hub-nav-${omitted}`)).toBeNull();
     }
+    const memoryLink = screen.getByTestId("settings-hub-nav-link-memory");
+    fireEvent.click(memoryLink);
+    expect(mockState.setActiveSection).toHaveBeenCalledWith("memory");
   });
 
   it("marks the active entry current", async () => {

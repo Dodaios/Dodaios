@@ -416,6 +416,7 @@
     "character_empty": "SOUL.md 尚未描述任何性格。",
     "character_missing": "SOUL.md 尚未创建，首次启动后会出现。",
     "memory_title": "记忆",
+    "open_memory_vault": "打开完整记忆",
     "tab_memory": "已记住",
     "tab_user": "关于你",
     "tab_self": "关于它自己",
