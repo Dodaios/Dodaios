@@ -823,6 +823,12 @@ person's edit or save takes it away. Only a node with the mark counts as
 unfinished: a new node the person made themselves is empty and theirs. The
 library card of an unfinished node says so (`unfinished` on the card).
 
+### Judging a change
+
+Whether a change to the tool, a guide or a renderer made the nodes better is
+judged on a fixed set of real requests, built before and after and shown as
+pictures side by side: [the node yardstick](node-yardstick.md).
+
 ## The `whiteboard` tool
 
 The assistant draws on whiteboards through a second tool
