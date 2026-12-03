@@ -790,6 +790,10 @@ The assistant works on nodes through one tool
 
 A node is named by its id or by its exact title.
 
+Whether a change to the tool, a guide or a renderer made the nodes better is
+judged on a fixed set of real requests, built before and after and shown as
+pictures side by side: [the node yardstick](node-yardstick.md).
+
 ## The `whiteboard` tool
 
 The assistant draws on whiteboards through a second tool
