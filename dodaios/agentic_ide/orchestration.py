@@ -1092,10 +1092,11 @@ class WorkspaceOrchestrator:
 
         installed = await _installed_clis()
         folder = place["folder"]
-        named_model = args.get("model") or any(
-            isinstance(entry, dict) and entry.get("model") for entry in args.get("agents") or []
+        needs_catalog = args.get("model") or args.get("speed") or any(
+            isinstance(entry, dict) and (entry.get("model") or entry.get("speed"))
+            for entry in args.get("agents") or []
         )
-        live = await live_catalog(folder, installed) if named_model else None
+        live = await live_catalog(folder, installed) if needs_catalog else None
         groups = await asyncio.to_thread(
             self._thread_groups, args, service, installed, live, folder
         )
@@ -1118,26 +1119,25 @@ class WorkspaceOrchestrator:
         self, spoken: str, picks: dict[str, str], service: Any, installed: dict[str, bool] | None,
         live: dict[str, list[dict[str, Any]]] | None, folder: str,
     ) -> Any:
-        """The provider for a group and its canonical model, or a refusal."""
+        """The provider for a group and its canonical model and speed, or a refusal."""
         cli = _coding_cli(spoken) if spoken else None
         if spoken and cli is None:
             from .pane_launch import unknown_cli
 
             return unknown_cli(spoken)
         row = chat_provider(cli) if cli else None
-        if picks["model"] and (row is not None or not cli):
-            from dodaios.agent_chat.launch_models import LaunchModelError, resolve_model
+        if not cli and not picks["model"]:
+            row = self.threads.default_provider(service, _default_cli())
+        if row is not None or (not cli and picks["model"]):
+            from dodaios.agent_chat.launch_models import LaunchModelError, resolve_chat_model
 
             try:
-                row, picks["model"] = resolve_model(
-                    picks["model"], row=row, installed=installed,
-                    cwd=folder,
-                    live=live,
+                row, picks["model"], picks["speed"] = resolve_chat_model(
+                    picks["model"], picks["speed"], row=row, installed=installed,
+                    cwd=folder, live=live,
                 )
             except LaunchModelError as exc:  # Its receipt explains the refusal to the caller.
                 return exc.receipt()
-        elif not cli:
-            row = self.threads.default_provider(service, _default_cli())
         if row is None:
             return (
                 f"{spoken or 'The coding CLI'} runs only as a terminal pane; opened in "
@@ -1149,7 +1149,7 @@ class WorkspaceOrchestrator:
         self, args: dict[str, Any], service: Any, installed: dict[str, bool] | None = None,
         live: dict[str, list[dict[str, Any]]] | None = None, folder: str = "",
     ) -> list[tuple[Any, int, dict[str, str]]] | dict[str, Any] | str:
-        """``(chat provider, count, model and effort)`` per requested CLI.
+        """``(chat provider, count, model, effort and speed)`` per requested CLI.
 
         A reply when a CLI name is not one, and a sentence when a CLI can only
         run as a terminal pane (one the person added has no chat mode).
@@ -1163,7 +1163,7 @@ class WorkspaceOrchestrator:
             spoken = str(entry.get("cli") or args.get("cli") or "").strip()
             picks = {
                 key: str(entry.get(key) or args.get(key) or "").strip()
-                for key in ("model", "effort")
+                for key in ("model", "effort", "speed")
             }
             row = self._thread_provider(spoken, picks, service, installed, live, folder)
             if isinstance(row, (str, dict)):

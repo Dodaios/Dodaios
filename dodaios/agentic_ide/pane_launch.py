@@ -227,12 +227,21 @@ async def groups(
     remote: bool = False,
 ) -> list[tuple[str | None, int, dict[str, str]]] | dict[str, Any]:
     """Resolve the whole batch before the first pane opens."""
-    from dodaios.agent_chat.launch_models import live_catalog
+    from dodaios.agent_chat.launch_models import LaunchSpeedError, live_catalog
 
     from .session import agent_argv, remote_agent_argv
 
     raw = args.get("agents")
     entries = [e for e in raw if isinstance(e, dict)] if isinstance(raw, list) and raw else [args]
+    if any(
+        str(entry.get("speed") or args.get("speed") or "").strip().casefold()
+        not in {"", "standard", "default"}
+        for entry in entries
+    ):
+        return LaunchSpeedError(
+            "A launch speed can only be selected for chat threads. Choose Chat mode for "
+            "this speed tier or omit the launch speed for a terminal pane."
+        ).receipt()
     launcher = remote_agent_argv if remote else agent_argv
     installed = {}
     live = None
