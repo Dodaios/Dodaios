@@ -32,8 +32,10 @@ const SEARCH_PAGES = [
     keys: ["apikeys_view", "apikeys_voice", "apikeys_model", "apikeys_cu_model", "settings_view.jarvis_api", "settings_view.realtime_voice"],
   },
   { id: "shortcuts", keys: ["shortcuts_view", "settings_view.keybinds", "settings_view.quick_switch"] },
+  { id: "pets", keys: ["pets"] },
   { id: "notifications", keys: ["notify"] },
   { id: "trust", keys: ["trust"] },
+  { id: "costs", keys: ["costs_view"] },
 ] as const;
 
 export interface SettingsOptionMatch {

@@ -419,6 +419,7 @@
     "character_empty": "SOUL.md does not describe a character yet.",
     "character_missing": "SOUL.md has not been created yet. It appears after the first start.",
     "memory_title": "Memory",
+    "open_memory_vault": "Open full memory",
     "tab_memory": "Remembered",
     "tab_user": "About you",
     "tab_self": "About itself",

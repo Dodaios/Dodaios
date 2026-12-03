@@ -11,9 +11,11 @@ import { HUB_GROUPS, HUB_PAGES, PAGE_ENTRIES, entryKey, pageForTarget, resolveHu
 const LISTED_TABS = [
   "profile",
   "notifications",
+  "costs",
   "shortcuts",
   "apikeys",
   "agent-instructions",
+  "pets",
   "trust",
 ];
 
@@ -21,11 +23,9 @@ const LISTED_TABS = [
 const UNLISTED_IDS = [
   "socials",
   "appshots",
-  "pets",
   "designs",
   "computers",
   "phone",
-  "costs",
   "feedback",
 ];
 
@@ -44,11 +44,13 @@ describe("the Settings hub's three groups", () => {
     expect(HUB_GROUPS.map((group) => group.id)).toEqual(["you", "voice", "agents"]);
   });
 
-  it("list only the essential tabs, no whole General page, and no external page links", () => {
+  it("list only the essential tabs, no whole General page, and Memory right under Nova", () => {
     const tabs = entries.flatMap((entry) => (entry.kind === "tab" ? [entry.id] : []));
-    const links = entries.filter((entry) => entry.kind === "link");
+    const links = entries.flatMap((entry) => (entry.kind === "link" ? [entry.id] : []));
     expect([...tabs].sort()).toEqual([...LISTED_TABS].sort());
-    expect(links).toEqual([]);
+    expect(links).toEqual(["memory"]);
+    const agents = HUB_GROUPS.find((group) => group.id === "agents")!.entries.map(entryKey);
+    expect(agents.indexOf("memory")).toBe(agents.indexOf("agent-instructions") + 1);
   });
 
   it("give every entry a unique key", () => {
