@@ -50,7 +50,7 @@ from typing import Any, Final
 from dodaios.nodes.types import NODE_TYPES, node_type
 
 #: Raise by one when any renderer's output changes.
-RENDER_REVISION: Final[int] = 9
+RENDER_REVISION: Final[int] = 10
 
 
 @dataclass(frozen=True)
