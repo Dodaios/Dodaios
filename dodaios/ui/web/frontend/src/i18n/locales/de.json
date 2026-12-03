@@ -10923,7 +10923,10 @@
       "hide": "Übersicht ausblenden",
       "open_tab": "{tab} in der Seitenleiste öffnen",
       "edited_files": "Bearbeitete Dateien",
-      "show_todos": "Aufgabenliste anzeigen"
+      "show_todos": "Aufgabenliste anzeigen",
+      "background_tasks": "Hintergrundaufgaben",
+      "links": "Links",
+      "open_agent": "Unterhaltung dieses Agenten öffnen"
     },
     "plan_usage": {
       "heading": "Abo-Verbrauch",

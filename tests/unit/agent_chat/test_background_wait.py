@@ -38,6 +38,88 @@ def _waits(lines: list[dict[str, Any]], st: _ClaudeState | None = None) -> list[
     ]
 
 
+def _beside(
+    lines: list[dict[str, Any]], st: _ClaudeState | None = None
+) -> list[list[tuple[str, str]]]:
+    """What each ``background_tasks`` event lists, as (text, kind)."""
+    st = st or _ClaudeState(turn_id="t1")
+    return [
+        [(task["text"], task["kind"]) for task in ev["payload"]["tasks"]]
+        for line in lines
+        for ev in translate_claude_line(line, st)
+        if ev["kind"] == "background_tasks"
+    ]
+
+
+def test_work_beside_the_agent_is_named_while_it_still_writes() -> None:
+    lines = [
+        _start("m1"),
+        _task("task_started", "b1", task_type="local_bash", description="Run the full test suite"),
+        _stop("tool_use"),
+        _start("m2"),
+        _task("task_started", "m7", task_type="monitor", description="Watch the deploy"),
+        _stop("tool_use"),
+        _task("task_notification", "b1", status="completed"),
+        _start("m3"),
+        _task("task_updated", "m7", patch={"status": "completed"}),
+    ]
+    assert _beside(lines) == [
+        [("Run the full test suite", "shell")],
+        [("Run the full test suite", "shell"), ("Watch the deploy", "task")],
+        [("Watch the deploy", "task")],
+        [],
+    ]
+    # The agent never ended its message: nothing waits.
+    assert _waits(lines) == []
+
+
+def test_a_sub_agent_counts_as_beside_the_agent_only_in_the_background() -> None:
+    lines = [
+        _task("task_started", "a1", task_type="local_agent", subagent_type="Explore",
+              description="Find the route"),
+        _task("task_started", "a2", task_type="local_agent", subagent_type="Explore",
+              description="Read the docs", is_backgrounded=True),
+        _task("task_updated", "a1", patch={"is_backgrounded": True}),
+        _task("task_updated", "a2", patch={"status": "completed"}),
+    ]
+    assert _beside(lines) == [
+        [("Read the docs", "agent")],
+        [("Find the route", "agent"), ("Read the docs", "agent")],
+        [("Find the route", "agent")],
+    ]
+
+
+def test_a_background_agent_names_the_call_that_opens_its_conversation() -> None:
+    st = _ClaudeState(turn_id="t1")
+    lines = [
+        _task("task_started", "a1", task_type="local_agent", subagent_type="Explore",
+              description="Read the docs", is_backgrounded=True, tool_use_id="toolu_spawn"),
+        _task("task_started", "b1", task_type="local_bash", description="pytest",
+              is_backgrounded=True, tool_use_id="toolu_bash"),
+    ]
+    listed = [
+        ev["payload"]["tasks"]
+        for line in lines
+        for ev in translate_claude_line(line, st)
+        if ev["kind"] == "background_tasks"
+    ]
+    assert listed[-1] == [
+        {"id": "a1", "text": "Read the docs", "kind": "agent", "agent_id": "toolu_spawn"},
+        {"id": "b1", "text": "pytest", "kind": "shell"},
+    ]
+
+
+def test_an_unchanged_list_is_not_said_twice() -> None:
+    lines = [
+        _task("task_started", "b1", task_type="local_bash", description="pytest"),
+        _task("task_progress", "b1", description="still running"),
+        _task("task_updated", "b1", patch={"status": "running"}),
+        _start("m1"),
+        _stop("end_turn"),
+    ]
+    assert _beside(lines) == [[("pytest", "shell")]]
+
+
 def test_an_ended_message_with_open_shells_waits_on_them() -> None:
     lines = [
         _start("m1"),
@@ -152,6 +234,35 @@ def test_grok_background_shell_monitor_and_subagent_are_open_tasks() -> None:
         _stop("end_turn"),
     ]
     assert _waits(lines, st) == [["Run tests", "Watch CI", "Review the diff"]]
+
+
+def test_grok_background_work_is_named_as_it_starts_and_ends() -> None:
+    lines = [
+        _start("m1"),
+        _grok_call("c1", "run_terminal_command", command="npm test", description="Run tests",
+                   background=True),
+        _grok_result("c1", "<task-id>01a0-b1</task-id>\n<task-type>bash</task-type>\n"),
+        _grok_call("c2", "monitor", command="python watch.py", description="Watch CI"),
+        _grok_result(
+            "c2", "Monitor started (task 01a0-m1, timeout 36000000ms).\nYou will be notified."
+        ),
+        _grok_call("c3", "spawn_subagent", description="Review the diff", prompt="..."),
+        _grok_result(
+            "c3",
+            "Subagent started in background.\nsubagent_id: 01a0-s1\ntype: code-reviewer\n"
+            "description: Review the diff\n",
+        ),
+        _grok_call("c4", "read_file", path="a.txt"),
+        _grok_result("c4", 'ok\nBackground task "01a0-b1" completed'),
+        {"type": "result", "subtype": "success", "result": "Done.", "session_id": "g1"},
+    ]
+    assert _beside(lines, _grok_state()) == [
+        [("Run tests", "shell")],
+        [("Run tests", "shell"), ("Watch CI", "task")],
+        [("Run tests", "shell"), ("Watch CI", "task"), ("Review the diff", "agent")],
+        [("Watch CI", "task"), ("Review the diff", "agent")],
+        [],
+    ]
 
 
 def test_grok_task_end_reminders_close_tasks() -> None:
