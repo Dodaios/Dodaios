@@ -11966,7 +11966,8 @@
       "kept_current": "保持更新",
       "paused": "已暂停",
       "building": "正在创建…",
-      "failed": "失败"
+      "failed": "失败",
+      "unfinished": "未完成"
     },
     "new": {
       "request": "请为我创建一个类型为 {0} 的新 Node：{1}",

@@ -11966,7 +11966,8 @@
       "kept_current": "kept current",
       "paused": "paused",
       "building": "Building…",
-      "failed": "Failed"
+      "failed": "Failed",
+      "unfinished": "Unfinished"
     },
     "new": {
       "request": "Create a new node of type {0} for me: {1}",

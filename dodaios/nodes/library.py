@@ -35,6 +35,7 @@ from fastapi import HTTPException
 from dodaios.artifacts.living import SLUG_INFIX as LIVING_SLUG_INFIX
 from dodaios.artifacts.living import LivingPageStore
 from dodaios.artifacts.report import SLUG_INFIX as REPORT_SLUG_INFIX
+from dodaios.nodes.gaps import unfinished
 from dodaios.nodes.kinds import kind_of
 from dodaios.nodes.model import SLUG_INFIX as NODE_SLUG_INFIX
 from dodaios.nodes.model import Node
@@ -199,6 +200,7 @@ def _card(
     kept_current: bool = False,
     refreshing: bool = False,
     every_minutes: int = 0,
+    unfinished: bool = False,
 ) -> dict[str, Any]:
     """One card, with every field of the frontend's ``NodeCard``."""
     return {
@@ -218,6 +220,7 @@ def _card(
         "kept_current": kept_current,
         "refreshing": refreshing,
         "every_minutes": every_minutes,
+        "unfinished": unfinished,
         "request": request,
         "preview": preview,
     }
@@ -261,6 +264,8 @@ def node_card(node: Node, store: NodeStore) -> dict[str, Any]:
         kept_current=kept_current,
         refreshing=kept_current and node.refreshing,
         every_minutes=node.every_minutes if kept_current else 0,
+        # An assistant left places of it empty (`nodes/gaps.py`): no finished node.
+        unfinished=bool(unfinished(node)),
         preview=preview,
     )
 
