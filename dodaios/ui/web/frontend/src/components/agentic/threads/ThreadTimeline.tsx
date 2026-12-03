@@ -32,6 +32,7 @@ import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIc
 import { MagicWordText } from "./MagicWordText";
 import { CodingAgentLink } from "./CodingAgentLink";
 import { splitThreadLinks } from "./threadMentions";
+import { projectPath, splitPath } from "./threadPaths";
 import { sentCommandSpan } from "@/components/agentchat/typeahead";
 import { PlanCard, PlanList, planParts, planText } from "./ThreadPlan";
 import { compactionInfo, isCompaction } from "@/components/agentchat/compaction";
@@ -645,30 +646,6 @@ function changedFiles(turn: TurnItem): { path: string; added: number; removed: n
 /** The thread's project folder, so changed files read relative to it. */
 export const ThreadFolder = createContext("");
 
-function slashes(path: string): string {
-  return path.replace(/\\/g, "/");
-}
-
-/**
- * A changed file as the project sees it: relative to the thread's folder,
- * else (an absolute path elsewhere) its last three parts.
- */
-export function projectPath(path: string, root: string): string {
-  const clean = slashes(path);
-  const base = slashes(root).replace(/\/+$/, "");
-  if (base && clean.toLowerCase().startsWith(`${base.toLowerCase()}/`)) return clean.slice(base.length + 1);
-  const absolute = clean.startsWith("/") || /^[A-Za-z]:\//.test(clean);
-  const parts = clean.split("/").filter(Boolean);
-  return absolute && parts.length > 3 ? `…/${parts.slice(-3).join("/")}` : clean;
-}
-
-/** A path split into its folder (read quieter) and its file name. */
-function splitPath(path: string): { folder: string; name: string } {
-  const clean = slashes(path);
-  const cut = clean.lastIndexOf("/");
-  return cut < 0 ? { folder: "", name: clean } : { folder: clean.slice(0, cut + 1), name: clean.slice(cut + 1) };
-}
-
 /** How many files a finished turn lists before the rest fold behind "Show all". */
 export const CHANGED_FILES_FOLDED = 3;
 
@@ -1230,8 +1207,10 @@ const OPENING = Symbol("opening");
  * the bottom and stays put once they scroll up to read; a button brings them
  * back down.
  */
-export function ThreadTimeline({ items, sessionId, bottomInset, folder = "", lead, tone }: {
+export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone }: {
   items: TimelineItem[]; sessionId: string | null; bottomInset: number;
+  /** Room kept free on the right for the thread's overview card; the conversation moves over by it. */
+  rightInset?: number;
   /** How every turn's status lines read (see `ThreadTurnProps.tone`). */
   tone?: ThreadTurnProps["tone"];
   /** The thread's project folder; changed files list relative to it. */
@@ -1312,6 +1291,7 @@ export function ThreadTimeline({ items, sessionId, bottomInset, folder = "", lea
       }}
       // Positioned, so every absolute piece inside (a screen-reader-only
       // status line) is clipped here instead of stretching the column below.
+      style={rightInset ? { paddingRight: rightInset } : undefined}
       className="selection-text-only relative h-full overflow-y-auto scrollbar-jarvis">
       {/* "Select all" outside a text field selects this conversation (lib/selectAllScope). */}
       <div data-select-all className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-5 pt-6" style={{ paddingBottom: bottomInset + 24 }}>
@@ -1323,7 +1303,8 @@ export function ThreadTimeline({ items, sessionId, bottomInset, folder = "", lea
     </div>
     {away && <button type="button" aria-label={t("ide_threads.scroll_newest")}
       onClick={() => { const box = scroller.current; if (box) box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }); }}
-      style={{ bottom: bottomInset + 12 }}
+      // Centred under the conversation, which the overview card may have moved over.
+      style={{ bottom: bottomInset + 12, left: rightInset ? `calc(50% - ${rightInset / 2}px)` : undefined }}
       className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground shadow-float hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <ArrowDown className="h-4 w-4" />
     </button>}

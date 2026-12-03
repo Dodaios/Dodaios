@@ -10918,6 +10918,15 @@
     "drop_mention": "Largue aqui para nomear este agente na sua mensagem",
     "drop_replace": "Largue para substituir este thread",
     "close_column": "Fechar {target}",
+    "overview": {
+      "label": "Visão geral",
+      "aria": "Visão geral deste thread",
+      "show": "Mostrar visão geral",
+      "hide": "Ocultar visão geral",
+      "open_tab": "Abrir {tab} no painel lateral",
+      "edited_files": "Ficheiros editados",
+      "show_todos": "Mostrar a lista de tarefas"
+    },
     "plan_usage": {
       "heading": "Uso do plano",
       "session": "Sessão",
