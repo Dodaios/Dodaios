@@ -74,6 +74,16 @@ export interface HudState {
   tram: { atStop: number | null; next: number; down: boolean; leavesIn: number | null };
   /** The pointer is captured for looking around. */
   looking: boolean;
+  /** Optional 6-district campus telemetry for Agent Factory 2.0. */
+  campus?: {
+    preset: string;
+    mood: "day" | "night";
+    activeDistrict: "spire" | "studio" | "foundry" | "swarm" | "arena" | "dock" | null;
+    hoveredLabel: string | null;
+    districtCounts: Record<"spire" | "studio" | "foundry" | "swarm" | "arena" | "dock", number>;
+    activeOrders: number;
+    waitingApprovals: number;
+  };
 }
 
 export interface EngineCallbacks {
