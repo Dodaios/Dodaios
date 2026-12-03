@@ -312,8 +312,8 @@
 
 .factory-toast {
   position: absolute;
-  right: 14px;
-  top: 56px;
+  right: 18px;
+  bottom: 68px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -687,66 +687,6 @@
   border-left-color: #f08a76;
   background: rgba(240, 110, 90, 0.11);
   color: #f6b0a2;
-}
-
-.factory-district-bar {
-  pointer-events: auto;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-  padding: 5px 8px;
-  border: 1px solid var(--factory-edge);
-  border-radius: 10px;
-  background: rgba(15, 19, 26, 0.78);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(12px);
-}
-
-.factory-district-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.04);
-  color: #e8dfd0;
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1.2;
-  transition: background-color 0.14s, border-color 0.14s, transform 0.14s;
-}
-
-.factory-district-pill:hover {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 220, 155, 0.45);
-}
-
-.factory-district-pill[data-active="1"] {
-  background: rgba(255, 196, 82, 0.18);
-  border-color: var(--district-accent, #ffbf3d);
-  color: #fff6e5;
-  box-shadow: 0 0 14px rgba(255, 196, 82, 0.22);
-}
-
-.factory-district-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--district-accent, #ffbf3d);
-  box-shadow: 0 0 8px var(--district-accent, #ffbf3d);
-}
-
-.factory-district-count {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
-  color: #fff;
-  font: 700 10px/16px "JetBrains Mono", ui-monospace, monospace;
-  text-align: center;
 }
 
 @media (prefers-reduced-motion: reduce) {

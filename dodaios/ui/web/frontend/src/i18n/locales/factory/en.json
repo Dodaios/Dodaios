@@ -228,22 +228,6 @@
     "fallback": {
       "title": "The Factory needs 3D graphics",
       "body": "This computer or window has no 3D graphics right now. Your orders are still listed on the handheld, and you can answer agents from there."
-    },
-    "campus": {
-      "overview": "Campus",
-      "tactical": "Tactical",
-      "walk": "Walk",
-      "day": "Day",
-      "night": "Night",
-      "hint": "Drag to orbit · Shift+drag or W A S D to pan · Scroll to zoom · 1–6 districts · N day/night · V camera · Tab handheld",
-      "district": {
-        "spire": "Command Spire",
-        "studio": "Blueprint Studio",
-        "foundry": "Code Foundry",
-        "swarm": "Swarm Hangar",
-        "arena": "QA Arena",
-        "dock": "Release Dock"
-      }
     }
   }
 }
