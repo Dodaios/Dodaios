@@ -117,6 +117,31 @@ news since it was last opened.
   download. When it fails, a message says so and no file is written. The
   same for every coding agent (`components/agentic/threads/exportThread.ts`,
   `lib/conversationMarkdown.ts`).
+- **Overview:** while no side panel is open, a card stands at the top right of
+  the conversation and says what the thread's agent touched. Four rows lead
+  into the side panel or the terminal: **Changes** with the folder's
+  uncommitted files and their lines, **Files** with the folder's name,
+  **Terminal** with how many the folder has open, **Git** with the branch.
+  Below them, each only when the thread has it: its **pull requests** with how
+  each stands (checks running or failed, awaiting review, in the merge queue,
+  merged; the same wording as the Agents tab), the **files the agent edited**,
+  newest first, with the lines of all its edits to each (its sub-agents'
+  included), and its **to-do list** as a progress bar with the step it is on
+  while entries are open. A click on a row opens what it names: the tab, the
+  terminal drawer, the pull request in the Browser tab, the file beside the
+  conversation with what the agent changed in it. Longer lists fold after
+  three pull requests and four files. Opening any side panel takes the card
+  away; closing it brings the card back. The title bar's overview button folds
+  it away for every thread, and the choice is kept. A wide column keeps the
+  conversation centred beside the card; a narrower one moves the conversation
+  over as far as the card needs; in a column too narrow for both, the card
+  opens over the conversation from the title bar's button and closes on a
+  press elsewhere. The main column only: a side column, a new thread without
+  a message and a team's shared view have none (a member's own thread has it). Every count is read from the thread
+  (its tool calls, its folder, GitHub's answer for it), so the card is the
+  same for every coding agent, and a row shows no number before it is known
+  (`components/agentic/threads/ThreadOverview.tsx`, `threadOverviewModel.ts`,
+  `store/threadOverview.ts`).
 - **Conversation:** the person's messages on the right, the agent's answer as
   reading text, the work in between as folded rows ("Ran 3 commands, read 2
   files") that open to each call, its diff or its output. A running turn ends

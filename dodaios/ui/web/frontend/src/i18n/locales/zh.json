@@ -10915,6 +10915,15 @@
     "drop_mention": "松开以在消息中提及这个智能体",
     "drop_replace": "松开以替换此线程",
     "close_column": "关闭 {target}",
+    "overview": {
+      "label": "概览",
+      "aria": "此线程的概览",
+      "show": "显示概览",
+      "hide": "隐藏概览",
+      "open_tab": "在侧边面板中打开{tab}",
+      "edited_files": "已编辑的文件",
+      "show_todos": "显示待办清单"
+    },
     "plan_usage": {
       "heading": "套餐用量",
       "session": "会话",
