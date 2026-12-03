@@ -27,6 +27,9 @@ def _isolate_agy_home(monkeypatch, tmp_path_factory):
     """Never let a test write the isolated agy home into the real data/ dir."""
     root = str(tmp_path_factory.mktemp("agy-iso-home"))
     monkeypatch.setattr(agmod, "_iso_home_root", lambda: root)
+    # The CLI-compat probe would spawn a real `agy --help`; tests stub agy as
+    # compatible and override per-test when they exercise the gate.
+    monkeypatch.setattr(agmod, "google_cli_compatibility_issue", lambda *a, **k: None)
 
 
 def _req(text: str = "Hello") -> BrainRequest:
@@ -224,6 +227,29 @@ async def test_complete_raises_without_cli(monkeypatch):
     monkeypatch.setattr(agmod, "resolve_google_cli", lambda: None)
     brain = AntigravityBrain()
     with pytest.raises(RuntimeError):
+        async for _ in brain.complete(_req()):
+            pass
+
+
+@pytest.mark.asyncio
+async def test_complete_rejects_incompatible_agy(monkeypatch):
+    """An agy too old for the adapter flags must fail with the update command,
+    not an exit-2 flag-parse crash (agy 1.0.8, live 2026-11-30)."""
+    monkeypatch.setattr(
+        agmod, "resolve_google_cli", lambda: GoogleCli(kind="agy", argv_prefix=["agy.exe"])
+    )
+    monkeypatch.setattr(
+        agmod,
+        "google_cli_compatibility_issue",
+        lambda *a, **k: "Antigravity CLI 1.0.8 is too old — run `agy update`.",
+    )
+
+    def _no_spawn(*a, **k):
+        raise AssertionError("must not spawn an incompatible CLI")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _no_spawn)
+    brain = AntigravityBrain()
+    with pytest.raises(RuntimeError, match="agy update"):
         async for _ in brain.complete(_req()):
             pass
 

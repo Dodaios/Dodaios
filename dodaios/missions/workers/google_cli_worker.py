@@ -45,7 +45,12 @@ from dodaios.google_cli.isolated_home import (
     redirect_home_env,
 )
 from dodaios.google_cli.pty_runner import repair_agy_path, run_cli_over_pty
-from dodaios.google_cli.resolver import resolve_google_cli
+from dodaios.google_cli.resolver import (
+    AGY_WORKER_FLAGS,
+    GoogleCli,
+    google_cli_compatibility_issue,
+    resolve_google_cli,
+)
 
 from .capabilities import WorkerCapabilityInventory
 from .gemini_worker import GeminiWorker
@@ -219,6 +224,35 @@ class GoogleCliWorker:
                 except Exception:  # broad-except: cleanup must not mask cancellation
                     logger.exception("GoogleCliWorker: broker binding cleanup failed")
 
+    async def _early_failure(
+        self,
+        *,
+        session_id: str,
+        worktree: Path,
+        model: str,
+        broker_binding: Any | None,
+        message: str,
+    ) -> AsyncIterator[Any]:
+        """The SystemInit+error Result pair every pre-spawn failure emits."""
+        yield ClaudeSystemInit(
+            session_id=session_id,
+            model=model,
+            tools=[],
+            cwd=str(worktree),
+            external_capabilities=self.capability_inventory.report_for(
+                "google-cli", binding=broker_binding
+            ),
+        )
+        yield ClaudeResult(
+            subtype="error_during_execution",
+            is_error=True,
+            cost_usd=None,
+            num_turns=None,
+            session_id=session_id,
+            duration_ms=0,
+            result=message,
+        )
+
     async def _spawn_bound(
         self,
         prompt: str,
@@ -250,22 +284,14 @@ class GoogleCliWorker:
         )
 
         if cli is None and not use_api_billing:
-            yield ClaudeSystemInit(
+            async for ev in self._early_failure(
                 session_id=session_id,
+                worktree=worktree,
                 model="antigravity/none",
-                tools=[],
-                cwd=str(worktree),
-                external_capabilities=self.capability_inventory.report_for("google-cli"),
-            )
-            yield ClaudeResult(
-                subtype="error_during_execution",
-                is_error=True,
-                cost_usd=None,
-                num_turns=None,
-                session_id=session_id,
-                duration_ms=0,
-                result="No Google CLI found — install Antigravity (agy) or the Gemini CLI.",
-            )
+                broker_binding=None,
+                message="No Google CLI found — install Antigravity (agy) or the Gemini CLI.",
+            ):
+                yield ev
             return
 
         # Billing path (Antigravity dual billing, mirror of Codex): agy runs over
@@ -330,7 +356,49 @@ class GoogleCliWorker:
             self.last_session_id = self._gemini_fallback.last_session_id
             return
 
-        # agy path: PTY + write-mode + isolated hook/mcp-free home.
+        # agy path: PTY + write-mode + isolated hook/mcp-free home. An agy too
+        # old for the worker flags dies at Go flag parsing with exit 2 before
+        # the prompt is read — fail with the update command instead.
+        assert cli is not None  # the cli-None and api-billing paths returned above
+        compat_issue = google_cli_compatibility_issue(cli, AGY_WORKER_FLAGS)
+        if compat_issue:
+            async for ev in self._early_failure(
+                session_id=session_id,
+                worktree=worktree,
+                model="antigravity/agy",
+                broker_binding=broker_binding,
+                message=compat_issue,
+            ):
+                yield ev
+            return
+        async for ev in self._spawn_agy_pty(
+            prompt,
+            cli=cli,
+            worktree=worktree,
+            env=env,
+            job=job,
+            worker_id=worker_id,
+            log_dir=log_dir,
+            session_id=session_id,
+            broker_binding=broker_binding,
+            timeout_s=timeout_s,
+        ):
+            yield ev
+
+    async def _spawn_agy_pty(
+        self,
+        prompt: str,
+        *,
+        cli: GoogleCli,
+        worktree: Path,
+        env: dict[str, str],
+        job: Any,
+        worker_id: str,
+        log_dir: Path,
+        session_id: str,
+        broker_binding: Any | None,
+        timeout_s: float,
+    ) -> AsyncIterator[Any]:
         exe = cli.argv_prefix[0]
         log_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — trivial sync mkdir (mirrors GeminiWorker)
         argv = _build_agy_worker_argv(exe, prompt, worktree, timeout_s=timeout_s)
@@ -346,24 +414,14 @@ class GoogleCliWorker:
             agy_env = _build_agy_worker_env(agy_base_env, mcp_servers=broker_servers)
         except BrokerMcpConfigurationError as exc:
             logger.error("GoogleCliWorker[%s]: %s", worker_id, exc)
-            yield ClaudeSystemInit(
+            async for ev in self._early_failure(
                 session_id=session_id,
+                worktree=worktree,
                 model="antigravity/agy",
-                tools=[],
-                cwd=str(worktree),
-                external_capabilities=self.capability_inventory.report_for(
-                    "google-cli", binding=None
-                ),
-            )
-            yield ClaudeResult(
-                subtype="error_during_execution",
-                is_error=True,
-                cost_usd=None,
-                num_turns=None,
-                session_id=session_id,
-                duration_ms=0,
-                result=f"GoogleCliWorker broker MCP configuration failed: {exc}",
-            )
+                broker_binding=None,
+                message=f"GoogleCliWorker broker MCP configuration failed: {exc}",
+            ):
+                yield ev
             return
 
         yield ClaudeSystemInit(

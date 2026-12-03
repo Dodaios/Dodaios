@@ -25,7 +25,13 @@ from dodaios.core.interactive_terminal import (
     InteractiveTerminalUnavailable,
     launch_interactive_terminal,
 )
-from dodaios.google_cli.resolver import GoogleCli, resolve_google_cli
+from dodaios.google_cli.resolver import (
+    AGY_TURN_FLAGS,
+    GoogleCli,
+    cli_missing_flags,
+    cli_version,
+    resolve_google_cli,
+)
 
 log = logging.getLogger(__name__)
 
@@ -204,6 +210,11 @@ class GoogleCliAuthStatus:
     user_email: str | None = None
     binary_path: str = ""
     error: str | None = None
+    # ``None`` = unknown (gemini kind or the help probe could not run);
+    # ``False`` = the installed agy lacks flags the adapters send, so a turn
+    # would die at flag parsing — the card can say "update agy" instead of
+    # showing a connected login that cannot execute.
+    compatible: bool | None = None
     # Stable code + fill-ins for ``message`` (``GOOGLE_CLI_STATUS_MESSAGE_CODES``)
     # so the desktop UI shows it in the user's language; ``message`` stays English.
     message_code: str = ""
@@ -222,6 +233,7 @@ class GoogleCliAuthStatus:
             "user_email": self.user_email,
             "binary_path": self.binary_path,
             "error": self.error,
+            "compatible": self.compatible,
         }
 
 
@@ -280,6 +292,15 @@ class GoogleCliAuthService:
             creds_present=creds_present, settings=self._read_json("settings.json")
         )
         email = _email_from_accounts(_gemini_home()) if connected else None
+        # ``connected`` proves login material exists, not that a turn can run:
+        # an agy too old for the adapter flags still reports connected while
+        # every turn dies at flag parsing (agy 1.0.8, live 2026-11-30). The
+        # probes are cached per binary stamp, so repeat status calls are cheap.
+        version = cli.version or cli_version(cli)
+        compatible: bool | None = None
+        if cli.kind == "agy":
+            missing = cli_missing_flags(cli, AGY_TURN_FLAGS)
+            compatible = None if missing is None else not missing
 
         # Name WHAT was detected: the card is titled "Antigravity", but the
         # resolver also accepts a Gemini-CLI install (incl. a PATH-less npm
@@ -318,9 +339,10 @@ class GoogleCliAuthService:
             message=message,
             message_code=message_code,
             message_params=message_params,
-            version=cli.version,
+            version=version,
             user_email=email,
             binary_path=(cli.argv_prefix[0] if cli.argv_prefix else ""),
+            compatible=compatible,
         )
 
     def start_login(self) -> InteractiveTerminalLaunch:
