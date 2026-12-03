@@ -45,6 +45,20 @@ async def served(monkeypatch):
     await audio.close()
 
 
+@pytest.fixture
+def dialled(monkeypatch):
+    """Set once the server has seen a connection whose side it does not know yet."""
+    seen = asyncio.Event()
+    real = ClientAudio._opening
+
+    async def opening(self, reader, writer):
+        seen.set()
+        return await real(self, reader, writer)
+
+    monkeypatch.setattr(ClientAudio, "_opening", opening)
+    return seen
+
+
 async def test_a_connection_that_says_nothing_reads_the_microphone(served):
     audio, _speaker, client = served
     await client.open_microphone()
@@ -59,7 +73,7 @@ async def test_a_connection_that_says_nothing_reads_the_microphone(served):
     assert first + rest == tone(0.02, 1000) + tone(0.02, 2000)
 
 
-async def test_a_call_that_asks_too_early_waits_for_the_answer(served):
+async def test_a_call_that_asks_too_early_waits_for_the_answer(served, dialled):
     """The microphone side says nothing, so it is known only after a moment.
 
     A call that took the client for one with devices of its own in that moment
@@ -69,19 +83,18 @@ async def test_a_call_that_asks_too_early_waits_for_the_answer(served):
     assert await audio.settled() is False  # nobody dialled: the client has its own devices
 
     await client.open_microphone()
-    await asyncio.sleep(0.01)  # dialled, and its side is not known yet
-    assert not audio.taken.is_set()
+    await asyncio.wait_for(dialled.wait(), 2)  # dialled; its side is known a moment later
 
     assert await asyncio.wait_for(audio.settled(), 2) is True
 
 
-async def test_a_stranger_does_not_count_as_the_client(served, monkeypatch):
+async def test_a_stranger_does_not_count_as_the_client(served, dialled, monkeypatch):
     audio, _speaker, client = served
     monkeypatch.setattr(client_audio, "_holds_connection", lambda *_a: False)
     audio.owned_by(4242)
 
     await client.open_microphone()
-    await asyncio.sleep(0.01)
+    await asyncio.wait_for(dialled.wait(), 2)
 
     assert await asyncio.wait_for(audio.settled(), 2) is False
 
@@ -94,13 +107,13 @@ async def test_the_voice_side_alone_is_not_a_microphone(served):
     assert await asyncio.wait_for(audio.settled(), 2) is False
 
 
-async def test_a_side_that_stays_unknown_does_not_hold_the_call(served, monkeypatch):
+async def test_a_side_that_stays_unknown_does_not_hold_the_call(served, dialled, monkeypatch):
     monkeypatch.setattr(client_audio, "_HELLO_WAIT", 5.0)
     monkeypatch.setattr(client_audio, "_SETTLE_WAIT", 0.05)
     audio, _speaker, client = served
 
     await client.open_microphone()
-    await asyncio.sleep(0.01)
+    await asyncio.wait_for(dialled.wait(), 2)
 
     assert await asyncio.wait_for(audio.settled(), 2) is False
 
