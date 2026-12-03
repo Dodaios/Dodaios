@@ -1,7 +1,7 @@
 # Positioning: what Dodaios stands for
 
 Decided by the maintainer on 15 November 2026; the promise was last changed on
-2 December 2026. The README, the website and
+3 December 2026. The README, the website and
 every launch text follow this page. What a public text may and may not say is
 in [positioning-claims.md](positioning-claims.md).
 
@@ -17,7 +17,7 @@ three places, and none knows what happened in the others.
 
 ## The promise
 
-> **One desktop assistant for every model and coding agent you already use.**
+> **The open-source desktop app with a voice-controlled, self-improving AI agent.**
 
 Use it word for word, and never alone: what Dodaios is always follows. In the
 README a one-sentence definition and the demo video follow it immediately;
@@ -51,10 +51,11 @@ longer texts such as a launch post can use the full definition below.
 > computer.
 
 The maintainer wrote the definition himself and settled on it late in the
-evening of 16 November 2026. On 2 December 2026 he replaced the one-liner
-above it with a plain statement aimed at people who already pay for multiple
-models and coding agents, keeping self-improvement in the paragraph right
-below where it is paired with measurement on the person's own work.
+evening of 16 November 2026. On 3 December 2026 he replaced the one-liner
+and opening paragraph to lead directly with Dodaios's voice-controlled,
+self-improving AI agent, self-set learning goals, and all-in-one local
+open-source desktop app, keeping self-improvement grounded in the immutable
+judge measuring every change on the person's own work.
 A few places in the definition were
 adjusted so that each sentence is true in the code on main: phone calls are a
 preview, the coding agents (not the assistant) reach servers over SSH, life
@@ -67,6 +68,11 @@ the comparison.
 
 Earlier promises:
 
+- From 2 to 3 December 2026: "One desktop assistant for every model and
+  coding agent you already use." The maintainer replaced it with a direct
+  opening line leading with the voice-controlled, self-improving AI agent
+  and all-in-one open-source desktop app, paired with a concise opening
+  paragraph on self-set learning goals and the immutable judge.
 - From 25 November to 2 December 2026: "One self-improving AI agent that
   manages them all." The maintainer replaced it with a clearer opening line
   about using the models and coding agents the reader already pays for,
