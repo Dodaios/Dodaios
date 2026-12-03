@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Pause, Zap } from "lucide-react";
-import { brainValue, splitBrainValue } from "@/components/agentchat/AgentComposer";
+import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/AgentComposer";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
@@ -116,7 +116,8 @@ export function AgentModelPicker({
     const toOption = (model: CuratedModel): ComboboxOption => ({
       value: brainValue(provider.id, model.id),
       label: model.label || model.id,
-      triggerLabel: `${agentName(provider)} · ${model.label || model.id}`,
+      // The agent's mark sits beside the trigger, so it names only the model.
+      triggerLabel: shortModelLabel(model.label || model.id, agentName(provider)),
       description: owner(model.note),
       hint,
       searchText: `${model.id} ${agentName(provider)}`,
@@ -161,14 +162,16 @@ export function AgentModelPicker({
   // said yet which model it runs shows the agent: one is chosen already.
   const runnerLabel = picked ? agentName(picked) : draft.provider;
   const modelLabel = modelName(draft.model, picked ? modelsOf(picked, liveModels) : []);
+  // The mark beside the trigger names a known agent; only an unknown one keeps its name in words.
+  const fullLabel = modelLabel ? [runnerLabel, modelLabel].filter(Boolean).join(" · ") : "";
   const fallbackLabel = modelLabel
-    ? [runnerLabel, modelLabel].filter(Boolean).join(" · ")
+    ? (picked ? shortModelLabel(modelLabel, runnerLabel) : fullLabel)
     : lockedProvider !== null && runnerLabel ? runnerLabel
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
   return <ComposerBrainPicker agentRail testId="thread-model-picker" ariaLabel={t("ide_threads.agent_model_aria")}
     value={brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider} onOpen={onOpen}
     onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
-    fallbackLabel={fallbackLabel} title={fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
+    fallbackLabel={fallbackLabel} title={fullLabel || fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
     triggerPrefix={picked ? <ProviderMark provider={picked} /> : undefined} />;
 }
 

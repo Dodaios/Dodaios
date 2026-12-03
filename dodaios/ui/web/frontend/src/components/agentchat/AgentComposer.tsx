@@ -1409,14 +1409,14 @@ function Pick({
 
 /**
  * A model's name without its family's word when the provider's mark already
- * says it: "Claude Opus 5.5" from "Claude Code" reads "Opus 5.5". A name that
- * would be left empty, or that does not start with that word, stays whole.
+ * says it: "Claude Opus 5.5" from "Claude Code" reads "Opus 5.5". A name left
+ * empty, or not led by that word, or by only a version ("Gemini 3.1 Pro"), stays.
  */
 export function shortModelLabel(label: string, providerLabel: string): string {
   const family = providerLabel.trim().split(/\s+/)[0] ?? "";
   if (!family || !label.toLowerCase().startsWith(`${family.toLowerCase()} `)) return label;
   const rest = label.slice(family.length).trim();
-  return rest || label;
+  return rest && !/^\d/.test(rest) ? rest : label;
 }
 
 /** The front page's one round action — voice mode or Send. */
