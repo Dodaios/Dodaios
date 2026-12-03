@@ -11696,6 +11696,7 @@
     "quiet_hint": "Sem notificações entre estes horários.",
     "quiet_from": "De",
     "quiet_to": "Até",
+    "channels_title": "Aprovações no chat",
     "telegram_title": "Aprovações no Telegram",
     "telegram_hint": "Uma aprovação pendente também chega ao seu chat do Telegram, com botões Permitir e Recusar.",
     "telegram_not_connected": "Conecte o Telegram em Plugins para usar isto.",

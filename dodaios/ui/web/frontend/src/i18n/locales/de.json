@@ -11696,6 +11696,7 @@
     "quiet_hint": "Keine Benachrichtigungen zwischen diesen Zeiten.",
     "quiet_from": "Von",
     "quiet_to": "Bis",
+    "channels_title": "Freigaben im Chat",
     "telegram_title": "Freigaben in Telegram",
     "telegram_hint": "Eine wartende Freigabe erreicht auch deinen Telegram-Chat, mit den Knöpfen Erlauben und Ablehnen.",
     "telegram_not_connected": "Verbinde Telegram unter Plugins, um das zu nutzen.",
