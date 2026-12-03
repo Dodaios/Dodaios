@@ -103,6 +103,20 @@ news since it was last opened.
   moves the thread to the archive (not while it works or waits for an
   approval). After the title stands the thread's code (`#3f9a2c`); a click
   copies it for Dodaios (see "Pointing Dodaios at a coding agent").
+- **Export as Markdown:** the title bar's download button (also in its menu)
+  saves the whole conversation as `<title>.md`. The file starts with the
+  title; every message follows in the order it was written, under a heading
+  with who wrote it and when: date, time and time zone of this computer
+  (`## You — 2026-12-03 19:17:05 UTC+01:00`). A message stored without a
+  time gets its speaker alone. The bodies are the messages as written,
+  Markdown and code fences included. It is read from the stored conversation
+  at the click, so messages the window has not loaded are in it; the agent's
+  work is not (thinking, tool calls and their output, approvals, usage,
+  status lines), nor a message taken back with Escape. The desktop app
+  writes the file into Downloads and says where; a browser gets a normal
+  download. When it fails, a message says so and no file is written. The
+  same for every coding agent (`components/agentic/threads/exportThread.ts`,
+  `lib/conversationMarkdown.ts`).
 - **Conversation:** the person's messages on the right, the agent's answer as
   reading text, the work in between as folded rows ("Ran 3 commands, read 2
   files") that open to each call, its diff or its output. A running turn ends

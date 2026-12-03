@@ -10667,6 +10667,14 @@
       "restore": "Show the sidebar",
       "close": "Close thread (moves it to the archive)"
     },
+    "export": {
+      "markdown": "Export as Markdown",
+      "failed": "{thread} could not be exported. Nothing was saved; try again.",
+      "you": "You",
+      "agent": "Agent",
+      "attached": "Attached: {files}",
+      "file_fallback": "conversation"
+    },
     "agent_link": {
       "open": "Open {thread} ({agent}) in the Agentic IDE",
       "agent": "coding agent"
