@@ -10,7 +10,9 @@ import { BenchViewer } from "@/components/factory/hud/BenchViewer";
 import { Handheld, type FactorySettings, type HandheldTab } from "@/components/factory/hud/Handheld";
 import { Hud } from "@/components/factory/hud/Hud";
 import type { Say } from "@/components/factory/line/plateArt";
-import type { FactoryEngine, HudState } from "@/components/factory/world/engine";
+import type { CampusFactoryEngine } from "@/components/factory/campus/campusEngine";
+import type { CameraPreset } from "@/components/factory/campus/contracts";
+import type { HudState } from "@/components/factory/world/engine";
 import "@/components/factory/factory.css";
 import { fill, useLocaleChunk, useT, useUiLanguage } from "@/i18n";
 import { useWebglSupported } from "@/lib/graphDimension";
@@ -18,17 +20,16 @@ import { useEventStore } from "@/store/events";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 
 /**
- * Factory: a walkable works in a deep shaft where every coding thread's
- * current order is a piece on a production line.
+ * Factory: a sunlit, six-district interactive Agent Campus where every coding
+ * thread's current order is carried by an expressive agent robot across
+ * purpose-built departments.
  *
- * The person arrives by tram, gets off at a line, follows one order's piece
- * from machine to machine and opens its real result at the bench at the top.
  * This view holds the orders, the handheld and the bench's viewer; the world
  * itself is `FactoryWorld`.
  */
 
 const SETTINGS_KEY = "dodaios.factory.settings.v1";
-/** Threads the Factory reads: enough for every line and a few in waiting. */
+/** Threads the Factory reads: enough for every district and a few in waiting. */
 const ORDER_LIMIT = 16;
 
 function storedSettings(): FactorySettings {
@@ -58,7 +59,7 @@ export function FactoryView() {
   const reading = useFactoryOrders(source, ORDER_LIMIT, ready);
   const orders = useMemo(() => reading.orders.filter((order) => !(order.session_id in archived)), [reading.orders, archived]);
 
-  const engine = useRef<FactoryEngine | null>(null);
+  const engine = useRef<CampusFactoryEngine | null>(null);
   const [hud, setHud] = useState<HudState | null>(null);
   const [handheld, setHandheld] = useState<{ open: boolean; tab: HandheldTab; selected: string | null }>({ open: false, tab: "orders", selected: null });
   const [bench, setBench] = useState<string | null>(null);
@@ -97,7 +98,7 @@ export function FactoryView() {
     onHandheld: () => toggle.current(),
   }), []);
 
-  // The marker follows what the world follows: stepping off at a stop picks that stop's order.
+  // The marker follows what the world follows: selecting an agent highlights its order.
   useEffect(() => {
     const timer = window.setInterval(() => setFollowed(engine.current?.followedId() ?? null), 700);
     return () => window.clearInterval(timer);
@@ -122,7 +123,8 @@ export function FactoryView() {
         </div>
       )}
       <Hud say={say} hud={supported ? hud : null} orders={orders} fixture={source.kind === "fixture"} offline={reading.failed}
-        asking={handheld.open ? null : asking} onHandheld={() => toggle.current()} onAnswer={(sessionId) => openHandheld("ask", sessionId)} onExit={exit} />
+        asking={handheld.open ? null : asking} onHandheld={() => toggle.current()} onAnswer={(sessionId) => openHandheld("ask", sessionId)}
+        onPreset={(preset: CameraPreset) => engine.current?.setPreset(preset)} onToggleMood={() => engine.current?.toggleMood()} onExit={exit} />
       {handheld.open && (
         <Handheld say={say} orders={orders} source={source} tab={handheld.tab} onTab={(tab) => setHandheld((known) => ({ ...known, tab }))}
           selected={handheld.selected} onSelect={(selected) => setHandheld((known) => ({ ...known, selected }))}
