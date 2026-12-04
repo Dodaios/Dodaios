@@ -5,13 +5,13 @@
  * a link navigate would load it inside that window and reload the app. This
  * asks the backend to hand the path to the operating system instead.
  */
-export async function openLocalPath(path: string): Promise<boolean> {
+export async function openLocalPath(path: string, cwd = ""): Promise<boolean> {
   if (!path) return false;
   try {
     const res = await fetch("/api/settings/open-path", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path }),
+      body: JSON.stringify(cwd ? { path, cwd } : { path }),
     });
     if (!res.ok) return false;
     const data = (await res.json().catch(() => null)) as { opened?: boolean } | null;

@@ -12,6 +12,7 @@ import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
 import { scrollViewportOf, useStickToBottom } from "@/hooks/useStickToBottom";
 import { AgentComposer } from "@/components/agentchat/AgentComposer";
 import { AgentTimeline } from "@/components/agentchat/AgentTimeline";
+import { ChatLinkCwd } from "@/components/agentchat/chatPaths";
 import { withoutAnsweredResults } from "@/components/agentchat/agentResults";
 import { withoutBackgroundNotices } from "@/components/agentchat/backgroundNotices";
 import { withOutbox } from "@/components/agentchat/outbox";
@@ -392,6 +393,8 @@ function ChatStageContent() {
             isJarvis ? "pt-20" : "pt-8",
           )}
         >
+          {/* The chat's folder resolves the file links its answers write. */}
+          <ChatLinkCwd.Provider value={cwd}>
           <AgentTimeline
             items={items}
             assistantName={isJarvis ? assistantName : t("agent_chat.surface_agent")}
@@ -410,6 +413,7 @@ function ChatStageContent() {
             // all the same (2026-11-13).
             pictures={isJarvis ? "files" : "shown"}
           />
+          </ChatLinkCwd.Provider>
           {isJarvis && <Suspense fallback={null}><FirstConversation /></Suspense>}
         </div>
       </ScrollArea>
