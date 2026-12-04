@@ -11,6 +11,39 @@ versioning per [SemVer](https://semver.org/).
 
 ---
 
+## [6.0.1] — 2026-12-04
+
+### Added
+
+- Stream real live setup and assistant replies for Claude Cloud and Codex Cloud (#2286)
+- Move context handover button beside composer mic and send (#2284)
+- Google subscription calls open at once, show their words and drive the Bar from what is played (#2283)
+- Native multi-tab Electron WebContentsView in-app browser with HiDPI fallback (#2281)
+- Move context handover control into composer footer strip (#2279)
+- Add portable context handover across coding agents and models (#2273)
+- Restore Computers tab in Settings sidebar (#2274)
+- Docked live-build split panel, progress tracking, and unified cursor playback (#2266)
+- Add read-only BriefSynthesizer and de-bloat synthesized briefs (#2265)
+- Host-managed drag/resize, declarative settings, locale bridge, and 64 MB 3D pack cap (#2257)
+
+### Fixed
+
+- Cap opentelemetry-api and opentelemetry-sdk below 1.46 (#2293)
+- A growing line stays one turn in the captions of a Google subscription call (#2291)
+- A left-behind Google client's conversation is removed also when its folder is gone (#2287)
+- Measure cold boot from the current checkout (#2285)
+- Run Claude Cloud create in cross-platform PTY and auto-provision Codex WHAM envs (#2278)
+- Track background tasks across wait transitions (#2276)
+- Reject fenced and ambiguous tool directives (#2275)
+- Google subscription calls connect three seconds sooner and tell the time to the minute (#2272)
+- Lock live-build overlay to scroll and guard active builds read-only (#2271)
+- Overhaul provider cloud runners, auto-select GitHub repos, and simplify machine menu (#2235)
+- Google subscription calls keep their text, answer at once and get their whole rule file (#2267)
+- Google subscription calls hear the person through the app's own microphone (#2261)
+- A command the agent waits for is not a background task (#2260)
+
+---
+
 ## [6.0.0] — 2026-12-03
 
 ### Breaking
