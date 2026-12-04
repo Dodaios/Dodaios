@@ -184,7 +184,8 @@ def run_one(python: str, timeout: float, mode: str = "legacy", voice: bool = Fal
         # shows the UI — the user-perceived "boot done". The serve-first
         # bootstrap serves the static frontend straight from disk, so this fires
         # at bind time, not after the full app build.
-        url = f"http://127.0.0.1:{port}/"
+        origin = f"http://127.0.0.1:{port}"
+        url = f"{origin}/"
         time.sleep(0.02)
         while not health_ok.is_set() and proc.poll() is None:
             try:
@@ -204,15 +205,16 @@ def run_one(python: str, timeout: float, mode: str = "legacy", voice: bool = Fal
                             # Ack right after the shell HTML is served: the
                             # closest honest stand-in for the window's paint.
                             try:
-                                req = urllib.request.Request(
-                                    f"http://127.0.0.1:{port}/api/ui/shell-painted",
+                                req = urllib.request.Request(  # noqa: S310 - local benchmark
+                                    f"{origin}/api/ui/shell-painted",
                                     data=b"",
+                                    headers={"Origin": origin},
                                     method="POST",
                                 )
                                 with urllib.request.urlopen(req, timeout=2.0):  # noqa: S310
                                     pass
-                            except Exception:  # noqa: BLE001 — ack is best-effort
-                                pass
+                            except OSError as exc:
+                                print(f"[harness] shell paint acknowledgement failed: {exc}")
                             return
             except Exception:  # noqa: BLE001
                 pass
