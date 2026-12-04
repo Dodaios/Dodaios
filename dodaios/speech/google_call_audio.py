@@ -79,6 +79,14 @@ class CallAudio:
         #: the client did not hear yet (see ``keep_words``).
         self._backlog = bytearray()
         self._keeping_from = float("inf")
+        #: Sets the call's turn from what is really played: "speaking" with the
+        #: first piece of an answer, "listening" once it has been heard. The
+        #: client's own status row says so half a second early or late, and the
+        #: Dodaios Bar flickered between its looks (December 2026).
+        self.turn: Callable[[str], Awaitable[None]] | None = None
+        #: The person's level on the Dodaios Bar comes from what reaches the
+        #: client only: the call's own voice in the microphone moved it too.
+        self._meter = f"google-call-{id(self)}"
 
     async def start(self) -> str:
         """Open the microphone and the address the client connects to."""
@@ -86,6 +94,9 @@ class CallAudio:
 
         self._playback = DesktopRealtimePlayback(self.pipe._player, sample_rate=self._rate)
         address = self.server.address or await self.server.start()
+        from dodaios.audio import mic_level
+
+        mic_level.claim_external(self._meter)
         self._pump = asyncio.create_task(self._record(), name="google-call-microphone")
         self._pump.add_done_callback(self._recorded)
         return address
@@ -108,8 +119,21 @@ class CallAudio:
         """
         self._keeping_from = time.monotonic() + max(0.0, after_s)
 
+    @property
+    def talking(self) -> bool:
+        """Whether an answer is being played right now."""
+        return self._talking
+
+    @property
+    def carries(self) -> bool:
+        """Whether the app's devices carry the open call (not given back)."""
+        return self.open and not self._stopped
+
     def release(self) -> None:
         """Give the devices back: this client records and plays by itself."""
+        from dodaios.audio import mic_level
+
+        mic_level.release_external(self._meter)
         self.open = False
         self._stopped = True
         if self._pump is not None:
@@ -155,6 +179,18 @@ class CallAudio:
                 elif time.monotonic() >= self._keeping_from:
                     self._backlog += chunk.pcm
                     del self._backlog[: max(0, len(self._backlog) - most)]
+                else:
+                    continue
+                self._level(chunk.pcm)
+
+    def _level(self, pcm: bytes) -> None:
+        from dodaios.audio import mic_level
+
+        if mic_level.has_subscribers():
+            samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2")
+            if samples.size:
+                rms = float(np.sqrt(np.mean(np.square(samples.astype(np.float32) / 32768.0))))
+                mic_level.feed_as(rms, self._meter)
 
     def _caught_up(self, pcm: bytes) -> bytes:
         """The next piece for the client: kept words first, several at a time."""
@@ -228,6 +264,10 @@ class CallAudio:
             self._unheard = True
             self._unheard_bytes += len(pcm)
             return
+        if not self._talking and self.turn is not None:
+            # Before the first piece reaches the speaker: the Bar's speaking
+            # look waits for this state (``AudioOutFirst`` comes after it).
+            await self.turn("speaking")
         self._talking = True
         self._played_bytes += len(pcm)
 
@@ -242,11 +282,18 @@ class CallAudio:
     async def _finish(self) -> None:
         playback = self._playback
         if playback is not None:
+            # Returns once the answer has been played out.
             await self._on_speaker(playback.finish_turn)
-        self._answer_over()
+        await self._heard_out()
 
     async def _clear(self) -> None:
         playback = self._playback
         if playback is not None:
             await self._on_speaker(playback.cancel)
+        await self._heard_out()
+
+    async def _heard_out(self) -> None:
+        talked = self._talking
         self._answer_over()
+        if talked and self.carries and self.turn is not None:
+            await self.turn("listening")
