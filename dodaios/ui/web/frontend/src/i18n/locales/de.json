@@ -12349,6 +12349,9 @@
     },
     "live": {
       "working": "{author} arbeitet…",
+      "starting": "{author} startet…",
+      "step_progress": "{done}/{total}",
+      "step_next": "{done}/{total} · {next}",
       "card_building": "{name} baut daran…",
       "jump": "Zeigen, wo {agent} gerade arbeitet"
     }

@@ -23,7 +23,7 @@ import { fill, useT } from "@/i18n";
 import { useEventStore } from "@/store/events";
 import type { NodeSpecEditor } from "../editors/useNodeSpecEditor";
 import { revealAdapter } from "./adapters";
-import { useAgentActivity } from "./agentActivity";
+import { buildPresenceStatus, useAgentActivity } from "./agentActivity";
 import { LivePresence, presenceTint } from "./LivePresence";
 import { changesBetween, presenceActive } from "./liveChanges";
 import { PRESENCE_LINGER_MS, authorName, useNodeLive } from "./liveStore";
@@ -39,8 +39,9 @@ import type { RevealStep } from "./reveal";
 
 type Capture = { state: "off" | "armed" | "playing"; records: MutationRecord[]; until: number };
 
-/** The person's own hands in the node: the playback finishes and the view stays theirs. */
-const PERSON_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+/** The person's edits finish playback; scrolling only pauses auto-follow so the build keeps playing. */
+const EDIT_EVENTS = ["pointerdown", "keydown"] as const;
+const SCROLL_EVENTS = ["wheel", "touchstart"] as const;
 
 export function LiveBuildLayer({
   // The layer reads only the editor's id and remote revisions; the spec's type does not matter.
@@ -147,7 +148,7 @@ export function LiveBuildLayer({
     [nodeId],
   );
 
-  /* The person's hands: finish at once, and let the view be. */
+  /* The person's edits finish at once; scrolling only pauses auto-follow so the build keeps playing. */
   useEffect(() => {
     const root = body.current;
     if (!root) return;
@@ -155,9 +156,14 @@ export function LiveBuildLayer({
       capture.current = { state: "off", records: [], until: 0 };
       player.current?.interrupt();
     };
-    for (const name of PERSON_EVENTS) root.addEventListener(name, stop, { capture: true, passive: true });
+    const pauseFollow = () => {
+      player.current?.pauseFollowing();
+    };
+    for (const name of EDIT_EVENTS) root.addEventListener(name, stop, { capture: true, passive: true });
+    for (const name of SCROLL_EVENTS) root.addEventListener(name, pauseFollow, { capture: true, passive: true });
     return () => {
-      for (const name of PERSON_EVENTS) root.removeEventListener(name, stop, { capture: true });
+      for (const name of EDIT_EVENTS) root.removeEventListener(name, stop, { capture: true });
+      for (const name of SCROLL_EVENTS) root.removeEventListener(name, pauseFollow, { capture: true });
     };
   }, [body]);
 
@@ -240,9 +246,20 @@ export function LiveBuildLayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, view]);
 
+  /* If no batch has placed the cursor yet while the agent builds, show it softly in standby. */
+  useEffect(() => {
+    if (!active || !live?.building || !view) return;
+    const timer = window.setTimeout(() => {
+      const playing = ensurePlayer();
+      if (playing && !playing.playing) playing.standby(body.current);
+    }, LIVE_TIMING.settleWaitMs + 40);
+    return () => window.clearTimeout(timer);
+  }, [active, live?.building, view, ensurePlayer, body]);
+
   if (!live || live.author === null) return null;
   const name = authorName(live.author, assistantName);
-  const status = live.step || (activity ? `${name} · ${activity}` : fill(t("nodes.live.working"), { author: name }));
+  const status = buildPresenceStatus(live, name, activity, fill(t("nodes.live.working"), { author: name }), t);
+  const progress = live.progressTotal > 0 ? { done: live.progressDone, total: live.progressTotal } : null;
   const tint = presenceTint(live.author.id, authors ? authors.split("\n") : [], theme === "dark");
   return (
     <LivePresence
@@ -252,6 +269,7 @@ export function LiveBuildLayer({
       visible={active}
       building={live.building}
       tint={tint}
+      progress={progress}
       onReady={setView}
       onJump={jump}
       jumpLabel={t("nodes.live.jump").replace("{agent}", () => name)}

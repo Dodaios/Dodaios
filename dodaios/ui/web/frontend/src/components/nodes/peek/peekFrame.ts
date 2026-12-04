@@ -16,13 +16,12 @@
  * Nothing here may import the window: this file is part of the app's entry.
  */
 
-/** The dimmed ground. No blur: a blurred full-window layer over a live app costs every frame. */
-export const PEEK_SCRIM_CLASS = "absolute inset-0 bg-scrim/60";
+/** The docked split-panel container inside the main sheet, with no dimming scrim. */
+export const PEEK_HOST_CLASS = "absolute inset-0 z-[55] flex min-h-0 min-w-0 bg-background";
 
-/** Under the window caption (32px), then the same margin on every side. */
+/** The full-height split frame holding the conversation on the left and the node on the right. */
 export const PEEK_FRAME_CLASS =
-  "absolute inset-x-3 bottom-3 top-11 flex overflow-hidden rounded-2xl border border-border-strong bg-background shadow-float outline-none " +
-  "sm:inset-x-6 sm:bottom-6 sm:top-14 xl:inset-x-10 xl:bottom-9 xl:top-[68px]";
+  "relative flex h-full w-full min-h-0 min-w-0 overflow-hidden bg-background outline-none";
 
 /** The window sliding in from the right when it opens by itself (components/nodes/live/live.css). */
 export const LIVE_WINDOW_IN_CLASS = "live-window-in";

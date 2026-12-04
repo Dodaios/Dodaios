@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from dodaios.nodes.gaps import BUILT_BY, MAX_NAMED, gaps, named, unfinished
+from dodaios.nodes.gaps import BUILT_BY, MAX_NAMED, gaps, named, outline_progress, unfinished
 from dodaios.nodes.kinds import kind_of
 
 
@@ -148,3 +148,29 @@ def test_a_long_list_is_named_in_part_and_counted() -> None:
 
     assert named(found) == "slide 1, slide 2, slide 3, slide 4, slide 5, slide 6 and 3 more"
     assert named(found[:2]) == "slide 1, slide 2"
+
+
+def test_outline_progress_reports_done_total_and_next_label() -> None:
+    assert outline_progress(
+        "slides",
+        {
+            "slides": [
+                {"layout": "title", "title": "Intro"},
+                {"layout": "bullets", "title": "Problem"},
+                {"layout": "stats", "title": "Metrics"},
+            ]
+        },
+    ) == (1, 3, 2, "Problem")
+    assert outline_progress(
+        "docs",
+        {"markdown": "## Summary\n\nDone.\n\n## Details\n\n## Next\n"},
+    ) == (1, 3, 2, "Details")
+    assert outline_progress(
+        "sheets",
+        {"sheets": [{"name": "Costs", "rows": [["Rent", 900]]}, {"name": "Income", "rows": []}]},
+    ) == (1, 2, 1, "Income")
+    assert outline_progress(
+        "data",
+        {"sections": [{"title": "KPIs", "metrics": [{"value": "10"}]}, {"title": "Trend"}]},
+    ) == (1, 2, 1, "Trend")
+    assert outline_progress("whiteboard", {"elements": []}) == (0, 0, 0, "")

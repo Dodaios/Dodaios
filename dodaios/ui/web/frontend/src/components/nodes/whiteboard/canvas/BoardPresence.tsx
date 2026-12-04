@@ -24,7 +24,7 @@ import { piecePath } from "../../live/adapters/whiteboard";
 import { LivePresence, presenceTint } from "../../live/LivePresence";
 import { presenceActive } from "../../live/liveChanges";
 import { gesture } from "../../live/writing";
-import { useAgentActivity } from "../../live/agentActivity";
+import { buildPresenceStatus, useAgentActivity } from "../../live/agentActivity";
 import { PRESENCE_LINGER_MS, authorName, useNodeLive } from "../../live/liveStore";
 import { LivePlayer, type PresenceElements, type RevealUnit } from "../../live/playback";
 import type { BuildListener, GrowPiece, LiveBuild, PieceBox, PieceStroke } from "./liveBuild";
@@ -44,8 +44,8 @@ function screenPath(stroke: PieceStroke, box: PieceBox, marker: DOMRect): Array<
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-/** The person's own hands on the board: the play finishes at once. */
-const PERSON_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+const EDIT_EVENTS = ["pointerdown", "keydown"] as const;
+const SCROLL_EVENTS = ["wheel", "touchstart"] as const;
 
 export function BoardPresence({
   nodeId,
@@ -181,7 +181,7 @@ export function BoardPresence({
     };
   }, [build, api, place]);
 
-  /* The person's hands: land everything at once. */
+  /* The person's edits finish at once; scrolling/panning only pauses auto-follow. */
   useEffect(() => {
     const root = host.current?.parentElement;
     if (!root) return;
@@ -189,15 +189,20 @@ export function BoardPresence({
       player.current?.interrupt();
       build.finish();
     };
-    for (const name of PERSON_EVENTS) root.addEventListener(name, stop, { capture: true, passive: true });
+    const pauseFollow = () => {
+      player.current?.pauseFollowing();
+    };
+    for (const name of EDIT_EVENTS) root.addEventListener(name, stop, { capture: true, passive: true });
+    for (const name of SCROLL_EVENTS) root.addEventListener(name, pauseFollow, { capture: true, passive: true });
     return () => {
-      for (const name of PERSON_EVENTS) root.removeEventListener(name, stop, { capture: true });
+      for (const name of EDIT_EVENTS) root.removeEventListener(name, stop, { capture: true });
+      for (const name of SCROLL_EVENTS) root.removeEventListener(name, pauseFollow, { capture: true });
     };
   }, [build]);
 
   const name = authorName(live?.author, assistantName);
   const drawing = t("nodes.whiteboard.live.drawing").replace("{assistant}", () => name);
-  const status = live?.step || (activity ? `${name} · ${activity}` : drawing);
+  const status = buildPresenceStatus(live, name, activity, drawing, t);
   const tint = live?.author ? presenceTint(live.author.id, authors ? authors.split("\n") : [], theme === "dark") : null;
   return (
     <>
