@@ -141,7 +141,10 @@ news since it was last opened.
   sends whenever the list changes, also while the agent still writes; a turn
   that only waits adds what it waits for by name (`background_wait`), and the
   list is gone once the turn is over. Claude Code's stream names its tasks and
-  Grok Build's tool results do; a CLI that names no background work sends
+  says which of them the agent waits for in its own message (a slow command, a
+  sub-agent it called): those are not background tasks and are not listed
+  until the agent sends them to the background. Grok Build's tool results name
+  what was started in the background; a CLI that names no background work sends
   nothing, and its threads show no such section
   (`components/agentchat/backgroundWork.ts`). A link is what an answer of the
   thread's own agent shows as one: a Markdown link, a bare address, or a code
