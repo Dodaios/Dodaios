@@ -162,7 +162,7 @@ async def list_workflows(request: Request) -> dict[str, Any]:
     }
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, openapi_extra={"x-jarvis-dangerous": True})
 async def create_workflow(
     wf: WorkflowDef,
     request: Request,
@@ -195,7 +195,7 @@ async def get_workflow(workflow_id: str, request: Request) -> dict[str, Any]:
     return summary
 
 
-@router.patch("/{workflow_id}")
+@router.patch("/{workflow_id}", openapi_extra={"x-jarvis-dangerous": True})
 async def patch_workflow(
     workflow_id: str,
     request: Request,
@@ -230,7 +230,7 @@ async def delete_workflow(workflow_id: str, request: Request) -> dict[str, Any]:
     return {"ok": True, "id": workflow_id}
 
 
-@router.post("/{workflow_id}/run")
+@router.post("/{workflow_id}/run", openapi_extra={"x-jarvis-dangerous": True})
 async def run_workflow(
     workflow_id: str,
     request: Request,

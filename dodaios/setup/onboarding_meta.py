@@ -15,7 +15,7 @@ from dodaios.core.branding import DISTRIBUTION_NAMES
 
 logger = logging.getLogger(__name__)
 
-CURRENT_TERMS_VERSION = "1.1"
+CURRENT_TERMS_VERSION = "1.2"
 
 # Canonical step order — must match SETUP_STEP_IDS in the frontend
 # (components/onboarding/setup/setupSteps.ts). Setup is one window with three
@@ -49,24 +49,31 @@ _TERMS_PATH = Path(__file__).resolve().parents[2] / "docs" / "legal" / "TERMS.md
 
 _TERMS_FALLBACK = (
     f"Dodaios — Terms of Use & Disclaimer (v{CURRENT_TERMS_VERSION})\n\n"
-    'This software is provided free and open-source, "as is", without warranty. '
-    "You are solely responsible for how you use it, including your choice of activation "
-    "word and compliance with applicable trademark law. Not affiliated with any rights "
-    "holder. Dodaios is the software project's name, separate from the "
-    "assistant name and activation word you choose. Working data is stored on the "
-    "computer or server running the app; remote and connected features send data to "
-    "their configured services. The shipped Google and Slack sign-in clients use the "
-    "project-run token.personaljarvis.ai OAuth service, hosted on Cloudflare, for token "
-    "exchange and refresh. It receives authorization codes, PKCE verifiers, client and "
-    "redirect information, and refresh tokens, and handles provider token responses. "
-    "Slack's browser callback also passes through this service. These terms do not "
-    "guarantee its server-side logging, storage, or retention behavior. Connected "
-    "services have their own terms; your accounts, keys, and costs are your "
-    "responsibility. Use microphone recording lawfully, including any required "
-    "consent. To the maximum extent permitted by law, the authors and contributors "
-    "are not liable for claims, damage, or loss arising from use. English is "
-    "authoritative. Acceptance is recorded locally. The full terms document could "
-    "not be loaded from disk."
+    "Dodaios is free, open-source software maintained by Ruben Lütke "  # i18n-allow
+    "(contact@dodaios.ai) and licensed under the Apache License, Version 2.0, "
+    "separate from optional third-party services. You are solely responsible for "
+    "how you configure and use it, including your choice of activation word and "
+    "compliance with applicable trademark law. Not affiliated with any third-party "
+    "rights holder. Dodaios is the software project's name, separate from the "
+    "assistant name and activation word you choose. Working data is stored locally "
+    "on the computer or server running the app; remote and connected features send "
+    "data to their configured services. The shipped Google, Slack, and Figma "
+    "sign-in clients can optionally use the project-run token.personaljarvis.ai "
+    "OAuth broker, hosted on Cloudflare, for token exchange and refresh. It receives "
+    "authorization codes, PKCE verifiers, client and redirect information, and "
+    "refresh tokens, and handles provider token responses ephemerally in memory only "
+    "with no persistent storage of tokens or payloads; you can always bring your own "
+    "OAuth client credentials (BYO). Connected services have their own terms; your "
+    "accounts, keys, and costs are your responsibility. Use microphone recording "
+    "lawfully, including any required consent. Dodaios does not provide legal, tax, "
+    "financial, or medical advice; verify all deadlines and third-party terms "
+    "independently. Nothing excludes mandatory statutory liability (including intent, "
+    "gross negligence, injury to life, body, or health, fraudulent concealment of "
+    "defects, or ProdHaftG); otherwise, free open-source software is provided without "
+    "warranty under applicable statutory gratuitous-provision limits (including "
+    "Sections 521, 523, 524, and 309 No. 7 BGB). English is the reference text "
+    "without limiting mandatory statutory consumer or user rights. Acceptance is "
+    "recorded locally. The full terms document could not be loaded from disk."
 )
 
 

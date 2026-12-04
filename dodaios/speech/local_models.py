@@ -575,6 +575,10 @@ class SherpaBundle:
     #: that changes sex mid-conversation is BUG-086's shape).
     language: str = ""
     gender: str = ""
+    #: Upstream license summary surfaced before download.
+    license: str = ""
+    #: Additional licensing terms or commercial-use warnings for this bundle.
+    license_note: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -664,7 +668,15 @@ _PIPER_ARCHIVE_SHA256: dict[str, str] = {
 }
 
 
-def _piper_bundle(name: str, *, label: str, language: str, gender: str) -> SherpaBundle:
+def _piper_bundle(
+    name: str,
+    *,
+    label: str,
+    language: str,
+    gender: str,
+    bundle_license: str = "",
+    license_note: str = "",
+) -> SherpaBundle:
     """One Piper voice, named the way the upstream release names it.
 
     Each archive carries its own copy of ``espeak-ng-data`` (the phoneme rules
@@ -680,6 +692,8 @@ def _piper_bundle(name: str, *, label: str, language: str, gender: str) -> Sherp
         language=language,
         gender=gender,
         sha256=_PIPER_ARCHIVE_SHA256.get(name, ""),
+        license=bundle_license,
+        license_note=license_note,
     )
 
 
@@ -702,6 +716,8 @@ SHERPA_BUNDLES: dict[str, SherpaBundle] = {
             "tokens.txt",
         ),
         hf_repo=NEMOTRON_HF_REPO,
+        license="NVIDIA Open Model License",
+        license_note="Subject to the NVIDIA Open Model License Agreement.",
     ),
     PARAKEET_MODEL_ID: SherpaBundle(
         model_id=PARAKEET_MODEL_ID,
@@ -713,24 +729,32 @@ SHERPA_BUNDLES: dict[str, SherpaBundle] = {
             "tokens.txt",
         ),
         archive_url=_PARAKEET_ARCHIVE,
+        license="CC-BY-4.0 (NVIDIA)",
+        license_note="Requires attribution to NVIDIA under CC-BY-4.0.",
     ),
     "vits-piper-de_DE-thorsten-medium": _piper_bundle(
         "vits-piper-de_DE-thorsten-medium",
         label="Thorsten (German)",
         language="de",
         gender="masculine",
+        bundle_license="CC0-1.0 (voice); GPL-3.0 espeak-ng-data",
+        license_note="Voice weights are CC0-1.0; bundled espeak-ng-data is GPL-3.0.",
     ),
     "vits-piper-en_US-ryan-medium": _piper_bundle(
         "vits-piper-en_US-ryan-medium",
         label="Ryan (English)",
         language="en",
         gender="masculine",
+        bundle_license="MIT (voice); GPL-3.0 espeak-ng-data",
+        license_note="Voice weights are MIT-licensed; bundled espeak-ng-data is GPL-3.0.",
     ),
     "vits-piper-es_ES-davefx-medium": _piper_bundle(
         "vits-piper-es_ES-davefx-medium",
         label="Dave (Spanish)",
         language="es",
         gender="masculine",
+        bundle_license="MIT (voice); GPL-3.0 espeak-ng-data",
+        license_note="Voice weights are MIT-licensed; bundled espeak-ng-data is GPL-3.0.",
     ),
     # The only European Portuguese Piper voice (pt_PT, CC0 dataset). There is
     # no feminine pt_PT voice upstream, so the feminine set falls back to this
@@ -740,6 +764,8 @@ SHERPA_BUNDLES: dict[str, SherpaBundle] = {
         label="Tugão (European Portuguese)",
         language="pt",
         gender="masculine",
+        bundle_license="CC0-1.0 (voice); GPL-3.0 espeak-ng-data",
+        license_note="Voice dataset is CC0-1.0; bundled espeak-ng-data is GPL-3.0.",
     ),
     # French is opt-in until a sherpa-onnx 2.x-compatible phonemizer is wired.
     # Upstream archive: k2-fsa/sherpa-onnx tts-models release.
@@ -748,24 +774,42 @@ SHERPA_BUNDLES: dict[str, SherpaBundle] = {
         label="Siwis (French)",
         language="fr",
         gender="feminine",
+        bundle_license="CC-BY-4.0 (Idiap); GPL-3.0 espeak-ng-data",
+        license_note=(
+            "Requires attribution to Idiap (CC-BY-4.0); bundled espeak-ng-data is GPL-3.0."
+        ),
     ),
     "vits-piper-de_DE-ramona-low": _piper_bundle(
         "vits-piper-de_DE-ramona-low",
         label="Ramona (German)",
         language="de",
         gender="feminine",
+        bundle_license="Restricted / unverified dataset license (voice); GPL-3.0 espeak-ng-data",
+        license_note=(
+            "Optional feminine German voice kept for gender-profile coverage; upstream "
+            "dataset lacks verified commercial clearance. Use Thorsten (CC0-1.0) for "
+            "commercial deployments. Bundled espeak-ng-data is GPL-3.0."
+        ),
     ),
     "vits-piper-en_US-amy-medium": _piper_bundle(
         "vits-piper-en_US-amy-medium",
         label="Amy (English)",
         language="en",
         gender="feminine",
+        bundle_license="MIT (voice); GPL-3.0 espeak-ng-data",
+        license_note="Voice weights are MIT-licensed; bundled espeak-ng-data is GPL-3.0.",
     ),
     "vits-piper-es_ES-sharvard-medium": _piper_bundle(
         "vits-piper-es_ES-sharvard-medium",
         label="Sharvard (Spanish)",
         language="es",
         gender="feminine",
+        bundle_license="CC-BY-NC-SA-4.0 (Sharvard corpus); GPL-3.0 espeak-ng-data",
+        license_note=(
+            "Non-commercial license (CC-BY-NC-SA-4.0): optional feminine Spanish voice "
+            "kept for coverage only. Use Dave (MIT) for commercial deployments. "
+            "Bundled espeak-ng-data is GPL-3.0."
+        ),
     ),
 }
 

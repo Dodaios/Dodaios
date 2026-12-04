@@ -42,6 +42,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
+from dodaios.core.branding import HTTP_USER_AGENT
 from dodaios.core.http_guard import public_only_async
 
 log = logging.getLogger(__name__)
@@ -114,11 +115,8 @@ _SHARP_EDGE = 32
 _MAX_PAGE_BYTES = 768 * 1024
 _MAX_ICON_BYTES = 512 * 1024
 _TIMEOUT = httpx.Timeout(6.0, connect=4.0)
-# Several sites answer a client without a browser name with an error page.
-_USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
-    "(KHTML, like Gecko) Version/18.0 Safari/605.1.15"
-)
+# Identify honestly as Dodaios rather than spoofing a browser User-Agent.
+_USER_AGENT = HTTP_USER_AGENT
 _CACHE_HEADERS = {"Cache-Control": "public, max-age=604800"}
 
 _locks: dict[str, asyncio.Lock] = {}
@@ -325,11 +323,24 @@ def _fresh(path: Path, keep_s: int) -> bool:
         return False
 
 
+def _remote_fetch_enabled() -> bool:
+    """Whether outbound icon fetches are opted in (``[ui].fetch_remote_link_icons``)."""
+    try:
+        from dodaios.core.config import load_config
+
+        return bool(load_config().ui.fetch_remote_link_icons)
+    except (ImportError, OSError, ValueError, RuntimeError, AttributeError) as exc:
+        log.debug("Link icon: could not read fetch_remote_link_icons config (%s)", exc)
+        return False
+
+
 async def icon_for(host: str) -> bytes | None:
     """The kept icon of ``host``, fetched once when it is missing or old.
 
     None for a host that is not one of :data:`KNOWN_SITES`: it is not asked,
-    and no icon kept for it earlier is read.
+    and no icon kept for it earlier is read. When remote icon fetching is off
+    (the default), only already-cached local PNGs are served and no outbound
+    request leaves this machine.
     """
     if host not in KNOWN_SITES:
         return None
@@ -340,12 +351,16 @@ async def icon_for(host: str) -> bytes | None:
     missing = folder / f"{key}.none"
     if _fresh(found, KEEP_FOUND_S):
         return found.read_bytes()
+    if not _remote_fetch_enabled():
+        return None
     if _fresh(missing, KEEP_MISSING_S):
         return None
     lock = _locks.setdefault(host, asyncio.Lock())
     async with lock:
         if _fresh(found, KEEP_FOUND_S):
             return found.read_bytes()
+        if not _remote_fetch_enabled():
+            return None
         if _fresh(missing, KEEP_MISSING_S):
             return None
         png = await fetch_icon(host)
@@ -368,11 +383,13 @@ async def icon_for(host: str) -> bytes | None:
 
 @router.get("", summary="The logo of a website, for a link in the chat")
 async def link_icon(host: str = Query(..., max_length=260)) -> Response:
-    """The site's icon as a PNG; 404 when the host is not a named website or has no icon."""
+    """The site's icon as a PNG; 204 when remote fetching is disabled, 404 otherwise."""
     name = normalize_host(host)
     if name is None or name not in KNOWN_SITES:
         raise HTTPException(status_code=404, detail="no-icon")
     png = await icon_for(name)
     if png is None:
+        if not _remote_fetch_enabled():
+            return Response(status_code=204)
         raise HTTPException(status_code=404, detail="no-icon")
     return Response(content=png, media_type="image/png", headers=_CACHE_HEADERS)

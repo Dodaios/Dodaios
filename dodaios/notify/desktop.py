@@ -1,13 +1,13 @@
 """The operating system's own notification: a Windows toast first.
 
-``show()`` is synchronous and may block for a moment (a subprocess spawn,
-a window class registration); callers on the event loop run it in a thread.
-It never raises: the result says what happened.
+``show()`` is synchronous and may block for a moment (a subprocess spawn);
+callers on the event loop run it in a thread. It never raises: the result says
+what happened.
 
-* Windows: ``win10toast-click`` (a desktop dependency already shipped with the
-  app) draws the toast and calls back on a click. Without it, PowerShell
-  shows a plain toast through the Windows runtime; a click then only
-  dismisses it.
+* Windows: PowerShell drives the native Windows Runtime toast API
+  (``Windows.UI.Notifications.ToastNotificationManager``). When ``on_click``
+  is supplied, a background watcher listens for the toast's ``Activated``
+  event and invokes the callback on click.
 * macOS: ``osascript`` ``display notification``; no click callback.
 * Linux: ``notify-send`` when installed; no click callback.
 * Anything else, or a headless machine: ``unsupported``.
@@ -23,10 +23,11 @@ import shutil
 import subprocess
 import sys
 import threading
-import types
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
+
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +36,8 @@ TITLE_CHARS: Final[int] = 64
 BODY_CHARS: Final[int] = 240
 #: Seconds a Windows toast stays before it closes on its own.
 TOAST_SECONDS: Final[int] = 8
+#: Marker printed by the PowerShell toast helper when the user clicks the toast.
+_CLICK_SENTINEL: Final[str] = "CLICKED"
 
 #: ``show()`` results.
 SHOWN: Final[str] = "shown"
@@ -80,134 +83,127 @@ def show(title: str, body: str, *, on_click: ClickFn | None = None) -> str:
 
 # ----------------------------------------------------------------- windows
 
-_toaster: Any | None = None
-_toaster_lock = threading.Lock()
-
 
 def _windows(title: str, body: str, on_click: ClickFn | None) -> str:
-    result = _windows_toast_library(title, body, on_click)
-    if result is not None:
-        return result
-    return _windows_powershell(title, body)
-
-
-def _pkg_resources_stand_in() -> types.ModuleType:
-    """What ``win10toast-click`` imports for its default icon path.
-
-    The library still imports the retired ``pkg_resources`` (setuptools) at
-    import time, only to find its own icon file. The app always passes its own
-    icon, so a stand-in that answers those two names is all the library needs
-    on an installation without setuptools.
-    """
-    module = types.ModuleType("pkg_resources")
-
-    class Requirement:
-        @staticmethod
-        def parse(name: str) -> str:
-            return name
-
-    def resource_filename(_requirement: Any, path: str) -> str:
-        icon = app_icon()
-        return str(icon) if icon else path
-
-    module.Requirement = Requirement  # type: ignore[attr-defined]
-    module.resource_filename = resource_filename  # type: ignore[attr-defined]
-    return module
-
-
-def _toaster_factory() -> Any | None:
-    """The ``win10toast-click`` notifier, ``None`` when the library is missing."""
-    try:
-        import pkg_resources  # noqa: F401
-    except ImportError:  # the stand-in above covers the library's one use of it
-        sys.modules.setdefault("pkg_resources", _pkg_resources_stand_in())
-    try:
-        from win10toast_click import ToastNotifier
-    except Exception:  # noqa: BLE001 — optional desktop dependency; PowerShell takes over
-        log.info("notify: win10toast-click unavailable; PowerShell toasts without a click")
-        return None
-    return ToastNotifier()
-
-
-def _windows_toast_library(title: str, body: str, on_click: ClickFn | None) -> str | None:
-    """``win10toast-click``: a toast with a click callback. ``None`` when unavailable."""
-    global _toaster
-    with _toaster_lock:
-        if _toaster is None:
-            _toaster = _toaster_factory()
-        toaster = _toaster
-    if toaster is None:
-        return None
-    try:
-        if toaster.notification_active():
-            # The library shows one toast at a time; a second one would be
-            # dropped on the floor. PowerShell shows it instead.
-            return None
-    except Exception:  # noqa: BLE001 — an unreadable state is treated as free
-        log.debug("notify: toast state unreadable", exc_info=True)
-
-    def _clicked() -> None:
-        if on_click is None:
-            return
-        try:
-            on_click()
-        except Exception:  # noqa: BLE001 — a click handler fault must not kill the toast thread
-            log.warning("notify: click handler failed", exc_info=True)
-
-    icon = app_icon()
-    shown = toaster.show_toast(
-        title or " ",
-        body or " ",
-        icon_path=str(icon) if icon else None,
-        duration=TOAST_SECONDS,
-        threaded=True,
-        callback_on_click=_clicked if on_click else None,
-    )
-    if shown is False:
-        return None
-    return SHOWN if on_click else SHOWN_NO_CLICK
+    return _windows_powershell(title, body, on_click)
 
 
 def _ps_quote(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "''")
 
 
-def powershell_toast_script(title: str, body: str) -> str:
-    """The PowerShell that shows a plain Windows toast (no click action)."""
-    return (
+def powershell_toast_script(
+    title: str,
+    body: str,
+    *,
+    wait_for_click: bool = False,
+    timeout_s: int = TOAST_SECONDS,
+    icon_path: Path | None = None,
+) -> str:
+    """PowerShell that shows a Windows Runtime toast (optionally awaiting a click)."""
+    logo_xml = ""
+    if icon_path is not None:
+        logo_xml = f'<image placement="appLogoOverride" src="{_ps_quote(icon_path.as_uri())}"/>'
+    base = (
         "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
         "ContentType = WindowsRuntime] | Out-Null; "
         "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
         '$xml.LoadXml(\'<toast><visual><binding template="ToastGeneric">'
-        f"<text>{_ps_quote(title)}</text><text>{_ps_quote(body)}</text>"
+        f"{logo_xml}<text>{_ps_quote(title)}</text><text>{_ps_quote(body)}</text>"
         '</binding></visual><audio silent="true"/></toast>\'); '
         "$toast = New-Object Windows.UI.Notifications.ToastNotification $xml; "
+    )
+    if not wait_for_click:
+        return (
+            base
+            + "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("
+            "'Dodaios').Show($toast)"
+        )
+    wait_timeout = max(1, int(timeout_s))
+    return (
+        base
+        + "Register-ObjectEvent -InputObject $toast -EventName Activated "
+        "-SourceIdentifier 'DodaiosToastClicked' | Out-Null; "
+        "Register-ObjectEvent -InputObject $toast -EventName Dismissed "
+        "-SourceIdentifier 'DodaiosToastDismissed' | Out-Null; "
+        "Register-ObjectEvent -InputObject $toast -EventName Failed "
+        "-SourceIdentifier 'DodaiosToastFailed' | Out-Null; "
         "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("
-        "'Dodaios').Show($toast)"
+        "'Dodaios').Show($toast); "
+        f"$hit = Wait-Event -Timeout {wait_timeout}; "
+        f"if ($hit -and $hit.SourceIdentifier -eq 'DodaiosToastClicked') "
+        f"{{ Write-Output '{_CLICK_SENTINEL}' }}"
     )
 
 
-def _windows_powershell(title: str, body: str) -> str:
+def _watch_toast_click(proc: subprocess.Popen[str], on_click: ClickFn) -> None:
+    """Wait in a daemon thread for the Windows toast helper to report a click."""
+    try:
+        stdout, _ = proc.communicate(timeout=TOAST_SECONDS + 5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            log.debug("notify: toast helper did not exit after kill")
+        return
+    except OSError:
+        log.debug("notify: toast watcher read failed", exc_info=True)
+        return
+    if _CLICK_SENTINEL not in (stdout or "").splitlines():
+        return
+    try:
+        on_click()
+    except Exception:  # noqa: BLE001 — a click handler fault must not kill the watcher thread
+        log.warning("notify: click handler failed", exc_info=True)
+
+
+def _windows_powershell(title: str, body: str, on_click: ClickFn | None = None) -> str:
     exe = shutil.which("powershell") or shutil.which("pwsh")
     if not exe:
         return UNSUPPORTED
-    creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    subprocess.Popen(  # noqa: S603 — fixed executable, text passed as one argument
-        [
-            exe,
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            powershell_toast_script(title, body),
-        ],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=creation,
+    script = powershell_toast_script(
+        title,
+        body,
+        wait_for_click=on_click is not None,
+        timeout_s=TOAST_SECONDS,
+        icon_path=app_icon(),
     )
-    return SHOWN_NO_CLICK
+    cmd = [
+        exe,
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        script,
+    ]
+    if on_click is None:
+        subprocess.Popen(  # noqa: S603 — fixed executable, text passed as one argument
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+        return SHOWN_NO_CLICK
+    proc = subprocess.Popen(  # noqa: S603 — fixed executable, text passed as one argument
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+    )
+    threading.Thread(
+        target=_watch_toast_click,
+        args=(proc, on_click),
+        name="dodaios-toast-click",
+        daemon=True,
+    ).start()
+    return SHOWN
 
 
 # ------------------------------------------------------------- macos, linux
@@ -227,6 +223,7 @@ def _macos(title: str, body: str) -> str:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
     )
     return SHOWN_NO_CLICK
 
@@ -240,6 +237,7 @@ def _linux(title: str, body: str) -> str:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
     )
     return SHOWN_NO_CLICK
 

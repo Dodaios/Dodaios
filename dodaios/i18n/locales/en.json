@@ -525,8 +525,8 @@
     }
   },
   "telephony": {
-    "default_greetings": "Hello, how can I help?",
-    "named_greetings": "{name} here. How can I help?"
+    "default_greetings": "Hello, this is an AI assistant. How can I help?",
+    "named_greetings": "{name}, an AI assistant, here. How can I help?"
   },
   "cu": {
     "indicator": {

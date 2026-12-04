@@ -83,6 +83,31 @@ def test_consolidation_ignores_bad_merges(vault):
     assert len(vault.list()) == 3
 
 
+def test_consolidation_excludes_sensitive_and_private_by_default(vault, clock):
+    vault.remember(
+        "The user takes blood pressure medication every morning.",
+        "profile",
+        sensitivity="sensitive",
+    )
+    clock.value = "2026-11-09T10:00:00+00:00"
+    vault.remember(
+        "Every morning the user takes blood pressure medication.",
+        "profile",
+        sensitivity="sensitive",
+    )
+    p1 = vault.remember("Private note about weekend plans at lake.", "episode").memory
+    p2 = vault.remember("Weekend plans at the lake private note.", "episode").memory
+    vault.set_scope(p1.id, "private")
+    vault.set_scope(p2.id, "private")
+
+    assert consolidate.similar_groups(vault) == []
+    assert len(consolidate.similar_groups(vault, include_sensitive=True)) == 2
+
+    reviewer = Scripted()
+    assert asyncio.run(consolidate.run_if_due(vault, reviewer)) == 0
+    assert reviewer.prompts == []
+
+
 def _old_chats(data_dir: Path) -> None:
     now_ms = int(time.time() * 1000)
     db = sqlite3.connect(data_dir / "agent_chat.db")

@@ -515,3 +515,42 @@ def test_coding_reports_switch_to_the_original_chat_only_after_hangup(tmp_path):
         await bus.publish(VoiceSessionEnded(session_id="next"))
 
     asyncio.run(scenario())
+
+
+def test_phone_surface_does_not_archive_verbatim_transcripts(tmp_path: Path) -> None:
+    from dodaios.core.events import (
+        RealtimeSessionReady,
+        VoiceSessionEnded,
+        VoiceSessionStarted,
+    )
+
+    async def scenario() -> None:
+        svc = _service(tmp_path)
+        chat = _open_session(svc).session_id
+        svc.bind_voice_chat(chat)
+        bus = EventBus()
+        VoiceChatMirror(lambda: svc).attach(bus)
+
+        await bus.publish(VoiceSessionStarted(session_id="phone-CA1"))
+        await bus.publish(
+            RealtimeSessionReady(session_id="phone-CA1", provider="openai", surface="phone")
+        )
+        await bus.publish(
+            _turn("phone-CA1", "pt-1", "Confidential third-party medical info", "Understood.")
+        )
+        # No verbatim speech archived into the owner's chat history.
+        assert svc.store.list_events(chat) == []
+
+        await bus.publish(
+            VoiceSessionEnded(session_id="phone-CA1", hangup_reason="client_stop", duration_s=42)
+        )
+        events = svc.store.list_events(chat)
+        assert [e["kind"] for e in events] == ["notice"]
+        payload = events[0]["payload"]
+        assert payload["kind"] == "call_recap"
+        assert payload["duration_s"] == 42
+        assert payload["text"] == "Phone call completed (duration 42s)."
+        assert "Confidential" not in str(events)
+
+    asyncio.run(scenario())
+

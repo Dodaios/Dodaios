@@ -179,6 +179,27 @@ def test_status_network_error_is_fail_open(
     assert body.get("check_failed") is True
 
 
+def test_status_auto_check_updates_disabled_skips_github(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_managed(monkeypatch, tmp_path)
+    monkeypatch.setattr(u, "_running_version", lambda: "1.0.1")
+    monkeypatch.setattr(
+        "dodaios.core.config.load_config",
+        lambda: SimpleNamespace(ui=SimpleNamespace(auto_check_updates=False)),
+    )
+
+    async def _never() -> dict | None:
+        raise AssertionError("must not call GitHub when auto_check_updates is False")
+
+    monkeypatch.setattr(u, "_fetch_latest_release", _never)
+    body = client.get("/api/update/status", params={"force": "true"}).json()
+    assert body["managed"] is True
+    assert body["update_available"] is False
+    assert body["latest"] is None
+    assert body["auto_check_disabled"] is True
+
+
 # --------------------------------------------------------------------------- #
 # POST /api/update/apply
 # --------------------------------------------------------------------------- #

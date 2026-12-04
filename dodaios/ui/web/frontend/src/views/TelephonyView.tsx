@@ -198,21 +198,15 @@ export function TelephonyPanel() {
       {!loading && !error && status && config && (
         <div className="space-y-6">
           {!status.available && <NotAvailableNotice />}
-
+          <LegalComplianceNotice />
           <StatusCard status={status} />
-          <CredentialsCard
-            status={status}
-            config={config}
-            onSaved={() => void load()}
-          />
+          <CredentialsCard status={status} config={config} onSaved={() => void load()} />
           <CallsCard calls={calls} onReload={() => void load()} />
         </div>
       )}
 
       {!loading && !error && status && !status.configured && status.available && (
-        <p className="mt-6 text-xs text-muted-foreground">
-          {t("telephony_view.not_configured_hint")}
-        </p>
+        <p className="mt-6 text-xs text-muted-foreground">{t("telephony_view.not_configured_hint")}</p>
       )}
     </>
   );
@@ -406,12 +400,26 @@ function NotAvailableNotice() {
       </div>
       <div className="min-w-0 flex-1 text-sm">
         <div className="font-medium">{t("telephony_view.unavailable_title")}</div>
-        <p className="mt-0.5 text-xs text-muted-foreground break-words">
-          {t("telephony_view.unavailable_body")}
-        </p>
+        <p className="mt-0.5 text-xs text-muted-foreground break-words">{t("telephony_view.unavailable_body")}</p>
         <code className="mt-2 inline-block rounded border border-border bg-background px-2 py-1 font-mono text-xs break-all">
           pip install &quot;personal-jarvis[telephony]&quot;
         </code>
+      </div>
+    </div>
+  );
+}
+
+function LegalComplianceNotice() {
+  return (
+    <div data-testid="telephony-legal-notice" role="note" className="flex items-start gap-3 rounded-lg border border-border bg-card/50 p-4 text-xs text-muted-foreground">
+      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+      <div className="min-w-0 flex-1 space-y-1 break-words">
+        <div className="font-medium text-foreground">AI Telephony Legal &amp; Consent Notice</div>
+        <p>
+          <strong>EU AI Act Art. 50:</strong> Disclose clearly at the start of every call that an automated AI assistant is speaking.{" "}
+          <strong>§ 201 StGB / Two-Party Consent:</strong> Never record, transcribe, or archive a third party&apos;s spoken words without their prior informed consent.{" "}
+          <strong>UWG § 7 / TCPA:</strong> Place outbound AI calls only to contacts who have given prior consent and immediately honor any do-not-call request.
+        </p>
       </div>
     </div>
   );
@@ -1049,40 +1057,20 @@ function CallsCard({
             {t("telephony_view.calls.title")}
           </h3>
         </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={onReload}
-          className="shrink-0"
-        >
-          {t("common.retry")}
-        </Button>
+        <Button size="sm" variant="ghost" onClick={onReload} className="shrink-0">{t("common.retry")}</Button>
       </div>
 
       {calls.length === 0 ? (
-        <p className="text-xs italic text-muted-foreground/60">
-          {t("telephony_view.calls.empty")}
-        </p>
+        <p className="text-xs italic text-muted-foreground/60">{t("telephony_view.calls.empty")}</p>
       ) : (
         <div>
           {calls.map((c, i) => (
-            <div
-              key={c.call_sid}
-              className={cn(
-                "flex items-center gap-3 py-2.5 text-xs",
-                i > 0 && "border-t border-border",
-              )}
-            >
-              <span className="min-w-0 break-all font-medium text-foreground">
-                {c.from || "—"} → {c.to || "—"}
-              </span>
+            <div key={c.call_sid} className={cn("flex items-center gap-3 py-2.5 text-xs", i > 0 && "border-t border-border")}>
+              <span className="min-w-0 break-all font-medium text-foreground">{c.from || "—"} → {c.to || "—"}</span>
               <CallStatusBadge status={c.status} />
-              <span className="shrink-0 text-muted-foreground">
-                {c.turns} {t("telephony_view.calls.turns")}
-              </span>
+              <span className="shrink-0 text-muted-foreground">{c.turns} {t("telephony_view.calls.turns")}</span>
               <span className="ml-auto shrink-0 whitespace-nowrap text-right text-muted-foreground">
-                {c.started_at || "—"}
-                {c.duration_s != null ? ` · ${c.duration_s}s` : ""}
+                {c.started_at || "—"}{c.duration_s != null ? ` · ${c.duration_s}s` : ""}
               </span>
             </div>
           ))}
@@ -1101,12 +1089,7 @@ function CallStatusBadge({ status }: { status: string }) {
   // broken i18n key.
   const display = label.startsWith("telephony_view.call_status.") ? status : label;
   return (
-    <span
-      className={cn(
-        "inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-micro uppercase tracking-wider",
-        style,
-      )}
-    >
+    <span className={cn("inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-micro uppercase tracking-wider", style)}>
       {display}
     </span>
   );

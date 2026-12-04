@@ -12,7 +12,7 @@ Writes:
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
@@ -28,7 +28,7 @@ router = APIRouter(prefix="/api/v1", tags=["sync"])
 @router.post("/sync", response_model=SyncAck)
 def sync(
     request: Request,
-    auth: SignedAuth = Depends(require_signed_request),
+    auth: SignedAuth = Depends(require_signed_request),  # noqa: B008
 ) -> SyncAck:
     # Pydantic validates the body dict — extra keys such as "text" or
     # "transcript" → 422 with "Extra inputs are not permitted".
@@ -38,18 +38,19 @@ def sync(
         # Deliberately 422 with a detailed Pydantic message — the client
         # can learn from it which field it should not have sent.
         # But never echo the body itself — only the paths.
+        errors = exc.errors(include_input=False, include_context=False)
         forbidden = [
             ".".join(str(x) for x in err["loc"])
-            for err in exc.errors() if err.get("type") == "extra_forbidden"
+            for err in errors if err.get("type") == "extra_forbidden"
         ]
         if forbidden:
             log.warning(
                 "rejecting sync from %s... — disallowed fields: %s",
                 auth.identity.pubkey[:8], forbidden,
             )
-        raise HTTPException(status_code=422, detail=exc.errors(include_input=False)) from exc
+        raise HTTPException(status_code=422, detail=errors) from exc
 
-    received_at = datetime.now(timezone.utc)
+    received_at = datetime.now(UTC)
 
     with get_db(request) as session:
         ident = session.get(Identity, auth.identity.pubkey)

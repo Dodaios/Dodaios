@@ -261,3 +261,39 @@ def test_routes_report_git_errors_with_a_code(repo: Path) -> None:
         routes.push_branch(routes.FolderRequest(folder=str(repo)))
     assert exc.value.status_code == 422
     assert exc.value.detail["code"] == "no_remote"
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        ".env",
+        ".env.production",
+        "server.pem",
+        "private.key",
+        "id_rsa",
+        "id_ed25519",
+        "credentials.json",
+    ],
+)
+def test_commit_all_refuses_secret_files_unless_explicitly_allowed(
+    repo: Path, filename: str
+) -> None:
+    (repo / filename).write_text("SECRET=value\n", encoding="utf-8")
+    with pytest.raises(GitError) as exc:
+        git_ops.commit_all(repo, "feat: accidental secret")
+    assert exc.value.code == "secrets"
+    assert filename in str(exc.value)
+    # Nothing was staged when refused.
+    assert _git(repo, "diff", "--cached", "--name-only") == ""
+
+
+def test_commit_all_allows_gitignored_secrets_example_env_and_explicit_opt_in(repo: Path) -> None:
+    (repo / ".gitignore").write_text(".env\n", encoding="utf-8")
+    (repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (repo / ".env.example").write_text("SECRET=replace-me\n", encoding="utf-8")
+    sha = git_ops.commit_all(repo, "chore: add gitignore and example env")
+    assert sha
+    # Explicit allow_secrets=True still permits committing a tracked secret when requested.
+    (repo / "credentials.json").write_text('{"k": "v"}\n', encoding="utf-8")
+    sha2 = git_ops.commit_all(repo, "chore: explicit", allow_secrets=True)
+    assert sha2

@@ -30,9 +30,9 @@ def _agent(**overrides: object) -> AgentRecord:
         "name": "Inbox Butler",
         "title": "Keeps the inbox at zero",
         "description": (
-            "You own the inbox of ruben.example@gmail.com.\n\n"
+            "You own the inbox of alex@mailbox.test.\n\n"
             "Sort mail into Action, Waiting and Read later. Save drafts to "
-            "C:\\Users\\ruben\\Documents\\drafts. Never send without approval."
+            "C:\\Users\\alex\\Documents\\drafts. Never send without approval."
         ),
         "tier": "specialist",
         "state": "active",
@@ -99,8 +99,8 @@ def test_template_is_an_allowlist_of_design_fields() -> None:
 def test_instructions_are_scrubbed_and_every_cut_is_listed() -> None:
     draft = build_draft(_agent())
     instructions = draft.template["instructions"]
-    assert "gmail.com" not in instructions and "[email]" in instructions
-    assert "C:\\Users\\ruben" not in instructions and "[folder]" in instructions
+    assert "mailbox.test" not in instructions and "[email]" in instructions
+    assert "C:\\Users\\alex" not in instructions and "[folder]" in instructions
     kinds = {(f.kind, f.field) for f in draft.findings}
     assert ("email", "instructions") in kinds
     assert ("path", "instructions") in kinds
@@ -115,8 +115,8 @@ def test_instructions_are_scrubbed_and_every_cut_is_listed() -> None:
         ("Call me on +49 151 2345 6789.", "phone", "2345 6789"),
         ("The NAS is at 192.168.1.20.", "address", "192.168.1.20"),
         ("Fetch https://x.test/feed?token=abcd1234efgh", "secret", "abcd1234efgh"),
-        ("Notes live in /home/ruben/notes.", "path", "/home/ruben"),
-        ("Notes live in /Users/ruben/notes.", "path", "/Users/ruben"),
+        ("Notes live in /home/alex/notes.", "path", "/home/alex"),
+        ("Notes live in /Users/alex/notes.", "path", "/Users/alex"),
     ],
 )
 def test_scrub_removes_personal_details(text: str, kind: str, gone: str) -> None:
@@ -189,7 +189,7 @@ def test_validate_refuses_what_a_stranger_template_must_not_carry() -> None:
     assert validate_template({**template, "tier": "lead"})
     assert validate_template({**template, "avatar": {"model": "/x.glb"}})
     assert validate_template({**template, "instructions": f"use {SECRET}"})
-    assert validate_template({**template, "instructions": "files in /home/ruben/x"})
+    assert validate_template({**template, "instructions": "files in /home/alex/x"})
 
 
 def test_create_fields_start_from_safe_defaults() -> None:

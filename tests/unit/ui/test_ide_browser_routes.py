@@ -416,3 +416,21 @@ def test_frame_check_calls_a_name_that_does_not_resolve_unreachable(
     client = _frame_client(monkeypatch, lambda request: httpx.Response(200), guard=True)
     body = client.post("/api/ide-browser/frame-check", json={"url": "https://github/"}).json()
     assert body == {"ok": True, "frameable": False, "reason": "unreachable"}
+
+
+def test_frame_check_sends_honest_dodaios_user_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    from dodaios.core.branding import HTTP_USER_AGENT
+
+    seen_ua: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_ua.append(request.headers.get("user-agent", ""))
+        return httpx.Response(200, text="ok")
+
+    client = _frame_client(monkeypatch, handler)
+    body = client.post("/api/ide-browser/frame-check", json={"url": "https://example.com/"}).json()
+    assert body == {"ok": True, "frameable": True, "reason": ""}
+    assert seen_ua == [HTTP_USER_AGENT]
+    assert "Safari" not in seen_ua[0]

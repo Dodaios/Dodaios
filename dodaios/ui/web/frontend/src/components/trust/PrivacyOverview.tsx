@@ -58,6 +58,7 @@ export function PrivacyOverview() {
   }
 
   const cloud = data.providers.filter((p) => !p.local);
+  const allLocal = cloud.length === 0 && data.accounts.length === 0 && data.channels.length === 0;
   return (
     <div className="flex flex-col gap-10 pt-6" data-testid="privacy-overview">
       <h2 className="m-0 text-lg font-semibold text-foreground-strong">{t("privacy.title")}</h2>
@@ -105,7 +106,11 @@ export function PrivacyOverview() {
 
       <Section title={t("privacy.leaves_title")} intro={t("privacy.leaves_intro")} testId="privacy-leaves">
         {data.providers.length === 0 ? (
-          <p className="text-sm text-foreground-secondary">{t("privacy.all_local")}</p>
+          allLocal ? (
+            <p className="text-sm text-foreground-secondary">{t("privacy.all_local")}</p>
+          ) : (
+            <p className="text-sm text-foreground-secondary">{t("privacy.models_local_only")}</p>
+          )
         ) : (
           <ul className="divide-y divide-border rounded-lg border border-border">
             {data.providers.map((row) => (
@@ -121,7 +126,9 @@ export function PrivacyOverview() {
           </ul>
         )}
         {data.providers.length > 0 && cloud.length === 0 && (
-          <p className="mt-2 text-sm text-foreground-secondary">{t("privacy.all_local")}</p>
+          <p className="mt-2 text-sm text-foreground-secondary">
+            {t(allLocal ? "privacy.all_local" : "privacy.models_local_only")}
+          </p>
         )}
         <Button variant="link" size="sm" className="mt-2 px-0" onClick={() => setActive("apikeys")}>
           {t("privacy.manage_providers")}

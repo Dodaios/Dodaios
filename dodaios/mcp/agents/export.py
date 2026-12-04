@@ -301,7 +301,14 @@ def install(
     # Write through a sibling temp file: a client reading a half-written config
     # at the wrong moment loses every server it has, not just ours.
     tmp = path.with_suffix(path.suffix + ".jarvis-tmp")
-    tmp.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
+    data = json.dumps(existing, indent=2, ensure_ascii=False)
+    if os.name == "posix":
+        tmp.unlink(missing_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(data)
+    else:
+        tmp.write_text(data, encoding="utf-8")
     tmp.replace(path)
     return {
         "ok": True,

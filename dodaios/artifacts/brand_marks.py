@@ -1,30 +1,17 @@
-"""Original brand marks for the pages a worker writes.
+"""Neutral brand-reference rules for generated user HTML artifacts.
 
-A generated page that names OpenAI, Anthropic, Google or Slack reaches for a
-logo — and without help a model draws the one thing the maintainer will not
-accept: a coloured tile with a letter in it ("G", "OA", "A"), an emoji, or an
-invented glyph (the archive of 2026-08-23 had all three). The app already
-bundles the ORIGINAL marks for the provider and plugin screens, with a
-provenance ledger per folder (``LOGOS.md``). This module hands the marks a
-request mentions to the worker, inline, so the page carries the real mark or
-— when there is none — plain text, never a stand-in.
+Third-party corporate logos bundled for Dodaios's own connector screens are
+nominative UI identifiers for those integrations — they must NOT be copied,
+re-embedded, or redistributed into arbitrary user-generated HTML pages.
 
-The worker cannot read the repo (an artifact task runs in a lean workspace,
-and an installed app has no source checkout at all), so the SVG rides along in
-the brief. Only the marks the request names are included, in order of first
-mention, under a size cap — a request that names nothing adds one short rule
-and nothing else.
-
-Render paths follow the ledgers: a ``colour`` mark is pasted untouched (the
-colours ARE the brand); a ``mono`` mark — a glyph whose own brand is
-black-on-white or white-on-black, or a vendor's light variant bundled for the
-dark app — is normalised to ``currentColor`` so it follows the page's ink on
-both themes.
+This module keeps the public lookup/formatting surface so artifact briefs can
+still recognise mentioned companies or products, while instructing workers to
+render every third-party name in clean typography (or a subtle neutral pill)
+with zero injected corporate SVGs and zero invented logo imitations.
 """
 
 from __future__ import annotations
 
-import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,24 +19,19 @@ from typing import Final, Literal
 
 from dodaios.core.paths import repo_root
 
-log = logging.getLogger(__name__)
-
 Render = Literal["colour", "mono"]
 
-# Where the app keeps its marks. Both folders carry a LOGOS.md ledger that
-# records source and legal basis per file; the CI gate
-# (scripts/ci/check_brand_logos.py) holds them to it.
+# Kept for backwards-compatible introspection via ``assets_root()``; this
+# module no longer reads or injects third-party SVGs into generated HTML.
 _ASSETS_SUBDIR: Final = Path("dodaios") / "ui" / "web" / "frontend" / "src" / "assets"
 
-# How many marks one brief carries, and how much text they may add. A request
-# that names a dozen companies is a comparison table, not a logo wall.
 MAX_MARKS: Final = 8
 MAX_TOTAL_SVG_CHARS: Final = 24_000
 
 
 @dataclass(frozen=True)
 class BrandFamily:
-    """One bundled mark and the names in a request that call for it."""
+    """One recognised company/product family and the aliases that name it."""
 
     family: str
     label: str
@@ -153,53 +135,16 @@ BRAND_FAMILIES: Final[tuple[BrandFamily, ...]] = (
 
 @dataclass(frozen=True)
 class BrandMark:
-    """One mark, ready to paste into a page."""
+    """Compatibility record for a brand reference (never embeds corporate SVGs)."""
 
     family: str
     label: str
     render: Render
-    svg: str
-
-
-_ROOT_ATTR_RE: Final = re.compile(
-    r"""\s(?:width|height|style|class|id)\s*=\s*(?:"[^"]*"|'[^']*')""", re.IGNORECASE
-)
-_TITLE_RE: Final = re.compile(r"<title>.*?</title>", re.IGNORECASE | re.DOTALL)
-_XML_DECL_RE: Final = re.compile(r"<\?xml[^>]*\?>\s*", re.IGNORECASE)
-_COMMENT_RE: Final = re.compile(r"<!--.*?-->", re.DOTALL)
-_INK_FILL_RE: Final = re.compile(
-    r"""fill\s*=\s*["'](?:#f{3,8}|#0{3,8}|white|black)["']""", re.IGNORECASE
-)
-_INK_STYLE_FILL_RE: Final = re.compile(
-    r"""fill\s*:\s*(?:#f{3,8}|#0{3,8}|white|black)\b""", re.IGNORECASE
-)
-_SVG_OPEN_RE: Final = re.compile(r"<svg\b[^>]*>", re.IGNORECASE)
-
-
-def _normalise_svg(raw: str, render: Render) -> str:
-    """One clean inline ``<svg>``: no XML prolog, comments or root sizing; a
-    mono mark on ``currentColor`` so it follows the page's ink."""
-    text = _XML_DECL_RE.sub("", raw)
-    text = _COMMENT_RE.sub("", text)
-    text = _TITLE_RE.sub("", text)
-    match = _SVG_OPEN_RE.search(text)
-    if match is None:
-        return ""
-    open_tag = _ROOT_ATTR_RE.sub("", match.group(0))
-    if render == "mono":
-        # Ink fills anywhere in the mark become the page's ink; a root with no
-        # fill gets currentColor so paths that inherit follow it too.
-        text = _INK_FILL_RE.sub('fill="currentColor"', text)
-        text = _INK_STYLE_FILL_RE.sub("fill:currentColor", text)
-        open_tag = _INK_FILL_RE.sub('fill="currentColor"', open_tag)
-        if "fill=" not in open_tag:
-            open_tag = open_tag[:-1] + ' fill="currentColor">'
-    text = text[: match.start()] + open_tag + text[match.end() :]
-    return " ".join(text.split())
+    svg: str = ""
 
 
 def assets_root() -> Path:
-    """The folder the two mark ledgers live in (may not exist on an install)."""
+    """The folder where the app's UI mark ledgers live (not injected into artifacts)."""
     return repo_root() / _ASSETS_SUBDIR
 
 
@@ -232,68 +177,43 @@ def find_brand_marks(
     limit: int = MAX_MARKS,
     max_total_chars: int = MAX_TOTAL_SVG_CHARS,
 ) -> list[BrandMark]:
-    """The original marks for the brands ``text`` names, ready to inline.
+    """Return an empty list so generated user HTML never embeds corporate logos.
 
-    Reads the bundled SVGs under ``root`` (default: the app's asset folder).
-    A missing folder or file simply yields fewer marks — the brief's rule then
-    tells the worker to write the name as text — never an error.
+    The signature is preserved for callers; ``text``, ``root``, ``limit``, and
+    ``max_total_chars`` are accepted cleanly without reading or redistributing
+    third-party SVG marks into user-generated artifacts.
     """
-    base = root if root is not None else assets_root()
-    marks: list[BrandMark] = []
-    budget = max_total_chars
-    for fam in mentioned_families(text):
-        if len(marks) >= limit:
-            break
-        path = base / fam.folder / fam.file
-        try:
-            raw = path.read_text(encoding="utf-8")
-        except OSError:  # no bundled file (wheel without assets) = no mark; the rule covers it
-            log.debug(
-                "brand mark %s unavailable at %s; the brief says text, no stand-in",
-                fam.family,
-                path,
-            )
-            continue
-        svg = _normalise_svg(raw, fam.render)
-        if not svg or len(svg) > budget:
-            continue
-        budget -= len(svg)
-        marks.append(BrandMark(family=fam.family, label=fam.label, render=fam.render, svg=svg))
-    return marks
+    _ = (text, root, limit, max_total_chars)
+    return []
 
 
 BRAND_MARKS_RULE: Final = """\
-## Brand marks — the original or none
-When the page names a company or product and a mark belongs beside the name, use the \
-ORIGINAL mark, inline: the `<svg>` blocks supplied below, pasted as they are (size them \
-with CSS — 16–20px beside text, 24–32px on a tile; never stretch, never recolour a \
-colour mark; a mono mark inherits `color`, so it follows the ink on both themes). If a \
-brand has no supplied mark, write its name in text — set in the same type as its \
-neighbours, optionally with a neutral dot or initial-free tile. NEVER stand a logo in: \
-no lettered tile ("G", "OA", "A" in a coloured square), no emoji, no invented glyph, no \
-generic "AI" spark. A mark identifies a vendor — it never implies endorsement and never \
-appears where the text does not name the vendor."""
+## Brand references — clean typography, never third-party logos
+When the page names a company or product, set its name in clean text — styled \
+with the page's own typography, optionally paired with a subtle neutral pill or \
+a small neutral accent dot in the page's palette. Do NOT embed, redraw, trace, \
+or imitate third-party corporate logos or trademarked symbols, and NEVER stand a \
+fake logo in: no lettered tile ("G", "OA", "A" in a coloured square), no emoji, \
+no invented brand glyph, no generic "AI" spark. Naming a vendor is purely \
+descriptive and never implies endorsement or affiliation."""
 
 
 def brand_marks_section(marks: list[BrandMark]) -> str:
-    """The brief section: the rule, then the marks the request called for."""
+    """Return the neutral typography rule for brand mentions (never raw SVGs)."""
     if not marks:
-        return BRAND_MARKS_RULE + "\nThis request names no brand with a bundled mark."
-    lines = [
-        BRAND_MARKS_RULE,
-        "",
-        "Supplied marks (paste verbatim, each once in a `<symbol>`/`<defs>` block or "
-        "inline where used):",
-    ]
-    for mark in marks:
-        how = "colour mark — do not recolour"
-        if mark.render == "mono":
-            how = "mono — inherits `color`"
-        lines.append(f"- {mark.label} (`{mark.family}`, {how}):")
-        lines.append("```html")
-        lines.append(mark.svg)
-        lines.append("```")
-    return "\n".join(lines)
+        return (
+            BRAND_MARKS_RULE
+            + "\nRender any company or product names in clean text or neutral labels "
+            "without third-party logos."
+        )
+    labels = ", ".join(mark.label for mark in marks if mark.label)
+    if not labels:
+        return BRAND_MARKS_RULE
+    return (
+        BRAND_MARKS_RULE
+        + f"\nMentioned names ({labels}): set each in clean text or a neutral pill; "
+        "do not embed third-party logos."
+    )
 
 
 __all__ = [

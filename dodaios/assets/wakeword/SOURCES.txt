@@ -1,0 +1,13 @@
+Bundled wake-word preprocessing ONNX models (dodaios/assets/wakeword/)
+
+1. embedding_model.onnx
+   Origin: Google Research Speech Embedding model (https://tfhub.dev/google/speech_embedding/1),
+           converted to ONNX and distributed by dscripka/openWakeWord
+           (https://github.com/dscripka/openWakeWord).
+   License: Apache License, Version 2.0 (see LICENSE beside this file).
+   SHA-256: 70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f
+
+2. melspectrogram.onnx
+   Origin: dscripka/openWakeWord (https://github.com/dscripka/openWakeWord).
+   License: Apache License, Version 2.0 (see LICENSE beside this file).
+   SHA-256: ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f

@@ -7,6 +7,7 @@ PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 PRAGMA busy_timeout = 5000;
 PRAGMA foreign_keys = ON;
+PRAGMA secure_delete = ON;
 
 -- Main table: one row per persisted message turn.
 -- The `role` column is kept in sync with dodaios.memory.constants.ALLOWED_ROLES;
@@ -127,4 +128,11 @@ CREATE TRIGGER IF NOT EXISTS awareness_episodes_ai AFTER INSERT ON awareness_epi
 BEGIN
     INSERT INTO awareness_episodes_fts(rowid, summary, primary_app, trigger_kind)
     VALUES (new.id, new.summary, new.primary_app, new.trigger_kind);
+END;
+
+-- Keep awareness_episodes_fts in sync when rows are deleted (Art. 17 GDPR).
+CREATE TRIGGER IF NOT EXISTS awareness_episodes_ad AFTER DELETE ON awareness_episodes
+BEGIN
+    INSERT INTO awareness_episodes_fts(awareness_episodes_fts, rowid, summary, primary_app, trigger_kind)
+    VALUES ('delete', old.id, old.summary, old.primary_app, old.trigger_kind);
 END;

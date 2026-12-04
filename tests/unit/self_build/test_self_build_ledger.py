@@ -151,11 +151,15 @@ def test_autonomy_is_fixed_whatever_the_config_says(ledger: BuildLedger) -> None
     for kind in (Kind.MEMORY, Kind.SKILL, Kind.ROUTINE, Kind.AGENT):
         assert policy.autonomy(kind) == policy.Autonomy.FULL
     assert policy.autonomy(Kind.CODE) == policy.Autonomy.WATCH
-    # The old switch and stages are ignored: "off" and "suggest" change nothing.
-    old = _config(enabled=False, memory="off", skill="suggest", routine="trial", agent="off")
+    # Old per-kind stages are ignored: "off" and "suggest" change nothing while enabled.
+    old_stages = _config(memory="off", skill="suggest", routine="trial", agent="off")
     for kind in (Kind.MEMORY, Kind.SKILL, Kind.ROUTINE):
-        assert policy.admit(ledger, old, kind, f"s-{kind}", undoable=True).build
-    assert policy.admit(ledger, old, Kind.CODE, "c", undoable=True).start is None
+        assert policy.admit(ledger, old_stages, kind, f"s-{kind}", undoable=True).build
+    assert policy.admit(ledger, old_stages, Kind.CODE, "c", undoable=True).start is None
+    # Explicit enabled=False opts out cleanly.
+    disabled = _config(enabled=False, memory="full", skill="full")
+    verdict = policy.admit(ledger, disabled, Kind.SKILL, "s-disabled", undoable=True)
+    assert (verdict.start, verdict.reason) == (None, "disabled")
 
 
 def test_paused_or_a_bare_config_admit_nothing(ledger: BuildLedger) -> None:
@@ -242,6 +246,14 @@ def test_config_keeps_the_old_keys_loadable() -> None:
     # A config file of an older version still loads; its stages are ignored.
     old = SelfBuildConfig(enabled=False, memory="off", skill="suggest", code="full")
     assert (old.enabled, old.memory, old.skill, old.code) == (False, "off", "suggest", "full")
+
+
+def test_explicit_enabled_false_opts_out_of_self_build(ledger: BuildLedger) -> None:
+    disabled = _config(enabled=False, silent_days=0)
+    decision = policy.admit(ledger, disabled, Kind.SKILL, "opt-out-sig", undoable=True)
+    assert not decision.build and decision.reason == "disabled"
+    default_cfg = _config(silent_days=0)
+    assert policy.admit(ledger, default_cfg, Kind.SKILL, "opt-out-sig", undoable=True).build
 
 
 # ------------------------------------------------------------------ service + undo

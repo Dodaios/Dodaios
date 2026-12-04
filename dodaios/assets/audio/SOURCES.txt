@@ -1,0 +1,10 @@
+Bundled audio assets (dodaios/assets/audio/)
+
+1. outgoing-ringback.wav
+   Origin: First-party procedural synthesis created for Dodaios (no third-party audio samples).
+   Parameters: 48,000 Hz mono 16-bit signed PCM WAV, 1.50 s duration, standard dual-tone
+               440 Hz + 480 Hz ringback sine waves (0.14 per-tone amplitude, 30 ms
+               raised-cosine fade-in and fade-out envelope).
+   Copyright: Copyright 2026 Ruben Luetke and Dodaios contributors.
+   License: Apache License, Version 2.0 (see repository root LICENSE).
+   SHA-256: ec51293b2ebc2e893daa83d1336ae98eebd38b3c24a7aafeea545abc87cd9e6d

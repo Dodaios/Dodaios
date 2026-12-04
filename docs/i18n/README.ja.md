@@ -50,7 +50,7 @@
 https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
 
 <p align="center">
-  <sub>毎秒 60 フレームで撮影した実際の録画を、撮影時と同じ速度で再生しています。モデルの待ち時間はカットしています。Claude Code を通じて Claude Fable 5.2 と Claude Opus 5.5 で録画しました。コードの変更、テストの実行、コミットは本物です。<a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>動画を見る</b></a>（MP4、42 秒、2.5 MB）</sub>
+  <sub>デスクトップアプリから 1920 × 1080、60 fps、音声付きでライブ録画：Nova への音声での依頼 → コーディングブリーフを自動作成 → Agentic IDE でコーディングエージェントを起動 → ライブ音声での確認。<a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>音声付きフル 1080p MP4 を視聴 / ダウンロード</b></a>（90 秒、7.6 MB）</sub>
 </p>
 
 ## インストール
@@ -167,7 +167,7 @@ Dodaios は無料です。Dodaios のアカウントも有料プランもあり�
 
 ## ライセンス
 
-[MIT License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE) で、
+[Apache 2.0 License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE) で、
 [NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE) の帰属表示が付きます。
 名前とロゴは
 [商標ポリシー](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/TRADEMARK.md) の対象です。
@@ -175,4 +175,3 @@ Dodaios は独立したプロジェクトです。連携する製品はそれぞ
 あるツールに対応していることは、その製作者が Dodaios を承認していることを意味しません。
 2026 年 10 月までは Personal Jarvis という名前でした
 （[名前を変えた理由](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/)）。
-スポンサーは [SPONSORS.md](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/SPONSORS.md) に掲載しています。

@@ -58,7 +58,7 @@ Ollama.
 https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
 
 <p align="center">
-  <sub>Настоящая запись с частотой 60 кадров в секунду, воспроизведённая с той скоростью, с какой она снималась; ожидание ответов моделей вырезано. Записано с Claude Fable 5.2 и Claude Opus 5.5 через Claude Code. Изменение кода, запуски тестов и коммит — настоящие. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>Смотреть видео</b></a> (MP4, 42 с, 2,5 МБ)</sub>
+  <sub>Записано вживую из настольного приложения в 1920 × 1080, 60 кадров/с со звуком: один голосовой запрос к Nova → автоматическое составление задания → запуск coding-агента в Agentic IDE → голосовое подтверждение в реальном времени. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>Смотреть / скачать полное 1080p MP4 со звуком</b></a> (90 с, 7,6 МБ)</sub>
 </p>
 
 ## Установка
@@ -178,7 +178,7 @@ Claude. Использование каждого сервиса регулир�
 
 ## Лицензия
 
-[MIT License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE),
+[Apache 2.0 License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE),
 с указанием авторства в
 [NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE). Название и
 логотип защищены
@@ -188,4 +188,3 @@ Dodaios — независимый проект: продукты, с котор
 одобряет Dodaios.
 До октября 2026 года проект назывался Personal Jarvis
 ([почему сменилось название](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/)).
-Спонсоры перечислены в [SPONSORS.md](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/SPONSORS.md).

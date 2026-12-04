@@ -1,4 +1,4 @@
-﻿# Demo job 2 — an LLM agent writes a standup note every weekday at 9:00.
+# Demo job 2 — an LLM agent writes a standup note every weekday at 9:00.
 # Default provider: gemini with gemini-3.1-pro (frontier). Requires
 # GEMINI_API_KEY to be set (get a key at https://aistudio.google.com/apikey).
 id: 7b4d7e01-5c11-4c57-9c1d-10cc00000002
@@ -6,7 +6,7 @@ name: Daily Standup
 description: >
   Weekdays 9:00 — Gemini 3.1 Pro generates a short standup note.
   Default provider is gemini via a Google AI Studio API key.
-enabled: true
+enabled: false
 tags: [demo, agent, gemini]
 spec:
   type: agent

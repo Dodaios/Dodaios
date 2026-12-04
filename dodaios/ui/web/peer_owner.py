@@ -22,8 +22,9 @@ Verdicts:
 ``unknown``  the connection could not be found or its owner not read.
 
 Only ``same`` and ``system`` count as the local user. Supported on Windows
-(``GetExtendedTcpTable``) and Linux (``/proc/net/tcp``); elsewhere there is no
-cheap, dependency-free lookup, so the check stays out of the way there.
+(``GetExtendedTcpTable``), Linux (``/proc/net/tcp``), and macOS (``lsof``);
+elsewhere there is no cheap, dependency-free lookup, so the check stays out of
+the way there.
 
 Dependency-light on purpose (stdlib only): the module is imported by the
 security boundary on the boot critical path.
@@ -94,6 +95,8 @@ def _platform_resolver() -> Resolver | None:
         return _windows_owner
     if sys.platform.startswith("linux"):
         return _linux_owner
+    if sys.platform == "darwin":
+        return _macos_owner
     return None
 
 
@@ -235,6 +238,110 @@ def _linux_owner(client_host: str, client_port: int, server_host: str, server_po
             return "same"
         return "system" if uid == 0 else "other"
     return "unknown"
+
+
+# ---------------------------------------------------------------------------
+# macOS — lsof maps the loopback TCP tuple to its owning process UID.
+# ---------------------------------------------------------------------------
+
+_LSOF_TIMEOUT_S = 2.0
+
+
+def _split_lsof_endpoint(text: str) -> tuple[str, int] | None:
+    """``127.0.0.1:50000`` or ``[::1]:50000`` → ``(host, port)``."""
+    value = text.strip()
+    if value.startswith("["):
+        host, sep, rest = value[1:].partition("]:")
+        if not sep:
+            return None
+        port_text = rest
+    else:
+        host, sep, port_text = value.rpartition(":")
+        if not sep:
+            return None
+    try:
+        port = int(port_text)
+    except ValueError:  # non-numeric port column: skip
+        return None
+    if not host or not 0 < port <= 65535:
+        return None
+    return host, port
+
+
+def _uid_from_lsof_output(
+    output: str, client_host: str, client_port: int, server_host: str, server_port: int
+) -> int | None:
+    """The uid of the socket whose local end is the client in ``lsof -F un`` output."""
+    current_uid: int | None = None
+    for line in output.splitlines():
+        if not line:
+            continue
+        tag, body = line[0], line[1:]
+        if tag == "p":
+            current_uid = None
+        elif tag == "u":
+            try:
+                current_uid = int(body)
+            except ValueError:  # malformed uid line: skip this process
+                current_uid = None
+        elif tag == "n" and current_uid is not None:
+            local_text, sep, remote_text = body.partition("->")
+            if not sep:
+                continue
+            local = _split_lsof_endpoint(local_text)
+            remote = _split_lsof_endpoint(remote_text)
+            if local is None or remote is None:
+                continue
+            if local[1] != client_port or remote[1] != server_port:
+                continue
+            try:
+                local_ip: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(
+                    local[0]
+                )
+                remote_ip: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(
+                    remote[0]
+                )
+            except ValueError:  # unparseable IP token in lsof output: skip
+                continue
+            if isinstance(local_ip, ipaddress.IPv6Address) and local_ip.ipv4_mapped is not None:
+                local_ip = local_ip.ipv4_mapped
+            if isinstance(remote_ip, ipaddress.IPv6Address) and remote_ip.ipv4_mapped is not None:
+                remote_ip = remote_ip.ipv4_mapped
+            if _same_address(local_ip, client_host) and _same_address(remote_ip, server_host):
+                return current_uid
+    return None
+
+
+def _macos_owner(
+    client_host: str, client_port: int, server_host: str, server_port: int
+) -> Verdict:
+    import shutil
+    import subprocess
+
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    lsof = shutil.which("lsof") or "/usr/sbin/lsof"
+    try:
+        result = subprocess.run(  # noqa: S603 — fixed binary + validated integer port
+            [lsof, "-n", "-P", f"-iTCP:{client_port}", "-F", "un"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_LSOF_TIMEOUT_S,
+            check=False,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+    except (OSError, subprocess.TimeoutExpired):  # fail closed to unknown when lsof cannot run
+        return "unknown"
+    uid = _uid_from_lsof_output(
+        result.stdout or "", client_host, client_port, server_host, server_port
+    )
+    if uid is None:
+        return "unknown"
+    if uid == os.geteuid():  # type: ignore[attr-defined]  # POSIX only
+        return "same"
+    return "system" if uid == 0 else "other"
 
 
 # ---------------------------------------------------------------------------

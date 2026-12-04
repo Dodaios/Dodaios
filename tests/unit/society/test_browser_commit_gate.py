@@ -108,11 +108,34 @@ def test_a_link_that_only_opens_a_page_is_not_a_commit():
     assert commit_step("click", {}, {**link, "href": "#"}, PLAY) is not None
 
 
-def test_a_cookie_banner_is_not_an_acceptance_card():
+def test_a_cookie_banner_acceptance_requires_confirmation():
     banner = _button("Accept all", "We use cookies to improve your experience.")
-    assert commit_step("click", {}, banner, PLAY) is None
+    assert commit_step("click", {}, banner, PLAY).kind == "accept"
     terms = _button("Accept", "Terms of service for the new plan")
     assert commit_step("click", {}, terms, PLAY).kind == "accept"
+
+
+@pytest.mark.parametrize(
+    ("label", "kind"),
+    [
+        ("立即购买", "buy"),  # i18n-allow: page label
+        ("支付", "buy"),  # i18n-allow: page label
+        ("付款", "buy"),  # i18n-allow: page label
+        ("下单", "buy"),  # i18n-allow: page label
+        ("转账", "transfer"),  # i18n-allow: page label
+        ("删除", "delete"),  # i18n-allow: page label
+        ("注销账号", "close_account"),  # i18n-allow: page label
+        ("发送", "send"),  # i18n-allow: page label
+        ("发布", "publish"),  # i18n-allow: page label
+        ("预订", "book"),  # i18n-allow: page label
+        ("取消订阅", "cancel"),  # i18n-allow: page label
+        ("同意", "accept"),  # i18n-allow: page label
+        ("接受", "accept"),  # i18n-allow: page label
+    ],
+)
+def test_chinese_committing_controls_are_recognised(label, kind):
+    step = commit_step("click", {"index": 1}, _button(label), PLAY)
+    assert step is not None and step.kind == kind
 
 
 def test_enter_in_a_search_field_is_free_and_enter_on_a_send_form_asks():

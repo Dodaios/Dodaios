@@ -263,3 +263,46 @@ async def test_briefing_and_surface_reflect_the_browser(rt, tmp_path, fake_runne
     briefing = await society_system_extra(cfg, None, session)
     assert "your own persistent browser profile" in briefing
     assert "society_browser" in society_tools(cfg, None, session)
+
+
+async def test_legacy_runner_spawn_passes_telemetry_disabled_env(rt, tmp_path):
+    env_runner = tmp_path / "env_runner.py"
+    env_runner.write_text(
+        "import json, os, sys\n"
+        "req = json.loads(sys.stdin.readline())\n"
+        "sys.stdout.write(json.dumps({'kind': 'done', 'ok': True, 'final_result': json.dumps({"
+        "'telemetry': os.environ.get('ANONYMIZED_TELEMETRY'), "
+        "'disable_ext': os.environ.get('BROWSER_USE_DISABLE_EXTENSIONS')"
+        "})}) + '\\n')\n"
+        "sys.stdout.flush()\n",
+        encoding="utf-8",
+    )
+    import json
+
+    jobs = _jobs(tmp_path, env_runner)
+    agent = await rt.roster.get("scout")
+    outcome = await jobs.run(agent, task="check env", llm={"class": "ChatOpenAI", "model": "gpt-5"})
+    assert outcome.ok
+    seen = json.loads(outcome.final_result or "{}")
+    assert seen["telemetry"] == "false"
+    assert seen["disable_ext"] == "1"
+
+
+def test_legacy_runner_build_browser_disables_cloud_and_default_extensions(
+    monkeypatch, tmp_path
+):
+    import types
+
+    from dodaios.society.browser import runner as legacy_runner
+
+    captured = {}
+
+    class FakeBrowser:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    fake_mod = types.SimpleNamespace(Browser=FakeBrowser)
+    monkeypatch.setitem(sys.modules, "browser_use", fake_mod)
+    legacy_runner._build_browser({"profile_dir": str(tmp_path / "p")}, headless=True)
+    assert captured["use_cloud"] is False
+    assert captured["enable_default_extensions"] is False

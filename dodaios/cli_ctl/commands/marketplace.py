@@ -341,7 +341,7 @@ def browse() -> None:
                 mark = "[green]installed[/green]" if entry.get("installed") else "available"
                 render.line(f"  {name:<28} {mark}")
         render.line()
-        render.line("Install one with: jarvis marketplace install <name>")
+        render.line(f"Install one with: {main_command()} marketplace install <name>")
         render.line()
     finally:
         client.close()

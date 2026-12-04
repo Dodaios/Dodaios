@@ -129,7 +129,7 @@ def _learning_curves(ax: Any, data: dict[str, Any], theme: dict[str, str]) -> No
         handlelength=1.6,
         bbox_to_anchor=(0.985, 0.0),
     )
-    _panel_title(ax, "a", "It repairs and improves itself, with nobody in the loop")
+    _panel_title(ax, "a", "Offline seed benchmark: fault recovery and prompt reduction")
 
 
 def _claimed_and_measured(ax: Any, data: dict[str, Any], theme: dict[str, str]) -> None:

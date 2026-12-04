@@ -22,7 +22,114 @@ _NOTICE_NAME = re.compile(
 _NATIVE_NAME = re.compile(r"\.(?:dll|pyd|dylib)$|\.so(?:\..+)?$", re.I)
 _CODE_SUFFIXES = {".py", ".pyc", ".pyo", ".dll", ".pyd", ".so", ".dylib", ".exe"}
 
+#: Components with LGPL, MPL, EPL, or bundled native copyleft/weak-copyleft source
+#: availability requirements documented in ``licenses/THIRD_PARTY_SOURCE_OFFER.txt``.
+_SOURCE_OFFER_COMPONENTS: tuple[dict[str, str], ...] = (
+    {
+        "distribution": "python-telegram-bot",
+        "license": "LGPL-3.0-only",
+        "source_url": "https://github.com/python-telegram-bot/python-telegram-bot",
+        "notes": "Unpacked as loose replaceable .py modules outside PYZ (LGPLv3 § 4(d)).",
+    },
+    {
+        "distribution": "num2words",
+        "license": "LGPL-2.1-only",
+        "source_url": "https://github.com/savoirfairelinux/num2words",
+        "notes": "Unpacked as loose replaceable .py modules outside PYZ (LGPLv2.1 § 6).",
+    },
+    {
+        "distribution": "pystray",
+        "license": "LGPL-3.0-only",
+        "source_url": "https://github.com/moses-palmer/pystray",
+        "notes": "Unpacked as loose replaceable .py modules outside PYZ (LGPLv3 § 4(d)).",
+    },
+    {
+        "distribution": "pynput",
+        "license": "LGPL-3.0-only",
+        "source_url": "https://github.com/moses-palmer/pynput",
+        "notes": "Unpacked as loose replaceable .py modules outside PYZ (LGPLv3 § 4(d)).",
+    },
+    {
+        "distribution": "python-xlib",
+        "license": "LGPL-2.1-or-later",
+        "source_url": "https://github.com/python-xlib/python-xlib",
+        "notes": "Unpacked as loose replaceable .py modules outside PYZ (LGPLv2.1 § 6).",
+    },
+    {
+        "distribution": "asyncssh",
+        "license": "EPL-2.0 OR GPL-2.0-or-later",
+        "source_url": "https://github.com/ronf/asyncssh",
+        "notes": "Distributed under Eclipse Public License 2.0 (EPL-2.0 § 3 source notice).",
+    },
+    {
+        "distribution": "certifi",
+        "license": "MPL-2.0",
+        "source_url": "https://github.com/certifi/python-certifi",
+        "notes": "Mozilla Public License 2.0 source availability notice (MPL-2.0 § 3.2).",
+    },
+    {
+        "distribution": "tqdm",
+        "license": "MPL-2.0 AND MIT",
+        "source_url": "https://github.com/tqdm/tqdm",
+        "notes": "Mozilla Public License 2.0 source availability notice (MPL-2.0 § 3.2).",
+    },
+    {
+        "distribution": "av",
+        "license": "BSD-3-Clause (PyAV) / LGPL-2.1-or-later (bundled FFmpeg libraries)",
+        "source_url": "https://github.com/PyAV-Org/PyAV | https://ffmpeg.org/download.html",
+        "notes": "Corresponding source for bundled FFmpeg shared libraries is available upstream.",
+    },
+    {
+        "distribution": "onnxruntime",
+        "license": "MIT (ONNX Runtime) / MPL-2.0 (Eigen)",
+        "source_url": "https://github.com/microsoft/onnxruntime | https://gitlab.com/libeigen/eigen",
+        "notes": "Includes Eigen under MPL-2.0; full notices ship in third_party/onnxruntime/.",
+    },
+)
+_SOURCE_OFFER_BY_CANONICAL = {
+    re.sub(r"[-_.]+", "-", entry["distribution"]).lower(): entry
+    for entry in _SOURCE_OFFER_COMPONENTS
+}
+SOURCE_OFFER_DEST = "licenses/THIRD_PARTY_SOURCE_OFFER.txt"
+
 TocEntry = tuple[str, str, str]
+
+
+def render_source_offer(bundled_versions: Mapping[str, str] | None = None) -> str:
+    """Render the written source-availability offer for LGPL/MPL/EPL components."""
+    versions = bundled_versions or {}
+    lines = [
+        "Dodaios — Third-Party Source Code Availability Notice & Written Offer",
+        "======================================================================",
+        "",
+        "Dodaios bundles or depends on open-source components licensed under weak",
+        "copyleft licenses (LGPL-2.1, LGPL-3.0, MPL-2.0, and EPL-2.0).",
+        "",
+        "To comply with LGPLv3 § 4(d) and LGPLv2.1 § 6, LGPL-licensed Python libraries",
+        "(python-telegram-bot, num2words, pystray, pynput, python-xlib) are unpacked",
+        "as loose replaceable .py source files outside the frozen PYZ archive so you",
+        "can inspect, modify, or replace them in place.",
+        "",
+        "Written Offer (valid for at least three years from distribution):",
+        "Corresponding source code for all components listed below is publicly",
+        "available at the upstream repositories below and on PyPI",
+        "(https://pypi.org/project/<package>/), and may also be requested via",
+        "https://github.com/Dodaios/Dodaios/issues at no charge beyond media/shipping.",
+        "",
+        "Components:",
+    ]
+    for entry in _SOURCE_OFFER_COMPONENTS:
+        dist = entry["distribution"]
+        canonical = _canonical_name(dist)
+        version_suffix = (
+            f" (bundled version: {versions[canonical]})" if canonical in versions else ""
+        )
+        lines.append(f"- {dist}{version_suffix}")
+        lines.append(f"  License: {entry['license']}")
+        lines.append(f"  Source:  {entry['source_url']}")
+        lines.append(f"  Notes:   {entry['notes']}")
+    lines.append("")
+    return "\n".join(lines)
 
 
 def _relative_path(value: str) -> PurePosixPath | None:
@@ -210,6 +317,24 @@ def collect_native_notices(
         # files instead of duplicating arbitrary multiline metadata in the index.
         if label and ("\n" in label or len(label) > 256):
             label = None
+        native_files = sorted({
+            destination
+            for source in owned_paths & native_paths.keys()
+            for destination in native_paths[source]
+        })
+        canonical = _canonical_name(name)
+        in_source_offer = canonical in _SOURCE_OFFER_BY_CANONICAL
+        if not native_files:
+            native_terms = "not_applicable"
+        elif in_source_offer:
+            native_terms = "documented_in_third_party_source_offer"
+        else:
+            native_terms = "requires_manual_review"
+        source_obligations = (
+            "documented_in_third_party_source_offer"
+            if in_source_offer
+            else ("none_declared" if not native_files else "requires_manual_review")
+        )
         components.append({
             "name": name,
             "version": version,
@@ -219,33 +344,54 @@ def collect_native_notices(
             "file_list_available": bool(records),
             "license_files": notices,
             "collection_issues": issues,
-            "native_files": sorted({
-                destination
-                for source in owned_paths & native_paths.keys()
-                for destination in native_paths[source]
-            }),
-            "native_transitive_terms": "not_assessed",
-            "source_delivery_obligations": "not_assessed",
+            "native_files": native_files,
+            "native_transitive_terms": native_terms,
+            "source_delivery_obligations": source_obligations,
         })
+    unmapped_module_roots = sorted({
+        module.partition(".")[0]
+        for module, source, _ in pure
+        if (names := mapped_roots[module.partition(".")[0]])
+        and (not source or Path(source).resolve() not in owned_graph_paths)
+        and not names & selected_fallbacks
+    })
+    unmapped_native_files = sorted({
+        destination
+        for source in native_paths.keys() - owned_native
+        for destination in native_paths[source]
+    })
+    has_unassessed_native = bool(unmapped_native_files) or any(
+        item["native_transitive_terms"] == "requires_manual_review" for item in components
+    )
+    has_collection_issues = any(item["collection_issues"] for item in components)
+    native_summary = (
+        "documented_in_third_party_source_offer"
+        if not has_unassessed_native
+        else "partially_documented_review_required"
+    )
+    compliance_status = (
+        "notices_and_source_offer_bundled"
+        if not has_collection_issues and not has_unassessed_native
+        else "notices_and_source_offer_bundled_with_review_items"
+    )
+    bundled_versions = {
+        _canonical_name(item["name"]): item["version"] for item in components
+    }
+    source_offer = output_dir / "THIRD_PARTY_SOURCE_OFFER.txt"
+    source_offer.write_text(
+        render_source_offer(bundled_versions), encoding="utf-8", newline="\n"
+    )
+    additions.append((SOURCE_OFFER_DEST, str(source_offer), "DATA"))
     inventory = {
         "schema_version": 1,
         "scope": "installed_distribution_notices_for_frozen_graph",
-        "compliance_status": "not_assessed",
-        "native_transitive_terms": "not_assessed",
-        "source_delivery_obligations": "not_assessed",
+        "compliance_status": compliance_status,
+        "native_transitive_terms": native_summary,
+        "source_delivery_obligations": "documented_in_third_party_source_offer",
+        "source_offer_file": SOURCE_OFFER_DEST,
         "components": components,
-        "unmapped_module_roots": sorted({
-            module.partition(".")[0]
-            for module, source, _ in pure
-            if (names := mapped_roots[module.partition(".")[0]])
-            and (not source or Path(source).resolve() not in owned_graph_paths)
-            and not names & selected_fallbacks
-        }),
-        "unmapped_native_files": sorted({
-            destination
-            for source in native_paths.keys() - owned_native
-            for destination in native_paths[source]
-        }),
+        "unmapped_module_roots": unmapped_module_roots,
+        "unmapped_native_files": unmapped_native_files,
     }
     manifest = output_dir / "components.json"
     manifest.write_text(

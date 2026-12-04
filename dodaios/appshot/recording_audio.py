@@ -2,6 +2,16 @@
 
 No microphone fallback: only the default playback device's loopback is opened.
 The device, recorder and native backend are confined to one capture thread.
+
+Legal and consent notice:
+    System output loopback captures *all* audio played through the default
+    output device, including remote participants' voices during voice/video
+    calls and meetings. Recording non-public spoken words without every
+    participant's consent is restricted or prohibited under applicable laws
+    (for example, German § 201 StGB and two-party / all-party consent
+    statutes). Callers MUST keep system audio loopback strictly opt-in
+    (``appshot.recording_system_audio = False`` by default) and start
+    :class:`SystemAudioCapture` only when the user has explicitly enabled it.
 """
 
 from __future__ import annotations
@@ -18,6 +28,26 @@ log = logging.getLogger(__name__)
 SAMPLE_RATE = 48000
 BLOCK_FRAMES = 960
 
+#: Compliance metadata reminding callers and UI surfaces that system output
+#: loopback can capture remote participants' voices and must remain opt-in.
+LOOPBACK_CONSENT_METADATA: dict[str, Any] = {
+    "opt_in_required": True,
+    "default_enabled": False,
+    "config_key": "appshot.recording_system_audio",
+    "captures_remote_audio": True,
+    "legal_notice": (
+        "System output loopback captures audio from all applications, including "
+        "remote participants' voices in calls or meetings. Under § 201 StGB and "
+        "two-party/all-party consent laws, recording other participants requires "
+        "their prior consent; recording_system_audio must remain False by default."
+    ),
+}
+
+
+def consent_metadata() -> dict[str, Any]:
+    """Return a copy of the compliance metadata for system-audio loopback capture."""
+    return dict(LOOPBACK_CONSENT_METADATA)
+
 
 def capability() -> dict[str, Any]:
     """Package/platform readiness only; never open a device during a health poll."""
@@ -31,7 +61,13 @@ def capability() -> dict[str, Any]:
 
 
 class SystemAudioCapture:
-    """Bounded PCM queue; startup and shutdown are bounded by the sidecar owner."""
+    """Bounded PCM queue; startup and shutdown are bounded by the sidecar owner.
+
+    Callers must only instantiate/start this capture when the user has
+    explicitly opted in (``recording_system_audio = True``), as output loopback
+    records remote call/meeting audio subject to § 201 StGB and two-party
+    consent laws.
+    """
 
     def __init__(self, epoch: float) -> None:
         self.epoch = epoch

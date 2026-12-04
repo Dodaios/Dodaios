@@ -12,11 +12,11 @@ The recorder is two seams and a loop:
 Encoder choice (:func:`probe_encoder`): PyAV is already installed with the
 base install on every platform that ships wheels for it (it is the WebRTC
 dependency of the voice stack), so recording needs nothing extra. The probe
-tries H.264 encoders in order of quality — ``libx264``, then the OS encoders
-(Media Foundation on Windows, VideoToolbox on macOS), then ``libopenh264`` —
-and falls back to MPEG-4 Part 2 in an ``.mp4``, then VP9 in a ``.webm``. The
-first one that really encodes a test frame wins, and the settings report which
-one it is. Without PyAV (Windows on ARM) recording is reported unavailable
+tries OS and GPU hardware H.264 encoders first (Media Foundation on Windows,
+VideoToolbox on macOS, NVENC/AMF/QSV), then royalty-free VP9 in a ``.webm``
+and ``libopenh264``, falling back to software ``libx264`` and MPEG-4 Part 2
+in an ``.mp4``. The first one that really encodes a test frame wins, and the
+settings report which one it is. Without PyAV (Windows on ARM) recording is
 with the reason; screenshots keep working.
 
 Audio is not recorded, and the mouse pointer is not drawn into the frames.
@@ -124,12 +124,16 @@ class MssFrameSource:
 
 _CANDIDATES: tuple[tuple[str, str, str, dict[str, str]], ...] = (
     # (codec, container extension, pixel format, codec options)
-    ("libx264", "mp4", "yuv420p", {"preset": "superfast", "tune": "zerolatency", "crf": "23"}),
+    # Prefer OS/hardware encoders and royalty-free open codecs over software libx264.
     ("h264_mf", "mp4", "nv12", {}),
     ("h264_videotoolbox", "mp4", "nv12", {"realtime": "1"}),
-    ("libopenh264", "mp4", "yuv420p", {}),
-    ("mpeg4", "mp4", "yuv420p", {"qscale": "3"}),
+    ("h264_nvenc", "mp4", "nv12", {"preset": "p1", "tune": "ull"}),
+    ("h264_amf", "mp4", "nv12", {"quality": "speed"}),
+    ("h264_qsv", "mp4", "nv12", {"preset": "veryfast"}),
     ("libvpx-vp9", "webm", "yuv420p", {"deadline": "realtime", "cpu-used": "8"}),
+    ("libopenh264", "mp4", "yuv420p", {}),
+    ("libx264", "mp4", "yuv420p", {"preset": "superfast", "tune": "zerolatency", "crf": "23"}),
+    ("mpeg4", "mp4", "yuv420p", {"qscale": "3"}),
 )
 
 
@@ -407,7 +411,7 @@ class Recorder:
                 try:
                     frames.put_nowait((pts, pending))
                     last_pts = pts
-                except queue.Full:  # Dropped frames are counted and surfaced in the recording result.
+                except queue.Full:  # Dropped frames are counted and reported in the result.
                     self._dropped += 1
             if self._stop.is_set() or self._error:
                 return

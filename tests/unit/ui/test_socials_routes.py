@@ -33,7 +33,7 @@ REPO_URL = "https://github.com/Dodaios/Dodaios"
 PROFILE_URL = "https://github.com/Dodaios"
 PROJECT_X_URL = "https://x.com/dodaios"
 YOUTUBE_URL = "https://www.youtube.com/@Dodaios"
-INSTAGRAM_URL = "https://www.instagram.com/personaljarvis/"
+INSTAGRAM_URL = "https://www.instagram.com/dodaios/"
 
 
 @pytest.fixture(autouse=True)

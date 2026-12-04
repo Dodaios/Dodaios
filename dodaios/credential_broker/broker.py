@@ -25,6 +25,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -51,12 +52,105 @@ __all__ = [
     "CredentialBroker",
     "SiteRules",
     "broker_for",
+    "high_risk_domain_category",
+    "is_high_risk_domain",
     "redact_active",
 ]
 
 Authorize = Callable[[Handle], Awaitable[bool]]
 
 _MIN_REDACT_CHARS: Final[int] = 6
+
+# High-risk portals where releasing stored credentials requires explicit opt-in.
+_GOV_DOMAIN_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|\.)(?:gov|mil|bund\.de|europa\.eu|gov\.[a-z]{2}|gob\.[a-z]{2}|gouv\.[a-z]{2})$",
+    re.I,
+)
+_TAX_DOMAINS: Final[frozenset[str]] = frozenset(
+    {
+        "elster.de",
+        "irs.gov",
+        "finanzonline.bmf.gv.at",
+        "impots.gouv.fr",
+        "agenciatributaria.gob.es",
+        "turbotax.intuit.com",
+        "hrblock.com",
+        "taxact.com",
+        "taxfix.de",
+        "wiso-steuer.de",
+        "smartsteuer.de",
+    }
+)
+_TAX_LABEL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|\.)(?:elster|finanzamt|agenciatributaria|hmrc)(?:\.|$)",
+    re.I,
+)
+_BANKING_DOMAINS: Final[frozenset[str]] = frozenset(
+    {
+        "paypal.com",
+        "wise.com",
+        "revolut.com",
+        "chase.com",
+        "bankofamerica.com",
+        "wellsfargo.com",
+        "citibank.com",
+        "citi.com",
+        "capitalone.com",
+        "ing.de",
+        "ing.com",
+        "ing.nl",
+        "dkb.de",
+        "commerzbank.de",
+        "deutsche-bank.de",
+        "sparkasse.de",
+        "volksbank.de",
+        "postbank.de",
+        "n26.com",
+        "comdirect.de",
+        "consorsbank.de",
+        "traderepublic.com",
+        "scalable.capital",
+        "interactivebrokers.com",
+        "schwab.com",
+        "fidelity.com",
+        "vanguard.com",
+        "coinbase.com",
+        "binance.com",
+        "kraken.com",
+    }
+)
+_BANKING_LABEL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|\.)(?:(?:online|my|secure|net|e|m|mobile)?bank(?:ing)?|"
+    r"[a-z0-9-]+bank|sparkasse|volksbank|hsbc|barclays|santander)(?:\.|$)",
+    re.I,
+)
+
+
+def _norm_domain(domain: str) -> str:
+    return (domain or "").strip().lower().rstrip(".")
+
+
+def _matches_domain_set(host: str, domains: frozenset[str]) -> bool:
+    return any(host == d or host.endswith(f".{d}") for d in domains)
+
+
+def high_risk_domain_category(domain: str) -> str | None:
+    """Return ``'tax'``, ``'government'``, or ``'banking'`` for high-risk portals, else ``None``."""
+    host = _norm_domain(domain)
+    if not host:
+        return None
+    if _matches_domain_set(host, _TAX_DOMAINS) or _TAX_LABEL_RE.search(host):
+        return "tax"
+    if _GOV_DOMAIN_RE.search(host):
+        return "government"
+    if _matches_domain_set(host, _BANKING_DOMAINS) or _BANKING_LABEL_RE.search(host):
+        return "banking"
+    return None
+
+
+def is_high_risk_domain(domain: str) -> bool:
+    """True when ``domain`` is a banking, government, or tax portal."""
+    return high_risk_domain_category(domain) is not None
 
 
 # ----------------------------------------------------------------- rules
@@ -159,6 +253,43 @@ class SiteRules:
                     rule["otp_from_mail"] = bool(on)
                     self._save()
                     return True
+        return False
+
+    def high_risk_allowed(self) -> list[str]:
+        """Domains the owner explicitly opted in for high-risk credential release."""
+        with self._lock:
+            raw = self._load().get("high_risk_allowed") or []
+            return [_norm_domain(str(d)) for d in raw if _norm_domain(str(d))]
+
+    def is_high_risk_allowed(self, domain: str) -> bool:
+        host = _norm_domain(domain)
+        if not host:
+            return False
+        allowed = self.high_risk_allowed()
+        return any(host == d or host.endswith(f".{d}") for d in allowed)
+
+    def allow_high_risk(self, domain: str) -> None:
+        host = _norm_domain(domain)
+        if not host:
+            return
+        with self._lock:
+            data = self._load()
+            allowed = list(data.get("high_risk_allowed") or [])
+            if host not in allowed:
+                allowed.append(host)
+                data["high_risk_allowed"] = allowed
+                self._save()
+
+    def disallow_high_risk(self, domain: str) -> bool:
+        host = _norm_domain(domain)
+        with self._lock:
+            data = self._load()
+            allowed = list(data.get("high_risk_allowed") or [])
+            if host in allowed:
+                allowed.remove(host)
+                data["high_risk_allowed"] = allowed
+                self._save()
+                return True
         return False
 
 
@@ -348,6 +479,19 @@ class CredentialBroker:
             return (
                 f"{handle} (this stored login is unavailable: {reason}; do not guess a "
                 "password, stop and tell the owner)"
+            )
+
+        category = high_risk_domain_category(handle.domain)
+        if category is not None and not self.rules.is_high_risk_allowed(handle.domain):
+            log.warning(
+                "credential broker: blocked high-risk %s domain %s (opt-in required)",
+                category,
+                handle.domain,
+            )
+            return refuse(
+                f"{handle.domain} is a high-risk {category} portal; explicit opt-in is required "
+                "before releasing stored credentials",
+                "blocked",
             )
 
         approval = "always_rule"

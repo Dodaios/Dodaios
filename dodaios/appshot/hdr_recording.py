@@ -25,13 +25,17 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 #: (codec, pixel format, options) — tried in order, first that opens wins.
+#: Prefer hardware AV1, then GPU/OS hardware HEVC, then royalty-free software
+#: AV1 (``libsvtav1``), leaving software ``libx265`` as a last-resort fallback.
 HDR_CANDIDATES: tuple[tuple[str, str, dict[str, str]], ...] = (
     ("av1_nvenc", "p010le", {"preset": "p4", "tune": "ll", "rc": "vbr"}),
-    ("hevc_nvenc", "p010le", {"preset": "p4", "tune": "ll", "rc": "vbr", "profile": "main10"}),
     ("av1_amf", "p010le", {"usage": "lowlatency"}),
-    ("hevc_amf", "p010le", {"usage": "lowlatency", "profile": "main10"}),
     ("av1_qsv", "p010le", {"preset": "veryfast"}),
+    ("hevc_nvenc", "p010le", {"preset": "p4", "tune": "ll", "rc": "vbr", "profile": "main10"}),
+    ("hevc_amf", "p010le", {"usage": "lowlatency", "profile": "main10"}),
     ("hevc_qsv", "p010le", {"preset": "veryfast", "profile": "main10"}),
+    ("hevc_mf", "p010le", {}),
+    ("hevc_videotoolbox", "p010le", {"realtime": "1", "profile": "main10"}),
     ("libsvtav1", "yuv420p10le", {"preset": "11"}),
     ("libx265", "yuv420p10le", {"preset": "ultrafast", "tune": "zerolatency"}),
 )

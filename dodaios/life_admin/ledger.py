@@ -82,7 +82,9 @@ class Ledger:
             db.executescript(_SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self._path, timeout=10)
+        conn = sqlite3.connect(self._path, timeout=10)
+        conn.execute("PRAGMA secure_delete = ON")
+        return conn
 
     def _run(self, sql: str, args: Iterable[Any] = ()) -> list[tuple[Any, ...]]:
         with self._lock, closing(self._connect()) as db:
@@ -155,6 +157,11 @@ class Ledger:
             "UPDATE items SET status=?, updated_ms=? WHERE id=? RETURNING id",
             (status, int(time.time() * 1000), item_id),
         )
+        return bool(rows)
+
+    def delete_item(self, item_id: str) -> bool:
+        """Permanently delete an item row from the ledger (Art. 17 GDPR)."""
+        rows = self._run("DELETE FROM items WHERE id=? RETURNING id", (item_id,))
         return bool(rows)
 
     def set_draft(self, item_id: str, draft: dict[str, Any]) -> bool:

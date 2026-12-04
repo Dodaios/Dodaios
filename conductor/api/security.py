@@ -117,9 +117,15 @@ class StandaloneGuard:
         headers = {k.decode("latin-1").lower(): v.decode("latin-1")
                    for k, v in scope.get("headers") or []}
         path = scope.get("path") or ""
-        method = str(scope.get("method") or "GET").upper()
-        hook_tail = path[len(_WEBHOOK_PREFIX) :] if path.startswith(_WEBHOOK_PREFIX) else ""
-        is_webhook = method == "POST" and bool(hook_tail) and "/" not in hook_tail
+        method = str(scope.get("method") or "").upper()
+        hook_token = path[len(_WEBHOOK_PREFIX):] if path.startswith(_WEBHOOK_PREFIX) else ""
+        is_webhook = (
+            scope.get("type") == "http"
+            and method == "POST"
+            and path.startswith(_WEBHOOK_PREFIX)
+            and bool(hook_token)
+            and "/" not in hook_token
+        )
 
         # The webhook is meant to be called from elsewhere under whatever
         # hostname the operator exposes; its URL token is the credential.

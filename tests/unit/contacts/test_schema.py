@@ -64,3 +64,32 @@ def test_normalize_rejects_unknown_value() -> None:
 
     with pytest.raises(ValueError):
         normalize_relationship("enemy")
+
+
+def test_contact_call_consent_defaults_and_backwards_compatibility() -> None:
+    from types import SimpleNamespace
+
+    from dodaios.contacts.schema import (
+        DEFAULT_AI_CALL_CONSENT,
+        DEFAULT_DO_NOT_CALL,
+        ContactCallConsent,
+    )
+
+    assert DEFAULT_AI_CALL_CONSENT is False
+    assert DEFAULT_DO_NOT_CALL is False
+
+    default = ContactCallConsent()
+    assert default.ai_call_consent is False
+    assert default.do_not_call is False
+
+    # Existing contacts without consent keys default safely to False.
+    legacy = SimpleNamespace(name="Legacy", _meta={"identity": {"name": "Legacy"}})
+    assert ContactCallConsent.from_contact(legacy) == ContactCallConsent(False, False)
+    assert ContactCallConsent.from_contact(None) == ContactCallConsent(False, False)
+
+    # Reads explicit flags from attributes or frontmatter metadata.
+    with_meta = SimpleNamespace(_meta={"ai_call_consent": True, "do_not_call": False})
+    assert ContactCallConsent.from_contact(with_meta) == ContactCallConsent(True, False)
+    with_attrs = SimpleNamespace(ai_call_consent=False, do_not_call=True)
+    assert ContactCallConsent.from_contact(with_attrs) == ContactCallConsent(False, True)
+

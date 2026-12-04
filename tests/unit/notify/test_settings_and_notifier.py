@@ -122,41 +122,49 @@ def test_linux_and_macos_spawn_their_commands(monkeypatch: pytest.MonkeyPatch) -
     assert 'say \\"hi\\"' in calls[-1][-1]
 
 
-def test_windows_prefers_the_toast_library_and_falls_back_to_powershell(
+def test_windows_uses_native_powershell_toast_with_optional_click_callback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import threading
+
     monkeypatch.setattr(sys, "platform", "win32")
-    shown: list[dict[str, Any]] = []
-
-    class _Toaster:
-        def notification_active(self) -> bool:
-            return False
-
-        def show_toast(self, title: str, msg: str, **kwargs: Any) -> bool:
-            shown.append({"title": title, "msg": msg, **kwargs})
-            return True
-
-    monkeypatch.setattr(desktop, "_toaster", None)
-    monkeypatch.setattr(desktop, "_toaster_factory", _Toaster)
-    clicked: list[str] = []
-    assert desktop.show("Reminder", "taxes", on_click=lambda: clicked.append("x")) == desktop.SHOWN
-    assert shown[0]["threaded"] is True and shown[0]["duration"] == desktop.TOAST_SECONDS
-    shown[0]["callback_on_click"]()
-    assert clicked == ["x"]
-
-    # Library busy: PowerShell takes over, with the text escaped for the toast XML.
-    class _Busy(_Toaster):
-        def notification_active(self) -> bool:
-            return True
-
-    monkeypatch.setattr(desktop, "_toaster", _Busy())
-    argv: list[list[str]] = []
-    monkeypatch.setattr(desktop.subprocess, "Popen", lambda a, **_k: argv.append(a))
     monkeypatch.setattr(desktop.shutil, "which", lambda name: "powershell.exe")
+
+    launched: list[tuple[list[str], dict[str, Any]]] = []
+    done = threading.Event()
+    clicked: list[str] = []
+
+    class _FakeClickableProc:
+        def __init__(self, argv: list[str], **kwargs: Any) -> None:
+            launched.append((argv, kwargs))
+
+        def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+            return ("CLICKED\n", "")
+
+    monkeypatch.setattr(desktop.subprocess, "Popen", _FakeClickableProc)
+    assert (
+        desktop.show(
+            "Reminder",
+            "taxes",
+            on_click=lambda: (clicked.append("x"), done.set()),
+        )
+        == desktop.SHOWN
+    )
+    assert done.wait(timeout=2.0), "click callback was not invoked"
+    assert clicked == ["x"]
+    click_script = launched[0][0][-1]
+    assert "Register-ObjectEvent" in click_script
+    assert "EventName Activated" in click_script
+    assert "Wait-Event" in click_script
+
+    # Without on_click: fire-and-forget plain toast with XML escaping and silent audio.
+    plain_argv: list[list[str]] = []
+    monkeypatch.setattr(desktop.subprocess, "Popen", lambda a, **_k: plain_argv.append(a))
     assert desktop.show("A & B", "it's <late>") == desktop.SHOWN_NO_CLICK
-    script = argv[0][-1]
+    script = plain_argv[0][-1]
     assert "A &amp; B" in script and "it''s &lt;late&gt;" in script
     assert 'audio silent="true"' in script
+    assert "Register-ObjectEvent" not in script
 
 
 def test_long_text_is_trimmed(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2,6 +2,9 @@
  * The Git tab's source control surface: its own colour table for the light
  * and the dark appearance, the system UI font at 13 px, 22 px rows and the
  * codicon glyphs. Every value the components use comes from a --scm-* token.
+ *
+ * Icon font attribution: @vscode/codicons, Copyright (c) Microsoft Corporation,
+ * CC-BY-4.0 (https://github.com/microsoft/vscode-codicons).
  */
 @import "@vscode/codicons/dist/codicon.css";
 

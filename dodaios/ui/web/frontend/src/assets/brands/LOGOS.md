@@ -9,11 +9,14 @@ service a plugin connects to** — nominative use — and never to imply that th
 owner endorses, sponsors or is affiliated with this project. If you own a mark
 listed here and want it removed, open an issue and it will be taken out.
 
-> A CC0 or MIT licence on an SVG settles the **copyright in the drawing**. It
-> does not grant **trademark** rights, and no entry below claims otherwise.
+> Icon indexes such as `svgl`, `gilbarbara/logos`, and `simple-icons` license
+> their **repository code or index** under MIT or CC0, which does **not** grant
+> **trademark** rights or transfer third-party artwork rights. Every mark below
+> belongs to its respective owner and is bundled solely for nominative
+> identification, with no endorsement, sponsorship, or affiliation implied.
 > Where a vendor's guidelines forbid third-party use of their product icon, do
-> not add the file: leave it to the fallback, which draws the vendor's glyph on
-> their brand colour instead.
+> not add the file: leave it to the fallback, which draws a neutral glyph or
+> monogram instead.
 
 The plugin window presents original marks on consistent **white icon tiles**
 in both themes, following the supplied marketplace reference. The larger rows
@@ -72,25 +75,25 @@ we could not obtain. Record it below with `own work` as the legal basis.
 | airtable | gilbarbara/logos `airtable.svg` | CC0 | 2026-07-25 |
 | asana | gilbarbara/logos `asana-icon.svg` | CC0 | 2026-07-25 |
 | cal_com | Cal.com's own icon endpoint, `https://cal.com/api/logo?type=icon` (white variant) | vendor asset | 2026-07-25 |
-| canva | svgl `canva.svg` | MIT | 2026-07-25 |
-| clickup | svgl `clickup.svg` | MIT | 2026-07-25 |
-| discord | gilbarbara/logos `discord-icon.svg` | CC0 | 2026-07-25 |
-| dropbox | gilbarbara/logos `dropbox.svg` | CC0 | 2026-07-25 |
-| github | svgl `github_dark.svg` (the light variant, for dark backgrounds) | MIT | 2026-07-25 |
-| gmail | gilbarbara/logos `google-gmail.svg` | CC0 | 2026-07-25 |
-| google_calendar | gilbarbara/logos `google-calendar.svg` | CC0 | 2026-07-25 |
-| google_drive | gilbarbara/logos `google-drive.svg` | CC0 | 2026-07-25 |
+| canva | svgl `canva.svg` (index only) | Vendor artwork; nominative identification only | 2026-07-25 |
+| clickup | svgl `clickup.svg` (index only) | Vendor artwork; nominative identification only | 2026-07-25 |
+| discord | gilbarbara/logos `discord-icon.svg` | CC0 (index); nominative use | 2026-07-25 |
+| dropbox | gilbarbara/logos `dropbox.svg` | CC0 (index); nominative use | 2026-07-25 |
+| github | svgl `github_dark.svg` (index only; light variant for dark backgrounds) | Vendor artwork; nominative identification only | 2026-07-25 |
+| gmail | gilbarbara/logos `google-gmail.svg` | CC0 (index); nominative use | 2026-07-25 |
+| google_calendar | gilbarbara/logos `google-calendar.svg` | CC0 (index); nominative use | 2026-07-25 |
+| google_drive | gilbarbara/logos `google-drive.svg` | CC0 (index); nominative use | 2026-07-25 |
 | higgsfield | vendor app icon `https://higgsfield.ai/icon.png`, byte-for-byte (PNG, 192 px; Higgsfield publishes no SVG) | vendor asset | 2026-10-27 |
-| home_assistant | svgl `home-assistant.svg` | MIT | 2026-07-25 |
-| linear | svgl `linear.svg` (brand purple, legible on dark) | MIT | 2026-07-25 |
-| notion | svgl `notion.svg` (the light variant, for dark backgrounds) | MIT | 2026-07-25 |
-| slack | gilbarbara/logos `slack-icon.svg` | CC0 | 2026-07-25 |
-| spotify | gilbarbara/logos `spotify-icon.svg` | CC0 | 2026-08-17 |
-| supabase | gilbarbara/logos `supabase-icon.svg` | CC0 | 2026-07-25 |
-| telegram | gilbarbara/logos `telegram.svg` | CC0 | 2026-07-25 |
-| todoist | gilbarbara/logos `todoist-icon.svg` | CC0 | 2026-07-25 |
-| vercel | svgl `vercel_dark.svg` (the light variant, for dark backgrounds) | MIT | 2026-07-25 |
-| youtube_music | svgl `youtube_music.svg` | MIT | 2026-08-18 |
+| home_assistant | svgl `home-assistant.svg` (index only) | Vendor artwork; nominative identification only | 2026-07-25 |
+| linear | svgl `linear.svg` (index only; brand purple, legible on dark) | Vendor artwork; nominative identification only | 2026-07-25 |
+| notion | svgl `notion.svg` (index only; light variant for dark backgrounds) | Vendor artwork; nominative identification only | 2026-07-25 |
+| slack | gilbarbara/logos `slack-icon.svg` | CC0 (index); nominative use | 2026-07-25 |
+| spotify | gilbarbara/logos `spotify-icon.svg` | CC0 (index); nominative use | 2026-08-17 |
+| supabase | gilbarbara/logos `supabase-icon.svg` | CC0 (index); nominative use | 2026-07-25 |
+| telegram | gilbarbara/logos `telegram.svg` | CC0 (index); nominative use | 2026-07-25 |
+| todoist | gilbarbara/logos `todoist-icon.svg` | CC0 (index); nominative use | 2026-07-25 |
+| vercel | svgl `vercel_dark.svg` (index only; light variant for dark backgrounds) | Vendor artwork; nominative identification only | 2026-07-25 |
+| youtube_music | svgl `youtube_music.svg` (index only) | Vendor artwork; nominative identification only | 2026-08-18 |
 
 ### Local delivery
 
@@ -103,9 +106,9 @@ still supply their own logo URL. No built-in depends on the Simple Icons CDN.
 |---|---|---|---|
 | outlook | [Vendor original](https://cdn-dynmedia-1.microsoft.com/is/content/microsoftcorp/Outlook-Icon-FY26) | Vendor artwork; nominative identification only | 2026-09-10 |
 | teams | [Vendor original](https://cdn-dynmedia-1.microsoft.com/is/content/microsoftcorp/Teams-Icon-FY26) | Vendor artwork; nominative identification only | 2026-09-10 |
-| sharepoint | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/microsoft-sharepoint.svg) | MIT; nominative use | 2026-09-10 |
+| sharepoint | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/microsoft-sharepoint.svg) (svgl index) | Vendor artwork; nominative identification only | 2026-09-10 |
 | onenote | [Vendor original](https://www.microsoft.com/content/dam/microsoft/bade/images/icons/en-us/m365-app-icons-fy26/OneNote-Icon-FY26.svg) | Vendor artwork; nominative identification only | 2026-09-10 |
-| microsoft_todo | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/microsoft-todo.svg) | MIT; nominative use | 2026-09-10 |
+| microsoft_todo | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/microsoft-todo.svg) (svgl index) | Vendor artwork; nominative identification only | 2026-09-10 |
 | azure | [Vendor original](https://learn.microsoft.com/en-us/azure/media/index/azure.svg) | Vendor artwork; nominative identification only | 2026-09-10 |
 | google_cloud | [Vendor original](https://www.gstatic.com/cgc/supercloud_favicon.ico) | Vendor artwork; nominative identification only | 2026-09-10 |
 | gitlab | [Original mark](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/gitlab-icon.svg) | CC0-1.0; nominative use | 2026-09-10 |
@@ -114,16 +117,16 @@ still supply their own logo URL. No built-in depends on the Simple Icons CDN.
 | linkedin | [Original mark](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/linkedin-icon.svg) | CC0-1.0; nominative use | 2026-09-10 |
 | youtube_studio | [Original mark](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/youtube-icon.svg) | CC0-1.0; nominative use | 2026-09-10 |
 | hubspot | [Original mark](https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/hubspot.svg) | CC0-1.0; nominative use | 2026-09-10 |
-| apollo | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/apollo-io.svg) | MIT; nominative use | 2026-09-10 |
+| apollo | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/apollo-io.svg) (svgl index) | Vendor artwork; nominative identification only | 2026-09-10 |
 | salesforce | [Original mark](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/salesforce.svg) | CC0-1.0; nominative use | 2026-09-10 |
-| granola | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/granola-light.svg) | MIT; nominative use | 2026-09-10 |
+| granola | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/granola-light.svg) (svgl index) | Vendor artwork; nominative identification only | 2026-09-10 |
 | buffer | [Original mark](https://cdn.jsdelivr.net/npm/simple-icons@16.37.0/icons/buffer.svg) | CC0-1.0; nominative use | 2026-11-14 |
 | zoom | [Original mark](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/zoom-icon.svg) | CC0-1.0; nominative use | 2026-09-10 |
-| amd_gpu | [Original AMD arrow](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/amd.svg) cropped to the square mark | CC0-1.0; nominative use | 2026-09-17 |
+| amd_gpu | First-party geometric GPU hardware glyph | Own work | 2026-12-03 |
 | onedrive | [Vendor original](https://www.microsoft.com/content/dam/microsoft/bade/images/icons/en-us/m365-app-icons-fy26/OneDrive-Icon-FY26.svg) | Vendor artwork; nominative identification only | 2026-09-10 |
 | aws | Simple Icons amazonwebservices.svg; shared with [CLI marks](../clis/LOGOS.md) | CC0-1.0; monochrome, white icon tile | 2026-09-10 |
 | meta | [Original mark](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/meta-icon.svg) | CC0-1.0; unchanged artwork inside square viewport | 2026-09-10 |
-| figma | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/figma.svg) | MIT; unchanged artwork inside square viewport | 2026-09-10 |
+| figma | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/figma.svg) (svgl index) | Vendor artwork; unchanged artwork inside square viewport; nominative identification only | 2026-09-10 |
 | agentmail | [Vendor original](https://www.agentmail.to/favicon.ico) | Vendor artwork; nominative identification only | 2026-09-10 |
 
 | stripe | [Vendor original](https://images.stripeassets.com/fzn2n1nzq965/1hgcBNd12BfT9VLgbId7By/01d91920114b124fb4cf6d448f9f06eb/favicon.svg) | Vendor artwork; nominative identification only | 2026-09-10 |
@@ -152,26 +155,17 @@ Marks for Atlassian and the one-click connector drafts in
 | Plugin | Source | Drawing license | Date |
 |---|---|---|---|
 | amplitude | [Original mark](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/amplitude-icon.svg) | CC0-1.0; nominative use | 2026-10-06 |
-| atlassian | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/atlassian.svg) | MIT; nominative use | 2026-10-06 |
+| atlassian | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/atlassian.svg) (svgl index) | Vendor artwork; nominative identification only | 2026-10-06 |
 | attio | [Vendor original](https://attio.com/favicon.ico) (32 px favicon, converted to PNG) | Vendor artwork; nominative identification only | 2026-10-06 |
 | buildkite | [Original mark](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/buildkite-icon.svg) | CC0-1.0; unchanged artwork inside square viewport | 2026-10-06 |
-| datadog | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/datadog.svg) | MIT; nominative use | 2026-10-06 |
 | fireflies | [Vendor original](https://fireflies.ai/icon.png) (downscaled to 128 px) | Vendor artwork; nominative identification only | 2026-10-06 |
-| grafana | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/grafana.svg) | MIT; nominative use | 2026-10-06 |
 | intercom | [Original mark](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/intercom-icon.svg) | CC0-1.0; nominative use | 2026-10-06 |
 | jam | [Vendor original](https://framerusercontent.com/images/3zAY5a6TukbdTWkNAkTDO1Yqpc.svg) (jam.dev light-scheme favicon; viewBox added) | Vendor artwork; nominative identification only | 2026-10-06 |
 | klaviyo | [Vendor original](https://www.klaviyo.com/icons/icon-512x512.png) (downscaled to 128 px) | Vendor artwork; nominative identification only | 2026-10-06 |
 | miro | [Original mark](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/miro-icon.svg) | CC0-1.0; nominative use | 2026-10-06 |
 | mixpanel | [Vendor original](https://framerusercontent.com/images/j6EPdIw4BKPE9dPx3zrTjkkAM14.png) (mixpanel.com touch icon, 128 px) | Vendor artwork; nominative identification only | 2026-10-06 |
-| neon | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/neon.svg) | MIT; nominative use | 2026-10-06 |
-| netlify | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/netlify.svg) | MIT; nominative use | 2026-10-06 |
-| paypal | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/paypal.svg) | MIT; nominative use | 2026-10-06 |
 | pipedream | [Vendor original](https://pipedream.com/assets/favicon.svg) (its embedded PNG, 128 px) | Vendor artwork; nominative identification only | 2026-10-06 |
-| prisma | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/prisma.svg) | MIT; nominative use | 2026-10-06 |
-| railway | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/railway.svg) | MIT; nominative use | 2026-10-06 |
-| sentry | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/sentry.svg) | MIT; nominative use | 2026-10-06 |
 | square | [Original mark](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/square.svg) | CC0-1.0; nominative use | 2026-10-06 |
 | vimeo | [Original mark](https://cdn.jsdelivr.net/gh/gilbarbara/logos@main/logos/vimeo-icon.svg) | CC0-1.0; nominative use | 2026-10-06 |
-| webflow | [Original mark](https://cdn.jsdelivr.net/gh/pheralb/svgl@main/static/library/webflow.svg) | MIT; unchanged artwork inside square viewport | 2026-10-06 |
 | wix | [Vendor original](https://www.wix.com/favicon.ico) (128 px) | Vendor artwork; nominative identification only | 2026-10-06 |
 | zapier | [Vendor original](https://zapier.com/favicon.ico) (128 px) | Vendor artwork; nominative identification only | 2026-10-06 |

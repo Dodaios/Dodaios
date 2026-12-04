@@ -194,3 +194,62 @@ def test_default_retention_days_is_10() -> None:
 
 def test_default_interval_is_six_hours() -> None:
     assert DEFAULT_RETENTION_INTERVAL_SECONDS == 6 * 60 * 60
+
+
+@pytest.mark.asyncio
+async def test_sweep_old_jsonl_deletes_old_keeps_recent_and_ignores_blobs(tmp_path: Path) -> None:
+    from dodaios.telemetry.retention import sweep_old_jsonl
+
+    old_log = _make_blob(tmp_path, "2026-01-01.jsonl", age_days=45, size=128)
+    fresh_log = _make_blob(tmp_path, "2026-12-01.jsonl", age_days=2, size=64)
+    other_file = _make_blob(tmp_path, "notes.txt", age_days=45, size=32)
+    blob = _make_blob(tmp_path / "blobs", "shot.png", age_days=45, size=16)
+
+    disabled = await sweep_old_jsonl(tmp_path, retention_days=0)
+    assert disabled["removed"] == 0 and old_log.exists()
+
+    stats = await sweep_old_jsonl(tmp_path, retention_days=30)
+    assert stats["scanned"] == 2
+    assert stats["removed"] == 1
+    assert stats["bytes_freed"] == 128
+    assert not old_log.exists()
+    assert fresh_log.exists()
+    assert other_file.exists()
+    assert blob.exists()
+
+
+def _read_single_jsonl(directory: Path) -> str:
+    files = list(directory.glob("*.jsonl"))
+    assert len(files) == 1
+    return files[0].read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_flight_recorder_redacts_secrets_before_writing_jsonl(tmp_path: Path) -> None:
+    from dataclasses import dataclass
+
+    from dodaios.core.events import Event
+    from dodaios.telemetry.recorder import FlightRecorder
+
+    @dataclass(frozen=True)
+    class _SecretPayloadEvent(Event):
+        note: str = ""
+        nested: dict[str, str] | None = None
+
+    fake_key = "sk-" + "proj-" + "abcdefghijklmnopqrstuvwxyz0123456789ABCD"
+    fake_bearer = "Bearer supersecrettokenvalue123456"
+
+    rec = FlightRecorder(tmp_path, flush_interval_s=0)
+    await rec._on_event(
+        _SecretPayloadEvent(
+            note=f"key={fake_key}",
+            nested={"auth": fake_bearer},
+        )
+    )
+    await rec.close()
+
+    content = _read_single_jsonl(tmp_path)
+    assert fake_key not in content
+    assert "supersecrettokenvalue123456" not in content
+    assert "<redacted:openai_key>" in content
+    assert "<redacted:bearer_token>" in content

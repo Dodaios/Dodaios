@@ -179,6 +179,38 @@ def _cache_get(cache: dict[str, tuple[float, Any]], key: str) -> Any | None:
 # ── search ────────────────────────────────────────────────────────────────
 
 
+def _extract_license(raw: dict[str, Any]) -> str:
+    """Extract a human-readable license identifier from HF model metadata.
+
+    Checks ``cardData.license`` (preferring ``cardData.license_name`` when the
+    SPDX field is ``"other"``) and falls back to ``license:*`` tags returned
+    by ``/api/models``.
+    """
+    card_data = raw.get("cardData")
+    if isinstance(card_data, dict):
+        lic = card_data.get("license")
+        if isinstance(lic, str) and lic.strip():
+            cleaned = lic.strip()
+            if cleaned.lower() == "other":
+                license_name = card_data.get("license_name")
+                if isinstance(license_name, str) and license_name.strip():
+                    return license_name.strip()
+            return cleaned
+        if isinstance(lic, list):
+            parts = [item.strip() for item in lic if isinstance(item, str) and item.strip()]
+            if parts:
+                return ", ".join(parts)
+
+    tags = raw.get("tags")
+    if isinstance(tags, list):
+        for tag in tags:
+            if isinstance(tag, str) and tag.lower().startswith("license:"):
+                val = tag.split(":", 1)[1].strip()
+                if val:
+                    return val
+    return ""
+
+
 def _shape_repo(raw: dict[str, Any]) -> dict[str, Any] | None:
     """One search entry in the shape the panel reads; ``None`` if unreadable."""
     repo_id = raw.get("id") or raw.get("modelId")
@@ -197,6 +229,7 @@ def _shape_repo(raw: dict[str, Any]) -> dict[str, Any] | None:
         "architecture": str(gguf.get("architecture") or ""),
         "total_params": int(total) if isinstance(total, (int, float)) else None,
         "context_length": int(context) if isinstance(context, (int, float)) else None,
+        "license": _extract_license(raw),
     }
 
 

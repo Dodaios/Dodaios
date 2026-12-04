@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -183,7 +184,13 @@ def test_taking_a_change_back_also_takes_back_what_was_built_on_it(world: World)
 
 def test_what_the_owner_made_is_not_decided_by_measurement(world: World) -> None:
     mine = world.registry.propose(
-        Draft(Surface.INSTRUCTIONS, "instructions", "Answer briefly.", author=OWNER)
+        Draft(
+            Surface.INSTRUCTIONS,
+            "instructions",
+            "Answer briefly.",
+            author=OWNER,
+            sandbox=contextlib.nullcontext,
+        )
     )
     assert mine.waits != MEASUREMENT
     with pytest.raises(SelfChangeError, match="owner"):

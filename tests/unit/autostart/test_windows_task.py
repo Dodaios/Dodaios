@@ -496,13 +496,16 @@ def test_status_reports_a_disabled_task_as_not_current() -> None:
     assert "disabled" in st.detail.lower()
 
 
-def test_install_noninteractive_writes_the_fallback_for_a_disabled_task() -> None:
-    # Worst case of the old behaviour: install() saw a matching action, called
-    # itself done, and skipped the .lnk — so autostart was dead on BOTH paths.
+def test_install_noninteractive_respects_a_disabled_task_without_writing_fallback() -> None:
+    # A task explicitly disabled in Task Scheduler (or by group policy) must be
+    # respected during routine boot reconciliation: never silently bypass it by
+    # creating a Startup .lnk fallback.
     mgr, calls = _mk(task_info=_DISABLED_INFO)
-    mgr.install(_SPEC, interactive=False)
-    assert "write_shortcut" in calls
+    st = mgr.install(_SPEC, interactive=False)
+    assert "write_shortcut" not in calls
     assert "elevate_register" not in calls  # the boot reconcile never prompts
+    assert st.installed is True
+    assert st.matches_spec is False
 
 
 def test_install_interactive_reregisters_a_disabled_task() -> None:

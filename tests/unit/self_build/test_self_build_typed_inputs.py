@@ -260,6 +260,25 @@ def test_the_hook_starts_a_full_prompts_file_over(tmp_path: Path) -> None:
     assert path.stat().st_size < 1_000
 
 
+def test_the_hook_redacts_secrets_and_sets_private_permissions(tmp_path: Path) -> None:
+    import os
+    import stat
+
+    secret_key = "sk-" + "a1b2c3d4e5" * 3
+    path = claude_session_hook.record_prompt(
+        PANE,
+        tmp_path,
+        {"prompt": f"deploy using {secret_key} and password=supersecretvalue"},
+    )
+    assert path is not None
+    raw = path.read_text(encoding="utf-8")
+    assert secret_key not in raw
+    assert "supersecretvalue" not in raw
+    assert "<redacted:" in raw
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
 def test_the_pane_settings_add_the_prompt_hook() -> None:
     from dodaios.agentic_ide import pane_sessions
 

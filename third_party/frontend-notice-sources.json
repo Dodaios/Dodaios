@@ -168,17 +168,6 @@
         }
       ]
     },
-    "bezier-js": {
-      "version": "6.1.4",
-      "reason": "The npm tarball and its registry gitHead omit LICENSE. The package declares MIT; this is the full license supplied by the same upstream in a later pinned source snapshot.",
-      "documents": [
-        {
-          "file": "third_party/bezier-js/LICENSE",
-          "source": "https://raw.githubusercontent.com/Pomax/bezierjs/4e767299184ab4079dc8d7c970020103db14f431/LICENSE.md",
-          "sha256": "4fb7b04152f7b3a7c48c98c638aba80fc1f221e915d605d45d016d87d8e2cc9f"
-        }
-      ]
-    },
     "troika-three-text": {
       "version": "0.52.5",
       "reason": "The emitted Troika prebundle embeds Typr.ts, fflate and modified woff2otf.js under their separate licenses. Embedded package versions are recorded in the upstream package-lock.json at 2280cf77383163220912d6e07f69e25eb3505e68: @lojjic/typr 0.3.8-lojjic1 and fflate 0.7.5. The woff2otf notice is copied from that exact upstream source; its Apache-2.0 terms are reproduced from the license authority.",
@@ -537,12 +526,22 @@
     },
     "@excalidraw/excalidraw": {
       "version": "0.18.1",
-      "reason": "The published package omits LICENSE. This is the full MIT license from the upstream source at the v0.18.1 release tag. The fonts the package ships (dist/prod/fonts) are declared by upstream under the SIL Open Font License 1.1 (Comic Shanns: MIT); upstream ships no separate license texts for them.",
+      "reason": "The published package omits LICENSE. This includes the full MIT license from the upstream source at the v0.18.1 release tag plus the SIL Open Font License 1.1 and Comic Shanns MIT license texts covering the fonts bundled in dist/prod/fonts.",
       "documents": [
         {
           "file": "third_party/excalidraw/LICENSE",
           "source": "https://raw.githubusercontent.com/excalidraw/excalidraw/a2ec2889babf7d2295469c6d90ebe77fae57df84/LICENSE",
           "sha256": "1352d204fdb90d5e482c13139d848bc2c9300a9a7de358a0a558a23e72d0d8be"
+        },
+        {
+          "file": "third_party/excalidraw/fonts/OFL-1.1.txt",
+          "source": "https://scripts.sil.org/OFL (covers Excalifont, Virgil, Cascadia Code, Nunito, Lilita One, Assistant, Liberation Sans, Xiaolai)",
+          "sha256": "2190bd19a88c41088cbdfd19222caa11ae0597b54173c468489a3ddf01cff764"
+        },
+        {
+          "file": "third_party/excalidraw/fonts/Comic-Shanns-MIT.txt",
+          "source": "https://github.com/shannpersand/comic-shanns/blob/master/LICENSE",
+          "sha256": "1f8d63ef2f52c4c3cfae3c52c5a256b1f8477f2d952401d91c1ac0700d480c83"
         }
       ]
     },

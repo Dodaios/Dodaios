@@ -180,8 +180,8 @@ async def verify_wake_with_stt(
     ).strip()
     matched = transcript_has_hey_prefix(text, matcher)
     log.info(
-        "wake-verify transcript=%r matched=%s",
-        text[:120],
+        "wake-verify matched=%s chars=%d",
         matched,
+        len(text),
     )
     return matched, text

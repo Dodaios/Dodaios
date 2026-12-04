@@ -60,7 +60,7 @@
     "login_keep_title": "继续使用密码",
     "login_keep_body": "密码保存在系统的钥匙串中。可以用，但密钥更安全。",
     "password_once_hint": "仅用于这一次登录，绝不会保存。",
-    "password_keep_hint": "加密保存在系统的钥匙串中，绝不写入文件。",
+    "password_keep_hint": "优先保存在系统的钥匙串中；在没有已解锁钥匙串的系统上，将保存在受限权限的本地文件中。",
     "key_paste_hint": "{name} 的公钥——请粘贴到服务商的 SSH 密钥设置中",
     "connect": "连接",
     "connecting": "正在连接…",

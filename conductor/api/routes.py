@@ -174,6 +174,15 @@ async def get_run(run_id: str, request: Request) -> dict[str, Any]:
     return run
 
 
+@router.delete("/runs/{run_id}")
+async def delete_run(run_id: str, request: Request) -> dict[str, Any]:
+    store = _require_store(request)
+    ok = await store.delete_run(run_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return {"ok": True, "id": run_id}
+
+
 # ----------------------------------------------------------------------
 # Webhook trigger (public, token-authenticated)
 # ----------------------------------------------------------------------

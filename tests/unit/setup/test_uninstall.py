@@ -52,6 +52,8 @@ def _record_steps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     )
     monkeypatch.setattr(uninstall, "_remove_autostart", lambda: called.append("autostart"))
     monkeypatch.setattr(uninstall, "_remove_cli_commands", lambda p: called.append("cli"))
+    monkeypatch.setattr(uninstall, "_remove_signing_identity", lambda: False)
+    monkeypatch.setattr(uninstall, "_remove_windows_env_overrides", lambda: 0)
     monkeypatch.setattr(uninstall, "_remove_keys", lambda k: called.append("keys"))
     monkeypatch.setattr(uninstall, "_remove_folder", lambda p: called.append("folder"))
     return called
@@ -641,3 +643,54 @@ def test_windows_self_deleter_writes_batch_and_spawns(
     assert str(target) in body
     assert "rmdir /s /q" in body
     assert spawned and spawned[0][0] == "cmd"
+
+
+def test_remove_signing_identity_calls_helper_on_darwin(monkeypatch: pytest.MonkeyPatch) -> None:
+    import dodaios.setup.macos_signing_identity as msi
+
+    called: list[bool] = []
+    monkeypatch.setattr(uninstall.sys, "platform", "darwin")
+    monkeypatch.setattr(msi, "remove_signing_identity", lambda: called.append(True) or True)
+
+    assert uninstall._remove_signing_identity() is True
+    assert called == [True]
+
+
+def test_remove_windows_env_overrides_deletes_only_jarvis_and_dodaios_entries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import types
+
+    entries = {
+        "JARVIS__BRAIN__PRIMARY": "openai",
+        "DODAIOS__TTS__PROVIDER": "cartesia",
+        "PATH": r"C:\Windows\System32",
+        "OTHER_APP": "keep",
+    }
+    deleted: list[str] = []
+
+    class _Key:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    fake_winreg = types.SimpleNamespace(
+        HKEY_CURRENT_USER=object(),
+        KEY_QUERY_VALUE=1,
+        KEY_SET_VALUE=2,
+        OpenKey=lambda *_a, **_kw: _Key(),
+        EnumValue=lambda _k, idx: (
+            (list(entries.keys())[idx], list(entries.values())[idx], 1)
+            if idx < len(entries)
+            else (_ for _ in ()).throw(OSError("no more items"))
+        ),
+        DeleteValue=lambda _k, name: deleted.append(name),
+    )
+    monkeypatch.setattr(uninstall.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "winreg", fake_winreg)
+
+    removed = uninstall._remove_windows_env_overrides()
+    assert removed == 2
+    assert set(deleted) == {"JARVIS__BRAIN__PRIMARY", "DODAIOS__TTS__PROVIDER"}

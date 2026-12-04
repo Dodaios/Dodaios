@@ -90,3 +90,44 @@ async def test_search_filters_role(store):
     results = await store.search_messages("hello", k=5, role="assistant")
     assert len(results) == 1
     assert results[0]["role"] == "assistant"
+
+
+@pytest.mark.asyncio
+async def test_delete_thread_erases_messages_and_fts_and_sets_secure_delete(store):
+    conn = store._require_conn()
+    cur = await conn.execute("PRAGMA secure_delete")
+    row = await cur.fetchone()
+    await cur.close()
+    assert row[0] == 1
+
+    tid = str(uuid4())
+    await store.record_message(
+        trace_id=tid, thread_id="thread-erase", role="user", text="quantum banana secret"
+    )
+    await store.record_message(
+        trace_id=tid, thread_id="thread-keep", role="user", text="quantum banana keeper"
+    )
+
+    deleted = await store.delete_thread("thread-erase")
+    assert deleted == 1
+    assert await store.delete_thread("thread-erase") == 0
+
+    hits = await store.search_messages("quantum", k=10)
+    assert [h["thread_id"] for h in hits] == ["thread-keep"]
+
+
+@pytest.mark.asyncio
+async def test_awareness_episodes_delete_trigger_cleans_fts(store):
+    ep_id = await store.record_episode(
+        started_at_ns=1_000,
+        ended_at_ns=2_000,
+        trigger_kind="window_switch",
+        summary="Editing secret financial spreadsheet in Calc",
+        frame_count=3,
+        primary_app="soffice",
+    )
+    assert len(await store.search_episodes(query="financial")) == 1
+
+    conn = store._require_conn()
+    await conn.execute("DELETE FROM awareness_episodes WHERE id = ?", (ep_id,))
+    assert await store.search_episodes(query="financial") == []

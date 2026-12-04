@@ -3,12 +3,13 @@
 On Windows the native KEYEVENTF_UNICODE SendInput path is used as the PRIMARY
 engine — it injects exact Unicode codepoints regardless of the active keyboard
 layout (e.g. German QWERTZ) and is far more robust into webview/Tauri text
-inputs than pyautogui's layout-dependent virtual-key approach. pyautogui is kept
-as a best-effort fallback on Windows and remains the primary engine on other
-platforms. Risk tier: safe — text input into the active window is reversible
-(Ctrl+Z). That rationale leans on the foreground guard pinning the RIGHT
-window: the CU engine holds a strict per-frame window signature and only
-relaxes it for same-app churn after an action of its own batch (see
+inputs than virtual-key typing. ``pynput.keyboard.Controller`` is kept as a
+best-effort fallback on Windows, while POSIX delegates to the shared
+Computer-Use actuator (``pynput`` / macOS Quartz / Linux ``xdotool``).
+Risk tier: safe — text input into the active window is reversible (Ctrl+Z).
+That rationale leans on the foreground guard pinning the RIGHT window: the CU
+engine holds a strict per-frame window signature and only relaxes it for
+same-app churn after an action of its own batch (see
 ``dodaios.cu.target_guard``); this tool's own re-check mirrors that contract.
 """
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from typing import Any
 
 from dodaios.core.protocols import ExecutionContext, ToolResult
@@ -56,8 +58,8 @@ def _build_windows_input_types() -> Any:
     union that declares only ``ki`` (``KEYBDINPUT``) is too small (32 vs 40 bytes
     on x64), which makes ``SendInput`` reject every call with
     ``ERROR_INVALID_PARAMETER`` ("Falscher Parameter"); every keystroke then
-    silently falls back to pyautogui's layout-dependent path, which does not
-    register in web inputs (Google-Flights typing bug, 2026-06-22).
+    silently falls back to the secondary path, which does not register in web
+    inputs (Google-Flights typing bug, 2026-06-22).
 
     Lazily imported so the module still imports on non-Windows hosts.
     """
@@ -126,11 +128,22 @@ def _send_text_windows(text: str, delay_s: float) -> None:
     characters (emoji) on top of the proven KEYEVENTF_UNICODE path.
     """
     if os.name != "nt":
-        raise RuntimeError("Native text input without pyautogui is only available on Windows")
+        raise RuntimeError("Native Windows text input is only available on Windows")
 
     from dodaios.cu.actuate.windows import WindowsActuator  # noqa: PLC0415
 
     WindowsActuator().type_text(text, delay_s=delay_s)
+
+
+def _send_text_pynput(keyboard_mod: Any, text: str, *, delay_s: float) -> None:
+    """Fallback text input via ``pynput.keyboard.Controller``."""
+    controller = keyboard_mod.Controller()
+    if delay_s <= 0:
+        controller.type(text)
+        return
+    for char in text:
+        controller.type(char)
+        time.sleep(delay_s)
 
 
 class TypeTextTool:
@@ -169,10 +182,8 @@ class TypeTextTool:
         )
         # Windows: prefer the native KEYEVENTF_UNICODE SendInput path. It injects
         # the exact Unicode codepoint regardless of the active keyboard layout
-        # (this machine runs German QWERTZ) and is far more robust into
-        # webview/Tauri text inputs than pyautogui's layout-dependent virtual-key
-        # path, which garbled characters typed into the BridgeSpace Tauri terminal
-        # (CU typo bug 2026-06-15). pyautogui stays a best-effort fallback.
+        # (e.g. German QWERTZ) and is far more robust into webview/Tauri text
+        # inputs (CU typo bug 2026-06-15). pynput stays a best-effort fallback.
         if os.name == "nt":
             try:
                 await asyncio.to_thread(
@@ -194,26 +205,27 @@ class TypeTextTool:
                 )
             except Exception as native_exc:  # noqa: BLE001
                 log.warning(
-                    "native Unicode SendInput failed, falling back to pyautogui: %r",
+                    "native Unicode SendInput failed, falling back to pynput: %r",
                     native_exc,
                 )
             # A second SendInput attempt would fail identically, so the
-            # Windows fallback stays pyautogui (a DIFFERENT input mechanism).
+            # Windows fallback uses pynput (a DIFFERENT input mechanism).
             try:
-                import pyautogui  # noqa: PLC0415
+                from pynput import keyboard as pynput_keyboard  # noqa: PLC0415
             except Exception as exc:  # broad-except: failed; carrying on with the fallback
                 log.debug("execute: failed; carrying on with the fallback", exc_info=True)
                 return ToolResult(
                     success=False,
                     output=None,
-                    error=f"text input unavailable: pyautogui import failed: {exc}",
+                    error=f"text input unavailable: pynput import failed: {exc}",
                 )
             try:
                 await asyncio.to_thread(
                     _type_for_expected_window,
-                    lambda value, *, delay_s: pyautogui.typewrite(
+                    lambda value, *, delay_s: _send_text_pynput(
+                        pynput_keyboard,
                         value,
-                        interval=delay_s,
+                        delay_s=delay_s,
                     ),
                     text,
                     delay_s,
@@ -242,8 +254,8 @@ class TypeTextTool:
                 expected_signature,
             )
             # POSIX backends report how many characters could not be typed
-            # (Linux pyautogui fallback drops non-ASCII when `xdotool` is
-            # absent). Be honest instead of always claiming full success.
+            # (e.g. Linux xdotool unavailable). Be honest instead of always
+            # claiming full success.
             dropped = int(dropped_raw or 0)
             if dropped >= len(text):
                 return ToolResult(

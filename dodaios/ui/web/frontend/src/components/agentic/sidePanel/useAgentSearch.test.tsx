@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useAgentSearch } from "./useAgentSearch";
+import { SEMANTIC_SEARCH_OPT_IN_KEY, useAgentSearch } from "./useAgentSearch";
 import type { AgentSearchRequest, AgentSearchResponse } from "./agentSearch";
 
 class SearchWorker {
@@ -22,11 +22,25 @@ beforeEach(() => {
   vi.useFakeTimers();
   SearchWorker.instances = [];
   vi.stubGlobal("Worker", SearchWorker);
+  window.localStorage.setItem(SEMANTIC_SEARCH_OPT_IN_KEY, "true");
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  cleanup();
+  window.localStorage.removeItem(SEMANTIC_SEARCH_OPT_IN_KEY);
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 const debounce = () => act(() => vi.advanceTimersByTime(300));
 
 describe("local agent search lifecycle", () => {
+  it("stays 100% offline by default without starting the semantic worker until opted in", () => {
+    window.localStorage.removeItem(SEMANTIC_SEARCH_OPT_IN_KEY);
+    const { result } = renderHook(() => useAgentSearch("unexpected hangups", documents));
+    expect(result.current.matches.map(({ id }) => id)).toEqual(["voice@w1"]);
+    expect(result.current.status).toBe("ready");
+    debounce();
+    expect(SearchWorker.instances).toHaveLength(0);
+  });
   it("returns concrete words immediately without starting a model for a one-word lookup", () => {
     const { result } = renderHook(() => useAgentSearch("hangups", documents));
     expect(result.current.matches.map(({ id }) => id)).toEqual(["voice@w1"]);

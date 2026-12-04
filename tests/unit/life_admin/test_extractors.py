@@ -25,6 +25,32 @@ def test_dates_in_the_formats_people_write() -> None:
     assert ex.due_date("nothing dated here", TODAY) is None
 
 
+def test_ambiguous_numeric_dates_disambiguate_without_breaking_european_dates() -> None:
+    # Unambiguous US MM/DD/YYYY
+    assert ex.due_date("due 11/20/2026", TODAY) == date(2026, 11, 20)
+    # Dot dates stay strictly European DD.MM.YYYY
+    assert ex.due_date("fällig am 05.12.2026", TODAY) == date(2026, 12, 5)  # i18n-allow
+    # Ambiguous slash where only MM/DD is in the active horizon (2026-11-11):
+    # 12/02/2026 -> Dec 2 (in horizon) rather than Feb 12 (9 months past)
+    assert ex.due_date("Invoice due 12/02/2026", TODAY) == date(2026, 12, 2)
+    # Ambiguous slash where only DD/MM is in the active horizon:
+    assert ex.due_date("Invoice due 02/12/2026", TODAY) == date(2026, 12, 2)
+    # Ambiguous slash where both are in horizon: USD cue selects MM/DD, EUR/default keeps DD/MM
+    assert ex.due_date("Pay $50 USD due 11/12/2026", TODAY) == date(2026, 11, 12)
+    assert ex.due_date("Pay 50 EUR due 11/12/2026", TODAY) == date(2026, 12, 11)
+
+
+def test_sensitive_vault_memories_are_skipped_by_extractor() -> None:
+    sensitive = SimpleNamespace(
+        id="s1",
+        text="Therapy appointment reminder",
+        due_at="2026-11-15T09:00:00+00:00",
+        source={},
+        sensitivity="sensitive",
+    )
+    assert ex.from_memories([sensitive], TODAY) == []
+
+
 def test_a_date_after_a_due_word_wins_over_the_first_date() -> None:
     text = "Invoice dated 2026-10-01, payable until 2026-11-25."
     assert ex.due_date(text, TODAY) == date(2026, 11, 25)

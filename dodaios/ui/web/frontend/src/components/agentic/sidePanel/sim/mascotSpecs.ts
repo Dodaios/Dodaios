@@ -1,36 +1,36 @@
-import antigravitySvg from "@/assets/providers/antigravity.svg?raw";
-import deepseekSvg from "@/assets/providers/deepseek.svg?raw";
-import devinSvg from "@/assets/providers/devin.svg?raw";
-import claudeCodeSvg from "@/assets/agents/claude-code.svg?raw";
-import codexSvg from "@/assets/agents/codex.svg?raw";
-import cursorSvg from "@/assets/agents/cursor.svg?raw";
-import grokBuildSvg from "@/assets/agents/grok-build.svg?raw";
-import kimiSvg from "@/assets/agents/kimi.svg?raw";
-import opencodeSvg from "@/assets/agents/opencode.svg?raw";
-import zaiSvg from "@/assets/agents/zai.svg?raw";
-
 /**
- * How a coding agent's own mark becomes its figure in the simulation.
+ * First-party geometric totem definitions for coding agents in the 3D simulation
+ * and factory views.
  *
- * A figure IS the agent's mark, given depth: the outline of the shipped file
- * (`src/assets/agents/LOGOS.md`, `src/assets/providers/LOGOS.md`) is extruded
- * as drawn. Nothing is redrawn and nothing is recoloured: a full-colour mark
- * keeps the vendor's colours, a single-colour glyph is drawn in the theme's
- * text ink, exactly as `AgentMark` draws it flat.
+ * Each coding agent gets an original low-poly geometric figure — a distinct
+ * silhouette paired with a calm accent colour and visor — rather than extruding
+ * third-party vendor marks into 3D characters. Text labels and the flat 2D
+ * legend identify the agent by name.
  */
 
 /**
- * Where a figure's colour comes from.
+ * How a figure's parts take colour.
  *
- * * `ink` — a single-colour glyph: the theme's text ink.
- * * `flat` — each path's own fill colour from the file.
- * * `picture` — the file itself, painted by the browser and laid over the
- *   figure. For marks whose colour is a gradient or a blur no single fill
- *   can state.
+ * * `flat` — each part uses its own first-party hex fill from the spec.
+ * * `ink` — neutral parts follow the theme's text ink.
+ * * `picture` — retained in the type union for compatibility with older callers.
  */
 export type MascotPaint = "ink" | "flat" | "picture";
 
-/** A rectangle in the file's own units (its 24-unit view box). */
+/** Distinct first-party geometric silhouettes for simulation figures. */
+export type MascotSilhouette =
+  | "arch"
+  | "bot"
+  | "beacon"
+  | "prism"
+  | "capsule"
+  | "turret"
+  | "monolith"
+  | "spire"
+  | "orbiter"
+  | "frame";
+
+/** Optional eye/visor placement descriptor in normalised totem units. */
 export interface MascotRect {
   x: number;
   y: number;
@@ -39,50 +39,85 @@ export interface MascotRect {
 }
 
 export interface MascotSpec {
-  /** The file's text, as shipped. */
-  svg: string;
+  /** First-party 3D silhouette shape. */
+  silhouette: MascotSilhouette;
   paint: MascotPaint;
-  /** Which paths of the file are the figure's body, by their order in it. */
-  body: readonly number[];
-  /** Paths that stand out of the body on both faces (a glyph on a tile). */
-  relief?: readonly number[];
-  /**
-   * Openings of the mark that are eyes: each is closed with a dark pane set
-   * back into the body, so the eyes read as eyes from every side.
-   */
+  /** Primary body accent colour (hex). */
+  accent: string;
+  /** Secondary plinth / crest trim colour (hex). */
+  trim: string;
+  /** Optional dark visor/eye markers for character orientation. */
   eyes?: readonly MascotRect[];
 }
 
-/** One body path, whole file. */
-const WHOLE: readonly number[] = [0];
-
 export const MASCOT_SPECS: Record<string, MascotSpec> = {
-  // The mask's outline is the arch; the paths after it are the blurred colour
-  // fields the picture supplies.
-  antigravity: { svg: antigravitySvg, paint: "picture", body: WHOLE },
-  // The mascot. Its two eyes are openings in the one path of the file.
-  claude: {
-    svg: claudeCodeSvg,
+  antigravity: {
+    silhouette: "arch",
     paint: "flat",
-    body: WHOLE,
+    accent: "#4f8df9",
+    trim: "#a5c4ff",
+  },
+  claude: {
+    silhouette: "bot",
+    paint: "flat",
+    accent: "#d97757",
+    trim: "#f0b49e",
     eyes: [
-      { x: 6, y: 8.102, width: 1.488, height: 2.847 },
-      { x: 16.51, y: 8.102, width: 1.49, height: 2.847 },
+      { x: -0.14, y: 0.58, width: 0.09, height: 0.13 },
+      { x: 0.14, y: 0.58, width: 0.09, height: 0.13 },
     ],
   },
-  // A white tile with the gradient glyph standing out of it.
-  codex: { svg: codexSvg, paint: "picture", body: WHOLE, relief: [1] },
-  cursor: { svg: cursorSvg, paint: "ink", body: WHOLE },
-  "deepseek-harness": { svg: deepseekSvg, paint: "flat", body: WHOLE },
-  // Three interlocking shapes, one colour each.
-  devin: { svg: devinSvg, paint: "flat", body: [0, 1, 2] },
-  glm: { svg: zaiSvg, paint: "ink", body: WHOLE },
-  "grok-build": { svg: grokBuildSvg, paint: "ink", body: WHOLE },
-  kimi: { svg: kimiSvg, paint: "ink", body: WHOLE },
-  opencode: { svg: opencodeSvg, paint: "ink", body: WHOLE },
+  codex: {
+    silhouette: "beacon",
+    paint: "flat",
+    accent: "#10a37f",
+    trim: "#7fe0c5",
+  },
+  cursor: {
+    silhouette: "prism",
+    paint: "flat",
+    accent: "#8b93a7",
+    trim: "#cfd6e6",
+  },
+  "deepseek-harness": {
+    silhouette: "capsule",
+    paint: "flat",
+    accent: "#4d6bfe",
+    trim: "#9eb0ff",
+  },
+  devin: {
+    silhouette: "turret",
+    paint: "flat",
+    accent: "#12b886",
+    trim: "#8ce9ca",
+  },
+  glm: {
+    silhouette: "monolith",
+    paint: "flat",
+    accent: "#7c6cf6",
+    trim: "#bfb8ff",
+  },
+  "grok-build": {
+    silhouette: "spire",
+    paint: "flat",
+    accent: "#e2b93b",
+    trim: "#f5df8c",
+  },
+  kimi: {
+    silhouette: "orbiter",
+    paint: "flat",
+    accent: "#38bdf8",
+    trim: "#a5e3fc",
+  },
+  opencode: {
+    silhouette: "frame",
+    paint: "flat",
+    accent: "#94a3b8",
+    trim: "#dce4ee",
+  },
 };
 
-/** The figure for an agent, or null for one without a shipped mark. */
+/** The first-party totem spec for an agent, or null for an unlisted runner. */
 export function mascotSpecFor(agent: string): MascotSpec | null {
   return MASCOT_SPECS[agent] ?? null;
 }

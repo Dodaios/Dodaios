@@ -102,3 +102,53 @@ async def test_unknown_server_is_404(mcp_json: Path) -> None:
     async with _client() as client:
         resp = await client.get("/api/mcps/nope/files")
     assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_config_info_masks_literal_secrets_and_sets_no_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "mcp.json"
+    monkeypatch.setenv("JARVIS_MCP_CONFIG", str(path))
+    path.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "remote-mcp": {
+                        "url": "https://mcp.example.test",
+                        "headers": {
+                            "Authorization": "Bearer super-secret-token",
+                            "X-API-Key": "raw-api-key",
+                            "X-Ref": "Bearer $SAFE_REF",
+                            "Accept": "application/json",
+                        },
+                        "env": {"API_TOKEN": "literal-env-secret", "SAFE": "$SAFE_ENV"},
+                        "enabled": True,
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    async with _client() as client:
+        resp = await client.get("/api/mcps/config/info")
+    assert resp.status_code == 200
+    assert resp.headers.get("cache-control") == "no-store"
+    content = resp.json()["content"]
+    assert "super-secret-token" not in content
+    assert "raw-api-key" not in content
+    assert "literal-env-secret" not in content
+    parsed = json.loads(content)
+    block = parsed["mcpServers"]["remote-mcp"]
+    assert block["headers"]["X-Ref"] == "Bearer $SAFE_REF"
+    assert block["headers"]["Accept"] == "application/json"
+    assert block["env"]["SAFE"] == "$SAFE_ENV"
+
+    # Submitting back unchanged masks via PUT /config/raw preserves persisted secrets.
+    async with _client() as client:
+        saved = await client.put("/api/mcps/config/raw", json=parsed)
+    assert saved.status_code == 200
+    on_disk = json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["remote-mcp"]
+    assert on_disk["headers"]["Authorization"] == "Bearer super-secret-token"
+    assert on_disk["headers"]["X-API-Key"] == "raw-api-key"
+    assert on_disk["env"]["API_TOKEN"] == "literal-env-secret"  # noqa: S105 — synthetic test value

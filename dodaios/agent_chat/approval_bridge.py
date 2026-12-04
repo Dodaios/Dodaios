@@ -212,24 +212,23 @@ class ChatApprovalBridge:
     ) -> str | None:
         """The ``approved_by`` label when the stance decides without a card, else None."""
         name = _bare(tool_name)
+        call_args = args or {}
         # Fixed-human tools (admin elevation, plugin install, MCP server mutations)
         # always require an explicit human confirmation per call, even in bypass.
-        if _requires_fixed_human(tool_name, args or {}):
+        if _requires_fixed_human(tool_name, call_args):
             return None
-        # Bypass means what it says (maintainer, 2026-11-13): nothing asks in
-        # this stance — no hard limit, no saved ask rule, no new recipient.
-        # Two exceptions (the person, 2026-11-18): a call that moves money and
-        # a catastrophic shell command (wiping a disk, reading stored
-        # passwords) ask in every stance (``action_policy.tool_call_risk``).
+        if grant.stance == "always_ask" or grant.force_ask(name, call_args):
+            return None
+        # Bypass covers routine work, never fixed-human machine-control actions,
+        # explicit Society require-approval rules, money movement, or catastrophic
+        # shell commands (``action_policy.tool_call_risk``).
         # The blacklist and the dark web stop a call before any approval.
         if grant.stance == "bypass":
-            return None if _always_asks(tool_name, args or {}) else "chat-bypass"
-        if grant.stance == "always_ask" or grant.force_ask(name, args or {}):
-            return None
+            return None if _always_asks(tool_name, call_args) else "chat-bypass"
         # A hard limit (money, credentials, deleting for good, a new recipient)
         # and a doubtful send need a person in every asking stance: no
         # "always" answers them.
-        if before_execute(tool_name, args or {}).needs_person:
+        if before_execute(tool_name, call_args).needs_person:
             return None
         if name in grant.always_allowed:
             return "user"

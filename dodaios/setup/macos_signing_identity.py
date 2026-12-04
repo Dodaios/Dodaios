@@ -61,6 +61,8 @@ def _run(runner: Runner, argv: list[str], *, timeout: float) -> subprocess.Compl
         argv,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         check=False,
         creationflags=NO_WINDOW_CREATIONFLAGS,
@@ -215,7 +217,6 @@ def create_local_signing_identity(runner: Runner = subprocess.run) -> str | None
                     password.decode("ascii"),
                     "-T",
                     _CODESIGN,
-                    "-A",
                 ],
                 60,
             ),
@@ -261,10 +262,36 @@ def ensure_local_signing_identity(*, create: bool, runner: Runner = subprocess.r
     return identity
 
 
+def remove_signing_identity(runner: Runner = subprocess.run) -> bool:
+    """Remove the local code-signing identity and its trust settings on macOS.
+
+    Best-effort and never raises: returns ``True`` when the identity or
+    certificate was deleted from the login keychain, ``False`` otherwise.
+    """
+    if sys.platform != "darwin":
+        return False
+    keychain = _login_keychain(runner)
+    tail = [keychain] if keychain else []
+    for verb in ("delete-identity", "delete-certificate"):
+        argv = [_SECURITY, verb, "-c", IDENTITY_LABEL, "-t", *tail]
+        try:
+            result = _run(runner, argv, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            log.warning("macos signing identity cleanup (%s) did not complete: %s", verb, exc)
+            return False
+        if result.returncode == 0:
+            log.info("Removed local macOS signing identity %s via %s.", IDENTITY_LABEL, verb)
+            return True
+        detail = (result.stderr or result.stdout or "").strip()
+        log.debug("security %s returned rc=%s (%s)", verb, result.returncode, detail[-200:])
+    return False
+
+
 __all__ = [
     "IDENTITY_LABEL",
     "create_local_signing_identity",
     "ensure_local_signing_identity",
     "find_local_signing_identity",
     "last_error",
+    "remove_signing_identity",
 ]

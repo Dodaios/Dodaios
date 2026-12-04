@@ -40,7 +40,7 @@
       "key_partial": "Some parts did not switch ({parts}). You can fix them later on the API Keys page.",
       "live_ready": "Live voice is on: talk, and {name} answers right away.",
       "live_missing": "Choose a provider for calls in the Voice step.",
-      "key_security": "Subscriptions are billed at a flat monthly price. Keys go into your system's keychain and only ever to the provider you picked.",
+      "key_security": "Subscription billing and usage limits follow your provider's plan terms. Keys are stored in your system's keychain when available (or a restricted local file otherwise) and sent only to the provider you picked.",
       "nothing_yet": "Nothing connected yet. Without a subscription or a key, chat and voice stay off. You can connect one later on the API Keys page.",
       "later": "Skip for now"
     },
@@ -86,7 +86,7 @@
         "chat": "Hi, I'm {pet}! Let me show you around. This is your chat with {name}. Type anything here: a question, a task, a file to look at. You never pick a tool or a model yourself; {name} decides what's needed.",
         "voice": "Rather talk? This is voice chat. Click the bar, say your wake word or press your Call shortcut, then just speak. The wave shows who is talking.",
         "ide": "The Agentic IDE runs coding agents such as Claude Code and Codex in real terminals, on your own projects. Type to them directly, or let {name} steer them by voice.",
-        "plugins": "Plugins connect {name} to the apps you use: mail, calendar, notes, smart home and more. Each one becomes a new tool, and anything that sends or changes something asks you first.",
+        "plugins": "Plugins connect {name} to the apps you use: mail, calendar, notes, smart home and more. Each one becomes a new tool, and whether an action asks for approval follows your chosen permission mode.",
         "wake": "Your wake word lives here in Settings. Say \"Hey {name}\" and {name} listens. Change the word, pick its language or test it anytime.",
         "done": "That's the tour! Talk to {name} whenever you like, and if you're ever stuck, just ask. Settings → App runs this guide again."
       }
@@ -137,7 +137,7 @@
       },
       "other_label": "Something else",
       "other_placeholder": "Something else…",
-      "ask_accounts": "Which accounts should I connect? Anything that sends or changes something asks you first.",
+      "ask_accounts": "Which accounts should I connect? Actions follow your chosen permission mode, and high-risk actions ask for your approval.",
       "accounts_none": "No accounts to offer right now.",
       "accounts_later": "You can connect more anytime in Plugins.",
       "account_connect": "Connect",

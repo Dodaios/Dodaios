@@ -4,8 +4,15 @@ The model scores whether the user finished speaking from the last 8 s of
 audio. Its input is Whisper's 80-bin log-mel spectrogram; this module
 reimplements ``WhisperFeatureExtractor(chunk_length=8)`` with
 ``do_normalize=True`` in numpy, matching the reference ``inference.py`` of
-github.com/pipecat-ai/smart-turn: keep the last 8 s, zero-pad at the BEGINNING,
+``pipecat-ai/smart-turn``: keep the last 8 s, zero-pad at the BEGINNING,
 normalise to zero mean and unit variance, then log-mel.
+
+Upstream references:
+- Model and inference pipeline specification: ``pipecat-ai/smart-turn``
+  (https://github.com/pipecat-ai/smart-turn, BSD-2-Clause License).
+- Slaney mel-filterbank and Whisper feature-extraction specification:
+  HuggingFace ``transformers`` (https://github.com/huggingface/transformers,
+  Apache License 2.0).
 """
 
 from __future__ import annotations

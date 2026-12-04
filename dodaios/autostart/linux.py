@@ -150,15 +150,15 @@ def _render(spec: LaunchSpec) -> str:
 
 
 def _disabled_by_desktop(text: str) -> bool:
-    """Has the desktop switched this autostart entry off behind our back?
+    """Has the user switched this autostart entry off in the desktop environment?
 
     Two independent off-switches exist and both leave the file in place:
     ``Hidden=true`` is the spec's own "the user deleted this entry" marker, and
     ``X-GNOME-Autostart-enabled=false`` is what GNOME's Startup Applications /
-    Tweaks writes. Ignoring them meant a switched-off entry reported
-    ``installed=True, matches_spec=True`` — the reconcile loop no-op'd, the
-    Settings toggle showed green, and Jarvis never started at login with nothing
-    anywhere saying why.
+    Tweaks writes. Detecting them lets ``status()`` report honestly that
+    autostart is switched off AND lets routine boot reconciliation
+    (``interactive=False``) respect the user's OS-level disablement instead of
+    silently re-enabling it behind their back.
     """
     return reads_as_true(read_field(text, "Hidden")) or reads_as_false(
         read_field(text, "X-GNOME-Autostart-enabled")
@@ -368,7 +368,7 @@ class LinuxAutostart:
         elif switched_off:
             detail = (
                 "Autostart entry is present but switched off in the desktop's "
-                "startup-application settings (will be re-enabled)."
+                "startup-application settings (re-enable in Settings to switch it back on)."
             )
         else:
             detail = "Autostart entry points at a different install (will be refreshed)."
@@ -380,9 +380,35 @@ class LinuxAutostart:
             detail=detail,
         )
 
-    def install(  # noqa: ARG002 — per-user XDG .desktop never needs elevation
+    def _disabled_entry_present(self, install_dir: str) -> Path | None:
+        """Return the existing entry path if the user disabled it at the OS level."""
+        if self._path.exists():
+            try:
+                if _disabled_by_desktop(self._path.read_text(encoding="utf-8")):
+                    return self._path
+            except OSError as exc:
+                log.debug("Could not read %s while checking disablement: %s", self._path, exc)
+            return None
+        for path, text in self._legacy_entries(install_dir):
+            if _disabled_by_desktop(text):
+                return path
+        return None
+
+    def install(
         self, spec: LaunchSpec, *, interactive: bool = False
     ) -> AutostartStatus:
+        if not interactive:
+            disabled_path = self._disabled_entry_present(spec.working_dir)
+            if disabled_path is not None:
+                # Respect the user's explicit OS-level disablement (Hidden=true or
+                # X-GNOME-Autostart-enabled=false) during routine boot reconcile;
+                # only an explicit interactive enable in Settings may re-enable it.
+                log.info(
+                    "Linux autostart entry %s was disabled in desktop settings; "
+                    "respecting OS-level disablement during boot reconcile.",
+                    disabled_path,
+                )
+                return self.status(spec)
         self._path.parent.mkdir(parents=True, exist_ok=True, mode=_XDG_DIR_MODE)
         # Atomic-ish: write tempfile then replace, so a crash never leaves a
         # half-written .desktop the DE would choke on.

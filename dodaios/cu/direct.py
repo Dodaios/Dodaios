@@ -304,6 +304,13 @@ class Probes:
     foreground_elevated: Callable[[], bool | None]
     process_elevated: Callable[[], bool | None]
     secure_input: Callable[[], bool | None]
+    consent_dialog: Callable[[], str] | None = None
+
+
+def _frontmost_consent_owner() -> str:
+    from dodaios.cu import system_dialogs  # noqa: PLC0415
+
+    return system_dialogs.frontmost_consent_owner()
 
 
 def _macos_missing(permission_ids: tuple[str, ...]) -> list[tuple[str, str]]:
@@ -344,7 +351,45 @@ def default_probes() -> Probes:
         foreground_elevated=windows_foreground_window_is_elevated,
         process_elevated=windows_process_is_elevated,
         secure_input=macos_secure_input_enabled,
+        consent_dialog=_frontmost_consent_owner,
     )
+
+
+def _macos_readiness(
+    probes: Probes, *, need_input: bool, need_typing: bool
+) -> Blocker | None:
+    """macOS permission, consent-dialog, and Secure Input checks."""
+    wanted = ("screen_recording",)
+    if need_input:
+        wanted += ("accessibility", "event_posting")
+    missing = probes.macos_missing(wanted)
+    if missing:
+        labels = ", ".join(f"{label} ({state})" for label, state in missing)
+        return Blocker(
+            "permission_required",
+            "macOS has not granted Dodaios these permissions: "
+            f"{labels}. The user can answer the macOS permission prompt or use System "
+            "Settings > Privacy & Security, then try again. Never answer a system "
+            "permission dialog for the user.",
+            tuple(label for label, _ in missing),
+        )
+    if need_input:
+        consent_probe = probes.consent_dialog or _frontmost_consent_owner
+        if consent_probe():
+            from dodaios.cu.system_dialogs import (  # noqa: PLC0415
+                SYSTEM_DIALOG_BLOCK,
+                user_detail,
+            )
+
+            return Blocker(SYSTEM_DIALOG_BLOCK, user_detail())
+    if (need_input or need_typing) and probes.secure_input() is True:
+        return Blocker(
+            "secure_input",
+            "macOS Secure Input is on (a password field or a password manager is "
+            "active), so mouse and keyboard input is blocked. Leave the password field "
+            "or close that app, then try again.",
+        )
+    return None
 
 
 def readiness(
@@ -373,27 +418,7 @@ def readiness(
                 "operate. Computer control needs a logged-in desktop.",
             )
     if platform == "darwin":
-        wanted = ("screen_recording",)
-        if need_input:
-            wanted += ("accessibility", "event_posting")
-        missing = probes.macos_missing(wanted)
-        if missing:
-            labels = ", ".join(f"{label} ({state})" for label, state in missing)
-            return Blocker(
-                "permission_required",
-                "macOS has not granted Dodaios these permissions: "
-                f"{labels}. The user can answer the macOS permission prompt or use System "
-                "Settings > Privacy & Security, then try again. Never answer a system "
-                "permission dialog for the user.",
-                tuple(label for label, _ in missing),
-            )
-        if need_typing and probes.secure_input() is True:
-            return Blocker(
-                "secure_input",
-                "macOS Secure Input is on (a password field or a password manager is "
-                "active), so typed keys would not arrive. Leave the password field or close "
-                "that app, then try again.",
-            )
+        return _macos_readiness(probes, need_input=need_input, need_typing=need_typing)
     if platform == "win32":
         if probes.secure_desktop():
             return Blocker(
@@ -524,7 +549,8 @@ class DirectComputer:
         """Execute one call and answer with a fresh screenshot (``_image``)."""
         try:
             steps = parse_steps(args)
-        except StepError as exc:  # Return the validation error to the requesting model without executing steps.
+        except StepError as exc:
+            # Return the validation error to the requesting model without executing steps.
             return {"success": False, "executed": [], "retryable": True, "error": str(exc)}
         control = self._control(owner, revision)
         try:
@@ -591,6 +617,38 @@ class DirectComputer:
             "next_step": "Stop operating the computer and wait for the user's next request.",
         }
 
+    async def _check_frame_ready(
+        self, control: _Control, settings: Any, first: Step, frame_id: str
+    ) -> dict[str, Any] | None:
+        """Validate screenshot freshness and coordinate bounds before input actions."""
+        if control.frame is None:
+            return await self._with_frame(
+                control,
+                settings,
+                {
+                    "success": False,
+                    "executed": [],
+                    "error": "Input needs a screenshot first, so nothing was done. Here "
+                    "is the current screen; use its frame_id.",
+                },
+            )
+        if (frame_id or first.has_coordinates) and frame_id != control.frame_id:
+            return await self._with_frame(
+                control,
+                settings,
+                {
+                    "success": False,
+                    "executed": [],
+                    "error": f"frame_id {frame_id or '(missing)'} is not the latest "
+                    "screenshot. Nothing was pressed. Use the screenshot returned now and "
+                    "pass its frame_id.",
+                },
+            )
+        bad = self._outside(first, control.frame) if first.has_coordinates else ""
+        if bad:
+            return {"success": False, "executed": [], "retryable": True, "error": bad}
+        return None
+
     async def _run(
         self, control: _Control, steps: list[Step], frame_id: str, bus: Any
     ) -> dict[str, Any]:
@@ -613,32 +671,9 @@ class DirectComputer:
 
         first = steps[0]
         if need_input or first.has_coordinates:
-            if control.frame is None:
-                return await self._with_frame(
-                    control,
-                    settings,
-                    {
-                        "success": False,
-                        "executed": [],
-                        "error": "Input needs a screenshot first, so nothing was done. Here "
-                        "is the current screen; use its frame_id.",
-                    },
-                )
-            if (frame_id or first.has_coordinates) and frame_id != control.frame_id:
-                return await self._with_frame(
-                    control,
-                    settings,
-                    {
-                        "success": False,
-                        "executed": [],
-                        "error": f"frame_id {frame_id or '(missing)'} is not the latest "
-                        "screenshot. Nothing was pressed. Use the screenshot returned now and "
-                        "pass its frame_id.",
-                    },
-                )
-            bad = self._outside(first, control.frame) if first.has_coordinates else ""
-            if bad:
-                return {"success": False, "executed": [], "retryable": True, "error": bad}
+            frame_err = await self._check_frame_ready(control, settings, first, frame_id)
+            if frame_err is not None:
+                return frame_err
 
         lock = self._desktop_lock() if need_input else None
         if lock is not None and lock.locked():
@@ -653,9 +688,11 @@ class DirectComputer:
             await self._take_control(control, bus)
         if lock is not None:
             async with lock:
-                outcome = await self._execute(control, steps)
+                outcome = await self._execute(control, steps, probes)
         else:
-            outcome = await self._execute(control, steps)
+            outcome = await self._execute(control, steps, probes)
+        if outcome.get("blocked"):
+            return outcome
         result = await self._with_frame(control, settings, outcome, after_input=need_input)
         if control.token.is_cancelled():
             result.update(self._stopped(control))
@@ -703,7 +740,8 @@ class DirectComputer:
         async def _idle() -> None:
             try:
                 await self._sleep(self._idle_release_s)
-            except asyncio.CancelledError:  # Cancellation is normal when a new call takes ownership of the idle timer.
+            except asyncio.CancelledError:
+                # Cancellation is normal when a new call takes ownership of the idle timer.
                 return
             if control.lock.locked():
                 return  # a call is running; its own finally re-arms the timer
@@ -716,9 +754,14 @@ class DirectComputer:
         except RuntimeError:  # no running loop (sync test harness): release lazily
             control.idle_task = None
 
-    async def _execute(self, control: _Control, steps: list[Step]) -> dict[str, Any]:
+    async def _execute(
+        self, control: _Control, steps: list[Step], probes: Probes | None = None
+    ) -> dict[str, Any]:
         executed: list[str] = []
         actuator: Any = None
+        active_probes = probes or self._probes or default_probes()
+        is_darwin = await asyncio.to_thread(active_probes.platform) == "darwin"
+        consent_probe = active_probes.consent_dialog or _frontmost_consent_owner
         for index, step in enumerate(steps):
             if control.token.is_cancelled():
                 break
@@ -728,6 +771,27 @@ class DirectComputer:
                 await self._sleep(step.seconds)
                 executed.append(step.summary())
                 continue
+            if is_darwin:
+                # Fail closed if a macOS system consent dialog or Secure Input
+                # became active before this input step is dispatched.
+                if await asyncio.to_thread(consent_probe):
+                    from dodaios.cu.system_dialogs import (  # noqa: PLC0415
+                        SYSTEM_DIALOG_BLOCK,
+                        user_detail,
+                    )
+
+                    blocker = Blocker(SYSTEM_DIALOG_BLOCK, user_detail()).result()
+                    blocker["executed"] = executed
+                    return blocker
+                if await asyncio.to_thread(active_probes.secure_input) is True:
+                    blocker = Blocker(
+                        "secure_input",
+                        "macOS Secure Input is on (a password field or a password manager is "
+                        "active), so mouse and keyboard input is blocked. Leave the password "
+                        "field or close that app, then try again.",
+                    ).result()
+                    blocker["executed"] = executed
+                    return blocker
             if actuator is None:
                 try:
                     actuator = await asyncio.to_thread(self._actuator or _default_actuator)

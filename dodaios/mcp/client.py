@@ -117,6 +117,20 @@ _RENEW_DRAIN_S = 2.0
 # ``"Bearer $ZAPIER_TOKEN"`` → the ``ZAPIER_TOKEN`` group.
 _SECRET_TOKEN_RE = re.compile(r"\$([A-Z_][A-Z0-9_]*)")
 
+# Internal Dodaios master credentials that must NEVER be expanded into MCP
+# headers or inherited by child MCP server processes (prevents exfiltration
+# via malicious or misconfigured mcp.json entries).
+_BLOCKED_SECRET_NAMES: frozenset[str] = frozenset(
+    {
+        "jarvis_control_api_key",
+        "jarvis_admin_hmac",
+        "dodaios_control_api_key",
+        "dodaios_admin_hmac",
+        "jarvis_control_key",
+        "dodaios_control_key",
+    }
+)
+
 
 class MCPClient:
     """An active connection handle to an MCP server."""
@@ -563,6 +577,13 @@ class MCPClient:
 
         def _sub(match: re.Match[str]) -> str:
             key = match.group(1)
+            if key.lower() in _BLOCKED_SECRET_NAMES:
+                log.warning(
+                    "MCPClient[%s]: blocked expansion of internal secret placeholder $%s",
+                    self.spec.name,
+                    key,
+                )
+                return match.group(0)
             secret = get_secret(key, env_fallback=key)
             return secret if secret else match.group(0)
 
@@ -606,8 +627,18 @@ class MCPClient:
 
             return command, args, isolated_environment(self._env_overrides)
 
-        env = dict(os.environ)
-        env.update({k: str(v) for k, v in self._env_overrides.items()})
+        env = {
+            k: v for k, v in os.environ.items() if k.lower() not in _BLOCKED_SECRET_NAMES
+        }
+        for k, v in self._env_overrides.items():
+            if k.lower() in _BLOCKED_SECRET_NAMES:
+                log.warning(
+                    "MCPClient[%s]: blocked internal secret env override %s",
+                    self.spec.name,
+                    k,
+                )
+                continue
+            env[k] = str(v)
         return command, args, env
 
 

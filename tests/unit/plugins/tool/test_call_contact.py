@@ -359,3 +359,24 @@ def test_default_call_config_returns_none_when_twilio_disabled(monkeypatch) -> N
     )
 
     assert call_contact_mod._default_call_config() is None
+
+
+def test_default_opening_discloses_automated_ai_assistant() -> None:
+    assert "automated ai assistant" in call_contact_mod._DEFAULT_OPENING.lower()
+    examples_text = " ".join(str(ex) for ex in CallContactTool.input_examples)
+    assert "Hi Laura, are we still on" not in examples_text
+
+
+@pytest.mark.asyncio
+async def test_do_not_call_contact_is_refused() -> None:
+    @dataclass
+    class _BlockedContact(_FakeContact):
+        do_not_call: bool = True
+
+    store = _FakeStore([_BlockedContact(name="Christoph", phones=["+4915112345678"])])
+    pc = _RecordingPlaceCall()
+    result = await _tool(store=store, place_call=pc).execute({"name": "Christoph"}, None)
+    assert result.success is False
+    assert "do-not-call" in (result.error or "").lower()
+    assert pc.calls == []
+

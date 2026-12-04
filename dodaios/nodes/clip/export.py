@@ -573,6 +573,38 @@ def _target(node_dir: Path, title: str, preset: str) -> Path:
     return folder / f"{stem}-{number}.mp4"
 
 
+_EXPORT_VIDEO_CANDIDATES: Final[tuple[tuple[str, str, dict[str, str]], ...]] = (
+    # Prefer OS and GPU hardware H.264 encoders over software libx264.
+    ("h264_mf", "nv12", {}),
+    ("h264_videotoolbox", "yuv420p", {"realtime": "1"}),
+    ("h264_nvenc", "yuv420p", {"preset": "p5", "rc": "vbr", "cq": "18"}),
+    ("h264_amf", "yuv420p", {"quality": "balanced"}),
+    ("h264_qsv", "nv12", {"preset": "veryfast"}),
+    ("libopenh264", "yuv420p", {}),
+    ("libx264", "yuv420p", {"crf": "18", "preset": "veryfast"}),
+    ("mpeg4", "yuv420p", {}),
+)
+
+
+def _open_export_writer(
+    av: Any, path: Path, width: int, height: int, fps: int
+) -> tuple[Any, Any, str]:
+    """Open an MP4 export writer with the first working candidate video encoder."""
+    for codec, pix_fmt, options in _EXPORT_VIDEO_CANDIDATES:
+        if codec not in av.codecs_available:
+            continue
+        out = av.open(str(path), "w", format="mp4", options={"movflags": "+faststart"})
+        try:
+            video = out.add_stream(codec, rate=fps, options=dict(options))
+            video.width, video.height, video.pix_fmt = width, height, pix_fmt
+            video.codec_context.open()
+            return out, video, pix_fmt
+        except (av.error.FFmpegError, OSError, RuntimeError, ValueError):
+            log.debug("clip export: encoder %s unavailable; trying next", codec, exc_info=True)
+            out.close()
+    raise ExportError("No working video encoder is available to export this clip.")
+
+
 def _write(
     node: Any, node_dir: Path, spec: dict[str, Any], preset: str, fps: int, job: _Job
 ) -> Path:
@@ -602,13 +634,8 @@ def _write(
         async def work(cdp: Any) -> None:
             box = await _open_page(cdp, html, node_dir, drafted, out_w / logical_w)
             job.stage = "frames"
-            with av.open(
-                str(partial), "w", format="mp4", options={"movflags": "+faststart"}
-            ) as out:
-                codec = "libx264" if "libx264" in av.codecs_available else "mpeg4"
-                options = {"crf": "18", "preset": "veryfast"} if codec == "libx264" else {}
-                video = out.add_stream(codec, rate=fps, options=options)
-                video.width, video.height, video.pix_fmt = out_w, out_h, "yuv420p"
+            out, video, pix_fmt = _open_export_writer(av, partial, out_w, out_h, fps)
+            with out:
                 audio = out.add_stream("aac", rate=AUDIO_RATE)
                 audio.layout = "stereo"
                 audio.bit_rate = 192_000
@@ -637,7 +664,7 @@ def _write(
                     picture = Image.open(io.BytesIO(shot)).convert("RGB")
                     if picture.size != (out_w, out_h):
                         picture = picture.resize((out_w, out_h), Image.Resampling.LANCZOS)
-                    frame = av.VideoFrame.from_image(picture).reformat(format="yuv420p")
+                    frame = av.VideoFrame.from_image(picture).reformat(format=pix_fmt)
                     frame.pts, frame.time_base = index, Fraction(1, fps)
                     for packet in video.encode(frame):
                         out.mux(packet)

@@ -574,7 +574,7 @@
       "card_web_does": "The Lookout watches what is not yours: web search and the agent's own browser session. The telescope points out to sea because everything it reads comes from outside the island.",
       "card_web_how": "Search needs a backend; the browser needs to be installed once per agent. Both then work without further setup.",
       "card_models_does": "The Boiler House is where an on-device model thinks. An agent on a keyless, local provider stands here while its own brain runs, instead of at the shop of a tool it is not using.",
-      "card_models_how": "Install a local model in the Local models section and point an agent's provider at it. Nothing leaves the machine.",
+      "card_models_how": "Install a local model in the Local models section and point an agent's provider at it. Model inference runs locally on this computer.",
       "card_civic_does": "The Town Hall holds the rooms: a bounded conversation between named agents that opens, runs and settles. Every member stands here while the room is open.",
       "card_civic_how": "Open a room from the board, or let an orchestrator open one. The notice board outside shows what the society has on.",
       "card_gallery_does": "The Gallery is where finished work lands. The moment an agent delivers a result, it carries the crate in here — the pages, diagrams and images are then shown at full size in the app.",

@@ -826,13 +826,11 @@ class WindowsAutostart:
             # only place that removes the leftover, so it survived forever.
             leftover_shortcut = action_matches and info.enabled and self._shortcut_present()
             if not info.enabled:
-                # A task can be switched off in Task Scheduler, by a group
-                # policy or by a "startup optimizer" while its action still
-                # points at exactly this install. Reporting that as "enabled
-                # and current" left the Settings toggle showing autostart ON
-                # for a task that never fires — and, because install() treats
-                # a matching task as done, the .lnk fallback was not written
-                # either, so autostart was dead on BOTH paths.
+                # A task can be switched off in Task Scheduler or by group
+                # policy while its action still points at this install. Report
+                # honestly that autostart is disabled, and respect that choice
+                # during silent boot reconciliation (never silently bypass it
+                # with a Startup .lnk fallback).
                 detail = (
                     "The logon scheduled task exists but is disabled, so Dodaios "
                     "does not start at login — re-enable instant start in "
@@ -881,9 +879,9 @@ class WindowsAutostart:
 
     def install(self, spec: LaunchSpec, *, interactive: bool = False) -> AutostartStatus:
         # Already correct → idempotent no-op (the common boot case once enabled).
-        # "Correct" includes being switched ON: a disabled task matches the spec
-        # but never fires, so it must fall through to the refresh/fallback path
-        # below instead of being reported as done.
+        # "Correct" includes being switched ON; a disabled task is handled
+        # below (respected on silent boot reconcile, re-registered on explicit
+        # interactive enable in Settings).
         found = self._find_task()
         info = found[1] if found is not None else None
         task_current = info is not None and info.enabled and self._task_matches(info, spec)
@@ -931,18 +929,27 @@ class WindowsAutostart:
                 "Autostart task not granted (UAC declined) — using startup shortcut fallback."
             )
         elif info is not None:
-            # Non-interactive boot reconcile found a task it cannot repair: either
-            # *stale* (path drift — the BUG-006 restore-trap class) or *disabled*.
-            # Re-registering needs elevation, which the silent reconcile must never
-            # prompt for, so surface it loudly: the user must re-enable instant
-            # start in Settings (one UAC prompt) to refresh it. The .lnk fallback
-            # below keeps autostart working (delayed) meanwhile.
+            if not info.enabled:
+                # The user (or group policy) explicitly disabled the logon
+                # scheduled task in Task Scheduler. Respect that OS-level
+                # disablement during silent boot reconciliation: do NOT bypass
+                # it by silently creating a Startup .lnk fallback. Only an
+                # explicit user action in Settings (interactive=True) may
+                # re-enable autostart.
+                log.info(
+                    "Autostart scheduled task is disabled; respecting OS-level "
+                    "disablement during boot reconcile (not creating shortcut fallback)."
+                )
+                return self.status(spec)
+            # Non-interactive boot reconcile found a stale task (path drift —
+            # the BUG-006 restore-trap class). Re-registering needs elevation,
+            # which the silent reconcile must never prompt for, so surface it
+            # loudly: the user must re-enable instant start in Settings (one UAC
+            # prompt) to refresh it. The .lnk fallback below keeps autostart
+            # working (delayed) meanwhile.
             log.warning(
-                "Autostart scheduled task is %s; re-enable instant start in "
-                "Settings to refresh it. Using shortcut fallback.",
-                "disabled and will not fire"
-                if not info.enabled
-                else "stale (points at a different install)",
+                "Autostart scheduled task is stale (points at a different install); "
+                "re-enable instant start in Settings to refresh it. Using shortcut fallback."
             )
 
         # Boot reconcile, or declined UAC: ensure the no-elevation fallback. Never

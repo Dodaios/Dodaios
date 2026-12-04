@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import ValidationError
 from sqlalchemy import update
 
 from ..auth import (
@@ -180,8 +181,11 @@ def update_friend(
     """
     try:
         body = FriendUpdateRequest.model_validate(auth.payload)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.errors(include_input=False, include_context=False),
+        ) from exc
     with get_db(request) as session:
         owner = get_owner_identity(session)
         if auth.identity.pubkey != owner.pubkey:

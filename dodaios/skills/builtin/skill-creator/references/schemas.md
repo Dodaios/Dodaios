@@ -1,5 +1,13 @@
 # JSON Schemas
 
+> **Attribution & Modification Notice (Apache License 2.0, § 4(b)–(c)):**
+> Derived from Anthropic's Skill Creator (`references/schemas.md`,
+> <https://github.com/anthropics/skills/tree/main/skills/skill-creator>),
+> Copyright Anthropic, PBC, licensed under the Apache License, Version 2.0
+> (see `../LICENSE.txt`).
+> **Modifications by Dodaios:** Added this attribution and modification notice
+> header; schema definitions retained from upstream.
+
 This document defines the JSON schemas used by skill-creator.
 
 ---

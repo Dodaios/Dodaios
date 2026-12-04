@@ -55,7 +55,7 @@
 https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
 
 <p align="center">
-  <sub>A real recording at 60 frames a second, played at the speed it was filmed; the waits for the models are cut out. It was recorded with Claude Fable 5.2 and Claude Opus 5.5 through Claude Code. The code change, test runs and commit are real. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>Watch the video</b></a> (MP4, 42 s, 2.5 MB)</sub>
+  <sub>桌面端 1920 × 1080、60 fps 含语音现场录制：向 Nova 语音下达一次请求 → 自动撰写开发任务书 → 在 Agentic IDE 中启动编程智能体 → 实时语音确认。<a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>观看 / 下载完整 1080p 含音频 MP4</b></a>（90 秒，7.6 MB）</sub>
 </p>
 
 ## 安装
@@ -135,4 +135,4 @@ Dodaios 不花钱：没有 Dodaios 账号，也没有付费版。它不出售模
 
 ## 许可证
 
-Dodaios 采用 [MIT License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE) 许可，署名信息见 [NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE)。名称和标志受[商标政策](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/TRADEMARK.md)约束。Dodaios 是一个独立项目：它所配合使用的产品归其各自的开发者所有，Dodaios 支持某个工具，并不意味着该工具的开发者认可 Dodaios。Dodaios 在 2026 年 10 月之前叫 Personal Jarvis（[为什么改名](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/)）。赞助者见 [SPONSORS.md](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/SPONSORS.md)。
+Dodaios 采用 [Apache 2.0 License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE) 许可，署名信息见 [NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE)。名称和标志受[商标政策](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/TRADEMARK.md)约束。Dodaios 是一个独立项目：它所配合使用的产品归其各自的开发者所有，Dodaios 支持某个工具，并不意味着该工具的开发者认可 Dodaios。Dodaios 在 2026 年 10 月之前叫 Personal Jarvis（[为什么改名](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/)）。

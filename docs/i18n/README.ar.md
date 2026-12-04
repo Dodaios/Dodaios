@@ -50,7 +50,7 @@
 https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
 
 <p align="center">
-  <sub>تسجيل حقيقي بمعدل 60 إطارًا في الثانية، يُعرض بالسرعة نفسها التي صُوّر بها، مع حذف فترات انتظار النماذج. سُجّل باستخدام Claude Fable 5.2 وClaude Opus 5.5 عبر Claude Code. تعديل الشيفرة وتشغيل الاختبارات والإيداع (commit) كلها حقيقية. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>شاهد الفيديو</b></a> (MP4، 42 ثانية، 2.5 ميغابايت)</sub>
+  <sub>سُجّل مباشرة من تطبيق سطح المكتب بدقة 1920 × 1080 وبمعدل 60 إطارًا في الثانية مع الصوت: طلب صوتي واحد إلى Nova ← كتابة موجز البرمجة تلقائيًا ← تشغيل وكيل البرمجة في Agentic IDE ← تأكيد صوتي مباشر. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>شاهد / حمّل فيديو 1080p MP4 الكامل مع الصوت</b></a> (90 ثانية، 7.6 ميغابايت)</sub>
 </p>
 
 ## التثبيت
@@ -165,7 +165,7 @@ dodaios serve      # browser interface only, for a server without a screen
 
 ## الترخيص
 
-يخضع المشروع لرخصة [MIT License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE)،
+يخضع المشروع لرخصة [Apache 2.0 License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE)،
 مع الإسناد الوارد في
 [NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE). أما الاسم
 والشعار فتشملهما
@@ -173,4 +173,3 @@ dodaios serve      # browser interface only, for a server without a screen
 إن Dodaios مشروع مستقل: المنتجات التي يعمل معها ملك لصانعيها، ودعمه لأداة ما
 لا يعني أن صانعها يوافق على Dodaios. وحتى أكتوبر 2026 كان اسمه Personal Jarvis
 ([لماذا تغيّر الاسم](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/)).
-تجد الرعاة في [SPONSORS.md](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/SPONSORS.md).

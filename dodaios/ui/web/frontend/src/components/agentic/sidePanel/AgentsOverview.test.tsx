@@ -569,6 +569,7 @@ describe("AgentsOverview hybrid search", () => {
     }
   }
   beforeEach(() => {
+    localStorage.setItem("dodaios.semanticSearch.enabled", "true");
     vi.useFakeTimers();
     vi.stubGlobal("Worker", SearchWorker);
     useWorkspacePanesStore.setState({ panes: [
@@ -577,7 +578,11 @@ describe("AgentsOverview hybrid search", () => {
       pane("T1", "w3", { recap: "External login", folder: "/code/blog" }),
     ] });
   });
-  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  afterEach(() => {
+    localStorage.removeItem("dodaios.semanticSearch.enabled");
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
   const search = () => {
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "fix expired sign-ins" } });
     act(() => vi.advanceTimersByTime(300));

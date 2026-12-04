@@ -7,7 +7,7 @@
       "tab_privacy": "Qué sabe",
       "rules_title": "Qué puede hacer {name} sin preguntar",
       "rules_intro": "Cada regla aquí viene de una tarjeta de aprobación que respondiste con «Permitir siempre». Si revocas una, la próxima acción de ese tipo vuelve a preguntar.",
-      "rules_empty": "Nada todavía. {name} pregunta antes de cada acción con consecuencias.",
+      "rules_empty": "Nada todavía. Las confirmaciones siguen tu modo de permisos elegido.",
       "revoke": "Revocar",
       "revoked": "Revocada.",
       "revoke_failed": "No se pudo revocar.",
@@ -19,7 +19,7 @@
       "agent_rules_intro": "Una regla guardada en un agente solo se aplica al trabajo de ese agente.",
       "agent_rule_row": "{agent}: {rule}",
       "limits_title": "Siempre pregunta",
-      "limits_intro": "Ninguna regla, ajuste ni rutina puede levantar esto.",
+      "limits_intro": "Estas acciones de alto riesgo están protegidas por defecto y requieren aprobación según tu modo de permisos activo.",
       "limit_money": "Mover dinero: pagos, compras, transferencias, operaciones.",
       "limit_credentials": "Contraseñas, claves y tokens.",
       "limit_permanent_delete": "Borrar de forma definitiva.",
@@ -222,6 +222,7 @@
     "state_on": "Activado",
     "state_off": "Desactivado",
     "state_paused": "En pausa",
-    "manage_screen": "Cambiar en Appshots"
+    "manage_screen": "Cambiar en Appshots",
+    "models_local_only": "La inferencia del modelo se ejecuta localmente en este ordenador. Las cuentas o canales conectados siguen comunicándose con sus servicios externos."
   }
 }

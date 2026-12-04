@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from pathlib import Path
 from typing import Any
 
@@ -142,11 +143,30 @@ def test_the_real_golden_set_replay_passes_for_an_unchanged_state(tmp_path: Path
     target = tmp_path / "me.md"
     registry.register_handler(Surface.INSTRUCTIONS, FileHandler(lambda _t: target))
     change = registry.propose(
-        Draft(Surface.INSTRUCTIONS, "me", "Reply in short sentences.\n", author="a")
+        Draft(
+            Surface.INSTRUCTIONS,
+            "me",
+            "Reply in short sentences.\n",
+            author="a",
+            sandbox=contextlib.nullcontext,
+        )
     )
     assert change.state is State.TRIAL, change.gate
     [row] = registry.store.evaluations(change_id=change.id, suite=ROUTING_SUITE)
     assert row["status"] == "pass" and row["score"] is not None
+    registry.close()
+
+
+def test_routing_replay_without_sandbox_fails_closed(tmp_path: Path) -> None:
+    registry = SelfChangeRegistry(tmp_path / "data", notify=lambda _p: None)
+    target = tmp_path / "me.md"
+    registry.register_handler(Surface.INSTRUCTIONS, FileHandler(lambda _t: target))
+    change = registry.propose(
+        Draft(Surface.INSTRUCTIONS, "me", "Reply in short sentences.\n", author="a")
+    )
+    assert change.state is State.PROPOSED
+    [row] = registry.store.evaluations(change_id=change.id, suite=ROUTING_SUITE)
+    assert row["status"] == "unavailable"
     registry.close()
 
 

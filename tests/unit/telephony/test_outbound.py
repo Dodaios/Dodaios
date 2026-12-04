@@ -49,9 +49,19 @@ class _FakeClient:
 def fake_twilio(monkeypatch):
     """Patch ``twilio.rest.Client`` so ``place_call``'s lazy import resolves it."""
     _FakeClient.instances = []
-    import twilio.rest  # noqa: PLC0415 - twilio is installed in this env
+    try:
+        import twilio.rest  # noqa: PLC0415 - optional telephony extra
+    except ModuleNotFoundError:
+        import types  # noqa: PLC0415
 
-    monkeypatch.setattr(twilio.rest, "Client", _FakeClient)
+        fake_rest = types.ModuleType("twilio.rest")
+        fake_rest.Client = _FakeClient  # type: ignore[attr-defined]
+        fake_pkg = types.ModuleType("twilio")
+        fake_pkg.rest = fake_rest  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "twilio", fake_pkg)
+        monkeypatch.setitem(sys.modules, "twilio.rest", fake_rest)
+    else:
+        monkeypatch.setattr(twilio.rest, "Client", _FakeClient)
     return _FakeClient
 
 
@@ -241,3 +251,68 @@ def test_outbound_twiml_with_special_chars_in_opening_is_escaped():
     root = ET.fromstring(xml)  # parses cleanly -> escaping correct
     params = {p.get("name"): p.get("value") for p in root.iter("Parameter")}
     assert params["opening"] == 'Sag "Hallo" & <Tschüss>'
+
+
+def _install_fake_twilio_module(monkeypatch):
+    import types
+
+    _FakeClient.instances = []
+    fake_rest = types.ModuleType("twilio.rest")
+    fake_rest.Client = _FakeClient  # type: ignore[attr-defined]
+    fake_pkg = types.ModuleType("twilio")
+    fake_pkg.rest = fake_rest  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "twilio", fake_pkg)
+    monkeypatch.setitem(sys.modules, "twilio.rest", fake_rest)
+    return _FakeClient
+
+
+def test_place_call_refuses_do_not_call_flag(monkeypatch):
+    from dodaios.telephony.outbound import place_call, reset_outbound_rate_limit
+
+    fake_twilio = _install_fake_twilio_module(monkeypatch)
+    reset_outbound_rate_limit()
+    with pytest.raises(TelephonyProvisionError) as exc:
+        place_call(to="+4915112345678", do_not_call=True, **_VALID)
+    assert "do-not-call" in str(exc.value).lower()
+    assert fake_twilio.instances == []
+
+
+def test_place_call_refuses_number_on_do_not_call_list(monkeypatch):
+    from dodaios.telephony.outbound import place_call, reset_outbound_rate_limit
+
+    fake_twilio = _install_fake_twilio_module(monkeypatch)
+    reset_outbound_rate_limit()
+    with pytest.raises(TelephonyProvisionError) as exc:
+        place_call(
+            to="+4915112345678",
+            do_not_call_numbers=["+49 151 1234-5678"],
+            **_VALID,
+        )
+    assert "do-not-call" in str(exc.value).lower()
+    assert fake_twilio.instances == []
+
+
+def test_place_call_refuses_self_dial(monkeypatch):
+    from dodaios.telephony.outbound import place_call, reset_outbound_rate_limit
+
+    fake_twilio = _install_fake_twilio_module(monkeypatch)
+    reset_outbound_rate_limit()
+    with pytest.raises(TelephonyProvisionError):
+        place_call(to=_VALID["from_number"], **_VALID)
+    assert fake_twilio.instances == []
+
+
+def test_place_call_enforces_rate_limit(monkeypatch):
+    from dodaios.telephony.outbound import place_call, reset_outbound_rate_limit
+
+    _install_fake_twilio_module(monkeypatch)
+    reset_outbound_rate_limit()
+    try:
+        place_call(to="+4915112345678", max_calls_per_minute=2, **_VALID)
+        place_call(to="+4915112345679", max_calls_per_minute=2, **_VALID)
+        with pytest.raises(TelephonyProvisionError) as exc:
+            place_call(to="+4915112345680", max_calls_per_minute=2, **_VALID)
+        assert "rate limit" in str(exc.value).lower()
+    finally:
+        reset_outbound_rate_limit()
+

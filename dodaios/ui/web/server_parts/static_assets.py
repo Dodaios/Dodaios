@@ -25,6 +25,19 @@ if TYPE_CHECKING:
 
 from ._srv import server_module
 
+_SPA_HTML_HEADERS: dict[str, str] = {
+    "Cache-Control": "no-store, max-age=0",
+    "Pragma": "no-cache",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+}
+
+_STATIC_FILE_HEADERS: dict[str, str] = {
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+}
+
 
 def _is_backend_path(path: str) -> bool:
     """Paths the SPA catch-all must never claim: the API and the sockets."""
@@ -87,7 +100,7 @@ class StaticAssetsMixin(_HostBase):
             # declines them, so the router answers 404 / 405 itself.
             target = server_module().dist_file(server_module().DIST_DIR, full_path)
             if target is not None:
-                return FileResponse(str(target))
+                return FileResponse(str(target), headers=_STATIC_FILE_HEADERS)
             # A missing asset (image/script/font) gets an honest 404, never the
             # SPA index: an <img> that receives HTML with a 200 renders as a
             # permanently broken image — the browser treats the load as a
@@ -115,24 +128,19 @@ class StaticAssetsMixin(_HostBase):
         # every window that loads during those two seconds is stuck there. The
         # holding page below says what is happening and comes back on its own.
         # See dodaios/ui/web/spa_build.py.
-        if server_module().INDEX_FILE.is_file() and build_is_complete(server_module().INDEX_FILE, server_module().DIST_DIR):
-            server_module().missing_build_watch.clear()
+        srv = server_module()
+        if srv.INDEX_FILE.is_file() and build_is_complete(srv.INDEX_FILE, srv.DIST_DIR):
+            srv.missing_build_watch.clear()
             return FileResponse(
-                str(server_module().INDEX_FILE),
-                headers={
-                    "Cache-Control": "no-store, max-age=0",
-                    "Pragma": "no-cache",
-                },
+                str(srv.INDEX_FILE),
+                headers=_SPA_HTML_HEADERS,
             )
         recovered = recover_conflicted_index(server_module().INDEX_FILE, server_module().DIST_DIR)
         if recovered is not None:
             server_module().missing_build_watch.clear()
             return HTMLResponse(
                 content=recovered,
-                headers={
-                    "Cache-Control": "no-store, max-age=0",
-                    "Pragma": "no-cache",
-                },
+                headers=_SPA_HTML_HEADERS,
             )
         return self._spa_placeholder_response(
             build_missing=server_module().missing_build_watch.observe(server_module().INDEX_FILE)
@@ -158,8 +166,5 @@ class StaticAssetsMixin(_HostBase):
         return HTMLResponse(
             content=holding_page_html(build_missing=build_missing),
             status_code=200,
-            headers={
-                "Cache-Control": "no-store, max-age=0",
-                "Pragma": "no-cache",
-            },
+            headers=_SPA_HTML_HEADERS,
         )

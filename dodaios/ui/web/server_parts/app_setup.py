@@ -555,12 +555,14 @@ class AppSetupMixin(_HostBase):
                 timeout_s=BIO_TIMEOUT_S,
                 reply_language=lambda: self.cfg.brain.reply_language,
             )
-            # Hook-driven: rewrites the bio on unlocked achievements, never on
-            # a timer or at boot.
+            # Hook-driven: rewrites the bio on unlocked achievements only when
+            # explicitly enabled (``[board.bio].enabled = true``), never on a
+            # timer or at boot.
             scheduler = BioScheduler(
                 generator=bio_generator,
                 bio_store=bio_store,
                 bus=self.bus,
+                enabled=lambda: self.cfg.board.bio.enabled,
             )
 
             self._board_aggregator = aggregator

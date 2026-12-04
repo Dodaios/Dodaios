@@ -170,10 +170,34 @@ def test_macos_names_exactly_the_missing_grants():
     assert "Privacy & Security" in act.message
 
 
-def test_macos_secure_input_blocks_only_typing():
+def test_macos_secure_input_blocks_typing_and_pointer_input():
     p = probes(platform="darwin", secure_input=True)
-    assert _ready(p, need_typing=False) is None
-    assert _ready(p, need_typing=True).code == "secure_input"
+    assert _ready(p, need_input=False, need_typing=False) is None
+    assert _ready(p, need_input=True, need_typing=False).code == "secure_input"
+    assert _ready(p, need_input=True, need_typing=True).code == "secure_input"
+
+
+def test_macos_system_consent_dialog_blocks_input_in_readiness(monkeypatch):
+    monkeypatch.setattr(
+        "dodaios.cu.system_dialogs.frontmost_consent_owner", lambda: "SecurityAgent"
+    )
+    p = probes(platform="darwin")
+    assert _ready(p, need_input=False) is None
+    blocked = _ready(p, need_input=True)
+    assert blocked is not None and blocked.code == "system_dialog"
+
+
+@pytest.mark.asyncio
+async def test_macos_system_consent_dialog_blocks_mid_batch_execution(monkeypatch):
+    owner = [""]
+    monkeypatch.setattr("dodaios.cu.system_dialogs.frontmost_consent_owner", lambda: owner[0])
+    computer, actuator, _, _ = _computer(probes=probes(platform="darwin"))
+    shot = await _shoot(computer)
+    owner[0] = "UserNotificationCenter"
+    result = await _click(computer, shot)
+    assert result["success"] is False
+    assert result["blocked"] == "system_dialog"
+    assert actuator.events == []
 
 
 def test_windows_secure_desktop_and_elevated_window():

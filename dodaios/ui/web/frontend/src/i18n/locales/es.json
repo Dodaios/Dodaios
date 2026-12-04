@@ -3726,6 +3726,18 @@
       "title": "Nodos mientras se crean",
       "open_title": "Abrir los nodos mientras se crean",
       "open_description": "Cuando un agente crea un documento, una hoja u otro nodo en la conversación que estás viendo, se abre junto a la conversación y ves cómo se escribe."
+    },
+    "licenses": {
+      "title": "Licencias de código abierto",
+      "description": "Avisos y textos de licencia de los componentes de terceros incluidos en esta app.",
+      "view": "Ver licencias",
+      "modal_subtitle": "Componentes de código abierto incluidos y avisos de atribución.",
+      "search_placeholder": "Filtrar paquetes o texto de licencia…",
+      "loading": "Cargando avisos de código abierto…",
+      "load_failed": "No se pudieron cargar los avisos de código abierto.",
+      "retry": "Reintentar",
+      "no_matches": "Ningún aviso de licencia coincide con tu filtro.",
+      "count": "Mostrando {shown} de {total} avisos"
     }
   },
   "telephony_view": {
@@ -6746,7 +6758,7 @@
     "agent_model": "Funciona con tu propio modelo: no viene nada de las cuentas ni de los ajustes de quien lo publicó.",
     "agent_focus": "Recurre primero a",
     "agent_asks": "Siempre pregunta antes de",
-    "agent_asks_default": "Te pregunta antes de actuar hasta que lo cambies.",
+    "agent_asks_default": "Las acciones siguen tu modo de permisos elegido hasta que añadas reglas específicas del agente.",
     "agent_instructions": "Sus instrucciones permanentes",
     "import_agent": "Importar un archivo de agente",
     "import_failed": "No se pudo importar ese archivo: {error}",

@@ -215,3 +215,16 @@ def test_an_untouched_registration_under_the_earlier_name_keeps_its_target(
     assert earlier["args"] == ["-m", "dodaios.mcp.agents.bridge"]
     assert importlib.util.find_spec("dodaios.mcp.agents.bridge") is not None
     assert export.entry_for(transport="http")["url"].endswith(SURFACE_PATH)
+
+
+def test_install_writes_owner_only_permissions_on_posix(fake_home: Path) -> None:
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("POSIX file mode check")
+    (fake_home / ".cursor").mkdir()
+    result = export.install("cursor", token="jarvis_mcp_id_secret")  # noqa: S106 — synthetic test value
+    assert result["ok"] is True
+    mode = stat.S_IMODE((fake_home / ".cursor" / "mcp.json").stat().st_mode)
+    assert mode == 0o600

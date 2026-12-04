@@ -7,7 +7,7 @@
       "tab_privacy": "它知道什么",
       "rules_title": "{name} 无需确认即可执行的操作",
       "rules_intro": "这里的每条规则都来自你以“始终允许”回答的审批卡片。撤销一条后，下一次同类操作会再次询问。",
-      "rules_empty": "暂无。{name} 在每个有后果的操作前都会询问。",
+      "rules_empty": "暂无。是否请求批准遵循你选择的权限模式。",
       "revoke": "撤销",
       "revoked": "已撤销。",
       "revoke_failed": "无法撤销。",
@@ -19,7 +19,7 @@
       "agent_rules_intro": "保存在某个代理上的规则只适用于该代理的工作。",
       "agent_rule_row": "{agent}：{rule}",
       "limits_title": "始终询问",
-      "limits_intro": "任何规则、设置或例程都不能解除这些限制。",
+      "limits_intro": "这些高风险操作默认受保护，并会根据你当前的权限模式要求批准。",
       "limit_money": "资金往来：付款、购买、转账、交易。",
       "limit_credentials": "密码、密钥和令牌。",
       "limit_permanent_delete": "永久删除。",
@@ -222,6 +222,7 @@
     "state_on": "开启",
     "state_off": "关闭",
     "state_paused": "已暂停",
-    "manage_screen": "在截图中更改"
+    "manage_screen": "在截图中更改",
+    "models_local_only": "模型推理在这台电脑上本地运行。已连接的账号或渠道仍会与各自的外部服务通信。"
   }
 }

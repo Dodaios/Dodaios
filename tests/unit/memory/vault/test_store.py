@@ -171,3 +171,26 @@ def test_reopen_keeps_data(tmp_path, clock):
     with MemoryVault(path, clock=clock) as v:
         assert v.vault_id == vault_id
         assert v.list()[0].text == "Born in 1990."
+
+
+def test_secure_delete_enabled_and_iban_and_cards_refused(vault):
+    from dodaios.memory.secret_guard import contains_secret, find_secrets
+
+    assert vault._db.execute("PRAGMA secure_delete").fetchone()[0] == 1
+
+    # IBANs (compact and grouped) are blocked.
+    assert "iban" in find_secrets("My IBAN is DE89370400440532013000.")
+    assert "iban" in find_secrets("Account: DE89 3704 0044 0532 0130 00")
+    assert vault.remember("My IBAN is DE89370400440532013000.").action == "refused"
+
+    # Luhn-valid payment cards are blocked.
+    assert "credit_card" in find_secrets("Card 4532 0151 1283 0366 expires soon")
+    assert "credit_card" in find_secrets("Use 4532-0151-1283-0366 for billing")
+    assert "credit_card" in find_secrets("Amex 3782 822463 10005")
+    assert vault.remember("Visa 4532 0151 1283 0366").action == "refused"
+
+    # Non-Luhn numbers, phone numbers, and dates must NOT false-positive.
+    assert not contains_secret("Call me at +49 170 12345678 or 030-12345678.")
+    assert not contains_secret("Meeting on 2026-11-15 14:30:00 and 15.11.2026.")
+    assert not contains_secret("Invalid card number 4532 0151 1283 0367.")
+    assert not contains_secret("Order ID 1234-5678-9012-3456.")

@@ -722,7 +722,64 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
 # ------------------------------------------------------------------- finish
 
 
-def commit_all(folder: str | Path, message: str) -> str:
+_SECRET_EXACT_NAMES: frozenset[str] = frozenset(
+    {
+        ".env",
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa",
+        "id_dsa",
+        "credentials.json",
+        ".netrc",
+        ".pgpass",
+        ".npmrc",
+    }
+)
+_SECRET_EXTENSIONS: tuple[str, ...] = (".pem", ".key", ".p12", ".pfx")
+_SAFE_ENV_EXAMPLES: frozenset[str] = frozenset(
+    {".env.example", ".env.sample", ".env.template", ".env.dist"}
+)
+
+
+def _is_secret_file(rel_path: str) -> bool:
+    """True when ``rel_path``'s filename looks like a private key or credential file."""
+    name = Path(rel_path).name.lower()
+    if not name or name in _SAFE_ENV_EXAMPLES:
+        return False
+    if name in _SECRET_EXACT_NAMES:
+        return True
+    if name.startswith(".env.") or name.endswith(".env"):
+        return True
+    return name.endswith(_SECRET_EXTENSIONS)
+
+
+def _secret_files_in_worktree(root: Path) -> list[str]:
+    """Non-ignored untracked or modified secret files that ``git add --all`` would stage."""
+    status = _run(["status", "--porcelain=v1", "-z", "--untracked-files=all"], root)
+    if status.returncode != 0 or not status.stdout:
+        return []
+    flagged: list[str] = []
+    tokens = status.stdout.split("\0")
+    i = 0
+    while i < len(tokens):
+        entry = tokens[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        xy = entry[:2]
+        rel_path = entry[3:]
+        # Rename/copy entries are followed by the original path token.
+        if xy[0] in ("R", "C"):
+            i += 1
+        # Removing a secret file from git is always allowed.
+        if xy[0] == "D" or xy[1] == "D":
+            continue
+        if _is_secret_file(rel_path) and rel_path not in flagged:
+            flagged.append(rel_path)
+    return flagged
+
+
+def commit_all(folder: str | Path, message: str, *, allow_secrets: bool = False) -> str:
     """Stage everything (respecting ``.gitignore``) and commit it. Returns the short sha."""
     path = _folder(folder)
     root = repo_root(path)
@@ -731,6 +788,15 @@ def commit_all(folder: str | Path, message: str) -> str:
     text = (message or "").strip()
     if not text:
         raise GitError("The commit needs a message.", code="invalid")
+    if not allow_secrets:
+        secrets_found = _secret_files_in_worktree(root)
+        if secrets_found:
+            listed = ", ".join(secrets_found[:5])
+            raise GitError(
+                f"Refusing to commit potential secret file(s): {listed}. "
+                "Add them to .gitignore or remove them before committing.",
+                code="secrets",
+            )
     _ok(["add", "--all"], root, what="stage the changes")
     if _run(["diff", "--cached", "--quiet"], root).returncode == 0:
         raise GitError("There is nothing to commit.", code="clean")

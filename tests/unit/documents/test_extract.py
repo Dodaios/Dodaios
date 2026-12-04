@@ -447,3 +447,9 @@ def test_nothing_ever_raises_for_any_input():
     for payload in (b"", b"\x00\x01\x02", b"%PDF-", _zip({}), b"{" * 5000):
         for name in ("", "x.pdf", "x.docx", "x.xlsx", "x.json", "x.bin"):
             assert isinstance(extract_text(payload, filename=name), ExtractResult)
+
+
+def test_dotenv_is_excluded_from_text_extensions():
+    from dodaios.documents.extract import TEXT_EXTENSIONS
+
+    assert ".env" not in TEXT_EXTENSIONS

@@ -60,19 +60,25 @@ All team members use multi-factor authentication for GitHub and SignPath.
 
 ## Privacy
 
-This program will not transfer any information to other networked systems
-unless specifically requested by the user or the person installing or operating
-it. Dodaios contacts a service only when you connect and use it, for
-example a model provider, a speech provider or a plugin you configured. Those
-services handle data under their own privacy policies. Details are in
+Dodaios stores chats, memory, documents, and settings locally and does not ship
+usage analytics or telemetry. Network connections are made for:
+
+- **User-configured integrations:** AI model providers, speech engines, coding-agent
+  CLIs, plugins, and the optional project OAuth broker (for Google, Slack, and Figma,
+  with bring-your-own OAuth credentials supported) when you connect and use them.
+- **Automatic update checks:** Managed desktop installations check GitHub Releases
+  for newer published versions and download release assets when you initiate an update.
+
+Connected third-party services handle data under their own privacy policies. Details
+are in
 [Privacy and Local Data](product/privacy-safety-and-support/privacy-and-local-data.md)
-and the privacy section of [SECURITY.md](../SECURITY.md#privacy).
+and the privacy section of [SECURITY.md](../.github/SECURITY.md#privacy).
 
 ## Report a problem
 
 If you believe a file signed with this project's certificate is malicious or
 breaks this policy, report it privately as described in
-[SECURITY.md](../SECURITY.md). You can also contact SignPath at
+[SECURITY.md](../.github/SECURITY.md). You can also contact SignPath at
 support@signpath.io.
 
 ## Maintainer setup

@@ -80,7 +80,7 @@ def _seed_entries() -> list[dict[str, Any]]:
         # via the UI.
         ("x", PRODUCT_NAME, "https://x.com/dodaios"),
         ("youtube", "YouTube", "https://www.youtube.com/@Dodaios"),
-        ("instagram", "Instagram", "https://www.instagram.com/personaljarvis/"),
+        ("instagram", "Instagram", "https://www.instagram.com/dodaios/"),
     ]
     return [
         {

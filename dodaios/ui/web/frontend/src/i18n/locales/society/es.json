@@ -574,7 +574,7 @@
       "card_web_does": "El Mirador observa lo que no es tuyo: búsqueda web y la sesión de navegador propia del agente. El telescopio apunta al mar porque todo lo que lee viene de fuera de la isla.",
       "card_web_how": "La búsqueda necesita un backend; el navegador se instala una vez por agente. Después ambos funcionan sin más ajustes.",
       "card_models_does": "En la Sala de Calderas piensa un modelo en el propio equipo. Un agente con un proveedor local y sin clave está aquí mientras corre su cerebro, en vez de en la tienda de una herramienta que no usa.",
-      "card_models_how": "Instala un modelo en la sección Modelos locales y apunta ahí el proveedor de un agente. Nada sale de la máquina.",
+      "card_models_how": "Instala un modelo en la sección Modelos locales y apunta ahí el proveedor de un agente. La inferencia del modelo se ejecuta localmente en este ordenador.",
       "card_civic_does": "El Ayuntamiento guarda las salas: una conversación acotada entre agentes con nombre que se abre, corre y se cierra. Cada miembro está aquí mientras la sala sigue abierta.",
       "card_civic_how": "Abre una sala desde el tablero, o deja que la abra un orquestador. El tablón de anuncios de fuera muestra qué hay en marcha.",
       "card_gallery_does": "En la Galería aterriza el trabajo terminado. En cuanto un agente entrega un resultado, trae aquí la caja: las páginas, diagramas e imágenes se muestran luego a tamaño completo en la app.",

@@ -17,7 +17,10 @@ router = APIRouter(prefix="/api/computers/pairing", tags=["computer-pairing"])
 def get_pairing() -> Any:
     """Keep credential storage and HTTP-client imports off the boot path."""
     from dodaios.computers.pairing import get_pairing as service
+    from dodaios.computers.pairing import register_revoke_callback
+    from dodaios.ui.web.missions_auth import revoke_grant
 
+    register_revoke_callback(revoke_grant)
     return service()
 
 
@@ -99,10 +102,13 @@ def create_server_ticket(request: Request) -> JSONResponse:
 @router.post("/disconnect", operation_id="computer_pairing_disconnect")
 def disconnect_paired_client(request: Request) -> JSONResponse:
     """Revoke the presented client credential and its unredeemed opening links."""
+    from dodaios.ui.web.missions_auth import revoke_grant
+
     try:
         service = get_pairing()
         grant = service.authenticate(_credential(request))
         service.revoke(grant.id)
+        revoke_grant(grant.id)
         return _json({"removed": True})
     except PairingError as exc:
         raise _failure(exc) from exc
@@ -117,7 +123,10 @@ def list_paired_clients() -> JSONResponse:
 @router.delete("/clients/{client_id}", operation_id="computer_pairing_revoke")
 def revoke_paired_client(client_id: str) -> JSONResponse:
     """Revoke a client's future access and pending opening links."""
+    from dodaios.ui.web.missions_auth import revoke_grant
+
     get_pairing().revoke(client_id)
+    revoke_grant(client_id)
     return _json({"removed": True})
 
 
@@ -204,13 +213,17 @@ def enter_server_page(request: Request) -> HTMLResponse:
 @router.post("/enter", operation_id="computer_pairing_enter")
 def enter_server(request: Request, body: TicketBody) -> JSONResponse:
     """Consume an opening ticket and mint the normal HttpOnly UI session cookie."""
-    from dodaios.ui.web.missions_auth import issue_token
+    from dodaios.computers.pairing import register_revoke_callback
+    from dodaios.ui.web.missions_auth import issue_token, revoke_grant
 
+    register_revoke_callback(revoke_grant)
     _secure(request)
     try:
-        get_pairing().consume_ticket(body.ticket)
+        grant_id = get_pairing().consume_ticket(body.ticket)
     except PairingError as exc:
         raise _failure(exc) from exc
     return append_session_cookie(
-        _json({"connected": True}), issue_token(), request.url.scheme == "https"
+        _json({"connected": True}),
+        issue_token(grant_id=grant_id),
+        request.url.scheme == "https",
     )

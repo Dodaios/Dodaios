@@ -362,6 +362,47 @@ prepare_entitlements() {
   SIGNING_ENTITLEMENTS="${NORMALIZED_ENTITLEMENTS}"
 }
 
+# Classify Mach-O objects inside a bundle without nesting `case` arms inside a
+# process substitution (which bash 3.2 fails to parse).
+list_macho_libraries() {
+  local bundle="$1" candidate desc
+  find "${bundle}/Contents" -type f \
+    \( -name '*.dylib' -o -name '*.so' -o -perm -u+x \) -print0 \
+    | while IFS= read -r -d '' candidate; do
+        desc="$(file -b "${candidate}")"
+        case "${desc}" in
+          (*Mach-O*)
+            case "${candidate}" in
+              (*.dylib | *.so)
+                printf '%s\0' "${candidate}"
+                ;;
+              (*)
+                case "${desc}" in
+                  (*"shared library"* | *bundle*)
+                    printf '%s\0' "${candidate}"
+                    ;;
+                esac
+                ;;
+            esac
+            ;;
+        esac
+      done
+}
+
+list_macho_executables() {
+  local bundle="$1" candidate desc
+  find "${bundle}/Contents" -type f -perm -u+x \
+    ! -name '*.dylib' ! -name '*.so' -print0 \
+    | while IFS= read -r -d '' candidate; do
+        desc="$(file -b "${candidate}")"
+        case "${desc}" in
+          (*Mach-O*executable*)
+            printf '%s\0' "${candidate}"
+            ;;
+        esac
+      done
+}
+
 SIGNED_FOR_DISTRIBUTION=0
 if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
   SIGNED_FOR_DISTRIBUTION=1
@@ -369,35 +410,43 @@ if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
   [ -f "${ENTITLEMENTS}" ] || die "entitlements file missing: ${ENTITLEMENTS}"
   prepare_entitlements
 
-  # Inside-out first: codesign refuses to seal a bundle whose nested Mach-O
-  # objects are unsigned or stale, and a PyInstaller bundle carries hundreds of
-  # them. Apple's own guidance is to sign nested code before the container;
-  # --deep on the outer seal below is the safety net, not the strategy.
+  # Inside-out signing per Apple TN3127:
+  # 1. Dynamic libraries and loadable bundles (.dylib, .so, framework binaries)
+  #    are signed WITHOUT --options runtime and WITHOUT --entitlements.
+  # 2. Mach-O main executables are signed WITH --options runtime and
+  #    --entitlements.
+  # 3. The outer .app bundle is sealed last WITHOUT deprecated --deep.
   if building; then
+    while IFS= read -r -d '' object; do
+      run codesign --force --timestamp \
+        --sign "${APPLE_SIGNING_IDENTITY}" "${object}"
+    done < <(list_macho_libraries "${APP_BUNDLE}")
+
     while IFS= read -r -d '' object; do
       run codesign --force --timestamp --options runtime \
         --entitlements "${SIGNING_ENTITLEMENTS}" \
         --sign "${APPLE_SIGNING_IDENTITY}" "${object}"
-    done < <(
-      find "${APP_BUNDLE}/Contents" -type f \
-        \( -name '*.dylib' -o -name '*.so' -o -perm -u+x \) -print0 \
-        | while IFS= read -r -d '' candidate; do
-            if file -b "${candidate}" | grep -q 'Mach-O'; then
-              printf '%s\0' "${candidate}"
-            fi
-          done
-    )
+    done < <(list_macho_executables "${APP_BUNDLE}")
   else
-    log "[dry-run] would sign every Mach-O object under ${APP_BUNDLE}/Contents"
+    log "[dry-run] would sign nested Mach-O libraries (plain) and executables (hardened runtime + entitlements) under ${APP_BUNDLE}/Contents"
   fi
 
-  run codesign --force --deep --timestamp --options runtime \
+  run codesign --force --timestamp --options runtime \
     --entitlements "${SIGNING_ENTITLEMENTS}" \
     --sign "${APPLE_SIGNING_IDENTITY}" "${APP_BUNDLE}"
   run codesign --verify --strict --verbose=2 "${APP_BUNDLE}"
 else
   log "NOTICE: APPLE_SIGNING_IDENTITY is not set - ad-hoc signing this build. It is NOT notarized; macOS will refuse the first double-click and the user must right-click the app once and choose Open."
-  run codesign --force --deep -s - "${APP_BUNDLE}"
+  if building; then
+    while IFS= read -r -d '' object; do
+      run codesign --force -s - "${object}"
+    done < <(list_macho_libraries "${APP_BUNDLE}")
+
+    while IFS= read -r -d '' object; do
+      run codesign --force -s - "${object}"
+    done < <(list_macho_executables "${APP_BUNDLE}")
+  fi
+  run codesign --force -s - "${APP_BUNDLE}"
 fi
 
 # --- 4. Notarization --------------------------------------------------------

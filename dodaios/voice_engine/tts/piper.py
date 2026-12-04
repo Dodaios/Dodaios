@@ -1,7 +1,9 @@
 """Piper voices through sherpa-onnx: the TTS floor that runs on every CPU.
 
-sherpa-onnx's Apache-2.0 runtime replaces the GPL ``piper1`` package; only the
-voice files come from Piper.
+``sherpa-onnx`` itself is Apache-2.0, while Piper VITS voice bundles include
+``espeak-ng-data`` (GPL-3.0-or-later), which is downloaded user-side into the
+local voice directory rather than vendored in Dodaios; see ``docs/licensing.md``
+regarding native ``sherpa-onnx`` wheel phonemization dependencies.
 """
 
 from __future__ import annotations

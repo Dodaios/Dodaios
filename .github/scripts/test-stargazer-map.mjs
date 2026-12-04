@@ -60,8 +60,8 @@ test("permission failures abort publication", async () => {
   await assert.rejects(run({ fail: true }), (error) => error.status === 403);
 });
 
-test("star and reconciliation triggers run the collector from main without a personal token", () => {
-  assert.match(yaml, /watch:\s+types: \[started\]/);
+test("periodic schedule trigger runs the collector from main without a personal token or watch event", () => {
+  assert.doesNotMatch(yaml, /^\s+watch:/m);
   assert.match(yaml, /cron: "23 \* \* \* \*"/);
   // The collector comes from this repository; only main-branch triggers may run it.
   assert.doesNotMatch(yaml, /^\s+ref: /m);

@@ -157,15 +157,27 @@ def test_the_camera_is_named_when_the_file_says_so():
     assert meta["captured_at"] == "2024-01-02T03:04:05Z"
 
 
+def test_gps_coordinates_are_omitted_by_default():
+    """Location is opt-in so passive photo indexing does not store coordinates."""
+    meta = media_metadata(_photo(taken="2020:05:01 12:00:00", gps=(48.8584, 2.2945)), "image")
+    assert meta["captured_at"] == "2020-05-01T12:00:00Z"
+    assert "latitude" not in meta
+    assert "longitude" not in meta
+
+
 def test_where_the_photo_was_taken_comes_back_as_signed_degrees():
     """Hemisphere letters, not negative numbers, is how EXIF stores it."""
-    meta = media_metadata(_photo(taken="2020:05:01 12:00:00", gps=(48.8584, 2.2945)), "image")
+    meta = media_metadata(
+        _photo(taken="2020:05:01 12:00:00", gps=(48.8584, 2.2945)), "image", include_gps=True
+    )
     assert abs(meta["latitude"] - 48.8584) < 0.001
     assert abs(meta["longitude"] - 2.2945) < 0.001
 
 
 def test_a_southern_western_location_is_negative():
-    meta = media_metadata(_photo(taken="2020:05:01 12:00:00", gps=(-22.9519, -43.2105)), "image")
+    meta = media_metadata(
+        _photo(taken="2020:05:01 12:00:00", gps=(-22.9519, -43.2105)), "image", include_gps=True
+    )
     assert meta["latitude"] < 0
     assert meta["longitude"] < 0
 

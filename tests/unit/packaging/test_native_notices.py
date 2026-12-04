@@ -62,9 +62,10 @@ def test_wrapper_and_native_distribution_both_keep_their_notices(tmp_path: Path)
     assert {item["name"] for item in inventory["components"]} == {"speech", "speech-core"}
     native = next(item for item in inventory["components"] if item["name"] == "speech-core")
     assert native["native_files"] == ["speech/lib/core.pyd"]
-    assert native["native_transitive_terms"] == "not_assessed"
-    assert native["source_delivery_obligations"] == "not_assessed"
-    assert inventory["compliance_status"] == "not_assessed"
+    assert native["native_transitive_terms"] == "requires_manual_review"
+    assert native["source_delivery_obligations"] == "requires_manual_review"
+    assert inventory["compliance_status"] == "notices_and_source_offer_bundled_with_review_items"
+    assert inventory["source_offer_file"] == "licenses/THIRD_PARTY_SOURCE_OFFER.txt"
 
 
 def test_metadata_and_authors_code_are_not_a_license_bundle(tmp_path: Path) -> None:
@@ -139,7 +140,10 @@ def test_unsafe_and_missing_notice_records_are_not_copied(tmp_path: Path) -> Non
         [("package", str(site / "package/__init__.py"), "PYMODULE")], [], [], output,
         distributions=[distribution], module_distributions={},
     )
-    assert [destination for destination, _, _ in entries] == ["licenses/components.json"]
+    assert [destination for destination, _, _ in entries] == [
+        "licenses/THIRD_PARTY_SOURCE_OFFER.txt",
+        "licenses/components.json",
+    ]
     component, = _inventory(output)["components"]
     reasons = {item["reason"] for item in component["collection_issues"]}
     assert "unsafe_notice_record" in reasons
@@ -239,3 +243,55 @@ def test_default_discovery_contains_malformed_used_and_unused_metadata(
     assert {item["reason"] for item in components["missing"]["collection_issues"]} == {
         "distribution_file_list_unreadable", "declared_notice_missing",
     }
+
+
+def test_source_offer_documents_all_copyleft_and_weak_copyleft_components(tmp_path: Path) -> None:
+    site = tmp_path / "site"
+    pynput = installed_distribution(site, "pynput", "1.7.7", {
+        "pynput/__init__.py": b"",
+        "pynput-1.7.7.dist-info/licenses/COPYING.LGPL": b"LGPL-3.0",
+    })
+    av_dist = installed_distribution(site, "av", "15.1.0", {
+        "av/__init__.py": b"",
+        "av/codec.so": b"native",
+        "av-15.1.0.dist-info/licenses/LICENSE.txt": b"BSD",
+    })
+    output = tmp_path / "out"
+    entries = collect_native_notices(
+        [
+            ("pynput", str(site / "pynput/__init__.py"), "PYMODULE"),
+            ("av", str(site / "av/__init__.py"), "PYMODULE"),
+        ],
+        [("av/codec.so", str(site / "av/codec.so"), "BINARY")],
+        [],
+        output,
+        distributions=[pynput, av_dist],
+        module_distributions={},
+    )
+    destinations = {dest for dest, _, _ in entries}
+    assert "licenses/THIRD_PARTY_SOURCE_OFFER.txt" in destinations
+    offer = (output / "THIRD_PARTY_SOURCE_OFFER.txt").read_text(encoding="utf-8")
+    for expected in (
+        "python-telegram-bot",
+        "num2words",
+        "pystray",
+        "pynput (bundled version: 1.7.7)",
+        "python-xlib",
+        "asyncssh",
+        "certifi",
+        "tqdm",
+        "av (bundled version: 15.1.0)",
+        "onnxruntime",
+        "https://ffmpeg.org/download.html",
+        "https://gitlab.com/libeigen/eigen",
+    ):
+        assert expected in offer
+    inventory = _inventory(output)
+    assert inventory["compliance_status"] == "notices_and_source_offer_bundled"
+    assert inventory["native_transitive_terms"] == "documented_in_third_party_source_offer"
+    by_name = {item["name"]: item for item in inventory["components"]}
+    assert by_name["pynput"]["source_delivery_obligations"] == (
+        "documented_in_third_party_source_offer"
+    )
+    assert by_name["av"]["native_transitive_terms"] == "documented_in_third_party_source_offer"
+

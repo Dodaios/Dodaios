@@ -574,7 +574,7 @@
       "card_web_does": "O Miradouro observa o que não é teu: pesquisa na web e a sessão de navegador do próprio agente. O telescópio aponta para o mar porque tudo o que lê vem de fora da ilha.",
       "card_web_how": "A pesquisa precisa de um backend; o navegador tem de ser instalado uma vez por agente. Depois, ambos funcionam sem mais configuração.",
       "card_models_does": "A Casa das Caldeiras é onde um modelo no dispositivo pensa. Um agente num fornecedor local, sem chave, fica aqui enquanto o seu cérebro corre, em vez de na oficina de uma ferramenta que não está a usar.",
-      "card_models_how": "Instala um modelo local na secção Modelos locais e aponta o fornecedor de um agente para ele. Nada sai da máquina.",
+      "card_models_how": "Instala um modelo local na secção Modelos locais e aponta o fornecedor de um agente para ele. A inferência do modelo corre localmente neste computador.",
       "card_civic_does": "A Câmara Municipal acolhe as salas: uma conversa limitada entre agentes nomeados que abre, decorre e encerra. Todos os membros ficam aqui enquanto a sala está aberta.",
       "card_civic_how": "Abre uma sala a partir do quadro ou deixa um orquestrador abrir uma. O quadro de avisos lá fora mostra o que a sociedade tem em curso.",
       "card_gallery_does": "A Galeria é onde chega o trabalho concluído. No momento em que um agente entrega um resultado, traz a caixa para aqui — as páginas, os diagramas e as imagens são depois mostrados em tamanho real na aplicação.",

@@ -21,12 +21,131 @@ interface PackageNotice {
   version: string;
   documents: Map<string, string>;
   hasLicense: boolean;
+  hasDeclaredLicense: boolean;
 }
 
 const NOTICE_NAME = "THIRD_PARTY_NOTICES.txt";
 const LEGAL_FILE = /^(?:licen[cs]e|copying|copyright(?:notice)?|notice|third[-_ ]?party[-_ ]?(?:notices?|licenses?))(?:$|[._-])/i;
 const LICENSE_FILE = /^(?:licen[cs]e|copying)(?:$|[._-])/i;
 const TEXT_FILE = /(?:\.(?:txt|md|markdown|rst)$|^[^.]+$)/i;
+
+/** Permissive SPDX identifiers permitted in shipped frontend production bundles. */
+export const ALLOWED_SPDX_LICENSES = new Set<string>([
+  "MIT",
+  "MIT-0",
+  "ISC",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "0BSD",
+  "CC0-1.0",
+  "Unlicense",
+  "OFL-1.1",
+  "Zlib",
+  "PSF-2.0",
+  "CC-BY-4.0",
+]);
+
+/** Patterns in raw license texts that indicate a disallowed copyleft or non-commercial license. */
+const DISALLOWED_LICENSE_TEXT_PATTERNS: readonly { label: string; pattern: RegExp }[] = [
+  { label: "AGPL", pattern: /GNU AFFERO GENERAL PUBLIC LICENSE/i },
+  { label: "GPL", pattern: /GNU GENERAL PUBLIC LICENSE/i },
+  { label: "LGPL", pattern: /GNU LESSER GENERAL PUBLIC LICENSE/i },
+  { label: "SSPL", pattern: /SERVER SIDE PUBLIC LICENSE/i },
+  { label: "BSL", pattern: /BUSINESS SOURCE LICENSE/i },
+  { label: "CC-BY-NC", pattern: /Attribution-NonCommercial/i },
+];
+
+function stripOuterParens(expr: string): string {
+  let trimmed = expr.trim();
+  while (trimmed.startsWith("(") && trimmed.endsWith(")")) {
+    let depth = 0;
+    let wrapsWhole = true;
+    for (let i = 0; i < trimmed.length - 1; i += 1) {
+      if (trimmed[i] === "(") depth += 1;
+      else if (trimmed[i] === ")") {
+        depth -= 1;
+        if (depth === 0) {
+          wrapsWhole = false;
+          break;
+        }
+      }
+    }
+    if (!wrapsWhole) break;
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function splitTopLevel(expr: string, operator: "OR" | "AND"): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  const token = ` ${operator} `;
+  for (let i = 0; i <= expr.length - token.length; i += 1) {
+    const ch = expr[i];
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    else if (depth === 0 && expr.slice(i, i + token.length) === token) {
+      parts.push(expr.slice(start, i));
+      start = i + token.length;
+      i += token.length - 1;
+    }
+  }
+  if (parts.length === 0) return [expr];
+  parts.push(expr.slice(start));
+  return parts;
+}
+
+/**
+ * Evaluate an SPDX license expression against ALLOWED_SPDX_LICENSES.
+ * - `A OR B` passes if at least one branch is allowed (e.g. `(MPL-2.0 OR Apache-2.0)`).
+ * - `A AND B` passes only if every branch is allowed (e.g. `MIT AND ISC`).
+ * - Copyleft (GPL/AGPL/LGPL), source-available (SSPL/BSL), non-commercial
+ *   (CC-BY-NC), and unknown identifiers are rejected.
+ */
+export function isAllowedSpdxExpression(raw: string): boolean {
+  const expr = stripOuterParens(raw);
+  if (!expr) return false;
+  const orParts = splitTopLevel(expr, "OR");
+  if (orParts.length > 1) return orParts.some(isAllowedSpdxExpression);
+  const andParts = splitTopLevel(expr, "AND");
+  if (andParts.length > 1) return andParts.every(isAllowedSpdxExpression);
+  return ALLOWED_SPDX_LICENSES.has(expr);
+}
+
+interface PackageMetadata {
+  name: string;
+  version: string;
+  license?: string | { type?: string };
+  licenses?: Array<{ type?: string }>;
+}
+
+function assertAllowedPackageLicense(metadata: PackageMetadata): boolean {
+  const { name, version, license, licenses } = metadata;
+  if (typeof license === "string") {
+    if (!isAllowedSpdxExpression(license)) {
+      throw new Error(`Disallowed license "${license}" for bundled ${name}@${version}`);
+    }
+    return true;
+  }
+  if (license && typeof license === "object" && typeof license.type === "string") {
+    if (!isAllowedSpdxExpression(license.type)) {
+      throw new Error(`Disallowed license "${license.type}" for bundled ${name}@${version}`);
+    }
+    return true;
+  }
+  if (Array.isArray(licenses) && licenses.length > 0) {
+    const types = licenses.map((entry) => entry?.type).filter((t): t is string => typeof t === "string");
+    if (types.length > 0) {
+      if (!types.some(isAllowedSpdxExpression)) {
+        throw new Error(`Disallowed license "${types.join(" OR ")}" for bundled ${name}@${version}`);
+      }
+      return true;
+    }
+  }
+  return false;
+}
 
 function legalDocuments(directory: string): string[] {
   if (!fs.existsSync(directory)) return [];
@@ -63,10 +182,17 @@ export class NoticeCollector {
     if (!fs.existsSync(metadataFile)) {
       throw new Error(`Cannot identify bundled package: ${segments.slice(0, length).join("/")}`);
     }
-    const metadata = JSON.parse(fs.readFileSync(metadataFile, "utf8")) as { name: string; version: string };
+    const metadata = JSON.parse(fs.readFileSync(metadataFile, "utf8")) as PackageMetadata;
+    const hasDeclaredLicense = assertAllowedPackageLicense(metadata);
     let notice = this.packages.get(packageRoot);
     if (!notice) {
-      notice = { name: metadata.name, version: metadata.version, documents: new Map(), hasLicense: false };
+      notice = {
+        name: metadata.name,
+        version: metadata.version,
+        documents: new Map(),
+        hasLicense: false,
+        hasDeclaredLicense,
+      };
       this.packages.set(packageRoot, notice);
       const rootDocuments = legalDocuments(packageRoot);
       for (const document of rootDocuments) this.addDocument(notice, document, path.basename(document));
@@ -113,6 +239,13 @@ export class NoticeCollector {
     const terms = text.trim();
     if (LICENSE_FILE.test(path.basename(file))) {
       if (terms.length < 100) throw new Error(`Incomplete legal document for ${notice.name}: ${label}`);
+      if (!notice.hasDeclaredLicense) {
+        for (const { label: forbidden, pattern } of DISALLOWED_LICENSE_TEXT_PATTERNS) {
+          if (pattern.test(terms)) {
+            throw new Error(`Disallowed ${forbidden} license text for bundled ${notice.name}@${notice.version}: ${label}`);
+          }
+        }
+      }
       notice.hasLicense = true;
     }
     // Copyright notices can legitimately be a single line. They must not be

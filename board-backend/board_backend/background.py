@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, or_
 
-from .models import ActivityItem, Friend
+from .models import ActivityItem, Friend, PairToken, PushLog
 from .schemas import check_federation_request_host
 
 log = logging.getLogger(__name__)
@@ -51,8 +51,10 @@ class StoriesCleanup:
         self._task.cancel()
         try:
             await self._task
-        except (asyncio.CancelledError, Exception):
-            pass
+        except asyncio.CancelledError:
+            pass  # Expected on shutdown cancellation.
+        except Exception:  # noqa: BLE001 — shutdown cleanup must not fail on task error
+            log.debug("stories-cleanup task exited with error during stop", exc_info=True)
         self._task = None
 
     async def _loop(self) -> None:
@@ -70,17 +72,44 @@ class StoriesCleanup:
                 raise
 
     def run_once(self) -> int:
-        """Synchronous + idempotent. Returns the count of deleted items."""
-        now = datetime.now(timezone.utc)
+        """Synchronous + idempotent. Returns total count of pruned rows.
+
+        Prunes:
+        - Expired ``ActivityItem`` rows (typically stories after 24 h)
+        - ``PushLog`` audit entries older than 30 days (data minimization)
+        - Expired or already-used ``PairToken`` rows older than 24 hours
+        """
+        now = datetime.now(UTC)
+        push_log_cutoff = now - timedelta(days=30)
+        token_cutoff = now - timedelta(hours=24)
         with self._sf() as session:
-            expired = session.query(ActivityItem).filter(
+            expired_items = session.query(ActivityItem).filter(
                 ActivityItem.expires_at.isnot(None),
                 ActivityItem.expires_at < now,
             ).all()
-            for it in expired:
+            for it in expired_items:
                 session.delete(it)
+
+            stale_logs = session.query(PushLog).filter(
+                PushLog.received_at < push_log_cutoff,
+            ).all()
+            for row in stale_logs:
+                session.delete(row)
+
+            stale_tokens = session.query(PairToken).filter(
+                or_(
+                    PairToken.expires_at < token_cutoff,
+                    and_(
+                        PairToken.used_at.isnot(None),
+                        PairToken.used_at < token_cutoff,
+                    ),
+                )
+            ).all()
+            for tok in stale_tokens:
+                session.delete(tok)
+
             session.commit()
-            return len(expired)
+            return len(expired_items) + len(stale_logs) + len(stale_tokens)
 
 
 # ----------------------------------------------------------------------
@@ -164,8 +193,10 @@ class FederationPuller:
         for t in list(self._tasks.values()):
             try:
                 await t
-            except (asyncio.CancelledError, Exception):
-                pass
+            except asyncio.CancelledError:
+                pass  # Expected on shutdown cancellation.
+            except Exception:  # noqa: BLE001 — shutdown cleanup must not fail on task error
+                log.debug("federation pull task exited with error during stop", exc_info=True)
         self._tasks.clear()
         self._targets.clear()
         if self._owns_http and self._http is not None:
@@ -194,7 +225,7 @@ class FederationPuller:
                 items = await self._pull_once(friend_url)
                 self._last_results[key] = {
                     "items_count": len(items),
-                    "fetched_at": datetime.now(timezone.utc).isoformat(),
+                    "fetched_at": datetime.now(UTC).isoformat(),
                     "ok": True,
                 }
                 self._update_last_pull(owner_pubkey, friend_pubkey)
@@ -223,7 +254,7 @@ class FederationPuller:
         with self._sf() as session:
             row = session.get(Friend, (owner_pubkey, friend_pubkey))
             if row is not None:
-                row.last_pull_at = datetime.now(timezone.utc)
+                row.last_pull_at = datetime.now(UTC)
                 session.commit()
 
     @property

@@ -99,6 +99,21 @@ class RecommendedModel:
     role: Role = "chat"
     tools: bool = True
     vision: bool = False
+    license: str = ""
+    license_note: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "label": self.label,
+            "size_gb": self.size_gb,
+            "purpose": self.purpose,
+            "role": self.role,
+            "tools": self.tools,
+            "vision": self.vision,
+            "license": self.license,
+            "license_note": self.license_note,
+        }
 
 
 #: The shortlist, spread across memory classes rather than pinned to one.
@@ -136,6 +151,7 @@ RECOMMENDED_MODELS: tuple[RecommendedModel, ...] = (
         label="Granite 4.1 3B",
         size_gb=2.1,
         purpose="Tiny chat with tool calling for a machine with little memory.",
+        license="Apache-2.0",
     ),
     RecommendedModel(
         id="qwen3.5:4b",
@@ -143,12 +159,18 @@ RECOMMENDED_MODELS: tuple[RecommendedModel, ...] = (
         size_gb=3.4,
         purpose="Chat, voice and screen reading on a small laptop. Calls tools.",
         vision=True,
+        license="Apache-2.0",
     ),
     RecommendedModel(
         id="lfm2.5",
         label="LFM 2.5 8B A1B",
         size_gb=5.2,
         purpose="Fastest tool caller of the small class; 1B parameters work per token.",
+        license="LFM Open License v1.0",
+        license_note=(
+            "Free for research and commercial use up to $10M annual revenue; "
+            "above that threshold requires a commercial license from Liquid AI."
+        ),
     ),
     RecommendedModel(
         id="qwen3.5",
@@ -156,6 +178,7 @@ RECOMMENDED_MODELS: tuple[RecommendedModel, ...] = (
         size_gb=6.6,
         purpose="The balanced default: chat, voice, screen reading and reliable tool calling.",
         vision=True,
+        license="Apache-2.0",
     ),
     RecommendedModel(
         id="gemma4:12b-it-qat",
@@ -163,6 +186,8 @@ RECOMMENDED_MODELS: tuple[RecommendedModel, ...] = (
         size_gb=7.2,
         purpose="Current quantized 12B chat with tools, vision and audio for one GPU.",
         vision=True,
+        license="Gemma Terms of Use",
+        license_note="Subject to Google's Gemma Terms of Use and Prohibited Use Policy.",
     ),
     RecommendedModel(
         id="gemma4:26b-a4b-it-qat",
@@ -170,6 +195,8 @@ RECOMMENDED_MODELS: tuple[RecommendedModel, ...] = (
         size_gb=15.6,
         purpose="Current sparse Gemma with stronger reasoning where memory allows.",
         vision=True,
+        license="Gemma Terms of Use",
+        license_note="Subject to Google's Gemma Terms of Use and Prohibited Use Policy.",
     ),
     RecommendedModel(
         id="qwen3.8:27b",
@@ -177,12 +204,15 @@ RECOMMENDED_MODELS: tuple[RecommendedModel, ...] = (
         size_gb=17.7,
         purpose="The current flagship for a large card: chat, tools, vision and thinking.",
         vision=True,
+        license="Apache-2.0",
     ),
     RecommendedModel(
         id="nemotron-3.5-lightning",
         label="Nemotron 3.5 Lightning 30B A3B",
         size_gb=25.4,
         purpose="Sparse chat with a one-million-token context; 3B parameters work per token.",
+        license="NVIDIA Open Model License",
+        license_note="Subject to the NVIDIA Open Model License Agreement.",
     ),
     # ── vision fallback (Screen Context / Computer-Use below 3 GB) ──────────
     RecommendedModel(
@@ -192,6 +222,7 @@ RECOMMENDED_MODELS: tuple[RecommendedModel, ...] = (
         purpose="Sees your screen on a machine too small for a multimodal chat model.",
         role="vision",
         vision=True,
+        license="Apache-2.0",
     ),
     # ── coding worker (the Agents tab's heavy-task model) ───────────────────
     RecommendedModel(
@@ -200,6 +231,10 @@ RECOMMENDED_MODELS: tuple[RecommendedModel, ...] = (
         size_gb=5.6,
         purpose="Small agentic coding worker with tool calling.",
         role="coder",
+        license="See Ollama model card",
+        license_note=(
+            "Review upstream license terms on ollama.com/library/ornith before commercial use."
+        ),
     ),
     RecommendedModel(
         id="qwen3.6:27b",
@@ -207,6 +242,7 @@ RECOMMENDED_MODELS: tuple[RecommendedModel, ...] = (
         size_gb=17.4,
         purpose="Current dense Qwen for agentic coding and repository work.",
         role="coder",
+        license="Apache-2.0",
     ),
     RecommendedModel(
         id="muse-glimmer:30b",
@@ -215,6 +251,11 @@ RECOMMENDED_MODELS: tuple[RecommendedModel, ...] = (
         purpose="Agentic coding worker with vision and thinking.",
         role="coder",
         vision=True,
+        license="See Ollama model card",
+        license_note=(
+            "Review upstream license terms on ollama.com/library/muse-glimmer "
+            "before commercial use."
+        ),
     ),
     RecommendedModel(
         id="ornith:35b",
@@ -222,6 +263,10 @@ RECOMMENDED_MODELS: tuple[RecommendedModel, ...] = (
         size_gb=21.2,
         purpose="Large agentic coding worker for a big card.",
         role="coder",
+        license="See Ollama model card",
+        license_note=(
+            "Review upstream license terms on ollama.com/library/ornith before commercial use."
+        ),
     ),
 )
 
@@ -514,13 +559,8 @@ async def recommendations() -> dict[str, Any]:
         verdict, note = fit_verdict(size, memory_gb, accel)
         models.append(
             {
-                "id": entry.id,
-                "label": entry.label,
+                **entry.to_dict(),
                 "size_gb": size,
-                "purpose": entry.purpose,
-                "role": entry.role,
-                "tools": entry.tools,
-                "vision": entry.vision,
                 "installed": _is_installed(entry.id, installed),
                 "fit": verdict,
                 "fit_note": note,

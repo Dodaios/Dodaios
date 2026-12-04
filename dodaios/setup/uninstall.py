@@ -36,6 +36,7 @@ the venv.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import shutil
 import subprocess
@@ -56,6 +57,8 @@ from dodaios.core.identity_boot import resolve_config_file
 from dodaios.core.identity_migration import LegacyState, inspect_legacy, is_directory_link
 from dodaios.core.process_utils import wait_procs
 from dodaios.setup.wizard import SECRETS
+
+log = logging.getLogger(__name__)
 
 # Same Charcoal + Gold palette as install/installer.py and the first-run wizard,
 # so uninstalling reads as part of the same on-brand experience. Rich strips
@@ -540,6 +543,75 @@ def _remove_cli_commands(install_dir: Path) -> None:
         _console.print(f"    [bad]⚠ could not remove the terminal commands: {escape(str(exc))}[/]")
 
 
+def _remove_signing_identity() -> bool:
+    """Remove the per-user macOS code-signing identity created during install."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        from dodaios.setup.macos_signing_identity import remove_signing_identity
+
+        removed = remove_signing_identity()
+        if removed:
+            _console.print("    [ok]→ local macOS signing identity removed.[/]")
+        return removed
+    except (ImportError, OSError, subprocess.SubprocessError, RuntimeError) as exc:
+        log.warning("uninstall: could not remove macOS signing identity: %s", exc)
+        _console.print(
+            f"    [bad]⚠ could not remove the macOS signing identity: {escape(str(exc))}[/]"
+        )
+        return False
+
+
+def _remove_windows_env_overrides() -> int:
+    """Remove persisted ``JARVIS__*`` and ``DODAIOS__*`` entries from ``HKCU\\Environment``."""
+    if sys.platform != "win32":
+        return 0
+    try:
+        import winreg  # local import: Windows-only module
+    except ImportError:
+        log.debug("uninstall: winreg unavailable; skipping Windows registry env cleanup")
+        return 0
+    removed = 0
+    try:
+        access = winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, access) as key:
+            names: list[str] = []
+            idx = 0
+            while True:
+                try:
+                    name, _val, _kind = winreg.EnumValue(key, idx)
+                except OSError:
+                    log.debug(
+                        "uninstall: finished enumerating HKCU\\Environment after %d values", idx
+                    )
+                    break
+                idx += 1
+                if isinstance(name, str) and name.upper().startswith(("JARVIS__", "DODAIOS__")):
+                    names.append(name)
+            for name in names:
+                try:
+                    winreg.DeleteValue(key, name)
+                    removed += 1
+                except OSError as exc:
+                    log.warning("uninstall: could not delete HKCU\\Environment\\%s: %s", name, exc)
+    except OSError as exc:
+        log.warning("uninstall: could not clean HKCU\\Environment overrides: %s", exc)
+        return removed
+    if removed:
+        try:
+            import ctypes
+
+            ctypes.windll.user32.SendMessageTimeoutW(
+                0xFFFF, 0x001A, 0, "Environment", 0x0002, 1000, None
+            )
+        except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            log.debug("uninstall: WM_SETTINGCHANGE broadcast skipped: %s", exc)
+        _console.print(
+            f"    [ok]→ removed {removed} user environment override(s) from Windows registry.[/]"
+        )
+    return removed
+
+
 def _remove_keys(keys: list[str]) -> int:
     deleted = 0
     for key in keys:
@@ -708,6 +780,8 @@ def run_uninstall(
     _remove_desktop_registration()
     _remove_autostart()
     _remove_cli_commands(plan.install_dir)
+    _remove_signing_identity()
+    _remove_windows_env_overrides()
     if not keep_keys:
         _remove_keys(plan.keyring_keys)
     if not keep_folder:

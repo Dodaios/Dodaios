@@ -21,7 +21,7 @@ router = APIRouter(prefix="/api/v1/federation", tags=["federation"])
 
 @router.delete("/identity/{pubkey}", response_model=ForgetMeAck)
 def forget_me(
-    pubkey: str = Path(..., min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$"),
+    pubkey: str = Path(..., min_length=64, max_length=64, pattern=r"^[0-9a-fA-F]{64}$"),
     auth: FederationAuth = Depends(require_federation_signed),
     request: Request = None,
 ) -> ForgetMeAck:
@@ -30,7 +30,8 @@ def forget_me(
     Plan §D: signed by friend. ``pubkey`` in the path must == ``viewer_pubkey``
     from the signature, otherwise 403.
     """
-    if pubkey.lower() != auth.viewer_pubkey.lower():
+    pubkey_norm = pubkey.lower()
+    if pubkey_norm != auth.viewer_pubkey.lower():
         raise HTTPException(
             status_code=403,
             detail="path pubkey must match X-Pubkey",
@@ -39,7 +40,7 @@ def forget_me(
         owner = get_owner_identity(session)
 
         # Delete the friendship
-        friend_row = session.get(Friend, (owner.pubkey, pubkey))
+        friend_row = session.get(Friend, (owner.pubkey, pubkey_norm))
         deleted_friendship = False
         if friend_row is not None:
             session.delete(friend_row)
@@ -47,7 +48,7 @@ def forget_me(
 
         # Delete the reactor's reactions
         reactions = session.query(Reaction).filter(
-            Reaction.reactor_pubkey == pubkey
+            Reaction.reactor_pubkey == pubkey_norm
         ).all()
         deleted_reactions = len(reactions)
         for r in reactions:

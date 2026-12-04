@@ -3726,6 +3726,18 @@
       "title": "Nodes as they are built",
       "open_title": "Open nodes as they are built",
       "open_description": "When an agent makes a document, a sheet or another node in the conversation you are looking at, it opens beside the conversation and you watch it being written."
+    },
+    "licenses": {
+      "title": "Open Source Licenses",
+      "description": "Third-party notices and license texts for components shipped with this app.",
+      "view": "View licenses",
+      "modal_subtitle": "Bundled open-source components and attribution notices.",
+      "search_placeholder": "Filter packages or license text…",
+      "loading": "Loading open-source notices…",
+      "load_failed": "Could not load open-source notices.",
+      "retry": "Retry",
+      "no_matches": "No license notices match your filter.",
+      "count": "Showing {shown} of {total} notices"
     }
   },
   "telephony_view": {
@@ -6746,7 +6758,7 @@
     "agent_model": "Runs on your own model — nothing of the publisher's accounts or settings comes with it.",
     "agent_focus": "Reaches first for",
     "agent_asks": "Always asks before",
-    "agent_asks_default": "It asks you before it acts until you change that.",
+    "agent_asks_default": "Actions follow your chosen permission mode until you add agent-specific rules.",
     "agent_instructions": "Its standing instructions",
     "import_agent": "Import an agent file",
     "import_failed": "That file could not be imported: {error}",

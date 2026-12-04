@@ -17,7 +17,30 @@ TAG_EXCEPTIONS = {
 }
 
 
-def audit(workflows: dict[str, dict]) -> list[str]:
+def _audit_actions(actions: dict[str, dict]) -> list[str]:
+    """Check SHA pinning and signing-key isolation for local composite actions."""
+    findings = []
+    for action_path, action in actions.items():
+        if not isinstance(action, dict):
+            continue
+        if SIGNING_KEY_REF.search(yaml.safe_dump(action)):
+            findings.append(
+                f"{action_path}: composite actions must not reference release signing keys"
+            )
+        runs = action.get("runs") or {}
+        if not isinstance(runs, dict):
+            continue
+        for step in runs.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            uses = step.get("uses", "")
+            if uses and not uses.startswith("./") and uses not in TAG_EXCEPTIONS:
+                if not re.fullmatch(r"[^@]+@[0-9a-f]{40}", uses):
+                    findings.append(f"{action_path}: unpinned action {uses}")
+    return findings
+
+
+def audit(workflows: dict[str, dict], actions: dict[str, dict] | None = None) -> list[str]:
     findings = []
     for filename, workflow in workflows.items():
         if "permissions" not in workflow:
@@ -55,6 +78,8 @@ def audit(workflows: dict[str, dict]) -> list[str]:
     findings += _health_report_findings(ci)
     findings += _release_bot_findings(workflows)
     findings += _signing_key_findings(workflows)
+    if actions:
+        findings += _audit_actions(actions)
     return findings
 
 
@@ -134,14 +159,28 @@ def _release_bot_findings(workflows: dict[str, dict]) -> list[str]:
 
 
 def main() -> int:
+    workflow_dir = ROOT / ".github/workflows"
+    workflow_paths = sorted([*workflow_dir.glob("*.yml"), *workflow_dir.glob("*.yaml")])
     workflows = {
-        path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
-        for path in (ROOT / ".github/workflows").glob("*.yml")
+        path.name: yaml.safe_load(path.read_text(encoding="utf-8")) for path in workflow_paths
     }
-    findings = audit(workflows)
+    actions_dir = ROOT / ".github/actions"
+    action_paths = (
+        sorted([*actions_dir.rglob("action.yml"), *actions_dir.rglob("action.yaml")])
+        if actions_dir.is_dir()
+        else []
+    )
+    actions = {
+        path.relative_to(ROOT).as_posix(): yaml.safe_load(path.read_text(encoding="utf-8"))
+        for path in action_paths
+    }
+    findings = audit(workflows, actions=actions)
     for finding in findings:
         print(f"::error::{finding}")
-    print(f"workflow-policy: {len(workflows)} workflows, {len(findings)} findings")
+    print(
+        f"workflow-policy: {len(workflows)} workflows, {len(actions)} actions, "
+        f"{len(findings)} findings"
+    )
     return bool(findings)
 
 

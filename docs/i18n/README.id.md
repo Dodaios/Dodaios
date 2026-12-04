@@ -59,7 +59,7 @@ model Ollama lokal.
 https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
 
 <p align="center">
-  <sub>Rekaman asli pada 60 frame per detik, diputar dengan kecepatan yang sama seperti saat direkam; waktu tunggu model dipotong. Direkam dengan Claude Fable 5.2 dan Claude Opus 5.5 melalui Claude Code. Perubahan kode, eksekusi tes, dan commit-nya sungguhan. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>Tonton videonya</b></a> (MP4, 42 dtk, 2,5 MB)</sub>
+  <sub>Direkam langsung dari aplikasi desktop pada 1920 × 1080, 60 fps dengan audio suara: satu permintaan lisan ke Nova → brief coding ditulis otomatis → agen coding dijalankan di Agentic IDE → konfirmasi suara langsung. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>Tonton / unduh MP4 1080p penuh dengan audio</b></a> (90 dtk, 7,6 MB)</sub>
 </p>
 
 ## Instalasi
@@ -178,7 +178,7 @@ Terima kasih kepada semua yang telah menyumbangkan sesuatu di sini:
 
 ## Lisensi
 
-[MIT License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE),
+[Apache 2.0 License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE),
 dengan atribusi di
 [NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE). Nama dan
 logonya diatur oleh
@@ -187,4 +187,3 @@ Dodaios adalah proyek independen: produk yang digunakan bersamanya adalah milik
 pembuatnya masing-masing, dan dukungan terhadap suatu tool tidak berarti pembuatnya
 menyetujui Dodaios. Hingga Oktober 2026, proyek ini bernama Personal Jarvis
 ([mengapa namanya berubah](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/)).
-Daftar sponsor ada di [SPONSORS.md](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/SPONSORS.md).

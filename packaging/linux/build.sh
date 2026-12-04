@@ -183,6 +183,7 @@ log "assembling the AppDir"
 run rm -rf "${APPDIR}"
 run mkdir -p "${APPDIR}/usr/bin" \
   "${APPDIR}/usr/share/applications" \
+  "${APPDIR}/usr/share/doc/${SHARE_DIR_NAME}" \
   "${APPDIR}/usr/share/icons/hicolor/256x256/apps" \
   "${APPDIR}/usr/share/${SHARE_DIR_NAME}"
 
@@ -244,6 +245,37 @@ else
     printf '%s\n' "This build has no bundled GTK/WebKit window backend; AppRun opens the UI in the default browser." \
       > "${APPDIR}/usr/share/${SHARE_DIR_NAME}/browser-ui"
   fi
+fi
+
+# Preserve top-level license/notice files and the AppImage type2-runtime MIT notice.
+if building; then
+  cp "${REPO_ROOT}/LICENSE" "${APPDIR}/usr/share/doc/${SHARE_DIR_NAME}/LICENSE"
+  cp "${REPO_ROOT}/NOTICE" "${APPDIR}/usr/share/doc/${SHARE_DIR_NAME}/NOTICE"
+  cat > "${APPDIR}/usr/share/doc/${SHARE_DIR_NAME}/APPIMAGE_RUNTIME_LICENSE.txt" <<'EOF'
+AppImage type2-runtime (bundled in the AppImage executable header)
+Source: https://github.com/AppImage/type2-runtime
+License: MIT
+
+Copyright (c) 2004-2024 Simon Peter and AppImage contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+EOF
 fi
 
 # --- 4. appimagetool --------------------------------------------------------
@@ -310,11 +342,34 @@ else
     "${DEB_ROOT}${DEB_INSTALL_DIR}" \
     "${DEB_ROOT}/usr/bin" \
     "${DEB_ROOT}/usr/share/applications" \
+    "${DEB_ROOT}/usr/share/doc/${DEB_PACKAGE_NAME}" \
     "${DEB_ROOT}/usr/share/icons/hicolor/256x256/apps"
   if building; then
     # The very same AppDir: one tree, two package formats, so a bug can only
     # exist in both or in neither.
     cp -a "${APPDIR}/." "${DEB_ROOT}${DEB_INSTALL_DIR}/"
+    cp "${REPO_ROOT}/LICENSE" "${DEB_ROOT}/usr/share/doc/${DEB_PACKAGE_NAME}/LICENSE"
+    cp "${REPO_ROOT}/NOTICE" "${DEB_ROOT}/usr/share/doc/${DEB_PACKAGE_NAME}/NOTICE"
+    cat > "${DEB_ROOT}/usr/share/doc/${DEB_PACKAGE_NAME}/copyright" <<EOF
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Dodaios
+Source: https://github.com/Dodaios/Dodaios
+
+Files: *
+Copyright: Dodaios contributors
+License: Apache-2.0
+ Licensed under the Apache License, Version 2.0.
+ On Debian systems, the complete text of the Apache License Version 2.0 can be
+ found in "/usr/share/common-licenses/Apache-2.0".
+ .
+ The full license, attribution notices, and third-party license texts bundled
+ with this package are installed at:
+   - /usr/share/doc/${DEB_PACKAGE_NAME}/LICENSE
+   - /usr/share/doc/${DEB_PACKAGE_NAME}/NOTICE
+   - ${DEB_INSTALL_DIR}/usr/bin/_internal/LICENSE
+   - ${DEB_INSTALL_DIR}/usr/bin/_internal/NOTICE
+   - ${DEB_INSTALL_DIR}/usr/bin/_internal/licenses/
+EOF
     cat > "${DEB_ROOT}/DEBIAN/control" <<EOF
 Package: ${DEB_PACKAGE_NAME}
 Version: ${VERSION}

@@ -55,6 +55,7 @@ def test_the_earlier_name_is_a_thin_package_pinned_to_the_same_release() -> None
         extra: [f"dodaios[{extra}]=={version}"] for extra in project["optional-dependencies"]
     }
     assert "Dodaios" in compat["description"]
+    assert compat["license-files"] == ["LICENSE", "NOTICE"]
 
 
 def test_every_command_of_dodaios_keeps_working_under_the_earlier_name() -> None:
@@ -139,6 +140,7 @@ def test_the_readme_says_where_the_project_went(tmp_path: Path) -> None:
     assert f"--force-reinstall --no-deps dodaios=={project['version']}" in readme
     assert sorted(p.name for p in (tmp_path / "compat").iterdir()) == [
         "LICENSE",
+        "NOTICE",
         "README.md",
         f"{bd.COMPAT_MODULE}.py",
         "pyproject.toml",
@@ -161,6 +163,7 @@ def _project(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (tmp_path / "LICENSE").write_text("license text", encoding="utf-8")
+    (tmp_path / "NOTICE").write_text("notice text", encoding="utf-8")
     return tmp_path
 
 

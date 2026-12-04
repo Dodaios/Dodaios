@@ -124,3 +124,22 @@ def test_unicode_survives(tmp_path: Path, payload: str) -> None:
     writer(payload)
     writer.stop()
     assert payload.strip() in log_path.read_text(encoding="utf-8")
+
+
+def test_desktop_log_redacts_secrets_in_filter_and_writer(tmp_path: Path) -> None:
+    from dodaios.ui.desktop_log import _redact_loguru_record
+
+    fake_key = "sk-" + "proj-" + "abcdefghijklmnopqrstuvwxyz0123456789ABCD"
+    record = {"message": f"failed with {fake_key}"}
+    assert _redact_loguru_record(record) is True
+    assert fake_key not in record["message"]
+    assert "<redacted:openai_key>" in record["message"]
+
+    log_path = tmp_path / "jarvis_desktop.log"
+    writer = _AsyncLogWriter(log_path)
+    writer(f"Authorization: Bearer supersecrettokenvalue123456 {fake_key}\n")
+    writer.stop()
+    content = log_path.read_text(encoding="utf-8")
+    assert fake_key not in content
+    assert "supersecrettokenvalue123456" not in content
+    assert "<redacted:openai_key>" in content

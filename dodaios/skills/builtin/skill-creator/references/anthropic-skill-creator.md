@@ -1,11 +1,17 @@
 # Anthropic's Skill Creator guide (reference)
 
-This is Anthropic's official Skill Creator guide
-(https://github.com/anthropics/skills/tree/main/skills/skill-creator),
-kept verbatim as background reading for a coding agent that iterates on a
+> **Attribution & Modification Notice (Apache License 2.0, § 4(b)–(c)):**
+> Derived from Anthropic's official Skill Creator guide
+> (<https://github.com/anthropics/skills/tree/main/skills/skill-creator>),
+> Copyright Anthropic, PBC, licensed under the Apache License, Version 2.0
+> (see `../LICENSE.txt`).
+> **Modifications by Dodaios:** Added this attribution and runtime-differences
+> preamble explaining how Dodaios's `skill-creator` runtime diverges from the
+> upstream guide; the upstream guide body follows below.
+
+This guide is kept as background reading for a coding agent that iterates on a
 skill by hand: intent → draft → test → iterate, quantitative evals, blind
-comparison, description optimisation. Licensed under the Apache License 2.0
-(see `LICENSE.txt` next to `SKILL.md`).
+comparison, description optimisation.
 
 It is NOT the runtime instruction card of the `skill-creator` builtin — that
 card is `SKILL.md` and is deliberately short, because a spoken "create a skill

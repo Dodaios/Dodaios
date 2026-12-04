@@ -400,3 +400,50 @@ def test_pipeline_honours_disabled_require_hey_prefix() -> None:
         config=_cfg_groq(require_hey_prefix=False),
     )
     assert pipe._require_hey_prefix is False
+
+
+async def test_gate_blocks_silent_remote_cloud_stt_upload_by_default(monkeypatch) -> None:
+    monkeypatch.delenv("DODAIOS_ALLOW_CLOUD_WAKE_VERIFY", raising=False)
+
+    class _CloudSTT(_FakeSTT):
+        name = "groq-api"
+
+    # Strong OWW hit: accepts locally without uploading ambient audio to remote cloud STT.
+    cloud_stt = _CloudSTT("Jarvis")
+    pipe = _bare_pipeline(require_hey_prefix=True, utterance_stt=cloud_stt)
+    assert await pipe._verify_oww_hit(PCM_2S_16K) is True
+    assert cloud_stt.calls == 0
+
+    # Custom ONNX hit: fails closed without uploading ambient audio to remote cloud STT.
+    cloud_stt_custom = _CloudSTT("Hey Nico")
+    custom_pipe = _custom_pipeline(cloud_stt_custom)
+    assert await custom_pipe._verify_oww_hit(LOUD_PCM_2S_16K) is False
+    assert cloud_stt_custom.calls == 0
+
+    # Explicit opt-in enables cloud verification when requested.
+    custom_pipe._allow_cloud_wake_verify = True
+    assert await custom_pipe._verify_oww_hit(LOUD_PCM_2S_16K) is True
+    assert cloud_stt_custom.calls == 1
+
+    # Local on-device STT continues verifying normally without opt-in.
+    class _LocalSTT(_FakeSTT):
+        name = "faster-whisper"
+
+    local_stt = _LocalSTT("Jarvis")
+    local_pipe = _bare_pipeline(require_hey_prefix=True, utterance_stt=local_stt)
+    assert await local_pipe._verify_oww_hit(PCM_2S_16K) is False
+    assert local_stt.calls == 1
+
+
+async def test_gate_does_not_log_raw_ambient_transcript_at_info(caplog) -> None:
+    ambient_speech = "confidential bank account passphrase"
+    stt = _FakeSTT(ambient_speech)
+    pipe = _bare_pipeline(require_hey_prefix=True, utterance_stt=stt)
+
+    with caplog.at_level("INFO"):
+        assert await pipe._verify_oww_hit(PCM_2S_16K) is False
+
+    assert ambient_speech not in caplog.text
+    assert "passphrase" not in caplog.text
+    assert f"chars={len(ambient_speech)}" in caplog.text
+

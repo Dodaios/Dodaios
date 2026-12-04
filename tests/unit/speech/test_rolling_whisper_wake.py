@@ -469,3 +469,68 @@ async def test_wake_self_heals_a_wedged_model_via_recover() -> None:
                 await t
             except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110
                 pass
+
+
+async def test_rolling_whisper_never_logs_raw_ambient_room_speech(caplog) -> None:
+    from types import SimpleNamespace
+
+    ambient_speech = "confidential medical diagnosis in background"
+
+    class _AmbientSTT:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def transcribe_pcm(self, pcm_bytes, sample_rate=16_000, language=None):
+            self.calls += 1
+            return SimpleNamespace(text=ambient_speech, raw_text=ambient_speech, confidence=0.9)
+
+    stt = _AmbientSTT()
+    wake = RollingWhisperWake(
+        stt,
+        pattern=_NeverMatch(),
+        poll_interval_s=0.02,
+        cooldown_s=0.0,
+        save_debug_wavs=False,
+        min_rms=0.0,
+        min_peak=0.0,
+    )
+
+    src: asyncio.Queue = asyncio.Queue()
+    stop = asyncio.Event()
+
+    async def _iter():
+        while True:
+            chunk = await src.get()
+            if chunk is None:
+                return
+            yield chunk
+
+    async def _drive() -> None:
+        async for _kw in wake.detect(_iter()):
+            pass
+
+    feeder = asyncio.create_task(_feed_until(src, stop))
+    drive = asyncio.create_task(_drive())
+    try:
+        with caplog.at_level("INFO", logger="jarvis.wake.rolling"):
+            for _ in range(400):
+                if stt.calls >= 1:
+                    await asyncio.sleep(0.03)
+                    break
+                await asyncio.sleep(0.02)
+    finally:
+        stop.set()
+        await src.put(None)
+        drive.cancel()
+        feeder.cancel()
+        for t in (drive, feeder):
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110
+                pass
+
+    assert stt.calls >= 1
+    assert ambient_speech not in caplog.text
+    assert "diagnosis" not in caplog.text
+    assert f"chars={len(ambient_speech)}" in caplog.text
+

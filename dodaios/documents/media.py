@@ -363,8 +363,18 @@ def _gps_degrees(values: Any, reference: Any) -> float | None:
     return round(degrees, 6)
 
 
-def _image_metadata(head: bytes) -> dict[str, Any]:
-    """Capture time, camera and location out of one image's EXIF."""
+def _exif_gps(tiff: _Tiff, root: dict[int, Any]) -> tuple[float, float] | None:
+    """Decode latitude and longitude from the EXIF GPS IFD, if both are present."""
+    gps = tiff.entries(int(root.get(_TAG_GPS_IFD) or 0))
+    latitude = _gps_degrees(gps.get(_GPS_LAT), gps.get(_GPS_LAT_REF))
+    longitude = _gps_degrees(gps.get(_GPS_LON), gps.get(_GPS_LON_REF))
+    if latitude is None or longitude is None:
+        return None
+    return latitude, longitude
+
+
+def _image_metadata(head: bytes, *, include_gps: bool = False) -> dict[str, Any]:
+    """Capture time, camera, and optionally GPS location out of one image's EXIF."""
     block = _exif_block(head) or _heif_exif_block(head)
     if not block:
         return {}
@@ -373,7 +383,6 @@ def _image_metadata(head: bytes) -> dict[str, Any]:
         return {}
     root = tiff.entries(tiff.first_ifd)
     exif = tiff.entries(int(root.get(_TAG_EXIF_IFD) or 0))
-    gps = tiff.entries(int(root.get(_TAG_GPS_IFD) or 0))
 
     meta: dict[str, Any] = {}
     for tag, source in (
@@ -399,19 +408,20 @@ def _image_metadata(head: bytes) -> dict[str, Any]:
     if isinstance(width, int) and isinstance(height, int):
         meta["width"], meta["height"] = width, height
 
-    latitude = _gps_degrees(gps.get(_GPS_LAT), gps.get(_GPS_LAT_REF))
-    longitude = _gps_degrees(gps.get(_GPS_LON), gps.get(_GPS_LON_REF))
-    if latitude is not None and longitude is not None:
-        meta["latitude"], meta["longitude"] = latitude, longitude
+    if include_gps:
+        coords = _exif_gps(tiff, root)
+        if coords is not None:
+            meta["latitude"], meta["longitude"] = coords
     return meta
 
 
-def media_metadata(head: bytes, kind: str) -> dict[str, Any]:
+def media_metadata(head: bytes, kind: str, *, include_gps: bool = False) -> dict[str, Any]:
     """Everything a media file states about itself. Never raises, may be empty.
 
     ``head`` is the leading bytes of the file (at least a few hundred KB for a
     photo, since EXIF sits before the image data). ``kind`` is the media kind
-    from :mod:`dodaios.documents.extract`.
+    from :mod:`dodaios.documents.extract`. GPS coordinates are omitted unless
+    ``include_gps=True`` (privacy by default).
     """
     if kind != "image":
         # Audio and video duration lives in format-specific headers that vary
@@ -420,7 +430,7 @@ def media_metadata(head: bytes, kind: str) -> dict[str, Any]:
         # be a claim without a source.
         return {}
     try:
-        return _image_metadata(head)
+        return _image_metadata(head, include_gps=include_gps)
     except Exception:  # noqa: BLE001 — a malformed camera file is not an error
         log.debug("media: EXIF could not be read", exc_info=True)
         return {}

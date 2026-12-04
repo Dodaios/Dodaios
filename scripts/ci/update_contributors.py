@@ -467,18 +467,33 @@ def fetch_contributors() -> list[dict]:
     )
 
 
+AVATAR_URL_PREFIX = "https://avatars.githubusercontent.com/"
+
+
 def _avatar_src(url: str) -> str:
-    join = "&" if "?" in url else "?"
-    return f"{url}{join}s={AVATAR_PX * 2}"
+    cleaned = (url or "").strip()
+    if not cleaned:
+        return ""
+    parsed = urllib.parse.urlsplit(cleaned)
+    if (
+        not cleaned.startswith(AVATAR_URL_PREFIX)
+        or parsed.scheme != "https"
+        or parsed.netloc != "avatars.githubusercontent.com"
+        or any(ch.isspace() or ord(ch) < 32 for ch in cleaned)
+    ):
+        raise ValueError(f"Untrusted avatar URL: {cleaned!r}")
+    join = "&" if "?" in cleaned else "?"
+    return f"{cleaned}{join}s={AVATAR_PX * 2}"
 
 
 def _avatar(person: dict) -> str:
     """One avatar linked to the profile. The login is its alt text and tooltip."""
     login = person["login"]
     safe = html.escape(login, quote=True)
+    safe_src = html.escape(_avatar_src(person.get("avatar_url") or ""), quote=True)
     return (
         f'<a href="https://github.com/{safe}">'
-        f'<img src="{_avatar_src(person.get("avatar_url") or "")}" '
+        f'<img src="{safe_src}" '
         f'width="{AVATAR_PX}" height="{AVATAR_PX}" alt="{safe}" title="{safe}"></a>'
     )
 

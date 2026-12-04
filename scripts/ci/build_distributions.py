@@ -81,7 +81,7 @@ def compat_pyproject(project: Mapping, *, current: str = CURRENT, legacy: str = 
         'readme = "README.md"',
         f"requires-python = {_toml(project['requires-python'])}",
         f"license = {_toml(project['license'])}",
-        'license-files = ["LICENSE"]',
+        'license-files = ["LICENSE", "NOTICE"]',
     ]
     authors = ", ".join(
         "{ " + ", ".join(f"{key} = {_toml(value)}" for key, value in author.items()) + " }"
@@ -189,13 +189,20 @@ Project: {homepage}
 """
 
 
-def write_compat_project(directory: Path, project: Mapping, license_file: Path) -> None:
+def write_compat_project(
+    directory: Path,
+    project: Mapping,
+    license_file: Path,
+    notice_file: Path | None = None,
+) -> None:
     """Write the compatibility package's whole source tree into ``directory``."""
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "pyproject.toml").write_text(compat_pyproject(project), encoding="utf-8")
     (directory / f"{COMPAT_MODULE}.py").write_text(compat_module(project), encoding="utf-8")
     (directory / "README.md").write_text(compat_readme(project), encoding="utf-8")
     shutil.copyfile(license_file, directory / "LICENSE")
+    resolved_notice = notice_file if notice_file is not None else license_file.with_name("NOTICE")
+    shutil.copyfile(resolved_notice, directory / "NOTICE")
 
 
 def _run(command: Sequence[str], cwd: Path) -> None:
@@ -241,7 +248,7 @@ def build_all(
         _clean_build_state(root)
     with tempfile.TemporaryDirectory(prefix="compat-") as scratch:
         compat_root = Path(scratch) / LEGACY
-        write_compat_project(compat_root, project, root / "LICENSE")
+        write_compat_project(compat_root, project, root / "LICENSE", root / "NOTICE")
         runner([*build_command, "--outdir", str(outputs[LEGACY])], compat_root)
     for name, directory in outputs.items():
         found = {path.name for path in directory.iterdir()} if directory.is_dir() else set()

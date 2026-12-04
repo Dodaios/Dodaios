@@ -12,8 +12,11 @@ pane runs** (nominative use). It does not imply that the owner endorses,
 sponsors or is affiliated with this project. If you own a mark listed here and
 want it removed, open an issue and it will be taken out.
 
-> A CC0 or MIT licence on an SVG settles the **copyright in the drawing**. It
-> does not grant **trademark** rights, and no entry below claims otherwise.
+> Icon indexes such as `lobehub/lobe-icons`, `simple-icons`, and `svgl` license
+> their **repository code or index** under MIT or CC0, which does **not** grant
+> **trademark** rights or transfer third-party artwork rights. Every mark below
+> belongs to its respective owner and is used solely for nominative
+> identification, with no endorsement, sponsorship, or affiliation implied.
 
 ## Rules
 
@@ -32,5 +35,5 @@ want it removed, open an issue and it will be taken out.
 | cursor | lobehub/lobe-icons, `@lobehub/icons-static-svg` 1.102.0 `icons/cursor.svg` (root width/height/style dropped) | MIT | mono | 2026-11-14 |
 | grok-build | lobehub/lobe-icons, `@lobehub/icons-static-svg` 1.102.0 `icons/grok.svg` (root width/height/style dropped) | MIT | mono | 2026-11-14 |
 | kimi | simple-icons 16.30.0 `icons/kimi.svg` (byte-for-byte) | CC0-1.0 | mono | 2026-10-27 |
-| opencode | lobehub/lobe-icons, `@lobehub/icons-static-svg` 1.102.0 `icons/opencode.svg` (root width/height/style dropped) | MIT | mono | 2026-11-14 |
+| opencode | OpenCode mark (Anomaly Innovations / SST, MIT), sourced via lobehub/lobe-icons `@lobehub/icons-static-svg` 1.102.0 `icons/opencode.svg` (root width/height/style dropped) | MIT (OpenCode / Anomaly Innovations / SST); nominative use | mono | 2026-11-14 |
 | zai | lobehub/lobe-icons, `@lobehub/icons-static-svg` 1.101.0 `icons/zai.svg` (root width/height/style dropped) | MIT | mono | 2026-10-27 |

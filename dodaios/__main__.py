@@ -1,4 +1,4 @@
-"""Jarvis entry point.
+"""Dodaios entry point.
 
 Usage:
     python -m dodaios                # Starts the desktop app: window + voice +
@@ -12,7 +12,7 @@ Usage:
                                     #   e.g. SSH-only hosts)
     python -m dodaios --check        # Show hardware analysis only
     python -m dodaios --plugins      # List the plugin registry
-    python -m dodaios --uninstall    # Remove Jarvis from this machine (folder,
+    python -m dodaios --uninstall    # Remove Dodaios from this machine (folder,
                                     #   login-autostart entry, saved API keys)
 """
 from __future__ import annotations
@@ -800,9 +800,9 @@ def _launch_detached() -> int:
 def _missing_desktop_dependency() -> str | None:
     """Explain a missing window toolkit, or ``None`` when the desktop can run.
 
-    The base install is deliberately window-less (``pip install personal-jarvis``
+    The base install is deliberately window-less (``pip install dodaios``
     ships the server; the window lives in the ``[full]`` extra), so an arbitrary
-    downloader typing ``jarvis`` can legitimately have no pywebview. Without
+    downloader typing ``dodaios`` can legitimately have no pywebview. Without
     this check they get a bare ``ModuleNotFoundError`` traceback — and under
     ``pythonw`` (the Start-Menu shortcut) not even that, because a windowless
     interpreter has nowhere to print it. Name the missing piece and the two ways
@@ -810,11 +810,13 @@ def _missing_desktop_dependency() -> str | None:
     """
     import importlib.util
 
+    from dodaios.core.branding import DISTRIBUTION_NAME
+
     if importlib.util.find_spec("webview") is not None:
         return None
     return (
         "The desktop window needs pywebview, which this install does not have.\n"
-        "  Install it:  pip install 'personal-jarvis[full]'\n"
+        f"  Install it:  pip install '{DISTRIBUTION_NAME}[full]'\n"
         f"  Or run without a window:  {main_command()} serve"
     )
 

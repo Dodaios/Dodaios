@@ -13,6 +13,7 @@ from dodaios.setup.macos_signing_identity import (
     create_local_signing_identity,
     ensure_local_signing_identity,
     find_local_signing_identity,
+    remove_signing_identity,
 )
 
 _SHA1 = "0E147B028894D40DC98570FE8FEB4E53253E3E21"
@@ -96,8 +97,9 @@ def test_create_imports_then_trusts_then_verifies() -> None:
         "find-identity",
     ]
     import_call = next(call for call in runner.calls if call[1] == "import")
-    # The key must be usable by codesign without a per-use ACL prompt.
-    assert import_call[-3:] == ["-T", "/usr/bin/codesign", "-A"]
+    # The key is usable by codesign only — never `-A` (any local app).
+    assert import_call[-2:] == ["-T", "/usr/bin/codesign"]
+    assert "-A" not in import_call
     assert "-k" in import_call and _KEYCHAIN in import_call
     trust_call = next(call for call in runner.calls if call[1] == "add-trusted-cert")
     # User-domain trust for code signing only — never `-d` (admin/system).
@@ -171,3 +173,36 @@ def test_generated_material_is_a_code_signing_identity(monkeypatch) -> None:
     assert eku.critical and ExtendedKeyUsageOID.CODE_SIGNING in eku.value
     digest = cert.signature_hash_algorithm
     assert x509.load_pem_x509_certificate(pem).fingerprint(digest) == cert.fingerprint(digest)
+
+
+def test_remove_signing_identity_deletes_from_login_keychain() -> None:
+    runner = _Security()
+    assert remove_signing_identity(runner) is True
+    assert [
+        "/usr/bin/security",
+        "delete-identity",
+        "-c",
+        IDENTITY_LABEL,
+        "-t",
+        _KEYCHAIN,
+    ] in runner.calls
+
+
+def test_remove_signing_identity_falls_back_to_delete_certificate() -> None:
+    runner = _Security(fail="delete-identity")
+    assert remove_signing_identity(runner) is True
+    assert [
+        "/usr/bin/security",
+        "delete-certificate",
+        "-c",
+        IDENTITY_LABEL,
+        "-t",
+        _KEYCHAIN,
+    ] in runner.calls
+
+
+def test_remove_signing_identity_noop_off_macos(monkeypatch) -> None:
+    monkeypatch.setattr(msi.sys, "platform", "linux")
+    runner = _Security()
+    assert remove_signing_identity(runner) is False
+    assert runner.calls == []

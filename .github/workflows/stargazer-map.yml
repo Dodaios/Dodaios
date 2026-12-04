@@ -7,10 +7,8 @@ on:
       - .github/workflows/stargazer-map.yml
       - .github/scripts/test-stargazer-map.mjs
       - .github/stargazer-map/**
-  watch:
-    types: [started]
   schedule:
-    # Reconcile unstars, profile edits, and any delayed/missed star events.
+    # Periodic batch refresh (k-anonymous aggregates; reconciles unstars and profile edits).
     - cron: "23 * * * *"
   workflow_dispatch:
 

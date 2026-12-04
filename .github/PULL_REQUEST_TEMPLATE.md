@@ -13,3 +13,7 @@
 ## Screenshots or recordings
 
 <!-- Include before/after evidence when the visible interface changes. -->
+
+## Licensing & DCO confirmation
+
+- [ ] I confirm that I have the right to submit this contribution under the [Apache License, Version 2.0](LICENSE) (Section 5 inbound = outbound) in accordance with the [Developer Certificate of Origin (DCO)](https://developercertificate.org/), and any third-party code or assets included carry their required notices. *(Merged authors appear in the `README.md` contributors list; note here or email `contact@dodaios.ai` to opt out.)*

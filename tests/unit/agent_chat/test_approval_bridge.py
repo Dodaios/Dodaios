@@ -267,8 +267,8 @@ async def test_bypass_asks_nothing(tmp_path: Path):
     assert card.asked == []
 
 
-async def test_bypass_ignores_an_explicit_require_approval_rule(tmp_path: Path):
-    """Bypass means nothing asks: not even Society's require-approval rules."""
+async def test_bypass_respects_an_explicit_require_approval_rule(tmp_path: Path):
+    """Explicit Society require-approval rules override Bypass and ask the person."""
     executor, bridge, _ = _stack()
     card = _Card("deny")
     grant = _grant(card, "bypass")
@@ -277,8 +277,49 @@ async def test_bypass_ignores_an_explicit_require_approval_rule(tmp_path: Path):
     run = ft.folder_tools(tmp_path)["RunCommand"]
 
     ran = await executor.execute(run, {"command": "echo hi"}, config_snapshot=_snapshot())
-    assert ran.success, ran.error
-    assert card.asked == []
+    assert not ran.success and ran.error and ran.error.startswith(APPROVAL_DENIED_PREFIX)
+    assert [a[1] for a in card.asked] == ["RunCommand"]
+
+
+async def test_bypass_still_asks_for_human_only_machine_control_actions():
+    """Human-only machine-control tools ask even in Bypass, never auto-approved as chat-bypass."""
+
+    class _HumanTool:
+        description = "admin"
+        risk_tier = "ask"
+        schema: dict[str, Any] = {"type": "object", "properties": {"action": {}}}
+
+        def __init__(self, name: str) -> None:
+            self.name = name
+            self.calls: list[dict[str, Any]] = []
+
+        async def execute(self, args: dict[str, Any], ctx: Any) -> ToolResult:
+            self.calls.append(dict(args))
+            return ToolResult(success=True, output={"ok": True})
+
+    for name, args in (
+        ("dispatch_to_admin", {"op": {"type": "add_scheduled_task"}}),
+        ("marketplace-install", {"item_id": "x"}),
+        ("manage-mcp-server", {"action": "add", "name": "x"}),
+        ("manage-mcp-server", {"action": "enable", "name": "x"}),
+    ):
+        executor, bridge, _ = _stack(timeout_s=2.0)
+        card = _Card("deny")
+        bridge.arm(REF, _grant(card, "bypass"))
+        tool = _HumanTool(name)
+        result = await executor.execute(tool, args, config_snapshot=_snapshot())
+        assert not result.success and tool.calls == [], name
+        assert [a[1] for a in card.asked] == [name], name
+
+    # Disabling/removing an MCP server still runs under bypass.
+    executor, bridge, _ = _stack(timeout_s=2.0)
+    card = _Card("deny")
+    bridge.arm(REF, _grant(card, "bypass"))
+    tool = _HumanTool("manage-mcp-server")
+    result = await executor.execute(
+        tool, {"action": "disable", "name": "x"}, config_snapshot=_snapshot()
+    )
+    assert result.success and card.asked == []
 
 
 async def test_bypass_sends_the_first_mail_to_a_new_recipient_without_a_card():

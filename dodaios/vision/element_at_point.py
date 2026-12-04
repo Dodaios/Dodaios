@@ -187,7 +187,15 @@ def _win_query_element_at_point(x: int, y: int) -> PointerElement | None:
             role = str(getattr(cur, "control_type", "") or "").strip()
         hops += 1
 
-    value = _win_value(raw)
+    secure_state_known, is_password = _win_is_password_known(raw)
+    # Read Value.Value (30045) ONLY after confirming the element is not a
+    # password field. Redacting later is too late: querying Value.Value on a
+    # password edit already brings the secret into this process' memory.
+    value = (
+        _win_value(raw, _verified_non_password=True)
+        if secure_state_known and not is_password
+        else ""
+    )
     window_title, app_name = _win_top_window(info)
     return PointerElement(
         name=name,
@@ -201,14 +209,55 @@ def _win_query_element_at_point(x: int, y: int) -> PointerElement | None:
     )
 
 
-def _win_value(raw: Any) -> str:
-    """Best-effort read of the UIA Value.Value property (id 30045)."""
+_UIA_IS_PASSWORD_PROPERTY_ID = 30019
+_UIA_VALUE_VALUE_PROPERTY_ID = 30045
+
+
+def _win_is_password_known(raw: Any) -> tuple[bool, bool]:
+    """Return ``(known, is_password)`` for a Windows UIA element.
+
+    Fail-closed (mirrors ``dodaios.vision.uia_tree``): if neither
+    ``CurrentIsPassword`` nor ``UIA_IsPasswordPropertyId`` (30019) can be
+    verified safely, ``known`` is ``False`` so the caller never reads
+    ``Value.Value`` (30045).
+    """
+    known = False
     try:
-        val = raw.GetCurrentPropertyValue(30045)  # UIA_ValueValuePropertyId
+        current_is_password = raw.CurrentIsPassword
+        if current_is_password is not None:
+            if bool(current_is_password):
+                return True, True
+            known = True
+    except Exception:  # broad-except: Windows COM/UIA bridge; fall back or fail closed
+        log.debug("Windows UIA CurrentIsPassword read failed", exc_info=True)
+    try:
+        prop_val = raw.GetCurrentPropertyValue(_UIA_IS_PASSWORD_PROPERTY_ID)
+        if isinstance(prop_val, (bool, int)):
+            if bool(prop_val):
+                return True, True
+            known = True
+    except Exception:  # broad-except: Windows COM/UIA bridge; fail closed on read error
+        log.debug("Windows UIA IsPasswordPropertyId read failed", exc_info=True)
+    return known, False
+
+
+def _win_value(raw: Any, *, _verified_non_password: bool = False) -> str:
+    """Best-effort read of the UIA Value.Value property (id 30045).
+
+    Refuses to query ``30045`` unless the element is positively known not to be
+    a password field.
+    """
+    if not _verified_non_password:
+        known, is_password = _win_is_password_known(raw)
+        if not known or is_password:
+            return ""
+    try:
+        val = raw.GetCurrentPropertyValue(_UIA_VALUE_VALUE_PROPERTY_ID)
         if val is None:
             return ""
         return str(val).strip()
-    except Exception:
+    except Exception:  # noqa: BLE001 — property read is best-effort
+        log.debug("Windows UIA Value.Value read failed", exc_info=True)
         return ""
 
 
@@ -262,8 +311,27 @@ def _ax_query_element_at_point(x: int, y: int) -> PointerElement | None:
             return ""
 
     role = _attr("AXRole")
+    subrole = ""
+    subrole_checked = False
+    try:
+        err_s, val_s = AXUIElementCopyAttributeValue(elem, "AXSubrole", None)
+        subrole = str(val_s).strip() if err_s == 0 and val_s is not None else ""
+        subrole_checked = True
+    except Exception:  # broad-except: macOS AX bridge; fail closed on secure-field check
+        log.debug("macOS AXSubrole read failed", exc_info=True)
+        subrole_checked = False
+
     name = _attr("AXTitle") or _attr("AXDescription")
-    value = _attr("AXValue")
+    is_password = (
+        role.casefold() == "axsecuretextfield"
+        or subrole.casefold() == "axsecuretextfield"
+    )
+    # Fail closed: never read AXValue from a secure text field, when the role is
+    # unknown, or when AXSubrole could not be checked on a text field.
+    secure_state_known = bool(role) and (
+        subrole_checked or role.casefold() != "axtextfield"
+    )
+    value = "" if is_password or not secure_state_known else _attr("AXValue")
     try:
         err_f, val_f = AXUIElementCopyAttributeValue(elem, "AXFocused", None)
         focused: bool | None = bool(val_f) if err_f == 0 else None

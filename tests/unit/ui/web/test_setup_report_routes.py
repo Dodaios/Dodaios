@@ -121,3 +121,24 @@ def test_cold_section_probe_degrades_honestly(monkeypatch):
     assert body["sections"] == {}
     assert body["degradations"] == []
     assert any("warming up" in line for line in body["summary"])
+
+
+def test_section_details_redact_secrets_in_json_and_text(monkeypatch):
+    fake_key = "sk-" + "proj-" + "abcdefghijklmnopqrstuvwxyz0123456789ABCD"
+    leaky_sections = {
+        "brain": {
+            "status": "error",
+            "reason": "auth_failed",
+            "detail": f"Upstream rejected key {fake_key}",
+        }
+    }
+    _stub_probes(monkeypatch, sections=leaky_sections)
+
+    body = _client().get("/api/setup-report").json()
+    assert fake_key not in body["sections"]["brain"]["detail"]
+    assert "<redacted:openai_key>" in body["sections"]["brain"]["detail"]
+    assert all(fake_key not in entry for entry in body["degradations"])
+
+    text = _client().get("/api/setup-report", params={"format": "text"}).text
+    assert fake_key not in text
+    assert "<redacted:openai_key>" in text

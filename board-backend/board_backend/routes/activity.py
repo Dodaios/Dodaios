@@ -21,7 +21,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from sqlalchemy import and_, or_, select
+from pydantic import ValidationError
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from ..auth import (
@@ -57,8 +58,11 @@ def create_activity(
 ) -> ActivityItemDTO:
     try:
         body = ActivityCreateRequest.model_validate(auth.payload)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.errors(include_input=False, include_context=False),
+        ) from exc
 
     now = datetime.now(timezone.utc)
     expires_at: datetime | None = None
@@ -96,8 +100,11 @@ def create_story(
     """Plan §D spec: a separate route for stories (24 h lifetime)."""
     try:
         body = StoryCreateRequest.model_validate(auth.payload)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.errors(include_input=False, include_context=False),
+        ) from exc
     # Map onto ActivityCreateRequest — same logic, same path.
     activity_payload = {
         "ts_ms": body.ts_ms,

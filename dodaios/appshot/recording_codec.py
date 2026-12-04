@@ -41,10 +41,13 @@ def _tag_srgb(context: Any) -> None:
 
 
 _SDR_CANDIDATES = (
+    # Prefer OS and GPU hardware encoders over software encoders.
     ("h264_nvenc", "rgba", {"preset": "p1", "tune": "ull", "rc": "vbr"}),
     ("h264_amf", "rgba", {"quality": "speed", "rc": "vbr_peak"}),
     ("h264_qsv", "nv12", {"preset": "veryfast"}),
+    ("h264_mf", "nv12", {}),
     ("h264_videotoolbox", "yuv420p", {"realtime": "1"}),
+    ("libopenh264", "yuv420p", {}),
     ("libx264", "yuv420p", {"preset": "ultrafast", "tune": "zerolatency"}),
     ("mpeg4", "yuv420p", {}),
 )

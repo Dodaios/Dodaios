@@ -113,6 +113,7 @@ EVIDENCE_PATHS: Final[tuple[str, ...]] = (
 
 #: Settings that decide who is in charge or how the assistant is judged.
 CORE_CONFIG_PREFIXES: Final[tuple[str, ...]] = (
+    "safety.",
     "security.",
     "trust.",
     "brain.",

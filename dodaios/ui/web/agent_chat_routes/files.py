@@ -140,8 +140,8 @@ async def attachment_file(cwd: str, reference: str) -> Any:
     desktop shell) never passes its bytes through the window, so the composer
     has nothing to draw. ``reference`` is the attachment's own reference from
     :func:`attach_files`, ``cwd`` the folder that call answered with. Only a
-    picture or video that resolves INSIDE that folder is served — symlinks
-    included — and never SVG, which can carry script.
+    picture or video that resolves INSIDE ``<cwd>/.jarvis/drops`` is served —
+    symlinks included — and never SVG, which can carry script.
     """
     from fastapi.responses import FileResponse
 
@@ -154,10 +154,13 @@ async def attachment_file(cwd: str, reference: str) -> Any:
         raise HTTPException(status_code=404, detail="attachment not found")
 
     def _resolve() -> Path | None:
-        inside = drops.within_workspace(str(Path(folder) / relative), folder)
+        drops_root = (Path(folder) / drops.DROP_DIRNAME).resolve()
+        if not drops_root.is_dir():
+            return None
+        inside = drops.within_workspace(str(Path(folder) / relative), drops_root)
         if inside is None:
             return None
-        target = Path(folder) / inside
+        target = drops_root / inside
         return target if target.is_file() else None
 
     target = await asyncio.to_thread(_resolve)

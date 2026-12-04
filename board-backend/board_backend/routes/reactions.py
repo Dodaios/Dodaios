@@ -11,21 +11,20 @@
 """
 from __future__ import annotations
 
-import json
 import logging
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import ValidationError
 
 from ..auth import (
-    SignedAuth,
     FederationAuth,
+    SignedAuth,
     get_db,
     get_owner_identity,
     require_federation_signed,
     require_signed_request,
 )
-from ..crypto import canonical_json, sign
 from ..models import ActivityItem, Friend, Reaction
 from ..schemas import (
     InboundReactionRequest,
@@ -50,8 +49,11 @@ async def post_reaction(
 ) -> ReactionAck:
     try:
         body = ReactionRequest.model_validate(auth.payload)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.errors(include_input=False, include_context=False),
+        ) from exc
 
     target_url: str | None = None
     with get_db(request) as session:
@@ -92,8 +94,11 @@ def reactions_inbound(
 ) -> ReactionAck:
     try:
         body = InboundReactionRequest.model_validate(auth.payload)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.errors(include_input=False, include_context=False),
+        ) from exc
 
     with get_db(request) as session:
         owner = get_owner_identity(session)

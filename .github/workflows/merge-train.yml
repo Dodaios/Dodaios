@@ -170,20 +170,28 @@ jobs:
           git config --global user.name "jarvis-merge-train[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           python scripts/ci/agent_integrate.py merge --dir "$RUNNER_TEMP/train"
+      - name: Install optional AI conflict resolver CLI (no API keys in env)
+        if: steps.merge.outputs.pending != '0'
+        env:
+          HAS_ANTHROPIC_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_OPENAI_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+        run: |
+          # Exact versions and --ignore-scripts, installed in a secret-free step
+          # so package installation never runs with API keys in its environment.
+          if [ "$HAS_ANTHROPIC_KEY" = "true" ]; then
+            npm install -g --ignore-scripts @anthropic-ai/claude-code@2.1.292 >/dev/null
+          elif [ "$HAS_OPENAI_KEY" = "true" ]; then
+            npm install -g --ignore-scripts @openai/codex@0.160.1 >/dev/null
+          fi
       - name: Optional AI conflict resolver (API keys; before any PR code runs)
         if: steps.merge.outputs.pending != '0'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
-          # Exact versions: an unpinned global install would run whatever was
-          # published a minute ago with these keys in its environment. (Claude
-          # Code's own postinstall picks its pinned platform binary.)
           if [ -n "$ANTHROPIC_API_KEY" ]; then
-            npm install -g @anthropic-ai/claude-code@2.1.292 >/dev/null
             cmd='claude -p --permission-mode acceptEdits --allowedTools Read,Edit'
           elif [ -n "$OPENAI_API_KEY" ]; then
-            npm install -g --ignore-scripts @openai/codex@0.160.1 >/dev/null
             cmd='codex exec --full-auto -'
           else
             echo "No resolver key configured - semantic conflicts are reported, not resolved."

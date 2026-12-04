@@ -33,6 +33,7 @@ COPY dodaios/ui/web/frontend/package.json dodaios/ui/web/frontend/package-lock.j
 RUN npm ci
 COPY dodaios/ui/web/frontend/ ./
 COPY dodaios/marketplace/seed_catalog.json /build/dodaios/marketplace/seed_catalog.json
+COPY third_party /build/third_party
 RUN npm run build
 
 # --- Stage 2: runtime --------------------------------------------------------
@@ -61,6 +62,8 @@ WORKDIR /app
 # runtime data dir resolves to the writable /app/data volume below rather than
 # into read-only site-packages.
 COPY pyproject.toml setup.py README.md LICENSE NOTICE ./
+COPY third_party ./third_party
+COPY docs/legal ./docs/legal
 COPY dodaios ./dodaios
 COPY --from=web /build/dodaios/ui/web/dist ./dodaios/ui/web/dist
 RUN python -m pip install --upgrade pip \

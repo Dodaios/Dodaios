@@ -118,10 +118,16 @@ def admit(
     level = autonomy(kind)
     if cfg is None:
         return Admission(None, "off")
+    if getattr(cfg, "enabled", True) is False:
+        return Admission(None, "disabled")
     if level != Autonomy.FULL:
         return Admission(None, level.value)
     if paused(ledger):
         return Admission(None, "paused")
+    from dodaios.safety.stop_hold import stop_holds
+
+    if stop_holds().blocking() is not None:
+        return Admission(None, "stopped")
     if ledger.open_for(signature) is not None:
         return Admission(None, "already open")
     if ledger.rejections(signature) >= cfg.max_rejections:

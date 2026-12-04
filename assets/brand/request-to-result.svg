@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 244" role="img" aria-labelledby="title desc">
   <title id="title">From request to result</title>
-  <desc id="desc">A user asks Jarvis. Jarvis coordinates the computer, browser, apps, agents, models, and services, then returns a result with run history.</desc>
+  <desc id="desc">A user asks Dodaios. Dodaios coordinates the computer, browser, apps, agents, models, and services, then returns a result with run history.</desc>
   <rect width="1200" height="244" rx="18" fill="#0d1117"/>
   <g font-family="Arial, Helvetica, sans-serif" text-anchor="middle">
     <rect x="24" y="78" width="142" height="88" rx="12" fill="#19212c" stroke="#718096" stroke-width="2"/>
@@ -11,7 +11,7 @@
     <path d="m221 122-12-8v16z" fill="#eac56b"/>
 
     <rect x="231" y="78" width="174" height="88" rx="12" fill="#302a1d" stroke="#eac56b" stroke-width="2"/>
-    <text x="318" y="114" fill="#fff0bf" font-size="24" font-weight="700">Jarvis</text>
+    <text x="318" y="114" fill="#fff0bf" font-size="24" font-weight="700">Dodaios</text>
     <text x="318" y="142" fill="#f0dca4" font-size="16">coordinate + act</text>
 
     <path d="M413 122h45" fill="none" stroke="#eac56b" stroke-width="3"/>

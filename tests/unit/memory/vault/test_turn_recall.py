@@ -21,15 +21,53 @@ def test_recall_brings_matching_memories_that_are_not_always_in_mind(vault):
     vault.remember("I live in Berlin.", "profile")
     vault.remember("We hiked the Zugspitze with Lea last summer.", "episode", entities=["Lea"])
     vault.remember(
-        "Lea's birthday is on 14 March.", "reference", entities=["Lea"], sensitivity="sensitive"
+        "Lea has a chronic illness diagnosis.", "episode", entities=["Lea"], sensitivity="sensitive"
     )
-    block = vault_runtime.turn_block("When is Lea's birthday?")
+    private = vault.remember(
+        "Secret diary entry about Zugspitze.", "episode", entities=["Zugspitze"]
+    ).memory
+    vault.set_scope(private.id, "private")
+
+    block = vault_runtime.turn_block("When did we hike the Zugspitze with Lea?")
     assert block.startswith("## Possibly relevant memories")
-    assert "Lea's birthday is on 14 March." in block
+    assert "We hiked the Zugspitze with Lea last summer." in block
+    assert "chronic illness" not in block
+    assert "Secret diary entry" not in block
+
+    # Sensitive and private memories are excluded by default, opt-in when explicitly requested.
+    assert vault_runtime.turn_block("chronic illness diagnosis") == ""
+    sensitive_block = vault_runtime.turn_block(
+        "chronic illness diagnosis", include_sensitive=True
+    )
+    assert "Lea has a chronic illness diagnosis." in sensitive_block
+    private_block = vault_runtime.turn_block(
+        "Secret diary entry Zugspitze", include_sensitive=True
+    )
+    assert "Secret diary entry about Zugspitze." in private_block
+
+    # Explicit user-triggered vault.search() still finds sensitive/private rows.
+    assert any("chronic illness" in h.memory.text for h in vault.search("chronic illness"))
+
     # Already in the always-on block: not repeated.
     assert "I live in Berlin." not in vault_runtime.turn_block("Where do I live, Berlin?")
     used = {m.text: m.use_count for m in vault.list()}
-    assert used["Lea's birthday is on 14 March."] == 1
+    assert used["We hiked the Zugspitze with Lea last summer."] >= 1
+
+
+def test_dated_notes_excludes_sensitive_and_private_by_default(vault):
+    from datetime import UTC, datetime, timedelta
+
+    soon = (datetime.now(UTC) + timedelta(days=3)).isoformat(timespec="seconds")
+    vault.remember("Project launch milestone.", "project", due_at=soon)
+    vault.remember("Therapy session.", "project", due_at=soon, sensitivity="sensitive")
+    priv = vault.remember("Private checkup.", "project", due_at=soon).memory
+    vault.set_scope(priv.id, "private")
+
+    default_texts = [text for _, text in vault_runtime.dated_notes(days=14)]
+    assert default_texts == ["Project launch milestone."]
+
+    all_texts = [text for _, text in vault_runtime.dated_notes(days=14, include_sensitive=True)]
+    assert "Therapy session." in all_texts and "Private checkup." in all_texts
 
 
 def test_recall_stays_quiet_on_small_talk_and_without_a_vault(vault):

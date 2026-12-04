@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from dodaios.core.protocols import ToolResult
@@ -45,7 +45,7 @@ log = logging.getLogger(__name__)
 # Language Policy; the realtime voice says it in the call's language, and the brain
 # can pass a localized ``message`` to override this.
 _DEFAULT_OPENING: str = (
-    "Hello, this is an assistant calling on behalf of my user. "
+    "Hello, this is an automated AI assistant calling on behalf of my user. "
     "Do you have a moment?"
 )
 
@@ -177,7 +177,7 @@ class CallContactTool:
     }
     input_examples: list[dict[str, Any]] = [
         {"name": "Christoph"},
-        {"name": "Laura", "message": "Hi Laura, are we still on for Friday?"},
+        {"name": "Laura", "message": "Ask Laura whether Friday still works for our meeting."},
     ]
 
     def __init__(
@@ -224,12 +224,25 @@ class CallContactTool:
                 error=f"no contact named {name!r} — add them in the Contacts section",
             )
 
+        display = getattr(contact, "name", name)
+        contact_meta = getattr(contact, "_meta", None)
+        do_not_call = bool(
+            getattr(contact, "do_not_call", False)
+            or (isinstance(contact_meta, Mapping) and contact_meta.get("do_not_call", False))
+        )
+        if do_not_call:
+            log.info("call-contact: refusing to dial %s (marked do-not-call)", display)
+            return ToolResult(
+                success=False,
+                output="",
+                error=f"{display} is marked do-not-call — outbound calls are blocked.",
+            )
+
         phone = getattr(contact, "primary_phone", None)
         if not phone:
             phones = list(getattr(contact, "phones", []) or [])
             phone = phones[0] if phones else None
         if not phone:
-            display = getattr(contact, "name", name)
             return ToolResult(
                 success=False,
                 output="",

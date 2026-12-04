@@ -7,7 +7,7 @@
       "tab_privacy": "Was es weiß",
       "rules_title": "Was {name} ohne Nachfrage tun darf",
       "rules_intro": "Jede Regel hier stammt von einer Freigabe-Karte, die du mit „Immer erlauben“ beantwortet hast. Widerrufst du eine, fragt die nächste solche Aktion wieder.",
-      "rules_empty": "Noch nichts. {name} fragt vor jeder folgenreichen Aktion.",
+      "rules_empty": "Noch nichts. Rückfragen richten sich nach deinem gewählten Berechtigungsmodus.",
       "revoke": "Widerrufen",
       "revoked": "Widerrufen.",
       "revoke_failed": "Konnte nicht widerrufen.",
@@ -19,7 +19,7 @@
       "agent_rules_intro": "Eine Regel auf einem Agenten gilt nur für die Arbeit dieses Agenten.",
       "agent_rule_row": "{agent}: {rule}",
       "limits_title": "Fragt immer",
-      "limits_intro": "Keine Regel, keine Einstellung und keine Routine kann das aufheben.",
+      "limits_intro": "Diese riskanten Aktionen sind standardmäßig geschützt und erfordern je nach aktivem Berechtigungsmodus eine Freigabe.",
       "limit_money": "Geld bewegen: Zahlungen, Käufe, Überweisungen, Trades.",
       "limit_credentials": "Passwörter, Schlüssel und Tokens.",
       "limit_permanent_delete": "Endgültig löschen.",
@@ -222,6 +222,7 @@
     "state_on": "An",
     "state_off": "Aus",
     "state_paused": "Pausiert",
-    "manage_screen": "In Appshots ändern"
+    "manage_screen": "In Appshots ändern",
+    "models_local_only": "Die Modellausführung läuft lokal auf diesem Rechner. Verbundene Konten oder Kanäle kommunizieren weiterhin mit ihren externen Diensten."
   }
 }

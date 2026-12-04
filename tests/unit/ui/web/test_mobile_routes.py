@@ -306,3 +306,85 @@ def test_mobile_page_is_served_from_the_build(harness) -> None:
     assert page.status_code == 200 and "Phone" in page.text
     assert page.headers["cache-control"].startswith("no-store")
     assert harness.phone.get("/m").status_code == 200
+
+
+@pytest.mark.parametrize("header", ["X-Forwarded-For", "Forwarded", "CF-Connecting-IP"])
+def test_relayed_plain_http_from_private_peer_is_refused(harness, header: str) -> None:
+    code = harness.desktop.post("/api/mobile/pair/code").json()["code"]
+    resp = harness.phone.post(
+        "/api/mobile/pair/redeem",
+        json={"code": code, "name": "Relayed"},
+        headers={header: "203.0.113.10"},
+    )
+    assert resp.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://127.0.0.1/push",
+        "https://[::1]/push",
+        "https://10.0.0.1/push",
+        "https://192.168.1.1/push",
+        "https://169.254.169.254/latest/meta-data",
+        "https://224.0.0.1/push",
+        "https://240.0.0.1/push",
+        "https://localhost/push",
+        "https://printer.local/push",
+        "https://metadata.google.internal/push",
+    ],
+)
+def test_push_subscription_rejects_ssrf_targets(harness, endpoint: str) -> None:
+    token, _device = _pair(harness)
+    resp = harness.phone.put(
+        "/api/mobile/app/push/subscription",
+        json={"endpoint": endpoint, "keys": {"p256dh": "k" * 32, "auth": "a" * 16}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 422
+
+
+def test_push_subscription_rejects_hostname_resolving_to_private_ip(
+    harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket as sock_mod
+
+    token, _device = _pair(harness)
+    monkeypatch.setattr(
+        sock_mod,
+        "getaddrinfo",
+        lambda *_a, **_kw: [(sock_mod.AF_INET, sock_mod.SOCK_STREAM, 6, "", ("127.0.0.1", 443))],
+    )
+    resp = harness.phone.put(
+        "/api/mobile/app/push/subscription",
+        json={
+            "endpoint": "https://rebind.attacker.test/push",
+            "keys": {"p256dh": "k" * 32, "auth": "a" * 16},
+        },
+        headers=_auth(token),
+    )
+    assert resp.status_code == 422
+
+
+def test_push_subscription_allows_hostname_resolving_to_public_ip(
+    harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket as sock_mod
+
+    token, _device = _pair(harness)
+    monkeypatch.setattr(
+        sock_mod,
+        "getaddrinfo",
+        lambda *_a, **_kw: [
+            (sock_mod.AF_INET, sock_mod.SOCK_STREAM, 6, "", ("142.250.185.78", 443))
+        ],
+    )
+    resp = harness.phone.put(
+        "/api/mobile/app/push/subscription",
+        json={
+            "endpoint": "https://fcm.googleapis.com/fcm/send/abc",
+            "keys": {"p256dh": "k" * 32, "auth": "a" * 16},
+        },
+        headers=_auth(token),
+    )
+    assert resp.status_code == 200

@@ -17,7 +17,7 @@ const localeTree = (language: UiLanguage): LocaleTree => LOCALES[language] ?? ui
  */
 const SEARCH_GROUPS = [
   { id: "languages", keys: ["language", "languages_group_title"] },
-  { id: "app", keys: ["app_settings_group_title", "autostart", "appearance"] },
+  { id: "app", keys: ["app_settings_group_title", "autostart", "appearance", "licenses"] },
   { id: "wake-word", keys: ["wake_word"] },
   { id: "volume", keys: ["volume"] },
   { id: "audio-devices", keys: ["audio_devices"] },

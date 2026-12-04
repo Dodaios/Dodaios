@@ -9,6 +9,22 @@ interface SearchState {
   matches: AgentSearchMatch[];
 }
 
+/**
+ * Opt-in key for the semantic search model downloaded from huggingface.co.
+ * Off by default so nothing talks to huggingface.co until the user opts in;
+ * instant offline lexical search always runs with zero latency.
+ */
+export const SEMANTIC_SEARCH_OPT_IN_KEY = "dodaios.semanticSearch.enabled";
+
+export function isSemanticSearchOptedIn(): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(SEMANTIC_SEARCH_OPT_IN_KEY) === "true";
+  } catch {
+    // Storage unavailable (private mode or restricted WebView): stay offline.
+    return false;
+  }
+}
+
 export function useAgentSearch(query: string, documents: AgentSearchDocument[]) {
   const trimmed = query.trim();
   // Polling changes timestamps frequently, but only changed task text requires
@@ -18,7 +34,7 @@ export function useAgentSearch(query: string, documents: AgentSearchDocument[]) 
     const [currentQuery, currentDocuments] = JSON.parse(key) as [string, AgentSearchDocument[]];
     return lexicalAgentMatches(currentQuery, currentDocuments);
   }, [key]);
-  const semanticEnabled = needsSemanticSearch(trimmed, documents, lexical);
+  const semanticEnabled = isSemanticSearchOptedIn() && needsSemanticSearch(trimmed, documents, lexical);
   const worker = useRef<Worker | null>(null);
   const sequence = useRef(0);
   const [retry, setRetry] = useState(0);

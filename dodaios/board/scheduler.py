@@ -58,6 +58,7 @@ class BioScheduler:
         debounce_s: float | None = None,
         min_spacing_s: float | None = None,
         clock: Callable[[], datetime] | None = None,
+        enabled: bool | Callable[[], bool] = True,
     ) -> None:
         self._gen = generator
         self._bio_store = bio_store
@@ -67,11 +68,15 @@ class BioScheduler:
             self.MIN_SPACING_S if min_spacing_s is None else max(0.0, min_spacing_s)
         )
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._enabled = enabled
         self._subscribed = False
         self._closed = False
         self._pending: asyncio.Task[None] | None = None
         self._reasons: list[str] = []
         self._first_hook_at: datetime | None = None
+
+    def _is_enabled(self) -> bool:
+        return bool(self._enabled()) if callable(self._enabled) else bool(self._enabled)
 
     # --------------- Lifecycle ---------------
 
@@ -106,7 +111,7 @@ class BioScheduler:
 
     def notify(self, reason: str) -> None:
         """Records one meaningful board event. Call on the event loop."""
-        if self._closed:
+        if self._closed or not self._is_enabled():
             return
         if not self._reasons:
             self._first_hook_at = self._clock()
@@ -154,6 +159,12 @@ class BioScheduler:
             await asyncio.sleep(wait_s)
 
         reasons = self._drain()
+        if not self._is_enabled():
+            log.debug(
+                "BioScheduler: automatic bio generation disabled; skipping %s",
+                ", ".join(reasons),
+            )
+            return
         result = await self._gen.generate_bio(triggered_by=reasons[0])
         if result is None:
             log.info(

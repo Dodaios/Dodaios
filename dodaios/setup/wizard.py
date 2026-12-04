@@ -1087,8 +1087,8 @@ def step_dependency_check() -> None:
     else:
         _println(f"–  npm missing. {npm.install_hint}")
 
-    # 2. claude CLI — the canonical worker/critic backend since
-    #    BUG-023 + CRIT-1. Auto-install if missing AND npm is usable.
+    # 2. claude CLI — optional third-party worker/critic CLI. Never install a
+    #    global proprietary npm package without explicit user confirmation.
     claude = deps.check_claude_cli()
     if claude.present:
         _println(f"✓ claude {claude.version} ({claude.path})")
@@ -1096,13 +1096,19 @@ def step_dependency_check() -> None:
         _println("–  claude missing — npm must be available first. Install manually:")
         _println("   npm i -g @anthropic-ai/claude-code")
     else:
-        _println("–  claude CLI missing — installing via npm (non-destructive)...")
-        ok, claude_after = deps.install_claude_cli()
-        if ok:
-            _println(f"✓ claude {claude_after.version} installed ({claude_after.path})")
+        _println(
+            "–  claude CLI missing (optional third-party npm package: @anthropic-ai/claude-code)."
+        )
+        if _ask_yesno("Install @anthropic-ai/claude-code globally via npm?", default=False):
+            ok, claude_after = deps.install_claude_cli()
+            if ok:
+                claude = claude_after
+                _println(f"✓ claude {claude_after.version} installed ({claude_after.path})")
+            else:
+                _println(f"✗ Install failed: {claude_after.install_hint}")
+                _println("   Please install manually: npm i -g @anthropic-ai/claude-code")
         else:
-            _println(f"✗ Auto-install failed: {claude_after.install_hint}")
-            _println("   Please install manually: npm i -g @anthropic-ai/claude-code")
+            _println("   Skipped. You can install it later: npm i -g @anthropic-ai/claude-code")
 
     # 3. openclaw — explicitly optional now.
     openclaw = deps.check_openclaw()
@@ -1115,7 +1121,7 @@ def step_dependency_check() -> None:
     _println()
     # End-of-step summary so a human eyeballing the wizard knows what
     # state the worker path is in.
-    if claude.present or (not claude.present and npm.present):
+    if claude.present:
         _println(
             "Worker/critic path: claude CLI (OAuth via Claude Max) — "
             "preferred since Welle-4 + CRIT-1."
@@ -1227,12 +1233,14 @@ def step_finalize() -> None:
     from dodaios.setup.state import accept_terms, mark_onboarding_complete, mark_setup_complete
 
     _println(f"Terms of Use & Disclaimer (v{CURRENT_TERMS_VERSION}) — short version:")
-    _println('  • Free & open-source, provided "as is": no warranty, no liability.')
+    _println('  • Free & open-source, provided "as is". Liability is limited to the extent')
+    _println("    permitted by applicable law; mandatory statutory liability (intent, gross")
+    _println("    negligence, injury to life, body, or health) remains unaffected.")
     _println("  • You are responsible for your usage, your activation word (trademarks),")
     _println("    your API keys, and lawful microphone use.")
     _println("  • Stores working data on this host; remote and connected features send")
     _println("    data to their configured services.")
-    _println("  • Shipped Google and Slack sign-in clients use the project-run")
+    _println("  • Shipped Google, Slack, and Figma sign-in clients use the project-run")
     _println("    token.personaljarvis.ai OAuth service, hosted on Cloudflare. It receives")
     _println("    authorization codes, PKCE verifiers, client and redirect information,")
     _println("    and refresh tokens, and handles provider token responses. Slack's")
@@ -1245,11 +1253,10 @@ def step_finalize() -> None:
     accept_terms(CURRENT_TERMS_VERSION)
     _println()
 
-    # Default Yes per the maintainer mandate ("start at boot unless explicitly
-    # disabled"). Cross-platform via the autostart port (Windows .lnk / macOS
-    # LaunchAgent / Linux XDG .desktop); a headless host degrades to a logged
-    # no-op. English copy per the Output Language Policy.
-    autostart = _ask_yesno("Start Dodaios automatically at login?", default=True)
+    # Opt-in autostart (default=False). Cross-platform via the autostart port
+    # (Windows .lnk / macOS LaunchAgent / Linux XDG .desktop); a headless host
+    # degrades to a logged no-op. English copy per the Output Language Policy.
+    autostart = _ask_yesno("Start Dodaios automatically at login?", default=False)
     _apply_autostart_choice(autostart)
 
     # Record terms acceptance + onboarding completion so the desktop app's

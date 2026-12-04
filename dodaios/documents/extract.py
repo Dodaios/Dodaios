@@ -201,9 +201,9 @@ TEXT_EXTENSIONS: frozenset[str] = frozenset(
         # prose + notes
         ".txt", ".text", ".md", ".markdown", ".rst", ".org", ".adoc", ".tex",
         ".log", ".srt", ".vtt", ".sub",
-        # data + config
+        # data + config (`.env` deliberately excluded — carries credentials/secrets)
         ".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".toml", ".ini", ".cfg",
-        ".conf", ".properties", ".env", ".csv", ".tsv", ".tab", ".xml", ".plist",
+        ".conf", ".properties", ".csv", ".tsv", ".tab", ".xml", ".plist",
         # code
         ".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".rs",
         ".go", ".java", ".kt", ".kts", ".scala", ".swift", ".c", ".h", ".cc",
