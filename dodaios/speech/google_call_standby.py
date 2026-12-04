@@ -16,11 +16,13 @@ starts a fresh one, as before.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections.abc import Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -37,6 +39,50 @@ CHECK_EVERY_S = 300.0
 MAX_AGE_S = 6 * 3600.0
 #: How long a call waits for a client that is being made ready.
 _READY_WAIT_S = 45.0
+
+
+def _notes() -> Path:
+    """Where the folders of the clients held ready are noted, per app instance."""
+    from dodaios.core.config import DATA_DIR
+
+    return Path(DATA_DIR) / "google-call-ready.json"
+
+
+def _noted() -> dict[str, str]:
+    try:
+        data = json.loads(_notes().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def _note(workspace: Path, executable: str | None) -> None:
+    """Note (or with ``None`` strike off) a client's folder, for a hard end of the app."""
+    noted = _noted()
+    if executable is None:
+        noted.pop(str(workspace), None)
+    else:
+        noted[str(workspace)] = executable
+    path = _notes()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(".tmp")
+        part.write_text(json.dumps(noted), encoding="utf-8")
+        part.replace(path)
+    except OSError as exc:
+        log.info("Google call: the client held ready is not noted (%s)", exc)
+
+
+async def _forget_left_behind() -> None:
+    """Remove the clients an app ended hard left behind, with their conversations."""
+    from dodaios.live.antigravity_handoff import forget_left_behind
+
+    for workspace, executable in _noted().items():
+        try:
+            await forget_left_behind(executable, Path(workspace))
+        except Exception as exc:  # broad-except: one stuck folder must not stop the rest; logged
+            log.info("Google call: a client left behind stays (%s)", type(exc).__name__)
+        _note(Path(workspace), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +163,8 @@ class ReadyClient:
         self.client = VoiceClient(executable, harness=self.harness, call=terms.options,
                                   volume=1.0, audio=self.server)
         account = await self.client.start()
+        if self.client.workspace is not None:
+            _note(self.client.workspace, executable)
         if account != "eligible":
             log.info("Google call: no client held ready (%s)", account)
             return False
@@ -130,6 +178,8 @@ class ReadyClient:
         try:
             if self.client is not None:
                 await self.client.close(record)
+                if self.client.workspace is not None:
+                    _note(self.client.workspace, None)
             elif record is not None:
                 record(())
         finally:
@@ -210,6 +260,7 @@ class Standby:
 
     async def _keep(self, pipe: Any) -> None:
         delay = FIRST_S
+        swept = False
         while True:
             try:
                 await asyncio.wait_for(self._nudge.wait(), delay)
@@ -218,6 +269,12 @@ class Standby:
             except TimeoutError:
                 pass
             delay = CHECK_EVERY_S
+            if not swept:
+                swept = True
+                try:
+                    await _forget_left_behind()
+                except Exception as exc:  # broad-except: leftovers only cost space; logged
+                    log.info("Google call: clients left behind stay (%s)", type(exc).__name__)
             try:
                 await self._refresh(pipe)
             except Exception as exc:  # broad-except: a failed preparation only costs speed; logged

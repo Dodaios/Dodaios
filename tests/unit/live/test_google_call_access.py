@@ -1588,6 +1588,7 @@ async def test_the_tools_of_a_client_held_ready_close_in_the_task_that_opened_th
 
     class _Client:
         alive = True
+        workspace = None
 
         def __init__(self, *_a: Any, **_kw: Any) -> None:
             pass
@@ -1649,3 +1650,40 @@ async def test_a_client_taken_over_before_it_was_ready_is_connected_with_the_rin
     await google_subscription_call.run_subscription_call(pipe)
     assert pipe.rang == ["ring"]
     assert pipe.transitions.count("LISTENING") == 1
+
+
+async def test_a_client_left_behind_by_a_hard_end_is_removed_at_the_next_start(
+    monkeypatch, tmp_path,
+):
+    """A client held ready runs while nobody calls; an app ended hard takes it
+    along before it could clean up. Its conversation stayed in the person's client."""
+    from dodaios.live import antigravity_handoff, client_record
+    from dodaios.speech import google_call_standby
+
+    monkeypatch.setattr(google_call_standby, "_notes", lambda: tmp_path / "ready.json")
+    root = tmp_path / "dodaios-google-voice-abc"
+    workspace = root / "conversation"
+    workspace.mkdir(parents=True)
+    other = tmp_path / "somewhere" / "conversation"
+    other.mkdir(parents=True)
+    google_call_standby._note(workspace, "/usr/bin/agy")
+    google_call_standby._note(other, "/usr/bin/agy")
+    forgotten: list[tuple[str, str]] = []
+
+    async def conversation_in(path: Any) -> str:
+        return "conv-1" if path == workspace else "conv-2"
+
+    async def forget(executable: str, conversation: str, _env: Any) -> None:
+        forgotten.append((executable, conversation))
+
+    monkeypatch.setattr(client_record, "conversation_in", conversation_in)
+    monkeypatch.setattr(client_record, "forget", forget)
+    monkeypatch.setattr(antigravity_handoff, "_client_env", dict)
+
+    await google_call_standby._forget_left_behind()
+
+    assert forgotten == [("/usr/bin/agy", "conv-1")]
+    assert not root.exists()
+    # Only the app's own call folders are ever removed.
+    assert other.exists()
+    assert google_call_standby._noted() == {}
