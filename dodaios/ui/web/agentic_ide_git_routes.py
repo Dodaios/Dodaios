@@ -548,7 +548,9 @@ def github_repository_branches(
             "repo": clean,
             "default_branch": "",
             "branches": [],
-            "reason": str(exc),
+            "reason": _GITHUB_REASONS.get(
+                code, "Could not list branches for this GitHub repository."
+            ),
         }
     return {
         "connected": True,
