@@ -38,7 +38,7 @@ from pathlib import Path
 _SANDBOX = Path(tempfile.mkdtemp(prefix="appshot-smoke-"))
 os.environ.setdefault("JARVIS_DATA_DIR", str(_SANDBOX / "data"))
 _CONFIG = _SANDBOX / "jarvis.toml"
-_CONFIG.write_text("[screen_context]\nenabled = true\n", encoding="utf-8")
+_CONFIG.write_text("[screen_context]\nenabled = true\ndenylist = []\n", encoding="utf-8")
 os.environ.setdefault("JARVIS_CONFIG", str(_CONFIG))
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

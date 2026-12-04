@@ -59,14 +59,14 @@ def _chmod_private(path: Path) -> None:
 
 def _redact(text: str) -> str:
     try:
-        from dodaios.core.redact import redact_secrets
+        from dodaios.core.redact import safe_preview
     except ImportError:
         log.debug("claude_session_hook: dodaios not on sys.path; adding repo root for redaction")
         root = str(Path(__file__).resolve().parents[2])
         if root not in sys.path:
             sys.path.insert(0, root)
-        from dodaios.core.redact import redact_secrets
-    return redact_secrets(text)
+        from dodaios.core.redact import safe_preview
+    return safe_preview(text, max_chars=0)
 
 
 def record(pane_id: str, directory: Path, payload: dict) -> Path | None:

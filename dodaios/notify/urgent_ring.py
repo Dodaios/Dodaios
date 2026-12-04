@@ -130,7 +130,15 @@ def phone_ringer(service: Any) -> RingFn:
             return False
         opening = opening_for(event, _agent_name(service, event))
         try:
-            sid = await asyncio.to_thread(place_call, to=number, opening=opening, **config)
+            sid = await asyncio.to_thread(
+                place_call,
+                to=number,
+                opening=opening,
+                account_sid=config["account_sid"],
+                auth_token=config["auth_token"],
+                from_number=config["from_number"],
+                public_base_url=config["public_base_url"],
+            )
         except Exception:  # noqa: BLE001 — a call that cannot be placed leaves the card open
             log.warning("urgent call: the call could not be placed", exc_info=True)
             return False

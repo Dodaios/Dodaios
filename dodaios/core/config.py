@@ -1521,12 +1521,8 @@ class UIConfig(BaseModel):
     # Remembered "open with" choice for Outputs artifacts ("default", "browser" or an editor key);
     # empty = ask.
     preferred_opener: str = ""
-    # Automatic release check against GitHub Releases (GET /api/update/status);
-    # set False to opt out.
-    auto_check_updates: bool = True
-    # Opt-in remote favicon fetch for known chat link hosts (GET /api/link-icon). Off by default so
-    # rendering chat links never contacts third-party hosts without consent.
-    fetch_remote_link_icons: bool = False
+    auto_check_updates: bool = True  # Release check (GET /api/update/status); False opts out
+    fetch_remote_link_icons: bool = False  # Opt-in remote favicon fetch (GET /api/link-icon)
 
     @field_validator("orb_style", mode="before")
     @classmethod
@@ -1789,9 +1785,7 @@ class BoardBioConfig(BaseModel):
     """Profile generator knobs. No model default on purpose: ``board/bio_brain.py`` picks one."""
 
     model_config = {"extra": "allow"}
-
-    # Opt-in automatic Board bio generation; stays off until the user enables it.
-    enabled: bool = False
+    enabled: bool = False  # Opt-in automatic Board bio generation
     temperature: float = Field(default=0.85, ge=0.0, le=2.0)
     max_tokens: int = Field(default=400, ge=80, le=2000)
     override_provider: str | None = None
@@ -1809,7 +1803,6 @@ class VisionContextConfig(BaseModel):
     """``[vision]``: active-window hint on ``spawn_worker``. OFF (UIA lookup adds 200-400 ms)."""
 
     model_config = {"extra": "allow"}
-
     context_hint_on_spawn: bool = False
     timeout_s: float = 0.25  # mandate: 250 ms latency cap per spawn
 
@@ -1825,31 +1818,18 @@ class ScreenContextConfig(BaseModel):
     """``[screen_context]``: one on-request capture, never continuous (docs/screen-context.md)."""
 
     model_config = {"extra": "allow"}
-
     enabled: bool = True
-
-    #: App names or window-title fragments that are never captured at all.
-    #: Case-insensitive substring match on app name and title (survives version bumps).
-    #: Ships with common password managers and private-browsing window titles.
+    #: App names or window-title fragments never captured (case-insensitive substring match).
     denylist: list[str] = Field(default_factory=lambda: list(DEFAULT_SCREEN_CONTEXT_DENYLIST))
-
-    #: Extra ``"label:regex"`` redaction rules on top of the shipped set; the label shows in the
-    #: report.
+    #: Extra ``"label:regex"`` redaction rules on top of the shipped set.
     sensitive_patterns: list[str] = Field(default_factory=list)
-
     include_default_patterns: bool = True
-
     max_text_chars: int = 32_000
-
     #: Seconds an unconsumed capture stays in memory (also dropped on first use).
     ttl_s: float = 120.0
-
-    #: Seconds the deck previews the last picture (separate in-memory copy,
-    #: ``screen_context/last_frame.py``; served by ``GET /api/deck/frame``). 0 = off.
+    #: Seconds the deck previews the last picture (``GET /api/deck/frame``). 0 = off.
     deck_preview_s: float = 120.0
-
-    #: OCR for windows with no accessibility text; needs a local OCR engine (base install stays
-    #: torch-free, §3).
+    #: OCR for windows with no accessibility text; needs a local OCR engine (§3).
     ocr_enabled: bool = False
 
 

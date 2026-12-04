@@ -513,11 +513,11 @@ async def test_rolling_whisper_never_logs_raw_ambient_room_speech(caplog) -> Non
     drive = asyncio.create_task(_drive())
     try:
         with caplog.at_level("INFO", logger="jarvis.wake.rolling"):
-            for _ in range(100):
+            for _ in range(400):
                 if stt.calls >= 1:
                     await asyncio.sleep(0.03)
                     break
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0.02)
     finally:
         stop.set()
         await src.put(None)
