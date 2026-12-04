@@ -266,9 +266,14 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
         if not said.done():
             said.set_result(turns)
 
-    def stop_ringing() -> None:
-        if ringing is not None:
-            ringing.cancel()
+    async def stop_ringing() -> None:
+        nonlocal ringing
+        task, ringing = ringing, None
+        if task is not None:
+            task.cancel()
+            # Until its sound has stopped the speaker plays no other: the
+            # listening cue right after it was skipped.
+            await asyncio.gather(task, return_exceptions=True)
 
     async def report(state: str) -> None:
         nonlocal ready, reason, stale
@@ -286,7 +291,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
             # Until now the call stayed on "connecting": words spoken earlier
             # went nowhere. From here on they reach the client.
             ready = True
-            stop_ringing()
+            await stop_ringing()
             pipe._active_realtime_provider = PROVIDER
             pipe._active_realtime_model = "Gemini Live"
             pipe._voice_engine_transitioning = False
@@ -304,7 +309,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
                 "at": time.time(),
             }
 
-    turns = {"listening": pl.TurnTakingState.LISTENING,
+    turn_of = {"listening": pl.TurnTakingState.LISTENING,
              "thinking": pl.TurnTakingState.PROCESSING,
              "speaking": pl.TurnTakingState.JARVIS_SPEAKING}
 
@@ -317,13 +322,13 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
             # The app plays the answer: what it plays says when it speaks and
             # when that is over (``played``), not the client's row.
             return
-        await pipe._set_turn_state(turns[state])
+        await pipe._set_turn_state(turn_of[state])
 
     async def played(state: str) -> None:
         if ready and not pipe._hangup_event.is_set():
             # Played out while the thinking model still works: thinking.
-            await pipe._set_turn_state(turns["thinking" if state == "listening"
-                                             and row == "thinking" else state])
+            await pipe._set_turn_state(turn_of["thinking" if state == "listening"
+                                               and row == "thinking" else state])
 
     async def fresh(executable: str) -> None:
         nonlocal ringing
@@ -365,7 +370,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
                 await desk.renew()
             await fresh(executable)
         finally:
-            stop_ringing()
+            await stop_ringing()
             if desk is not None:
                 # The address stays until the client's process is gone, so its
                 # hang-up never meets a closed door.
@@ -406,7 +411,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
     finally:
         for task in (stop, lost, call):
             task.cancel()
-        stop_ringing()
+        await stop_ringing()
         if desk is not None:
             # Silence and a closed microphone at once, whatever the client still does.
             await desk.stop()
