@@ -11017,7 +11017,11 @@
       "banner_switch": "Kontext-Übergabe: {from} → {to}",
       "banner_fresh": "Frische Kontext-Übergabe → {to}",
       "banner_hint": "Deine nächste Nachricht übernimmt den Kontext dieses Threads.",
-      "continue_now": "Weiter"
+      "continue_now": "Weiter",
+      "chip_label": "Übergeben",
+      "chip_title": "Kontext dieses Threads an einen anderen Agenten oder ein anderes Modell übergeben",
+      "search_placeholder": "Agent oder Modell suchen…",
+      "no_connected": "Verbinde zuerst einen Coding-Agenten"
     }
   },
   "plan_review": {

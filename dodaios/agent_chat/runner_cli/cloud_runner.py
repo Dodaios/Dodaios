@@ -34,6 +34,7 @@ from dodaios.agent_chat.runner_cli.cloud import (
     cloud_session_url,
     resolve_codex_environment,
 )
+from dodaios.agent_chat.runner_cli.cloud_pty import run_pty_for_url, strip_terminal_noise
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.cloud_runner")
@@ -47,7 +48,6 @@ _POLL_LIMIT_S: Final[float] = 1800.0
 _DIFF_PREVIEW_CHARS: Final[int] = 12_000
 _WIN_ARGV_MAX_CHARS: Final[int] = 28_000
 
-_ANSI_RE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _CLAUDE_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:Session ID:\s*|claude\.ai/code/)([A-Za-z0-9_-]{8,})"
 )
@@ -73,8 +73,8 @@ _DEVIN_ID_RE: Final[re.Pattern[str]] = re.compile(
 
 
 def _strip_ansi(text: str) -> str:
-    """Remove ANSI terminal escape sequences from CLI output."""
-    return _ANSI_RE.sub("", text or "")
+    """Remove OSC, CSI and terminal escape sequences from CLI/PTY output."""
+    return strip_terminal_noise(text)
 
 
 def _safe_cwd(cwd: Path) -> Path:
@@ -347,9 +347,20 @@ async def _run_claude_cloud_turn(
         return "error", argv_err, None
 
     env = _rc._account_env("claude")
-    code, stdout, stderr, cancelled = await _run_subproc(
-        argv, cwd=work, env=env, stdin_text=stdin_text, cancel=getattr(handle, "cancel", None)
-    )
+    cancel = getattr(handle, "cancel", None)
+    if resume:
+        code, stdout, stderr, cancelled = await _run_subproc(
+            argv, cwd=work, env=env, stdin_text=stdin_text, cancel=cancel
+        )
+    else:
+        code, stdout, stderr, cancelled = await run_pty_for_url(
+            argv,
+            cwd=work,
+            env=env,
+            url_pattern=_CLAUDE_URL_RE,
+            cancel=cancel,
+            timeout_s=_EXEC_TIMEOUT_S,
+        )
     if cancelled:
         return "cancelled", None, resume
     sid, url, err = _parse_claude_cloud_output(stdout, stderr)
@@ -506,7 +517,7 @@ def _resolve_codex_env_or_error(
     cleaned = (cloud_env or "").strip()
     if cleaned:
         return cleaned, "", None
-    resolution = resolve_codex_environment(repo, work)
+    resolution = resolve_codex_environment(repo, work, auto_provision=True)
     if resolution.env_id:
         return resolution.env_id, resolution.label, None
     if resolution.caas_only:
