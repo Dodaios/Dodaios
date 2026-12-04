@@ -324,6 +324,12 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
     make = code_builder.make_worktree if host == "github" else make_local_worktree
     made = await asyncio.to_thread(make, project.folder, branch, base)
     store.save_run(run, created=True, **made)
+    if proposal.dedupe.startswith("investigation:"):
+        base_ref = f"refs/remotes/origin/{base}" if host == "github" else f"refs/heads/{base}"
+        if store.revisit_if_stale(proposal, made["base_sha"], base_ref):
+            await cleanup(deps, run, force=True, remote=False)
+            store.save_run(run, state="stopped", stage="done")
+            return ""
     _note(deps, run, "stage", deps.say("journal.worktree", branch=branch))
     tests = list(getattr(brief, "test_commands", []) or [])
     prompt = compose_prompt(
@@ -360,6 +366,8 @@ async def _execute(
     brief = await asyncio.to_thread(deps.brief, project.folder, project.repo)
     if not session_id or not deps.thread.known(session_id):
         turn_id = await _start(deps, run, proposal, project, brief)
+        if not turn_id:
+            return  # the base moved; the investigation resumed before any agent turn
         session_id = str(run.data["session_id"])
         first = ""
     else:

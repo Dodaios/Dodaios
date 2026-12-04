@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "Ideas y desarrollo",
     "subtitle": "Lo que {name} propone y construye en tus proyectos de código. Aquí decides qué puede ejecutarse y qué se fusiona.",
-    "loading": "Cargando Folio",
+    "loading": "Cargando Ideas y desarrollo",
     "error": {
-      "unavailable": "Folio todavía no funciona en esta aplicación. Reinicia la aplicación. Si este mensaje sigue, el registro de la aplicación dice por qué.",
-      "load": "No se pudo cargar Folio ({detail}). Comprueba que la aplicación está en marcha y vuelve a intentarlo.",
+      "unavailable": "Ideas y desarrollo todavía no funciona en esta aplicación. Reinicia la aplicación. Si este mensaje sigue, el registro de la aplicación dice por qué.",
+      "load": "No se pudo cargar Ideas y desarrollo ({detail}). Comprueba que la aplicación está en marcha y vuelve a intentarlo.",
       "retry": "Reintentar"
     },
     "status": {
@@ -289,7 +289,7 @@
       "watching": "Vigilando tus proyectos",
       "paused": "En pausa",
       "open_pr": "Abrir en GitHub",
-      "status_title": "Lo último que hizo Folio",
+      "status_title": "Lo último que hizo Ideas y desarrollo",
       "pr": {
         "draft": "borrador",
         "open": "abierto",
@@ -401,6 +401,23 @@
         "merged": "fusionadas: {n}"
       },
       "rest": "En reposo desde el {since}: sus últimas {n} propuestas fueron declinadas o descartadas (declinadas: {declined}, descartadas: {discarded}). Hasta el {until} {name} no empieza ninguna de sus propuestas por su cuenta. Aun así puedes aprobarlas."
+    },
+    "research": {
+      "scope": "Delimitando la pregunta",
+      "title": "Investigaciones",
+      "inspect": "Revisando el proyecto",
+      "sources": "Leyendo fuentes",
+      "compare": "Comparando enfoques",
+      "verify": "Verificando las pruebas",
+      "ready": "En espera de desarrollo",
+      "building": "Seguimiento del desarrollo",
+      "closed": "Investigación cerrada",
+      "measured": "Impacto medido",
+      "unknown": "Pruebas insuficientes",
+      "references": "Pruebas",
+      "unread": "Fuentes que no se pudieron leer",
+      "capacity": "La investigación espera recursos libres.",
+      "retry": "La investigación se reintentará más tarde."
     }
   }
 }

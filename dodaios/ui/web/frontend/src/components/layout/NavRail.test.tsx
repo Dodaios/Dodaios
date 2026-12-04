@@ -159,7 +159,7 @@ describe("NavRail", () => {
       "sidebar-shortcut-appshots",
     ]);
     const folio = screen.getByTestId("sidebar-shortcut-folio");
-    expect(folio.getAttribute("aria-label")).toBe("Folio");
+    expect(folio.getAttribute("aria-label")).toBe("Ideas & Implementation");
     // Its own glyph, drawn like the others on the rail.
     expect(folio.querySelector("svg")?.getAttribute("data-icon")).toBe("FolioIcon");
     expect(folio.className).toBe(screen.getByTestId("sidebar-shortcut-plugins").className);

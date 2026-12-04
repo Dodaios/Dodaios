@@ -42,6 +42,8 @@ export function sampleProject(overrides: Partial<FolioProject> = {}): FolioProje
 export function readingOverview(): FolioOverview {
   return {
     paused: false,
+    investigations: [],
+    research_wait: "",
     first_visit: true,
     syncing: true,
     status: { at_ms: 0, note: "", running: "", seat: "" },
@@ -72,6 +74,8 @@ export function firstVisitOverview(): FolioOverview {
     });
   return {
     paused: false,
+    investigations: [],
+    research_wait: "",
     first_visit: true,
     syncing: false,
     status: { at_ms: 0, note: "", running: "", seat: "" },
@@ -554,6 +558,8 @@ function goals(now: number): FolioGoal[] {
 export function workingOverview(now = Date.now()): FolioOverview {
   return {
     paused: false,
+    investigations: [],
+    research_wait: "",
     first_visit: false,
     syncing: false,
     status: { at_ms: now - 12 * MIN, note: "", running: "Search finds notes with accents", seat: "pilot" },
