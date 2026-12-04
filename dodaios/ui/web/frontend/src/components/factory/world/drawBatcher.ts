@@ -13,11 +13,12 @@ import { applyIndustrialSurfaceShader } from "../shaders/industrialPbrPatch";
  * Runtime Static & Skinned Rigid-Body Draw-Call Batcher.
  *
  * Probes transforms and material signatures at `t = 0.0` and `t = 4.7`:
- * 1. Packs static & rigid opaque untextured PBR materials into a 128-slot PBR atlas,
- *    and static opaque HDR emissive/lamp materials into a 64-slot linear HDR atlas.
- * 2. Merges static `Mesh` & static `InstancedMesh` geometry into frustum-culled batches,
- *    applying watertight Rossignac-Borrel vertex clustering on repeated background kit
- *    `InstancedMesh`es (`count >= 4`) to stay cleanly under triangle budgets.
+ * 1. Packs static & rigid opaque untextured PBR materials into a 128-slot PBR atlas
+ *    with `vertexColors: true` (preserving Blender-baked `COLOR_0` Vertex AO and
+ *    per-vertex terrain tinting without extra draw calls), and static opaque HDR
+ *    emissive/lamp materials into a 64-slot linear HDR atlas.
+ * 2. Merges static `Mesh` & static `InstancedMesh` geometry verbatim (zero runtime
+ *    decimation or vertex quantization) into low-draw-call batches.
  * 3. Consolidates animated rigid-body meshes across all 10 workshops into WebGL2
  *    `SkinnedMesh` batches driven by lightweight bone syncing (`syncDynamic()`).
  */
@@ -32,7 +33,6 @@ export interface StaticBatchResult {
 const EPS = 1e-4;
 const ATLAS_SLOTS = 128;
 const EMISSIVE_SLOTS = 64;
-const MASS_INST_COUNT = 4;
 const _mA = new Matrix4();
 const _mB = new Matrix4();
 const _inv = new Matrix4();
@@ -59,7 +59,8 @@ class StaticPbrAtlas {
     this.material = applyIndustrialSurfaceShader(
       new MeshStandardMaterial({
         name: "M_StaticBatchAtlas", color: 0xffffff, map: this.colorMap,
-        roughness: 1, metalness: 1, roughnessMap: this.mrMap, metalnessMap: this.mrMap, envMapIntensity: 0.95,
+        roughness: 1, metalness: 1, roughnessMap: this.mrMap, metalnessMap: this.mrMap,
+        vertexColors: true, envMapIntensity: 0.95,
       }),
     );
   }
@@ -146,7 +147,7 @@ function arrMatch(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
 }
 
 function matSig(mat: Material): string {
-  const base = `${mat.type}|${mat.side}|${mat.transparent ? 1 : 0}|${mat.depthWrite ? 1 : 0}|${mat.toneMapped ? 1 : 0}|${Math.round(mat.opacity * 100)}`;
+  const base = `${mat.type}|${mat.side}|${mat.transparent ? 1 : 0}|${mat.depthWrite ? 1 : 0}|${mat.toneMapped ? 1 : 0}|${mat.vertexColors ? 1 : 0}|${Math.round(mat.opacity * 100)}`;
   if (mat instanceof MeshStandardMaterial) {
     return `${base}|${mat.color.getHexString()}|${mat.emissive.getHexString()}|${Math.round(mat.emissiveIntensity * 100)}|${Math.round(mat.roughness * 100)}|${Math.round(mat.metalness * 100)}|${mat.map?.uuid ?? ""}|${mat.bumpMap?.uuid ?? ""}|${mat.roughnessMap?.uuid ?? ""}`;
   }
@@ -155,7 +156,7 @@ function matSig(mat: Material): string {
 }
 
 function isAtlasEligible(mat: Material): mat is MeshStandardMaterial {
-  if (!(mat instanceof MeshStandardMaterial) || mat.transparent || mat.opacity < 1 || mat.side !== FrontSide || mat.vertexColors) return false;
+  if (!(mat instanceof MeshStandardMaterial) || mat.transparent || mat.opacity < 1 || mat.side !== FrontSide) return false;
   if (mat.map || mat.normalMap || mat.bumpMap || mat.roughnessMap || mat.metalnessMap || mat.emissiveMap || mat.alphaMap) return false;
   return mat.emissiveIntensity <= 0.001 || (mat.emissive.r + mat.emissive.g + mat.emissive.b) <= 0.001;
 }
@@ -177,75 +178,13 @@ function isCandidate(obj: Object3D, ex: ReadonlySet<Object3D>): obj is Mesh {
   if (obj instanceof InstancedMesh && (obj.instanceColor || obj.count <= 0)) return false;
   if (Array.isArray(obj.material) || !obj.material) return false;
   const mat = obj.material;
-  if (mat instanceof ShaderMaterial || mat.vertexColors) return false;
+  if (mat instanceof ShaderMaterial) return false;
   const map = (mat as Material & { map?: unknown }).map;
   if (map instanceof CanvasTexture && map.wrapS !== RepeatWrapping) return false;
   if (mat.transparent) {
     if (mat.depthWrite || obj.renderOrder < 4 || !(mat instanceof MeshStandardMaterial) || mat.map || mat.normalMap || mat.bumpMap) return false;
   } else if (mat.opacity < 1 || obj.renderOrder !== 0) return false;
   return (obj.geometry.getAttribute("position")?.count ?? 0) > 0;
-}
-
-/** Watertight Rossignac-Borrel vertex clustering preserving palette UV seams. */
-function simplifyCluster(src: BufferGeometry): BufferGeometry {
-  const plain = src.index ? src.toNonIndexed() : src.clone();
-  plain.computeBoundingBox();
-  const bb = plain.boundingBox;
-  const pos = plain.getAttribute("position") as BufferAttribute | undefined;
-  if (!bb || !pos || pos.count < 60) return plain;
-  const span = Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z);
-  const q = span < 1.2 ? Math.max(0.085, span * 0.175) : Math.max(0.16, Math.min(0.34, span * 0.034));
-  if (!plain.getAttribute("normal")) plain.computeVertexNormals();
-  const norm = plain.getAttribute("normal") as BufferAttribute;
-  const uv = plain.getAttribute("uv") as BufferAttribute | undefined;
-
-  const cellKey = new Int32Array(pos.count);
-  const map = new Map<string, number>();
-  const sx: number[] = [], sy: number[] = [], sz: number[] = [];
-  const snx: number[] = [], sny: number[] = [], snz: number[] = [];
-  const su: number[] = [], sv: number[] = [], cnt: number[] = [];
-
-  for (let i = 0; i < pos.count; i += 1) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const u = uv ? uv.getX(i) : 0, v = uv ? uv.getY(i) : 0;
-    const key = `${Math.floor(x / q)}:${Math.floor(y / q)}:${Math.floor(z / q)}:${Math.round(u * 64)}`;
-    let id = map.get(key);
-    if (id === undefined) {
-      id = sx.length;
-      map.set(key, id);
-      sx.push(0); sy.push(0); sz.push(0); snx.push(0); sny.push(0); snz.push(0); su.push(0); sv.push(0); cnt.push(0);
-    }
-    cellKey[i] = id;
-    sx[id] += x; sy[id] += y; sz[id] += z;
-    snx[id] += norm.getX(i); sny[id] += norm.getY(i); snz[id] += norm.getZ(i);
-    su[id] += u; sv[id] += v; cnt[id] += 1;
-  }
-
-  for (let id = 0; id < sx.length; id += 1) {
-    const inv = 1 / cnt[id];
-    sx[id] *= inv; sy[id] *= inv; sz[id] *= inv;
-    su[id] *= inv; sv[id] *= inv;
-    const nl = Math.hypot(snx[id], sny[id], snz[id]) || 1;
-    snx[id] /= nl; sny[id] /= nl; snz[id] /= nl;
-  }
-
-  const outP: number[] = [], outN: number[] = [], outU: number[] = [];
-  for (let t = 0; t + 2 < pos.count; t += 3) {
-    const a = cellKey[t], b = cellKey[t + 1], c = cellKey[t + 2];
-    if (a === b || b === c || a === c) continue;
-    for (const id of [a, b, c]) {
-      outP.push(sx[id], sy[id], sz[id]);
-      outN.push(snx[id], sny[id], snz[id]);
-      outU.push(su[id], sv[id]);
-    }
-  }
-  plain.dispose();
-  if (outP.length < 9) return src.index ? src.toNonIndexed() : src.clone();
-  const res = new BufferGeometry();
-  res.setAttribute("position", new Float32BufferAttribute(outP, 3));
-  res.setAttribute("normal", new Float32BufferAttribute(outN, 3));
-  res.setAttribute("uv", new Float32BufferAttribute(outU, 2));
-  return res;
 }
 
 function copyAttr(attr: BufferAttribute, itemSize: number, flip: boolean): Float32BufferAttribute {
@@ -267,7 +206,13 @@ function copyAttr(attr: BufferAttribute, itemSize: number, flip: boolean): Float
   return new Float32BufferAttribute(out, itemSize);
 }
 
-function bakeGeo(src: BufferGeometry, matrix: Matrix4, atlasU: number | null, boneIdx: number | null): BufferGeometry | null {
+function bakeGeo(
+  src: BufferGeometry,
+  matrix: Matrix4,
+  atlasU: number | null,
+  boneIdx: number | null,
+  preserveVertexColors: boolean,
+): BufferGeometry | null {
   const det = matrix.determinant();
   if (Math.abs(det) < 1e-9) return null;
   const plain = src.index ? src.toNonIndexed() : src.clone();
@@ -278,6 +223,7 @@ function bakeGeo(src: BufferGeometry, matrix: Matrix4, atlasU: number | null, bo
   if (!pos || !norm || pos.count === 0) { plain.dispose(); return null; }
   const flip = det < 0;
   const uv = plain.getAttribute("uv") as BufferAttribute | undefined;
+  const col = preserveVertexColors ? (plain.getAttribute("color") as BufferAttribute | undefined) : undefined;
   const geo = new BufferGeometry();
   geo.setAttribute("position", copyAttr(pos, 3, flip));
   geo.setAttribute("normal", copyAttr(norm, 3, flip));
@@ -287,6 +233,13 @@ function bakeGeo(src: BufferGeometry, matrix: Matrix4, atlasU: number | null, bo
     geo.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
   } else {
     geo.setAttribute("uv", uv ? copyAttr(uv, 2, flip) : new Float32BufferAttribute(new Float32Array(pos.count * 2), 2));
+  }
+  if (col && col.count === pos.count) {
+    geo.setAttribute("color", copyAttr(col, 3, flip));
+  } else {
+    const ones = new Float32Array(pos.count * 3);
+    ones.fill(1);
+    geo.setAttribute("color", new Float32BufferAttribute(ones, 3));
   }
   if (boneIdx !== null) {
     const si = new Uint16Array(pos.count * 4);
@@ -300,7 +253,7 @@ function bakeGeo(src: BufferGeometry, matrix: Matrix4, atlasU: number | null, bo
 }
 
 interface Snap { m0: Float32Array; im0: Float32Array | null; sig0: string; ancM0: Map<Object3D, Float32Array> }
-interface StaticBucket { mat: Material; renderOrder: number; label: string; geos: BufferGeometry[]; srcs: Set<Mesh>; simplified: boolean }
+interface StaticBucket { mat: Material; renderOrder: number; label: string; geos: BufferGeometry[]; srcs: Set<Mesh> }
 interface SkinnedBucket { mat: Material; renderOrder: number; label: string; boneMap: Map<Object3D, number>; roots: Object3D[]; geos: BufferGeometry[]; srcs: Set<Mesh> }
 
 export function batchStaticSceneMeshes(
@@ -341,6 +294,12 @@ export function batchStaticSceneMeshes(
     return { key: `ref:${mesh.renderOrder}:${mat.uuid}`, mat, atlasU: null, label: mat.name || mat.uuid.slice(0, 8) };
   };
 
+  const sectorOf = (obj: Object3D): string => {
+    let top: Object3D = obj;
+    while (top.parent && top.parent !== scene) top = top.parent;
+    return top.name.startsWith("workshop_") ? top.name : "shared";
+  };
+
   for (const [mesh, s] of snaps) {
     if (!isVis(mesh)) continue;
     const mat = mesh.material as Material;
@@ -351,23 +310,20 @@ export function batchStaticSceneMeshes(
 
     if (!worldMoved) {
       const info = classify(mesh, mat, stable);
-      let b = staticBuckets.get(info.key);
-      if (!b) { b = { mat: info.mat, renderOrder: mesh.renderOrder, label: info.label, geos: [], srcs: new Set(), simplified: false }; staticBuckets.set(info.key, b); }
+      const bKey = mat.name === "M_FactoryPbrPalette" ? `${info.key}@${sectorOf(mesh)}` : info.key;
+      let b = staticBuckets.get(bKey);
+      if (!b) { b = { mat: info.mat, renderOrder: mesh.renderOrder, label: info.label, geos: [], srcs: new Set() }; staticBuckets.set(bKey, b); }
       if (mesh instanceof InstancedMesh) {
-        const baseGeo = mesh.count >= MASS_INST_COUNT ? simplifyCluster(mesh.geometry) : null;
-        if (baseGeo) b.simplified = true;
-        const srcGeo = baseGeo ?? mesh.geometry;
         for (let i = 0; i < mesh.count; i += 1) {
           mesh.getMatrixAt(i, _mA);
           _mB.multiplyMatrices(mesh.matrixWorld, _mA);
-          const geo = bakeGeo(srcGeo, _mB, info.atlasU, null);
+          const geo = bakeGeo(mesh.geometry, _mB, info.atlasU, null, mat.vertexColors);
           if (!geo) continue;
           b.geos.push(geo);
           b.srcs.add(mesh);
         }
-        baseGeo?.dispose();
       } else {
-        const geo = bakeGeo(mesh.geometry, mesh.matrixWorld, info.atlasU, null);
+        const geo = bakeGeo(mesh.geometry, mesh.matrixWorld, info.atlasU, null, mat.vertexColors);
         if (!geo) continue;
         b.geos.push(geo);
         b.srcs.add(mesh);
@@ -398,11 +354,11 @@ export function batchStaticSceneMeshes(
       for (let i = 0; i < mesh.count; i += 1) {
         mesh.getMatrixAt(i, _mA);
         _mA.premultiply(_mB);
-        const geo = bakeGeo(mesh.geometry, _mA, info.atlasU, boneIdx);
+        const geo = bakeGeo(mesh.geometry, _mA, info.atlasU, boneIdx, mat.vertexColors);
         if (geo) { sb.geos.push(geo); sb.srcs.add(mesh); }
       }
     } else {
-      const geo = bakeGeo(mesh.geometry, _mB, info.atlasU, boneIdx);
+      const geo = bakeGeo(mesh.geometry, _mB, info.atlasU, boneIdx, mat.vertexColors);
       if (geo) { sb.geos.push(geo); sb.srcs.add(mesh); }
     }
   }
@@ -416,7 +372,7 @@ export function batchStaticSceneMeshes(
   let mergedDrawCalls = 0;
 
   for (const b of staticBuckets.values()) {
-    if ((b.srcs.size < 2 && !b.simplified) || b.geos.length === 0) {
+    if (b.srcs.size < 2 || b.geos.length === 0) {
       for (const g of b.geos) g.dispose();
       continue;
     }

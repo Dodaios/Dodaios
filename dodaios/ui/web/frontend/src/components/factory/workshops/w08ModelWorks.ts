@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, Box3, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color,
+  AdditiveBlending, Box3, BoxGeometry, BufferGeometry, CanvasTexture, Color,
   CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
   PlaneGeometry, PointLight, Quaternion, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector3,
   type Material, type Object3D,
@@ -12,6 +12,7 @@ import type { GlbKit } from "../world/glbKit";
 import { loadModel } from "../world/models";
 import { siteToWorld, type WorkshopSite } from "../world/topology";
 import type { WorkshopModule, WorkshopUpdateContext } from "./types";
+import { extractTriangleSubset } from "./workshopHelpers";
 
 const TURNTABLE_POS = new Vector3(0, 0, 0.2);
 const TURNTABLE_ROT_Y = -1.78;
@@ -61,29 +62,7 @@ function createPinpointGlintTexture(): CanvasTexture | null {
 }
 
 function buildSplitGeo(src: BufferGeometry, triIndices: readonly number[], pivot: Vector3): BufferGeometry {
-  const pos = src.getAttribute("position");
-  const norm = src.getAttribute("normal");
-  const uv = src.getAttribute("uv");
-  const count = triIndices.length;
-  const positions = new Float32Array(count * 3);
-  const normals = norm ? new Float32Array(count * 3) : null;
-  const uvs = uv ? new Float32Array(count * 2) : null;
-  for (let i = 0; i < count; i += 1) {
-    const idx = triIndices[i];
-    positions[i * 3] = pos.getX(idx) - pivot.x;
-    positions[i * 3 + 1] = pos.getY(idx) - pivot.y;
-    positions[i * 3 + 2] = pos.getZ(idx) - pivot.z;
-    if (normals && norm) { normals[i * 3] = norm.getX(idx); normals[i * 3 + 1] = norm.getY(idx); normals[i * 3 + 2] = norm.getZ(idx); }
-    if (uvs && uv) { uvs[i * 2] = uv.getX(idx); uvs[i * 2 + 1] = uv.getY(idx); }
-  }
-  const out = new BufferGeometry();
-  out.setAttribute("position", new BufferAttribute(positions, 3));
-  if (normals) out.setAttribute("normal", new BufferAttribute(normals, 3));
-  else out.computeVertexNormals();
-  if (uvs) out.setAttribute("uv", new BufferAttribute(uvs, 2));
-  out.computeBoundingBox();
-  out.computeBoundingSphere();
-  return out;
+  return extractTriangleSubset(src, triIndices, pivot.x, pivot.y, pivot.z);
 }
 
 function partitionMeshByCentroid(

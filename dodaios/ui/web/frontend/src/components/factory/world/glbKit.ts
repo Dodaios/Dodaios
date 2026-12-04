@@ -2,7 +2,7 @@ import {
   CanvasTexture, Color, DataTexture, Float32BufferAttribute, Group, InstancedMesh,
   LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshStandardMaterial, NearestFilter,
   NoColorSpace, RepeatWrapping, RGBAFormat, SRGBColorSpace, UnsignedByteType,
-  type BufferGeometry, type Material,
+  type BufferAttribute, type BufferGeometry, type Material,
 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -110,7 +110,13 @@ export type GlbAssetKey = keyof typeof GLB_ASSET_URLS;
 export const GLB_ASSET_KEYS: readonly GlbAssetKey[] = Object.keys(GLB_ASSET_URLS) as GlbAssetKey[];
 
 interface BrushedMetalMaps { bumpMap: CanvasTexture; roughnessMap: CanvasTexture }
-interface MetalFinishSpec { readonly envMapIntensity: number; readonly bumpScale: number }
+interface MetalFinishSpec {
+  readonly envMapIntensity: number;
+  readonly bumpScale: number;
+  readonly colorHex?: string;
+  readonly roughness?: number;
+  readonly metalness?: number;
+}
 interface ExtractedSubMesh {
   readonly name: string;
   readonly geometry: BufferGeometry;
@@ -140,14 +146,14 @@ const IDENTITY_ELEMENTS = new Matrix4().elements;
 const PALETTE_SLOTS = 64;
 
 const METAL_FINISH_SPECS: Readonly<Record<string, MetalFinishSpec>> = {
-  M_OiledIron: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.012 },
-  M_DarkSteel: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.01 },
-  M_PatinatedBrass: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.009 },
-  M_AgedBronze: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.011 },
-  M_PolishedCopper: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.007 },
-  M_PolishedBrass: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.006 },
+  M_OiledIron: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.012, colorHex: "#1d2128", roughness: 0.46, metalness: 0.80 },
+  M_DarkSteel: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.01, colorHex: "#2a303a", roughness: 0.40, metalness: 0.84 },
+  M_PatinatedBrass: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.009, colorHex: "#8e6c38", roughness: 0.38, metalness: 0.86 },
+  M_AgedBronze: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.011, colorHex: "#5f4627", roughness: 0.46, metalness: 0.82 },
+  M_PolishedCopper: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.007, colorHex: "#9e5530", roughness: 0.30, metalness: 0.88 },
+  M_PolishedBrass: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.006, colorHex: "#b28a46", roughness: 0.28, metalness: 0.90 },
   M_MachinedSteel: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.008 },
-  M_VerdigrisBronze: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.012 },
+  M_VerdigrisBronze: { envMapIntensity: ENV_INTENSITY_CLAMP, bumpScale: 0.012, colorHex: "#325d56", roughness: 0.48, metalness: 0.68 },
 };
 
 const GLAZED_CERAMIC_NAMES = new Set<string>([
@@ -222,6 +228,7 @@ class SharedPbrPalette {
         metalness: 1.0,
         roughnessMap: this.mrMap,
         metalnessMap: this.mrMap,
+        vertexColors: true,
         envMapIntensity: ENV_INTENSITY_CLAMP,
       }),
     );
@@ -321,6 +328,9 @@ function enhanceMaterial(material: Material, maps: BrushedMetalMaps | null): boo
   if (material instanceof MeshStandardMaterial) {
     const metalSpec = METAL_FINISH_SPECS[name];
     if (metalSpec) {
+      if (metalSpec.colorHex !== undefined) material.color.set(metalSpec.colorHex);
+      if (metalSpec.roughness !== undefined) material.roughness = metalSpec.roughness;
+      if (metalSpec.metalness !== undefined) material.metalness = metalSpec.metalness;
       material.envMapIntensity = metalSpec.envMapIntensity;
       if (maps) {
         if (!material.roughnessMap) material.roughnessMap = maps.roughnessMap;
@@ -331,6 +341,11 @@ function enhanceMaterial(material: Material, maps: BrushedMetalMaps | null): boo
       }
       material.needsUpdate = true;
     } else if (GLAZED_CERAMIC_NAMES.has(name)) {
+      if (name === "M_TurquoiseCeramic") {
+        material.color.set("#1fa89e");
+        material.roughness = 0.20;
+        material.metalness = 0.08;
+      }
       material.envMapIntensity = ENV_INTENSITY_CLAMP;
       material.needsUpdate = true;
     } else {
@@ -390,8 +405,9 @@ function normalizeMeshGeometry(source: BufferGeometry, matrix: Matrix4, paletteU
   if (!isIdentityMatrix(matrix)) geo.applyMatrix4(matrix);
   if (!geo.getAttribute("normal")) geo.computeVertexNormals();
 
+  const srcColor = geo.getAttribute("color") as BufferAttribute | undefined;
   for (const attr of Object.keys(geo.attributes)) {
-    if (attr !== "position" && attr !== "normal" && attr !== "uv") geo.deleteAttribute(attr);
+    if (attr !== "position" && attr !== "normal" && attr !== "uv" && attr !== "color") geo.deleteAttribute(attr);
   }
 
   const count = geo.getAttribute("position")?.count ?? 0;
@@ -405,6 +421,20 @@ function normalizeMeshGeometry(source: BufferGeometry, matrix: Matrix4, paletteU
   } else if (!geo.getAttribute("uv")) {
     geo.setAttribute("uv", new Float32BufferAttribute(new Float32Array(count * 2), 2));
   }
+
+  // Always emit normalized Float32 RGB vertex color (preserving Blender-baked COLOR_0 AO or defaulting to white).
+  const colors = new Float32Array(count * 3);
+  if (srcColor && srcColor.count === count) {
+    for (let i = 0; i < count; i += 1) {
+      const b = i * 3;
+      colors[b] = srcColor.getX(i);
+      colors[b + 1] = srcColor.getY(i);
+      colors[b + 2] = srcColor.getZ(i);
+    }
+  } else {
+    colors.fill(1);
+  }
+  geo.setAttribute("color", new Float32BufferAttribute(colors, 3));
   geo.morphAttributes = {};
   return geo;
 }

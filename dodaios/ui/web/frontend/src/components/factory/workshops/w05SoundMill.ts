@@ -338,14 +338,15 @@ export function buildW05SoundMill(
   };
 
   // Core industrial PBR materials matching STYLE_BIBLE.md (restrained envMap/emissive for zero blowout)
-  const ironMat = trackMat(new MeshStandardMaterial({ color: "#1c2026", metalness: 0.78, roughness: 0.62, envMapIntensity: 0.85 }));
-  const deckIronMat = trackMat(new MeshStandardMaterial({ color: "#1a1e24", metalness: 0.72, roughness: 0.68, envMapIntensity: 0.78 }));
-  const darkSteelMat = trackMat(new MeshStandardMaterial({ color: "#161a20", metalness: 0.84, roughness: 0.44, envMapIntensity: 0.9 }));
+  const ironMat = trackMat(new MeshStandardMaterial({ color: "#1c2026", metalness: 0.78, roughness: 0.56, envMapIntensity: 0.85 }));
+  const deckIronMat = trackMat(new MeshStandardMaterial({ color: "#1a1e24", metalness: 0.72, roughness: 0.66, envMapIntensity: 0.78 }));
+  const darkSteelMat = trackMat(new MeshStandardMaterial({ color: "#161a20", metalness: 0.84, roughness: 0.44, envMapIntensity: 0.88 }));
   const wornRailMat = trackMat(new MeshStandardMaterial({ color: "#454c56", metalness: 0.88, roughness: 0.30, envMapIntensity: 0.95 }));
-  const brassMat = trackMat(new MeshStandardMaterial({ color: "#aa7e36", metalness: 0.86, roughness: 0.36, envMapIntensity: 0.95 }));
-  const bronzeMat = trackMat(new MeshStandardMaterial({ color: "#745228", metalness: 0.84, roughness: 0.44, envMapIntensity: 0.92 }));
-  const copperMat = trackMat(new MeshStandardMaterial({ color: "#c9723c", metalness: 0.90, roughness: 0.26, envMapIntensity: 1.05 }));
-  const tealMat = trackMat(new MeshStandardMaterial({ color: "#23aba0", metalness: 0.1, roughness: 0.20, envMapIntensity: 0.95 }));
+  const brassMat = trackMat(new MeshStandardMaterial({ color: "#8e6c38", metalness: 0.86, roughness: 0.38, envMapIntensity: 0.90 }));
+  const bronzeMat = trackMat(new MeshStandardMaterial({ color: "#5f4627", metalness: 0.82, roughness: 0.46, envMapIntensity: 0.86 }));
+  const railBronzeMat = trackMat(new MeshStandardMaterial({ color: "#5a4224", metalness: 0.80, roughness: 0.48, envMapIntensity: 0.78 }));
+  const copperMat = trackMat(new MeshStandardMaterial({ color: "#9e5530", metalness: 0.88, roughness: 0.30, envMapIntensity: 0.95 }));
+  const tealMat = trackMat(new MeshStandardMaterial({ color: "#1fa89e", metalness: 0.08, roughness: 0.20, envMapIntensity: 0.95 }));
   const moltenRodMat: ShaderMaterial = trackMat(createMoltenEdgeMaterial({
     heat: 0.88, coreHeat: 0.44, baseColor: "#783214", moltenLow: "#e84a0c", moltenHigh: "#ffc23c",
     emissiveBoost: 1.65, minY: -0.08, maxY: 0.08,
@@ -375,13 +376,13 @@ export function buildW05SoundMill(
     localTextures.push(shadowTex);
     const shadowBayMat = trackMat(new MeshStandardMaterial({
       map: shadowTex,
-      emissive: new Color("#ffac64"),
+      emissive: new Color("#c97e42"),
       emissiveMap: shadowTex,
-      emissiveIntensity: 0.46,
-      roughness: 0.72,
-      metalness: 0.30,
+      emissiveIntensity: 0.28,
+      roughness: 0.76,
+      metalness: 0.28,
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.92,
       depthWrite: false,
     }));
     shadowBay = new Mesh(trackGeom(new PlaneGeometry(9.4, 2.34)), shadowBayMat);
@@ -464,19 +465,19 @@ export function buildW05SoundMill(
     n.castShadow = detail > 0;
     if (n.material instanceof MeshStandardMaterial) {
       const brightCopper = trackMat(n.material.clone());
-      brightCopper.color.multiply(new Color(1.16, 1.07, 0.98));
-      brightCopper.envMapIntensity = 1.48;
+      brightCopper.color.multiply(new Color(1.06, 1.02, 0.98));
+      brightCopper.envMapIntensity = 1.05;
       n.material = brightCopper;
     }
   });
   group.add(heroWaveform);
   pickables.push(heroWaveform);
 
-  // Warm copper rim accent lighting along the main 7.2 m sculpted 3D copper audio waveform
-  const waveRimSpot = new SpotLight("#ffbc72", 42, 16, 0.86, 0.58, 1.4);
+  // Restrained warm tungsten rim accent lighting along the main 7.2 m sculpted 3D copper audio waveform
+  const waveRimSpot = new SpotLight("#ffd29c", 22, 16, 0.82, 0.62, 1.55);
   waveRimSpot.position.set(0.6, 4.45, -2.45);
   waveRimSpot.target.position.set(2.45, 1.65, RAIL_Z);
-  const waveAccentLight = new PointLight("#ff9e4c", 22, 11.5, 1.6);
+  const waveAccentLight = new PointLight("#ffc486", 10, 11.0, 1.8);
   waveAccentLight.position.set(3.85, 2.85, 1.05);
   group.add(waveRimSpot, waveRimSpot.target, waveAccentLight);
 
@@ -487,32 +488,58 @@ export function buildW05SoundMill(
   inspectDeck.userData = { workshopId: "w05" };
   const inspectSubH = INSPECT_DECK_Y - 0.025;
   addBox(inspectDeck, 4.80, inspectSubH, 2.40, 0, inspectSubH * 0.5, 0, ironMat);
-  // Dark oiled riveted steel floor surface cleanly seated above substructure (zero coplanar brass sheen)
+  // Dark oiled riveted steel floor surface cleanly seated above substructure (zero coplanar sheen)
   const inspectTop = addBox(inspectDeck, 4.76, 0.025, 2.36, 0, INSPECT_DECK_Y - 0.0125, 0, inspectSteelMat);
   inspectTop.name = "w05_inspection_riveted_steel_floor";
   inspectTop.receiveShadow = true;
-  // Separate narrow perimeter brass curb borders (never covering the dark oiled steel floor)
-  for (const cz of [-1.215, 1.215]) addBox(inspectDeck, 4.92, 0.06, 0.07, 0, INSPECT_DECK_Y - 0.008, cz, brassMat);
-  for (const cx of [-2.425, 2.425]) addBox(inspectDeck, 0.07, 0.06, 2.36, cx, INSPECT_DECK_Y - 0.008, 0, brassMat);
+  // Dark oiled steel perimeter curb borders (matching 05-Klangwalzwerk.png — zero glowing orange rim)
+  for (const cz of [-1.215, 1.215]) addBox(inspectDeck, 4.92, 0.06, 0.07, 0, INSPECT_DECK_Y - 0.008, cz, darkSteelMat);
+  for (const cx of [-2.425, 2.425]) addBox(inspectDeck, 0.07, 0.06, 2.36, cx, INSPECT_DECK_Y - 0.008, 0, darkSteelMat);
 
+  // Dark oiled cast-iron stanchions with subtle muted antique-bronze base flanges & top rail
   const postPos: readonly [number, number][] = [
     [-2.25, -1.08], [-0.75, -1.08], [0.75, -1.08], [2.25, -1.08],
     [-2.25, 1.08], [-0.75, 1.08], [0.75, 1.08], [2.25, 1.08], [-2.25, 0], [2.25, 0],
   ];
-  const postInst = new InstancedMesh(trackGeom(new CylinderGeometry(0.032, 0.038, 0.72, 8)), brassMat, postPos.length);
+  const postInst = new InstancedMesh(trackGeom(new CylinderGeometry(0.028, 0.036, 0.72, 8)), ironMat, postPos.length);
+  postInst.name = "w05_inspect_iron_stanchions";
+  const collarInstDeck = new InstancedMesh(trackGeom(new CylinderGeometry(0.044, 0.052, 0.06, 8)), railBronzeMat, postPos.length * 2);
+  collarInstDeck.name = "w05_inspect_stanchion_collars";
   for (let i = 0; i < postPos.length; i += 1) {
     tmpMat.makeTranslation(postPos[i][0], INSPECT_DECK_Y + 0.36, postPos[i][1]);
     postInst.setMatrixAt(i, tmpMat);
+    tmpMat.makeTranslation(postPos[i][0], INSPECT_DECK_Y + 0.03, postPos[i][1]);
+    collarInstDeck.setMatrixAt(i * 2, tmpMat);
+    tmpMat.makeTranslation(postPos[i][0], INSPECT_DECK_Y + 0.71, postPos[i][1]);
+    collarInstDeck.setMatrixAt(i * 2 + 1, tmpMat);
   }
   postInst.instanceMatrix.needsUpdate = true;
-  localInstanced.push(postInst);
-  inspectDeck.add(postInst);
+  collarInstDeck.instanceMatrix.needsUpdate = true;
+  localInstanced.push(postInst, collarInstDeck);
+  inspectDeck.add(postInst, collarInstDeck);
 
+  // Muted antique-bronze top handrails + dark oiled cast-iron mid-rails around deck perimeter
+  const longTopRailGeo = trackGeom(new CylinderGeometry(0.022, 0.022, 4.54, 8));
+  const longMidRailGeo = trackGeom(new CylinderGeometry(0.015, 0.015, 4.52, 8));
   for (const rz of [-1.08, 1.08]) {
-    const railBar = new Mesh(trackGeom(new CylinderGeometry(0.024, 0.024, 4.54, 8)), bronzeMat);
-    railBar.rotation.z = Math.PI * 0.5;
-    railBar.position.set(0, INSPECT_DECK_Y + 0.7, rz);
-    inspectDeck.add(railBar);
+    const topBar = new Mesh(longTopRailGeo, railBronzeMat);
+    topBar.rotation.z = Math.PI * 0.5;
+    topBar.position.set(0, INSPECT_DECK_Y + 0.71, rz);
+    const midBar = new Mesh(longMidRailGeo, ironMat);
+    midBar.rotation.z = Math.PI * 0.5;
+    midBar.position.set(0, INSPECT_DECK_Y + 0.38, rz);
+    inspectDeck.add(topBar, midBar);
+  }
+  const endTopRailGeo = trackGeom(new CylinderGeometry(0.022, 0.022, 2.20, 8));
+  const endMidRailGeo = trackGeom(new CylinderGeometry(0.015, 0.015, 2.18, 8));
+  for (const rx of [-2.25, 2.25]) {
+    const endTop = new Mesh(endTopRailGeo, railBronzeMat);
+    endTop.rotation.x = Math.PI * 0.5;
+    endTop.position.set(rx, INSPECT_DECK_Y + 0.71, 0);
+    const endMid = new Mesh(endMidRailGeo, ironMat);
+    endMid.rotation.x = Math.PI * 0.5;
+    endMid.position.set(rx, INSPECT_DECK_Y + 0.38, 0);
+    inspectDeck.add(endTop, endMid);
   }
 
   const secondaryWave = kit.clone("w05_copper_waveform");
@@ -521,8 +548,8 @@ export function buildW05SoundMill(
   secondaryWave.traverse((n) => {
     if (n instanceof Mesh && n.material instanceof MeshStandardMaterial) {
       const secCopper = trackMat(n.material.clone());
-      secCopper.color.multiply(new Color(1.18, 1.08, 0.98));
-      secCopper.envMapIntensity = 1.42;
+      secCopper.color.multiply(new Color(1.06, 1.02, 0.98));
+      secCopper.envMapIntensity = 1.02;
       n.material = secCopper;
     }
   });

@@ -22,7 +22,7 @@ export interface IndustrialSurfaceOptions {
 }
 
 const PATCH_FLAG = "industrialSurfacePatched";
-const CACHE_KEY = "industrial-pbr-v1";
+const CACHE_KEY = "industrial-pbr-v2";
 
 const VERT_PARS = /* glsl */ `
 #include <common>
@@ -99,10 +99,6 @@ vec4 indNoise3Grad( vec3 p ) {
   vec3 grad = du * vec3( k1 + k4 * u.y + k6 * u.z + k7 * u.y * u.z, k2 + k5 * u.z + k4 * u.x + k7 * u.z * u.x, k3 + k6 * u.x + k5 * u.y + k7 * u.x * u.y );
   return vec4( val, grad );
 }
-
-float indNoise3( vec3 p ) {
-  return indVal3( p ) * 0.65 + indVal3( p * 2.07 + vec3( 17.3, 9.1, 23.7 ) ) * 0.35;
-}
 `;
 
 const FRAG_SURFACE = /* glsl */ `
@@ -112,51 +108,55 @@ vec3 indWNorm = length( vIndWNorm ) > 1e-6 ? normalize( vIndWNorm ) : vec3( 0.0,
   indWNorm *= ( gl_FrontFacing ? 1.0 : -1.0 );
 #endif
 float indPxFootprint = length( fwidth( vIndWPos ) );
-float indFineFade = 1.0 - smoothstep( 0.09, 0.42, indPxFootprint );
-float indBumpFade = 1.0 - smoothstep( 0.12, 0.48, indPxFootprint );
-vec4 indCoarseG = indNoise3Grad( vIndWPos * 1.95 );
-float indNCoarse = indCoarseG.x * 0.62 + indVal3( vIndWPos * 4.12 + vec3( 17.3, 9.1, 23.7 ) ) * 0.38;
-vec4 indFineG = indNoise3Grad( vIndWPos * 8.2 );
-float indNFineRaw = indFineG.x * 0.62 + indVal3( vIndWPos * 16.8 + vec3( 17.3, 9.1, 23.7 ) ) * 0.38;
-float indNFine = mix( 0.5, indNFineRaw, indFineFade );
-float indNStreak = indNoise3( vec3( vIndWPos.x * 5.2, vIndWPos.y * 1.05, vIndWPos.z * 5.2 ) );
-float indEdgeFactor = clamp( clamp( length( fwidth( indWNorm ) ) * 1.25, 0.0, 1.0 ) * uIndEdgeWear, 0.0, 1.0 );
-float indBumpAmp = 0.04;
+float indBrushFade = 1.0 - smoothstep( 0.08, 0.36, indPxFootprint );
+float indPitFade = 1.0 - smoothstep( 0.025, 0.16, indPxFootprint );
+float indBumpFade = 1.0 - smoothstep( 0.06, 0.30, indPxFootprint );
+
+// Medium anisotropic directional brushed grain / vertical oil streaks (5.5 m^-1, zero blotches)
+vec3 indBrushScale = mix( vec3( 5.5, 1.85, 5.5 ), vec3( 5.5, 5.5, 1.85 ), smoothstep( 0.55, 0.85, abs( indWNorm.y ) ) );
+vec3 indBrushCoord = vIndWPos * indBrushScale;
+vec4 indBrushG = indNoise3Grad( indBrushCoord );
+float indNBrushRaw = indBrushG.x * 0.64 + indVal3( indBrushCoord * 2.13 + vec3( 11.7, 5.3, 19.1 ) ) * 0.36;
+float indNBrush = mix( 0.5, indNBrushRaw, indBrushFade );
+
+// Fine cast-iron micro-pitting & forged grain (18.0 m^-1, fwidth-antialiased)
+vec4 indPitG = indNoise3Grad( vIndWPos * 18.0 );
+float indNPitRaw = indPitG.x * 0.62 + indVal3( vIndWPos * 35.0 + vec3( 17.3, 9.1, 23.7 ) ) * 0.38;
+float indNPit = mix( 0.5, indNPitRaw, indPitFade );
+
+// Gentle broad oil-film / foundry soot drift (used primarily for roughness contrast)
+float indNFilm = indVal3( vIndWPos * 3.1 + vec3( 4.3, 8.7, 2.9 ) );
+float indEdgeFactor = clamp( clamp( length( fwidth( indWNorm ) ) * 1.15, 0.0, 1.0 ) * uIndEdgeWear, 0.0, 1.0 );
+float indBumpAmp = 0.02;
+
 if ( metalnessFactor > 0.45 ) {
-  indBumpAmp = 0.22;
-  float indBlend = indNCoarse * 0.48 + indNStreak * 0.34 + indNFine * 0.18;
-  float indPatina = mix( 1.0, mix( 0.54, 1.42, indBlend ), uIndGrain );
-  float indCrevice = mix( 1.0, mix( 0.78, 1.04, smoothstep( -0.75, 0.40, indWNorm.y ) ), uIndGrain );
-  diffuseColor.rgb *= indPatina * indCrevice;
-  // Subtle warm rust / oxidized-bronze micro-flecks in dark soot recesses
-  float indRustMask = smoothstep( 0.58, 0.88, indNCoarse ) * ( 1.0 - smoothstep( 0.25, 0.75, indNStreak ) ) * uIndGrain;
-  diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 1.22, 0.88, 0.68 ) + vec3( 0.016, 0.008, 0.003 ), indRustMask * 0.42 );
-  // Bright burnished chamfer & rivet edge wear
-  diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.65 + vec3( 0.072, 0.058, 0.036 ), indEdgeFactor * 0.62 );
-  roughnessFactor = clamp(
-    roughnessFactor + ( ( indNCoarse - 0.5 ) * 0.36 + ( indNStreak - 0.5 ) * 0.20 + ( indNFine - 0.5 ) * 0.14 ) * uIndGrain - indEdgeFactor * 0.20,
-    0.14,
-    0.90
-  );
+  indBumpAmp = 0.075;
+  float indGrainMix = indNBrush * 0.55 + indNPit * 0.30 + indNFilm * 0.15;
+  float indPatina = mix( 1.0, mix( 0.84, 1.14, indGrainMix ), uIndGrain );
+  float indSootGrad = mix( 1.0, mix( 0.90, 1.03, smoothstep( -0.70, 0.45, indWNorm.y ) ), uIndGrain );
+  diffuseColor.rgb *= indPatina * indSootGrad;
+  // Crisp subtle metallic chamfer & rivet edge highlight
+  diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.32 + vec3( 0.030, 0.027, 0.023 ), indEdgeFactor * 0.35 );
+  // High-contrast roughness variation (+/- 0.22 oiled streaks vs foundry soot) & burnished chamfer (-0.16)
+  float indRoughShift = ( ( indNBrush - 0.5 ) * 0.24 + ( indNPit - 0.5 ) * 0.12 + ( indNFilm - 0.5 ) * 0.08 ) * uIndGrain;
+  roughnessFactor = clamp( roughnessFactor + indRoughShift - indEdgeFactor * 0.16, 0.14, 0.88 );
 } else if ( roughnessFactor >= 0.50 ) {
-  indBumpAmp = 0.28;
-  float indMattePatina = mix( 1.0, mix( 0.58, 1.38, indNCoarse * 0.58 + indNFine * 0.42 ), uIndGrain );
-  float indMatteCrevice = mix( 1.0, mix( 0.76, 1.08, smoothstep( -0.45, 0.65, indWNorm.y ) ), uIndGrain );
-  diffuseColor.rgb *= indMattePatina * indMatteCrevice;
-  float indLumaMask = smoothstep( 0.025, 0.10, dot( diffuseColor.rgb, vec3( 0.333 ) ) );
-  diffuseColor.rgb += vec3( 0.024, 0.034, 0.010 ) * indLumaMask * smoothstep( 0.28, 0.82, indWNorm.y ) * smoothstep( 0.42, 0.82, indNCoarse ) * uIndGrain;
-  roughnessFactor = clamp( roughnessFactor + ( indNFine - 0.5 ) * 0.24 * uIndGrain, 0.46, 0.96 );
+  indBumpAmp = 0.11;
+  float indMattePatina = mix( 1.0, mix( 0.84, 1.14, indNBrush * 0.45 + indNPit * 0.40 + indNFilm * 0.15 ), uIndGrain );
+  float indMatteShade = mix( 1.0, mix( 0.90, 1.04, smoothstep( -0.45, 0.65, indWNorm.y ) ), uIndGrain );
+  diffuseColor.rgb *= indMattePatina * indMatteShade;
+  roughnessFactor = clamp( roughnessFactor + ( ( indNPit - 0.5 ) * 0.18 + ( indNFilm - 0.5 ) * 0.10 ) * uIndGrain, 0.50, 0.96 );
 } else {
-  indBumpAmp = 0.045;
-  float indGlaze = mix( 1.0, mix( 0.82, 1.14, indNFine * 0.65 + indNCoarse * 0.35 ), uIndGrain );
-  diffuseColor.rgb *= indGlaze * ( 1.0 - indEdgeFactor * 0.26 );
-  roughnessFactor = clamp( roughnessFactor + ( indNFine - 0.5 ) * 0.10 * uIndGrain + indEdgeFactor * 0.10, 0.08, 0.52 );
+  indBumpAmp = 0.02;
+  float indGlaze = mix( 1.0, mix( 0.93, 1.05, indNPit * 0.65 + indNBrush * 0.35 ), uIndGrain );
+  diffuseColor.rgb *= indGlaze * ( 1.0 - indEdgeFactor * 0.12 );
+  roughnessFactor = clamp( roughnessFactor + ( indNPit - 0.5 ) * 0.06 * uIndGrain + indEdgeFactor * 0.06, 0.08, 0.46 );
 }
 `;
 
 const FRAG_BUMP = /* glsl */ `
 #include <normal_fragment_maps>
-vec3 indGradW = indCoarseG.yzw * 0.42 + indFineG.yzw * 0.58 * indFineFade;
+vec3 indGradW = indBrushG.yzw * ( 0.42 * indBrushFade ) + indPitG.yzw * ( 0.58 * indPitFade );
 vec3 indBumpTangentW = indGradW - indWNorm * dot( indGradW, indWNorm );
 vec3 indBumpView = mat3( viewMatrix ) * indBumpTangentW;
 normal = normalize( normal - indBumpView * ( indBumpAmp * uIndNormalBump * indBumpFade ) );
@@ -164,8 +164,8 @@ normal = normalize( normal - indBumpView * ( indBumpAmp * uIndNormalBump * indBu
 
 const FRAG_EMISSIVE = /* glsl */ `
 #include <emissivemap_fragment>
-float indUnderMask = ( 1.0 - smoothstep( -0.85, 0.30, indWNorm.y ) ) * ( 1.0 - smoothstep( -16.0, 30.0, vIndWPos.y ) );
-totalEmissiveRadiance += vec3( 0.20, 0.048, 0.012 ) * indUnderMask * mix( 0.80, 1.20, indNCoarse ) * uIndAbyssBounce;
+float indUnderMask = ( 1.0 - smoothstep( -0.85, 0.25, indWNorm.y ) ) * ( 1.0 - smoothstep( -16.0, 28.0, vIndWPos.y ) );
+totalEmissiveRadiance += vec3( 0.10, 0.024, 0.006 ) * indUnderMask * mix( 0.88, 1.12, indNFilm ) * uIndAbyssBounce;
 `;
 
 function patchShaderSource(shader: WebGLProgramParametersWithUniforms, opts: Required<IndustrialSurfaceOptions>): void {

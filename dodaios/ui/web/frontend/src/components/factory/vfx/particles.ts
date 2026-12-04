@@ -247,9 +247,9 @@ export class FactoryParticleSystem {
   private updateMosaicTiles(time: number): void {
     const cosY = Math.cos(this.w06Yaw);
     const sinY = Math.sin(this.w06Yaw);
-    const nozzleHeight = 3.1;
-    const bedHeight = 0.78;
-    const gravity = 7.4;
+    const nozzleHeight = 1.18;
+    const bedHeight = -0.18;
+    const gravity = 5.8;
     const fallDuration = Math.sqrt((2 * (nozzleHeight - bedHeight)) / gravity);
     const cycleLen = fallDuration + 0.34;
 
@@ -264,25 +264,25 @@ export class FactoryParticleSystem {
       const seed = i * 19.37 + nozzleIdx * 5.11;
       const cycleT = fract((time * this.w06Rate) / cycleLen + hash01(seed + 0.7)) * cycleLen;
       const uNozzle = (nozzleIdx / (NOZZLE_COUNT - 1)) * 2 - 1;
-      const lx = uNozzle * 1.72 + (hash01(seed + 2.1) - 0.5) * 0.14;
-      const lz = -0.35 + Math.cos(uNozzle * 1.25) * 0.48 + (hash01(seed + 3.4) - 0.5) * 0.16;
+      const lx = uNozzle * 0.88 + (hash01(seed + 2.1) - 0.5) * 0.10;
+      const lz = 0.08 + Math.cos(uNozzle * 1.25) * 0.28 + (hash01(seed + 3.4) - 0.5) * 0.12;
 
       let ly: number;
       let rx = 0;
       const ry = hash01(seed + 4.9) * Math.PI * 2;
       let rz = 0;
-      let scale = 1.0;
+      let scale = 0.58;
 
       if (cycleT < fallDuration) {
         ly = nozzleHeight - 0.5 * gravity * cycleT * cycleT;
         const settle = Math.max(0, 1.0 - Math.pow(cycleT / fallDuration, 3.0));
         rx = (cycleT * 4.2 + hash01(seed + 5.7) * 6.28) * settle;
         rz = (cycleT * 3.1 + hash01(seed + 6.9) * 6.28) * settle;
-        scale = Math.min(1.0, cycleT * 8.0);
+        scale = 0.58 * Math.min(1.0, cycleT * 8.0);
       } else {
         const restNorm = (cycleT - fallDuration) / 0.34;
         ly = bedHeight;
-        scale = 1.0 - Math.max(0, (restNorm - 0.65) / 0.35);
+        scale = 0.58 * (1.0 - Math.max(0, (restNorm - 0.65) / 0.35));
       }
 
       this.pos.set(

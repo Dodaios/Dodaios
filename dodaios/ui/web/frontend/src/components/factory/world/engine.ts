@@ -1,8 +1,8 @@
 import {
-  ACESFilmicToneMapping, AmbientLight, BackSide, BufferAttribute, Color, DirectionalLight, FogExp2,
-  HalfFloatType, HemisphereLight, Mesh, MeshBasicMaterial, PerspectiveCamera, PMREMGenerator,
-  PointLight, Scene, SphereGeometry, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
-  WebGLRenderTarget, type Object3D, type Texture,
+  ACESFilmicToneMapping, AmbientLight, BackSide, BufferAttribute, Color, DirectionalLight,
+  Float32BufferAttribute, FogExp2, HalfFloatType, HemisphereLight, Mesh, MeshBasicMaterial,
+  PerspectiveCamera, PMREMGenerator, PointLight, Scene, SphereGeometry, SRGBColorSpace,
+  Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Object3D, type Texture,
 } from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
@@ -79,7 +79,7 @@ export interface PerfReport {
   drawCalls: number; triangles: number; pixelRatio: number; width: number; height: number; renderer: string;
 }
 
-const FOG = 0x1e0804;
+const FOG = 0x170704;
 const MAX_FPS = 60;
 const FROZEN_HERO_TIME = 12.4;
 const CAMERA_CYCLE: readonly CameraMode[] = ["overview", "walk", "tram", "follow"];
@@ -89,9 +89,9 @@ function buildEnvironment(renderer: WebGLRenderer): Texture {
   const shell = new Mesh(new SphereGeometry(50, 24, 16), new MeshBasicMaterial({ side: BackSide, vertexColors: true }));
   const position = shell.geometry.getAttribute("position");
   const colours = new Float32Array(position.count * 3);
-  const top = new Color(0.11, 0.17, 0.25);
-  const middle = new Color(0.24, 0.075, 0.036);
-  const bottom = new Color(1.78, 0.54, 0.14);
+  const top = new Color(0.14, 0.22, 0.34);
+  const middle = new Color(0.14, 0.055, 0.032);
+  const bottom = new Color(1.25, 0.36, 0.09);
   const c = new Color();
   for (let i = 0; i < position.count; i += 1) {
     const h = position.getY(i) / 50;
@@ -103,9 +103,9 @@ function buildEnvironment(renderer: WebGLRenderer): Texture {
   envScene.add(shell);
 
   const lamps: readonly [number, number, number, number, number, number][] = [
-    [22, 14, 10, 2.35, 1.42, 0.62], [-18, 15, -22, 2.15, 1.30, 0.56],
-    [6, 28, 22, 1.9, 2.5, 3.2], [-24, 24, -14, 1.9, 2.5, 3.2],
-    [0, -24, 0, 2.5, 0.85, 0.22],
+    [10, 28, 22, 2.4, 3.0, 3.8], [-24, 26, -14, 2.4, 3.0, 3.8], [24, 26, -18, 2.4, 3.0, 3.8],
+    [22, 14, 12, 1.75, 1.32, 0.84], [-18, 15, -22, 1.65, 1.24, 0.78],
+    [0, -24, 0, 1.45, 0.44, 0.12],
   ];
   for (const [x, y, z, r, g, b] of lamps) {
     const orb = new Mesh(new SphereGeometry(2.8, 8, 6), new MeshBasicMaterial({ color: new Color(r, g, b) }));
@@ -121,6 +121,27 @@ function buildEnvironment(renderer: WebGLRenderer): Texture {
     if (mesh.material && !Array.isArray(mesh.material)) mesh.material.dispose();
   });
   return target.texture;
+}
+
+/**
+ * Guarantees every mesh whose material uses `vertexColors: true` (including
+ * excluded `OrderFlowSystem` sleds/cargo and custom workshop split meshes) has
+ * a matching-count RGB `color` attribute so WebGL2 never reads default black.
+ */
+function ensureVertexColorAttributes(root: Object3D): void {
+  root.traverse((obj) => {
+    if (!(obj instanceof Mesh)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    if (!mats.some((m) => m && m.vertexColors)) return;
+    const pos = obj.geometry.getAttribute("position");
+    if (!pos || pos.count === 0) return;
+    const col = obj.geometry.getAttribute("color");
+    if (!col || col.count !== pos.count) {
+      const ones = new Float32Array(pos.count * 3);
+      ones.fill(1);
+      obj.geometry.setAttribute("color", new Float32BufferAttribute(ones, 3));
+    }
+  });
 }
 
 export class FactoryEngine {
@@ -192,7 +213,7 @@ export class FactoryEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.spec.pixelRatio));
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.info.autoReset = false;
     Object.assign(this.renderer.domElement.style, { display: "block", width: "100%", height: "100%" });
     host.appendChild(this.renderer.domElement);
@@ -201,12 +222,12 @@ export class FactoryEngine {
     this.scene.fog = new FogExp2(FOG, 0.0052);
     this.environment = buildEnvironment(this.renderer);
     this.scene.environment = this.environment;
-    this.scene.add(new HemisphereLight(0x5a708c, 0xf25818, 0.92));
-    this.scene.add(new AmbientLight(0x4d2a1f, 0.28));
+    this.scene.add(new HemisphereLight(0x7490b5, 0x5c1d09, 0.78));
+    this.scene.add(new AmbientLight(0x28262b, 0.24));
 
-    const abyssUp = new DirectionalLight(0xff641c, 1.40);
+    const abyssUp = new DirectionalLight(0xd94b14, 0.82);
     abyssUp.position.set(24, -180, 32);
-    const steelRim = new DirectionalLight(0xa2c6f2, 0.98);
+    const steelRim = new DirectionalLight(0xc8e0ff, 1.48);
     steelRim.position.set(-45, 160, -35);
     this.scene.add(abyssUp, steelRim);
 
@@ -216,7 +237,7 @@ export class FactoryEngine {
     this.scene.add(this.player.figure);
 
     for (let i = 0; i < this.spec.lights; i += 1) {
-      const light = new PointLight(0xffb46e, 0, 18, 2.0);
+      const light = new PointLight(0xffd4a0, 0, 18, 2.0);
       this.lights.push(light);
       this.scene.add(light);
     }
@@ -229,7 +250,7 @@ export class FactoryEngine {
       this.composer = new EffectComposer(this.renderer, target);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       const halfRes = new Vector2(Math.max(1, Math.floor(size.x / 2)), Math.max(1, Math.floor(size.y / 2)));
-      this.bloomPass = new UnrealBloomPass(halfRes, 0.22, 0.28, 1.42);
+      this.bloomPass = new UnrealBloomPass(halfRes, 0.18, 0.26, 1.48);
       this.composer.addPass(this.bloomPass);
       this.composer.addPass(new OutputPass());
     } else {
@@ -327,6 +348,7 @@ export class FactoryEngine {
       if (node) excludeRoots.push(node);
     }
 
+    ensureVertexColorAttributes(this.scene);
     this.staticBatch = batchStaticSceneMeshes(this.scene, (t) => this.stepForBatch(t), excludeRoots);
     this.scene.add(this.staticBatch.group);
 
@@ -550,7 +572,7 @@ export class FactoryEngine {
       const spot = nearest[i];
       if (!spot) { light.intensity = 0; return; }
       light.position.copy(spot);
-      light.intensity = 15;
+      light.intensity = 12;
     });
   }
 

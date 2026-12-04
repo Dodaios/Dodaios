@@ -3,19 +3,21 @@ import {
   InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PointLight,
   Quaternion, Vector3, type BufferGeometry, type Material,
 } from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import type { WorkshopId } from "../data/workshopRouter";
+import { applyIndustrialSurfaceShader } from "../shaders/industrialPbrPatch";
 import type { GlbKit } from "./glbKit";
 import { SHAFT_WALL_RADIUS, SPECIALIST_SITES, TRAM_LOOP_RADIUS, buildTramLoopCurve } from "./topology";
 
 /**
  * 10-Station Outer Works Tram Loop & Animated Brass-and-Iron Rail Car (F057).
  *
- * Stamps the curving elevated viaduct around `buildTramLoopCurve()` via a
- * single `GlbKit.stampInstanced("rail_viaduct", ...)` pass + instanced shaft
- * wall cantilever brackets, and drives the real Blender `works_tram.glb` car
- * with warm glowing tungsten headlamps and interior amber cabin lighting across
- * all 10 named stations (`w01`–`w09` plus Station 9 at the `w10` South Overlook).
+ * Builds a sleek 60-segment circular dark riveted-iron twin-rail viaduct ring
+ * with muted antique-bronze cross-ties, delicate outer fascia rim, and shaft
+ * wall cantilever brackets along `buildTramLoopCurve()`, and drives the Blender
+ * `works_tram.glb` car with warm tungsten headlamps and amber cabin lighting
+ * across all 10 named stations (`w01`–`w09` plus Station 9 at W10 Overlook).
  */
 
 export interface TenWorksTramStation {
@@ -65,12 +67,11 @@ const STATION_NAMES: readonly string[] = [
 /** Physical forward order of the 10 stations along `buildTramLoopCurve()`. */
 const LOOP_ORDER: readonly number[] = [0, 1, 2, 3, 4, 9, 5, 6, 7, 8];
 
-const VIADUCT_SEGMENTS = 36;
-const VIADUCT_MODULE_LEN = 10.0;
-const VIADUCT_RAIL_TOP_LOCAL_Y = 1.462;
+const VIADUCT_SEGMENTS = 60;
+const TIES_PER_SEGMENT = 3;
 const TRAM_TREAD_LOCAL_Y = 0.035;
 const TRAM_FLOOR_LOCAL_Y = 0.896;
-const VIADUCT_DROP_Y = TRAM_FLOOR_LOCAL_Y - TRAM_TREAD_LOCAL_Y + VIADUCT_RAIL_TOP_LOCAL_Y;
+const RAIL_TOP_DROP_Y = TRAM_FLOOR_LOCAL_Y - TRAM_TREAD_LOCAL_Y;
 
 const CRUISE_M_S = 11.5;
 const ACCEL_M_S2 = 2.6;
@@ -177,62 +178,149 @@ function composeTrackBasis(p0: Vector3, p1: Vector3, outQuat: Quaternion): numbe
   return len;
 }
 
+function buildMergedBoxes(specs: readonly [number, number, number, number, number, number][]): BufferGeometry {
+  const parts: BufferGeometry[] = [];
+  for (const [w, h, d, x, y, z] of specs) {
+    const box = new BoxGeometry(w, h, d);
+    box.translate(x, y, z);
+    parts.push(box);
+  }
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  return merged ?? new BoxGeometry(1, 0.2, 2.0);
+}
+
+function addInstancedTrackLayer(
+  name: string,
+  geom: BufferGeometry,
+  mat: Material,
+  matrices: readonly Matrix4[],
+  parent: Group,
+  ownedGeoms: BufferGeometry[],
+  ownedMats: Material[],
+  ownedInstanced: InstancedMesh[],
+): void {
+  const inst = new InstancedMesh(geom, mat, matrices.length);
+  inst.name = name;
+  for (let i = 0; i < matrices.length; i += 1) inst.setMatrixAt(i, matrices[i]);
+  inst.instanceMatrix.needsUpdate = true;
+  inst.computeBoundingBox();
+  inst.computeBoundingSphere();
+  parent.add(inst);
+  ownedGeoms.push(geom);
+  ownedMats.push(mat);
+  ownedInstanced.push(inst);
+}
+
 function buildViaductLoop(
-  kit: GlbKit, curve: CatmullRomCurve3, parent: Group,
+  curve: CatmullRomCurve3, parent: Group,
   ownedGeoms: BufferGeometry[], ownedMats: Material[], ownedInstanced: InstancedMesh[],
 ): void {
-  const viaductMatrices: Matrix4[] = [];
+  const chordMatrices: Matrix4[] = [];
+  const tieMatrices: Matrix4[] = [];
   const bracketMatrices: Matrix4[] = [];
   const segQuat = new Quaternion();
+  const tiePos = new Vector3();
   const wallR = SHAFT_WALL_RADIUS - 3.5;
 
   for (let i = 0; i < VIADUCT_SEGMENTS; i += 1) {
     curve.getPointAt(i / VIADUCT_SEGMENTS, _p0);
     curve.getPointAt(((i + 1) % VIADUCT_SEGMENTS) / VIADUCT_SEGMENTS, _p1);
     const chord = composeTrackBasis(_p0, _p1, segQuat);
-    _mid.addVectors(_p0, _p1).multiplyScalar(0.5).addScaledVector(_up, -VIADUCT_DROP_Y);
-    const scaleX = Math.max(0.2, chord / VIADUCT_MODULE_LEN);
-    viaductMatrices.push(new Matrix4().compose(_mid.clone(), segQuat.clone(), _scale.set(scaleX, 1, 1)));
+    _mid.addVectors(_p0, _p1).multiplyScalar(0.5).addScaledVector(_up, -RAIL_TOP_DROP_Y);
+    const overlapLen = Math.max(0.25, chord + 0.08);
+    chordMatrices.push(new Matrix4().compose(_mid.clone(), segQuat.clone(), _scale.set(overlapLen, 1, 1)));
 
-    if (i % 3 === 0) {
+    for (let t = 0; t < TIES_PER_SEGMENT; t += 1) {
+      const f = (t + 0.5) / TIES_PER_SEGMENT - 0.5;
+      tiePos.copy(_mid).addScaledVector(_fwd, f * chord);
+      tieMatrices.push(new Matrix4().compose(tiePos.clone(), segQuat.clone(), _scale.set(1, 1, 1)));
+    }
+
+    if (i % 4 === 0) {
       const ang = Math.atan2(_mid.z, _mid.x);
-      const trackNode = new Vector3(_mid.x, _mid.y + 0.35, _mid.z);
-      const wallNode = new Vector3(Math.cos(ang) * wallR, _mid.y - 7.5, Math.sin(ang) * wallR);
+      const trackNode = new Vector3(_mid.x, _mid.y - 0.36, _mid.z);
+      const wallNode = new Vector3(Math.cos(ang) * wallR, _mid.y - 7.8, Math.sin(ang) * wallR);
       const bQuat = new Quaternion();
       const bLen = composeTrackBasis(trackNode, wallNode, bQuat);
       bracketMatrices.push(
-        new Matrix4().compose(new Vector3().addVectors(trackNode, wallNode).multiplyScalar(0.5), bQuat, new Vector3(bLen, 0.42, 0.36)),
+        new Matrix4().compose(
+          new Vector3().addVectors(trackNode, wallNode).multiplyScalar(0.5),
+          bQuat,
+          new Vector3(bLen, 0.34, 0.28),
+        ),
       );
     }
   }
 
-  if (kit.has("rail_viaduct")) {
-    kit.stampInstanced("rail_viaduct", viaductMatrices, parent, "tram-viaduct");
-  } else {
-    const geom = new BoxGeometry(VIADUCT_MODULE_LEN, 0.6, 2.8);
-    const mat = new MeshStandardMaterial({ color: "#252930", metalness: 0.82, roughness: 0.45 });
-    const inst = new InstancedMesh(geom, mat, viaductMatrices.length);
-    inst.name = "tram-viaduct:fallback";
-    for (let i = 0; i < viaductMatrices.length; i += 1) inst.setMatrixAt(i, viaductMatrices[i]);
-    inst.instanceMatrix.needsUpdate = true;
-    parent.add(inst);
-    ownedGeoms.push(geom);
-    ownedMats.push(mat);
-    ownedInstanced.push(inst);
-  }
+  const ironMat = applyIndustrialSurfaceShader(
+    new MeshStandardMaterial({ color: "#1c2028", metalness: 0.84, roughness: 0.44, envMapIntensity: 0.90 }),
+  );
+  const railSteelMat = applyIndustrialSurfaceShader(
+    new MeshStandardMaterial({ color: "#4e5662", metalness: 0.90, roughness: 0.26, envMapIntensity: 0.95 }),
+  );
+  const bronzeTieMat = applyIndustrialSurfaceShader(
+    new MeshStandardMaterial({ color: "#634928", metalness: 0.82, roughness: 0.46, envMapIntensity: 0.88 }),
+  );
 
+  // 1. Sleek twin dark riveted-iron box girders + slender outer guard stringers (local Y = 0 is rail top)
+  const girderGeom = buildMergedBoxes([
+    [1, 0.30, 0.14, 0, -0.37, -0.82],
+    [1, 0.30, 0.14, 0, -0.37, 0.82],
+    [1, 0.06, 0.26, 0, -0.55, -0.82],
+    [1, 0.06, 0.26, 0, -0.55, 0.82],
+    [1, 0.08, 1.48, 0, -0.26, 0],
+    [1, 0.12, 0.08, 0, -0.18, -1.24],
+    [1, 0.12, 0.08, 0, -0.18, 1.24],
+  ]);
+  addInstancedTrackLayer(
+    "tram-viaduct:iron-girders", girderGeom, ironMat, chordMatrices,
+    parent, ownedGeoms, ownedMats, ownedInstanced,
+  );
+
+  // 2. Continuous twin machined-steel running rails (top flush at Y = 0.0)
+  const railGeom = buildMergedBoxes([
+    [1, 0.10, 0.095, 0, -0.05, -0.72],
+    [1, 0.10, 0.095, 0, -0.05, 0.72],
+  ]);
+  addInstancedTrackLayer(
+    "tram-viaduct:steel-rails", railGeom, railSteelMat, chordMatrices,
+    parent, ownedGeoms, ownedMats, ownedInstanced,
+  );
+
+  // 3. Muted antique-bronze cross-ties with rail clamp cleats (separated cleanly below rail bottom)
+  const tieGeom = buildMergedBoxes([
+    [0.20, 0.08, 2.36, 0, -0.16, 0],
+    [0.24, 0.035, 0.20, 0, -0.102, -0.88],
+    [0.24, 0.035, 0.20, 0, -0.102, 0.88],
+  ]);
+  addInstancedTrackLayer(
+    "tram-viaduct:bronze-ties", tieGeom, bronzeTieMat, tieMatrices,
+    parent, ownedGeoms, ownedMats, ownedInstanced,
+  );
+
+  // 4. Delicate muted antique-bronze outer fascia rim strips
+  const rimGeom = buildMergedBoxes([
+    [1, 0.045, 0.04, 0, -0.095, -1.305],
+    [1, 0.045, 0.04, 0, -0.095, 1.305],
+  ]);
+  const rimMat = applyIndustrialSurfaceShader(
+    new MeshStandardMaterial({ color: "#5e4526", metalness: 0.82, roughness: 0.48, envMapIntensity: 0.86 }),
+  );
+  addInstancedTrackLayer(
+    "tram-viaduct:bronze-rim", rimGeom, rimMat, chordMatrices,
+    parent, ownedGeoms, ownedMats, ownedInstanced,
+  );
+
+  // 5. Diagonal oiled cast-iron shaft wall cantilever brackets
   const braceGeom = new BoxGeometry(1, 1, 1);
-  const braceMat = new MeshStandardMaterial({ color: "#1d2128", metalness: 0.84, roughness: 0.44 });
-  const braces = new InstancedMesh(braceGeom, braceMat, bracketMatrices.length);
-  braces.name = "tram-viaduct:wall-brackets";
-  for (let i = 0; i < bracketMatrices.length; i += 1) braces.setMatrixAt(i, bracketMatrices[i]);
-  braces.instanceMatrix.needsUpdate = true;
-  braces.computeBoundingBox();
-  braces.computeBoundingSphere();
-  parent.add(braces);
-  ownedGeoms.push(braceGeom);
-  ownedMats.push(braceMat);
-  ownedInstanced.push(braces);
+  const braceMat = applyIndustrialSurfaceShader(
+    new MeshStandardMaterial({ color: "#1a1e25", metalness: 0.84, roughness: 0.46, envMapIntensity: 0.88 }),
+  );
+  addInstancedTrackLayer(
+    "tram-viaduct:wall-brackets", braceGeom, braceMat, bracketMatrices,
+    parent, ownedGeoms, ownedMats, ownedInstanced,
+  );
 }
 
 interface TramLightingRig {
@@ -316,7 +404,7 @@ export function buildTenWorksTram(kit: GlbKit): TenWorksTram {
   const loopLength = curve.getLength();
   const stations = buildStations(curve);
 
-  buildViaductLoop(kit, curve, group, ownedGeoms, ownedMats, ownedInstanced);
+  buildViaductLoop(curve, group, ownedGeoms, ownedMats, ownedInstanced);
   const { car, lighting } = buildTramCar(kit, ownedGeoms, ownedMats);
   group.add(car);
 

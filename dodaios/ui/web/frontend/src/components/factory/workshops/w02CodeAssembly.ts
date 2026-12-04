@@ -274,13 +274,14 @@ export function buildW02CodeAssembly(
   const trackGeo = <T extends BufferGeometry>(geo: T): T => { ownedGeos.push(geo); return geo; };
   const trackMat = <T extends Material>(mat: T): T => { ownedMats.push(mat); return mat; };
 
-  const ironMat = trackMat(new MeshStandardMaterial({ color: "#1e2228", metalness: 0.8, roughness: 0.58, envMapIntensity: 0.9 }));
-  const darkSteelMat = trackMat(new MeshStandardMaterial({ color: "#181c22", metalness: 0.84, roughness: 0.44, envMapIntensity: 0.92 }));
-  const brightSteelMat = trackMat(new MeshStandardMaterial({ color: "#7c8694", metalness: 0.88, roughness: 0.32, envMapIntensity: 1.0 }));
-  const brassMat = trackMat(new MeshStandardMaterial({ color: "#b08236", metalness: 0.86, roughness: 0.36, envMapIntensity: 0.98 }));
-  const polishedBrassMat = trackMat(new MeshStandardMaterial({ color: "#d9a84c", metalness: 0.90, roughness: 0.24, envMapIntensity: 1.32 }));
-  const bronzeMat = trackMat(new MeshStandardMaterial({ color: "#745228", metalness: 0.84, roughness: 0.44, envMapIntensity: 0.95 }));
-  const tungstenBulbMat = trackMat(new MeshBasicMaterial({ color: new Color(1.55, 1.04, 0.42), toneMapped: false }));
+  const ironMat = trackMat(new MeshStandardMaterial({ color: "#1c2026", metalness: 0.80, roughness: 0.50, envMapIntensity: 0.88 }));
+  const darkSteelMat = trackMat(new MeshStandardMaterial({ color: "#181c22", metalness: 0.84, roughness: 0.42, envMapIntensity: 0.90 }));
+  const brightSteelMat = trackMat(new MeshStandardMaterial({ color: "#7c8694", metalness: 0.88, roughness: 0.30, envMapIntensity: 0.95 }));
+  const brassMat = trackMat(new MeshStandardMaterial({ color: "#8e6c38", metalness: 0.86, roughness: 0.38, envMapIntensity: 0.92 }));
+  const polishedBrassMat = trackMat(new MeshStandardMaterial({ color: "#b28a46", metalness: 0.90, roughness: 0.28, envMapIntensity: 0.95 }));
+  const shavingsBrassMat = trackMat(new MeshStandardMaterial({ color: "#8e6c38", metalness: 0.84, roughness: 0.42, envMapIntensity: 0.82 }));
+  const bronzeMat = trackMat(new MeshStandardMaterial({ color: "#5f4627", metalness: 0.82, roughness: 0.46, envMapIntensity: 0.88 }));
+  const tungstenBulbMat = trackMat(new MeshBasicMaterial({ color: new Color(1.55, 1.08, 0.52), toneMapped: false }));
 
   // 1. Monumental Linotype Press (screen-left behind chase) + rotating brass drive gears
   const pressGroup = new Group();
@@ -346,36 +347,54 @@ export function buildW02CodeAssembly(
 
   let curlInst: InstancedMesh | null = null;
   if (detail > 0) {
-    const curlCount = detail === 2 ? 28 : 14;
-    curlInst = new InstancedMesh(trackGeo(new TorusGeometry(0.115, 0.024, 6, 12, Math.PI * 1.68)), polishedBrassMat, curlCount);
+    // Grounded dark oiled cast-iron catch tray beside lower-left chase corner holding compact antique-brass shavings
+    const trayGroup = new Group();
+    trayGroup.name = "w02_brass_shavings_tray";
+    trayGroup.position.set(1.02, 0, -2.85);
+    trayGroup.rotation.y = CHASE_YAW;
+
+    const trayFloor = new Mesh(trackGeo(new BoxGeometry(0.98, 0.06, 0.72)), ironMat);
+    trayFloor.position.set(0, 0.03, 0);
+    const frontWall = new Mesh(trackGeo(new BoxGeometry(0.94, 0.12, 0.05)), darkSteelMat);
+    frontWall.position.set(0, 0.12, 0.315);
+    const backWall = new Mesh(trackGeo(new BoxGeometry(0.94, 0.12, 0.05)), darkSteelMat);
+    backWall.position.set(0, 0.12, -0.315);
+    const leftWall = new Mesh(trackGeo(new BoxGeometry(0.05, 0.12, 0.58)), darkSteelMat);
+    leftWall.position.set(-0.445, 0.12, 0);
+    const rightWall = new Mesh(trackGeo(new BoxGeometry(0.05, 0.12, 0.58)), darkSteelMat);
+    rightWall.position.set(0.445, 0.12, 0);
+    trayGroup.add(trayFloor, frontWall, backWall, leftWall, rightWall);
+
+    const curlCount = detail === 2 ? 32 : 16;
+    curlInst = new InstancedMesh(
+      trackGeo(new TorusGeometry(0.085, 0.015, 5, 10, Math.PI * 1.45)),
+      shavingsBrassMat,
+      curlCount,
+    );
     curlInst.name = "w02_foreground_brass_shavings";
-    curlInst.renderOrder = 1;
     for (let i = 0; i < curlCount; i += 1) {
       const a = i * 2.39996;
       const frac = i / curlCount;
-      const rad = 0.08 + Math.sqrt(frac) * 0.64;
-      const moundH = (1 - Math.sqrt(frac)) * 0.28 + 0.055 + (i % 3) * 0.035;
+      const rx = Math.cos(a) * Math.sqrt(frac) * 0.34;
+      const rz = Math.sin(a) * Math.sqrt(frac) * 0.21;
+      const moundY = 0.095 + (1 - Math.sqrt(frac)) * 0.075 + (i % 3) * 0.014;
+      const curlScale = 0.31 + (i % 4) * 0.028; // Compact ~0.35 scale realistic lathe curls
       curlInst.setMatrixAt(
         i,
-        matAt(
-          1.12 + Math.cos(a) * rad,
-          moundH,
-          -2.92 + Math.sin(a) * rad,
-          new Euler(0.45 + (i % 5) * 0.38, a, 0.31 * i),
-          0.78 + (i % 4) * 0.16,
-        ),
+        matAt(rx, moundY, rz, new Euler(0.45 + (i % 5) * 0.42, a, 0.37 * i), curlScale),
       );
     }
     curlInst.instanceMatrix.needsUpdate = true;
-    group.add(curlInst);
+    trayGroup.add(curlInst);
+    group.add(trayGroup);
   }
 
-  // Warm golden rim accent lighting kissing the left Linotype brass gear train & foreground brass shavings mound
-  const linoRimSpot = new SpotLight("#ffbc64", 22, 12, 0.78, 0.62, 1.55);
+  // Restrained tungsten rim accent lighting on the Linotype gear train & catch tray (zero orange blowout)
+  const linoRimSpot = new SpotLight("#ffd8a6", 10.5, 12, 0.74, 0.65, 1.75);
   linoRimSpot.position.set(-0.6, 3.65, -3.55);
   linoRimSpot.target.position.set(1.05, 1.35, -2.95);
-  const shavingsRimLight = new PointLight("#ffae46", 11, 8, 1.7);
-  shavingsRimLight.position.set(0.45, 1.25, -3.35);
+  const shavingsRimLight = new PointLight("#ffcf96", 2.2, 6.0, 2.0);
+  shavingsRimLight.position.set(0.85, 1.48, -2.45);
   group.add(linoRimSpot, linoRimSpot.target, shavingsRimLight);
 
   // 4. Overhead Gantry Beam + Grounded Stanchions + Oscillating Turquoise-Insulated Gripper Arm

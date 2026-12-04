@@ -1,4 +1,4 @@
-import { Group, type BufferGeometry, type InstancedMesh, type Material } from "three";
+import { BufferAttribute, BufferGeometry, Group, type InstancedMesh, type Material } from "three";
 
 import type { WorkshopSite } from "../world/topology";
 
@@ -58,4 +58,41 @@ export function createWorkshopTracker(
   };
 
   return { group, trackGeo, trackMat, trackInstanced, disposeAll };
+}
+
+/** Extracts a non-indexed triangle subset shifted by an optional pivot offset while preserving normals, UVs, and COLOR_0 AO. */
+export function extractTriangleSubset(
+  src: BufferGeometry,
+  triIndices: readonly number[],
+  offsetX = 0,
+  offsetY = 0,
+  offsetZ = 0,
+): BufferGeometry {
+  const pos = src.getAttribute("position");
+  const norm = src.getAttribute("normal");
+  const uv = src.getAttribute("uv");
+  const col = src.getAttribute("color");
+  const count = triIndices.length;
+  const positions = new Float32Array(count * 3);
+  const normals = norm ? new Float32Array(count * 3) : null;
+  const uvs = uv ? new Float32Array(count * 2) : null;
+  const cols = col ? new Float32Array(count * 3) : null;
+  for (let i = 0; i < count; i += 1) {
+    const idx = triIndices[i];
+    positions[i * 3] = pos.getX(idx) - offsetX;
+    positions[i * 3 + 1] = pos.getY(idx) - offsetY;
+    positions[i * 3 + 2] = pos.getZ(idx) - offsetZ;
+    if (normals && norm) { normals[i * 3] = norm.getX(idx); normals[i * 3 + 1] = norm.getY(idx); normals[i * 3 + 2] = norm.getZ(idx); }
+    if (uvs && uv) { uvs[i * 2] = uv.getX(idx); uvs[i * 2 + 1] = uv.getY(idx); }
+    if (cols && col) { cols[i * 3] = col.getX(idx); cols[i * 3 + 1] = col.getY(idx); cols[i * 3 + 2] = col.getZ(idx); }
+  }
+  const out = new BufferGeometry();
+  out.setAttribute("position", new BufferAttribute(positions, 3));
+  if (normals) out.setAttribute("normal", new BufferAttribute(normals, 3));
+  else out.computeVertexNormals();
+  if (uvs) out.setAttribute("uv", new BufferAttribute(uvs, 2));
+  if (cols) out.setAttribute("color", new BufferAttribute(cols, 3));
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  return out;
 }

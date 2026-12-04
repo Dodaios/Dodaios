@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, ClampToEdgeWrapping,
+  AdditiveBlending, BoxGeometry, BufferGeometry, CanvasTexture, ClampToEdgeWrapping,
   Color, ConeGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4, Mesh,
   MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, PointLight, Quaternion, RepeatWrapping,
   ShaderMaterial, SRGBColorSpace, TorusGeometry, Vector3, type Material, type Object3D,
@@ -11,6 +11,7 @@ import type { Say } from "../line/plateArt";
 import type { GlbKit } from "../world/glbKit";
 import { siteToWorld, type WorkshopSite } from "../world/topology";
 import type { WorkshopModule, WorkshopUpdateContext } from "./types";
+import { extractTriangleSubset } from "./workshopHelpers";
 
 const REEL_AXLE_Y = 3.0;
 const REEL_POS = new Vector3(4.2, 0.2, -0.5);
@@ -397,29 +398,7 @@ function expandFilmstripWindowToFullHeight(src: BufferGeometry): BufferGeometry 
 }
 
 function buildGeometryFromIndices(src: BufferGeometry, triIndices: readonly number[], offsetY: number): BufferGeometry {
-  const pos = src.getAttribute("position");
-  const norm = src.getAttribute("normal");
-  const uv = src.getAttribute("uv");
-  const count = triIndices.length;
-  const positions = new Float32Array(count * 3);
-  const normals = norm ? new Float32Array(count * 3) : null;
-  const uvs = uv ? new Float32Array(count * 2) : null;
-  for (let i = 0; i < count; i += 1) {
-    const idx = triIndices[i];
-    positions[i * 3] = pos.getX(idx);
-    positions[i * 3 + 1] = pos.getY(idx) - offsetY;
-    positions[i * 3 + 2] = pos.getZ(idx);
-    if (normals && norm) { normals[i * 3] = norm.getX(idx); normals[i * 3 + 1] = norm.getY(idx); normals[i * 3 + 2] = norm.getZ(idx); }
-    if (uvs && uv) { uvs[i * 2] = uv.getX(idx); uvs[i * 2 + 1] = uv.getY(idx); }
-  }
-  const out = new BufferGeometry();
-  out.setAttribute("position", new BufferAttribute(positions, 3));
-  if (normals) out.setAttribute("normal", new BufferAttribute(normals, 3));
-  else out.computeVertexNormals();
-  if (uvs) out.setAttribute("uv", new BufferAttribute(uvs, 2));
-  out.computeBoundingBox();
-  out.computeBoundingSphere();
-  return out;
+  return extractTriangleSubset(src, triIndices, 0, offsetY, 0);
 }
 
 /** Splits a cinema reel mesh into bolted pedestal vs rotating spoked-wheel triangles. */

@@ -405,6 +405,7 @@ function applyAntiqueIvoryMusePorcelain(
     const pos = mesh.geometry.getAttribute("position") as BufferAttribute | undefined;
     const norm = mesh.geometry.getAttribute("normal") as BufferAttribute | undefined;
     const uv = mesh.geometry.getAttribute("uv") as BufferAttribute | undefined;
+    const colAttr = mesh.geometry.getAttribute("color") as BufferAttribute | undefined;
     if (!colorData || width <= 0 || !pos || !uv) continue;
 
     const index = mesh.geometry.getIndex();
@@ -436,6 +437,7 @@ function applyAntiqueIvoryMusePorcelain(
       const pOut = new Float32Array(n * 3);
       const nOut = norm ? new Float32Array(n * 3) : null;
       const uOut = new Float32Array(n * 2);
+      const cOut = new Float32Array(n * 3);
       for (let i = 0; i < n; i += 1) {
         const idx = indices[i];
         pOut[i * 3] = pos.getX(idx);
@@ -448,6 +450,13 @@ function applyAntiqueIvoryMusePorcelain(
         }
         uOut[i * 2] = uv.getX(idx);
         uOut[i * 2 + 1] = uv.getY(idx);
+        if (colAttr) {
+          cOut[i * 3] = colAttr.getX(idx);
+          cOut[i * 3 + 1] = colAttr.getY(idx);
+          cOut[i * 3 + 2] = colAttr.getZ(idx);
+        } else {
+          cOut[i * 3] = cOut[i * 3 + 1] = cOut[i * 3 + 2] = 1;
+        }
       }
       const gOut = mesh.geometry.clone();
       gOut.setIndex(null);
@@ -455,6 +464,7 @@ function applyAntiqueIvoryMusePorcelain(
       if (nOut) gOut.setAttribute("normal", new BufferAttribute(nOut, 3));
       else gOut.computeVertexNormals();
       gOut.setAttribute("uv", new BufferAttribute(uOut, 2));
+      gOut.setAttribute("color", new BufferAttribute(cOut, 3));
       gOut.computeBoundingBox();
       gOut.computeBoundingSphere();
       localGeoms.push(gOut);
@@ -676,16 +686,17 @@ export function buildW06ImagePrint(
   museHead.position.set(MUSE_X, MUSE_BASE_Y, MUSE_Z);
   museHead.rotation.set(0.16, MUSE_YAW, 0);
 
-  // Warm aged antique-bisque ivory porcelain with triplanar ceramic crackle & beveled tile crevices
+  // Warm aged antique-bisque ivory porcelain with Blender-baked 48-ray AO + ceramic tile crevices
   const museIvoryMat = trackMat(
     applyIndustrialSurfaceShader(
       new MeshStandardMaterial({
-        color: "#b4a386",
-        roughness: 0.44,
+        color: "#cfc3aa",
+        vertexColors: true,
+        roughness: 0.40,
         metalness: 0.04,
-        envMapIntensity: 0.42,
+        envMapIntensity: 0.48,
       }),
-      { grainStrength: 1.4, edgeWear: 1.7, normalBump: 1.45, abyssBounce: 0.42 },
+      { grainStrength: 0.9, edgeWear: 1.2, normalBump: 0.85, abyssBounce: 0.35 },
     ),
   );
   applyAntiqueIvoryMusePorcelain(museHead, museIvoryMat, localGeoms);

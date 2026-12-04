@@ -16,6 +16,7 @@ import {
   Quaternion,
   ShaderMaterial,
   SphereGeometry,
+  SpotLight,
   Vector3,
   type Material,
 } from "three";
@@ -140,6 +141,7 @@ function enhanceDioramaTerrainContrast(
     const posAttr = mesh.geometry.getAttribute("position") as BufferAttribute | undefined;
     const nrmAttr = mesh.geometry.getAttribute("normal") as BufferAttribute | undefined;
     const uvAttr = mesh.geometry.getAttribute("uv") as BufferAttribute | undefined;
+    const colAttr = mesh.geometry.getAttribute("color") as BufferAttribute | undefined;
     if (!cData || pWidth <= 0 || !posAttr || !uvAttr) continue;
 
     const idx = mesh.geometry.getIndex();
@@ -150,6 +152,7 @@ function enhanceDioramaTerrainContrast(
     const kPos: number[] = [];
     const kNrm: number[] = [];
     const kUv: number[] = [];
+    const kCol: number[] = [];
 
     for (let t = 0; t < tris; t += 1) {
       const a = idx ? idx.getX(t * 3) : t * 3;
@@ -169,6 +172,8 @@ function enhanceDioramaTerrainContrast(
           kPos.push(posAttr.getX(vi), posAttr.getY(vi), posAttr.getZ(vi));
           if (nrmAttr) kNrm.push(nrmAttr.getX(vi), nrmAttr.getY(vi), nrmAttr.getZ(vi));
           kUv.push(uvAttr.getX(vi), uvAttr.getY(vi));
+          if (colAttr) kCol.push(colAttr.getX(vi), colAttr.getY(vi), colAttr.getZ(vi));
+          else kCol.push(1, 1, 1);
         }
         continue;
       }
@@ -195,7 +200,10 @@ function enhanceDioramaTerrainContrast(
       for (const vi of [a, b, c]) {
         tPos.push(posAttr.getX(vi), posAttr.getY(vi), posAttr.getZ(vi));
         if (nrmAttr) tNrm.push(nrmAttr.getX(vi), nrmAttr.getY(vi), nrmAttr.getZ(vi));
-        tCol.push(cTmp.r, cTmp.g, cTmp.b);
+        const aoR = colAttr ? colAttr.getX(vi) : 1;
+        const aoG = colAttr ? colAttr.getY(vi) : 1;
+        const aoB = colAttr ? colAttr.getZ(vi) : 1;
+        tCol.push(cTmp.r * aoR, cTmp.g * aoG, cTmp.b * aoB);
       }
     }
 
@@ -220,6 +228,7 @@ function enhanceDioramaTerrainContrast(
       if (kNrm.length > 0) kGeo.setAttribute("normal", new BufferAttribute(new Float32Array(kNrm), 3));
       else kGeo.computeVertexNormals();
       kGeo.setAttribute("uv", new BufferAttribute(new Float32Array(kUv), 2));
+      kGeo.setAttribute("color", new BufferAttribute(new Float32Array(kCol), 3));
       kGeo.computeBoundingBox();
       kGeo.computeBoundingSphere();
       mesh.geometry = kGeo;
@@ -542,6 +551,12 @@ export function buildW09GameWorld(
   statusBeacon.name = "w09_order_status_beacon";
   statusBeacon.position.set(-4.35, 1.42, DIORAMA_POS.z + 1.65);
   group.add(statusPost, statusBeacon);
+
+  // Warm overhead key spotlight illuminating the sculpted stone-arch bridge, pines, waterfall & observatory
+  const dioramaKeySpot = new SpotLight("#ffdfb4", 16, 15, 0.72, 0.68, 1.5);
+  dioramaKeySpot.position.set(DIORAMA_POS.x - 2.4, DIORAMA_POS.y + 6.4, DIORAMA_POS.z + 3.2);
+  dioramaKeySpot.target.position.set(DIORAMA_POS.x - 0.1, DIORAMA_POS.y + 1.8, DIORAMA_POS.z - 0.2);
+  group.add(dioramaKeySpot, dioramaKeySpot.target);
 
   // ---------------------------------------------------------------------------
   // 6. World-Space Lamp, Spark & Steam Anchors + Order Binding & Animation Loop

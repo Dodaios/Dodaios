@@ -237,55 +237,56 @@ void main() {
   float angle = atan(centered.y, centered.x);
 
   if (uAbyssFloor > 0.5) {
-    // Deep cavernous subterranean forge abyss: swirling smoky crimson-orange-gold furnace clouds
-    // intersected by distant industrial slag-grate shadow crossbars (deterministic from uTime).
-    float swirl = (1.0 - smoothstep(0.0, 1.1, radius)) * 0.48 + uTime * 0.028;
+    // Deep moody dark volcanic subterranean smelter pit: charcoal-crimson cavern haze,
+    // drifting dark smoke clouds, organic swirling embers, and subtle central molten veins.
+    float swirl = (1.0 - smoothstep(0.0, 1.05, radius)) * 0.42 + uTime * 0.022;
     float ca = cos(swirl);
     float sa = sin(swirl);
     vec2 p = mat2(ca, -sa, sa, ca) * (centered * uScale);
 
     vec2 w1 = vec2(
-      fbm3(p * 0.62 + vec2(uTime * 0.04 + 2.3, -uTime * 0.03 + 1.1)),
-      fbm3(p * 0.62 + vec2(-uTime * 0.035 + 7.4, uTime * 0.042 + 3.8))
+      fbm3(p * 0.58 + vec2(uTime * 0.032 + 2.3, -uTime * 0.024 + 1.1)),
+      fbm3(p * 0.58 + vec2(-uTime * 0.028 + 7.4, uTime * 0.034 + 3.8))
     );
-    float cloudA = fbm3(p * 1.15 + (w1 - 0.5) * 1.85 - vec2(uTime * 0.025, uTime * 0.02));
-    float cloudB = fbm3(p * 2.65 - (w1 - 0.5) * 1.35 + vec2(uTime * 0.042, -uTime * 0.032));
-    float cloudC = fbm3(p * 4.8 + vec2(w1.y * 1.4, -w1.x * 1.4 - uTime * 0.05));
+    float smokeA = fbm3(p * 0.92 + (w1 - 0.5) * 1.95 - vec2(uTime * 0.018, uTime * 0.014));
+    float veinField = fbm3(p * 2.15 - (w1 - 0.5) * 1.45 + vec2(uTime * 0.028, -uTime * 0.022));
+    float fineAsh = fbm3(p * 4.4 + vec2(w1.y * 1.3, -w1.x * 1.3 - uTime * 0.036));
 
-    // Organic smoky molten vents & glowing convection plumes (zero coarse geometric webs)
-    float veinBase = clamp(1.0 - abs(cloudB * 2.0 - 1.0), 0.0, 1.0);
-    float hotVein = veinBase * veinBase * sqrt(veinBase) * (0.45 + 0.55 * cloudC);
-    float radialCore = 1.0 - smoothstep(0.08, 1.06, radius);
-    float centerFurnace = exp(-radius * radius * 2.15);
-    float pulse = 0.94 + 0.06 * sin(uTime * 0.65 + cloudA * 5.0);
+    // Smooth radial fade toward circular shaft wall so outer perimeter stays dark cavernous soot
+    float pitFalloff = smoothstep(0.95, 0.25, radius);
+    float deepCore = exp(-radius * radius * 3.1);
+    float pulse = 0.95 + 0.05 * sin(uTime * 0.55 + smokeA * 4.5);
 
-    float heat = clamp(cloudA * 0.48 + cloudB * 0.24 + hotVein * 0.34 + centerFurnace * 0.28, 0.0, 1.0);
-    heat = clamp(heat * (0.62 + 0.48 * radialCore) + 0.14 * (1.0 - radialCore) * cloudA, 0.0, 1.0);
+    // Subtle organic distant molten foundry glow veins concentrated near deep bottom center
+    float veinRidge = clamp(1.0 - abs(veinField * 2.0 - 1.0), 0.0, 1.0);
+    float moltenVeins = pow(veinRidge, 3.2) * (0.45 + 0.55 * fineAsh) * pitFalloff;
 
-    // 4-stop cavernous volcanic smelter ramp: #3d0b03 -> #9c2608 -> #dc4e10 -> #ff992c
-    vec3 col = mix(uCrustColor, uEmberColor, smoothstep(0.08, 0.42, heat));
-    col = mix(col, uMagmaColor, smoothstep(0.38, 0.72, heat));
-    col = mix(col, uCoreColor, smoothstep(0.70, 0.96, heat));
+    // Thick dark drifting smoke billows partially veiling the deep smelter bed
+    float darkSmokeVeil = smoothstep(0.32, 0.82, smokeA * 0.72 + fineAsh * 0.28);
 
-    // Fine distant industrial slag-grate shadow crossbars + concentric structural ring shadows
-    vec2 gMajor = abs(fract(centered * 7.5 + 0.5) - 0.5);
-    float majorBeam = 1.0 - smoothstep(0.026, 0.058, min(gMajor.x, gMajor.y));
-    vec2 gMinor = abs(fract(centered * 22.5 + 0.5) - 0.5);
-    float minorBar = 1.0 - smoothstep(0.028, 0.068, min(gMinor.x, gMinor.y));
-    float ringTruss = 1.0 - smoothstep(0.022, 0.055, abs(fract(radius * 4.5 + 0.25) - 0.5));
-    float grateMask = clamp(majorBeam * 0.72 + minorBar * 0.36 + ringTruss * 0.55, 0.0, 0.88);
-    // Rising glowing smoke partially veils the distant grate crossbars for volumetric depth
-    float smokeVeilOverGrate = smoothstep(0.32, 0.82, cloudA);
-    col *= mix(1.0, 0.36, grateMask * (1.0 - smokeVeilOverGrate * 0.52));
+    // Subtle swirling ember clusters drifting slowly across the lower smelter pit
+    float emberNoise = valueNoise(p * 8.5 + (w1 - 0.5) * 2.4 + vec2(uTime * 0.09, -uTime * 0.07));
+    float embers = smoothstep(0.84, 0.985, emberNoise) * pitFalloff * (0.45 + 0.55 * deepCore) * (1.0 - darkSmokeVeil * 0.55);
 
-    // Soft glowing furnace mist along the outer pit perimeter to blend seamlessly into shaft walls
-    float edgeBlend = smoothstep(0.68, 1.0, radius);
-    vec3 rimSmoke = mix(uEmberColor, uMagmaColor, 0.35 + 0.4 * cloudA);
-    col = mix(col, rimSmoke * 0.85, edgeBlend * 0.55);
+    float heat = clamp(
+      (deepCore * 0.44 + moltenVeins * 0.52 + smokeA * 0.18 * pitFalloff) * pitFalloff * (1.0 - darkSmokeVeil * 0.42),
+      0.0,
+      1.0
+    );
 
-    float clampedIntensity = clamp(uIntensity, 0.45, 1.32);
-    float hdrGain = mix(0.78, clampedIntensity * 1.18, smoothstep(0.22, 0.92, heat)) * pulse;
-    vec3 finalCol = min(col * hdrGain, vec3(1.32, 0.92, 0.34));
+    // Moody 4-stop volcanic pit ramp: #140402 -> #380b03 -> #9e2a08 -> #dc5e16
+    vec3 col = mix(uCrustColor, uEmberColor, smoothstep(0.05, 0.36, heat));
+    col = mix(col, uMagmaColor, smoothstep(0.34, 0.68, heat));
+    col = mix(col, uCoreColor, smoothstep(0.66, 0.94, heat));
+
+    // Add soft swirling glowing embers & deepen outer shaft perimeter into charcoal-crimson smoke
+    col += mix(uMagmaColor, uCoreColor, 0.65) * embers * 0.55;
+    col = mix(uCrustColor * 0.85, col, smoothstep(0.98, 0.32, radius));
+    col *= mix(1.0, 0.68, darkSmokeVeil * (1.0 - deepCore * 0.45));
+
+    float clampedIntensity = clamp(uIntensity, 0.45, 1.15);
+    float hdrGain = mix(0.76, clampedIntensity, smoothstep(0.18, 0.88, heat)) * pulse;
+    vec3 finalCol = min(col * hdrGain, vec3(0.92, 0.38, 0.10));
     gl_FragColor = vec4(finalCol, 1.0);
     return;
   }
@@ -429,14 +430,17 @@ void main() {
 
   float winFireNoise = fbmWrapX(vec2(seamU * 48.0 + 3.1, y * 0.58 - uTime * 0.45 + 1.7), 48.0);
   float winFlicker = 0.90 + 0.10 * sin(uTime * 1.1 + winSeed * 37.0 + tierIdx * 2.1);
-  float winIntensity = (archWindow * 1.0 + ventSlit * 0.72) * winHeightMask * bayActive * winFlicker;
+  float winDepthFalloff = mix(0.72, 1.0, 1.0 - winXNorm * 0.45);
+  float winIntensity = (archWindow * 1.0 + ventSlit * 0.68) * winHeightMask * bayActive * winFlicker * winDepthFalloff * 0.62;
 
   // Soft fiery furnace spill illuminating the brick/iron arch frame around active windows
   float winHalo = (1.0 - smoothstep(0.32, 0.66, dxBay))
     * smoothstep(0.06, 0.26, tierV) * (1.0 - smoothstep(0.64, 0.84, tierV))
     * winHeightMask * bayActive;
-  vec3 furnaceLight = mix(uLowerAbyssColor, uWindowGlowColor, clamp(0.32 + 0.52 * winFireNoise + (1.0 - tierV) * 0.28, 0.0, 1.0));
-  wallCol += uLowerAbyssColor * winHalo * 0.24;
+  vec3 warmAmberCore = vec3(1.0, 0.604, 0.180); // #ff9a2e peak ember core
+  float fireCoreMix = clamp(0.22 + 0.46 * winFireNoise + (1.0 - tierV) * 0.22, 0.0, 1.0);
+  vec3 furnaceLight = mix(uWindowGlowColor, warmAmberCore, fireCoreMix * 0.55);
+  wallCol += uLowerAbyssColor * winHalo * 0.18;
 
   // Drifting volumetric warm furnace smoke billows rising across the shaft walls (seamless & deterministic)
   float smokeA = fbmWrapX(vec2(seamU * 10.0 + uTime * 0.014 + 1.4, y * 0.036 - uTime * 0.095 + 2.3), 10.0);
@@ -445,18 +449,18 @@ void main() {
 
   // Blend vaulted architecture with luminous subterranean crimson-amber atmospheric depth fog
   float fogFill = mix(0.46, 0.18, smoothstep(-34.0, 22.0, y));
-  vec3 col = mix(wallCol, atm * (0.82 + 0.34 * smokeBillow), fogFill);
+  vec3 col = mix(wallCol, atm * (0.76 + 0.30 * smokeBillow), fogFill);
 
-  // Add glowing furnace windows softly veiled by foreground smoke billows
-  col += furnaceLight * winIntensity * (0.82 - smokeBillow * 0.26) * uHeatIntensity;
+  // Add recessed furnace windows veiled by foreground smoke billows
+  col += furnaceLight * winIntensity * (0.76 - smokeBillow * 0.34) * uHeatIntensity;
 
   // Add luminous billowing crimson-amber furnace smoke clouds rising out of the lower chasm
   float smokeZone = (1.0 - smoothstep(-16.0, 32.0, y)) * smoothstep(-55.0, -40.0, y);
   vec3 smokeTint = mix(uMidChasmColor, uLowerAbyssColor, lowGlowFactor);
-  col += smokeTint * smokeBillow * smokeZone * 0.26 * uHeatIntensity;
+  col += smokeTint * smokeBillow * smokeZone * 0.20 * uHeatIntensity;
 
-  // Strictly capped <= 1.25 so zero bloom blowout occurs while maintaining rich fiery depth
-  col = min(col, vec3(1.18, 0.84, 0.38));
+  // Strictly capped below bloom blowout while preserving moody smoky depth
+  col = min(col, vec3(1.04, 0.68, 0.28));
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -610,11 +614,11 @@ export function createShaftWallShaderMaterial(options: ShaftWallOptions = {}): T
       uHeatIntensity: { value: options.heatIntensity ?? 1.0 },
       uShaftBottomY: { value: options.shaftBottomY ?? -55.0 },
       uShaftTopY: { value: options.shaftTopY ?? 48.0 },
-      uZenithColor: { value: new THREE.Color(options.zenithColor ?? '#090302') },
-      uUpperShaftColor: { value: new THREE.Color(options.upperShaftColor ?? '#1c0704') },
-      uMidChasmColor: { value: new THREE.Color(options.midChasmColor ?? '#4a1406') },
-      uLowerAbyssColor: { value: new THREE.Color(options.lowerAbyssColor ?? '#b43c0c') },
-      uWindowGlowColor: { value: new THREE.Color(options.windowGlowColor ?? '#ff9a2e') },
+      uZenithColor: { value: new THREE.Color(options.zenithColor ?? '#080302') },
+      uUpperShaftColor: { value: new THREE.Color(options.upperShaftColor ?? '#180603') },
+      uMidChasmColor: { value: new THREE.Color(options.midChasmColor ?? '#3b1005') },
+      uLowerAbyssColor: { value: new THREE.Color(options.lowerAbyssColor ?? '#8a2809') },
+      uWindowGlowColor: { value: new THREE.Color(options.windowGlowColor ?? '#d8681c') },
     },
     vertexShader: SHAFT_WALL_VERT, fragmentShader: SHAFT_WALL_FRAG,
   });
@@ -627,9 +631,9 @@ export function createMidChasmMistMaterial(options: MidChasmMistOptions = {}): T
     uniforms: {
       uTime: { value: 0 },
       uOpacity: { value: options.opacity ?? 0.24 },
-      uLowerColor: { value: new THREE.Color(options.lowerColor ?? '#b8400d') },
-      uMidColor: { value: new THREE.Color(options.midColor ?? '#541807') },
-      uUpperColor: { value: new THREE.Color(options.upperColor ?? '#210904') },
+      uLowerColor: { value: new THREE.Color(options.lowerColor ?? '#9c320a') },
+      uMidColor: { value: new THREE.Color(options.midColor ?? '#461406') },
+      uUpperColor: { value: new THREE.Color(options.upperColor ?? '#1b0703') },
     },
     vertexShader: SHAFT_WALL_VERT, fragmentShader: MID_CHASM_MIST_FRAG,
   });
@@ -637,8 +641,8 @@ export function createMidChasmMistMaterial(options: MidChasmMistOptions = {}): T
 
 export function createMoltenPoolMaterial(options: MoltenPoolOptions = {}): THREE.ShaderMaterial {
   const isAbyssFloor = options.abyssFloor ?? false;
-  const rawIntensity = options.intensity ?? (isAbyssFloor ? 0.92 : 1.0);
-  const clampedIntensity = Math.min(Math.max(rawIntensity, 0.35), isAbyssFloor ? 1.32 : 1.55);
+  const rawIntensity = options.intensity ?? (isAbyssFloor ? 0.88 : 1.0);
+  const clampedIntensity = Math.min(Math.max(rawIntensity, 0.35), isAbyssFloor ? 1.15 : 1.55);
   return new THREE.ShaderMaterial({
     name: 'FactoryMoltenPoolShader', side: THREE.FrontSide, depthWrite: true, fog: false, toneMapped: false,
     uniforms: {
@@ -646,10 +650,10 @@ export function createMoltenPoolMaterial(options: MoltenPoolOptions = {}): THREE
       uIntensity: { value: clampedIntensity },
       uScale: { value: options.scale ?? 4.5 },
       uAbyssFloor: { value: isAbyssFloor ? 1.0 : 0.0 },
-      uCrustColor: { value: new THREE.Color(options.crustColor ?? (isAbyssFloor ? '#3d0b03' : '#2b0602')) },
-      uEmberColor: { value: new THREE.Color(options.emberColor ?? (isAbyssFloor ? '#9c2608' : '#7a1905')) },
-      uMagmaColor: { value: new THREE.Color(options.magmaColor ?? (isAbyssFloor ? '#dc4e10' : '#d9480c')) },
-      uCoreColor: { value: new THREE.Color(options.coreColor ?? (isAbyssFloor ? '#ff992c' : '#ff9b2e')) },
+      uCrustColor: { value: new THREE.Color(options.crustColor ?? (isAbyssFloor ? '#140402' : '#2b0602')) },
+      uEmberColor: { value: new THREE.Color(options.emberColor ?? (isAbyssFloor ? '#380b03' : '#7a1905')) },
+      uMagmaColor: { value: new THREE.Color(options.magmaColor ?? (isAbyssFloor ? '#9e2a08' : '#d9480c')) },
+      uCoreColor: { value: new THREE.Color(options.coreColor ?? (isAbyssFloor ? '#dc5e16' : '#ff9b2e')) },
     },
     vertexShader: MOLTEN_POOL_VERT, fragmentShader: MOLTEN_POOL_FRAG,
   });
