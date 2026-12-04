@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -82,6 +83,12 @@ class ClientAudio:
         self.taken = asyncio.Event()
         #: Set once the client sends its voice here.
         self.heard = asyncio.Event()
+        #: When the last piece of the client's voice arrived (monotonic clock).
+        self._voice_at = float("-inf")
+
+    def voice_quiet_for(self) -> float:
+        """Seconds since the client last sent a piece of its voice."""
+        return time.monotonic() - self._voice_at
 
     @property
     def address(self) -> str:
@@ -137,13 +144,16 @@ class ClientAudio:
         task = asyncio.current_task()
         if task is not None:
             self._links.add(task)
+        side = "new"
         try:
             hello = await self._opening(reader, writer)
             if hello is None:
                 log.warning("Call audio: refused a connection that is not the client's")
             elif not hello:
+                side = "microphone"
                 await self._serve_microphone(writer)
             elif (match := _SPEAKER_HELLO.fullmatch(hello)) and int(match.group(1)) in _RATES:
+                side = "voice"
                 writer.write(_PROTOCOL + b" OK\n")
                 await writer.drain()
                 await self._serve_speaker(reader, int(match.group(1)))
@@ -151,9 +161,13 @@ class ClientAudio:
                 log.warning("Call audio: the client opened with something unknown")
                 writer.write(_PROTOCOL + b" ERR unsupported\n")
                 await writer.drain()
-        except (ConnectionError, OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+        except (
+            ConnectionError, OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError,
+        ) as exc:
             # The client closed its side: the call is ending or it reconnects.
-            log.debug("Call audio: a connection ended", exc_info=True)
+            # Said aloud: in the middle of a call it is why one side went dead.
+            log.info("Call audio: the client closed its %s connection (%s)",
+                     side, type(exc).__name__)
         finally:
             if task is not None:
                 self._links.discard(task)
@@ -232,6 +246,7 @@ class ClientAudio:
                 if kind == b"A":
                     if payload:
                         talking = True
+                        self._voice_at = time.monotonic()
                         await self._play(payload, rate)
                 elif kind == b"C":
                     talking = False
