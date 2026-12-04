@@ -362,18 +362,25 @@ def _read_file_key() -> str | None:
 
 
 def _write_file_key(key: str) -> bool:
+    tmp_path: Path | None = None
+    committed = False
     try:
         path = control_key_file()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(key, encoding="utf-8")
+        tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp")
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(key)
         if os.name == "posix":
-            try:
-                os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)  # 0600
-            except OSError:
-                pass
+            os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)  # 0600 even under permissive umask
+        os.replace(tmp_path, path)
+        committed = True
         return True
     except OSError:
         return False
+    finally:
+        if not committed and tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
 
 
 def _env_key() -> str | None:

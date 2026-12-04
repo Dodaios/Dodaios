@@ -200,6 +200,11 @@ def served_download(monkeypatch: pytest.MonkeyPatch, env: Path) -> None:
         kwargs.setdefault("transport", httpx.MockTransport(handler))
         return real(*args, **kwargs)
 
+    async def _allow_example_host(request: httpx.Request, schemes: frozenset[str]) -> None:
+        if request.url.scheme not in schemes or request.url.host != "raw.example":
+            raise AssertionError(f"unexpected request in test: {request.url}")
+
+    monkeypatch.setattr("dodaios.core.http_guard._check_public_request", _allow_example_host)
     monkeypatch.setattr(httpx, "AsyncClient", client)
 
 
