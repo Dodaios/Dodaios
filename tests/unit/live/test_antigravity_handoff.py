@@ -927,3 +927,32 @@ async def test_what_the_client_draws_of_the_conversation_is_passed_on():
         "Berlin ist die Hauptstadt von Deutschland.",
     )
     await hang_up(task)
+
+
+async def test_a_client_taken_over_while_its_opening_is_answered_starts_like_a_fresh_one():
+    """It is not told who it is a second time, and its voice starts once the
+    answer is there; the call opens when the client hears, after the greeting."""
+    fake = FakePtyManager()
+    harness = _Harness()
+    client = handoff.VoiceClient("agy", manager=fake, harness=harness)
+    starting = asyncio.create_task(client.start())
+    await wait_for(lambda: fake.spawns)
+    publish(fake, "Google AI Pro")
+    assert await starting == "eligible"
+    preparing = asyncio.create_task(client.prepare())
+    await asyncio.wait_for(client.opened.wait(), 2)
+    states: list[str] = []
+
+    async def report(state):
+        states.append(state)
+
+    task = asyncio.create_task(handoff.run_voice_client(fake, "agy", report, client=client))
+    await wait_for(lambda: fake.typed[-2:] == ["/voice live", "\r"])
+    assert sum("Setup for this call" in typed for typed in fake.typed) == 1
+    await fake.emit(TID, "Started voice chat")
+    await fake.emit(TID, row("listening"))
+    await wait_for(lambda: "active" in states)
+    # No early opening for a client that was not ready yet.
+    assert "early" not in states
+    await hang_up(task)
+    preparing.cancel()

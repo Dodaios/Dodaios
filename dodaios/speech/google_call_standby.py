@@ -16,7 +16,6 @@ starts a fresh one, as before.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 from collections.abc import Callable
@@ -70,10 +69,17 @@ class ReadyClient:
         #: The task that holds the call's tools open; it closes them too.
         self._tools: asyncio.Task[None] | None = None
         self._done = asyncio.Event()
+        #: A call took this client over; it is that call's to close.
+        self.taken = False
 
     @property
     def alive(self) -> bool:
         return self.client is not None and self.client.alive
+
+    @property
+    def opened(self) -> bool:
+        """Started and told who it is; the answer to that may still be on its way."""
+        return self.client is not None and self.client.opened.is_set()
 
     def fits(self, terms: Terms) -> bool:
         """Whether this client can carry a call that needs ``terms``."""
@@ -139,6 +145,8 @@ class Standby:
     def __init__(self) -> None:
         self._ready: ReadyClient | None = None
         self._making: asyncio.Task[ReadyClient | None] | None = None
+        #: The client being made ready right now.
+        self._candidate: ReadyClient | None = None
         self._keeper: asyncio.Task[None] | None = None
         self._nudge = asyncio.Event()
         self._closing: set[asyncio.Task[None]] = set()
@@ -164,9 +172,19 @@ class Standby:
         self.in_call = True
         making = self._making
         if making is not None and not making.done():
-            # Started a moment ago: it is ready no later than a fresh client.
-            with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(asyncio.shield(making), _READY_WAIT_S)
+            # Being made ready: it is taken over as soon as it was told who it
+            # is. Waiting for the answer to that too took longer than a fresh
+            # client, which starts its voice while that answer comes.
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + _READY_WAIT_S
+            while not making.done() and loop.time() < deadline:
+                candidate = self._candidate
+                if candidate is not None and candidate.opened:
+                    if candidate.fits(terms):
+                        candidate.taken = True
+                        return candidate
+                    break
+                await asyncio.sleep(0.05)
         ready, self._ready = self._ready, None
         if ready is None:
             return None
@@ -229,20 +247,32 @@ class Standby:
 
     async def _make(self, cfg: Any, executable: str, terms: Terms) -> ReadyClient | None:
         ready = ReadyClient(terms)
+        self._candidate = ready
         started = time.monotonic()
         try:
-            if await ready.prepare(cfg, executable):
+            prepared = await ready.prepare(cfg, executable)
+            if ready.taken:
+                # A call took it over on the way; it is that call's now.
+                log.info("Google call: a call took over the client being made ready")
+                return None
+            if prepared:
                 log.info("Google call: a client is ready for the next call (%.1f s)",
                          time.monotonic() - started)
                 # Set before this task ends: a call waiting for it finds it there.
                 self._ready = ready
                 return ready
         except asyncio.CancelledError:
-            await ready.close()
+            if not ready.taken:
+                await ready.close()
             raise
         except Exception as exc:  # broad-except: whatever the client did, it is closed; logged
             log.warning("Google call: making a client ready failed (%s: %s)",
                         type(exc).__name__, exc)
+            if ready.taken:
+                return None
+        finally:
+            if self._candidate is ready:
+                self._candidate = None
         await ready.close()
         return None
 

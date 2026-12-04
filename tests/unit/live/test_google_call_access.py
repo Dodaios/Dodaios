@@ -1403,7 +1403,7 @@ class _Held:
             return None
 
         self.server = ClientAudio(nothing, nothing, nothing)
-        self.client = object()
+        self.client = SimpleNamespace(prepared=True)
         self.bound: list[str] = []
         self.closed = 0
 
@@ -1610,3 +1610,42 @@ async def test_the_tools_of_a_client_held_ready_close_in_the_task_that_opened_th
     opened, closed = (entry.split(" in ")[1] for entry in tasks)
     assert tasks[0].startswith("open") and tasks[1].startswith("close")
     assert opened == closed
+
+
+async def test_a_call_takes_over_a_client_once_it_was_told_who_it_is():
+    """Waiting for the answer to its opening as well took longer than a fresh
+    client, which starts its voice while that answer comes."""
+    from dodaios.speech.google_call_standby import ReadyClient, Standby, Terms
+
+    terms = Terms("de", "chosen", CallOptions())
+    keeper = Standby()
+    candidate = ReadyClient(terms)
+    candidate.client = SimpleNamespace(alive=True, opened=asyncio.Event(), prepared=False)
+    keeper._candidate = candidate
+    keeper._making = asyncio.create_task(asyncio.Event().wait())
+    taking = asyncio.create_task(keeper.take(terms))
+    await asyncio.sleep(0.1)
+    assert not taking.done()
+    candidate.client.opened.set()
+    assert await asyncio.wait_for(taking, 2) is candidate
+    # It is the call's now: the standby does not hand it out again or close it.
+    assert candidate.taken
+    keeper._making.cancel()
+
+
+async def test_a_client_taken_over_before_it_was_ready_is_connected_with_the_ringback(
+    monkeypatch, no_bridge,
+):
+    pipe = _FakePipe(config("subscription"))
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        await asyncio.sleep(0.05)  # its voice starts once the opening is answered
+        options["controls"](_OwnAudio())
+        await report("active")
+        await report("ended")
+
+    held = await _held_call(monkeypatch, pipe, client)
+    held.client.prepared = False
+    await google_subscription_call.run_subscription_call(pipe)
+    assert pipe.rang == ["ring"]
+    assert pipe.transitions.count("LISTENING") == 1
