@@ -11,15 +11,13 @@ Two different questions, kept apart on purpose:
   for every other language they fall back to English (``DEFAULT_LOCALE``),
   never to whichever supported language happens to look closest.
 
-Forensic 2026-10-19: a person chatting in Turkish got errors in German, then
-Portuguese, then English, because Turkish ö/ü scored as German and ç as
-Portuguese, and every failure path picked its own fallback.
+Forensic 2026-10-19: Turkish no longer falls back to German or Portuguese.
 """
 
 from __future__ import annotations
 
 #: Languages with a full set of translated system phrases (the catalog files).
-SUPPORTED_LOCALES: tuple[str, ...] = ("de", "en", "es", "pt")
+SUPPORTED_LOCALES: tuple[str, ...] = ("de", "en", "es", "pt", "tr")
 
 #: The language of every system phrase when the person's language has no
 #: translation or cannot be told. One constant for every layer.
@@ -31,6 +29,7 @@ SUPPORTED_LANGUAGE_NAMES: dict[str, str] = {
     "en": "English",
     "es": "Spanish",
     "pt": "European Portuguese",
+    "tr": "Turkish",
 }
 
 #: English names of languages the detector can recognise but that have no
@@ -52,7 +51,6 @@ OTHER_LANGUAGE_NAMES: dict[str, str] = {
     "ro": "Romanian",
     "ru": "Russian",
     "th": "Thai",
-    "tr": "Turkish",
     "uk": "Ukrainian",
     "vi": "Vietnamese",
     "zh": "Chinese",
