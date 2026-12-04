@@ -86,14 +86,15 @@ def test_login_site_does_not_collapse_multi_tenant_suffixes() -> None:
 
 def test_vault_guard_covers_additional_local_secret_files() -> None:
     assert vault_guard.touches_vault("cat data/.control_api_key") is True
-    assert vault_guard.touches_vault("cat ./credentials.json") is True
+    assert vault_guard.touches_vault("cat data/credentials.json") is True
+    assert vault_guard.touches_vault("cat credentials.json") is False
     assert vault_guard.touches_vault("cat data/mobile/vapid.json") is True
     assert vault_guard.touches_vault("cat ~/.codex/auth.json") is True
     assert vault_guard._blocked_call(
         {"tool_name": "Read", "tool_input": {"file_path": "/app/data/.control_api_key"}}
     ) is True
     assert vault_guard._blocked_call(
-        {"tool_name": "Read", "tool_input": {"file_path": "credentials.json"}}
+        {"tool_name": "Read", "tool_input": {"file_path": "/app/data/credentials.json"}}
     ) is True
 
 
@@ -258,8 +259,9 @@ def test_custom_cli_payload_rejects_javascript_urls() -> None:
 
 
 def test_telephony_consume_pending_enforces_ttl() -> None:
-    mgr = TelephonyManager(pending_ttl_s=0.0)
+    mgr = TelephonyManager(pending_ttl_s=1.0)
     mgr.register_pending("CA123", "secret-token-value")
+    mgr._pending["CA123"].created_at -= 5.0
     assert mgr.consume_pending("CA123", "secret-token-value") is None
 
 

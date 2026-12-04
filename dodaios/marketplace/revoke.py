@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import httpx
 
@@ -139,6 +139,26 @@ async def revoke_unless_shared(
     return await revoke_tokens(spec, tokens, transport=transport)
 
 
+def _validate_revocation_endpoint(
+    spec: PluginSpec, tokens: Tokens, endpoint: str
+) -> tuple[bool, bool]:
+    """Return ``(allowed, enforce_public_ip)`` for a provider revocation URL."""
+    scheme = urlsplit(endpoint).scheme.lower()
+    if getattr(spec.auth, "mode", None) == "instance_browser":
+        from dodaios.marketplace.instance_url import InstanceUrlError, normalize_instance_url
+
+        try:
+            endpoint_origin = normalize_instance_url(endpoint)
+            instance_url = tokens.extra.get("instance_url")
+            if instance_url and endpoint_origin != normalize_instance_url(instance_url):
+                return False, False
+        except InstanceUrlError as exc:
+            log.debug("plugin %s revocation endpoint invalid: %s", spec.id, exc)
+            return False, False
+        return scheme in ("http", "https"), False
+    return scheme == "https", True
+
+
 async def revoke_tokens(
     spec: PluginSpec,
     tokens: Tokens,
@@ -184,15 +204,16 @@ async def revoke_tokens(
                     "token_endpoint_auth_method", "client_secret_post" if client_secret else "none"
                 ),
             )
-        from urllib.parse import urlsplit
-
         from dodaios.core.http_guard import public_only_async
 
-        if urlsplit(endpoint).scheme != "https":
-            log.info("plugin %s revocation skipped: non-https endpoint", spec.id)
+        allowed, enforce_public = _validate_revocation_endpoint(spec, tokens, endpoint)
+        if not allowed:
+            log.info("plugin %s revocation skipped: disallowed endpoint", spec.id)
             return "failed"
         guard_kwargs: dict[str, Any] = (
-            public_only_async(schemes=("https",)) if transport is None else {}
+            public_only_async(schemes=("https",))
+            if (transport is None and enforce_public)
+            else {}
         )
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(_TIMEOUT_SECONDS),

@@ -146,6 +146,7 @@ _DELETE_VERBS: Final[frozenset[str]] = frozenset(
         "delete_project",
     }
 )
+_DELETE_TOOL_NAMES: Final[frozenset[str]] = _DELETE_VERBS - {"delete_file"}
 _DELETE_COMMAND: Final[re.Pattern[str]] = re.compile(
     r"(?i)(\brm\s+(-[a-z]*\s+)*-[a-z]*[rf][a-z]*\b|\bdel\s+(/[a-z]\s+)*/[sfq]\b|\brd\s+/s\b|\brmdir\s+/s\b"
     r"|remove-item\b[^\n]*-recurse|\bshred\b|\bmkfs\b|\bformat\s+[a-z]:|\bdiskpart\b"
@@ -322,7 +323,11 @@ def hard_limit_for(
     if command and _CREDENTIAL_COMMAND.search(command):
         return "credentials"
 
-    if verb in _DELETE_VERBS or low in _DELETE_VERBS:
+    if (
+        verb in _DELETE_VERBS
+        or low in _DELETE_TOOL_NAMES
+        or (tool_name.startswith("mcp__") and low in _DELETE_VERBS)
+    ):
         return "permanent_delete"
     if command and _DELETE_COMMAND.search(command):
         return "permanent_delete"
