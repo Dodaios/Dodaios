@@ -1044,19 +1044,34 @@ describe("every word on the page is a word", () => {
 });
 
 describe("when the page cannot be read", () => {
-  it("says that Folio is not running when the route is missing", async () => {
+  it("says that Ideas & Implementation is not running when the route is missing", async () => {
     failing = { "/api/folio": [404, "Not found"] };
     renderView();
-    expect((await screen.findByTestId("folio-error")).textContent).toContain("Folio is not running in this app yet.");
+    expect((await screen.findByTestId("folio-error")).textContent).toContain("Ideas & Implementation is not running in this app yet.");
   });
 
   it("shows the backend's sentence and reads again on request", async () => {
     failing = { "/api/folio": [500, "The ledger is locked."] };
     renderView();
     const notice = await screen.findByTestId("folio-error");
-    expect(notice.textContent).toContain("Folio could not be loaded (The ledger is locked.).");
+    expect(notice.textContent).toContain("Ideas & Implementation could not be loaded (The ledger is locked.).");
     failing = {};
     fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
     await screen.findByTestId("folio-project");
   });
+});
+
+it("opens a research question with its checked evidence and competing approaches", async () => {
+  state.investigations = [{
+    id: "export", project: "harbor-notes", question: "Can a thread already be saved?",
+    state: "closed", why: "People save conversations.", finding: "The action exists.",
+    review: "", next: "", revision: "1234567890", proposal: "", options: [],
+    references: [{ ref: "threads.ts:18", quote: "downloadThread()" }], unread: [], result: null,
+  }];
+  renderView();
+  await screen.findByText("Can a thread already be saved?");
+  const pane = openRow("research:export");
+  expect(within(pane).getByText("The action exists.")).toBeTruthy();
+  expect(within(pane).getByText("downloadThread()")).toBeTruthy();
+  expect(within(pane).getByText(/threads.ts:18/)).toBeTruthy();
 });

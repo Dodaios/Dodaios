@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "Ideas & Implementation",
     "subtitle": "What {name} proposes and builds in your coding projects. You decide here what may run and what is merged.",
-    "loading": "Loading Folio",
+    "loading": "Loading Ideas & Implementation",
     "error": {
-      "unavailable": "Folio is not running in this app yet. Restart the app. If this message stays, the app log says why.",
-      "load": "Folio could not be loaded ({detail}). Check that the app is running, then try again.",
+      "unavailable": "Ideas & Implementation is not running in this app yet. Restart the app. If this message stays, the app log says why.",
+      "load": "Ideas & Implementation could not be loaded ({detail}). Check that the app is running, then try again.",
       "retry": "Try again"
     },
     "status": {
@@ -289,7 +289,7 @@
       "watching": "Watching your projects",
       "paused": "Paused",
       "open_pr": "Open on GitHub",
-      "status_title": "What Folio did last",
+      "status_title": "What Ideas & Implementation did last",
       "pr": {
         "draft": "draft",
         "open": "open",
@@ -401,6 +401,23 @@
         "merged": "merged: {n}"
       },
       "rest": "Resting since {since}: its last {n} proposals were declined or discarded (declined: {declined}, discarded: {discarded}). Until {until} {name} starts none of its proposals by itself. You can still approve them."
+    },
+    "research": {
+      "scope": "Scoping the question",
+      "title": "Investigations",
+      "inspect": "Checking the project",
+      "sources": "Reading sources",
+      "compare": "Comparing approaches",
+      "verify": "Checking the evidence",
+      "ready": "Ready for a build slot",
+      "building": "Following the build",
+      "closed": "Investigation closed",
+      "measured": "Impact measured",
+      "unknown": "Evidence inconclusive",
+      "references": "Evidence",
+      "unread": "Sources that could not be read",
+      "capacity": "Research is waiting for free capacity.",
+      "retry": "Research will retry when capacity returns."
     }
   }
 }

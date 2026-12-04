@@ -56,6 +56,9 @@ function useRowLook(locale: string, titles: ReadonlyMap<string, string>, learned
   const icon = (node: ReactNode, tone: string) => <span className={cn("mt-0.5 shrink-0 [&>svg]:h-4 [&>svg]:w-4", tone)}>{node}</span>;
   return (item: InboxItem): RowLook => {
     switch (item.type) {
+      case "research":
+        return { icon: icon(<Search aria-hidden="true" />, "text-accent"), title: item.investigation.question,
+          meta: t(`folio.research.${item.investigation.state}`) };
       case "review": {
         const { run } = item;
         const where = run.pr
@@ -187,6 +190,7 @@ function Row({ item, look, selected, onSelect }: { item: InboxItem; look: RowLoo
 }
 
 const GROUP_LABEL: Record<InboxGroup, string> = {
+  research: "folio.research.title",
   needs: "folio.inbox.needs",
   next: "folio.inbox.next",
   work: "folio.building.title",
