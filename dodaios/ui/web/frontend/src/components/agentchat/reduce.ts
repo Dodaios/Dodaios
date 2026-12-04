@@ -1713,7 +1713,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       );
 
     case "session_updated":
-      return { ...base, sessionPatch: { ...p } };
+      return { ...base, ...(typeof p.provider === "string" || p.vendor_session === "" ? { context: undefined } : {}), sessionPatch: { ...p } };
 
     case CONVERSATION_CLEARED: {
       // "/clear" in a coding thread: the conversation starts over here.

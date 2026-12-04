@@ -524,6 +524,84 @@ def _apply_standing(
     return standing.for_first_message(user_text, handle, new_conversation=new_conversation)
 
 
+def _frame_coding_prompt(
+    user_text: str, runner: str, handle: TurnHandle, *, new_conversation: bool
+) -> str:
+    """Apply coding-thread prompt guides and standing rules around ``user_text``."""
+    from dodaios.agent_chat.surface_kits import kit_for
+    from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
+
+    framed = user_text
+    if (
+        runner not in _CLAUDE_CODE_RUNNERS
+        and kit_for(handle.session.surface).turn_prompts
+        and not framed.lstrip().startswith("/")
+    ):
+        # No mid-turn channel to ask on: the agent asks at the end of its turn
+        # and the chat shows the block as a question card (turn_prompts). The
+        # thread also draws pictures, which a terminal CLI cannot know.
+        from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
+
+        framed = PROGRESS_GUIDE + ASK_PROTOCOL + VISUALS_GUIDE + "\n\n" + framed
+    return _apply_standing(runner, framed, handle, new_conversation=new_conversation)
+
+
+async def _prepare_handover_prompt(
+    handle: TurnHandle,
+    raw_prompt: str,
+    runner: str,
+    *,
+    resume: str | None,
+    identity: bool,
+    reason: str = "",
+) -> str:
+    """Inject a portable ``<context_handover>`` block on a fresh coding-thread CLI turn."""
+    from dodaios.agent_chat import context_handover
+
+    session = handle.session
+    if not context_handover.should_hand_over_cli(
+        session,
+        handle.history,
+        resume=resume,
+        identity=identity,
+        continuation=bool(getattr(handle, "continuation", False)),
+        user_text=raw_prompt,
+    ):
+        return raw_prompt
+    packet = await asyncio.to_thread(
+        context_handover.build_handover,
+        handle.history,
+        to_provider=session.provider,
+        to_model=session.model,
+        runner=runner,
+        active_prompt=raw_prompt,
+        cwd=session.cwd,
+        session_id=session.session_id,
+        reason=reason,
+        local=not bool(getattr(session, "computer_id", "")),
+    )
+    if packet is None:
+        return raw_prompt
+    show_notice = (
+        packet.from_provider != packet.to_provider
+        or packet.reason == "resume_lost"
+        or runner != "dsh-cli"
+    )
+    if show_notice:
+        await handle.emit(packet.notice_event(turn_id=handle.turn_id))
+    log.info(
+        "agent chat %s: context handover (%s) %s -> %s (%d/%d turns, ~%d tokens)",
+        handle.turn_id,
+        packet.reason,
+        packet.from_label or "previous",
+        packet.to_label,
+        packet.turns_included,
+        packet.turns_total,
+        packet.estimated_tokens,
+    )
+    return packet.apply(raw_prompt)
+
+
 async def run_cli_turn(
     handle: TurnHandle,
     user_text: str,
@@ -633,21 +711,11 @@ async def run_cli_turn(
                     else lambda _name, _args: False,
                 ),
             )
-    from dodaios.agent_chat.surface_kits import kit_for
-    from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
-
-    if (
-        runner not in _CLAUDE_CODE_RUNNERS
-        and kit_for(session.surface).turn_prompts
-        and not user_text.lstrip().startswith("/")
-    ):
-        # No mid-turn channel to ask on: the agent asks at the end of its turn
-        # and the chat shows the block as a question card (turn_prompts). The
-        # thread also draws pictures, which a terminal CLI cannot know.
-        from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
-
-        user_text = PROGRESS_GUIDE + ASK_PROTOCOL + VISUALS_GUIDE + "\n\n" + user_text
-    user_text = _apply_standing(runner, user_text, handle, new_conversation=resume is None)
+    raw_prompt = user_text
+    prompt_body = await _prepare_handover_prompt(
+        handle, raw_prompt, runner, resume=resume, identity=identity
+    )
+    user_text = _frame_coding_prompt(prompt_body, runner, handle, new_conversation=resume is None)
     tool_context = register_turn(session.session_id) if identity else None
     record_token = _rc._LEAD_RECORD.set(lead_record)
     try:
@@ -678,7 +746,10 @@ async def run_cli_turn(
                     with_file=(runner in _CLAUDE_CODE_RUNNERS),
                     prompt_override=prompt_override,
                 )
-            user_text = _apply_standing(runner, user_text, handle, new_conversation=True)
+            retry_body = await _prepare_handover_prompt(
+                handle, raw_prompt, runner, resume=None, identity=identity, reason="resume_lost"
+            )
+            user_text = _frame_coding_prompt(retry_body, runner, handle, new_conversation=True)
             outcome = await _rc._run_cli_once(
                 handle, user_text, runner, None, identity=ident, bridge=bridge
             )

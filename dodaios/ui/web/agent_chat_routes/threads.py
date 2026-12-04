@@ -34,6 +34,7 @@ from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
     ForkSessionBody,
     FromTerminalBody,
+    HandoverSessionBody,
     MessageBody,
     PatchSessionBody,
 )
@@ -118,6 +119,138 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
     )
     d = copy.to_dict()
     d["running"] = False
+    return d
+
+
+async def _handover_worktree_cwd(cwd: str, title: str, name: str) -> str:
+    from dodaios.agentic_ide import fork as worktree_fork
+
+    chosen = name.strip() or await asyncio.to_thread(
+        worktree_fork.suggest_name, cwd, title or "thread"
+    )
+    try:
+        created = await asyncio.to_thread(worktree_fork.create_worktree, cwd, chosen)
+    except worktree_fork.ForkError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return str(created.folder)
+
+
+async def _apply_in_place_handover(
+    svc: Any,
+    source: Any,
+    *,
+    provider: str,
+    model: str,
+    effort: str,
+    speed: str,
+    permission: str,
+    build: str,
+) -> Any:
+    fields: dict[str, Any] = {
+        "provider": provider,
+        "model": model,
+        "effort": effort,
+        "speed": speed,
+        "permission_mode": permission,
+        "build_mode": build,
+        "vendor_session": "",
+    }
+    if provider != source.provider:
+        fields["account_id"] = ""
+        await svc.controls._clear_saved_native(source.session_id)
+    updated = svc.store.update_session(source.session_id, **fields)
+    assert updated is not None
+    changed = {key: getattr(updated, key) for key in fields}
+    changed["vendor_session"] = ""
+    await svc._emit(source.session_id, make_event("session_updated", changed))  # noqa: SLF001 — same package boundary
+    return updated
+
+
+@router.post(
+    "/sessions/{session_id}/handover",
+    status_code=201,
+    summary="Hand a coding thread's context over to another agent, model, or fresh session",
+)
+async def handover_session(
+    session_id: str, body: HandoverSessionBody, request: Request
+) -> dict[str, Any]:
+    """Transfer conversation context in place or into a new thread on a target agent/model."""
+    from dodaios.agent_chat import context_handover
+    from dodaios.agent_chat.thread_sessions import handover_session as make_handover
+
+    svc = await _r._async_service(request)
+    source = svc.store.get_session(session_id)
+    if source is None:
+        raise HTTPException(404, "session not found")
+    if source.surface != "agent":
+        raise HTTPException(400, "Only coding threads support context handover.")
+    if svc.is_running(session_id):
+        raise HTTPException(409, "Stop the running turn before handing over this thread.")
+    picked = body.provider.strip().lower()
+    if not offers("agent", picked):
+        raise HTTPException(400, f"provider {picked!r} is not offered on the 'agent' chat")
+
+    source_runner = _r.resolve_runner(
+        source.provider, surface=source.surface, account_id=source.account_id
+    )
+    target_runner = _r.resolve_runner(picked, surface="agent")
+    before_ladder = ladder_key("agent", source_runner)
+    target_ladder = ladder_key("agent", target_runner)
+    permission = normalize_permission(target_ladder, source.permission_mode, source=before_ladder)
+    build = (
+        normalize_permission(target_ladder, source.build_mode, source=before_ladder)
+        if source.build_mode and permission in PLAN_MODES
+        else ""
+    )
+    if build in PLAN_MODES:
+        build = ""
+    effort = normalize_effort(picked, body.effort) if body.effort is not None else ""
+    speed = normalize_speed(body.speed)
+    model = body.model.strip()
+
+    if body.mode == "new_thread":
+        cwd = (
+            await _handover_worktree_cwd(source.cwd, source.title, body.name)
+            if body.worktree
+            else source.cwd
+        )
+        target = await asyncio.to_thread(
+            make_handover,
+            svc,
+            source,
+            provider=picked,
+            model=model,
+            effort=effort,
+            speed=speed,
+            permission_mode=permission,
+            build_mode=build,
+            cwd=cwd,
+            title=body.title.strip() or source.title,
+        )
+    else:
+        target = await _apply_in_place_handover(
+            svc,
+            source,
+            provider=picked,
+            model=model,
+            effort=effort,
+            speed=speed,
+            permission=permission,
+            build=build,
+        )
+
+    turn_id = ""
+    if body.send_now:
+        follow_up = body.prompt.strip() or context_handover.DEFAULT_CONTINUE_PROMPT
+        try:
+            turn_id = await svc.send(target.session_id, follow_up)
+        except (SessionBusy, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    d = target.to_dict()
+    d["running"] = bool(turn_id) or svc.is_running(target.session_id)
+    d["turn_id"] = turn_id
+    d["source_session_id"] = source.session_id
     return d
 
 
@@ -283,6 +416,39 @@ def _apply_cloud_fields_patch(
             fields["cloud_branch"] = clean_branch
 
 
+def _apply_provider_patch(
+    svc: Any,
+    session_id: str,
+    existing: Any,
+    provider: str | None,
+    fields: dict[str, Any],
+) -> None:
+    if provider is None:
+        return
+    picked = provider.strip().lower()
+    if not offers(existing.surface, picked):
+        raise HTTPException(
+            status_code=400,
+            detail=f"provider {picked!r} is not offered on the {existing.surface!r} chat",
+        )
+    fields["provider"] = picked
+    if picked != existing.provider:
+        if svc.is_running(session_id):
+            raise HTTPException(409, "Stop the running turn before switching agents")
+        fields["account_id"] = ""
+        fields["vendor_session"] = ""
+
+
+def _session_updated_payload(session: Any, fields: dict[str, Any]) -> dict[str, Any]:
+    changed = {key: getattr(session, key) for key in fields if key != "vendor_session"}
+    if "vendor_session" in fields:
+        changed["vendor_session"] = session.vendor_session or ""
+    if "permission_mode" in changed:
+        # Entering Plan records the mode to return to, leaving it drops that.
+        changed["build_mode"] = session.build_mode
+    return changed
+
+
 @router.patch("/sessions/{session_id}")
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
@@ -298,17 +464,7 @@ async def patch_session(
     fields: dict[str, Any] = {}
     if body.title is not None:
         fields["title"] = body.title.strip()[:120]
-    if body.provider is not None:
-        picked = body.provider.strip().lower()
-        if not offers(existing.surface, picked):
-            raise HTTPException(
-                status_code=400,
-                detail=f"provider {picked!r} is not offered on the {existing.surface!r} chat",
-            )
-        fields["provider"] = picked
-        if picked != existing.provider:
-            fields["account_id"] = ""
-            fields["vendor_session"] = ""
+    _apply_provider_patch(svc, session_id, existing, body.provider, fields)
     if body.model is not None:
         fields["model"] = body.model.strip()
     if body.effort is not None:
@@ -411,10 +567,7 @@ async def patch_session(
                 # Persist the effective choice, not a requested escalation that
                 # the roster narrowed during binding.
                 svc.store.set_permission_override(session_id, session.permission_mode)
-    changed = {key: getattr(session, key) for key in fields if key != "vendor_session"}
-    if "permission_mode" in changed:
-        # Entering Plan records the mode to return to, leaving it drops that.
-        changed["build_mode"] = session.build_mode
+    changed = _session_updated_payload(session, fields)
     if changed:
         await svc._emit(session_id, make_event("session_updated", changed))  # noqa: SLF001 — same package boundary
     d = session.to_dict()
