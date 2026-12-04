@@ -9504,6 +9504,7 @@
       "binary": "This file is not text, so it cannot be shown here.",
       "too_large": "This file is too large to show here.",
       "unavailable": "This file cannot be read. It may have been moved or deleted.",
+      "opened_external": "Opened in the file manager on this computer.",
       "no_workspace": "Open a project to read files here.",
       "not_found": "{file} is not in {folder} (this thread's folder) or in your home folder. The answer named it without a full path, so it may belong to another project.",
       "show_change": "Show the change",

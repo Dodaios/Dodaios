@@ -9504,6 +9504,7 @@
       "binary": "Este ficheiro não é texto, por isso não pode ser exibido aqui.",
       "too_large": "Este ficheiro é grande demais para ser exibido aqui.",
       "unavailable": "Não é possível ler este ficheiro. Ele pode ter sido movido ou eliminado.",
+      "opened_external": "Aberta no gestor de ficheiros deste computador.",
       "no_workspace": "Abra um projeto para ler ficheiros aqui.",
       "not_found": "{file} não está em {folder} (a pasta deste tópico) nem na sua pasta pessoal. A resposta indica o ficheiro sem o caminho completo, por isso pode pertencer a outro projeto.",
       "show_change": "Mostrar a alteração",
