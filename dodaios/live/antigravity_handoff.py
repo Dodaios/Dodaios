@@ -32,6 +32,10 @@ _UNREAD_LINE_GRACE = 8.0
 _BUSY_HOLD = 0.6
 #: How long after the thinking model's answer the voice may still start reading it.
 _GREETING_SETTLE = 1.5
+#: The client sends its voice in pieces of a fifth of a second, half a second
+#: ahead of the clock. A status row that still says "speaking" this long after
+#: the last piece is not true any more: nothing is being said.
+_SILENT_SPEAKING = 3.0
 #: F7, the client's own key for hanging up: it stops the audio at once.
 _HANG_UP = "\x1b[18~"
 _HANG_UP_WAIT = 3.0
@@ -408,11 +412,31 @@ async def _open_call(manager: PtyManager, tid: str, screen: _Screen, opening: st
     return ""
 
 
-async def _follow(screen: _Screen, phase: Callable[[str], Awaitable[None]] | None) -> None:
-    """Pass each change of the call's state on until the call ends."""
+async def _follow(
+    screen: _Screen, phase: Callable[[str], Awaitable[None]] | None, voice: Any | None = None,
+) -> None:
+    """Pass each change of the call's state on until the call ends.
+
+    ``voice`` is the app's own speaker side of the call when it carries the
+    client's voice (``live.client_audio.ClientAudio``): it knows whether
+    anything is being said. In one call the client's row stayed on "speaking"
+    for 100 s after its last answer, and the person waited for an assistant
+    that had long finished (December 2026).
+    """
     last = ""
+    was_silent = False
     while not screen.finished.is_set():
         now = screen.phase()
+        silent = (
+            now == "speaking" and voice is not None
+            and voice.voice_quiet_for() > _SILENT_SPEAKING
+        )
+        if silent:
+            now = "listening"
+            if not was_silent:
+                log.info("Google call: the client says it speaks, but has sent no voice for "
+                         "%.0f s", _SILENT_SPEAKING)
+        was_silent = silent
         if phase is not None and now != last:
             last = now
             log.info("Google call: %s", now)
@@ -663,7 +687,7 @@ async def run_voice_client(
                 handle = await _controls(manager, tid, audio)
                 controls(handle)
             await report("active")
-            await _follow(screen, phase)
+            await _follow(screen, phase, audio if handle and handle.own_audio else None)
             log.info("Google call: ended by the client (%s)", screen.error or "ended")
             await report(screen.error or "ended")
         finally:

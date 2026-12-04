@@ -500,12 +500,17 @@ class _Offered:
         if taken:
             self.taken.set()
         self.owner: int | None = None
+        #: Seconds since the client last sent a piece of its voice.
+        self.quiet = float("inf")
 
     def owned_by(self, pid: int) -> None:
         self.owner = pid
 
     async def settled(self) -> bool:
         return self.taken.is_set()
+
+    def voice_quiet_for(self) -> float:
+        return self.quiet
 
 
 async def test_the_client_takes_microphone_and_speaker_from_the_app(monkeypatch):
@@ -545,6 +550,50 @@ async def test_a_client_that_does_not_take_the_apps_audio_keeps_its_own_controls
     handles[0].mic(True)
     handles[0].volume(0.4)
     assert fake.typed[-2:] == ["\x1b[17;2~", "/voice volume 40\r"]
+    await hang_up(task)
+
+
+async def test_a_client_that_says_it_speaks_but_sends_no_voice_is_listening(monkeypatch):
+    """In one call the client's row stayed on "speaking" for 100 s after its
+    last answer: the person waited for an assistant that had long finished."""
+    monkeypatch.delenv("ANTIGRAVITY_MIC", raising=False)
+    fake = FakePtyManager()
+    states, phases, handles = [], [], []
+
+    async def phase(state):
+        phases.append(state)
+
+    offered = _Offered(taken=True)
+    task = await open_line(fake, states, audio=offered, controls=handles.append, phase=phase)
+    await wait_for(lambda: phases == ["listening"])
+    offered.quiet = 0.2
+    await fake.emit(TID, repaint("speaking · f6 mute · esc hang up\x1b[K"))
+    await wait_for(lambda: phases[-1] == "speaking")
+    # The row keeps its word; the voice has stopped.
+    offered.quiet = handoff._SILENT_SPEAKING + 0.5
+    await wait_for(lambda: phases[-1] == "listening")
+    # The next answer is an answer again.
+    offered.quiet = 0.1
+    await wait_for(lambda: phases[-1] == "speaking")
+    assert phases == ["listening", "speaking", "listening", "speaking"]
+    await hang_up(task)
+
+
+async def test_a_client_on_its_own_devices_is_taken_at_its_word(monkeypatch):
+    """The app does not carry its voice, so it cannot know better."""
+    monkeypatch.delenv("ANTIGRAVITY_MIC", raising=False)
+    fake = FakePtyManager()
+    states, phases, handles = [], [], []
+
+    async def phase(state):
+        phases.append(state)
+
+    offered = _Offered(taken=False)
+    task = await open_line(fake, states, audio=offered, controls=handles.append, phase=phase)
+    await fake.emit(TID, repaint("speaking · f6 mute · esc hang up\x1b[K"))
+    await wait_for(lambda: phases[-1] == "speaking")
+    await asyncio.sleep(0.3)
+    assert phases == ["listening", "speaking"]
     await hang_up(task)
 
 

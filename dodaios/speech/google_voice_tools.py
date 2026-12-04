@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import secrets
@@ -17,6 +18,8 @@ from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
 from dodaios.core.google_access import call_options
 from dodaios.core.mcp_names import cli_tool_name
 from dodaios.core.voice_tool_context import voice_tool_scope
+
+log = logging.getLogger(__name__)
 
 _CONTEXT = "get_call_context"
 #: The client reaches every MCP server through this one tool of its own.
@@ -34,6 +37,20 @@ _DIRECT = (
     "Answer small talk, everyday questions and whatever you know yourself directly and at "
     "once, without announcing a look-up. Pass a request on only when it needs the person's "
     "own data, accounts, devices or one of the tools. "
+)
+#: The client reads this much of a rule file and drops the rest without a word
+#: to the model (its own log: "truncated ..., limit 24000 bytes"). With every
+#: tool of a real install the file was 43 KB: the thinking model never saw who
+#: it is, nor two fifths of the tools, and took 23 s to its first tool call
+#: (December 2026).
+_RULES_FILE_BYTES = 24_000
+#: Kept free below that limit.
+_RULES_FILE_MARGIN = 500
+#: How much of a tool's description the list carries when there is room for all of it.
+_DESCRIPTION_CHARS = 240
+_MORE_TOOLS = (
+    "- {count} more tools are not listed here: read a tool's schema file before you "
+    "call one of them.\n"
 )
 #: The rules the client's thinking model starts from. Its voice hands every real
 #: request to that model; a slow first step there is silence on the line.
@@ -106,14 +123,63 @@ def spoken_request(text: str) -> str:
     return " ".join(part for part in said if part)
 
 
-def tool_catalog(declarations: Any) -> str:
-    """One line per tool, so the model can call it without looking it up."""
-    lines = [
-        f"- {item['name']}({_signature(item.get('parameters'))}): "
-        f"{' '.join(str(item.get('description') or '').split())[:240]}"
-        for item in declarations
-    ]
-    return "\n## Tools\n" + "\n".join(lines) + "\n" if lines else ""
+def _tool_line(item: Any, limit: int) -> str:
+    head = f"- {item['name']}({_signature(item.get('parameters'))})"
+    said = " ".join(str(item.get("description") or "").split())
+    if len(said) > limit:
+        # Whole words: half a word reads like another word.
+        said = said[: limit + 1].rsplit(" ", 1)[0][:limit].rstrip(" ,;:(")
+    return f"{head}: {said}" if said else head
+
+
+def _catalog(items: list[Any], limit: int) -> str:
+    lines = "\n".join(_tool_line(item, limit) for item in items)
+    return f"\n## Tools\n{lines}\n"
+
+
+def _cut_catalog(items: list[Any], room: int) -> str:
+    """As many tools as fit, by name and arguments, and how many are missing."""
+    head = "\n## Tools\n"
+    kept: list[str] = []
+    size = len(head.encode("utf-8"))
+    for index, item in enumerate(items):
+        line = _tool_line(item, 0) + "\n"
+        left = len(items) - index - 1
+        note = _MORE_TOOLS.format(count=left) if left else ""
+        if size + len((line + note).encode("utf-8")) > room:
+            break
+        kept.append(line)
+        size += len(line.encode("utf-8"))
+    if not kept:
+        return ""
+    left = len(items) - len(kept)
+    return head + "".join(kept) + (_MORE_TOOLS.format(count=left) if left else "")
+
+
+def tool_catalog(declarations: Any, room: int = 0) -> str:
+    """One line per tool, so the model can call it without looking it up.
+
+    Within ``room`` bytes when one is given: every description is cut to the
+    longest length at which the list fits, before any tool is left out. Tools
+    that do not fit even by name and arguments are counted in a last line, so
+    the model knows the list is not complete.
+    """
+    items = list(declarations)
+    if not items:
+        return ""
+    text = _catalog(items, _DESCRIPTION_CHARS)
+    if not room or len(text.encode("utf-8")) <= room:
+        return text
+    if len(_catalog(items, 0).encode("utf-8")) > room:
+        return _cut_catalog(items, room)
+    fits, too_long = 0, _DESCRIPTION_CHARS
+    while too_long - fits > 1:
+        limit = (fits + too_long) // 2
+        if len(_catalog(items, limit).encode("utf-8")) <= room:
+            fits = limit
+        else:
+            too_long = limit
+    return _catalog(items, fits)
 
 
 class GoogleVoiceTools:
@@ -161,12 +227,7 @@ class GoogleVoiceTools:
             "matcher": f"{_CLIENT_MCP_TOOL}|.*dodaios.*",
             "hooks": [{"type": "command", "command": command}],
         }]}}), encoding="utf-8")
-        from dodaios.core.branding import PRODUCT_NAME
-
-        (workspace / "AGENTS.md").write_text(
-            _RULES.format(product=PRODUCT_NAME) + tool_catalog(self.declarations),
-            encoding="utf-8",
-        )
+        self._write_rules(workspace)
         # Plan mode made the model draft a plan instead of using a tool: one
         # answer took 27 s, or never came (measured in December 2026).
         options["agentMode"] = ""
@@ -189,14 +250,40 @@ class GoogleVoiceTools:
         from dodaios.live.identity import live_identity
 
         self.context = await asyncio.to_thread(live_identity, self.cfg)
-        wishes = call_options(self.cfg).instructions
         # Rules are expanded by the client when it invokes its own agent.
         # Only the client with a verified personal plan receives this context.
-        with (workspace / "AGENTS.md").open("a", encoding="utf-8") as file:
-            file.write("\n" + self.context)
-            if wishes:
-                file.write("\n\n## The person's rules for calls\n" + wishes + "\n")
+        await asyncio.to_thread(self._write_rules, workspace, call_options(self.cfg).instructions)
         self.admitted = True
+
+    def _write_rules(self, workspace: Path, wishes: str = "") -> None:
+        """The thinking model's rule file, whole inside what the client reads of it.
+
+        Who the assistant is and the person's own rules come first; the list of
+        tools takes the room that is left, with shorter descriptions when it
+        has to. The tools stay callable either way.
+        """
+        from dodaios.core.branding import PRODUCT_NAME
+
+        text = _RULES.format(product=PRODUCT_NAME)
+        if self.context:
+            text += "\n" + self.context + "\n"
+        if wishes:
+            text += "\n## The person's rules for calls\n" + wishes + "\n"
+        room = _RULES_FILE_BYTES - _RULES_FILE_MARGIN - len(text.encode("utf-8"))
+        whole = tool_catalog(self.declarations)
+        tools = tool_catalog(self.declarations, max(room, 1))
+        if tools != whole:
+            log.info(
+                "Google call: the list of %d tools was shortened from %d to %d bytes to fit "
+                "the client's rule file", len(self.declarations),
+                len(whole.encode("utf-8")), len(tools.encode("utf-8")),
+            )
+        if room < 0:
+            log.warning(
+                "Google call: the rules of this call are %d bytes longer than the client reads",
+                -room,
+            )
+        (workspace / "AGENTS.md").write_text(text + tools, encoding="utf-8")
 
     def opening(self) -> str:
         """The call's first message: who the assistant is and which language it speaks.

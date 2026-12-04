@@ -921,7 +921,11 @@ async def test_google_voice_tools_auth_admit_invoke_and_revoke(tmp_path, monkeyp
     assert "Identity rules" not in rules
 
     await tools.admit(workspace)
-    assert (workspace / "AGENTS.md").read_text(encoding="utf-8").endswith("\nIdentity rules")
+    admitted = (workspace / "AGENTS.md").read_text(encoding="utf-8")
+    # Who the assistant is comes before the tools: the client reads only the
+    # first 24,000 bytes of the file, and the list of tools is the long part.
+    assert "\nIdentity rules\n\n## Tools\n- get_weather(" in admitted
+    assert admitted.endswith("- send_mail(to?: string): Send a mail.\n")
     ctx = await tools.invoke("get_call_context", {})
     assert ctx == {"success": True, "context": "Identity rules", "language": "de"}
 
@@ -1068,9 +1072,10 @@ async def test_the_first_message_names_the_assistant_the_language_and_the_person
     tools.configure(workspace, {})
     await tools.admit(workspace)
     rules = (workspace / "AGENTS.md").read_text(encoding="utf-8")
-    assert rules.endswith(
-        "\nIdentity rules\n\n## The person's rules for calls\nKeep  it short.\nNo filler phrases.\n"
-    )
+    assert (
+        "\nIdentity rules\n\n## The person's rules for calls\nKeep  it short.\n"
+        "No filler phrases.\n\n## Tools\n"
+    ) in rules
 
     plain = GoogleVoiceTools(config("subscription"), "call-2", "en", _FakeBridge())
     assert "rules for calls" not in plain.opening()
@@ -1111,6 +1116,112 @@ def test_the_first_message_says_how_sure_the_language_is():
     assert other.endswith(
         "with only this sentence, said in Turkish: Hi, this is Nova. What can I do for you?"
     )
+
+
+def _many_tools(count: int, description: str) -> tuple[dict[str, Any], ...]:
+    return tuple(
+        {
+            "name": f"tool_{index:03d}",
+            "description": description,
+            "parameters": {"type": "object", "properties": {"what": {"type": "string"}}},
+        }
+        for index in range(count)
+    )
+
+
+async def test_the_rule_file_stays_inside_what_the_client_reads_of_it(
+    tmp_path, monkeypatch, caplog,
+):
+    """The client reads 24,000 bytes of a rule file and drops the rest without
+    telling the model. With every tool of a real install the file was 43 KB:
+    the thinking model never saw who it is, nor two fifths of the tools."""
+    import logging
+
+    from dodaios.live import identity
+    from dodaios.speech import google_voice_tools
+
+    monkeypatch.setattr(identity, "live_identity", lambda _cfg: "You are Nova.\n" + "x" * 4000)
+    bridge = _FakeBridge()
+    bridge.declarations = _many_tools(
+        130, "Reads one thing of the person's own and says what it found, in full detail. " * 3,
+    )
+    cfg = config("subscription")
+    cfg.google.live_instructions = "Keep it short."
+    tools = GoogleVoiceTools(cfg, "call-1", "de", bridge)
+    tools.url = "http://127.0.0.1:9999/mcp"
+    workspace = tmp_path / "conversation"
+    workspace.mkdir()
+    tools.configure(workspace, {})
+    with caplog.at_level(logging.INFO, logger=google_voice_tools.__name__):
+        await tools.admit(workspace)
+
+    rules = (workspace / "AGENTS.md").read_bytes()
+    assert len(rules) <= 24_000
+    text = rules.decode("utf-8")
+    # Everything the model must know is whole, in this order,
+    assert text.index("You are Nova.") < text.index("Keep it short.") < text.index("## Tools")
+    assert "x" * 4000 in text
+    # every tool is still named with its arguments,
+    lines = [line for line in text.split("## Tools\n", 1)[1].splitlines() if line]
+    assert len(lines) == 130
+    assert all(line.startswith(f"- tool_{index:03d}(what?: string)") for index, line in
+               enumerate(lines))
+    # and each description is as long as fits, cut at a word.
+    said = {line.split("): ", 1)[1] for line in lines}
+    assert len(said) == 1
+    kept = said.pop()
+    assert 20 < len(kept) < 240
+    assert "Reads one thing of the person's own and says what it found".startswith(kept[:20])
+    assert not kept.endswith(("Rea", "perso", "sa"))
+    assert "shortened" in caplog.text
+
+
+def test_a_list_of_tools_that_fits_is_left_whole():
+    from dodaios.speech import google_voice_tools
+
+    items = _many_tools(3, "Reads one thing. " * 30)
+    whole = tool_catalog(items)
+    assert tool_catalog(items, 100_000) == whole
+    # 240 characters of each description at most, never half a word.
+    assert all(len(line.split("): ", 1)[1]) <= 240 for line in whole.splitlines()[2:])
+    assert whole.splitlines()[2].endswith("Reads one thing.")
+    assert google_voice_tools._RULES_FILE_BYTES == 24_000
+
+
+def test_tools_that_do_not_even_fit_by_name_are_counted_not_dropped_in_silence():
+    items = _many_tools(40, "Reads one thing.")
+    names_only = "\n## Tools\n" + "".join(f"- tool_{i:03d}(what?: string)\n" for i in range(40))
+    assert tool_catalog(items, len(names_only.encode())) == names_only
+    cut = tool_catalog(items, 600)
+    assert len(cut.encode()) <= 600
+    listed = [line for line in cut.splitlines() if line.startswith("- tool_")]
+    assert 0 < len(listed) < 40
+    assert cut.endswith(
+        f"- {40 - len(listed)} more tools are not listed here: read a tool's schema file "
+        "before you call one of them.\n"
+    )
+    # No room at all: no list, rather than a heading over nothing.
+    assert tool_catalog(items, 5) == ""
+    assert tool_catalog((), 600) == ""
+
+
+async def test_rules_longer_than_the_client_reads_are_named(tmp_path, monkeypatch, caplog):
+    import logging
+
+    from dodaios.live import identity
+    from dodaios.speech import google_voice_tools
+
+    monkeypatch.setattr(identity, "live_identity", lambda _cfg: "y" * 30_000)
+    tools = GoogleVoiceTools(config("subscription"), "call-1", "de", _FakeBridge())
+    tools.url = "http://127.0.0.1:9999/mcp"
+    workspace = tmp_path / "conversation"
+    workspace.mkdir()
+    tools.configure(workspace, {})
+    with caplog.at_level(logging.WARNING, logger=google_voice_tools.__name__):
+        await tools.admit(workspace)
+    assert "longer than the client reads" in caplog.text
+    # Who the assistant is still comes first; the tools are what gives way.
+    assert "## Tools" not in (workspace / "AGENTS.md").read_text(encoding="utf-8")
 
 
 def test_the_first_message_keeps_simple_answers_with_the_voice():

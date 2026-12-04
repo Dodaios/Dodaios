@@ -252,6 +252,12 @@ measured against the real client:
   feeds a terminal emulator and reads the row from it; the middle part of the
   row is the state (`listening`, `thinking`, `speaking`) or `You: ...` while
   the person talks. A moving spinner counts as thinking.
+  The row is not always true. In one call it stayed on `speaking` for 100
+  seconds after the last answer, and the person waited for an assistant that
+  had long finished. When the app carries the voice it knows better: a row
+  that says `speaking` three seconds after the last piece of voice arrived
+  (`ClientAudio.voice_quiet_for`, `_SILENT_SPEAKING`) is reported as
+  `listening`, with a log line.
 - **The app records and plays, the client only talks to Google.** Left
   alone, the client records from the computer's default input and plays on
   its default output. On one Mac with a headset in the jack, Google then saw
@@ -290,6 +296,9 @@ measured against the real client:
   - One log line per call tells a deaf microphone from words Google did not
     understand: `Google call: 27 s of microphone handed to the client (loudest
     sample 3286 of 32767), 5 s of its voice played`.
+  - A side the client closes is named in the log (`Call audio: the client
+    closed its microphone connection`): at the end of a call that is the
+    hang-up, in the middle of one it is why the call went quiet.
   - A client that does not dial the address keeps its own devices
     (`CallAudio.release`, logged as `audio through the client's own devices`);
     the next fact then applies. A microphone that ends during the call ends
@@ -326,6 +335,19 @@ measured against the real client:
   none in others. `CallAudio._play` drops those words, and their rest when the
   line opens in the middle of them, so every call starts with the listening
   cue. A client on its own devices can still be heard greeting.
+- **The rule file fits what the client reads of it.** The client reads the
+  first 24,000 bytes of a rule file and drops the rest without telling the
+  model; only its own log says so (`AGENTS.md truncated by 19307 bytes`). With
+  every tool of a real install the file was 43 KB: the thinking model never
+  saw who it is, nor two fifths of the tools, needed 23 seconds for its first
+  tool call and 38 to 40 for an answer. `_write_rules` therefore writes who
+  the assistant is and the person's own rules first and gives the list of
+  tools the room that is left: `tool_catalog` cuts every description to the
+  longest length at which all tools still fit (54 characters for 122 tools),
+  at a word, and counts tools that do not fit even by name. The same call
+  then took 8 seconds to the tool and 12 to the answer. A log line names a
+  shortened list, and a warning names rules that are longer than the limit by
+  themselves.
 - **Tools must not wait for an answer nobody can give.** The client asks about
   a tool in its own window, which is invisible in a call. Every declared
   Dodaios tool is therefore allowed at client level (shell commands and file

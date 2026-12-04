@@ -292,6 +292,41 @@ def test_a_client_that_is_gone_cannot_be_told_apart():
     assert client_audio._holds_connection(2**31 - 7, 1, 2) is None
 
 
+async def test_the_server_knows_how_long_ago_the_voice_last_spoke(served):
+    """The client's own state said "speaking" for 100 s after its last word."""
+    audio, speaker, client = served
+    assert await client.open_speaker() == ACCEPTED
+    # Nothing was ever said: longer ago than any wait.
+    assert audio.voice_quiet_for() > 3600
+
+    await client.say(b"\x01\x00" * 40)
+    await speaker.until("play")
+    assert audio.voice_quiet_for() < 1.0
+    await asyncio.sleep(0.3)
+    assert 0.3 <= audio.voice_quiet_for() < 2.0
+    # Talking over the answer is no voice: the clock is not wound back.
+    await client.clear()
+    await asyncio.sleep(0.1)
+    assert audio.voice_quiet_for() >= 0.4
+
+
+async def test_a_side_the_client_closes_in_a_call_is_named_in_the_log(served, caplog):
+    """A dead microphone or voice connection was invisible: the call just went quiet."""
+    import logging
+
+    audio, _speaker, client = served
+    await client.open_microphone()
+    await client.open_speaker()
+    await asyncio.wait_for(audio.taken.wait(), 2)
+
+    with caplog.at_level(logging.INFO, logger=client_audio.__name__):
+        await client.close()
+        async with asyncio.timeout(3):
+            while "voice connection" not in caplog.text:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+    assert "the client closed its voice connection" in caplog.text
+
+
 async def test_closing_ends_both_connections(served):
     audio, _speaker, client = served
     await client.open_microphone()
