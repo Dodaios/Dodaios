@@ -253,6 +253,8 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
     used: list[tuple[int, str]] = []
     #: The client held ready did not start its voice: a fresh one takes over.
     stale = False
+    #: What the client's status row said last, whether or not it was passed on.
+    row = "listening"
 
     def record(turns: tuple[Any, ...]) -> None:
         if not said.done():
@@ -266,6 +268,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
         nonlocal ready, reason, stale
         if state in ("early", "active"):
             if desk is not None:
+                desk.turn = played
                 if state == "active":
                     # The client hears the person: kept words go first.
                     desk.open = True
@@ -294,12 +297,26 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
                 "at": time.time(),
             }
 
+    turns = {"listening": pl.TurnTakingState.LISTENING,
+             "thinking": pl.TurnTakingState.PROCESSING,
+             "speaking": pl.TurnTakingState.JARVIS_SPEAKING}
+
     async def phase(state: str) -> None:
+        nonlocal row
+        row = state
+        if not ready or pipe._hangup_event.is_set():
+            return
+        if desk is not None and desk.carries and (state == "speaking" or desk.talking):
+            # The app plays the answer: what it plays says when it speaks and
+            # when that is over (``played``), not the client's row.
+            return
+        await pipe._set_turn_state(turns[state])
+
+    async def played(state: str) -> None:
         if ready and not pipe._hangup_event.is_set():
-            turn = {"listening": pl.TurnTakingState.LISTENING,
-                    "thinking": pl.TurnTakingState.PROCESSING,
-                    "speaking": pl.TurnTakingState.JARVIS_SPEAKING}[state]
-            await pipe._set_turn_state(turn)
+            # Played out while the thinking model still works: thinking.
+            await pipe._set_turn_state(turns["thinking" if state == "listening"
+                                             and row == "thinking" else state])
 
     async def fresh(executable: str) -> None:
         nonlocal ringing

@@ -1536,3 +1536,25 @@ async def test_a_call_waits_for_the_client_that_is_being_made_ready():
     assert not taking.done()
     made.set()
     assert await asyncio.wait_for(taking, 2) is not None
+
+
+async def test_the_clients_row_does_not_say_when_the_app_speaks(monkeypatch, no_bridge):
+    """With the app's own speaker, what it plays says when the call speaks; the
+    row said so half a second off and the Dodaios Bar flickered."""
+    from dodaios.speech import pipeline as pl
+
+    pipe = _FakePipe(config("subscription"))
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        options["controls"](_OwnAudio())
+        await report("active")
+        await options["phase"]("speaking")
+        await options["phase"]("thinking")
+        await options["phase"]("listening")
+        await report("ended")
+
+    _call_with(monkeypatch, pipe, client)
+    await google_subscription_call.run_subscription_call(pipe)
+
+    assert pl.TurnTakingState.JARVIS_SPEAKING not in pipe.turn_states
+    assert pipe.turn_states[:2] == [pl.TurnTakingState.PROCESSING, pl.TurnTakingState.LISTENING]
