@@ -8195,6 +8195,27 @@
     "video": "YouTube-Video",
     "discussion": "Diskussion auf Hacker News"
   },
+  "action_links": {
+    "open": "Öffnen",
+    "open_aria": "{title} öffnen",
+    "title_github_workflow_run": "Workflow-Lauf #{ref}",
+    "title_github_pr": "Pull Request #{ref}",
+    "title_github_pr_new": "Pull Request erstellen",
+    "title_github_release": "Release {ref}",
+    "title_github_issue": "Issue #{ref}",
+    "title_gitlab_mr": "Merge Request !{ref}",
+    "title_gitlab_pipeline": "Pipeline #{ref}",
+    "subtitle_github_workflow_run": "GitHub-Actions-Workflow-Lauf",
+    "subtitle_github_workflow": "GitHub-Actions-Workflow",
+    "subtitle_github_pr": "GitHub Pull Request",
+    "subtitle_github_pr_new": "Neuer GitHub Pull Request",
+    "subtitle_github_release": "GitHub Release",
+    "subtitle_github_issue": "GitHub Issue",
+    "subtitle_gitlab_mr": "GitLab Merge Request",
+    "subtitle_gitlab_pipeline": "GitLab Pipeline",
+    "subtitle_deployment": "Deployment-Vorschau",
+    "subtitle_document": "Externer Link"
+  },
   "chat_media": {
     "unavailable": "Dieses Medium kann nicht geladen oder abgespielt werden. Du kannst die Datei weiterhin öffnen.",
     "expand": "{file} vergrößern",
