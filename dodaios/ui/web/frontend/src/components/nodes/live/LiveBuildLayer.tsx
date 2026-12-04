@@ -39,9 +39,10 @@ import type { RevealStep } from "./reveal";
 
 type Capture = { state: "off" | "armed" | "playing"; records: MutationRecord[]; until: number };
 
-/** The person's edits finish playback; scrolling only pauses auto-follow so the build keeps playing. */
-const EDIT_EVENTS = ["pointerdown", "keydown"] as const;
+/** Scrolling only pauses auto-follow so the build keeps playing; edits/mutations are blocked while building. */
 const SCROLL_EVENTS = ["wheel", "touchstart"] as const;
+const MUTATION_EVENTS = ["beforeinput", "paste", "drop", "dragstart"] as const;
+const ALLOWED_NAV_KEYS = new Set(["Escape", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
 
 export function LiveBuildLayer({
   // The layer reads only the editor's id and remote revisions; the spec's type does not matter.
@@ -67,6 +68,17 @@ export function LiveBuildLayer({
   const assistantName = useEventStore((s) => s.assistantName);
   // What the agent does between its edits, read from the conversation it builds from.
   const activity = useAgentActivity(live?.sessionId ?? "");
+  const buildingRef = useRef(Boolean(live?.building));
+  buildingRef.current = Boolean(live?.building);
+
+  /* Drop focus from any editable inside the body while the agent builds. */
+  useEffect(() => {
+    if (!live?.building) return;
+    const root = body.current;
+    if (!root) return;
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLElement && root.contains(activeEl)) activeEl.blur();
+  }, [live?.building, body]);
 
   /* Presence lingers a moment after the build ended, then fades. */
   const [clock, setClock] = useState(() => Date.now());
@@ -148,7 +160,7 @@ export function LiveBuildLayer({
     [nodeId],
   );
 
-  /* The person's edits finish at once; scrolling only pauses auto-follow so the build keeps playing. */
+  /* While the agent builds, block mutations/typing without killing playback; scrolling stays completely free. */
   useEffect(() => {
     const root = body.current;
     if (!root) return;
@@ -159,10 +171,32 @@ export function LiveBuildLayer({
     const pauseFollow = () => {
       player.current?.pauseFollowing();
     };
-    for (const name of EDIT_EVENTS) root.addEventListener(name, stop, { capture: true, passive: true });
+    const onPointerDown = () => {
+      if (buildingRef.current) return;
+      stop();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!buildingRef.current) {
+        stop();
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || ALLOWED_NAV_KEYS.has(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const onMutation = (event: Event) => {
+      if (!buildingRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    root.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
+    root.addEventListener("keydown", onKeyDown, { capture: true });
+    for (const name of MUTATION_EVENTS) root.addEventListener(name, onMutation, { capture: true });
     for (const name of SCROLL_EVENTS) root.addEventListener(name, pauseFollow, { capture: true, passive: true });
     return () => {
-      for (const name of EDIT_EVENTS) root.removeEventListener(name, stop, { capture: true });
+      root.removeEventListener("pointerdown", onPointerDown, { capture: true });
+      root.removeEventListener("keydown", onKeyDown, { capture: true });
+      for (const name of MUTATION_EVENTS) root.removeEventListener(name, onMutation, { capture: true });
       for (const name of SCROLL_EVENTS) root.removeEventListener(name, pauseFollow, { capture: true });
     };
   }, [body]);

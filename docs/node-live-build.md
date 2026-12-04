@@ -164,14 +164,13 @@ them. They are the ones a colleague's cursor has in a shared document:
   target does not overlap it (the next slide, a part of the editor far away),
   the frame does not glide across the editor. It lands on the new target and
   fades in.
-- Nothing is drawn until the cursor rests on something written
-  (`data-placed`). Before that, the chat card's "being built" line is the
-  only sign.
-- **Scrolling.** A scroll moves the frame and the cursor rigidly, in the same
-  frame as the content: the player follows the work's scroller offsets each
-  frame. A target that only moved (a board pan, a resized window, an inner
-  area that scrolled) takes the frame along at once. Only the presence's own
-  growth and moves are eased.
+- While an agent starts building before its first edit lands, the cursor rests
+  softly near the center of the node area (`standby`).
+- **Scrolling.** A scroll listener updates the frame and the cursor synchronously
+  on every `scroll` event (`syncVisuals`), snapping rigidly to the content's
+  measured bounding box and clipping cleanly below sticky headers (`thead`) and
+  above sticky footers (`tfoot`). Only the frame's growth onto a newly revealed
+  unit is eased.
 - **Out of view.** When the work lies outside the visible area (the person
   scrolled away), the cursor is not drawn at the edge. A chip with the
   agent's name sits in the middle of that edge and points toward the work.
@@ -237,11 +236,14 @@ build with no agent write for `IDLE_SETTLE_MS` (90 s) ends anyway.
 
 ## Interruption and the person
 
-- Typing or clicking into the content (`pointerdown`, `keydown`) finishes the
-  playback at once and stops following the writing.
-- Scrolling (`wheel`, `touchstart`) pauses auto-follow (`pauseFollowing`) without
-  cancelling the running playback animation, so the person can read freely while
-  the agent keeps building (and press the edge chip to jump back).
+- While an agent is actively building (`building === true`), the editor body and
+  formatting toolbar stay read-only (`data-live-building="true"`, blocking
+  typing, input mutations, and clicks on editable controls) so the person cannot
+  accidentally collide with incoming agent updates. Once the turn ends,
+  clicking or typing finishes any remaining reveal at once.
+- Scrolling (`wheel`, `touchstart`, and scroll keys) stays completely free
+  throughout the build and pauses auto-follow (`pauseFollowing`) without
+  cancelling the running playback animation (press the edge chip to jump back).
 - The view follows the writing (`scrollIntoView`, nearest) only until then.
 - With `prefers-reduced-motion`, the batch shows at once. Only the presence
   moves.

@@ -344,3 +344,21 @@
   pointer-events: none;
   will-change: transform, opacity;
 }
+
+/* --- read-only protection while an agent builds ---------------------------
+   All scroll containers stay 100% scrollable while editable content and
+   interactive controls cannot be mutated mid-build. */
+[data-live-building="true"] {
+  user-select: none;
+}
+
+[data-live-building="true"] [contenteditable],
+[data-live-building="true"] input,
+[data-live-building="true"] textarea,
+[data-live-building="true"] select,
+[data-live-building="true"] button,
+[data-live-building="true"] [role="gridcell"],
+[data-live-building="true"] [data-el] {
+  pointer-events: none !important;
+  caret-color: transparent !important;
+}
