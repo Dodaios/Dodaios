@@ -6,6 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw, SlidersHorizontal, X } from "lucide-react";
+import { BrandedSelect } from "@/components/ui/select";
 import { useT, useUiLanguage } from "@/i18n";
 import type { Look, LookSetting, LookSettingOption } from "@/lib/looksApi";
 import { cn } from "@/lib/utils";
@@ -200,26 +201,24 @@ export function LookSettingsPanel({
             }
 
             const selected = typeof current === "string" ? current : String(spec.default);
+            const selectOptions = (spec.options ?? []).map((opt) => ({
+              value: opt.value,
+              label: optionLabel(opt, locale),
+            }));
             return (
               <div key={spec.key} className="flex items-center justify-between gap-2 text-xs">
                 <label htmlFor={inputId} className="truncate text-foreground">
                   {label}
                 </label>
-                <select
+                <BrandedSelect
                   id={inputId}
-                  data-testid={`look-setting-${spec.key}`}
+                  testId={`look-setting-${spec.key}`}
+                  ariaLabel={label}
                   value={selected}
-                  onChange={(event) =>
-                    setLookSetting(look.id, spec.key, event.currentTarget.value)
-                  }
-                  className="max-w-[55%] rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-                >
-                  {(spec.options ?? []).map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {optionLabel(opt, locale)}
-                    </option>
-                  ))}
-                </select>
+                  options={selectOptions}
+                  onValueChange={(next) => setLookSetting(look.id, spec.key, next)}
+                  className="max-w-[58%] text-xs"
+                />
               </div>
             );
           })}
@@ -253,7 +252,9 @@ export function LookSettingsPopover({
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[role="listbox"], [data-radix-popper-content-wrapper]')) return;
+      if (rootRef.current && !rootRef.current.contains(target)) {
         setOpen(false);
       }
     };
