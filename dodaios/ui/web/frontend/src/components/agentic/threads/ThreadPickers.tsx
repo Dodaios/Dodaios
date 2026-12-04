@@ -78,32 +78,48 @@ export function AgentModelPicker({
   liveModels,
   draft,
   lockedProvider,
+  lockedHint,
+  handoverFrom = null,
   subagentModel = "",
   onPick,
   onOpen,
+  testId = "thread-model-picker",
 }: {
   providers: ProviderOption[];
   liveModels: Record<string, CuratedModel[]>;
   draft: ComposerDraft;
-  /** A thread that has started keeps its coding agent; only the model can change. */
+  /** Non-null while switching to another provider is disabled (e.g. a turn is actively running). */
   lockedProvider: string | null;
+  /** Optional hint shown on locked providers; defaults to `ide_threads.hint_new_thread`. */
+  lockedHint?: string;
+  /** Current provider of an already-started idle thread: other connected providers show a context-handover hint. */
+  handoverFrom?: string | null;
   /** The model of the sub-agent open on screen; it stands in for the pick, which cannot change it. */
   subagentModel?: string;
   onPick: (provider: string, model: string) => void;
   /** The list was opened: the moment to ask the CLIs for newer models. */
   onOpen?: () => void;
+  testId?: string;
 }) {
   const t = useT();
   const olderLabel = t("agent_chat.older_models");
-  const newThreadHint = t("ide_threads.hint_new_thread");
+  const effectiveLockedHint = lockedHint ?? t("ide_threads.hint_new_thread");
+  const handoverHint = t("ide_threads.hint_context_handover");
   const notInstalledHint = t("agent_chat.provider_not_installed");
   const connectFirstHint = t("ide_threads.hint_connect_first");
   const saved = useSavedHiddenModels((state) => state.hidden);
   const providers = useMemo(() => listed.filter((provider) => isOffered(provider, draft.provider)), [listed, draft.provider]);
   const groups = useMemo<ComboboxGroup[]>(() => providers.map((provider) => {
     const locked = lockedProvider !== null && provider.id !== lockedProvider;
+    const handover = !locked && handoverFrom !== null && provider.id !== handoverFrom && provider.connected;
     const disabled = !provider.connected || locked;
-    const hint = locked ? newThreadHint : !provider.connected ? (provider.cli_installed === false ? notInstalledHint : connectFirstHint) : undefined;
+    const hint = locked
+      ? effectiveLockedHint
+      : !provider.connected
+        ? (provider.cli_installed === false ? notInstalledHint : connectFirstHint)
+        : handover
+          ? handoverHint
+          : undefined;
     const icon = <ProviderMark provider={provider} />;
     // Whose model a row is, on a quiet second line under its name.
     const owner = (note?: string) => <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -135,7 +151,7 @@ export function AgentModelPicker({
         : [{ value: brainValue(provider.id, ""), label: agentName(provider), description: owner(), hint, disabled, searchText: agentName(provider) }],
       more: ranked.older.length ? { label: olderLabel, options: ranked.older.map(toOption) } : undefined,
     };
-  }), [providers, liveModels, lockedProvider, draft.provider, draft.model, saved, olderLabel, newThreadHint, notInstalledHint, connectFirstHint]);
+  }), [providers, liveModels, lockedProvider, handoverFrom, draft.provider, draft.model, saved, olderLabel, effectiveLockedHint, handoverHint, notInstalledHint, connectFirstHint]);
   // The rail on the panel's left: one mark per coding agent, plus favourites.
   const sections = useMemo<BrainSection[]>(() => providers.map((provider) => ({
     id: provider.id,
@@ -166,9 +182,9 @@ export function AgentModelPicker({
   const fullLabel = modelLabel ? [runnerLabel, modelLabel].filter(Boolean).join(" · ") : "";
   const fallbackLabel = modelLabel
     ? (picked ? shortModelLabel(modelLabel, runnerLabel) : fullLabel)
-    : lockedProvider !== null && runnerLabel ? runnerLabel
+    : (lockedProvider !== null || handoverFrom !== null) && runnerLabel ? runnerLabel
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
-  return <ComposerBrainPicker agentRail testId="thread-model-picker" ariaLabel={t("ide_threads.agent_model_aria")}
+  return <ComposerBrainPicker agentRail testId={testId} ariaLabel={t("ide_threads.agent_model_aria")}
     value={brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider} onOpen={onOpen}
     onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
     fallbackLabel={fallbackLabel} title={fullLabel || fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}

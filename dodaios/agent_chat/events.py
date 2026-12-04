@@ -91,6 +91,8 @@ Kinds (``payload`` keys in brackets):
                         agent's next turn opens a new conversation of its CLI
 ``error``              [turn_id?, message]
 ``notice``              [kind, ...]                      — a system line outside a turn
+                        (e.g. ``context_handover`` when a thread hands its
+                        conversation context over to another provider/session)
 
 A sub-agent's own text, thoughts and calls are the ordinary kinds with an
 ``agent_id`` in the payload: they belong to that sub-agent's conversation,

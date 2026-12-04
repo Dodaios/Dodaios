@@ -8003,6 +8003,15 @@
       "more_hidden_one": "{count} more",
       "more_hidden_other": "{count} more",
       "took": "Took {duration}"
+    },
+    "context_handover": {
+      "switched": "Context handed over · {from} → {to}",
+      "fresh": "Fresh context handover · {to}",
+      "resume_lost": "Previous session unavailable · context handed over to {to}",
+      "turn_one": "1 turn",
+      "turns_many": "{count} turns",
+      "turns_partial": "{included} of {total} turns",
+      "tokens": "~{tokens} tokens"
     }
   },
   "work_trace": {
@@ -10985,6 +10994,30 @@
       "show_in_grid": "Show in the grid",
       "close": "Back to the chat (the agent keeps running)",
       "gone": "This terminal agent was closed."
+    },
+    "hint_context_handover": "context handover",
+    "hint_turn_running": "working",
+    "handover": {
+      "menu_item": "Hand over context…",
+      "dialog_title": "Hand over context",
+      "dialog_description": "Pass this thread's conversation history to another coding agent, model, or fresh session.",
+      "target_label": "Target agent & model",
+      "where_label": "Where to continue",
+      "mode_in_place": "This thread",
+      "mode_in_place_hint": "Switch this thread and carry context to the next message.",
+      "mode_new_thread": "New thread",
+      "mode_new_thread_hint": "Keep this thread intact and open a new one with its context.",
+      "new_worktree": "Start in a new git worktree",
+      "new_title": "{thread} (handover)",
+      "prompt_label": "Next instruction (optional)",
+      "prompt_placeholder": "Tell the new agent what to do next, or leave blank to continue…",
+      "action_prepare": "Prepare",
+      "action_continue": "Hand over & continue",
+      "action_send": "Hand over & send",
+      "banner_switch": "Context handover: {from} → {to}",
+      "banner_fresh": "Fresh context handover → {to}",
+      "banner_hint": "Your next message carries this thread's context.",
+      "continue_now": "Continue"
     }
   },
   "plan_review": {

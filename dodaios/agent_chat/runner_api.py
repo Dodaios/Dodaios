@@ -209,11 +209,94 @@ def _separate_reply(payload: dict[str, Any]) -> str:
     return replay(payload)
 
 
+def _is_foreign_turn(
+    turn_provider: str,
+    turn_runner: str,
+    *,
+    target_provider: str,
+    target_runner: str,
+) -> bool:
+    """Whether a historical turn came from another provider/runner whose tool blocks are foreign."""
+    if target_runner and turn_runner and turn_runner != target_runner:
+        return True
+    return bool(target_provider and turn_provider and turn_provider != target_provider)
+
+
+def _foreign_tool_summary(kind: str, payload: dict[str, Any]) -> str:
+    """Plain-text digest of a tool call/result from another runner (never a raw tool_use block)."""
+    if kind == "tool_call":
+        name = str(payload.get("name") or "tool")
+        summary = " ".join(str(payload.get("summary") or "").split())[:160]
+        return f"\n[Earlier agent called {name}" + (f": {summary}]" if summary else "]")
+    output = " ".join(str(payload.get("output") or "").split())[:240]
+    if not output:
+        return ""
+    prefix = "[Earlier tool error] " if payload.get("is_error") else "[Earlier tool output] "
+    return f"\n{prefix}{output}"
+
+
+def _tool_call_block(
+    payload: dict[str, Any], *, foreign: bool
+) -> dict[str, Any] | None:
+    if foreign:
+        note = _foreign_tool_summary("tool_call", payload)
+        return {"type": "text", "text": note} if note else None
+    block: dict[str, Any] = {
+        "type": "tool_use",
+        "id": str(payload.get("call_id") or f"call_{uuid.uuid4().hex[:8]}"),
+        "name": str(payload.get("name") or ""),
+        "input": payload.get("input") or {},
+    }
+    meta = payload.get("meta") or {}
+    if meta.get("thought_signature"):
+        block["thought_signature"] = meta["thought_signature"]
+    return block
+
+
+def _tool_result_message(payload: dict[str, Any]) -> BrainMessage:
+    output = str(payload.get("output") or "")
+    if payload.get("is_error"):
+        output = f"[error] {output}"
+    return BrainMessage(
+        role="tool",
+        content=_cap(output, _TOOL_RESULT_CAP),
+        tool_call_id=str(payload.get("call_id") or ""),
+        name=str(payload.get("name") or ""),
+    )
+
+
+async def _maybe_emit_api_handover(
+    handle: TurnHandle, provider: str, cwd: Path, user_text: str
+) -> None:
+    if handle.session.surface != "agent" or handle.continuation or not handle.history:
+        return
+    from dodaios.agent_chat import context_handover
+
+    last_provider, _, last_runner = context_handover.last_turn_seat(handle.history)
+    if not last_provider or (last_provider == provider and last_runner in ("", "api")):
+        return
+    packet = await asyncio.to_thread(
+        context_handover.build_handover,
+        handle.history,
+        to_provider=provider,
+        to_model=handle.session.model,
+        runner="api",
+        active_prompt=user_text,
+        cwd=str(cwd),
+        session_id=handle.session.session_id,
+        local=False,
+    )
+    if packet is not None:
+        await handle.emit(packet.notice_event(turn_id=handle.turn_id))
+
+
 def messages_from_events(
     events: list[dict[str, Any]],
     *,
     max_events: int | None = _HISTORY_MAX_EVENTS,
     recall_ids: bool = False,
+    target_provider: str = "",
+    target_runner: str = "",
 ) -> list[BrainMessage]:
     """Rebuild the provider conversation from the persisted event log.
 
@@ -249,9 +332,15 @@ def messages_from_events(
     internal: dict[str, dict[str, Any]] = {}
     window = events[-max_events:] if max_events else events
     answered_to = _recall.last_answer_index(window) if recall_ids else -1
+    turn_provider = ""
+    turn_runner = ""
     for position, ev in enumerate(window):
         kind = ev.get("kind")
         payload = ev.get("payload") or {}
+        if kind == "turn_started":
+            turn_provider = str(payload.get("provider") or "")
+            turn_runner = str(payload.get("runner") or "")
+            continue
         if kind == "agent_message":
             internal[str(payload.get("message_id"))] = payload
             continue
@@ -280,8 +369,12 @@ def messages_from_events(
                 flush()
                 out.append(BrainMessage(role="assistant", content=text))
             continue
-        if kind == "notice" and payload.get("kind") in {"memory_tidy", "agents_retired"} and payload.get("voice"):
-            # The chat shows the tidy-up (or the archived agents) as the assistant saying it (``proactive_voice``).
+        if (
+            kind == "notice"
+            and payload.get("kind") in {"memory_tidy", "agents_retired"}
+            and payload.get("voice")
+        ):
+            # The chat shows the tidy-up (or archived agents) as assistant voice.
             flush()
             said = _recall.one_line(payload.get("voice"), 500)
             out.append(BrainMessage(role="assistant", content=f"(on your own) {said}"))
@@ -308,35 +401,31 @@ def messages_from_events(
             if text:
                 pending_blocks.append({"type": "text", "text": text})
         elif kind == "tool_call":
-            block: dict[str, Any] = {
-                "type": "tool_use",
-                "id": str(payload.get("call_id") or f"call_{uuid.uuid4().hex[:8]}"),
-                "name": str(payload.get("name") or ""),
-                "input": payload.get("input") or {},
-            }
-            meta = payload.get("meta") or {}
-            if meta.get("thought_signature"):
-                block["thought_signature"] = meta["thought_signature"]
-            pending_blocks.append(block)
-        elif kind == "tool_result":
-            # Plain string content on purpose: the Anthropic adapter wraps a
-            # string into its tool_result block, Gemini and the OpenAI family
-            # pass it through — an envelope list would reach the OpenAI family
-            # as a JSON-serialised wrapper.
-            flush()
-            call_id = str(payload.get("call_id") or "")
-            output = str(payload.get("output") or "")
-            if payload.get("is_error"):
-                output = f"[error] {output}"
-            out.append(
-                BrainMessage(
-                    role="tool",
-                    content=_cap(output, _TOOL_RESULT_CAP),
-                    tool_call_id=call_id,
-                    name=str(payload.get("name") or ""),
-                )
+            foreign = _is_foreign_turn(
+                turn_provider,
+                turn_runner,
+                target_provider=target_provider,
+                target_runner=target_runner,
             )
+            block = _tool_call_block(payload, foreign=foreign)
+            if block is not None:
+                pending_blocks.append(block)
+        elif kind == "tool_result":
+            if _is_foreign_turn(
+                turn_provider,
+                turn_runner,
+                target_provider=target_provider,
+                target_runner=target_runner,
+            ):
+                note = _foreign_tool_summary(kind, payload)
+                if note:
+                    pending_blocks.append({"type": "text", "text": note})
+                continue
+            flush()
+            out.append(_tool_result_message(payload))
         elif kind == "turn_finished":
+            turn_provider = ""
+            turn_runner = ""
             flush()
     flush()
     # A provider rejects a conversation that ends on a tool message or an
@@ -404,7 +493,10 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
         )
         return
 
-    messages = messages_from_events(handle.history)
+    await _maybe_emit_api_handover(handle, provider, cwd, user_text)
+    messages = messages_from_events(
+        handle.history, target_provider=provider, target_runner="api"
+    )
     messages.append(
         BrainMessage(role="user", content=user_text, images=await _plain_images(handle, brain))
     )

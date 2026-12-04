@@ -8003,6 +8003,15 @@
       "more_hidden_one": "还有 {count} 项",
       "more_hidden_other": "还有 {count} 项",
       "took": "用时 {duration}"
+    },
+    "context_handover": {
+      "switched": "上下文已交接 · {from} → {to}",
+      "fresh": "新会话上下文交接 · {to}",
+      "resume_lost": "原会话不可用 · 已将上下文交接至 {to}",
+      "turn_one": "1 轮对话",
+      "turns_many": "{count} 轮对话",
+      "turns_partial": "{included}/{total} 轮对话",
+      "tokens": "约 {tokens} tokens"
     }
   },
   "work_trace": {
@@ -10985,6 +10994,30 @@
       "show_in_grid": "在网格中显示",
       "close": "返回聊天（智能体继续运行）",
       "gone": "此终端智能体已关闭。"
+    },
+    "hint_context_handover": "上下文交接",
+    "hint_turn_running": "运行中",
+    "handover": {
+      "menu_item": "交接上下文…",
+      "dialog_title": "交接上下文",
+      "dialog_description": "将此线程的对话上下文交给另一个编程代理、模型或全新会话。",
+      "target_label": "目标代理与模型",
+      "where_label": "继续位置",
+      "mode_in_place": "当前线程",
+      "mode_in_place_hint": "切换当前线程，并在下一条消息中携带上下文。",
+      "mode_new_thread": "新建线程",
+      "mode_new_thread_hint": "保留当前线程，并带着上下文打开一个新线程。",
+      "new_worktree": "在新的 Git Worktree 中启动",
+      "new_title": "{thread}（交接）",
+      "prompt_label": "下一步指令（可选）",
+      "prompt_placeholder": "告诉新代理接下来做什么，或留空以直接继续…",
+      "action_prepare": "仅准备",
+      "action_continue": "交接并继续",
+      "action_send": "交接并发送",
+      "banner_switch": "上下文交接：{from} → {to}",
+      "banner_fresh": "全新会话交接 → {to}",
+      "banner_hint": "你的下一条消息将携带当前线程的上下文。",
+      "continue_now": "继续"
     }
   },
   "plan_review": {
