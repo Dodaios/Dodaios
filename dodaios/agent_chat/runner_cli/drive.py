@@ -309,8 +309,10 @@ async def _maybe_run_async_cloud_turn(
         effort=effort,
         resume=resume,
         cloud_env=cloud_env,
+        cloud_repo=str(getattr(handle.session, "cloud_repo", "") or ""),
+        cloud_branch=str(getattr(handle.session, "cloud_branch", "") or ""),
     )
-    return True, cloud_env, _Outcome(status, err, {}, sid, None)
+    return True, cloud_env, _Outcome(status, err, {}, None, sid)
 
 
 async def _run_cli_once(

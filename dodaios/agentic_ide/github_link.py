@@ -226,6 +226,50 @@ def list_repositories(cred: Credential, *, refresh: bool = False) -> tuple[str, 
     return login, list(repos)
 
 
+_BRANCHES_QUERY = """
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+    refs(refPrefix: "refs/heads/", first: 100, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
+      nodes { name }
+    }
+  }
+}
+"""
+
+_branches_lock = threading.Lock()
+_branches_cache: dict[str, tuple[float, str, list[str]]] = {}
+_BRANCHES_TTL_S = 120.0
+
+
+def list_branches(cred: Credential, repo: str, *, refresh: bool = False) -> tuple[str, list[str]]:
+    """Return ``(default_branch, branches)`` for ``owner/name`` via GitHub GraphQL."""
+    clean = (repo or "").strip()
+    if "/" not in clean:
+        raise ValueError(f"Invalid GitHub repository: {clean!r}")
+    owner, name = clean.split("/", 1)
+    key = f"{cred.source}:{hash(cred.token)}:{clean.lower()}"
+    with _branches_lock:
+        cached = _branches_cache.get(key)
+        if cached and not refresh and time.time() - cached[0] < _BRANCHES_TTL_S:
+            return cached[1], list(cached[2])
+    data = graphql(cred.token, _BRANCHES_QUERY, {"owner": owner, "name": name}).get("data") or {}
+    repository = data.get("repository") or {}
+    default_branch = str((repository.get("defaultBranchRef") or {}).get("name") or "").strip()
+    nodes = (repository.get("refs") or {}).get("nodes") or []
+    branches: list[str] = []
+    if default_branch:
+        branches.append(default_branch)
+    for node in nodes:
+        if isinstance(node, dict):
+            bname = str(node.get("name") or "").strip()
+            if bname and bname not in branches:
+                branches.append(bname)
+    with _branches_lock:
+        _branches_cache[key] = (time.time(), default_branch, branches)
+    return default_branch, list(branches)
+
+
 # ------------------------------------------------------------------ pull requests
 
 #: Most pull requests listed per group (the person's own, waiting for their review).

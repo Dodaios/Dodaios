@@ -337,12 +337,13 @@ class SendMixin(_HostBase):
                 from dodaios.agent_chat.launch_models import check_stored_model
 
                 await asyncio.to_thread(check_stored_model, st.session)
-            # A worktree the app made for this thread and put away while the
-            # thread rested is back before the turn needs its folder.
-            from dodaios.orchestrator.verification import workdir
+            if not is_cloud_target(st.session.computer_id):
+                # A worktree the app made for this thread and put away while the
+                # thread rested is back before the turn needs its folder.
+                from dodaios.orchestrator.verification import workdir
 
-            if workdir.away(st.session.cwd):
-                await asyncio.to_thread(workdir.restore, st.session.cwd)
+                if workdir.away(st.session.cwd):
+                    await asyncio.to_thread(workdir.restore, st.session.cwd)
         if st.session.surface == "society":
             st.session = await self.bind_society_session(st.session_id, routine_run=st.routine_run)
         await self._send_pick_seat(st)
