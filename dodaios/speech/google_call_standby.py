@@ -67,6 +67,9 @@ class ReadyClient:
         self.harness: Any = None
         self.server: Any = None
         self._stack = AsyncExitStack()
+        #: The task that holds the call's tools open; it closes them too.
+        self._tools: asyncio.Task[None] | None = None
+        self._done = asyncio.Event()
 
     @property
     def alive(self) -> bool:
@@ -82,9 +85,25 @@ class ReadyClient:
         from dodaios.speech.google_voice_tools import GoogleVoiceTools
 
         terms = self.terms
-        self.harness = await self._stack.enter_async_context(GoogleVoiceTools.open(
-            cfg, f"ready-{uuid4()}", terms.language, basis=terms.basis,
-        ))
+        opened: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+
+        async def hold() -> None:
+            # Opened and closed in one task of its own: the tool server's task
+            # group must be left in the task that entered it, and the call that
+            # takes this client over runs in another.
+            try:
+                async with GoogleVoiceTools.open(
+                    cfg, f"ready-{uuid4()}", terms.language, basis=terms.basis,
+                ) as harness:
+                    opened.set_result(harness)
+                    await self._done.wait()
+            except BaseException as exc:
+                if not opened.done():
+                    opened.set_exception(exc)
+                raise
+
+        self._tools = asyncio.create_task(hold(), name="google-call-ready-tools")
+        self.harness = await opened
         self.server = ClientAudio(_drop_voice, _nothing, _nothing)
         await self.server.start()
         self._stack.push_async_callback(self.server.close)
@@ -108,6 +127,9 @@ class ReadyClient:
             elif record is not None:
                 record(())
         finally:
+            self._done.set()
+            if self._tools is not None:
+                await asyncio.gather(self._tools, return_exceptions=True)
             await self._stack.aclose()
 
 

@@ -49,11 +49,18 @@ class CallCaptions:
 
     async def settle(self, turns: tuple[Any, ...]) -> None:
         """Replace the captions with what the client wrote down, turn by turn."""
+        floor = -1
         for index, turn in enumerate(turns):
+            # In the order the client wrote them down, also where its times tie.
             start = self._ms(getattr(turn, "started_ns", 0))
+            if start is None:
+                known = self._shown.get(f"{self._call_id}:u{index}")
+                start = known[2] if known is not None else floor + 1
+            start = max(start, floor + 1)
             await self._caption(index, "user", str(getattr(turn, "user", "") or ""), start)
             await self._caption(index, "assistant", str(getattr(turn, "voice", "") or ""),
-                                start + 1 if start is not None else None)
+                                start + 1)
+            floor = start + 1
 
     def _ms(self, at_ns: int) -> int | None:
         return max(0, (at_ns - self._began_ns) // 1_000_000) if at_ns else None
@@ -64,7 +71,8 @@ class CallCaptions:
         text = " ".join(text.split())
         segment = f"{self._call_id}:{'u' if role == 'user' else 'a'}{turn}"
         known = self._shown.get(segment)
-        if not text or (known is not None and known[1] == text):
+        if not text or (known is not None and known[1] == text
+                        and (start_ms is None or known[2] == start_ms)):
             return
         now_ms = (time.time_ns() - self._began_ns) // 1_000_000
         if start_ms is None:

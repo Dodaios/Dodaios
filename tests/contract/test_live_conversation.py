@@ -203,3 +203,51 @@ async def test_recorded_live_conversation_reopens_as_multiple_messages_with_trac
         assert caption["segment_id"] and caption["revision"] == 1
     finally:
         store.close()
+
+
+async def test_a_call_whose_record_comes_at_the_end_reopens_once_per_turn(tmp_path):
+    """A Google subscription call shows captions while it runs and files its turns
+    at the end, at the times they were spoken: before the captions appeared. The
+    reopened chat held the first exchange twice (December 2026)."""
+    import time
+
+    from dodaios.core.events import VoiceTurnCompleted, VoiceTurnStarted
+    from dodaios.speech.google_call_captions import CallCaptions
+    from dodaios.ui.web.chats_routes import CONVERSATION_KIND_VOICE, _normalized_messages
+
+    store = SessionStore(tmp_path / "sessions.db")
+    store.open()
+    bus = EventBus()
+    recorder = SessionRecorder(store)
+    recorder.attach(bus)
+    try:
+        spoken_ns = time.time_ns()
+        await bus.publish(VoiceSessionStarted(session_id="voice", language="de"))
+        captions = CallCaptions(bus.publish, "voice")
+        await captions.show("", "Wie spät ist es?", "Es ist vier Uhr.")
+        await captions.show("", "Danke", "Gern.")
+        turns = (
+            SimpleNamespace(
+                user="Wie spät ist es?", voice="Es ist vier Uhr.", started_ns=spoken_ns,
+            ),
+            SimpleNamespace(user="Danke.", voice="Gern geschehen.", started_ns=spoken_ns + 1),
+        )
+        await captions.settle(turns)
+        for index, turn in enumerate(turns):
+            await bus.publish(VoiceTurnStarted(
+                session_id="voice", turn_id=f"voice-{index + 1}", turn_index=index,
+                timestamp_ns=turn.started_ns,
+            ))
+            await bus.publish(VoiceTurnCompleted(
+                session_id="voice", turn_id=f"voice-{index + 1}", user_text=turn.user,
+                jarvis_text=turn.voice, timestamp_ns=turn.started_ns,
+            ))
+        messages = _normalized_messages(CONVERSATION_KIND_VOICE, "voice", None, store)  # type: ignore[arg-type]
+        assert [(m.role, m.text) for m in messages or []] == [
+            ("user", "Wie spät ist es?"),
+            ("assistant", "Es ist vier Uhr."),
+            ("user", "Danke."),
+            ("assistant", "Gern geschehen."),
+        ]
+    finally:
+        store.close()
