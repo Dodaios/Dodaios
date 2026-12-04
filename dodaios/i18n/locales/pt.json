@@ -686,7 +686,7 @@
       "sealed": "Iniciada porque a aprovaste.",
       "only": "Escolhida porque é a única proposta que pode começar sozinha agora.",
       "new": "Escolhida porque nenhuma execução deste tipo de trabalho terminou aqui ainda.",
-      "fewest": "Escolhida porque este é o tipo de trabalho que o Folio menos conhece aqui. Execuções deste tipo concluídas até agora: {n}.",
+      "fewest": "Escolhida porque houve menos execuções deste tipo neste projeto. Até agora: {n}.",
       "uncertain": "Escolhida porque o resultado deste tipo de trabalho é o mais incerto aqui: {clean} de {n} execuções integradas sem alterações.",
       "unmastered": "Escolhida porque qualquer outro tipo de trabalho que poderia começar já está dominado aqui. Execuções deste tipo concluídas até agora: {n}.",
       "mastered": "Escolhida embora este tipo de trabalho já esteja dominado aqui ({clean} das últimas {n} execuções integradas sem alterações): nada mais pode começar sozinho.",

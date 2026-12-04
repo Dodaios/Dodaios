@@ -1,6 +1,6 @@
-# Folio
+# Ideas & Implementation
 
-Folio is where Dodaios looks after the person's coding projects on its own. It
+Ideas & Implementation (internally Folio) is where Dodaios looks after the person's coding projects on its own. It
 reads the projects the person actively works on, proposes work, starts a
 coding agent in the project, looks after that agent until the work is done,
 checks the result and ends with a pull request or a merge. The person decides
@@ -103,11 +103,30 @@ refused with that reason and nothing is touched.
   at the start of a line. The same word inside a string or a search pattern is
   not a note, and neither is one a comment only quotes in backticks. Python
   files are counted with Python's own tokenizer, so a docstring never counts.
-- **Ideas** (`explore.py`): once a day per project one model call reads the
-  project's brief, what the person asked coding agents there lately, what
-  earlier runs taught and what is already proposed, and proposes up to three
-  pieces of work the scouts cannot see. A trial carries a hypothesis and what
-  is measured; every idea carries the strongest objection against itself.
+- **Investigations** (`research.py`): while capacity is free, the project loop
+  takes one research step, alternating between enabled projects. An investigation
+  has its own record in `folio.db` and can advance when all eight proposal slots
+  are full. No daily discovery quota applies. An empty round waits for new
+  evidence and periodically checks for outside developments. The separate
+  daily limit for starting automatic builds still applies.
+- Existing model ideas that still await approval are adopted into research. Already
+  approved orders and their run histories retain their original decisions.
+- Project needs and public research can both start a question. The local
+  reader searches an immutable Git revision for implementation and tests.
+  It also checks open work. Public searches use public subject names, read
+  the primary source and record the actual passage. Search snippets do not
+  count as evidence. Unreadable sources are visible in the investigation.
+- A larger proposal needs two approaches, a benefit, an objection, a measure
+  and a stop condition. The reviewer checks the cited evidence before a
+  proposal enters the build queue. A changed project revision prompts another
+  inspection. A question may close because the feature already exists or
+  because the available evidence cannot justify a change.
+- After merge, the loop compares the prespecified measure on the baseline and
+  landed revisions. It supports a scoped count in a tracked file or an
+  existing, unchanged pytest scenario reporting a named numeric measurement.
+  When the evidence cannot establish impact, the page says so. A successful
+  experiment can open a further stage with its own checks and the overall
+  initiative's risk level as a floor. A refuted experiment ends the initiative.
 - **Team talk** (`signals.py`): when the Slack plugin is connected, the idea
   step also reads the newest messages that name the project (one search call a
   day per project, with the person's own permissions). They are other people's
@@ -195,6 +214,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | Table | Holds |
 | --- | --- |
 | `projects` | the person's choice, the mode, the activity reading |
+| `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
 | `runs` | branch, thread, checks, critic verdict, pull request |
 | `journal` | one dated line per step of a run |

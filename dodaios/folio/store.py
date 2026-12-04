@@ -142,6 +142,17 @@ CREATE TABLE IF NOT EXISTS goals (
     settled_ms INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS goals_project ON goals(project, state);
+CREATE TABLE IF NOT EXISTS investigations (
+    id TEXT PRIMARY KEY, project TEXT NOT NULL, question TEXT NOT NULL,
+    revision TEXT NOT NULL, basis TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL,
+    proposal TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 0,
+    updated_ms INTEGER NOT NULL,
+    UNIQUE(project, question, revision, basis)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS investigations_open_question
+    ON investigations(project, question COLLATE NOCASE)
+    WHERE state NOT IN ('closed','measured','unknown');
+CREATE INDEX IF NOT EXISTS investigations_project ON investigations(project, state);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -320,6 +331,18 @@ class Goal:
     result: dict[str, Any] = field(default_factory=dict)
     opened_ms: int = 0
     settled_ms: int = 0
+
+
+@dataclass(slots=True)
+class Investigation:
+    id: str
+    project: str
+    question: str
+    revision: str
+    state: str
+    data: dict[str, Any]
+    proposal: str = ""
+    version: int = 0
 
 
 class FolioStore:
@@ -524,43 +547,156 @@ class FolioStore:
 
     def add_proposal(self, proposal: Proposal) -> Proposal | None:
         """Store a new proposal; ``None`` when this project already had it (``dedupe``)."""
+        with self._lock, self._conn:
+            return self._insert_proposal(proposal)
+
+    def _insert_proposal(self, proposal: Proposal) -> Proposal | None:
         stamp = now_ms()
         proposal.id = proposal.id or new_id()
         proposal.dedupe = proposal.dedupe or proposal.id
         proposal.created_ms = proposal.created_ms or stamp
         proposal.updated_ms = stamp
-        with self._lock:
-            try:
-                self._conn.execute(
-                    f"INSERT INTO proposals ({_PROPOSAL_COLS}) VALUES"  # noqa: S608 - fixed column list
-                    " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        proposal.id,
-                        proposal.project,
-                        proposal.source,
-                        proposal.kind,
-                        proposal.title,
-                        proposal.why,
-                        proposal.prompt,
-                        proposal.hypothesis,
-                        proposal.measure,
-                        proposal.objection,
-                        proposal.size,
-                        proposal.level,
-                        json.dumps(proposal.evidence),
-                        proposal.state,
-                        int(proposal.sealed),
-                        proposal.note,
-                        proposal.run,
-                        proposal.dedupe,
-                        proposal.created_ms,
-                        proposal.updated_ms,
-                    ),
-                )
-            except sqlite3.IntegrityError:  # the same finding was proposed before: nothing new
-                return None
-            self._conn.commit()
+        try:
+            self._conn.execute(
+                f"INSERT INTO proposals ({_PROPOSAL_COLS}) VALUES"  # noqa: S608 - fixed column list
+                " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    proposal.id,
+                    proposal.project,
+                    proposal.source,
+                    proposal.kind,
+                    proposal.title,
+                    proposal.why,
+                    proposal.prompt,
+                    proposal.hypothesis,
+                    proposal.measure,
+                    proposal.objection,
+                    proposal.size,
+                    proposal.level,
+                    json.dumps(proposal.evidence),
+                    proposal.state,
+                    int(proposal.sealed),
+                    proposal.note,
+                    proposal.run,
+                    proposal.dedupe,
+                    proposal.created_ms,
+                    proposal.updated_ms,
+                ),
+            )
+        except sqlite3.IntegrityError:  # the same finding was proposed before: nothing new
+            return None
         return proposal
+
+    def start_investigation(self, item: Investigation) -> bool:
+        with self._lock, self._conn:
+            added = self._conn.execute(
+                "INSERT OR IGNORE INTO investigations "
+                "(id,project,question,revision,basis,state,data,updated_ms) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    item.id,
+                    item.project,
+                    item.question,
+                    item.revision,
+                    item.data.get("basis", ""),
+                    item.state,
+                    json.dumps(item.data),
+                    now_ms(),
+                ),
+            )
+            return added.rowcount == 1
+
+    def adopt_idea(self, proposal: Proposal, revision: str) -> bool:
+        """Move a still-unapproved legacy model idea into research without losing its history."""
+        with self._lock, self._conn:
+            changed = self._conn.execute(
+                "UPDATE proposals SET state='superseded',updated_ms=? WHERE id=? "
+                "AND state='proposed' AND sealed=0 AND dedupe LIKE 'idea:%'",
+                (now_ms(), proposal.id),
+            )
+            if changed.rowcount != 1:
+                return False
+            data = {
+                "reason": proposal.why,
+                "prior": proposal.prompt,
+                "level": proposal.level,
+                "from_team": proposal.source == "signal",
+                "terms": [],
+                "subject": "",
+            }
+            self._conn.execute(
+                "INSERT OR IGNORE INTO investigations "
+                "(id,project,question,revision,basis,state,data,updated_ms) "
+                "VALUES (?,?,?,?,?,'scope',?,?)",
+                (
+                    new_id(),
+                    proposal.project,
+                    proposal.title,
+                    revision,
+                    proposal.id,
+                    json.dumps(data),
+                    now_ms(),
+                ),
+            )
+        return True
+
+    def investigations(self, project: str, *, active: bool = False) -> list[Investigation]:
+        where = " AND state NOT IN ('closed','measured','unknown')" if active else ""
+        limit = "" if active else " LIMIT 50"
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id,project,question,revision,state,data,proposal,version "
+                "FROM investigations WHERE project=?" + where + " ORDER BY updated_ms DESC" + limit,
+                (project,),
+            ).fetchall()
+        return [
+            Investigation(
+                row[0], row[1], row[2], row[3], row[4], _loads(row[5], {}), row[6], row[7]
+            )
+            for row in rows
+        ]
+
+    def advance_investigation(
+        self,
+        item: Investigation,
+        state: str,
+        proposal: Proposal | None = None,
+    ) -> bool:
+        """Commit a checkpoint and its optional build order together, once per version."""
+        with self._lock, self._conn:
+            ref = proposal.id if proposal else item.proposal
+            moved = self._conn.execute(
+                "UPDATE investigations SET state=?,data=?,proposal=?,version=version+1,"
+                "updated_ms=? WHERE id=? AND version=?",
+                (state, json.dumps(item.data), ref, now_ms(), item.id, item.version),
+            )
+            if moved.rowcount != 1:
+                return False
+            if proposal and self._insert_proposal(proposal) is None:
+                raise ValueError("the investigation stage already has a proposal")
+        return True
+
+    def revisit_if_stale(self, proposal: Proposal, revision: str, base_ref: str = "HEAD") -> bool:
+        """Withdraw a researched order whose checked tree changed before the build started."""
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT id,data FROM investigations WHERE proposal=? AND state='building'",
+                (proposal.id,),
+            ).fetchone()
+            data = _loads(row[1], {}) if row else {}
+            if not row or data.get("checked") == revision:
+                return False
+            data["base_ref"] = base_ref
+            self._conn.execute(
+                "UPDATE investigations SET state='inspect',proposal='',data=?,version=version+1,"
+                "updated_ms=? WHERE id=?",
+                (json.dumps(data), now_ms(), row[0]),
+            )
+            self._conn.execute(
+                "UPDATE proposals SET state='superseded',updated_ms=? WHERE id=?",
+                (now_ms(), proposal.id),
+            )
+            return True
 
     def proposal(self, proposal_id: str) -> Proposal | None:
         with self._lock:
