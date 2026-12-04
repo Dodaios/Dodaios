@@ -13,7 +13,14 @@
 <h1 align="center">Dodaios</h1>
 
 <p align="center">
+  <strong>Stop being the copy-paste glue between your AI tools.</strong><br />
+  One locally installed, open-source desktop assistant that directs every coding agent and model you already use.
+</p>
+
+<p align="center">
   <a href="https://dodaios.ai">dodaios.ai</a> ·
+  <a href="#the-problem">the problem</a> ·
+  <a href="#how-dodaios-solves-it">how it works</a> ·
   <a href="#install">install</a> ·
   <a href="#self-improvement">self-improvement</a> ·
   <a href="#docs">docs</a> ·
@@ -48,19 +55,50 @@
 
 https://github.com/user-attachments/assets/846e353a-558f-47a7-ba00-4f635d78a099
 
-<!-- the promise: word for word everywhere (docs/positioning.md) -->
-**One desktop assistant for every model and coding agent you already use.**
+<p align="center">
+  <sub>One spoken request, zero tab-switching: the assistant writes a codebase-grounded coding brief, launches a coding agent in an isolated Git worktree, queues a two-slide release note for when the change lands, and reports back when it is done.</sub>
+</p>
 
-Dodaios is a locally installed, open-source desktop app (and headless server) for Windows, macOS and Linux. Instead of splitting your day across isolated chat apps, dictation tools, document editors and one terminal per coding agent, one assistant keeps track of your work, briefs your coding agents in parallel and checks what they built.
+## The problem
 
-- **Directs nine coding agents side by side** — Claude Code, Codex, Cursor CLI, OpenCode, Kimi Code, GLM Coding Plan, Grok Build, Antigravity and DeepSeek Harness. Run up to four threads side by side in the built-in Agentic IDE, in isolated Git worktrees, teams of two to eight, or on your own servers over SSH. Every order the assistant gives gets a verdict on how the run ended, whether checks were weakened and what CI says. [coding run verification →](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md)
-- **Voice-first across your computer** — choose your own wake word, hold live spoken conversations with your assistant and dictate into any app on your machine. Wake word and dictation can run locally with no API key.
-- **Runs on your plans, your keys or free local models** — works across eleven model provider families (Claude, OpenAI, Google Gemini, xAI Grok, OpenRouter, LiteLLM, Google Vertex AI, NVIDIA NIM, local Ollama and any OpenAI-compatible server). No Dodaios account, no markup. Dodaios launches each coding agent's official CLI and you sign in yourself.
-- **Improves itself by measurement** — to our knowledge the first open-source desktop agent whose changes to itself are decided by measurement on your own past work, gated by a judge it cannot edit. [self-improvement →](#self-improvement)
-- **One workspace beyond code** — built-in live browser, desktop computer use, seven kinds of editable documents (*nodes*: docs, decks, sheets, analytics, whiteboards and clips), quote-backed readable memory, standing tasks, 48 plugins in the catalog plus any MCP server, and away-from-desk access via the served phone web app, Telegram or your own Slack app.
-- **Built by shipping with itself** — developed by one person directing coding agents through the same checks and merge queue: 1,500+ merged pull requests and 72+ releases since 31 May 2026.
+If you work with AI all day, you probably already pay two or three AI companies — and still end up doing the coordination work by hand:
+
+- **You became the copy-paste glue.** Chat lives in one window, dictation in another, documents and slides in another, and each coding agent in its own terminal. Every model maker is building a walled app around its own models and its own account. None of them knows what happened in the others, so you re-explain the same project and carry context across windows yourself.
+- **Running coding agents in parallel gave you a second job.** Firing off three or four tasks means writing detailed briefs by hand, flipping between terminals to see who stalled, and double-checking diffs to be sure a coding agent didn't quietly skip a test, silence a lint rule or claim "done" while CI is red.
+- **Typing slows you down — and nothing carries over to tomorrow.** Explaining a change out loud takes fifteen seconds, yet most work still forces you back to a prompt box. And tomorrow you will write the same brief, give the same correction and run the same weekly chore all over again, because tools built for isolated prompts start from zero every time.
+- **Every "all-in-one" shortcut demands lock-in.** Pulling your workflow together usually means committing to one vendor's models, paying a markup on plans you already have, or putting your chats, memory and files inside someone else's cloud.
+
+## How Dodaios solves it
+
+Dodaios is a locally installed, open-source desktop app (and headless server) for Windows, macOS and Linux. Instead of replacing the models and coding agents you already pay for, it puts **one assistant you can talk to** in charge of all of them — in one local workspace where context stays shared.
+
+### Direct coding agents instead of babysitting terminals
+
+Speak the goal — by wake word, live spoken conversation or dictation into any app — or type whenever you prefer (wake word and dictation can run locally with no API key). The assistant turns your request into a codebase-grounded brief and runs up to **four coding threads side by side** in the built-in Agentic IDE, in isolated Git worktrees, teams of two to eight or over SSH on your own servers.
+
+You don't have to watch terminal scrollback or take a coding agent's word that it finished. Every order the assistant gives a coding agent is checked independently: Dodaios scans the diff for deleted or skipped tests, silenced lint checks or weakened gates, checks GitHub CI on the resulting commit, and returns a verdict before reporting back. [Coding run verification →](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md)
+
+### Keep every model and coding agent you already pay for — with zero lock-in
+
+No Dodaios account, no paid tier and no markup. Dodaios launches each coding agent's official CLI and you sign in yourself, so you can pick a different provider for chat, voice, computer use and coding — and swap any of them the day a better or cheaper model ships.
+
+Out of the box it works with **10 coding agents** (Claude Code, Codex, Cursor CLI, OpenCode, Kimi Code, GLM Coding Plan, Grok Build, Antigravity, DeepSeek Harness and Devin, plus custom CLIs) and **11 model provider families** (Claude, OpenAI, Google Gemini, xAI Grok, DeepSeek, OpenRouter, LiteLLM, Google Vertex AI, NVIDIA NIM, local Ollama and any OpenAI-compatible server).
+
+### Keep work moving after the code is written
+
+Real work doesn't stop at a pull request — you still need release slides, a spreadsheet, a browser check or a status update after you leave your desk. Instead of exporting context into four other apps, the same assistant creates editable docs, slides, sheets, analytics, whiteboards and clips (*nodes*), works inside a live built-in browser you can watch or take over, and acts across your desktop and connected tools (48 plugins plus any MCP server).
+
+Everything stays anchored to a readable, quote-backed memory of your work, keeps moving on standing tasks in the background, and stays reachable when you step away from your desk via your phone (served web app), Telegram or your own Slack app.
+
+### Stop repeating yourself — without trusting blind self-editing
+
+When you repeat the same request on three different days, keep a weekly habit or give the same correction twice, Dodaios notices the pattern in your own work and builds the smallest helper that removes the repetition — a memory note, skill, routine or dedicated society agent — live on trial with one-click undo. [Self-building loop →](https://github.com/Dodaios/Dodaios/blob/main/docs/self-build.md)
+
+While you are away, Dodaios also tunes its own memory recall, prompt lines and coding-agent steering on tasks built from your own past pull requests, memory and messages — without training or fine-tuning any model. An assistant that grades itself can talk itself into regressions, so every change is decided by a fixed judge kernel it cannot edit. To our knowledge, Dodaios is the first open-source desktop agent whose changes to itself are decided by measurement on your own past work. [Self-improvement →](#self-improvement)
 
 ---
+
+**Built by shipping with itself:** Dodaios is developed the same way it works — one person directing coding agents through the same checks and merge queue: **1,665+ merged pull requests** (1,553 from the maintainer's account) and **73 releases** since 31 May 2026.
 
 ## Install
 
@@ -109,7 +147,7 @@ On first start you name your assistant (also your wake word), connect any subscr
 
 ## Self-improvement
 
-Dodaios tunes its own settings, prompt lines and coding-agent steering from your own past pull requests, memory and messages — without training or fine-tuning any model. Proposals are evaluated by a fixed judge kernel that the assistant cannot edit, across four splits (40 % practice, 25 % deciding, 15 % re-check, 20 % sealed). A change stays only when it is measurably better, or as good and at least 5 % cheaper on at least 30 deciding tasks. Inspect every change and use **Stop** or **Take back** on the **Self-improvement** page.
+Most tools never adapt to your codebase or habits unless you hand-edit prompts — while an assistant that rewrites itself unchecked quietly introduces regressions. Dodaios tunes its own settings, prompt lines and coding-agent steering from your own past pull requests, memory and messages — without training or fine-tuning any model. Proposals are evaluated by a fixed judge kernel that the assistant cannot edit, across four splits (40 % practice, 25 % deciding, 15 % re-check, 20 % sealed). A change stays only when it is measurably better, or as good and at least 5 % cheaper on at least 30 deciding tasks. Inspect every change and use **Stop**, **Take back** or **Lock** on the **Self-improvement** page.
 
 Reproduce the offline seed benchmark (150 memories, 330 messages, zero model calls):
 
@@ -125,7 +163,7 @@ Measured 25–29 November 2026 on 54 sealed tasks: memory prompt text dropped **
 
 ## Good to know
 
-- **Plans & keys:** Dodaios sells no model access and never signs in for you. It starts each coding agent's official CLI and you sign in yourself (for example, Claude Code requires a paid Claude plan, and four agents run on API keys). Your use of each service follows that service's own terms. [Providers and API keys →](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md)
+- **Plans & keys:** Dodaios sells no model access and never signs in for you. It starts each coding agent's official command-line tool and you sign in yourself (for example, Claude Code requires a paid Claude plan, GLM Coding Plan runs Claude Code against Z.ai, and four agents run on API keys). Your use of each service follows that service's own terms. [Providers and API keys →](https://github.com/Dodaios/Dodaios/blob/main/docs/product/personalize-and-connect/providers-and-api-keys.md)
 - **Local data & privacy:** Chats, memory, documents (nodes), settings and learned tuning stay as files on your computer. A model or connected service receives only what it needs for its part of a request. Signing in to the Google, Slack or Figma plugin goes through a small OAuth token service run by the project. [Privacy and local data →](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/privacy-and-local-data.md)
 - **Permissions & safety:** A new chat starts at **Bypass permissions**, where nothing asks. In asking modes, moving money, handling credentials, permanent deletion and first contact with someone new always wait for your confirmation. [Safety and approvals →](https://github.com/Dodaios/Dodaios/blob/main/docs/product/privacy-safety-and-support/safety-and-approvals.md)
 - **Preview features:** Two plugins have passed a recorded end-to-end run; most others carry a Preview badge. Phone calls (own Twilio number) are an early preview. The phone app is a web app served by your computer. In Slack, only the owner of the Slack app receives answers.
