@@ -21,5 +21,9 @@ export function appendChatNotice(base: Timeline, event: AgentChatEvent): Timelin
       return { ...base, items };
     }
   }
-  return { ...base, items: [...base.items, notice] };
+  return {
+    ...base,
+    ...(notice.kind === "context_handover" ? { context: undefined } : {}),
+    items: [...base.items, notice],
+  };
 }

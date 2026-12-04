@@ -75,6 +75,27 @@ class ForkSessionBody(BaseModel):
     title: str = Field(default="", max_length=120)
 
 
+class HandoverSessionBody(BaseModel):
+    """Hand a coding thread's context over to another agent/model or a fresh session."""
+
+    provider: str = Field(min_length=1, max_length=120)
+    model: str = Field(default="", max_length=200)
+    effort: str | None = None
+    speed: str = Field(default="", max_length=32)
+    #: ``in_place`` updates this thread; ``new_thread`` copies completed turns into a new one.
+    mode: Literal["in_place", "new_thread"] = "in_place"
+    #: Only for ``mode == "new_thread"``: create a new git worktree on its own branch.
+    worktree: bool = False
+    #: Branch / worktree name (worktree handovers only); suggested when empty.
+    name: str = Field(default="", max_length=120)
+    #: New thread title when ``mode == "new_thread"`` (defaults to the source thread's title).
+    title: str = Field(default="", max_length=120)
+    #: Optional follow-up instruction sent when ``send_now`` is true.
+    prompt: str = Field(default="", max_length=200_000)
+    #: Immediately start the first turn on the target agent.
+    send_now: bool = False
+
+
 class FromTerminalBody(BaseModel):
     #: The grid pane's call-sign and workspace.
     name: str = Field(min_length=1, max_length=120)

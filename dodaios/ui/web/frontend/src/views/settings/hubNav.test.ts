@@ -14,6 +14,7 @@ const LISTED_TABS = [
   "costs",
   "shortcuts",
   "apikeys",
+  "computers",
   "agent-instructions",
   "pets",
   "trust",
@@ -24,7 +25,6 @@ const UNLISTED_IDS = [
   "socials",
   "appshots",
   "designs",
-  "computers",
   "phone",
   "feedback",
 ];

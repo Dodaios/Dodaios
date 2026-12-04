@@ -7994,6 +7994,15 @@
       "more_hidden_one": "{count} weiterer",
       "more_hidden_other": "{count} weitere",
       "took": "Dauerte {duration}"
+    },
+    "context_handover": {
+      "switched": "Kontext übergeben · {from} → {to}",
+      "fresh": "Frische Kontext-Übergabe · {to}",
+      "resume_lost": "Vorherige Sitzung nicht mehr verfügbar · Kontext übergeben an {to}",
+      "turn_one": "1 Runde",
+      "turns_many": "{count} Runden",
+      "turns_partial": "{included} von {total} Runden",
+      "tokens": "~{tokens} Token"
     }
   },
   "work_trace": {
@@ -10976,6 +10985,30 @@
       "show_in_grid": "Im Grid anzeigen",
       "close": "Zurück zum Chat (der Agent läuft weiter)",
       "gone": "Dieser Terminal-Agent wurde geschlossen."
+    },
+    "hint_context_handover": "Kontext-Übergabe",
+    "hint_turn_running": "arbeitet",
+    "handover": {
+      "menu_item": "Kontext übergeben…",
+      "dialog_title": "Kontext übergeben",
+      "dialog_description": "Übergib den Gesprächsverlauf dieses Threads an einen anderen Coding-Agenten, ein anderes Modell oder eine frische Sitzung.",
+      "target_label": "Ziel-Agent & Modell",
+      "where_label": "Wo fortfahren",
+      "mode_in_place": "Dieser Thread",
+      "mode_in_place_hint": "Diesen Thread wechseln und Kontext mit der nächsten Nachricht übergeben.",
+      "mode_new_thread": "Neuer Thread",
+      "mode_new_thread_hint": "Diesen Thread behalten und einen neuen mit dessen Kontext öffnen.",
+      "new_worktree": "In neuem Git-Worktree starten",
+      "new_title": "{thread} (Übergabe)",
+      "prompt_label": "Nächste Anweisung (optional)",
+      "prompt_placeholder": "Sag dem neuen Agenten, womit er weitermachen soll, oder lass das Feld leer…",
+      "action_prepare": "Vorbereiten",
+      "action_continue": "Übergeben & weiter",
+      "action_send": "Übergeben & senden",
+      "banner_switch": "Kontext-Übergabe: {from} → {to}",
+      "banner_fresh": "Frische Kontext-Übergabe → {to}",
+      "banner_hint": "Deine nächste Nachricht übernimmt den Kontext dieses Threads.",
+      "continue_now": "Weiter"
     }
   },
   "plan_review": {
