@@ -44,6 +44,7 @@ export function inkDay(ms: number, locale: string): string {
 
 /** What one project holds, cut out of the overview once. */
 export interface ProjectPage {
+  investigations: NonNullable<FolioOverview["investigations"]>;
   project: FolioProject;
   /** Proposals that still wait: for the seal, or sealed and queued. */
   proposals: FolioProposal[];
@@ -65,6 +66,7 @@ export function projectPage(data: FolioOverview, project: FolioProject): Project
   const ended = ["merged", "closed", "failed", "declined", "stopped"];
   return {
     project,
+    investigations: (data.investigations ?? []).filter((row) => row.project === project.key),
     proposals: proposals
       .filter((p) => p.state === "proposed" || p.state === "queued")
       .sort((a, b) => Number(b.needs_seal) - Number(a.needs_seal) || b.created_ms - a.created_ms),
@@ -87,6 +89,7 @@ export function waitingFor(data: FolioOverview, key: string): number {
 
 /** What a row in the list stands for; the reading pane shows the matching detail. */
 export type InboxItem =
+  | { key: string; type: "research"; investigation: ProjectPage["investigations"][number] }
   | { key: string; type: "review"; run: FolioRun }
   | { key: string; type: "proposal"; proposal: FolioProposal }
   | { key: string; type: "work"; run: FolioRun }
@@ -95,7 +98,7 @@ export type InboxItem =
   | { key: string; type: "record" }
   | { key: string; type: "learned" };
 
-export type InboxGroup = "needs" | "next" | "work" | "past" | "learned";
+export type InboxGroup = "research" | "needs" | "next" | "work" | "past" | "learned";
 
 export interface Inbox {
   groups: { id: InboxGroup; items: InboxItem[] }[];
@@ -141,6 +144,9 @@ export function inbox(page: ProjectPage): Inbox {
   ];
   const groups: Inbox["groups"] = [
     { id: "needs", items: needs },
+    { id: "research", items: page.investigations.map((investigation) => ({
+      key: `research:${investigation.id}`, type: "research", investigation,
+    })) },
     { id: "next", items: next },
     { id: "work", items: work },
     { id: "past", items: past },

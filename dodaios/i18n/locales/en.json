@@ -686,7 +686,7 @@
       "sealed": "Started because you approved it.",
       "only": "Chosen because it is the only proposal that may start by itself right now.",
       "new": "Chosen because no run of this kind of work has finished here yet.",
-      "fewest": "Chosen because Folio knows least about this kind of work here. Runs of this kind finished so far: {n}.",
+      "fewest": "Chosen because fewer runs of this kind have finished here. Runs of this kind finished so far: {n}.",
       "uncertain": "Chosen because the outcome of this kind of work is the least certain here: {clean} of {n} runs merged unchanged.",
       "unmastered": "Chosen because every other kind of work that could start is mastered here. Runs of this kind finished so far: {n}.",
       "mastered": "Chosen although this kind of work is mastered here ({clean} of the last {n} runs merged unchanged): nothing else may start by itself.",
