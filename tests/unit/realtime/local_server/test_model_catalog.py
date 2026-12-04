@@ -47,3 +47,36 @@ def test_pocket_german_profile_encodes_language_without_a_new_cli_enum() -> None
 def test_unvalidated_upstream_voice_cannot_be_selected() -> None:
     with pytest.raises(ValueError, match="has not passed the managed voice test"):
         model_catalog.apply_voice_profile("serve", "chattts")
+
+
+def test_license_metadata_and_commercial_restriction_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    catalog = model_catalog.voice_catalog("")
+    by_id = {item["id"]: item for item in catalog["models"]}
+
+    assert by_id["pocket-tts-en"]["license"] == "MIT (code) / CC-BY-4.0 (weights)"
+    assert by_id["pocket-tts-de-24l"]["license"] == "MIT (code) / CC-BY-4.0 (weights)"
+    assert "Non-commercial license (CC-BY-NC-4.0)." in str(by_id["mms-tts"]["note"])
+    assert by_id["mms-tts"]["commercial_restricted"] is True
+    assert by_id["chattts"]["commercial_restricted"] is True
+    assert by_id["qwen3-tts-1.7b"]["commercial_restricted"] is False
+
+    nc_profile = model_catalog.VoiceProfile(
+        id="nc-selectable",
+        label="NC Test Voice",
+        backend="qwen3",
+        model="example/nc-voice",
+        languages=("en",),
+        selectable=True,
+        license="CC-BY-NC-4.0",
+        commercial_restricted=True,
+    )
+    monkeypatch.setitem(model_catalog._PROFILE_BY_ID, "nc-selectable", nc_profile)
+
+    with pytest.raises(ValueError, match="restricted to non-commercial use"):
+        model_catalog.apply_voice_profile("serve", "nc-selectable")
+
+    allowed = model_catalog.apply_voice_profile(
+        "serve", "nc-selectable", allow_non_commercial=True
+    )
+    assert "example/nc-voice" in allowed
+

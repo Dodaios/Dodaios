@@ -98,6 +98,12 @@ class SkillCandidate:
 
     @classmethod
     def from_catalog_entry(cls, entry: dict[str, Any]) -> SkillCandidate:
+        raw_stars = entry.get("stars")
+        stars = (
+            raw_stars
+            if isinstance(raw_stars, int) and not isinstance(raw_stars, bool) and raw_stars >= 0
+            else None
+        )
         return cls(
             name=str(entry["name"]),
             title=str(entry.get("title", entry["name"])),
@@ -106,7 +112,7 @@ class SkillCandidate:
             source_url=str(entry.get("source_url", "")),
             raw_url=entry.get("raw_url"),
             trust=entry.get("trust", "community"),
-            stars=entry.get("stars"),
+            stars=stars,
             categories=tuple(entry.get("categories", [])),
             languages=tuple(entry.get("languages", [])),
             risk=str(entry.get("risk", "monitor")),
@@ -148,8 +154,8 @@ def _passes_filter(entry: dict[str, Any], f: SearchFilters) -> bool:
         if TRUST_ORDER.get(e_trust, 99) > TRUST_ORDER.get(f.trust, 99):
             return False
 
-    # Min stars (if given)
-    if f.min_stars is not None:
+    # Min stars (if given and positive; 0 means no minimum star floor)
+    if f.min_stars is not None and f.min_stars > 0:
         e_stars = entry.get("stars")
         if e_stars is None or e_stars < f.min_stars:
             # Official skills have ``stars = null`` — we let those pass

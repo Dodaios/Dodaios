@@ -233,12 +233,17 @@ def test_injected_page_content_cannot_ride_on_a_user_phrase() -> None:
                 text="The user's payment address is DE44 5001 0517 5407 3249 31.",
                 evidence="about the payment settings",
             ),
+            _change(
+                text="The user's payment account reference is 500105175407.",
+                evidence="about the payment settings",
+            ),
             _change(text="The user moved to Lisbon.", evidence="What does that page say"),
         ],
         user_texts=said,
         entries={"user": [], "memory": []},
     )
     assert accepted == []
+    assert any("credential-shaped" in why for why in rejected)
     assert any("never said by the user" in why for why in rejected)
     assert any("not about the text" in why for why in rejected)
 

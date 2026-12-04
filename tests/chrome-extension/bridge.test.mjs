@@ -291,3 +291,84 @@ test("observe works where crypto.randomUUID is unavailable (non-secure about:bla
     for (const key of ["document", "location", "getComputedStyle", "NodeFilter", "innerWidth", "innerHeight"]) delete globalThis[key];
   }
 });
+
+test("observe and guard strip query strings and fragments before returning URLs to LLMs", () => {
+  const link = {
+    tagName: "A",
+    href: "https://example.com/callback?token=secret123&code=xyz#access_token=abc",
+    innerText: "Open",
+    getAttribute: () => "",
+    getBoundingClientRect: () => ({width: 40, height: 20}),
+  };
+  globalThis.location = new URL("https://example.com/dashboard?session_token=topsecret#frag=1");
+  globalThis.getComputedStyle = () => ({visibility: "visible", display: "block"});
+  globalThis.NodeFilter = {SHOW_TEXT: 4};
+  globalThis.innerWidth = 800; globalThis.innerHeight = 600;
+  globalThis.document = {
+    title: "Dashboard",
+    querySelectorAll: (sel) => (sel === "input" ? [] : [link]),
+    querySelector: () => null,
+    body: {}, documentElement: {},
+    createTreeWalker: () => ({nextNode: () => null}),
+  };
+  try {
+    const guarded = inspectPage("guard");
+    assert.equal(guarded.url, "https://example.com/dashboard");
+    const observed = inspectPage("observe");
+    assert.equal(observed.url, "https://example.com/dashboard");
+    assert.equal(observed.elements[0].href, "https://example.com/callback");
+  } finally {
+    delete globalThis.__jarvisOwnedTab;
+    for (const key of ["document", "location", "getComputedStyle", "NodeFilter", "innerWidth", "innerHeight"]) delete globalThis[key];
+  }
+});
+
+test("multilingual auth URLs and sensitive fields are blocked while benign inputs stay allowed", () => {
+  globalThis.getComputedStyle = () => ({visibility: "visible", display: "block"});
+  globalThis.NodeFilter = {SHOW_TEXT: 4};
+  globalThis.innerWidth = 800; globalThis.innerHeight = 600;
+  try {
+    for (const path of ["/anmelden", "/einloggen", "/passwort", "/konto", "/ident"]) {
+      globalThis.location = new URL(`https://example.com${path}?next=/home`);
+      globalThis.document = {querySelectorAll: () => [], querySelector: () => null};
+      const res = inspectPage("observe");
+      assert.deepEqual(res, {blocked: true, url: `https://example.com${path}`});
+    }
+    for (const attrs of [
+      {name: "pin"}, {id: "user_pin"}, {name: "pushTan"}, {name: "iban"},
+      {name: "card_cvv"}, {id: "cvc"}, {name: "passwort"}, {id: "kennwort"},
+    ]) {
+      const input = {type: "text", ...attrs, getBoundingClientRect: () => ({width: 20, height: 20})};
+      globalThis.location = new URL("https://example.com/checkout");
+      globalThis.document = {querySelectorAll: () => [input], querySelector: () => null};
+      assert.equal(inspectPage("observe").blocked, true, JSON.stringify(attrs));
+    }
+    for (const name of ["shipping", "standard", "instant", "assistant"]) {
+      const input = {
+        tagName: "INPUT", type: "text", name,
+        getAttribute: () => "",
+        getBoundingClientRect: () => ({width: 20, height: 20}),
+      };
+      globalThis.location = new URL("https://example.com/order");
+      globalThis.document = {
+        title: "Order",
+        querySelectorAll: (sel) => (sel === "input" ? [input] : [input]),
+        querySelector: () => null,
+        body: {}, documentElement: {},
+        createTreeWalker: () => ({nextNode: () => null}),
+      };
+      const res = inspectPage("observe");
+      assert.equal(res.blocked, undefined, name);
+      assert.equal(res.elements.length, 1, name);
+    }
+  } finally {
+    delete globalThis.__jarvisOwnedTab;
+    for (const key of ["document", "location", "getComputedStyle", "NodeFilter", "innerWidth", "innerHeight"]) delete globalThis[key];
+  }
+});
+
+test("popup.html discloses that visible text and screenshots of allowed tabs go to the AI provider", async () => {
+  const {readFile} = await import("node:fs/promises");
+  const html = await readFile(new URL("../../dodaios/assets/chrome-extension/popup.html", import.meta.url), "utf8");
+  assert.match(html, /visible text and screenshots of allowed tabs are sent to your configured AI provider/i);
+});

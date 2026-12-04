@@ -83,6 +83,7 @@ class RecallStore:
         self._conn.row_factory = aiosqlite.Row
         schema = SCHEMA_FILE.read_text(encoding="utf-8")
         await self._conn.executescript(schema)
+        await self._conn.execute("PRAGMA secure_delete = ON")
         await run_migrations(self._conn)
 
     async def close(self) -> None:
@@ -216,6 +217,25 @@ class RecallStore:
         rows = await cur.fetchall()
         await cur.close()
         return [dict(r) for r in rows]
+
+    async def delete_thread(self, thread_id: str) -> int:
+        """Delete all persisted messages belonging to ``thread_id`` (Art. 17 GDPR).
+
+        The ``messages_ad`` trigger cleans up the FTS5 index automatically.
+        Returns the number of deleted rows.
+        """
+        if not thread_id:
+            return 0
+        conn = await self._ensure_open()
+        cur = await conn.execute(
+            "DELETE FROM messages WHERE thread_id = ?",
+            (thread_id,),
+        )
+        rowcount = cur.rowcount
+        await cur.close()
+        if rowcount and str(self._db_path) != ":memory:":
+            await conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return rowcount
 
     async def prune_older_than(self, days: int) -> int:
         """Deletes messages older than N days. Returns the number of deleted rows."""

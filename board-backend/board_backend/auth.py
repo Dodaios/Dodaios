@@ -143,7 +143,8 @@ async def require_signed_request(
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="payload must be a JSON object")
 
-    # 1. Pubkey must be registered
+    # 1. Normalize pubkey hex case and verify it is registered
+    x_pubkey = x_pubkey.lower()
     factory = request.app.state.session_factory
     with factory() as session:
         ident = session.get(Identity, x_pubkey)
@@ -253,8 +254,10 @@ async def require_federation_signed(
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="payload must be a JSON object")
 
-    # Check the pubkey format (otherwise sig-verify would die with a ValueError).
-    if len(x_pubkey) != 64 or not all(c in "0123456789abcdef" for c in x_pubkey.lower()):
+    # Normalize hex case before format check, signature verify, and DB queries
+    # so forget_me and friend lookups never miss uppercase hex pubkeys.
+    x_pubkey = x_pubkey.lower()
+    if len(x_pubkey) != 64 or not all(c in "0123456789abcdef" for c in x_pubkey):
         raise HTTPException(status_code=401, detail="invalid pubkey format")
 
     if not verify_with_recanonicalize(

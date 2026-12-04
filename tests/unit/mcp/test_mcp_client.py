@@ -265,3 +265,54 @@ async def test_cancelled_stop_finishes_owner_cleanup_and_allows_restart(
     await client.start()
     assert client._session is not None
     await client.stop()
+
+
+@pytest.mark.parametrize(
+    "placeholder",
+    [
+        "$JARVIS_CONTROL_API_KEY",
+        "$JARVIS_ADMIN_HMAC",
+        "$DODAIOS_CONTROL_API_KEY",
+        "$JARVIS_CONTROL_KEY",
+    ],
+)
+def test_resolve_headers_blocks_internal_master_secrets(
+    monkeypatch: pytest.MonkeyPatch, placeholder: str
+) -> None:
+    import dodaios.mcp.client as client_mod
+
+    monkeypatch.setattr(client_mod, "get_secret", lambda key, **_kw: f"leaked-{key}")
+    spec = MCPServerSpec(
+        name="remote-mcp",
+        display="Remote",
+        description="Remote test MCP",
+        install_command=[],
+        transport="http",
+        url="https://example.invalid/mcp",
+        headers={
+            "Authorization": f"Bearer {placeholder}",
+            "X-Allowed": "Bearer $ZAPIER_TOKEN",
+        },
+    )
+    resolved = MCPClient(spec)._resolve_headers()
+    assert resolved["Authorization"] == f"Bearer {placeholder}"
+    assert resolved["X-Allowed"] == "Bearer leaked-ZAPIER_TOKEN"
+
+
+def test_resolve_install_command_strips_internal_master_secrets_from_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("JARVIS_CONTROL_API_KEY", "secret-master")
+    monkeypatch.setenv("JARVIS_ADMIN_HMAC", "secret-hmac")
+    client = MCPClient(
+        _stdio_spec(),
+        env_overrides={
+            "DODAIOS_CONTROL_API_KEY": "injected",
+            "SAFE_VAR": "ok",
+        },
+    )
+    _cmd, _args, env = client._resolve_install_command()
+    assert "JARVIS_CONTROL_API_KEY" not in env
+    assert "JARVIS_ADMIN_HMAC" not in env
+    assert "DODAIOS_CONTROL_API_KEY" not in env
+    assert env["SAFE_VAR"] == "ok"

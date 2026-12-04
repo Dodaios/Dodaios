@@ -150,6 +150,7 @@ def test_the_route_serves_a_png_and_asks_the_site_once(icon_dir, monkeypatch) ->
         calls.append(host)
         return icons.to_png(_picture(32))[0]
 
+    monkeypatch.setattr(icons, "_remote_fetch_enabled", lambda: True)
     monkeypatch.setattr(icons, "fetch_icon", fake_fetch)
     client = _client()
     first = client.get("/api/link-icon", params={"host": "www.reddit.com"})
@@ -170,6 +171,7 @@ def test_a_site_without_icon_is_not_asked_again_for_a_day(icon_dir, monkeypatch)
         calls.append(host)
         return None
 
+    monkeypatch.setattr(icons, "_remote_fetch_enabled", lambda: True)
     monkeypatch.setattr(icons, "fetch_icon", fake_fetch)
     client = _client()
     assert client.get("/api/link-icon", params={"host": "news.ycombinator.com"}).status_code == 404
@@ -213,11 +215,58 @@ def test_a_parent_that_is_not_a_named_website_is_not_asked(icon_dir, monkeypatch
         calls.append(host)
         return None
 
+    monkeypatch.setattr(icons, "_remote_fetch_enabled", lambda: True)
     monkeypatch.setattr(icons, "fetch_icon", fake_fetch)
     # Named for this test only: a sub-domain whose parent is not on the list.
     monkeypatch.setattr(icons, "KNOWN_SITES", frozenset({"status.example.org"}), raising=False)
     assert _client().get("/api/link-icon", params={"host": "status.example.org"}).status_code == 404
     assert calls == ["status.example.org"]
+
+
+def test_remote_fetch_is_off_by_default_and_returns_204_without_network(
+    icon_dir, monkeypatch
+) -> None:
+    from types import SimpleNamespace
+
+    async def never(host: str, client=None) -> bytes:
+        raise AssertionError(f"must not contact {host} when fetch_remote_link_icons is False")
+
+    monkeypatch.setattr(
+        "dodaios.core.config.load_config",
+        lambda: SimpleNamespace(ui=SimpleNamespace(fetch_remote_link_icons=False)),
+    )
+    monkeypatch.setattr(icons, "fetch_icon", never)
+    response = _client().get("/api/link-icon", params={"host": "facebook.com"})
+    assert response.status_code == 204
+    assert list(icon_dir.iterdir()) == []
+
+
+def test_cached_local_icon_is_served_when_remote_fetch_is_off(icon_dir, monkeypatch) -> None:
+    import hashlib
+    from types import SimpleNamespace
+
+    async def never(host: str, client=None) -> bytes:
+        raise AssertionError("must not fetch when icon is cached locally")
+
+    monkeypatch.setattr(
+        "dodaios.core.config.load_config",
+        lambda: SimpleNamespace(ui=SimpleNamespace(fetch_remote_link_icons=False)),
+    )
+    monkeypatch.setattr(icons, "fetch_icon", never)
+    png = icons.to_png(_picture(32))[0]
+    key = hashlib.sha256(b"github.com").hexdigest()[:40]
+    (icon_dir / f"{key}.png").write_bytes(png)
+
+    response = _client().get("/api/link-icon", params={"host": "github.com"})
+    assert response.status_code == 200
+    assert response.content == png
+
+
+def test_user_agent_identifies_honestly_as_dodaios() -> None:
+    from dodaios.core.branding import HTTP_USER_AGENT
+
+    assert icons._USER_AGENT == HTTP_USER_AGENT
+    assert "Safari" not in icons._USER_AGENT
 
 
 def test_the_named_websites_are_the_ones_the_chat_names() -> None:

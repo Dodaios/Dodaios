@@ -136,6 +136,9 @@ export function ApiKeysView() {
             </div>
           )}
         </div>
+        <p className="mt-8 text-xs text-muted-foreground" data-testid="trademark-notice">
+          {t("apikeys_view.trademark_notice")}
+        </p>
       </div>
     </div>
   );

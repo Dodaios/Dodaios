@@ -57,7 +57,7 @@ describe("tool visual identities", () => {
     expect(figma.mark).toBe("colour");
   });
 
-  it("uses the bundled PNG for AgentMail and the AMD arrow for GPU status", () => {
+  it("uses the bundled PNG for AgentMail and the bundled GPU glyph for GPU status", () => {
     const mail = toolIdentity(row({ id: "plugin:agentmail", brand: "agentmail", label: "AgentMail" }));
     expect(mail.key).toBe("agentmail");
     expect(mail.logo).toMatch(/agentmail/);
@@ -65,7 +65,7 @@ describe("tool visual identities", () => {
     const amd = toolIdentity(row({ id: "plugin:amd_gpu", brand: "amd_gpu", label: "AMD GPU Status" }));
     expect(amd.key).toBe("amd_gpu");
     expect(amd.logo).toBeTruthy();
-    expect(amd.logo).toMatch(/389\.9|amd_gpu/);
+    expect(amd.logo).toMatch(/GPU%20Status|amd_gpu/);
     expect(amd.mark).toBe("mono");
   });
 

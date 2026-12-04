@@ -429,3 +429,68 @@ async def test_install_ohne_raw_url_raised(tmp_path, monkeypatch):
     finder = SkillFinder()
     with pytest.raises(RuntimeError, match="No direct download available"):
         await finder.install(cand)
+
+
+def test_candidate_handles_nullable_and_omitted_stars() -> None:
+    omitted = SkillCandidate.from_catalog_entry({"name": "no-stars"})
+    assert omitted.stars is None
+    assert _passes_filter({"name": "no-stars", "trust": "community"}, SearchFilters(min_stars=0))
+    assert not _passes_filter(
+        {"name": "no-stars", "trust": "community"}, SearchFilters(min_stars=100)
+    )
+
+
+def test_seed_catalog_has_no_fabricated_stars_or_misattributed_official_skills() -> None:
+    from dodaios.skills.catalog import load_catalog
+
+    load_catalog.cache_clear()
+    entries = load_catalog()
+    assert len(entries) >= 30
+
+    superpowers_skills = {
+        "using-superpowers",
+        "brainstorming",
+        "writing-plans",
+        "executing-plans",
+        "test-driven-development",
+        "systematic-debugging",
+        "verification-before-completion",
+        "using-git-worktrees",
+        "receiving-code-review",
+        "requesting-code-review",
+        "finishing-a-development-branch",
+        "dispatching-parallel-agents",
+        "subagent-driven-development",
+        "writing-skills",
+    }
+    community_non_anthropic = superpowers_skills | {
+        "shadcn-ui",
+        "excalidraw-diagram",
+        "web-design-guidelines",
+    }
+
+    by_name = {e["name"]: e for e in entries}
+    for name in superpowers_skills:
+        entry = by_name[name]
+        assert entry["source"] == "obra/superpowers"
+        assert entry["trust"] == "community"
+        assert "github.com/obra/superpowers/" in entry["source_url"]
+
+    for name in community_non_anthropic:
+        entry = by_name[name]
+        assert entry["source"] != "anthropic"
+        assert entry["trust"] != "official"
+        assert "anthropics/skills" not in entry["source_url"]
+
+    for entry in entries:
+        url = entry.get("source_url", "")
+        if "skills.sh" in url or "github.com/search" in url:
+            assert entry.get("stars") in (None, 0), f"fabricated stars on {entry['name']}"
+            assert entry.get("trust") != "verified", (
+                f"unverified search link marked verified: {entry['name']}"
+            )
+
+    browser = by_name["browser-automation"]
+    assert "scraping" not in browser["description"].lower()
+    assert "browser automation and testing" in browser["description"].lower()
+

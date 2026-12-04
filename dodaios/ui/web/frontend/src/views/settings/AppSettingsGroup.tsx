@@ -14,10 +14,13 @@ import {
   SettingsSegmented,
 } from "@/views/settings/SettingsLayout";
 
+import { OpenSourceLicensesRow } from "@/views/settings/OpenSourceLicensesModal";
+
 /**
- * "App settings" group inside the Settings view. Keeps only the two essential
- * app-level controls — colour theme and login autostart — while background
- * services, visual look, and tour replay run with system defaults.
+ * "App settings" group inside the Settings view. Keeps the essential
+ * app-level controls — colour theme, login autostart, and open-source
+ * license notices — while background services, visual look, and tour replay
+ * run with system defaults.
  */
 export function AppSettingsGroup() {
   const t = useT();
@@ -27,7 +30,11 @@ export function AppSettingsGroup() {
       <SettingsCard>
         <AppearanceRow />
         <AutostartRow />
+        <OpenSourceLicensesRow />
       </SettingsCard>
+      <p className="text-xs text-muted-foreground" data-testid="trademark-notice">
+        {t("apikeys_view.trademark_notice")}
+      </p>
     </SettingsSection>
   );
 }

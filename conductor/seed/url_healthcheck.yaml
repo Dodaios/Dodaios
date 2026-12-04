@@ -5,7 +5,7 @@ name: GitHub-API Zen
 description: >
   Pings github.com/zen every 5 minutes and checks for 2xx. A minimal
   live demo job; shows what HTTP monitoring looks like.
-enabled: true
+enabled: false
 tags: [demo, monitor, http]
 spec:
   type: http

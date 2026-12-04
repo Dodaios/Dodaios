@@ -16,9 +16,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, or_
 
-from .models import ActivityItem, Friend
+from .models import ActivityItem, Friend, PairToken, PushLog
 
 log = logging.getLogger(__name__)
 
@@ -69,17 +69,44 @@ class StoriesCleanup:
                 raise
 
     def run_once(self) -> int:
-        """Synchronous + idempotent. Returns the count of deleted items."""
+        """Synchronous + idempotent. Returns total count of pruned rows.
+
+        Prunes:
+        - Expired ``ActivityItem`` rows (typically stories after 24 h)
+        - ``PushLog`` audit entries older than 30 days (data minimization)
+        - Expired or already-used ``PairToken`` rows older than 24 hours
+        """
         now = datetime.now(timezone.utc)
+        push_log_cutoff = now - timedelta(days=30)
+        token_cutoff = now - timedelta(hours=24)
         with self._sf() as session:
-            expired = session.query(ActivityItem).filter(
+            expired_items = session.query(ActivityItem).filter(
                 ActivityItem.expires_at.isnot(None),
                 ActivityItem.expires_at < now,
             ).all()
-            for it in expired:
+            for it in expired_items:
                 session.delete(it)
+
+            stale_logs = session.query(PushLog).filter(
+                PushLog.received_at < push_log_cutoff,
+            ).all()
+            for row in stale_logs:
+                session.delete(row)
+
+            stale_tokens = session.query(PairToken).filter(
+                or_(
+                    PairToken.expires_at < token_cutoff,
+                    and_(
+                        PairToken.used_at.isnot(None),
+                        PairToken.used_at < token_cutoff,
+                    ),
+                )
+            ).all()
+            for tok in stale_tokens:
+                session.delete(tok)
+
             session.commit()
-            return len(expired)
+            return len(expired_items) + len(stale_logs) + len(stale_tokens)
 
 
 # ----------------------------------------------------------------------

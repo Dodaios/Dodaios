@@ -36,12 +36,6 @@ export function formatDate(iso: string): string {
   });
 }
 
-/** The publisher's picture: by account id when known, so a rename keeps it. */
-function avatarUrl(entry: Entry): string | null {
-  if (entry.publisherId) return `https://avatars.githubusercontent.com/u/${entry.publisherId}?s=64`;
-  return entry.publisher ? `https://github.com/${encodeURIComponent(entry.publisher)}.png?size=64` : null;
-}
-
 export interface EntryPageProps {
   entry: Entry;
   t: Translate;
@@ -117,7 +111,7 @@ export function EntryPage(props: EntryPageProps) {
               {entry.publisher && (
                 <>
                   <span aria-hidden>·</span>
-                  <PublisherAvatar login={entry.publisher} url={avatarUrl(entry)} size={18} className="ring-0" />
+                  <PublisherAvatar login={entry.publisher} url={null} size={18} className="ring-0" />
                   <span>@{entry.publisher}</span>
                 </>
               )}
@@ -199,6 +193,9 @@ export function EntryPage(props: EntryPageProps) {
             </p>
           </Section>
         )}
+        <p className="mt-10 text-xs text-muted-foreground" data-testid="trademark-notice">
+          {t("apikeys_view.trademark_notice")}
+        </p>
       </article>
     </ScrollArea>
   );

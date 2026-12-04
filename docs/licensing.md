@@ -79,8 +79,17 @@ dependencies. In particular:
   or other materials required by the selected license route. See
   [FFmpeg's licensing guidance](https://ffmpeg.org/legal.html) and the
   [PyAV wheel discussion](https://github.com/PyAV-Org/PyAV/issues/2270).
+- `opencv-python` is a Python wrapper (MIT) around OpenCV (Apache License 2.0),
+  but prebuilt binary wheels bundle third-party native video/image codecs (such as
+  FFmpeg) under LGPL or other licenses. Inspect the exact wheel's bundled libraries
+  and notices whenever packaging frozen distributions.
+- `openWakeWord` is licensed under the Apache License 2.0; downloaded wake-word
+  models and embeddings retain their own upstream model licenses. Record the model
+  source, version, and applicable terms.
 - Downloaded voice and wake models have licenses separate from the engine that
   loads them. Record the model source, version, and applicable terms.
+- Previously used desktop helpers `win10toast-click` and `pyautogui` have been
+  removed from Dodaios's dependencies.
 
 Keep an artifact-level inventory of component versions, file hashes, licenses,
 upstream source/build references, and unresolved permissions. Claims of
@@ -88,14 +97,35 @@ commercial exceptions require the applicable grant, not only a package label
 or a link to a vendor's sales page. Public source for this project alone is
 not a substitute for the corresponding source of bundled third-party binaries.
 
-The [v2.9.0 artifact inspection](https://github.com/Dodaios/Dodaios/blob/d67b631e6c17cdfe1fd86c1ccc3e44572791c51f/docs/legal/distribution-audit-2026-10-08.md)
-records verified Windows and Linux package identities, observed components,
-missing notices, and the limits of that inspection.
+### LGPL relinking & corresponding-source offer policy
 
-### Adapted source
+Where a frozen Dodaios distribution bundles dynamically linked LGPL-licensed native
+libraries (for example, LGPL-configured FFmpeg libraries shipped inside PyAV or
+OpenCV wheels), Dodaios preserves dynamic linking so users can replace or relink
+those libraries in compliance with LGPL Section 4 / Section 6. For any LGPL-covered
+native binary distributed in an official release artifact whose corresponding source
+is not already hosted beside the upstream release, the maintainer will provide the
+corresponding source code and build/relinking information upon written request to
+`contact@dodaios.ai` for at least three years following publication of that release.
+
+### Adapted source & notable third-party components
 
 The bundled Silero VAD model (`dodaios/assets/vad/`) retains its authors'
 MIT license.
+
+The built-in `skill-creator` skill (`dodaios/skills/builtin/skill-creator/`) is
+adapted from Anthropic's `skill-creator` under the Apache License, Version 2.0; the
+full upstream license text ships in
+[`dodaios/skills/builtin/skill-creator/LICENSE.txt`](../dodaios/skills/builtin/skill-creator/LICENSE.txt).
+
+The web frontend incorporates the following notable third-party libraries and UI
+primitives (complete texts are emitted into `THIRD_PARTY_NOTICES.txt` on every
+frontend build):
+
+- **shadcn/ui** component primitives: MIT License.
+- **Lucide / `lucide-react`** icon set: ISC License.
+- **DOMPurify (`dompurify`)**: dual-licensed under the Apache License, Version 2.0
+  or the Mozilla Public License 2.0; Dodaios elects the **Apache License, Version 2.0**.
 
 The Agentic IDE thread work log contains portions adapted from
 [T3 Code](https://github.com/pingdotgg/t3code) @ `e22c880`, MIT License,

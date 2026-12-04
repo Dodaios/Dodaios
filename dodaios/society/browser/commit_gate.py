@@ -72,7 +72,8 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
             r"\b(close|delete|deactivate|terminate|cancel) (my |your |the )?account\b|"
             r"\b(konto|account) (löschen|schließen|kündigen|deaktivieren)\b|"  # i18n-allow
             r"\b(eliminar|borrar|cerrar|desactivar|apagar|encerrar) "  # i18n-allow
-            r"(mi |tu |la |a |a minha )?c(uenta|onta)\b",  # i18n-allow
+            r"(mi |tu |la |a |a minha )?c(uenta|onta)\b|"  # i18n-allow
+            r"注销|删除(账号|账户|帐户)",  # i18n-allow: page labels
             re.I,
         ),
     ),
@@ -83,7 +84,8 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
         re.compile(
             r"^(authorize|authorise|grant access|allow access|autorizar)\b|"  # i18n-allow
             r"\b(autorisieren|zugriff (erlauben|gewähren)|"  # i18n-allow: page labels
-            r"(permitir|conceder) (el |o )?ac(ceso|esso))\b",  # i18n-allow
+            r"(permitir|conceder) (el |o )?ac(ceso|esso))\b|"  # i18n-allow
+            r"授权|允许访问",  # i18n-allow: page labels
             re.I,
         ),
     ),
@@ -95,7 +97,8 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
             r"\bconfirm (the )?(transfer|payment)\b|"
             r"\b(überweisen|überweisung (ausführen|bestätigen|absenden)|"  # i18n-allow
             r"geld senden|enviar (dinero|dinheiro|pago|pagamento)|"  # i18n-allow: page labels
-            r"confirmar (la |a )?(transferencia|transferência|pago|pagamento))\b",  # i18n-allow
+            r"confirmar (la |a )?(transferencia|transferência|pago|pagamento))\b|"  # i18n-allow
+            r"转账|汇款",  # i18n-allow: page labels
             re.I,
         ),
     ),
@@ -108,7 +111,8 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
             r"mitgliedschaft beenden|"  # i18n-allow: page labels
             r"(cancelar|anular)\b.{0,30}\b(suscripción|suscripcion|"  # i18n-allow
             r"subscrição|subscricao|membresía|pedido|encomenda|reserva|"  # i18n-allow
-            r"contrato|plan|plano))\b",  # i18n-allow
+            r"contrato|plan|plano))\b|"  # i18n-allow
+            r"取消|退订",  # i18n-allow: page labels
             re.I,
         ),
     ),
@@ -123,19 +127,24 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
             r"comprar ahora|comprar agora|pagar ahora|pagar agora|"  # i18n-allow
             r"realizar pedido|finalizar encomenda)\b|"  # i18n-allow
             r"\b(kaufen|bezahlen|zahlungspflichtig|kostenpflichtig|bestellen|"  # i18n-allow
-            r"abonnieren|spenden)\b",  # i18n-allow: page labels
+            r"abonnieren|spenden)\b|"  # i18n-allow: page labels
+            r"购买|支付|付款|下单|结算",  # i18n-allow: page labels
             re.I,
         ),
     ),
     (
         "book",
-        re.compile(r"^(book|reserve|reservar)\b|\b(buchen|reservieren)\b", re.I),  # i18n-allow
+        re.compile(
+            r"^(book|reserve|reservar)\b|\b(buchen|reservieren)\b|预订|预定|预约",  # i18n-allow
+            re.I,
+        ),
     ),
     (
         "send",
         re.compile(
             r"^(send|submit|reply|enviar|responder)\b|"  # i18n-allow
-            r"\b(senden|absenden|abschicken|antworten)\b",  # i18n-allow
+            r"\b(senden|absenden|abschicken|antworten)\b|"  # i18n-allow
+            r"发送|提交|回复",  # i18n-allow: page labels
             re.I,
         ),
     ),
@@ -143,7 +152,8 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
         "publish",
         re.compile(
             r"^(post|publish|tweet|share|publicar|compartir|partilhar)\b|"  # i18n-allow
-            r"\b(posten|veröffentlichen|teilen)\b",  # i18n-allow
+            r"\b(posten|veröffentlichen|teilen)\b|"  # i18n-allow
+            r"发布|发表|分享",  # i18n-allow: page labels
             re.I,
         ),
     ),
@@ -152,7 +162,8 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
         re.compile(
             r"^(delete|remove|erase|deactivate|eliminar|borrar|"  # i18n-allow
             r"apagar|remover|desactivar|desativar)\b|"  # i18n-allow
-            r"\b(löschen|entfernen|deaktivieren)\b",  # i18n-allow
+            r"\b(löschen|entfernen|deaktivieren)\b|"  # i18n-allow
+            r"删除|移除|清空",  # i18n-allow: page labels
             re.I,
         ),
     ),
@@ -161,7 +172,8 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
         re.compile(
             r"^(accept|agree|i agree|sign up|register|create (an |my )?account|"
             r"aceptar|aceitar|registrarse|registar|crear cuenta|criar conta)\b|"  # i18n-allow
-            r"\b(akzeptieren|zustimmen|registrieren|konto erstellen)\b",  # i18n-allow
+            r"\b(akzeptieren|zustimmen|registrieren|konto erstellen)\b|"  # i18n-allow
+            r"同意|接受|注册|创建账号|创建账户",  # i18n-allow: page labels
             re.I,
         ),
     ),
@@ -173,13 +185,7 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
 _AFFIRM: Final[re.Pattern[str]] = re.compile(r"^(yes|ok|okay|ja|sí|si|sim)\b", re.I)  # i18n-allow
 #: "Confirm" is a commit by its own meaning, with or without a dialog.
 _CONFIRM: Final[re.Pattern[str]] = re.compile(
-    r"^(confirm|confirmar|bestätigen)\b|\bbestätigen$", re.I  # i18n-allow
-)
-#: A cookie or consent banner is answered by the worker itself (``consent_walls.py``).
-_CONSENT: Final[re.Pattern[str]] = re.compile(
-    r"cookie|consent|datenschutz|privacy|privacidad|privacidade|"  # i18n-allow
-    r"consentimiento|consentimento",  # i18n-allow
-    re.I,
+    r"^(confirm|confirmar|bestätigen)\b|\bbestätigen$|确认|确定", re.I  # i18n-allow
 )
 #: A search field's Enter looks something up; it commits nothing.
 _SEARCH: Final[re.Pattern[str]] = re.compile(
@@ -296,8 +302,6 @@ def commit_step(
     if not kind and _AFFIRM.match(label) and target.get("in_dialog"):
         kind = _kind_of(context)
     if not kind:
-        return None
-    if kind == "accept" and _CONSENT.search(f"{label} {context}"):
         return None
     # The card quotes what the page says about the step: a dialog's question,
     # or the message an Enter key is about to send. A form's text is only its

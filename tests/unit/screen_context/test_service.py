@@ -1329,3 +1329,104 @@ def test_a_full_depth_frame_turns_only_the_cut_area_into_8_bit() -> None:
     assert size == (40, 20)
     assert rgb == b"\xff" * (40 * 20 * 3)
     assert master.hdr and master.pixels.shape == (20, 40, 4)
+
+
+# --------------------------------------------------------------------------
+# Shutter hook privacy ordering
+# --------------------------------------------------------------------------
+
+
+async def test_shutter_hook_never_runs_when_active_window_switches_during_capture() -> None:
+    class SwitchingWindowProbe(FakeWindowProbe):
+        def __init__(self) -> None:
+            super().__init__()
+            self.snapshot_reads = 0
+
+        def foreground_snapshot(self):
+            self.snapshot_reads += 1
+            if self.snapshot_reads == 1:
+                return WindowSnapshot(self._facts, 7)
+            return WindowSnapshot(
+                WindowFacts(
+                    app_name="vault",
+                    title="private vault",
+                    pid=99,
+                    frame_rect=(10, 10, 800, 600),
+                ),
+                8,
+            )
+
+    shutters: list[tuple] = []
+    service = make_service(window_probe=SwitchingWindowProbe())
+    service.set_shutter_hook(lambda *args: shutters.append(args))
+
+    outcome = await service.capture_for_turn("look at this", locale="en")
+
+    assert outcome.status == "refused"
+    assert outcome.reason_kind == "policy"
+    assert shutters == [], "refused window-switch frame must never reach the shutter hook"
+
+
+async def test_shutter_hook_never_runs_when_denylisted_window_appears_post_shutter() -> None:
+    class PopupProbe(FakeWindowProbe):
+        def __init__(self) -> None:
+            super().__init__()
+            self.visible_reads = 0
+
+        def visible_windows(self):
+            self.visible_reads += 1
+            if self.visible_reads < 3:
+                return (self._facts,)
+            return (
+                self._facts,
+                WindowFacts(
+                    app_name="vault",
+                    title="1Password",
+                    frame_rect=(-1500, 0, 400, 400),
+                ),
+            )
+
+    shutters: list[tuple] = []
+    service = make_service(
+        settings=ScreenContextSettings(denylist=("1password",)),
+        window_probe=PopupProbe(),
+    )
+    service.set_shutter_hook(lambda *args: shutters.append(args))
+
+    outcome = await service.capture_for_turn("look at this", locale="en")
+
+    assert outcome.status == "refused"
+    assert outcome.reason_kind == "policy"
+    assert shutters == [], "denylisted monitor frame must never reach the shutter hook"
+
+
+async def test_shutter_hook_receives_redacted_pixels_not_raw_frame() -> None:
+    # A solid-white 320x240 frame with a password field inside the captured
+    # left monitor (-1920, 0, 1920, 1080): the shutter hook must receive RGB
+    # bytes with the password box burned black.
+    from PIL import Image
+
+    password_node = FakeNode(
+        name="Password",
+        bounds=(-1900, 100, 200, 40),
+        is_password=True,
+    )
+    shutters: list[tuple] = []
+    service = make_service(
+        ui_text_reader=FakeTextReader(FakeObservation(nodes=(password_node,))),
+    )
+    service.set_shutter_hook(lambda *args: shutters.append(args))
+
+    outcome = await service.capture_for_turn("look at this", locale="en")
+
+    assert outcome.status == "captured"
+    assert outcome.context is not None
+    assert outcome.context.redactions.region_count == 1
+    assert len(shutters) == 1
+    _target, size, hook_rgb, _monitors = shutters[0]
+    assert hook_rgb != b"\xff" * (size[0] * size[1] * 3)
+    hook_image = Image.frombytes("RGB", size, hook_rgb)
+    # (-1900, 100, 200, 40) inside (-1920, 0, 1920, 1080) scaled to 320x240
+    # covers roughly x=[3..36], y=[16..23].
+    assert hook_image.getpixel((15, 19)) == (0, 0, 0)
+

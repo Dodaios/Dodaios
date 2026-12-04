@@ -22,7 +22,9 @@ IDEAS: Final[str] = "gift_ideas"
 
 _HOW: Final[str] = (
     "Nothing has been sent or booked. Ask the assistant to act on this draft and you will see "
-    "the exact message or entry first; it only goes ahead after your yes."
+    "the exact message or entry first; it only goes ahead after your yes. "
+    "Informational draft only — not legal, tax, financial, or medical advice; please verify "
+    "all dates, deadlines, and terms against the original documents before acting."
 )
 
 _TEXT: Final[dict[str, dict[str, str]]] = {
@@ -47,6 +49,10 @@ _TEXT: Final[dict[str, dict[str, str]]] = {
         "hold_title": "{what}",
         "no_ideas": "No saved likes for {who} yet. Tell me what they enjoy and I will remember it.",
         "likes": "Known likes and notes about {who}",
+        "disclaimer": (
+            "Draft for organizational convenience only — not legal, tax, financial, or medical "
+            "advice. Verify all dates, deadlines, and terms against the original documents."
+        ),
     },
     "de": {
         "book_subject": "Terminanfrage",
@@ -70,6 +76,11 @@ _TEXT: Final[dict[str, dict[str, str]]] = {
         "no_ideas": "Zu {who} sind noch keine Vorlieben gespeichert. Sag mir, was die Person "
         "mag, dann merke ich es mir.",
         "likes": "Bekannte Vorlieben und Notizen zu {who}",
+        "disclaimer": (
+            "Nur ein organisatorischer Entwurf — keine Rechts-, Steuer-, "  # i18n-allow
+            "Finanz- oder medizinische Beratung. Bitte prüfe alle Daten, "  # i18n-allow
+            "Fristen und Bedingungen anhand der Originaldokumente."  # i18n-allow
+        ),
     },
     "es": {
         "book_subject": "Solicitud de cita",
@@ -92,6 +103,12 @@ _TEXT: Final[dict[str, dict[str, str]]] = {
         "hold_title": "{what}",
         "no_ideas": "Todavía no hay gustos guardados para {who}. Dime qué le gusta y lo recordaré.",
         "likes": "Gustos conocidos y notas sobre {who}",
+        "disclaimer": (
+            "Borrador solo con fines organizativos — no constituye "  # i18n-allow
+            "asesoramiento legal, fiscal, financiero ni médico. Verifica "  # i18n-allow
+            "todas las fechas, plazos y condiciones con los documentos "  # i18n-allow
+            "originales."  # i18n-allow
+        ),
     },
     "pt": {
         "book_subject": "Pedido de marcação",  # i18n-allow
@@ -120,6 +137,11 @@ _TEXT: Final[dict[str, dict[str, str]]] = {
             "Diz-me do que gosta e vou recordar."
         ),
         "likes": "Preferências conhecidas e notas sobre {who}",  # i18n-allow
+        "disclaimer": (
+            "Rascunho apenas para organização — não constitui aconselhamento "  # i18n-allow
+            "jurídico, fiscal, financeiro ou médico. Verifique todas as datas, "  # i18n-allow
+            "prazos e condições nos documentos originais."  # i18n-allow
+        ),
     },
 }
 
@@ -151,7 +173,13 @@ def build_draft(
     """The prepared next step for ``item``. ``preferences(name)`` returns saved likes."""
     words = _t(lang)
     what = clean(item.title, 80)
-    draft: dict[str, Any] = {"requires_approval": True, "sent": False, "how": _HOW, "lang": lang}
+    draft: dict[str, Any] = {
+        "requires_approval": True,
+        "sent": False,
+        "how": _HOW,
+        "disclaimer": words["disclaimer"],
+        "lang": lang,
+    }
     kind = item.kind
     if kind == "birthday":
         who = clean(item.subject or item.title, 60)

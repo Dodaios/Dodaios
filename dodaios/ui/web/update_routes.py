@@ -1069,18 +1069,9 @@ def _signed_manifest_assets(release: dict[str, Any]) -> tuple[Any | None, Any | 
     )
 
 
-async def _frozen_status(current: str) -> dict[str, object]:
-    """Status for a natively installed app. Fail-OPEN, exactly like the managed one.
-
-    ``managed`` stays the field the UI gates the button on — it means "this
-    install can update itself", which a frozen install can. ``kind`` says HOW.
-
-    An update is offered only when the release actually carries BOTH this
-    platform's installer and the checksum manifest, because without either one
-    ``apply`` would have to refuse: offering a button that cannot work is worse
-    than staying quiet.
-    """
-    result: dict[str, object] = {
+def _base_frozen_status(current: str, **extra: object) -> dict[str, object]:
+    """Default status payload for a frozen install (shared by live and disabled paths)."""
+    payload: dict[str, object] = {
         "managed": True,
         "kind": INSTALL_KIND_FROZEN,
         "current": current,
@@ -1101,6 +1092,22 @@ async def _frozen_status(current: str) -> dict[str, object]:
         # The same verdict as a stable code the UI translates.
         "blocked_code": None,
     }
+    payload.update(extra)
+    return payload
+
+
+async def _frozen_status(current: str) -> dict[str, object]:
+    """Status for a natively installed app. Fail-OPEN, exactly like the managed one.
+
+    ``managed`` stays the field the UI gates the button on — it means "this
+    install can update itself", which a frozen install can. ``kind`` says HOW.
+
+    An update is offered only when the release actually carries BOTH this
+    platform's installer and the checksum manifest, because without either one
+    ``apply`` would have to refuse: offering a button that cannot work is worse
+    than staying quiet.
+    """
+    result = _base_frozen_status(current)
     await _sweep_old_downloads_once()
 
     asset_names = _frozen_asset_names()
@@ -1414,13 +1421,45 @@ async def _apply_frozen(
 # --------------------------------------------------------------------------- #
 # Routes
 # --------------------------------------------------------------------------- #
+def _auto_check_updates_enabled() -> bool:
+    """Whether automatic GitHub release checks are enabled (``[ui].auto_check_updates``)."""
+    try:
+        from dodaios.core.config import load_config
+
+        return bool(load_config().ui.auto_check_updates)
+    except (OSError, ValueError, RuntimeError, AttributeError) as exc:
+        log.debug("update check: could not read auto_check_updates config (%s)", exc)
+        return False
+
+
 @router.get("/status")
 async def update_status(force: bool = False) -> dict[str, object]:
     """Report whether a newer published version is available.
 
     ``force=true`` bypasses the in-process cache (a manual "check now").
+    When ``[ui].auto_check_updates`` is ``False``, returns a clean disabled
+    status without contacting ``api.github.com``.
     """
     global _status_cache, _status_cache_until, _status_cache_root
+    if not _auto_check_updates_enabled():
+        current = _running_version()
+        if is_frozen():
+            return _base_frozen_status(current, auto_check_disabled=True)
+        root = await _resolve_managed_repo()
+        disabled: dict[str, object] = {
+            "managed": root is not None,
+            "kind": INSTALL_KIND_MANAGED if root is not None else INSTALL_KIND_DEV,
+            "current": current,
+            "latest": None,
+            "update_available": False,
+            "notes": None,
+            "published_at": None,
+            "auto_check_disabled": True,
+        }
+        if root is not None:
+            return {**disabled, **(await _pending_update_overlay(root))}
+        return disabled
+
     now = time.monotonic()
     if not force and _status_cache is not None and now < _status_cache_until:
         # The network part (and the resolved managed root, one git subprocess)

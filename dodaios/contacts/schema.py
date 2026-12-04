@@ -21,7 +21,9 @@ multi-layer-enum-drift class (AP-4).
 """
 from __future__ import annotations
 
-from typing import Literal, get_args
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Literal, get_args
 
 # --- Layer 0: symbolic constants (import these at call sites, never the string).
 REL_FAMILY = "family"
@@ -77,7 +79,49 @@ def normalize_relationship(value: str | None) -> str | None:
     return v
 
 
+#: Optional outbound AI-calling consent defaults (UWG § 7 / TCPA / EU AI Act).
+#: Backwards-compatible defaults so existing contact records without these
+#: frontmatter keys continue to load unchanged.
+DEFAULT_AI_CALL_CONSENT: bool = False
+DEFAULT_DO_NOT_CALL: bool = False
+
+
+@dataclass(frozen=True)
+class ContactCallConsent:
+    """Optional outbound-call consent and opt-out metadata for a contact."""
+
+    ai_call_consent: bool = DEFAULT_AI_CALL_CONSENT
+    do_not_call: bool = DEFAULT_DO_NOT_CALL
+
+    @classmethod
+    def from_contact(cls, contact: Any) -> ContactCallConsent:
+        """Resolve consent flags from a Contact object or frontmatter mapping."""
+        if contact is None:
+            return cls()
+        meta = getattr(contact, "_meta", None)
+        if not isinstance(meta, Mapping):
+            meta = contact if isinstance(contact, Mapping) else {}
+        ai_call_consent = bool(
+            getattr(
+                contact,
+                "ai_call_consent",
+                meta.get("ai_call_consent", DEFAULT_AI_CALL_CONSENT),
+            )
+        )
+        do_not_call = bool(
+            getattr(
+                contact,
+                "do_not_call",
+                meta.get("do_not_call", DEFAULT_DO_NOT_CALL),
+            )
+        )
+        return cls(ai_call_consent=ai_call_consent, do_not_call=do_not_call)
+
+
 __all__ = [
+    "ContactCallConsent",
+    "DEFAULT_AI_CALL_CONSENT",
+    "DEFAULT_DO_NOT_CALL",
     "DEFAULT_RELATIONSHIP",
     "REL_ACQUAINTANCE",
     "REL_COLLEAGUE",

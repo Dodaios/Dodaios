@@ -720,25 +720,43 @@ def test_macos_cursor_readback_uses_quartz_global_coordinates(monkeypatch):
 
     actuator = object.__new__(PosixActuator)
     actuator._mouse = _Mouse()
-    actuator._pyautogui = None
+    actuator._xdotool = None
 
     assert actuator.cursor_pos() == (-1440, 525)
 
 
-def test_macos_pyautogui_fallback_maps_command_and_option(monkeypatch):
+def test_macos_quartz_fallback_maps_command_and_option(monkeypatch):
     from dodaios.cu.actuate.posix import PosixActuator
 
-    sent: list[tuple[str, ...]] = []
-    actuator = object.__new__(PosixActuator)
-    actuator._keyboard = None
-    actuator._pyautogui = types.SimpleNamespace(
-        hotkey=lambda *keys: sent.append(keys),
+    posted: list[types.SimpleNamespace] = []
+
+    def _create_key(_source, vk, is_down):
+        return types.SimpleNamespace(vk=vk, is_down=is_down, flags=0)
+
+    quartz = types.SimpleNamespace(
+        kCGEventFlagMaskCommand=0x100000,
+        kCGEventFlagMaskAlternate=0x080000,
+        kCGEventFlagMaskControl=0x040000,
+        kCGEventFlagMaskShift=0x020000,
+        kCGHIDEventTap=1,
+        CGEventCreateKeyboardEvent=_create_key,
+        CGEventSetFlags=lambda ev, flags: setattr(ev, "flags", flags),
+        CGEventPost=lambda _tap, ev: posted.append(ev),
     )
     monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+
+    actuator = object.__new__(PosixActuator)
+    actuator._keyboard = None
+    actuator._xdotool = None
 
     actuator.key_combo(["cmd", "option", "left"])
 
-    assert sent == [("command", "alt", "left")]
+    assert [(ev.vk, ev.is_down) for ev in posted] == [
+        (0x37, True), (0x3A, True), (0x7B, True),
+        (0x7B, False), (0x3A, False), (0x37, False),
+    ]
+    assert all(ev.flags == (0x100000 | 0x080000) for ev in posted)
 
 
 def _fake_quartz_mouse(monkeypatch, *, location=(-1440, 525)):
@@ -791,7 +809,7 @@ def test_macos_quartz_double_click_uses_exact_global_point_and_click_states(
     posted = _fake_quartz_mouse(monkeypatch)
     actuator = object.__new__(PosixActuator)
     actuator._mouse = object()
-    actuator._pyautogui = None
+    actuator._xdotool = None
 
     actuator.click_at_cursor(
         button="left",
@@ -810,7 +828,7 @@ def test_macos_quartz_click_refuses_cursor_changed_after_verification(monkeypatc
     posted = _fake_quartz_mouse(monkeypatch, location=(200, 300))
     actuator = object.__new__(PosixActuator)
     actuator._mouse = object()
-    actuator._pyautogui = None
+    actuator._xdotool = None
 
     with pytest.raises(RuntimeError, match="cursor moved"):
         actuator.click_at_cursor(expected=(100, 100))
@@ -824,7 +842,7 @@ def test_macos_quartz_drag_posts_down_dragged_endpoint_and_up(monkeypatch):
     posted = _fake_quartz_mouse(monkeypatch, location=(10, 20))
     actuator = object.__new__(PosixActuator)
     actuator._mouse = object()
-    actuator._pyautogui = None
+    actuator._xdotool = None
 
     actuator.drag_from_cursor(10, 20, 30, 40, duration_s=0.0)
 
@@ -835,75 +853,54 @@ def test_macos_quartz_drag_posts_down_dragged_endpoint_and_up(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# POSIX pyautogui fallback: Unicode typing (deep-dive 2026-07-15 follow-up)
+# POSIX Linux xdotool fallback: Unicode & ASCII typing
 # ---------------------------------------------------------------------------
-#
-# Linux always runs on the pyautogui fallback (the desktop extras skip pynput
-# there), and pyautogui.typewrite silently DROPS non-ASCII characters — so
-# German umlauts / accents would vanish from typed text. Non-ASCII must route
-# through `xdotool type` (Unicode-capable on X11) and only fall back to
-# pyautogui with a loud warning.
 
 
-def _pyautogui_only_actuator(monkeypatch):
-    """A PosixActuator forced onto the pyautogui fallback with a spy."""
+def _xdotool_only_actuator(monkeypatch):
+    """A PosixActuator forced onto the Linux xdotool fallback."""
     from dodaios.cu.actuate import posix as posix_mod
 
-    calls: dict[str, list] = {"typewrite": []}
-
-    class _FakePyautogui:
-        FAILSAFE = True
-
-        @staticmethod
-        def typewrite(text, interval=0.0):
-            calls["typewrite"].append(text)
-
+    monkeypatch.setattr(sys, "platform", "linux")
     actuator = posix_mod.PosixActuator.__new__(posix_mod.PosixActuator)
     actuator._mouse = None
     actuator._keyboard = None
     actuator._keys = {}
     actuator._buttons = {}
-    actuator._pyautogui = _FakePyautogui()
-    return actuator, calls
+    actuator._xdotool = "/usr/bin/xdotool"
+    actuator.name = "posix-xdotool"
+    return actuator
 
 
-def test_posix_ascii_typing_stays_on_pyautogui(monkeypatch):
-    actuator, calls = _pyautogui_only_actuator(monkeypatch)
+def test_posix_ascii_and_unicode_typing_use_xdotool(monkeypatch):
+    actuator = _xdotool_only_actuator(monkeypatch)
     xdotool_calls: list[str] = []
     monkeypatch.setattr(
         type(actuator), "_xdotool_type",
         staticmethod(lambda text, *, delay_s: xdotool_calls.append(text) or True),
     )
-    actuator.type_text("hello world", delay_s=0)
-    assert calls["typewrite"] == ["hello world"]
-    assert xdotool_calls == []
+    assert actuator.type_text("hello world", delay_s=0) == 0
+    umlaut_sample = "Grüße aus München"  # i18n-allow: umlaut fixture under test
+    assert actuator.type_text(umlaut_sample, delay_s=0) == 0
+    assert xdotool_calls == [
+        "hello world",
+        umlaut_sample,
+    ]
 
 
-def test_posix_unicode_typing_prefers_xdotool(monkeypatch):
-    actuator, calls = _pyautogui_only_actuator(monkeypatch)
-    xdotool_calls: list[str] = []
-    monkeypatch.setattr(
-        type(actuator), "_xdotool_type",
-        staticmethod(lambda text, *, delay_s: xdotool_calls.append(text) or True),
-    )
-    actuator.type_text("Grüße aus München", delay_s=0)  # i18n-allow: umlaut fixture under test
-    assert xdotool_calls == ["Grüße aus München"]  # i18n-allow: umlaut fixture under test
-    assert calls["typewrite"] == []  # never reached pyautogui
-
-
-def test_posix_unicode_typing_falls_back_loudly(monkeypatch, caplog):
-    """xdotool absent/failed -> pyautogui still types, with a WARNING."""
+def test_posix_xdotool_typing_failure_reports_dropped_chars(monkeypatch, caplog):
+    """xdotool absent/failed -> returns full dropped count and logs WARNING."""
     import logging
 
-    actuator, calls = _pyautogui_only_actuator(monkeypatch)
+    actuator = _xdotool_only_actuator(monkeypatch)
     monkeypatch.setattr(
         type(actuator), "_xdotool_type",
         staticmethod(lambda text, *, delay_s: False),
     )
     with caplog.at_level(logging.WARNING, logger="dodaios.cu.actuate.posix"):
-        actuator.type_text("Grüße", delay_s=0)  # i18n-allow: umlaut fixture under test
-    assert calls["typewrite"] == ["Grüße"]  # i18n-allow: umlaut fixture under test
-    assert any("non-ASCII" in r.message for r in caplog.records)
+        dropped = actuator.type_text("Grüße", delay_s=0)  # i18n-allow: umlaut fixture under test
+    assert dropped == 5
+    assert any("xdotool type failed" in r.message for r in caplog.records)
 
 
 def test_xdotool_type_refuses_off_linux():

@@ -212,20 +212,20 @@ class ChatApprovalBridge:
     ) -> str | None:
         """The ``approved_by`` label when the stance decides without a card, else None."""
         name = _bare(tool_name)
-        # Bypass means what it says (maintainer, 2026-11-13): nothing asks in
-        # this stance — no hard limit, no saved ask rule, no new recipient.
-        # Two exceptions (the person, 2026-11-18): a call that moves money and
-        # a catastrophic shell command (wiping a disk, reading stored
-        # passwords) ask in every stance (``action_policy.tool_call_risk``).
-        # The blacklist and the dark web stop a call before any approval.
-        if grant.stance == "bypass":
-            return None if _always_asks(tool_name, args or {}) else "chat-bypass"
-        if grant.stance == "always_ask" or grant.force_ask(name, args or {}):
+        call_args = args or {}
+        if grant.stance == "always_ask" or grant.force_ask(name, call_args):
             return None
+        # Bypass covers routine work, never human-only machine-control actions
+        # (``requires_human_approval``), money movement, or catastrophic shell
+        # commands (``action_policy.tool_call_risk``).
+        if _requires_human_only(name, call_args):
+            return None
+        if grant.stance == "bypass":
+            return None if _always_asks(tool_name, call_args) else "chat-bypass"
         # A hard limit (money, credentials, deleting for good, a new recipient)
         # and a doubtful send need a person in every asking stance: no
         # "always" answers them.
-        if before_execute(tool_name, args or {}).needs_person:
+        if before_execute(tool_name, call_args).needs_person:
             return None
         if name in grant.always_allowed:
             return "user"
@@ -275,6 +275,27 @@ class ChatApprovalBridge:
         await self._bus.publish(
             ActionDenied(trace_id=event.trace_id, tool_name=event.tool_name, reason=reason)
         )
+
+
+def _requires_human_only(bare_name: str, args: dict[str, Any]) -> bool:
+    """Machine-control actions (admin dispatch, marketplace install, MCP add/enable) always ask."""
+    from types import SimpleNamespace
+
+    from dodaios.safety.risk_tier import requires_human_approval
+
+    try:
+        return bool(
+            requires_human_approval(
+                SimpleNamespace(name=bare_name), args, include_hard_limits=False
+            )
+        )
+    except Exception:  # broad-except: fail-closed safety gate; any check error asks the person
+        log.warning(
+            "chat approval bridge: human-only approval check failed for %s",
+            bare_name,
+            exc_info=True,
+        )
+        return True
 
 
 def _always_asks(tool_name: str, args: dict[str, Any]) -> bool:

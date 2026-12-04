@@ -93,6 +93,8 @@ async def test_pair_save_reload_check_open_and_revoke(paired_environment, monkey
     assert reloaded.servers() == []
     assert box.get(pairing._slot(server.id)) is None
     assert restarted_remote.clients() == []
+    # Active browser session minted for the revoked grant is invalidated immediately.
+    assert (await client.get("https://remote.test/api/private-proof")).status_code == 401
     assert (
         await client.get(
             "https://remote.test/api/computers/pairing/status",

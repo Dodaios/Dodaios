@@ -525,8 +525,8 @@
     }
   },
   "telephony": {
-    "default_greetings": "Olá, em que posso ajudar?",
-    "named_greetings": "Olá, sou {name}. Em que posso ajudar?"
+    "default_greetings": "Olá, fala um assistente de IA. Em que posso ajudar?",
+    "named_greetings": "Olá, sou {name}, um assistente de IA. Em que posso ajudar?"
   },
   "cu": {
     "indicator": {

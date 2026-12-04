@@ -106,6 +106,7 @@ MinVersion=10.0
 OutputDir={#OutputDir}
 OutputBaseFilename={#SignedSetupBaseName}
 SetupIconFile={#IconFile}
+LicenseFile=..\..\LICENSE
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#GuiExeName}
 WizardStyle=modern
@@ -130,6 +131,8 @@ Name: "addtopath"; Description: "Add the ""dodaios"" command to PATH (lets you r
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; The Start-menu group and the Desktop shortcut of the earlier product name.

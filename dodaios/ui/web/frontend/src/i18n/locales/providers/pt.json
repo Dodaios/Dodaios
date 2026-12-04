@@ -139,7 +139,7 @@
     "access_local": "Este computador",
     "agents_needs_access": "Liga a subscrição ou guarda primeiro uma chave.",
     "local_title": "Neste computador",
-    "local_desc": "Os agentes correm em modelos locais. Sem conta, sem chave, nada sai deste computador.",
+    "local_desc": "Os agentes correm em modelos locais. Sem conta, sem chave — a inferência do modelo corre localmente neste computador.",
     "default_title": "Predefinição para novas tarefas",
     "default_desc": "As tarefas que {name} delega por iniciativa própria vão para aqui. Qualquer fornecedor ativo pode executar um agente.",
     "default_on": "Predefinido",

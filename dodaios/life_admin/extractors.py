@@ -43,8 +43,14 @@ for _month, _names in enumerate(
 
 _MONTH_WORDS = "|".join(sorted(_MONTHS, key=len, reverse=True))
 _ISO = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)(?!\d)")
-_NUMERIC = re.compile(r"\b(\d{1,2})[./](\d{1,2})[./](\d{4}|\d{2})\b")
+_NUMERIC = re.compile(r"\b(\d{1,2})([./])(\d{1,2})\2(\d{4}|\d{2})\b")
 _NUMERIC_SHORT = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(?!\d)")
+_EU_CUE = re.compile(
+    r"(?:€|\bEUR\b|\b(?:fällig|bis|spätestens|rechnung|am|"  # i18n-allow
+    r"vence|vencimiento|até|vencimento)\b)",  # i18n-allow
+    re.IGNORECASE,
+)
+_US_CUE = re.compile(r"(?:\$\s*\d|\bUSD\b|\bMM/DD\b)", re.IGNORECASE)
 _DAY_MONTH = re.compile(
     rf"\b(\d{{1,2}})(?:st|nd|rd|th|\.)?\s+(?:of\s+|de\s+)?({_MONTH_WORDS})\b\.?"
     r"(?:,?\s+(\d{4}))?",
@@ -85,12 +91,47 @@ def _next_occurrence(month: int, day: int, today: date) -> date | None:
     return None
 
 
+def _resolve_numeric_date(
+    first: int, sep: str, second: int, year: int, *, text: str, today: date
+) -> date | None:
+    """Resolve ``DD.MM.YYYY`` / ``DD/MM/YYYY`` / ``MM/DD/YYYY`` without misparsing ambiguous dates.
+
+    Dot-separated dates (``20.11.2026``) are European ``DD.MM.YYYY``. For
+    slash-separated dates, unambiguous values (>12) decide directly; when both
+    numbers are ``<= 12`` and differ, prefer the interpretation inside the
+    active horizon window if only one fits, otherwise use currency/language
+    cues and fall back to European ``DD/MM``.
+    """
+    if sep == ".":
+        return _safe_date(year, second, first)
+    if first > 12 and second <= 12:
+        return _safe_date(year, second, first)
+    if second > 12 and first <= 12:
+        return _safe_date(year, first, second)
+    if first > 12 and second > 12:
+        return None
+    dmy = _safe_date(year, second, first)
+    mdy = _safe_date(year, first, second)
+    if dmy is None or mdy is None or dmy == mdy:
+        return dmy or mdy
+    dmy_in = in_range(dmy, today)
+    mdy_in = in_range(mdy, today)
+    if mdy_in and not dmy_in:
+        return mdy
+    if dmy_in and not mdy_in:
+        return dmy
+    if _US_CUE.search(text) and not _EU_CUE.search(text):
+        return mdy
+    return dmy
+
+
 def find_dates(text: str, today: date) -> list[tuple[int, date]]:
     """Every date written in ``text`` as ``(position, date)``, in reading order.
 
-    Understands ``2026-11-15``, ``15.11.2026``, ``15/11/26``, ``15 November 2026``,
-    ``November 15`` and ``15. Nov`` (English, German, Spanish, Portuguese month
-    names). A date without a year is the next one on or after today.
+    Understands ``2026-11-15``, ``15.11.2026``, ``15/11/26``, ``11/15/2026``,
+    ``15 November 2026``, ``November 15`` and ``15. Nov`` (English, German,
+    Spanish, Portuguese month names). A date without a year is the next one on
+    or after today.
     """
     out: list[tuple[int, date]] = []
     for m in _ISO.finditer(text):
@@ -98,9 +139,9 @@ def find_dates(text: str, today: date) -> list[tuple[int, date]]:
         if d:
             out.append((m.start(), d))
     for m in _NUMERIC.finditer(text):
-        first, second, year = int(m[1]), int(m[2]), _year(m[3])
-        day, month = (first, second) if second <= 12 else (second, first)
-        d = _safe_date(year, month, day)
+        d = _resolve_numeric_date(
+            int(m[1]), m[2], int(m[3]), _year(m[4]), text=text, today=today
+        )
         if d:
             out.append((m.start(), d))
     for m in _NUMERIC_SHORT.finditer(text):
@@ -252,6 +293,8 @@ def from_memories(memories: Iterable[Any], today: date) -> list[Found]:
     """
     out: list[Found] = []
     for memory in memories:
+        if getattr(memory, "sensitivity", "normal") == "sensitive":
+            continue
         text = clean(getattr(memory, "text", ""), 300)
         if not text:
             continue

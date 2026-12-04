@@ -382,7 +382,7 @@ ui_art_row() {
 }
 ui_hero() { # $1 = the line under the wordmark
     _hero_sub=$(ui_text "$1")
-    _hero_meta=$(ui_text 'Open source · MIT · github.com/Dodaios/Dodaios')
+    _hero_meta=$(ui_text 'Open source · Apache 2.0 · github.com/Dodaios/Dodaios')
     printf '\n'
     if [ "$UI_COLOR" = 'none' ] || [ "$UI_COLOR" = '16' ] || [ "$UI_GLYPHS" != 'full' ] \
         || [ "$UI_COLS" -lt 58 ]; then

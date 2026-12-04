@@ -25,12 +25,15 @@ check_no_new_german = _load(
 
 
 def _person(login: str) -> dict:
-    return {"login": login, "avatar_url": f"https://avatars.example/{login}?v=4"}
+    return {
+        "login": login,
+        "avatar_url": f"https://avatars.githubusercontent.com/u/10001?login={login}&v=4",
+    }
 
 
 def test_german_looking_login_passes_the_language_gate() -> None:
-    # A real contributor login that reads as German.
-    logins = ["dannyward630", "ANO3457", "Idee-Wird-App", "Uddoo"]  # i18n-allow
+    # A synthetic contributor login that reads as German.
+    logins = ["dev-alpha", "dev-beta", "Idee-Wird-App", "dev-gamma"]  # i18n-allow
     block = update_contributors.render([_person(login) for login in logins])
 
     added = [("README.md", n, line) for n, line in enumerate(block.splitlines(), start=1)]
@@ -53,27 +56,57 @@ def test_every_line_carries_the_escape_marker() -> None:
 def test_the_wall_is_avatars_only_without_a_table_or_names() -> None:
     block = update_contributors.render(
         [
-            {"login": "octocat", "avatar_url": "https://avatars.example/octocat?v=4"},
-            {"login": "hubot", "avatar_url": "https://avatars.example/hubot"},
+            {
+                "login": "octocat",
+                "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4",
+            },
+            {
+                "login": "hubot",
+                "avatar_url": "https://avatars.githubusercontent.com/u/2",
+            },
         ]
     )
 
     assert block == (
         '<a href="https://github.com/octocat">'
-        '<img src="https://avatars.example/octocat?v=4&s=96" '
+        '<img src="https://avatars.githubusercontent.com/u/1?v=4&amp;s=96" '
         'width="48" height="48" alt="octocat" title="octocat"></a> '
         '<a href="https://github.com/hubot">'
-        '<img src="https://avatars.example/hubot?s=96" '
+        '<img src="https://avatars.githubusercontent.com/u/2?s=96" '
         'width="48" height="48" alt="hubot" title="hubot"></a> <!-- i18n-allow -->'
     )
     assert "<table" not in block and "<sub>" not in block
 
 
+def test_avatar_url_is_validated_and_html_escaped() -> None:
+    import pytest
+
+    block = update_contributors.render(
+        [
+            {
+                "login": "octocat",
+                "avatar_url": 'https://avatars.githubusercontent.com/u/1?x="a"&y=1',
+            }
+        ]
+    )
+    expected_src = 'src="https://avatars.githubusercontent.com/u/1?x=&quot;a&quot;&amp;y=1&amp;s=96"'
+    assert expected_src in block
+
+    for bad_url in (
+        "https://evil.example/avatar.png",
+        "https://avatars.githubusercontent.com.evil.example/u/1",
+        "javascript:alert(1)",
+        "http://avatars.githubusercontent.com/u/1",
+    ):
+        with pytest.raises(ValueError, match="Untrusted avatar URL"):
+            update_contributors.render([{"login": "octocat", "avatar_url": bad_url}])
+
+
 def test_wall_includes_pull_authors_and_unlinked_names_without_emails() -> None:
     commits = [
         {
-            "login": "rubenluetke10-beep",
-            "avatar_url": "https://avatars.example/r?v=4",
+            "login": "maintainer",
+            "avatar_url": "https://avatars.githubusercontent.com/u/10000?v=4",
             "type": "User",
             "contributions": 100,
         },
@@ -81,47 +114,47 @@ def test_wall_includes_pull_authors_and_unlinked_names_without_emails() -> None:
             "login": "dependabot[bot]",
             "type": "Bot",
             "contributions": 20,
-            "avatar_url": "https://avatars.example/bot",
+            "avatar_url": "https://avatars.githubusercontent.com/u/10099",
         },
         {
             "login": "claude",
             "type": "User",
             "contributions": 2,
-            "avatar_url": "https://avatars.example/claude",
+            "avatar_url": "https://avatars.githubusercontent.com/u/10098",
         },
         {
             "type": "Anonymous",
-            "name": "Joana Lütke",  # i18n-allow
-            "email": "secret@joanas-mbp.fritz.box",
+            "name": "Alice Example",
+            "email": "alice@laptop.example.invalid",
             "contributions": 14,
         },
         {
             "type": "Anonymous",
-            "name": "Dennis Heide de Ramirez",
-            "email": "one@local",
+            "name": "Bob Example",
+            "email": "one@example.invalid",
             "contributions": 6,
         },
         {
             "type": "Anonymous",
-            "name": "Dennis Heide de Ramirez",
-            "email": "two@local",
+            "name": "Bob Example",
+            "email": "two@example.invalid",
             "contributions": 2,
         },
     ]
     pull_authors = [
         {
-            "login": "PilarJ",
-            "avatar_url": "https://avatars.example/p?v=4",
+            "login": "ClaraE",
+            "avatar_url": "https://avatars.githubusercontent.com/u/10003?v=4",
             "type": "User",
             "contributions": 3,
-            "git_names": ["Jakub Pilař"],
+            "git_names": ["Žofie Nováková"],
         },
         {
-            "login": "dennisheidederamirez-coder",
-            "avatar_url": "https://avatars.example/d?v=4",
+            "login": "bob-dev",
+            "avatar_url": "https://avatars.githubusercontent.com/u/10002?v=4",
             "type": "User",
             "contributions": 1,
-            "git_names": ["Dennis Heide de Ramirez"],
+            "git_names": ["Bob Example"],
         },
         {
             "login": "app/dependabot",
@@ -135,20 +168,20 @@ def test_wall_includes_pull_authors_and_unlinked_names_without_emails() -> None:
     shown = [person.get("login") or person.get("name") for person in people]
 
     assert shown == [
-        "rubenluetke10-beep",
-        "Joana Lütke",  # i18n-allow
-        "dennisheidederamirez-coder",
-        "PilarJ",
+        "maintainer",
+        "Alice Example",
+        "bob-dev",
+        "ClaraE",
     ]
     assert people[2]["contributions"] == 8
 
     block = update_contributors.render(people)
-    assert "secret@joanas-mbp" not in block
-    assert "one@local" not in block
+    assert "alice@laptop.example.invalid" not in block
+    assert "one@example.invalid" not in block
     assert "claude" not in block
     assert "dependabot" not in block
     assert "Commits not linked" not in block
-    assert "Joana Lütke" not in block  # i18n-allow
-    assert "PilarJ" in block
+    assert "Alice Example" not in block
+    assert "ClaraE" in block
     added = [("README.md", n, line) for n, line in enumerate(block.splitlines(), start=1)]
     assert check_no_new_german.find_violations(added, []) == []

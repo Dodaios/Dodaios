@@ -55,6 +55,21 @@ _LOG_BATCH_MAX = 256
 _LOG_STOP = object()
 
 
+def _redact_text(text: str) -> str:
+    """Mask credential shapes before any log line touches disk."""
+    from dodaios.core.redact import redact_secrets
+
+    return redact_secrets(text)
+
+
+def _redact_loguru_record(record: Any) -> bool:
+    """Loguru filter that masks credential shapes in ``record['message']``."""
+    message = record.get("message")
+    if isinstance(message, str) and message:
+        record["message"] = _redact_text(message)
+    return True
+
+
 class _AsyncLogWriter:
     """Write loguru records to the log file from a dedicated thread.
 
@@ -106,7 +121,7 @@ class _AsyncLogWriter:
     def __call__(self, message: Any) -> None:
         """Hand one formatted record to the writer thread. Never blocks."""
         try:
-            self._queue.put_nowait(str(message))
+            self._queue.put_nowait(_redact_text(str(message)))
         except queue.Full:
             # Silence is the point: a log sink that blocks or raises would stall
             # whichever thread emitted the record. The drop is not lost — the
@@ -261,6 +276,7 @@ def _install_desktop_log_sink(log_path: Path) -> None:
     logger.add(
         writer,
         level="INFO",
+        filter=_redact_loguru_record,
         # The writer thread IS the queue. loguru's own enqueue= would add a
         # multiprocessing pipe on top (WinError 5 in restricted contexts).
         enqueue=False,

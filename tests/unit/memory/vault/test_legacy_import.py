@@ -148,3 +148,41 @@ def test_missing_sources_are_fine(tmp_path):
         report = import_legacy(vault, wiki_root=tmp_path / "nope", data_dir=tmp_path / "none")
         assert report.added == 0
         assert vault.get_meta("legacy_import") is not None
+
+
+def test_multilingual_art9_classifier_tags_sensitive_in_import_and_reconcile():
+    from dodaios.memory.vault import reconcile
+    from dodaios.memory.vault.legacy_import import is_sensitive_text
+
+    # German, Spanish, Portuguese, and English Art. 9 GDPR special categories.
+    for sample in (
+        "Ich habe nächste Woche einen Termin bei meiner Psychotherapie.",  # i18n-allow
+        "Nimmt täglich Medikamente gegen Allergie.",  # i18n-allow
+        "Mitglied einer Gewerkschaft und aktiv in einer Partei.",  # i18n-allow
+        "Geht sonntags in die Kirche.",  # i18n-allow
+        "Tiene un diagnóstico médico reciente.",  # i18n-allow
+        "Faz terapia semanalmente por ansiedade.",  # i18n-allow
+        "User has a chronic illness.",
+    ):
+        assert is_sensitive_text(sample), sample
+
+    assert not is_sensitive_text("The user lives in Hamburg and likes black coffee.")
+
+    # Even when the LLM forgets sensitivity="sensitive", reconcile enforces it.
+    user_line = "Ich gehe jeden Dienstag zur Psychotherapie wegen meiner Angst."  # i18n-allow
+    ops, rejected = reconcile.validate(
+        [
+            {
+                "op": "add",
+                "kind": "profile",
+                "text": "The user attends weekly therapy sessions.",
+                "evidence": user_line,
+                "sensitivity": "normal",
+            }
+        ],
+        user_texts=[user_line],
+        shown=[],
+    )
+    assert not rejected
+    assert len(ops) == 1
+    assert ops[0].sensitivity == "sensitive"

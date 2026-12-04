@@ -142,8 +142,15 @@ class TokenStore:
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"version": 1, "tokens": [asdict(t) for t in self._tokens.values()]}
+        data = json.dumps(payload, indent=2)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        if os.name == "posix":
+            tmp.unlink(missing_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(data)
+        else:
+            tmp.write_text(data, encoding="utf-8")
         # Tighten BEFORE the rename so the file is never briefly world-readable.
         _restrict(tmp)
         tmp.replace(self.path)

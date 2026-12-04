@@ -100,7 +100,7 @@ def board(tmp_path: Path):
 @pytest.fixture
 async def asgi_client(backend) -> httpx.AsyncClient:
     transport = httpx.ASGITransport(app=backend)
-    async with httpx.AsyncClient(transport=transport, base_url="http://backend") as c:
+    async with httpx.AsyncClient(transport=transport, base_url="https://backend") as c:
         yield c
 
 
@@ -115,7 +115,7 @@ async def test_first_tick_registers_and_pushes(board, asgi_client) -> None:
         ("jarvis-board", "admin_token"): "test-admin",
     })
     client = SyncClient(
-        backend_url="http://backend",
+        backend_url="https://backend",
         aggregator=agg,
         board_db_path=db,
         sync_interval_s=60,
@@ -148,7 +148,7 @@ async def test_payload_filters_extra_fields(board, asgi_client) -> None:
         ("jarvis-board", "admin_token"): "test-admin",
     })
     client = SyncClient(
-        backend_url="http://backend",
+        backend_url="https://backend",
         aggregator=agg,
         board_db_path=db,
         secrets=keyring,
@@ -184,9 +184,9 @@ async def test_unknown_admin_token_skips_register(board) -> None:
         return httpx.Response(200)
     transport = httpx.MockTransport(_handler)
 
-    async with httpx.AsyncClient(transport=transport, base_url="http://backend") as http:
+    async with httpx.AsyncClient(transport=transport, base_url="https://backend") as http:
         client = SyncClient(
-            backend_url="http://backend",
+            backend_url="https://backend",
             aggregator=agg,
             board_db_path=db,
             secrets=keyring,
@@ -207,7 +207,7 @@ async def test_push_includes_unlocked_achievements(board, asgi_client) -> None:
         ("jarvis-board", "admin_token"): "test-admin",
     })
     client = SyncClient(
-        backend_url="http://backend",
+        backend_url="https://backend",
         aggregator=agg,
         board_db_path=db,
         secrets=keyring,
@@ -231,7 +231,7 @@ async def test_payload_does_not_carry_pii(board, asgi_client) -> None:
         ("jarvis-board", "admin_token"): "test-admin",
     })
     client = SyncClient(
-        backend_url="http://backend",
+        backend_url="https://backend",
         aggregator=agg,
         board_db_path=db,
         secrets=keyring,
@@ -244,3 +244,64 @@ async def test_payload_does_not_carry_pii(board, asgi_client) -> None:
     serialized = json.dumps(payload)
     for forbidden in ("transcript", "passwort", "credit-card", "args_preview"):
         assert forbidden.lower() not in serialized.lower()
+
+
+def test_default_display_name_does_not_leak_hostname(
+    board, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import platform
+
+    monkeypatch.setattr(platform, "node", lambda: "Max-MacBook-Pro.local")
+    agg, db = board
+    client = SyncClient(
+        backend_url="https://board.example.com",
+        aggregator=agg,
+        board_db_path=db,
+        secrets=_MemKeyring(),
+    )
+    assert client._display_name == "Dodaios User"
+    assert "Max-MacBook-Pro" not in client._display_name
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://board.example.com",
+        "http://10.0.0.5:8765",
+        "http://169.254.169.254",
+        "https://169.254.169.254",
+        "ftp://board.example.com",
+        "https://user:pass@board.example.com",
+    ],
+)
+def test_sync_client_rejects_insecure_or_non_loopback_http_urls(
+    board, bad_url: str,
+) -> None:
+    agg, db = board
+    with pytest.raises(ValueError):
+        SyncClient(
+            backend_url=bad_url,
+            aggregator=agg,
+            board_db_path=db,
+            secrets=_MemKeyring(),
+        )
+
+
+@pytest.mark.parametrize(
+    "ok_url",
+    [
+        "https://board.example.com",
+        "http://127.0.0.1:8765",
+        "http://localhost:8765",
+        "http://[::1]:8765",
+    ],
+)
+def test_sync_client_allows_https_and_loopback_http(board, ok_url: str) -> None:
+    agg, db = board
+    client = SyncClient(
+        backend_url=ok_url,
+        aggregator=agg,
+        board_db_path=db,
+        secrets=_MemKeyring(),
+    )
+    assert client._url == ok_url.rstrip("/")

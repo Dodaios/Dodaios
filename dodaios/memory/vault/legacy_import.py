@@ -40,10 +40,33 @@ _LINK_LABEL = re.compile(r"\[\[[^\]|]+\|([^\]]+)\]\]")
 _LINK = re.compile(r"\[\[([^\]]+)\]\]")
 _INFERRED = re.compile(r"\s*\*\(inferred\)\*\s*$")
 _SENSITIVE = re.compile(
-    r"\b(health|illness|diagnos\w*|therapy|medication|depress\w*|anxiety|heartbreak|"
-    r"religio\w*|god|church|politic\w*|sexual\w*|diet)\b",
+    r"\b("
+    r"health|illness|disease|diagnos\w*|therap\w*|psychotherap\w*|medication|prescription|"
+    r"depress\w*|anxiety|adhd|autis\w*|allerg\w*|chronic|pregnan\w*|cancer|diabet\w*|"
+    r"disabilit\w*|addict\w*|heartbreak|diet|"
+    r"religio\w*|god|church|mosque|synagogue|atheis\w*|christian\w*|muslim\w*|islam\w*|"
+    r"jewish|judaism|hindu\w*|buddhis\w*|catholic\w*|protestant\w*|"
+    r"politic\w*|trade union|labor union|labour union|union member\w*|"
+    r"sexual\w*|lgbt\w*|gay|lesbian|bisexual|transgender|queer|"
+    r"ethnic\w*|biometric\w*|genetic\w*|"
+    r"gesundheit\w*|krankheit\w*|arzt|ärzt\w*|therapie\w*|medikament\w*|diagnose\w*|"  # i18n-allow
+    r"schwangerschaft\w*|angst\w*|burnout|allergie\w*|chronisch\w*|behinder\w*|"  # i18n-allow
+    r"kirche\w*|glaube\w*|evangelisch\w*|katholisch\w*|moschee|synagoge|"  # i18n-allow
+    r"politik\w*|partei\w*|gewerkschaft\w*|betriebsrat|"  # i18n-allow
+    r"sexuell\w*|homosexuell\w*|lesbisch\w*|schwul\w*|bisexuell\w*|"  # i18n-allow
+    r"ethni\w*|biometrisch\w*|genetisch\w*|"  # i18n-allow
+    r"salud|enfermedad\w*|médic\w*|terapia\w*|psicoterap\w*|medicament\w*|"  # i18n-allow
+    r"diagn[oó]stic\w*|embaraz\w*|ansiedad|alergia\w*|discapacidad|"  # i18n-allow
+    r"iglesia|religi[oó]n|cat[oó]lic\w*|pol[ií]tic\w*|sindicat\w*|"  # i18n-allow
+    r"saúde|doença\w*|gravidez|grávid\w*|ansiedade|deficiência|igreja|religi[aã]o"  # i18n-allow
+    r")\b",
     re.I,
 )
+
+
+def is_sensitive_text(text: str) -> bool:
+    """Return True when ``text`` touches Art. 9 GDPR special-category personal data."""
+    return bool(text and _SENSITIVE.search(text))
 _ENTITY_KIND = {"person": "relationship", "place": "reference", "organization": "reference"}
 _PROJECT_OPEN = {"active", "paused", ""}
 
@@ -142,7 +165,7 @@ class _Writer:
                 origin="imported",
                 source={"via": "legacy-import", "from": source, "file": file},
                 confidence=CONFIDENCE,
-                sensitivity="sensitive" if _SENSITIVE.search(text) else "normal",
+                sensitivity="sensitive" if is_sensitive_text(text) else "normal",
             )
         except ValueError as exc:
             log.info("memory vault import: skipped %r - %s", text[:60], exc)

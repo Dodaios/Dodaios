@@ -6,7 +6,7 @@ from dodaios.setup import onboarding_meta as m
 
 
 def test_meta_constants():
-    assert m.CURRENT_TERMS_VERSION == "1.1"
+    assert m.CURRENT_TERMS_VERSION == "1.2"
     # Setup is one window with three steps (2026-10-05) — the name (the wake
     # word), connecting an AI, how the user talks to it — then the walk
     # through the app, which ends in the single completion restart.
@@ -40,23 +40,39 @@ def test_read_terms_text_returns_versioned_body():
     assert f"v{m.CURRENT_TERMS_VERSION}" in text
     # The 'no affiliation' clause must be present (legal core).
     assert "affiliat" in text.lower()
+    assert "Apache License, Version 2.0" in text
+    assert "Ruben Lütke" in text  # i18n-allow
+    assert "contact@dodaios.ai" in text
 
 
 def _assert_authentication_disclosure(text: str) -> None:
     assert "token.personaljarvis.ai" in text
     assert "Cloudflare" in text
-    assert "Google and Slack" in text
+    assert "Google, Slack, and Figma" in text
     assert "authorization codes" in text
     assert "PKCE verifiers" in text
     assert "refresh tokens" in text
     assert "provider token responses" in text
-    assert "logging, storage, or retention" in text
+    assert "in memory only" in text
+    assert "BYO" in text
+    assert "do not guarantee" not in text
     assert "authors operate no server" not in text
     assert "receive none of your data" not in text
 
 
+def _assert_legal_compliance_clauses(text: str) -> None:
+    assert "ProdHaftG" in text
+    assert "521" in text
+    assert "309 No. 7" in text
+    assert "gross negligence" in text
+    assert "legal, tax, financial, or medical advice" in text
+    assert "mandatory statutory" in text
+
+
 def test_canonical_terms_disclose_project_authentication_service():
-    _assert_authentication_disclosure(m.read_terms_text())
+    text = m.read_terms_text()
+    _assert_authentication_disclosure(text)
+    _assert_legal_compliance_clauses(text)
 
 
 @pytest.mark.parametrize("distribution", ["dodaios", "personal-jarvis"])
@@ -82,9 +98,10 @@ def test_fallback_terms_keep_authentication_disclosure(tmp_path, monkeypatch):
     text = m.read_terms_text()
     assert f"v{m.CURRENT_TERMS_VERSION}" in text
     assert "without warranty" in text
-    assert "not liable" in text
-    assert "English is authoritative" in text
+    assert "Apache License, Version 2.0" in text
+    assert "English is the reference text" in text
     _assert_authentication_disclosure(text)
+    _assert_legal_compliance_clauses(text)
 
 
 def test_read_terms_text_finds_user_install_data(tmp_path, monkeypatch):

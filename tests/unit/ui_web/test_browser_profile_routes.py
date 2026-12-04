@@ -99,8 +99,12 @@ def test_extension_download_is_complete_and_does_not_contain_credentials(tmp_pat
 
     response = client(tmp_path).get("/api/society/browser/extension.zip")
     assert response.status_code == 200
+    assert 'filename="dodaios-chrome-extension.zip"' in response.headers["content-disposition"]
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        names = set(archive.namelist())
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["manifest_version"] == 3
         assert "cookies" not in manifest["permissions"]
-        assert manifest["background"]["service_worker"] in archive.namelist()
+        assert manifest["background"]["service_worker"] in names
+        assert "LICENSE" in names and len(archive.read("LICENSE")) > 100
+        assert "NOTICE" in names and len(archive.read("NOTICE")) > 20

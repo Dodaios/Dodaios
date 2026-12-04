@@ -265,6 +265,7 @@ class BrowserJobs:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=install_mod.worker_env(self._data_dir),
             creationflags=NO_WINDOW_CREATIONFLAGS,
         )
         self._procs[agent_id] = proc

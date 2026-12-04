@@ -26,6 +26,7 @@ def test_defaults_are_neutral_empty_auto() -> None:
     assert c.sensitivity == 0.5
     assert c.fuzzy_match_ratio == 0.8
     assert c.custom_model_path == ""
+    assert c.keyword == ""
 
 
 def test_engine_accepts_every_canonical_value() -> None:

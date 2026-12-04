@@ -154,11 +154,11 @@ jobs:
           # A release build never restores a cache another run could have written.
           package-manager-cache: false
 
-      - name: Install Dodaios (desktop + dev) from uv.lock, hashes enforced
+      - name: Install Dodaios (desktop + PyInstaller) from uv.lock, hashes enforced
         shell: bash
         run: |
           python -m pip install --disable-pip-version-check uv==0.11.19
-          python scripts/ci/install_locked.py --extra desktop --extra dev
+          python scripts/ci/install_locked.py --extra desktop --with pyinstaller
 
       - name: Install Inno Setup
         shell: pwsh
@@ -347,7 +347,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
-      HAS_APPLE_SIGNING: ${{ github.ref_type == 'tag' && secrets.APPLE_SIGNING_IDENTITY != '' }}
+      HAS_APPLE_SIGNING: ${{ github.ref_type == 'tag' && secrets.APPLE_CERTIFICATE_P12_BASE64 != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -380,11 +380,11 @@ jobs:
       # The Intel Mac has no upstream cryptography wheel: install_locked.py adds
       # the project's native wheel page for it, and the lock holds that wheel's
       # hash too, so the page cannot hand this build a different file.
-      - name: Install Dodaios (desktop + macOS frameworks + dev) from uv.lock, hashes enforced
+      - name: Install Dodaios (desktop + macOS frameworks + PyInstaller) from uv.lock, hashes enforced
         shell: bash
         run: |
           python -m pip install --disable-pip-version-check uv==0.11.19
-          python scripts/ci/install_locked.py --extra desktop --extra desktop-macos --extra dev
+          python scripts/ci/install_locked.py --extra desktop --extra desktop-macos --with pyinstaller
 
       - name: Import the Developer ID certificate into a temporary keychain
         if: env.HAS_APPLE_SIGNING == 'true'
@@ -407,7 +407,7 @@ jobs:
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
-          security import "$certificate" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security import "$certificate" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -t cert -f pkcs12 -k "$keychain"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
           keychains=("$keychain")
           while IFS= read -r original; do keychains+=("$original"); done < "$RUNNER_TEMP/jarvis-original-keychains.txt"
@@ -440,7 +440,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$HAS_APPLE_SIGNING" != "true" ]; then
-            echo "::error::REQUIRE_SIGNED_INSTALLERS names macOS, but APPLE_SIGNING_IDENTITY is not configured: the DMG is not notarized."
+            echo "::error::REQUIRE_SIGNED_INSTALLERS names macOS, but APPLE_CERTIFICATE_P12_BASE64 is not configured: the DMG is not notarized."
             exit 1
           fi
           xcrun stapler validate "$DMG"
@@ -552,11 +552,11 @@ jobs:
           # A release build never restores a cache another run could have written.
           package-manager-cache: false
 
-      - name: Install Dodaios (desktop + dev) from uv.lock, hashes enforced
+      - name: Install Dodaios (desktop + PyInstaller) from uv.lock, hashes enforced
         shell: bash
         run: |
           python -m pip install --disable-pip-version-check uv==0.11.19
-          python scripts/ci/install_locked.py --extra desktop --extra dev
+          python scripts/ci/install_locked.py --extra desktop --with pyinstaller
 
       - name: Build the AppImage
         shell: bash

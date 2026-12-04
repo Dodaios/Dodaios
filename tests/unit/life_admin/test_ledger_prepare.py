@@ -101,3 +101,21 @@ def test_german_drafts_use_real_umlauts() -> None:
 def test_the_module_has_no_way_to_send_or_buy() -> None:
     names = {n.lower() for n in dir(prepare)} | {n.lower() for n in dir(Ledger)}
     assert not [n for n in names if n.startswith(("send", "buy", "book_", "pay"))]
+
+
+def test_ledger_delete_item_hard_erases_row(tmp_path: Path) -> None:
+    book = _book(tmp_path)
+    found = _bill()
+    book.upsert(found)
+    assert book.get(found.item_id) is not None
+    assert book.delete_item(found.item_id) is True
+    assert book.delete_item(found.item_id) is False
+    assert book.get(found.item_id) is None
+
+
+def test_drafts_carry_non_advice_and_verification_disclaimer() -> None:
+    for lang in ("en", "de", "es", "pt"):
+        draft = prepare.build_draft(_item("renewal"), lang=lang)
+        assert "not legal" in draft["how"].lower()
+        assert "verify" in draft["how"].lower()
+        assert draft["disclaimer"]

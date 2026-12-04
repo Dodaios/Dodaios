@@ -314,4 +314,16 @@ describe("TelephonyView — graceful degradation", () => {
     // No crash: the credentials card still renders its Save button.
     expect(screen.getByRole("button", { name: /^Save$/ })).toBeDefined();
   });
+
+  it("renders the AI telephony legal and consent compliance notice", async () => {
+    installFetchMock(okRoutes());
+
+    render(<TelephonyView />);
+
+    const notice = await screen.findByTestId("telephony-legal-notice");
+    expect(notice.textContent).toContain("EU AI Act Art. 50");
+    expect(notice.textContent).toContain("§ 201 StGB");
+    expect(notice.textContent).toContain("UWG § 7 / TCPA");
+  });
 });
+

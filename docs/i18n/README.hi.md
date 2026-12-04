@@ -50,7 +50,7 @@
 https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
 
 <p align="center">
-  <sub>60 फ़्रेम प्रति सेकंड की एक असली रिकॉर्डिंग, उसी स्पीड पर चलाई गई जिस पर इसे फ़िल्माया गया था; मॉडल के इंतज़ार वाले हिस्से काट दिए गए हैं। इसे Claude Code के ज़रिए Claude Fable 5.2 और Claude Opus 5.5 के साथ रिकॉर्ड किया गया। कोड में बदलाव, टेस्ट रन और कमिट असली हैं। <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>वीडियो देखें</b></a> (MP4, 42 सेकंड, 2.5 MB)</sub>
+  <sub>डेस्कटॉप ऐप से 1920 × 1080, 60 fps पर वॉइस ऑडियो के साथ लाइव रिकॉर्ड किया गया: Nova को एक मौखिक अनुरोध → कोडिंग ब्रीफ़ अपने-आप तैयार → Agentic IDE में कोडिंग एजेंट शुरू → लाइव वॉइस पुष्टि। <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>ऑडियो के साथ पूरा 1080p MP4 देखें / डाउनलोड करें</b></a> (90 सेकंड, 7.6 MB)</sub>
 </p>
 
 ## इंस्टॉल
@@ -166,7 +166,7 @@ Dodaios का कोई खर्च नहीं है: न कोई Dodaios
 
 ## लाइसेंस
 
-[MIT License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE),
+[Apache 2.0 License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE),
 साथ में
 [NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE) में दिया गया attribution।
 नाम और लोगो
@@ -175,4 +175,3 @@ Dodaios का कोई खर्च नहीं है: न कोई Dodaios
 वे उनके बनाने वालों के हैं, और किसी टूल को सपोर्ट करने का मतलब यह नहीं है कि उसका बनाने
 वाला Dodaios को मंज़ूरी देता है। अक्टूबर 2026 तक इसका नाम Personal Jarvis था
 ([नाम क्यों बदला](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/))।
-स्पॉन्सर [SPONSORS.md](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/SPONSORS.md) में हैं।

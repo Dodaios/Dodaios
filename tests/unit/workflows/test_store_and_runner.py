@@ -5,11 +5,13 @@ Scope:
 - Seed idempotency.
 - Runner with fake brain: brain_prompt step produces the expected output.
 - Runner with template expansion (``{{prev.output}}`` + ``{{input.X}}``).
-- Runner error path: speak without a broken dep goes through, tool_call without a registry fails cleanly.
+- Runner error path: speak without a broken dep goes through, tool_call without a
+  registry fails cleanly.
 
 No real brain providers, no real SQLite file on disk — everything is
 tempdir + fakes. The pattern mirrors ``tests/unit/clis/test_smoke.py`` etc.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -31,7 +33,6 @@ from dodaios.workflows.schema import (
     SpeakStep,
     WorkflowDef,
 )
-
 
 # ----------------------------------------------------------------------
 # Fixtures
@@ -645,3 +646,81 @@ async def test_speak_step_follows_ambient_language_unless_pinned(
 
     announcements = [e for e in spoken if e.text == "hello"]
     assert [e.language for e in announcements] == [expected]
+
+
+async def test_runner_halts_when_stop_hold_is_active(store: WorkflowStore) -> None:
+    import asyncio
+
+    from dodaios.safety.stop_hold import stop_holds
+
+    stop_holds().hold("everything", reason="owner said stop", source="desk")
+    bus = EventBus()
+    brain = FakeBrain()
+    runner = WorkflowRunner(store=store, bus=bus, brain=brain)
+    wf = WorkflowDef(
+        name="Blocked-By-Hold",
+        trigger=ManualTrigger(),
+        steps=(BrainPromptStep(prompt="should not run"),),
+    )
+    wid = await store.upsert_workflow(wf)
+    run_id = await runner.trigger(wid)
+    for _ in range(100):
+        await asyncio.sleep(0.01)
+        run = await store.get_run(run_id)
+        if run and run["state"] in ("completed", "failed"):
+            break
+    run = await store.get_run(run_id)
+    assert run["state"] == "failed"
+    assert "stop hold" in (run["error"] or "").lower()
+    assert brain.calls == []
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "torsocks curl http://example.onion",
+        "rm -rf ~",
+    ],
+)
+async def test_runner_shell_cmd_blocks_high_risk_commands(
+    store: WorkflowStore, cmd: str
+) -> None:
+    import asyncio
+
+    bus = EventBus()
+    runner = WorkflowRunner(store=store, bus=bus)
+    wf = WorkflowDef(
+        name="Unsafe-Shell",
+        trigger=ManualTrigger(),
+        steps=(ShellCmdStep(command=cmd, timeout_s=5.0),),
+    )
+    wid = await store.upsert_workflow(wf)
+    run_id = await runner.trigger(wid)
+    for _ in range(100):
+        await asyncio.sleep(0.01)
+        run = await store.get_run(run_id)
+        if run and run["state"] in ("completed", "failed"):
+            break
+    run = await store.get_run(run_id)
+    assert run["state"] == "failed"
+    err = (run["error"] or "").lower()
+    assert "blocked" in err or "confirmation" in err
+
+
+def test_workflow_mutation_and_run_routes_are_marked_dangerous() -> None:
+    from fastapi import FastAPI
+
+    from dodaios.ui.web.workflows_routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    schema = app.openapi()
+    assert schema["paths"]["/api/workflows"]["post"].get("x-jarvis-dangerous") is True
+    assert (
+        schema["paths"]["/api/workflows/{workflow_id}"]["patch"].get("x-jarvis-dangerous")
+        is True
+    )
+    assert (
+        schema["paths"]["/api/workflows/{workflow_id}/run"]["post"].get("x-jarvis-dangerous")
+        is True
+    )

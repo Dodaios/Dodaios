@@ -294,6 +294,7 @@ def test_get_api_key(client) -> None:
     tc, _, _ = client
     res = tc.get("/api/control/api-key", headers=AUTH)
     assert res.status_code == 200
+    assert res.headers.get("cache-control") == "no-store"
     assert res.json()["key"] == KEY
 
 
@@ -303,6 +304,7 @@ def test_rotate_requires_confirm(client) -> None:
     assert no_confirm.status_code == 400
     res = tc.post("/api/control/api-key/rotate", json={"confirm": True}, headers=AUTH)
     assert res.status_code == 200 and res.json()["key"] == "jctl_rotated_key"
+    assert res.headers.get("cache-control") == "no-store"
 
 
 # --- user-chosen key (PUT /api/control/api-key) ---

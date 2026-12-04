@@ -68,6 +68,7 @@ import re
 import time
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -75,6 +76,7 @@ from pydantic import BaseModel, Field
 
 from dodaios.core.branding import OFFICIAL_REPO_SLUG, OFFICIAL_REPO_URL, PRODUCT_NAME
 from dodaios.core.config import get_secret
+from dodaios.core.redact import redact_secrets
 
 log = logging.getLogger(__name__)
 
@@ -95,6 +97,34 @@ _SCREENSHOT_DECODED_MAX_BYTES = 8 * 1024 * 1024
 
 _SECRET_KEY = "discord_feedback_webhook_url"  # noqa: S105 — key NAME, not a value
 _ENV_KEY = "DISCORD_FEEDBACK_WEBHOOK_URL"
+
+_ALLOWED_DISCORD_WEBHOOK_HOSTS = frozenset({
+    "discord.com",
+    "discordapp.com",
+    "ptb.discord.com",
+    "canary.discord.com",
+    "ptb.discordapp.com",
+    "canary.discordapp.com",
+})
+
+
+def _is_valid_discord_webhook_url(url: str | None) -> bool:
+    """Return True only for HTTPS Discord webhook URLs on official Discord hosts."""
+    if not url:
+        return False
+    try:
+        parsed = urlsplit(url.strip())
+    except ValueError as exc:
+        log.debug("feedback: invalid Discord webhook URL rejected during validation: %s", exc)
+        return False
+    host = (parsed.hostname or "").lower()
+    return (
+        parsed.scheme == "https"
+        and parsed.username is None
+        and parsed.password is None
+        and host in _ALLOWED_DISCORD_WEBHOOK_HOSTS
+        and parsed.path.startswith("/api/webhooks/")
+    )
 
 # The public issues page — the primary destination for both report kinds, and
 # the honest answer when the operator-only Discord webhook is absent (the
@@ -316,7 +346,7 @@ async def feedback_status() -> FeedbackChannelStatus:
     """
     webhook_url = get_secret(_SECRET_KEY, env_fallback=_ENV_KEY)
     return FeedbackChannelStatus(
-        configured=bool(webhook_url),
+        configured=_is_valid_discord_webhook_url(webhook_url),
         github_url=_GITHUB_ISSUES_URL,
         templates=dict(ISSUE_TEMPLATES),
         context=_system_context(),
@@ -457,8 +487,13 @@ async def submit_feedback(body: FeedbackPayload) -> FeedbackResult:
     The ``ok`` field is ``True`` only when Discord returned a 2xx response.
     """
     webhook_url = get_secret(_SECRET_KEY, env_fallback=_ENV_KEY)
-    if not webhook_url:
-        # No operator webhook on this install (the common case for every
+    if not webhook_url or not _is_valid_discord_webhook_url(webhook_url):
+        if webhook_url:
+            log.warning(
+                "feedback: refusing dispatch — configured webhook URL is not a valid "
+                "HTTPS Discord webhook"
+            )
+        # No valid operator webhook on this install (the common case for every
         # downloader — that credential is the project maintainer's own, never
         # something an end user can meaningfully set). Degrade honestly:
         # point them at the public GitHub issues page instead of a message
@@ -472,6 +507,7 @@ async def submit_feedback(body: FeedbackPayload) -> FeedbackResult:
             ),
             github_url=_GITHUB_ISSUES_URL,
         )
+    webhook_url = webhook_url.strip()
 
     # Gather server-side context so the client does not have to send it.
     ctx = _system_context()
@@ -501,11 +537,15 @@ async def submit_feedback(body: FeedbackPayload) -> FeedbackResult:
             log.warning("feedback: could not decode screenshot — %s", exc)
             screenshot_bytes = None
 
+    # Redact credential-shaped substrings before leaving the machine.
+    safe_title = redact_secrets(body.title)
+    safe_description = redact_secrets(body.description)[:_DISCORD_EMBED_DESC_MAX]
+
     # Build the Discord embed.
     color = _TYPE_COLORS.get(body.type, 0x99AAB5)
     embed: dict = {
-        "title": body.title,
-        "description": body.description[:_DISCORD_EMBED_DESC_MAX],
+        "title": safe_title,
+        "description": safe_description,
         "color": color,
         "fields": [
             {"name": "Type", "value": body.type.capitalize(), "inline": True},
@@ -557,7 +597,7 @@ async def submit_feedback(body: FeedbackPayload) -> FeedbackResult:
 
     if resp.is_success:
         log.info(
-            "feedback: sent to Discord (type=%s, title=%r)", body.type, body.title
+            "feedback: sent to Discord (type=%s, title=%r)", body.type, safe_title
         )
         return FeedbackResult(
             ok=True,

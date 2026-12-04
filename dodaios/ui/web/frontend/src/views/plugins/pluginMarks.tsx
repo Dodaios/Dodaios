@@ -6,16 +6,15 @@ import { LONGEVITY_LABEL } from "@/views/plugins/pluginText";
 import type { Plugin } from "@/views/plugins/pluginTypes";
 
 // --- Brand marks -----------------------------------------------------------
-// Three tiers, tried in order, so a card is never blank and never a broken
-// image:
-//   1. a full-colour SVG bundled in the app (offline-safe, no third party)
-//   2. the Simple Icons glyph in white on the brand's own colour tile
-//   3. a monogram on the brand tile — used when tier 2 cannot load at all
-//      (offline, locked-down network, or an icon the CDN has dropped)
-// Tier 2 is what makes the store look intentional before every brand mark has
-// been sourced: a coloured tile with a white glyph reads as a product decision,
-// a black glyph on a white square reads as a placeholder.
+// Two local-only tiers, tried in order, so a card is never blank and never
+// leaks the user's IP to an external icon CDN:
+//   1. a full-colour SVG bundled in the app or a local relative asset path
+//   2. a legible monogram on the brand's own colour tile
 const DEFAULT_BRAND_TILE = "#3F3F46";
+
+function isLocalLogoUrl(url: string | undefined): url is string {
+  return Boolean(url && url.startsWith("/") && !url.startsWith("//"));
+}
 
 function brandTile(p: { logoColor?: string }): string {
   const raw = (p.logoColor ?? "").trim();
@@ -40,8 +39,9 @@ type PluginMark = Pick<Plugin, "id" | "name" | "logoSlug" | "logoColor" | "logoU
 export function BrandTile({ plugin, size = "md" }: { plugin: PluginMark; size?: "xs" | "sm" | "md" | "row" | "hero" }) {
   const [failedUrl, setFailedUrl] = useState<string>();
   const tile = brandTile(plugin);
-  const fullColour = bundledLogo(plugin.id) || plugin.logoUrl;
-  const src = fullColour || (plugin.logoSlug ? `https://cdn.simpleicons.org/${plugin.logoSlug}/${glyphColor(tile)}` : undefined);
+  const localLogo = isLocalLogoUrl(plugin.logoUrl) ? plugin.logoUrl : undefined;
+  const fullColour = bundledLogo(plugin.id) || localLogo;
+  const src = fullColour;
   const showMonogram = !src || src === failedUrl;
   const small = size === "sm" || size === "xs";
 
@@ -70,10 +70,9 @@ export function BrandTile({ plugin, size = "md" }: { plugin: PluginMark; size?: 
         <img
           src={src}
           alt=""
+          referrerPolicy="no-referrer"
           className={cn(
-            fullColour
-              ? (size === "xs" ? "h-4 w-4" : small ? "h-5 w-5" : size === "hero" ? "h-10 w-10" : size === "row" ? "h-8 w-8" : "h-7 w-7")
-              : size === "xs" ? "h-3.5 w-3.5" : small ? "h-3.5 w-3.5" : size === "hero" ? "h-8 w-8" : "h-5 w-5",
+            size === "xs" ? "h-4 w-4" : small ? "h-5 w-5" : size === "hero" ? "h-10 w-10" : size === "row" ? "h-8 w-8" : "h-7 w-7",
             ["github", "vercel", "notion", "cal_com"].includes(plugin.id) && "invert",
           )}
           loading="lazy"

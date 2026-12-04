@@ -65,9 +65,12 @@ _VIEWBOX = re.compile(r'viewBox\s*=\s*["\']([\d.eE+\-\s]+)["\']', re.I)
 _APP_INK = re.compile(r"#f4f4f5\b", re.I)
 # A ledger row that admits the file is not the vendor's own drawing.
 _MODIFIED = re.compile(
-    r"\b(re-?drawn|redraw\w*|re-?colou?r\w*|vectori[sz]\w*|traced|hand-?drawn|tint\w*)\b",
+    r"\b(re-?drawn|redraw\w*|re-?colou?r\w*|vectori[sz]\w*|traced|hand-?drawn|tint\w*|crop\w*)\b",
     re.I,
 )
+_LICENSE_HEADER = re.compile(r"\b(licen[cs]e|legal\s+basis)\b", re.I)
+_SEPARATOR_ROW = re.compile(r"^\|\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?$")
+_EMPTY_LICENSE_VALUES = frozenset({"", "tbd", "todo", "unknown", "none", "n/a"})
 _LOGO_SUFFIXES = {".svg", ".png", ".ico", ".webp", ".jpg", ".jpeg"}
 
 
@@ -84,27 +87,67 @@ def _aspect(svg: str) -> float | None:
     return parts[2] / parts[3]
 
 
-def _ledger_row(ledger: str, path: Path) -> str | None:
-    """The table row that records ``path``: ``| id |`` or ``| `file.ext` |``."""
+def _table_cells(line: str) -> list[str]:
+    """Split a Markdown table row into stripped cell strings."""
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def _ledger_entry(ledger: str, path: Path) -> tuple[str, str | None] | None:
+    """Return ``(row, license_cell)`` for ``path`` in ``ledger``, or ``None``.
+
+    Tracks the active Markdown table's License / Legal basis column index so
+    every ledgered row can be verified to declare its legal basis.
+    """
     keys = (f"| {path.stem} |", f"| `{path.name}` |")
-    for line in ledger.splitlines():
-        if line.lstrip().startswith("|") and any(key in line for key in keys):
-            return line
+    lines = ledger.splitlines()
+    license_col: int | None = None
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        if _SEPARATOR_ROW.match(stripped):
+            continue
+        next_line = lines[idx + 1].strip() if idx + 1 < len(lines) else ""
+        if _SEPARATOR_ROW.match(next_line):
+            headers = _table_cells(stripped)
+            license_col = next(
+                (col for col, name in enumerate(headers) if _LICENSE_HEADER.search(name)),
+                None,
+            )
+            continue
+        if any(key in line for key in keys):
+            cells = _table_cells(stripped)
+            license_cell = (
+                cells[license_col]
+                if license_col is not None and license_col < len(cells)
+                else None
+            )
+            return line, license_cell
     return None
 
 
 def _check_ledger(ledger: str, path: Path, problems: list[str]) -> None:
     where = path.relative_to(_ROOT).as_posix()
-    row = _ledger_row(ledger, path)
-    if row is None:
+    entry = _ledger_entry(ledger, path)
+    if entry is None:
         problems.append(
             f"{where}: no row in LOGOS.md - every bundled mark needs its "
             "source and legal basis recorded"
         )
-    elif _MODIFIED.search(row):
+        return
+    row, license_cell = entry
+    if _MODIFIED.search(row):
         problems.append(
-            f"{where}: its LOGOS.md row records a redrawn or recoloured mark - "
+            f"{where}: its LOGOS.md row records a redrawn, recoloured or cropped mark - "
             "ship the vendor's file unmodified, or a neutral icon instead"
+        )
+    if (
+        license_cell is None
+        or license_cell.strip("-? ").lower() in _EMPTY_LICENSE_VALUES
+    ):
+        problems.append(
+            f"{where}: its LOGOS.md row has no non-empty License / Legal basis column - "
+            "record the drawing license or legal basis in the ledger table"
         )
 
 

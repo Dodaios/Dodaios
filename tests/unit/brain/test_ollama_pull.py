@@ -568,3 +568,24 @@ def test_the_shortlist_only_advertises_roles_a_slot_can_take() -> None:
     orphaned = set(pull.ROLE_ORDER) - assignable
     assert not orphaned, f"shortlist roles with no slot to fill: {sorted(orphaned)}"
     assert {m.role for m in pull.RECOMMENDED_MODELS} <= set(pull.ROLE_ORDER)
+
+
+async def test_recommended_models_expose_pre_download_license_metadata(fake_tags) -> None:
+    """Every curated model carries a pre-download license in both the dataclass
+    and the API payload so commercial terms are visible before pulling."""
+    for entry in pull.RECOMMENDED_MODELS:
+        assert entry.license, f"missing license for {entry.id}"
+        serialized = entry.to_dict()
+        assert serialized["license"] == entry.license
+        assert serialized["license_note"] == entry.license_note
+
+    result = await pull.recommendations()
+    by_id = {m["id"]: m for m in result["models"]}
+    assert by_id["lfm2.5"]["license"] == "LFM Open License v1.0"
+    assert "revenue" in by_id["lfm2.5"]["license_note"].lower()
+    assert by_id["gemma4:12b-it-qat"]["license"] == "Gemma Terms of Use"
+    assert by_id["gemma4:26b-a4b-it-qat"]["license"] == "Gemma Terms of Use"
+    assert by_id["nemotron-3.5-lightning"]["license"] == "NVIDIA Open Model License"
+    assert by_id["qwen3.5"]["license"] == "Apache-2.0"
+    assert by_id["granite4.1:3b"]["license"] == "Apache-2.0"
+

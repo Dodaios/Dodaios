@@ -467,7 +467,7 @@ def is_secure_or_loopback(scope: Scope) -> bool:
     """True for HTTPS/WSS or a direct loopback-client-to-loopback-Host request."""
     if str(scope.get("scheme", "")).lower() in {"https", "wss"}:
         return True
-    return is_loopback_request(scope)
+    return is_loopback_request(scope) and not _relay_indicator_present(scope)
 
 
 # Headers a forwarding intermediary (HTTP reverse proxy, CDN edge, tunnel

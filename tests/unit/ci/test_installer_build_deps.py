@@ -20,11 +20,11 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github" / "workflows" / "desktop-installers.yml"
 ACTION = ROOT / ".github" / "actions" / "install-locked" / "action.yml"
 
-#: job -> the project extras its frozen app is built from.
+#: job -> the project extras its frozen app is built from (excluding dev/GPLv3 tools).
 BUILD_JOBS = {
-    "windows": ["desktop", "dev"],
-    "macos": ["desktop", "desktop-macos", "dev"],
-    "linux": ["desktop", "dev"],
+    "windows": ["desktop"],
+    "macos": ["desktop", "desktop-macos"],
+    "linux": ["desktop"],
 }
 
 
@@ -53,10 +53,10 @@ def test_a_frozen_app_is_built_from_the_locked_set_with_hashes(job: str, extras:
     build = next(i for i, name in enumerate(names) if name.startswith("Build the "))
     before_the_freeze = _commands(steps[:build])
 
-    # The lock is installed once, for exactly the extras this app ships.
+    # The lock is installed once, for exactly the extras this app ships plus PyInstaller.
     wanted = " ".join(f"--extra {extra}" for extra in extras)
     locked = [line for line in before_the_freeze if "install_locked.py" in line]
-    assert locked == [f"python scripts/ci/install_locked.py {wanted}"]
+    assert locked == [f"python scripts/ci/install_locked.py {wanted} --with pyinstaller"]
 
     # Nothing else puts a Python package into the environment that is frozen:
     # pip only fetches uv, at the version the test jobs use.

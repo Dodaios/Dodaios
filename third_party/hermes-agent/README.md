@@ -13,5 +13,6 @@ is not taken from upstream.
 | Dodaios file | Upstream source |
 | --- | --- |
 | `dodaios/society/conversation.py` (`SUMMARY_SYSTEM`) | `agent/context_compressor.py` (structured summary sections) |
-| `dodaios/society/review.py` (`_LEARNING_RULES`) | `agent/background_review.py` (skill-update order, "do not capture" list) |
+| `dodaios/society/review.py` (`_SYSTEM`) | `agent/background_review.py` (skill-update order, "do not capture" list) |
 | `dodaios/society/skill_lifecycle.py` | `agent/curator.py` (`apply_automatic_transitions`), `tools/skill_usage.py` |
+| `dodaios/ui/web/frontend/src/components/society/AgentSymbol.tsx` | `apps/desktop/src/plugins/hermes-bots/avatar.tsx` (`@ 4a2bd7406ee3e09bd30a42cf9a7b970aac6edf9e`, flat bot silhouettes and eye placement) |

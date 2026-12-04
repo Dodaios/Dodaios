@@ -16,7 +16,26 @@ Bundled third-party components keep their own licenses and notices - see
 docs/licensing.md and the license files shipped beside them, for example
 dodaios/assets/vad/LICENSE for the Silero VAD model, and
 third_party/hermes-agent/LICENSE for portions adapted from
-NousResearch/hermes-agent (MIT, Copyright (c) 2025 Nous Research).
+NousResearch/hermes-agent (MIT, Copyright (c) 2025 Nous Research), including
+dodaios/society/conversation.py, dodaios/society/review.py,
+dodaios/society/skill_lifecycle.py, and
+dodaios/ui/web/frontend/src/components/society/AgentSymbol.tsx
+(source revision 4a2bd7406ee3e09bd30a42cf9a7b970aac6edf9e).
+
+The bundled wake-word preprocessing models in dodaios/assets/wakeword/
+(embedding_model.onnx from Google Research speech_embedding and
+melspectrogram.onnx from dscripka/openWakeWord,
+https://github.com/dscripka/openWakeWord) are distributed under the Apache
+License, Version 2.0 - see dodaios/assets/wakeword/LICENSE and
+dodaios/assets/wakeword/SOURCES.txt.
+
+The builtin skill-creator guide and reference documents in
+dodaios/skills/builtin/skill-creator/ include material derived from
+Anthropic's skill-creator
+(https://github.com/anthropics/skills/tree/main/skills/skill-creator),
+Copyright Anthropic, PBC, licensed under the Apache License, Version 2.0 -
+see dodaios/skills/builtin/skill-creator/LICENSE.txt. Modified reference files
+carry prominent Apache-2.0 modification notices.
 
 The Agentic IDE thread work log (dodaios/ui/web/frontend/src/components/agentic/threads/
 threadWork.ts, ThreadTimeline.tsx and the live-tool-shine rule in src/index.css)
@@ -30,6 +49,12 @@ License, Copyright (c) 2026 T3 Tools Inc. So do its connection features: dodaios
 ssh_config.py, tailscale.py, placement.py and github_access.py, and the views RouteList.tsx,
 Placement.tsx, GithubAccess.tsx and machineKind.tsx beside it.
 
+Thread file references (dodaios/ui/web/frontend/src/components/agentchat/FileRefChip.tsx
+and fileRefs.ts) and project path matching (dodaios/ui/web/frontend/src/components/
+agentic/threads/projectPathMatch.ts) contain portions adapted from T3 Code @ 2c4310eb,
+Copyright (c) 2026 T3 Tools Inc., used under the MIT License - see
+third_party/t3code/LICENSE.
+
 The Agentic IDE explorer's file-type icons (dodaios/ui/web/frontend/src/components/
 agentic/sidePanel/explorer/fileIconSprite.ts and fileIcon.ts) contain SVG symbols
 and file-name rules from @pierre/trees (https://www.npmjs.com/package/@pierre/trees),
@@ -37,8 +62,60 @@ Copyright 2025 Pierre Computer Company, used under the Apache License, Version 2
 see third_party/pierre-trees/LICENSE - and a colour table adapted from T3 Code under
 the MIT License.
 
+UI primitives in dodaios/ui/web/frontend/src/components/ui/ (badge.tsx, button.tsx,
+card.tsx, input.tsx, scroll-area.tsx, switch.tsx, tabs.tsx, and textarea.tsx) contain
+portions adapted from shadcn/ui (https://github.com/shadcn-ui/ui),
+Copyright (c) 2023 shadcn, used under the MIT License - see
+third_party/shadcn-ui/LICENSE.
+
+UI icons from Lucide (https://lucide.dev, lucide-react) and the Film glyph in
+fileIconSprite.ts are used under the ISC License (with portions from Feather by
+Cole Bemis 2013-2022 under the MIT License; all other copyright Lucide
+Contributors 2022) - see third_party/lucide/LICENSE.
+
+GitHub Octicons assets (https://github.com/primer/octicons) are Copyright (c)
+2026 GitHub Inc., used under the MIT License - see
+dodaios/ui/web/frontend/src/assets/octicons-LICENSE.txt.
+
+The source-control view in the Agentic IDE uses @vscode/codicons
+(https://github.com/microsoft/vscode-codicons), Copyright (c) Microsoft
+Corporation, licensed under the Creative Commons Attribution 4.0 International
+License (CC-BY-4.0).
+
+The optional browser-automation runtime packages browser-use
+(https://github.com/browser-use/browser-use), Copyright (c) 2024 Gregor Zunic,
+used under the MIT License - see dodaios/assets/browser/LICENSE.browser-use.
+
 The whiteboard editor in the Nodes section embeds Excalidraw
 (@excalidraw/excalidraw, https://github.com/excalidraw/excalidraw),
 Copyright (c) 2020 Excalidraw, used under the MIT License - see
-third_party/excalidraw/LICENSE. The fonts it ships are distributed with it
-under their own licenses (SIL Open Font License 1.1; Comic Shanns: MIT).
+third_party/excalidraw/LICENSE. The fonts it ships (Excalifont, Virgil,
+Cascadia Code [Copyright (c) Microsoft Corporation], Nunito, Lilita One,
+Assistant, Liberation Sans, Xiaolai, and Comic Shanns) are distributed under
+their own licenses - see third_party/excalidraw/fonts/OFL-1.1.txt (SIL Open
+Font License 1.1) and third_party/excalidraw/fonts/Comic-Shanns-MIT.txt (MIT).
+
+DOMPurify (https://github.com/cure53/DOMPurify) is dual-licensed under the
+Apache License, Version 2.0 OR the Mozilla Public License 2.0. Dodaios
+explicitly elects and redistributes DOMPurify under the Apache License,
+Version 2.0.
+
+Python cryptography (https://github.com/pyca/cryptography) is used under the
+Apache License, Version 2.0 / BSD-3-Clause License; binary distributions bundle
+OpenSSL 4.0.3 (https://www.openssl.org), licensed under the Apache License,
+Version 2.0.
+
+Geographic gazetteer data in .github/stargazer-map/gazetteer.json is derived
+from Natural Earth (https://www.naturalearthdata.com), made available in the
+Public Domain.
+
+Weak-copyleft source availability notice:
+Dodaios uses the following unmodified third-party components under weak-copyleft
+licenses; their corresponding source code is publicly available from their
+upstream repositories and is available in accordance with their respective
+license terms:
+- asyncssh (Eclipse Public License 2.0): https://github.com/ronf/asyncssh
+- certifi (Mozilla Public License 2.0): https://github.com/certifi/python-certifi
+- tqdm (Mozilla Public License 2.0 / MIT): https://github.com/tqdm/tqdm
+- onnxruntime / Eigen (Mozilla Public License 2.0 portions of Eigen):
+  https://github.com/microsoft/onnxruntime and https://gitlab.com/libeigen/eigen

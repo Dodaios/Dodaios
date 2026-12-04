@@ -1,15 +1,15 @@
-import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Component, memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import { useReducedMotion } from "framer-motion";
-import { CanvasTexture, SRGBColorSpace, type Group, type Mesh, type MeshBasicMaterial, type PerspectiveCamera } from "three";
+import { type Group, type Mesh, type MeshBasicMaterial, type PerspectiveCamera } from "three";
 
 import { useCanvasAwake } from "@/hooks/useCanvasAwake";
 import { useThemeValue } from "@/hooks/useTheme";
 import { useWebglSurface } from "@/hooks/useWebglSurface";
 import { useWebglSupported } from "@/lib/graphDimension";
 import { cn } from "@/lib/utils";
-import { AgentMark, agentLogoAsset } from "@/components/agentic/AgentMark";
+import { AgentMark } from "@/components/agentic/AgentMark";
 
 import type { BoardActivity } from "../agentBoard";
 import { mascotSolidFor } from "./mascotGeometry";
@@ -22,9 +22,9 @@ import {
 /**
  * The Agents board as a place: every coding agent is a figure on a floor.
  *
- * A figure is its agent's own mark with depth (see `mascotSpecs`), so which
- * agent is which is read from the figure itself; a name tag in front of it
- * and the key at the foot say it in words. The floor is one path of five
+ * A figure is a first-party geometric totem with a distinct silhouette and
+ * accent colour per coding agent (see `mascotSpecs`); a name tag in front of it
+ * and the key at the foot identify each agent in words. The floor is one path of five
  * stations, Building to Finished (see `simLayout`). A figure keeps its square
  * and walks only when its work moves to another station, so the floor is
  * still while nothing happens. What a figure does shows its state: it bobs
@@ -128,55 +128,15 @@ function useSimColours(hostRef: RefObject<HTMLElement | null>): SimColours {
   }), [tokens, dark]);
 }
 
-const PICTURE_PX = 512;
-const pictures = new Map<string, CanvasTexture>();
-
-/**
- * A mark's file as a texture, painted by the browser.
- *
- * The picture is first laid down a few pixels off in every direction, so the
- * colour runs past the outline: a figure's sides sample the very edge, and
- * would otherwise pick up the empty ground around the mark.
- */
-function usePicture(url: string | null): CanvasTexture | null {
-  const [picture, setPicture] = useState<CanvasTexture | null>(() => (url ? pictures.get(url) ?? null : null));
-  useEffect(() => {
-    if (!url) { setPicture(null); return; }
-    const known = pictures.get(url);
-    if (known) { setPicture(known); return; }
-    let live = true;
-    const image = new Image();
-    image.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = PICTURE_PX;
-      const context = canvas.getContext("2d");
-      if (!context) return;
-      for (const [dx, dy] of [[-6, 0], [6, 0], [0, -6], [0, 6], [-4, -4], [4, -4], [-4, 4], [4, 4], [0, 0]]) {
-        context.drawImage(image, dx, dy, PICTURE_PX, PICTURE_PX);
-      }
-      const texture = new CanvasTexture(canvas);
-      texture.colorSpace = SRGBColorSpace;
-      texture.anisotropy = 4;
-      pictures.set(url, texture);
-      if (live) setPicture(texture);
-    };
-    image.src = url;
-    return () => { live = false; };
-  }, [url]);
-  return picture;
-}
-
-/** The mark itself, as a solid. No motion of its own. */
+/** The agent's first-party geometric totem. No motion of its own. */
 function MascotBody({ agent, ink }: { agent: string; ink: string }) {
   const spec = mascotSpecFor(agent);
   const solid = useMemo(() => mascotSolidFor(agent), [agent]);
-  const picture = usePicture(spec?.paint === "picture" ? agentLogoAsset(agent)?.url ?? null : null);
   return <>
     {solid.parts.map((part, index) => (
       <mesh key={index} geometry={part.geometry}>
         {part.eye ? <meshStandardMaterial color={EYE_COLOUR} roughness={0.35} />
-          : spec?.paint === "picture" ? <meshStandardMaterial key={picture ? "picture" : "plain"} map={picture} color="#ffffff" roughness={0.5} />
-          : <meshStandardMaterial color={spec?.paint === "flat" && part.fill ? part.fill : ink} roughness={0.5} />}
+          : <meshStandardMaterial color={spec?.paint === "flat" && part.fill ? part.fill : ink} roughness={0.48} />}
       </mesh>
     ))}
   </>;

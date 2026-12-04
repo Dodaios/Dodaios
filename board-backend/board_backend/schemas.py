@@ -10,11 +10,23 @@ of ``BoardAggregator.export_all_for_federation()`` (Plan §A-Smoke
 from __future__ import annotations
 
 import ipaddress
+import json
 from datetime import datetime
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+
+MAX_ACTIVITY_PAYLOAD_BYTES = 16 * 1024  # 16 KiB serialized JSON cap
+
+
+def _check_activity_payload_size(value: dict[str, Any]) -> dict[str, Any]:
+    encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(encoded) > MAX_ACTIVITY_PAYLOAD_BYTES:
+        raise ValueError(
+            f"payload exceeds maximum serialized size of {MAX_ACTIVITY_PAYLOAD_BYTES} bytes"
+        )
+    return value
 
 PubkeyHex = Annotated[
     str,
@@ -236,7 +248,9 @@ class ActivityCreateRequest(BaseModel):
 
     ts_ms: int = Field(ge=0)
     kind: Annotated[str, StringConstraints(pattern=r"^(achievement_unlocked|story|milestone)$")]
-    payload: dict[str, Any] = Field(default_factory=dict)
+    payload: Annotated[dict[str, Any], AfterValidator(_check_activity_payload_size)] = Field(
+        default_factory=dict
+    )
     visibility: VisibilityStr = "friends"
     # Stories: 24h (server enforced). Other kinds: None.
     expires_in_hours: int | None = Field(default=None, ge=1, le=168)
@@ -340,3 +354,59 @@ class FriendUpdateRequest(BaseModel):
 
     ts_ms: int = Field(ge=0)
     pull_interval_s: int = Field(ge=60, le=3600)
+
+
+# ----------------------------------------------------------------------
+# GDPR Art. 15 / 17 / 20 — Owner export & erasure
+# ----------------------------------------------------------------------
+
+class ExportIdentityItem(BaseModel):
+    pubkey: PubkeyHex
+    display_name: str
+    bio: str | None = None
+    created_at: datetime
+    last_sync_at: datetime | None = None
+
+
+class ExportPushLogItem(BaseModel):
+    id: int
+    received_at: datetime
+    daily_stats_count: int
+    achievements_count: int
+    payload_ts_ms: int
+
+
+class ExportActivityItem(BaseModel):
+    id: str
+    kind: str
+    payload: dict[str, Any]
+    created_at: datetime
+    visibility: str
+    expires_at: datetime | None = None
+
+
+class ExportReactionItem(BaseModel):
+    id: int
+    item_id: str
+    reactor_pubkey: PubkeyHex
+    reaction: str
+    created_at: datetime
+
+
+class MeExportResponse(BaseModel):
+    exported_at: datetime
+    identity: ExportIdentityItem
+    push_log: list[ExportPushLogItem]
+    friends: list[FriendItem]
+    activities: list[ExportActivityItem]
+    reactions: list[ExportReactionItem]
+
+
+class OwnerDeleteAck(BaseModel):
+    deleted: bool
+    pubkey: PubkeyHex
+    deleted_push_logs: int
+    deleted_friends: int
+    deleted_pair_tokens: int
+    deleted_activities: int
+    deleted_reactions: int

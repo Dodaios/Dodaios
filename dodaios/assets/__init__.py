@@ -1,4 +1,4 @@
-"""Bundled binary assets shipped with the Jarvis package.
+"""Bundled binary assets shipped with the Dodaios package.
 
 Currently:
 - ``wakeword/``: the word-agnostic openWakeWord feature backbones
@@ -126,7 +126,7 @@ def bundled_app_icon_png() -> Path | None:
     PNG (or SVG). Without a bundled PNG the ``.desktop`` entry, and therefore the
     taskbar/dock button of the running window, falls back to the generic
     interpreter icon (``python3``) — the Linux face of the same "shows Python,
-    not Jarvis" report. Resolved fresh from the installed package so the absolute
+    not Dodaios" report. Resolved fresh from the installed package so the absolute
     path baked into the ``.desktop`` is correct on any install layout.
     """
     return _instance_icon(_APP_ICON_PNG_FILE)
@@ -141,9 +141,10 @@ def bundled_music_player_icon() -> Path | None:
     The player is its own ``pythonw`` process (``dodaios.platform.music_player_host``),
     so without an icon of its own its title bar and taskbar button show the
     Python logo (maintainer, 2026-08-22: "a window with the Python logo — make
-    it proper"). The icon is the YouTube Music mark with the Jarvis mascot as a
-    badge, so the window reads as "YouTube Music, driven by Jarvis" at a
-    glance. ``None`` only when the file is missing (partial checkout).
+    it proper"). The icon is a first-party Dodaios music badge (dark obsidian
+    tile with geometric musical note and waveform arcs in Dodaios signal gold),
+    so the window reads clearly as the Dodaios music player at a glance.
+    ``None`` only when the file is missing (partial checkout).
     """
     path = _ICONS_DIR / _MUSIC_PLAYER_ICON_FILE
     return path if path.is_file() else None

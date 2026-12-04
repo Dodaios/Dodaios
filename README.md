@@ -53,11 +53,11 @@ https://github.com/user-attachments/assets/846e353a-558f-47a7-ba00-4f635d78a099
 
 Dodaios is a locally installed, open-source desktop app (and headless server) for Windows, macOS and Linux. Instead of splitting your day across isolated chat apps, dictation tools, document editors and one terminal per coding agent, one assistant keeps track of your work, briefs your coding agents in parallel and checks what they built.
 
-- **Directs nine coding agents side by side** — Claude Code, Codex, Cursor CLI, OpenCode, Kimi Code, GLM Coding Plan, Grok Build, Antigravity and DeepSeek Harness. Run up to four threads side by side in the built-in Agentic IDE, in isolated Git worktrees, teams of two to eight, or on your own servers over SSH. Every order the assistant gives gets a verdict on how the run ended, whether checks were weakened and what CI says. [coding run verification →](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md)
+- **Directs ten coding agents side by side** — Claude Code, Codex, Cursor CLI, Devin, OpenCode, Kimi Code, GLM Coding Plan, Grok Build, Antigravity and DeepSeek Harness. Run up to four threads side by side in the built-in Agentic IDE, in isolated Git worktrees, teams of two to eight, or on your own servers over SSH. Every order the assistant gives gets a verdict on how the run ended, whether checks were weakened and what CI says. [coding run verification →](https://github.com/Dodaios/Dodaios/blob/main/docs/coding-run-verification.md)
 - **Voice-first across your computer** — choose your own wake word, hold live spoken conversations with your assistant and dictate into any app on your machine. Wake word and dictation can run locally with no API key.
 - **Runs on your plans, your keys or free local models** — works across eleven model provider families (Claude, OpenAI, Google Gemini, xAI Grok, OpenRouter, LiteLLM, Google Vertex AI, NVIDIA NIM, local Ollama and any OpenAI-compatible server). No Dodaios account, no markup. Dodaios launches each coding agent's official CLI and you sign in yourself.
-- **Improves itself by measurement** — to our knowledge the first open-source desktop agent whose changes to itself are decided by measurement on your own past work, gated by a judge it cannot edit. [self-improvement →](#self-improvement)
-- **One workspace beyond code** — built-in live browser, desktop computer use, seven kinds of editable documents (*nodes*: docs, decks, sheets, analytics, whiteboards and clips), quote-backed readable memory, standing tasks, 48 plugins in the catalog plus any MCP server, and away-from-desk access via the served phone web app, Telegram or your own Slack app.
+- **Improves itself by measurement** — an open-source desktop agent whose changes to itself are decided by measurement on your own past work, gated by a judge it cannot edit. [self-improvement →](#self-improvement)
+- **One workspace beyond code** — built-in live browser, desktop computer use, seven kinds of editable documents (*nodes*: docs, decks, sheets, analytics, whiteboards and clips), quote-backed readable memory, standing tasks, 48 plugins in the catalog (2 verified, 46 Preview) plus any MCP server, and away-from-desk access via the served phone web app, Telegram or your own Slack app.
 - **Built by shipping with itself** — developed by one person directing coding agents through the same checks and merge queue: 1,500+ merged pull requests and 72+ releases since 31 May 2026.
 
 ---
@@ -111,7 +111,7 @@ On first start you name your assistant (also your wake word), connect any subscr
 
 Dodaios tunes its own settings, prompt lines and coding-agent steering from your own past pull requests, memory and messages — without training or fine-tuning any model. Proposals are evaluated by a fixed judge kernel that the assistant cannot edit, across four splits (40 % practice, 25 % deciding, 15 % re-check, 20 % sealed). A change stays only when it is measurably better, or as good and at least 5 % cheaper on at least 30 deciding tasks. Inspect every change and use **Stop** or **Take back** on the **Self-improvement** page.
 
-Reproduce the offline seed benchmark (150 memories, 330 messages, zero model calls):
+Reproduce the offline synthetic seed benchmark (150 memories, 330 messages, zero model calls):
 
 ```bash
 python -m dodaios.rsi.bench                                                   # as shipped
@@ -119,7 +119,7 @@ python -m dodaios.rsi.night --sandbox --nights 6                              # 
 python -m dodaios.rsi.night --sandbox --plant recall.min_score=12 --nights 6  # recover from planted fault
 ```
 
-Measured 25–29 November 2026 on 54 sealed tasks: memory prompt text dropped **40 %** (116 → 70 tokens) with no measured loss of accuracy (**0.815 → 0.926**, range -4.0 to +29.5 points, so we report "no loss", not "better"), and across all four seed runs the judge declined **20 of 24** proposals. Learning rounds run only while you are away, only on a subscription or local model (never on a pay-per-token API key), and never past 20 % of a usage window.
+Offline synthetic seed suite (measured 25–29 November 2026 on 54 sealed tasks, no LLM calls): memory prompt text dropped **40 %** (116 → 70 tokens) with no measured loss of accuracy (**0.815 → 0.926**, range -4.0 to +29.5 points, so we report "no loss", not "better"), and across all four seed runs the judge declined **20 of 24** proposals. Real installation: **15.3 %** token reduction (143 → 122 tokens) and **0.357 → 0.500** on 35 sealed tasks (range -5.5 to +32.0, not yet statistically proven). Learning rounds run only while you are away, only on a subscription or local model (never on a pay-per-token API key), and never past 20 % of a usage window.
 
 **Current limits:** Dodaios does not yet write lessons from failed runs, revise skills by measurement, improve its own learners or edit its own source code. First-move and coding-brief judges still need more real-use tasks before deciding automatically. Tracked in [issue #1921](https://github.com/Dodaios/Dodaios/issues/1921).
 
@@ -156,4 +156,4 @@ Fixes, tests, platform reports and documentation are welcome. Read the [contribu
 
 ## License
 
-Licensed under the [Apache License 2.0](https://github.com/Dodaios/Dodaios/blob/main/LICENSE) ([NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE), [trademark policy](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/TRADEMARK.md), [sponsors](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/SPONSORS.md)). Dodaios is an independent project; supporting a tool or model does not imply its maker's endorsement. Formerly Personal Jarvis ([why the name changed](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/)).
+Licensed under the [Apache License 2.0](https://github.com/Dodaios/Dodaios/blob/main/LICENSE) ([NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE), [trademark policy](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/TRADEMARK.md)). Dodaios is an independent project; supporting a tool or model does not imply its maker's endorsement. Formerly Personal Jarvis ([why the name changed](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/)).

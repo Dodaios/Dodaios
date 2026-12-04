@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from dodaios import __version__
 from dodaios.core.bus import EventBus, get_default_bus
@@ -35,11 +36,6 @@ from dodaios.core.events import (
 from dodaios.terminal import PtyManager
 
 from .fast_bootstrap import dist_file  # noqa: F401 -- patched via this module
-from .spa_build import (
-    missing_build_watch,  # noqa: F401 -- patched via this module
-    )
-from .surface_security import SurfaceSecurity, set_browser_login_required
-
 from .server_parts.app_setup import AppSetupMixin
 from .server_parts.background import BackgroundServicesMixin, _follow_main_saved  # noqa: F401
 from .server_parts.boot_stacks import BootStacksMixin
@@ -51,6 +47,10 @@ from .server_parts.static_assets import (  # noqa: F401
     _SpaFallbackRoute,
 )
 from .server_parts.websocket import WebSocketMixin
+from .spa_build import (
+    missing_build_watch,  # noqa: F401 -- patched via this module
+)
+from .surface_security import SurfaceSecurity, set_browser_login_required
 
 if TYPE_CHECKING:
     import uvicorn
@@ -96,6 +96,42 @@ REALTIME_WARM_BOOT_DELAY_S = 5.0
 # name is what keeps that boot from warming the same transports twice.
 REALTIME_WARM_TASK_NAME = "realtime-transport-warm"
 _REGISTRY_BOOTSTRAP_STOP_TIMEOUT_S = 5.0
+_FRAME_DENY_PATHS = frozenset({"/", "/m", "/m/"})
+
+
+class _SecurityHeadersMiddleware:
+    """Attach baseline privacy and MIME-sniffing headers to HTTP responses.
+
+    ``X-Frame-Options: DENY`` is restricted to the top-level desktop and mobile
+    app shells (``/``, ``/m``, ``/m/``) so embedded sandboxed iframes (looks,
+    artifacts, node previews, IDE browser) keep working unchanged.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        deny_framing = path in _FRAME_DENY_PATHS
+
+        async def _send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                raw_headers = list(message.get("headers", []))
+                present = {k.lower() for k, _ in raw_headers}
+                if b"referrer-policy" not in present:
+                    raw_headers.append((b"referrer-policy", b"no-referrer"))
+                if b"x-content-type-options" not in present:
+                    raw_headers.append((b"x-content-type-options", b"nosniff"))
+                if deny_framing and b"x-frame-options" not in present:
+                    raw_headers.append((b"x-frame-options", b"DENY"))
+                message = {**message, "headers": raw_headers}
+            await send(message)
+
+        await self.app(scope, receive, _send_with_headers)
 
 
 class WebServer(
@@ -343,6 +379,7 @@ class WebServer(
                 "re-exposes the instance — turn on 'Ask for the key in the "
                 "browser' before forwarding it."
             )
+        app.add_middleware(_SecurityHeadersMiddleware)
         app.add_middleware(
             SurfaceSecurity,
             vite_dev_url=vite_dev_url,

@@ -1,12 +1,12 @@
 /**
  * The face of an entry, in one of three sizes.
  *
- * A plugin wears its service's brand, the same three tiers the built-in Plugins
- * catalog uses (full-colour mark on the app-icon surface, else the brand glyph
- * on the brand colour, else a monogram). An agent wears the look its template
- * carries. A look shows its preview picture. A skill has no artwork, so it gets a two-letter monogram on a tint
- * derived from its name: the same skill is the same colour in the list, on its
- * page and on the website.
+ * A plugin wears its service's bundled or local brand mark on the app-icon
+ * surface, falling back to a legible monogram on the brand colour tile without
+ * contacting any external icon CDN. An agent wears the look its template
+ * carries. A look shows its preview picture. A skill has no artwork, so it gets
+ * a two-letter monogram on a tint derived from its name: the same skill is the
+ * same colour in the list, on its page and on the website.
  */
 import { useState, type CSSProperties } from "react";
 import { AlertTriangle } from "lucide-react";
@@ -24,10 +24,13 @@ const BOX: Record<MarkSize, string> = {
   lead: "h-16 w-16 rounded-2xl",
   page: "h-[72px] w-[72px] rounded-2xl",
 };
-const GLYPH: Record<MarkSize, string> = { row: "h-6 w-6", lead: "h-8 w-8", page: "h-9 w-9" };
 const FULL: Record<MarkSize, string> = { row: "h-8 w-8", lead: "h-10 w-10", page: "h-12 w-12" };
 const LETTERS: Record<MarkSize, string> = { row: "text-lg", lead: "text-xl", page: "text-xl" };
 const PET: Record<MarkSize, number> = { row: 36, lead: 48, page: 54 };
+
+function isLocalLogoUrl(url: string | null | undefined): url is string {
+  return Boolean(url && url.startsWith("/") && !url.startsWith("//"));
+}
 
 const DEFAULT_BRAND_TILE = "#3F3F46";
 /** Bundled marks drawn in white; on the white app-icon surface they invert. */
@@ -96,10 +99,9 @@ export function EntryMark({ entry, size = "row" }: { entry: Entry; size?: MarkSi
   }
 
   const tile = entry.logoColor ?? DEFAULT_BRAND_TILE;
-  const fullColour = bundledPluginLogo(entry.name) ?? entry.logoUrl ?? null;
-  const src =
-    fullColour ??
-    (entry.logoSlug ? `https://cdn.simpleicons.org/${entry.logoSlug}/${glyphColor(tile)}` : null);
+  const localLogo = isLocalLogoUrl(entry.logoUrl) ? entry.logoUrl : null;
+  const fullColour = bundledPluginLogo(entry.name) ?? localLogo;
+  const src = fullColour;
   const lettered = failed || !src;
   const onWhite = Boolean(fullColour) && !lettered;
 
@@ -120,9 +122,10 @@ export function EntryMark({ entry, size = "row" }: { entry: Entry; size?: MarkSi
           src={src}
           alt=""
           loading="lazy"
+          referrerPolicy="no-referrer"
           className={cn(
             onWhite && INVERTED_MARKS.has(entry.name.replace(/-/g, "_")) && "invert",
-            onWhite ? FULL[size] : GLYPH[size],
+            FULL[size],
           )}
           onError={() => setFailed(true)}
         />

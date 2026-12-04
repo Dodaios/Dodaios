@@ -27,12 +27,14 @@ import os
 import socket
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from dodaios.mobile.devices import PairedDevice, PairingError, PushSubscription, get_devices
+from dodaios.ui.web.surface_security import _relay_indicator_present
 
 log = logging.getLogger(__name__)
 
@@ -68,9 +70,11 @@ def _client_is_private(request: Request) -> bool:
 
 
 def transport_allowed(request: Request) -> bool:
-    """HTTPS anywhere; plain HTTP only from a private (LAN) or loopback peer."""
+    """HTTPS anywhere; plain HTTP only from a direct private (LAN) or loopback peer."""
     if request.url.scheme in {"https", "wss"}:
         return True
+    if _relay_indicator_present(request.scope):
+        return False
     return _client_is_private(request)
 
 
@@ -496,13 +500,77 @@ def phone_push_key(
         raise HTTPException(503, "Notifications are not available on this computer.") from exc
 
 
+_DISALLOWED_PUSH_HOSTS = frozenset({"localhost", "ip6-localhost", "ip6-loopback"})
+_DISALLOWED_PUSH_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
+
+
+def _ip_disallowed_for_push(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return (
+        addr.is_loopback
+        or addr.is_private
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+        or not addr.is_global
+    )
+
+
+def _validate_push_endpoint(endpoint: str) -> None:
+    """Ensure a Web Push subscription endpoint is a public HTTPS URL (no SSRF)."""
+    try:
+        parsed = urlsplit(endpoint)
+        port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(422, "A push endpoint must be a valid HTTPS address.") from exc
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if (
+        parsed.scheme.lower() != "https"
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise HTTPException(422, "A push endpoint must be an HTTPS address.")
+    if host in _DISALLOWED_PUSH_HOSTS or host.endswith(_DISALLOWED_PUSH_SUFFIXES):
+        raise HTTPException(422, "A push endpoint must target a public push service.")
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None  # DNS hostname — resolve below to guard against private/loopback targets
+    if literal is not None:
+        if _ip_disallowed_for_push(literal):
+            raise HTTPException(422, "A push endpoint must target a public push service.")
+        return
+    try:
+        infos = socket.getaddrinfo(host, port or 443, type=socket.SOCK_STREAM)
+    except OSError:
+        # Offline / unresolvable DNS name (e.g. unit-test `.example` host): nothing
+        # resolved to a private address here; outbound delivery still fails safely.
+        log.debug("mobile: push endpoint hostname %s did not resolve during validation", host)
+        return
+    for info in infos:
+        raw_ip = str(info[4][0]).split("%", 1)[0]
+        try:
+            resolved = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            log.debug(
+                "mobile: skipping non-IP resolved address %r for push endpoint %s",
+                raw_ip,
+                host,
+            )
+            continue
+        if _ip_disallowed_for_push(resolved):
+            raise HTTPException(422, "A push endpoint must target a public push service.")
+
+
 @router.put("/api/mobile/app/push/subscription", operation_id="mobile_push_subscribe")
 def phone_push_subscribe(
     body: SubscriptionBody, device: PairedDevice = Depends(require_device)  # noqa: B008
 ) -> JSONResponse:
     """Keep this phone's push subscription (one per device; replaces the previous)."""
-    if not body.endpoint.startswith("https://"):
-        raise HTTPException(422, "A push endpoint must be an HTTPS address.")
+    _validate_push_endpoint(body.endpoint)
     try:
         subscription = PushSubscription(
             endpoint=body.endpoint,

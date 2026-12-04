@@ -324,3 +324,25 @@ def test_card_checkpoint_follows_the_active_engine_and_explicit_dictation_pin():
     assert local_models.whisper_card_model(cfg) == "large-v3-turbo"
     cfg.dictation.local_engine = False
     assert local_models.whisper_card_model(cfg) == "small"
+
+
+def test_every_sherpa_bundle_declares_upstream_license_metadata() -> None:
+    bundles = local_models.SHERPA_BUNDLES
+    for model_id, bundle in bundles.items():
+        assert bundle.license, f"missing license on {model_id}"
+
+    assert bundles[local_models.PARAKEET_MODEL_ID].license == "CC-BY-4.0 (NVIDIA)"
+    assert bundles[local_models.NEMOTRON_MODEL_ID].license == "NVIDIA Open Model License"
+    assert (
+        bundles["vits-piper-de_DE-thorsten-medium"].license
+        == "CC0-1.0 (voice); GPL-3.0 espeak-ng-data"
+    )
+    assert (
+        bundles["vits-piper-fr_FR-siwis-medium"].license
+        == "CC-BY-4.0 (Idiap); GPL-3.0 espeak-ng-data"
+    )
+    for voice_id in local_models.PIPER_DEFAULT_VOICES:
+        assert "NC" not in bundles[voice_id].license.upper()
+    assert "non-commercial" in bundles["vits-piper-es_ES-sharvard-medium"].license_note.lower()
+    assert "commercial" in bundles["vits-piper-de_DE-ramona-low"].license_note.lower()
+

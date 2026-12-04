@@ -7,7 +7,7 @@
       "tab_privacy": "O que sabe",
       "rules_title": "O que {name} pode fazer sem perguntar",
       "rules_intro": "Cada regra aqui veio de um cartão de aprovação que você respondeu com “Permitir sempre”. Revogue uma e a próxima ação desse tipo volta a perguntar.",
-      "rules_empty": "Nada ainda. {name} pergunta antes de cada ação com consequências.",
+      "rules_empty": "Nada ainda. Os pedidos de aprovação seguem o modo de permissões escolhido.",
       "revoke": "Revogar",
       "revoked": "Revogada.",
       "revoke_failed": "Não foi possível revogar.",
@@ -19,7 +19,7 @@
       "agent_rules_intro": "Uma regra guardada num agente aplica-se apenas ao trabalho desse agente.",
       "agent_rule_row": "{agent}: {rule}",
       "limits_title": "Pergunta sempre",
-      "limits_intro": "Nenhuma regra, configuração ou rotina pode levantar isto.",
+      "limits_intro": "Estas ações de alto risco estão protegidas por predefinição e requerem aprovação de acordo com o modo de permissões ativo.",
       "limit_money": "Mover dinheiro: pagamentos, compras, transferências, operações.",
       "limit_credentials": "Senhas, chaves e tokens.",
       "limit_permanent_delete": "Apagar definitivamente.",
@@ -222,6 +222,7 @@
     "state_on": "Ativado",
     "state_off": "Desativado",
     "state_paused": "Em pausa",
-    "manage_screen": "Alterar em Appshots"
+    "manage_screen": "Alterar em Appshots",
+    "models_local_only": "A inferência do modelo corre localmente neste computador. Contas ou canais ligados continuam a comunicar com os respetivos serviços externos."
   }
 }

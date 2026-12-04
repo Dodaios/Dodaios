@@ -2,9 +2,10 @@
  * Coloured file-type glyphs for the Agentic IDE explorer, one SVG sprite.
  *
  * Generated — do not edit by hand. The 16x16 symbols are copied from
- * @pierre/trees 1.0.0-beta.6 (src/builtInIcons.ts, "complete" set), Apache
- * License 2.0, full text in third_party/pierre-trees/LICENSE. The video, agents
- * and pnpm symbols come from pingdotgg/t3code @ 31f9d83
+ * @pierre/trees 1.0.0-beta.6 (src/builtInIcons.ts, "complete" set),
+ * Copyright 2025 Pierre Computer Company, Apache License 2.0, full text in
+ * third_party/pierre-trees/LICENSE. The video, agents and pnpm symbols come
+ * from pingdotgg/t3code @ 31f9d83
  * (apps/web/src/pierre-icons.ts), MIT License, Copyright (c) 2026 T3 Tools Inc.,
  * full text in third_party/t3code/LICENSE; the video glyph is Lucide's Film
  * icon (ISC License). Changes: symbol ids renamed, the gradient id made unique.

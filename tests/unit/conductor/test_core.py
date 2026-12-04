@@ -1,4 +1,4 @@
-﻿"""Conductor-Smoke-Tests: Store CRUD + alle drei Handler + Runner + Seed-YAML."""
+"""Conductor-Smoke-Tests: Store CRUD + alle drei Handler + Runner + Seed-YAML."""
 from __future__ import annotations
 
 import asyncio
@@ -443,3 +443,76 @@ async def test_ensure_seed_jobs_regenerates_token_after_forced_reseed(
     rows = await store.list_jobs()
     hook_row_2 = next(r for r in rows if r["name"] == "Webhook-Ping")
     assert hook_row_2["webhook_token"] != _DEMO_WEBHOOK_TOKEN
+
+
+async def test_outbound_demo_seeds_ship_disabled(store: ConductorStore) -> None:
+    """Outbound network / paid LLM demo seeds must ship disabled by default."""
+    from conductor.core.seed import load_job_from_yaml
+
+    health = await load_job_from_yaml(SEED_YAML_DIR / "url_healthcheck.yaml")
+    standup = await load_job_from_yaml(SEED_YAML_DIR / "daily_standup.yaml")
+    assert health.enabled is False
+    assert standup.enabled is False
+
+    await ensure_seed_jobs(store)
+    by_name = {r["name"]: r for r in await store.list_jobs()}
+    assert not by_name["GitHub-API Zen"]["enabled"]
+    assert not by_name["Daily Standup"]["enabled"]
+
+
+async def test_store_sets_0600_permissions_on_posix(tmp_path: Path) -> None:
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("POSIX file permissions only")
+    db_path = tmp_path / "private_conductor.sqlite"
+    s = ConductorStore(db_path)
+    await s.init()
+    try:
+        mode = stat.S_IMODE(db_path.stat().st_mode)
+        assert mode == 0o600
+    finally:
+        await s.close()
+
+
+async def test_store_delete_run_and_prune_old_runs(store: ConductorStore) -> None:
+    import time
+
+    job = Job(
+        name="PruneTarget",
+        spec=ShellJobSpec(command="echo ok"),
+        schedule=ManualSchedule(),
+    )
+    jid = await store.upsert_job(job)
+
+    old_rid = await store.create_run(jid, trigger="manual")
+    await store.update_run(old_rid, state="completed", exit_code=0)
+
+    recent_rid = await store.create_run(jid, trigger="manual")
+    await store.update_run(recent_rid, state="completed", exit_code=0)
+
+    running_rid = await store.create_run(jid, trigger="manual")
+    await store.update_run(running_rid, state="running")
+
+    # Backdate old_rid and running_rid to 45 days ago.
+    old_ns = time.time_ns() - 45 * 86_400 * 1_000_000_000
+    conn = store._require_conn()
+    await conn.execute(
+        "UPDATE runs SET started_at_ns = ?, finished_at_ns = ? WHERE id = ?",
+        (old_ns, old_ns, old_rid),
+    )
+    await conn.execute(
+        "UPDATE runs SET started_at_ns = ? WHERE id = ?",
+        (old_ns, running_rid),
+    )
+
+    pruned = await store.prune_old_runs(days=30)
+    assert pruned == 1
+    assert await store.get_run(old_rid) is None
+    assert await store.get_run(recent_rid) is not None
+    assert await store.get_run(running_rid) is not None
+
+    assert await store.delete_run(recent_rid) is True
+    assert await store.delete_run(recent_rid) is False
+    assert await store.get_run(recent_rid) is None

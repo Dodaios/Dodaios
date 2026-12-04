@@ -166,6 +166,37 @@ async def create_chrome_pairing(profile_id: str, request: Request) -> Response:
     )
 
 
+def _legal_notice_path(filename: str, extension_dir: Path) -> Path | None:
+    """Locate ``LICENSE`` or ``NOTICE`` in the checkout, extension folder, or wheel metadata."""
+    repo_root = Path(__file__).resolve().parents[3]
+    for candidate in (repo_root / filename, extension_dir / filename):
+        if candidate.is_file():
+            return candidate
+    try:
+        from importlib import metadata
+
+        from dodaios.core.branding import DISTRIBUTION_NAMES
+
+        for dist_name in DISTRIBUTION_NAMES:
+            try:
+                dist = metadata.distribution(dist_name)
+            except metadata.PackageNotFoundError:
+                log.debug(
+                    "browser_profile: distribution %s not installed while locating %s",
+                    dist_name,
+                    filename,
+                )
+                continue
+            for entry in dist.files or ():
+                if entry.name == filename and "licenses" in entry.parts:
+                    resolved = Path(str(dist.locate_file(entry)))
+                    if resolved.is_file():
+                        return resolved
+    except (ImportError, OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
+        log.debug("Could not locate %s in distribution metadata: %s", filename, exc)
+    return None
+
+
 @router.get("/browser/extension.zip")
 def download_chrome_extension() -> Response:
     """Download the extension for local installation in a chosen Chrome profile."""
@@ -183,11 +214,15 @@ def download_chrome_extension() -> Response:
                 ".svg",
             }:
                 archive.write(path, path.name)
+        for legal_name in ("LICENSE", "NOTICE"):
+            legal_path = _legal_notice_path(legal_name, folder)
+            if legal_path is not None:
+                archive.write(legal_path, legal_name)
     return Response(
         data.getvalue(),
         media_type="application/zip",
         headers={
-            "Content-Disposition": 'attachment; filename="jarvis-chrome-extension.zip"',
+            "Content-Disposition": 'attachment; filename="dodaios-chrome-extension.zip"',
             "Cache-Control": "no-store",
         },
     )

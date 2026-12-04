@@ -482,3 +482,98 @@ async def test_without_a_decision_the_transcript_only_feeds_the_record():
     await _say_to_call(line, "yes")
     await _settle(call)
     assert not call.ended
+
+
+# -- legal compliance & outbound tool isolation -------------------------------
+
+
+def test_default_and_named_greetings_disclose_ai_assistant_across_locales():
+    locales = (
+        ("en", "ai assistant"),
+        ("de", "ki-assistent"),
+        ("es", "asistente de ia"),
+        ("pt", "assistente de ia"),
+    )
+    for lang, marker in locales:
+        assert marker in call_mod._DEFAULT_GREETINGS[lang].lower(), lang
+        assert marker in call_mod._NAMED_GREETINGS[lang].lower(), lang
+        assert "{name}" in call_mod._NAMED_GREETINGS[lang], lang
+
+
+def test_outbound_call_brief_requires_ai_disclosure_and_opt_out_hangup():
+    brief = _call(Line(), direction="outbound", opening="Hello from AI.").call_brief().lower()
+    assert "automated ai assistant" in brief
+    assert "never claim to be human" in brief
+    assert "not to be called again" in brief
+    assert "end the call immediately" in brief
+
+
+async def test_outbound_call_blocks_owner_tools_at_code_level():
+    from types import SimpleNamespace
+
+    executed: list[str] = []
+    sent_results: list[tuple[str, str, dict[str, Any]]] = []
+
+    class _FakeTools:
+        async def execute_releasable(self, call_key, name, arguments, revision, *a, **kw):
+            executed.append(name)
+            return {"success": True}
+
+        async def execute(self, call_key, name, arguments, *a, **kw):
+            executed.append(name)
+            return {"success": True}
+
+    class _FakeConn:
+        async def send_tool_result(self, call_id, name, result):
+            sent_results.append((call_id, name, result))
+
+    class _ToolCapableSession(FakePhoneSession):
+        def __init__(self, **kw: Any) -> None:
+            super().__init__(**kw)
+            self._tools = _FakeTools()
+            self._connection = _FakeConn()
+
+        def _tool_declarations(self) -> tuple[dict[str, Any], ...]:
+            return (
+                {"name": "remember", "description": "owner memory"},
+                {"name": "call_tool", "description": "owner tool"},
+                {"name": "end_call", "description": "hang up"},
+            )
+
+        async def _call(self, event: Any, revision: int) -> None:
+            await self._tools.execute_releasable("k", event.tool_name, {}, revision)
+
+    built: list[_ToolCapableSession] = []
+
+    def _build(*, send_binary: Any, send_json: Any, call_brief: str) -> _ToolCapableSession:
+        sess = _ToolCapableSession(
+            send_binary=send_binary, send_json=send_json, call_brief=call_brief
+        )
+        built.append(sess)
+        return sess
+
+    line = Line()
+    call = _call(line, direction="outbound", build_session=_build)
+    assert await call.start() is True
+    await _settle(call)
+    sess = built[0]
+
+    # Declarations strip every owner tool and keep only end_call.
+    assert [d["name"] for d in sess._tool_declarations()] == ["end_call"]
+
+    # Direct _call attempt with an owner tool is rejected and never runs.
+    await sess._call(SimpleNamespace(call_id="c1", tool_name="remember"), 1)
+    assert executed == []
+    assert len(sent_results) == 1
+    assert sent_results[0][1] == "remember"
+    assert sent_results[0][2]["success"] is False
+
+    # Direct _tools.execute_releasable with an owner tool is also rejected.
+    res = await sess._tools.execute_releasable("k2", "call_tool", {}, 1)
+    assert res["success"] is False
+    assert executed == []
+
+    # end_call remains permitted so the assistant can hang up politely.
+    await sess._call(SimpleNamespace(call_id="c3", tool_name="end_call"), 1)
+    assert executed == ["end_call"]
+

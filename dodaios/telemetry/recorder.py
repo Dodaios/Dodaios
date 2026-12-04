@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from dodaios.core.events import Event
+from dodaios.core.redact import redact_secrets
 
 if TYPE_CHECKING:
     from dodaios.core.bus import EventBus
@@ -36,6 +37,19 @@ if TYPE_CHECKING:
 _TOP_LEVEL_FIELDS = frozenset({"trace_id", "timestamp_ns", "source_layer"})
 
 
+def _redact_value(value: Any) -> Any:
+    """Recursively mask secret shapes in strings before persisting to JSONL."""
+    if isinstance(value, str):
+        return redact_secrets(value)
+    if isinstance(value, dict):
+        return {k: _redact_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_value(item) for item in value)
+    return value
+
+
 def _json_default(value: Any) -> Any:
     """JSON encoder for the types the stdlib doesn't handle directly."""
     if isinstance(value, UUID):
@@ -43,9 +57,9 @@ def _json_default(value: Any) -> Any:
     if isinstance(value, bytes):
         return {"__bytes__": base64.b64encode(value).decode("ascii")}
     if dataclasses.is_dataclass(value):
-        return dataclasses.asdict(value)  # type: ignore[arg-type]
+        return _redact_value(dataclasses.asdict(value))  # type: ignore[arg-type]
     if hasattr(value, "model_dump"):       # Pydantic
-        return value.model_dump(mode="json")
+        return _redact_value(value.model_dump(mode="json"))
     raise TypeError(f"Not JSON-serializable: {type(value).__name__}")
 
 
@@ -134,7 +148,7 @@ class FlightRecorder:
         for key, value in list(data.items()):
             if isinstance(value, bytes) and len(value) > self.blob_inline_limit_bytes:
                 data[key] = self._store_blob(value, hint=key)
-        top["payload"] = data
+        top["payload"] = _redact_value(data)
         return json.dumps(top, default=_json_default, ensure_ascii=False)
 
     def _store_blob(self, value: bytes, *, hint: str) -> dict[str, str]:

@@ -257,6 +257,38 @@ def _even(value: float) -> int:
     return max(2, int(round(value / 2)) * 2)
 
 
+_VIDEO_ENCODER_CANDIDATES: Final[tuple[tuple[str, str, dict[str, str]], ...]] = (
+    # Prefer OS and GPU hardware H.264 encoders over software libx264.
+    ("h264_mf", "nv12", {}),
+    ("h264_videotoolbox", "yuv420p", {"realtime": "1"}),
+    ("h264_nvenc", "yuv420p", {"preset": "p5", "rc": "vbr", "cq": "20"}),
+    ("h264_amf", "yuv420p", {"quality": "balanced"}),
+    ("h264_qsv", "nv12", {"preset": "veryfast"}),
+    ("libopenh264", "yuv420p", {}),
+    ("libx264", "yuv420p", {"preset": "veryfast", "crf": "20"}),
+    ("mpeg4", "yuv420p", {}),
+)
+
+
+def _open_video_writer(
+    av: Any, path: Path, width: int, height: int, rate: Fraction
+) -> tuple[Any, Any, str]:
+    """Open an MP4 writer with the first working candidate video encoder."""
+    for codec, pix_fmt, options in _VIDEO_ENCODER_CANDIDATES:
+        if codec not in av.codecs_available:
+            continue
+        writer = av.open(str(path), "w", format="mp4")
+        try:
+            out = writer.add_stream(codec, rate=rate, options=dict(options))
+            out.width, out.height, out.pix_fmt = width, height, pix_fmt
+            out.codec_context.open()
+            return writer, out, pix_fmt
+        except (av.error.FFmpegError, OSError, RuntimeError, ValueError):
+            log.debug("clip media: encoder %s unavailable; trying next", codec, exc_info=True)
+            writer.close()
+    raise MediaError("No working video encoder is available to convert this file.")
+
+
 def _convert_video(source: Path, target: Path, info: dict[str, Any]) -> None:
     """Write ``source`` as H.264 (and AAC) in MP4, upright, at most 1080p."""
     import av
@@ -269,34 +301,34 @@ def _convert_video(source: Path, target: Path, info: dict[str, Any]) -> None:
     turn = int(video.get("rotation") or 0)
     partial = target.with_suffix(".partial")
     try:
-        with av.open(str(source)) as reader, av.open(str(partial), "w", format="mp4") as writer:
+        with av.open(str(source)) as reader:
             stream_in = reader.streams.video[0]
             stream_in.thread_type = "AUTO"
             rate = Fraction(stream_in.average_rate or 30).limit_denominator(1001)
-            codec = "libx264" if "libx264" in av.codecs_available else "mpeg4"
-            options = {"preset": "veryfast", "crf": "20"} if codec == "libx264" else {}
-            out = writer.add_stream(codec, rate=rate, options=options)
-            out.width, out.height, out.pix_fmt = out_w, out_h, "yuv420p"
-            sound = None
-            if reader.streams.audio:
-                sound = writer.add_stream("aac", rate=48_000)
-                sound.layout = "stereo"
-                sound.bit_rate = 192_000
-            time_base = 1 / rate
-            index = 0
-            for frame in reader.decode(stream_in):
-                if turn:
-                    picture = np.rot90(frame.to_ndarray(format="rgb24"), k=turn // 90)
-                    frame = av.VideoFrame.from_ndarray(np.ascontiguousarray(picture), "rgb24")
-                made = frame.reformat(width=out_w, height=out_h, format="yuv420p")
-                made.pts, made.time_base = index, time_base
-                index += 1
-                for packet in out.encode(made):
+            writer, out, pix_fmt = _open_video_writer(av, partial, out_w, out_h, rate)
+            with writer:
+                sound = None
+                if reader.streams.audio:
+                    sound = writer.add_stream("aac", rate=48_000)
+                    sound.layout = "stereo"
+                    sound.bit_rate = 192_000
+                time_base = 1 / rate
+                index = 0
+                for frame in reader.decode(stream_in):
+                    if turn:
+                        picture = np.rot90(frame.to_ndarray(format="rgb24"), k=turn // 90)
+                        frame = av.VideoFrame.from_ndarray(
+                            np.ascontiguousarray(picture, dtype=np.uint8), "rgb24"
+                        )
+                    made = frame.reformat(width=out_w, height=out_h, format=pix_fmt)
+                    made.pts, made.time_base = index, time_base
+                    index += 1
+                    for packet in out.encode(made):
+                        writer.mux(packet)
+                for packet in out.encode(None):
                     writer.mux(packet)
-            for packet in out.encode(None):
-                writer.mux(packet)
-            if sound is not None:
-                _write_sound(source, writer, sound)
+                if sound is not None:
+                    _write_sound(source, writer, sound)
         partial.replace(target)
     finally:
         partial.unlink(missing_ok=True)

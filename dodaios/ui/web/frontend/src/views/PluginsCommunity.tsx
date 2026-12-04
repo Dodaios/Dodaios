@@ -441,6 +441,10 @@ export function CommunityTab({ onInstalled }: { onInstalled?: (pluginName: strin
         </section>
       )}
 
+      <p className="pt-2 text-xs text-muted-foreground" data-testid="trademark-notice">
+        {t("apikeys_view.trademark_notice")}
+      </p>
+
       {consentPlugin && (
         <InstallConsentDialog
           plugin={consentPlugin}
@@ -625,17 +629,13 @@ function ContentsPanel({ name }: { name: string }) {
   );
 }
 
-/** Coloured brand tile with monogram fallback — the same three-tier idea as
- *  the main store, minus bundled assets (community brands ship none). */
+/** Brand tile with monogram fallback — local asset paths only, never an external CDN. */
 function CommunityTile({ plugin }: { plugin: CommunityPluginWire }) {
   const [failed, setFailed] = useState(false);
   const raw = (plugin.logo_color ?? "").trim();
   const tile = /^[0-9a-fA-F]{6}$/.test(raw) ? `#${raw}` : "#3f3f46";
   const src =
-    plugin.logo_url ??
-    (plugin.logo_slug
-      ? `https://cdn.simpleicons.org/${plugin.logo_slug}/F4F4F5`
-      : undefined);
+    plugin.logo_url?.startsWith("/") && !plugin.logo_url.startsWith("//") ? plugin.logo_url : undefined;
   const name = plugin.display_name ?? plugin.name;
   return (
     <div
@@ -643,13 +643,12 @@ function CommunityTile({ plugin }: { plugin: CommunityPluginWire }) {
       style={{ backgroundColor: tile }}
     >
       {failed || !src ? (
-        <span className="text-sm font-semibold text-white/90">
-          {name.slice(0, 1).toUpperCase()}
-        </span>
+        <span className="text-sm font-semibold text-white/90">{name.slice(0, 1).toUpperCase()}</span>
       ) : (
         <img
           src={src}
           alt=""
+          referrerPolicy="no-referrer"
           className="h-5 w-5"
           loading="lazy"
           onError={() => setFailed(true)}

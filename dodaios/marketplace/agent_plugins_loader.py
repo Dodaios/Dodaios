@@ -625,6 +625,47 @@ def _convert_mcp_json(
     return validate_mcp_server(str(server_name), server, extension, plugin_name=plugin_name)
 
 
+def _validate_fallback_auth(
+    extension: Mapping[str, Any], auth: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """Validate optional ``fallback_auth`` block on a community manifest."""
+    fallback_auth = extension.get("fallback_auth")
+    if fallback_auth is None:
+        return None
+    if not isinstance(fallback_auth, Mapping):
+        raise AgentPluginError(
+            f'extensions["{EXTENSION_NAMESPACE}"].fallback_auth must be an object'
+        )
+    if fallback_auth.get("mode") != "pat_paste":
+        raise AgentPluginError("fallback_auth must use mode 'pat_paste'")
+    _reject_http_urls(fallback_auth, "fallback_auth")
+    if dict(auth).get("mode") == "pat_paste":
+        raise AgentPluginError(
+            "fallback_auth is redundant on a pat_paste-primary plugin"
+        )
+    return dict(fallback_auth)
+
+
+def _validate_logo_url(raw: Any) -> str | None:
+    """Ensure ``logo_url`` (when present) is a safe local ``/plugin-assets/...`` path."""
+    if raw is None:
+        return None
+    logo_url = _require_str(raw, "logo_url")
+    if (
+        not logo_url.startswith("/plugin-assets/")
+        or len(logo_url) <= len("/plugin-assets/")
+        or "//" in logo_url
+        or "\\" in logo_url
+        or ".." in logo_url.split("/")
+        or any(ch.isspace() for ch in logo_url)
+    ):
+        raise AgentPluginError(
+            "logo_url must be a local '/plugin-assets/...' path "
+            "(external URLs are not allowed)"
+        )
+    return logo_url
+
+
 def convert_manifest(
     plugin_json: Mapping[str, Any],
     mcp_json: Mapping[str, Any] | None = None,
@@ -669,27 +710,9 @@ def convert_manifest(
     # Expert token fallback for a browser-primary plugin (dual-mode). Same
     # shape rules as the primary PAT block, but restricted to pat_paste: a
     # browser primary with a browser fallback is a contradiction.
-    fallback_auth = extension.get("fallback_auth")
-    if fallback_auth is not None:
-        if not isinstance(fallback_auth, Mapping):
-            raise AgentPluginError(
-                f'extensions["{EXTENSION_NAMESPACE}"].fallback_auth must be an object'
-            )
-        if fallback_auth.get("mode") != "pat_paste":
-            raise AgentPluginError("fallback_auth must use mode 'pat_paste'")
-        _reject_http_urls(fallback_auth, "fallback_auth")
-        fallback_auth = dict(fallback_auth)
-    if fallback_auth is not None and dict(auth).get("mode") == "pat_paste":
-        raise AgentPluginError(
-            "fallback_auth is redundant on a pat_paste-primary plugin"
-        )
-
+    fallback_auth = _validate_fallback_auth(extension, auth)
     mcp_server = _convert_mcp_json(name, mcp_json, extension) if mcp_json is not None else None
-
-    logo_url = extension.get("logo_url")
-    if logo_url is not None:
-        logo_url = _require_str(logo_url, "logo_url")
-        _reject_http_urls(logo_url, "logo_url")
+    logo_url = _validate_logo_url(extension.get("logo_url"))
 
     try:
         return PluginSpec.model_validate(

@@ -203,12 +203,45 @@ async def stop_everything(
     # can start, so the steps below only have to end what is already running.
     store.hold("everything", reason=reason or "Stopped by the owner", source=source)
 
-    async def kill() -> None:
-        if bus is None:
-            return
-        from dodaios.core.events import KillRequested
+    hold_meta: dict[str, Any] = {}
 
-        await bus.publish(KillRequested(source=source, reason="owner_stop"))
+    async def kill() -> None:
+        if bus is not None:
+            from dodaios.core.events import KillRequested
+
+            await bus.publish(KillRequested(source=source, reason="owner_stop"))
+        try:
+            from dodaios.control.cancel import get_kill_switch
+
+            await get_kill_switch().trip(reason="owner_stop")
+        except Exception:  # broad-except: emergency kill boundary; never block remaining stops
+            log.debug("stop everything: kill switch trip failed", exc_info=True)
+        try:
+            from dodaios.harness.computer_use_context import cancel_active_cu
+
+            cancel_active_cu("owner_stop")
+        except Exception:  # broad-except: emergency kill boundary; never block remaining stops
+            log.debug("stop everything: computer-use cancel failed", exc_info=True)
+
+    async def stop_autonomous_loops() -> None:
+        try:
+            from dodaios.self_build import service as self_build_service
+
+            svc = self_build_service.current()
+            if svc is not None and not svc.status().get("paused"):
+                svc.set_paused(True)
+                hold_meta["self_build_paused"] = True
+        except Exception:  # broad-except: emergency kill boundary; self-build may not be loaded
+            log.debug("stop everything: self-build pause failed", exc_info=True)
+        try:
+            from dodaios.society.runtime import current_runtime
+
+            rt = current_runtime()
+            if rt is not None and not await rt.store.kill_switch():
+                await rt.engage_kill_switch()
+                hold_meta["society_kill_switch"] = True
+        except Exception:  # broad-except: emergency kill boundary; society may not be loaded
+            log.debug("stop everything: society kill switch failed", exc_info=True)
 
     async def run_turns() -> None:
         report.turns = await _stop_turns(chat_service, reason)
@@ -222,7 +255,13 @@ async def stop_everything(
     async def run_jobs() -> None:
         report.jobs = await asyncio.to_thread(_stop_jobs, ledger, reason)
 
-    steps = {"kill": kill, "turns": run_turns, "routines": run_routines, "jobs": run_jobs}
+    steps = {
+        "kill": kill,
+        "autonomous": stop_autonomous_loops,
+        "turns": run_turns,
+        "routines": run_routines,
+        "jobs": run_jobs,
+    }
     tasks = {name: asyncio.ensure_future(fn()) for name, fn in steps.items()}
     done, pending = await asyncio.wait(tasks.values(), timeout=deadline_s)
     for task in pending:
@@ -234,7 +273,9 @@ async def stop_everything(
             report.errors.append(f"{name}: {task.exception()}")
             log.warning("stop everything: %s failed: %s", name, task.exception())
     if routine_ids:
-        store.hold("everything", meta={"routines": routine_ids})
+        hold_meta["routines"] = routine_ids
+    if hold_meta:
+        store.hold("everything", meta=hold_meta)
     report.elapsed_ms = int((time.monotonic() - started) * 1000)
     log.info(
         "stop everything (%s): %d turns, %d routines, %d jobs in %d ms",
@@ -260,6 +301,26 @@ async def resume_everything(
     report = ResumeReport(was_held=lifted is not None)
     if lifted is None:
         return report
+    if lifted.meta.get("self_build_paused"):
+        try:
+            from dodaios.self_build import service as self_build_service
+
+            svc = self_build_service.current()
+            if svc is not None:
+                svc.set_paused(False)
+        except Exception as exc:  # broad-except: resume boundary; never block routines
+            report.errors.append(f"self_build: {exc}")
+            log.info("resume everything: self-build not resumed: %s", exc)
+    if lifted.meta.get("society_kill_switch"):
+        try:
+            from dodaios.society.runtime import current_runtime
+
+            rt = current_runtime()
+            if rt is not None:
+                await rt.release_kill_switch()
+        except Exception as exc:  # broad-except: resume boundary; never block routines
+            report.errors.append(f"society: {exc}")
+            log.info("resume everything: society kill switch not released: %s", exc)
     for task_id in lifted.meta.get("routines", []) if scheduler is not None else []:
         if store.get("routine", str(task_id)) is not None:
             continue  # the owner paused this one on its own: it stays paused

@@ -200,18 +200,28 @@ def in_mind_ids(vault: MemoryVault, *, compact: bool = False) -> frozenset[str]:
     )
 
 
+def _is_prompt_eligible(memory: Memory, *, include_sensitive: bool) -> bool:
+    """True when ``memory`` may be injected automatically into an LLM prompt."""
+    if include_sensitive:
+        return True
+    return memory.sensitivity == "normal" and memory.scope != "private"
+
+
 def recall_for(
     vault: MemoryVault,
     user_text: str,
     *,
     compact: bool = False,
     in_mind: frozenset[str] | None = None,
+    include_sensitive: bool = False,
 ) -> Recall:
     """Which memories this message brings up. Reads only: nothing is counted or cached.
 
     Cheap and local: one FTS query on the vault, no model call. ``in_mind``
     hands in the always-on ids when the caller already has them (a benchmark
-    run asks hundreds of messages against one unchanged vault).
+    run asks hundreds of messages against one unchanged vault). Sensitive
+    (Art. 9 GDPR) and private-scoped memories are excluded unless
+    ``include_sensitive=True``.
     """
     words = [
         w for w in re.findall(r"\w+", user_text.casefold()) if len(w) > 2 and w not in _STOPWORDS
@@ -229,9 +239,12 @@ def recall_for(
     hits = [
         h
         for h in vault.search(" ".join(words), limit=limit * 2)
-        if h.memory.id not in in_mind and h.memory.id not in hidden and h.score >= min_score
+        if h.memory.id not in in_mind
+        and h.memory.id not in hidden
+        and h.score >= min_score
+        and _is_prompt_eligible(h.memory, include_sensitive=include_sensitive)
     ]
-    hits = _with_lessons(vault, user_text, hits, in_mind)
+    hits = _with_lessons(vault, user_text, hits, in_mind, include_sensitive=include_sensitive)
     if not hits:
         return Recall(in_mind, (), ())
     floor = hits[0].score * float(params.get("recall.relative_floor"))
@@ -253,19 +266,28 @@ def recall_for(
     return Recall(in_mind, tuple(chosen), tuple(lines))
 
 
-def turn_block(user_text: str, *, compact: bool = False, vault: MemoryVault | None = None) -> str:
+def turn_block(
+    user_text: str,
+    *,
+    compact: bool = False,
+    vault: MemoryVault | None = None,
+    include_sensitive: bool = False,
+) -> str:
     """Memories that match this message and are not already always in mind.
 
     ``""`` when nothing fits, no vault runs or the message has no content
     words. A live turn counts the shown memories as used; a benchmark run
-    (another ``vault``, or an active overlay) counts nothing.
+    (another ``vault``, or an active overlay) counts nothing. Sensitive and
+    private-scoped memories are excluded unless ``include_sensitive=True``.
     """
     replay = vault is not None or overlay.replaying()
     vault = vault or _active
     if vault is None or not user_text.strip():
         return ""
     try:
-        found = recall_for(vault, user_text, compact=compact)
+        found = recall_for(
+            vault, user_text, compact=compact, include_sensitive=include_sensitive
+        )
     except Exception:  # broad-except: recall must never break a turn
         log.warning("memory vault: per-message recall failed", exc_info=True)
         return ""
@@ -280,7 +302,12 @@ def turn_block(user_text: str, *, compact: bool = False, vault: MemoryVault | No
 
 
 def _with_lessons(
-    vault: Any, user_text: str, hits: list[Any], in_mind: frozenset[str]
+    vault: Any,
+    user_text: str,
+    hits: list[Any],
+    in_mind: frozenset[str],
+    *,
+    include_sensitive: bool = False,
 ) -> list[Any]:
     """Rank lessons and how-to notes that fit this message in with the search hits.
 
@@ -295,7 +322,9 @@ def _with_lessons(
     fitting = [
         (m, s)
         for m, s in lessons.recall(vault, user_text)
-        if m.id not in in_mind and m.id not in hidden
+        if m.id not in in_mind
+        and m.id not in hidden
+        and _is_prompt_eligible(m, include_sensitive=include_sensitive)
     ]
     if not fitting:
         return hits
@@ -398,8 +427,12 @@ def learned_user_name() -> str | None:
 # -- dates, pause ------------------------------------------------------------
 
 
-def dated_notes(*, days: int = 30) -> list[tuple[Any, str]]:
-    """``(date, text)`` for current memories falling due soon, for "coming up" grounding."""
+def dated_notes(*, days: int = 30, include_sensitive: bool = False) -> list[tuple[Any, str]]:
+    """``(date, text)`` for current memories falling due soon, for "coming up" grounding.
+
+    Sensitive (Art. 9 GDPR) and private-scoped memories are excluded unless
+    ``include_sensitive=True``.
+    """
     from datetime import date as _date
 
     vault = _active
@@ -412,6 +445,8 @@ def dated_notes(*, days: int = 30) -> list[tuple[Any, str]]:
         return []
     notes = []
     for memory in memories:
+        if not _is_prompt_eligible(memory, include_sensitive=include_sensitive):
+            continue
         try:
             notes.append((_date.fromisoformat((memory.due_at or "")[:10]), memory.text))
         except ValueError:  # an unreadable date is left out of the list

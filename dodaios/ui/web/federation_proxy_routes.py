@@ -11,9 +11,12 @@ auth model.
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
+import re
 import time
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -68,8 +71,70 @@ ALLOWED_POST_PATHS = frozenset({
     "/api/v1/stories",
 })
 
-# PATCH paths have a path parameter — we match via prefix.
-ALLOWED_PATCH_PREFIXES = ("/api/v1/friends/",)
+# PATCH paths have a path parameter — strictly require a 64-char hex pubkey
+# with no extra segments, dot-dots, query strings, or fragments.
+_ALLOWED_PATCH_PATH_RE = re.compile(r"/api/v1/friends/[0-9a-fA-F]{64}")
+
+_LOOPBACK_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _classify_pair_host(host: str) -> bool:
+    """Reject disallowed IP literals and report whether ``host`` is loopback."""
+    is_loopback = host in _LOOPBACK_HOSTNAMES
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        log.debug("federation_proxy: pair URL host %r is not an IP literal", host)
+        return is_loopback
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if addr.is_link_local or addr.is_unspecified or addr.is_multicast:
+        raise HTTPException(
+            status_code=400,
+            detail="pair url must not point at a link-local or unspecified address",
+        )
+    return is_loopback or addr.is_loopback
+
+
+def _validate_pair_url(pair_url: str) -> tuple[str, str]:
+    """Validate a friend's pair URL and return ``(origin, token)``.
+
+    Enforces ``https://`` for non-loopback hosts, rejects credentials and
+    link-local / unspecified / multicast IP literals (e.g. cloud metadata
+    ``169.254.169.254``), and requires a non-empty ``token`` query parameter.
+    """
+    try:
+        parsed = urlsplit(pair_url.strip())
+        port = parsed.port
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="invalid pair url") from exc
+
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or (port is not None and not 0 < port <= 65535)
+    ):
+        raise HTTPException(status_code=400, detail="invalid pair url")
+
+    host = parsed.hostname.lower()
+    is_loopback = _classify_pair_host(host)
+    if parsed.scheme != "https" and not is_loopback:
+        raise HTTPException(
+            status_code=400,
+            detail="pair url must use https:// for non-loopback hosts",
+        )
+
+    qs = parse_qs(parsed.query)
+    token_list = qs.get("token") or []
+    if not token_list or not token_list[0].strip():
+        raise HTTPException(status_code=400, detail="pair url has no token")
+    token = token_list[0].strip()
+
+    host_part = f"[{host}]" if ":" in host else host
+    origin = f"{parsed.scheme}://{host_part}" + (f":{port}" if port is not None else "")
+    return origin, token
 
 
 def _backend_url(request: Request) -> str:
@@ -162,17 +227,7 @@ async def pair_accept_from_friend(
 
     We extract the owner base URL and the token from ``pair_url``.
     """
-    from urllib.parse import parse_qs, urlparse
-
-    parsed = urlparse(payload.pair_url)
-    if not parsed.scheme or not parsed.netloc:
-        raise HTTPException(status_code=400, detail="invalid pair url")
-    qs = parse_qs(parsed.query)
-    token_list = qs.get("token") or []
-    if not token_list:
-        raise HTTPException(status_code=400, detail="pair url has no token")
-    token = token_list[0]
-    target_owner_url = f"{parsed.scheme}://{parsed.netloc}"
+    target_owner_url, token = _validate_pair_url(payload.pair_url)
 
     kr = _KeyringBackend()
     privkey, pubkey = _load_or_create_privkey(kr)
@@ -186,7 +241,7 @@ async def pair_accept_from_friend(
         "friend_url": own_backend,
         "friend_display_name": display,
     }
-    async with httpx.AsyncClient(timeout=10.0) as c:
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as c:
         resp = await c.post(f"{target_owner_url}/api/v1/pair/accept", json=body)
         if resp.status_code != 200:
             raise HTTPException(status_code=resp.status_code, detail=resp.text)
@@ -271,7 +326,7 @@ class ProxyPatchRequest(BaseModel):
 
 @router.patch("/patch")
 async def proxy_patch(request: Request, payload: ProxyPatchRequest) -> Any:
-    if not any(payload.path.startswith(p) for p in ALLOWED_PATCH_PREFIXES):
+    if not _ALLOWED_PATCH_PATH_RE.fullmatch(payload.path):
         raise HTTPException(status_code=400, detail=f"path not allowed: {payload.path}")
     backend = _backend_url(request)
     kr = _KeyringBackend()
@@ -297,14 +352,45 @@ async def proxy_patch(request: Request, payload: ProxyPatchRequest) -> Any:
 # Disconnect — local-only mode
 # ----------------------------------------------------------------------
 
-@router.post("/disconnect")
-def disconnect(request: Request) -> dict[str, str]:
-    """Sets board.federation.enabled=false at runtime (in-memory).
+def _persist_federation_disabled() -> bool:
+    """Persist ``[board.federation] enabled = false`` via ``config_writer``."""
+    from dodaios.core import config_writer
+    from dodaios.core.config import clear_config_cache, resolve_config_path
 
-    For a permanent change, the user has to edit jarvis.toml — this route
-    is a ``local-only-mode`` button for quick diagnostic sessions. Plan §0:
-    the user must be able to disconnect without breaking layers A/B.
+    setter = getattr(config_writer, "set_board_federation_enabled", None)
+    if callable(setter):
+        setter(False)
+        return True
+
+    import tomlkit
+
+    cfg_path = config_writer._ensure_writable_config_path(resolve_config_path())
+    with config_writer._WRITE_LOCK:
+        doc, had_bom = config_writer._read_doc(cfg_path)
+        board_tbl = doc.get("board")
+        if board_tbl is None:
+            board_tbl = tomlkit.table()
+            doc["board"] = board_tbl
+        fed_tbl = board_tbl.get("federation")
+        if fed_tbl is None:
+            fed_tbl = tomlkit.table()
+            board_tbl["federation"] = fed_tbl
+        fed_tbl["enabled"] = False
+        config_writer._write_doc(cfg_path, doc, had_bom)
+    clear_config_cache()
+    return True
+
+
+@router.post("/disconnect")
+def disconnect(request: Request) -> dict[str, Any]:
+    """Sets ``board.federation.enabled = False`` in memory and persists it to
+    ``jarvis.toml`` via ``config_writer`` so federation stays off across restarts.
     """
     cfg = request.app.state.config
     cfg.board.federation.enabled = False
-    return {"status": "disconnected", "note": "in-memory only — edit jarvis.toml for persistence"}
+    persisted = False
+    try:
+        persisted = _persist_federation_disabled()
+    except OSError as exc:
+        log.warning("federation disconnect: failed to persist enabled=false: %s", exc)
+    return {"status": "disconnected", "persisted": persisted}

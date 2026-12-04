@@ -33,6 +33,8 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import PlainTextResponse
 
+from dodaios.core.redact import redact_secrets
+
 from . import provider_routes as _providers
 from . import update_routes as _update
 
@@ -149,7 +151,11 @@ async def _section_snapshot(request: Request) -> dict[str, dict[str, str]] | Non
         log.debug("setup-report: section health unavailable: %s", exc)
         return None
     return {
-        name: {"status": s.status, "reason": s.reason, "detail": s.detail}
+        name: {
+            "status": s.status,
+            "reason": s.reason,
+            "detail": redact_secrets(str(s.detail or "")),
+        }
         for name, s in resp.sections.items()
     }
 
@@ -227,7 +233,18 @@ async def get_setup_report(
         )
 
     behavior, tiers, credentials, install = await asyncio.to_thread(_sync_parts)
-    sections = await _section_snapshot(request)
+    raw_sections = await _section_snapshot(request)
+    sections = (
+        {
+            name: {
+                **section,
+                "detail": redact_secrets(str(section.get("detail") or "")),
+            }
+            for name, section in raw_sections.items()
+        }
+        if raw_sections is not None
+        else None
+    )
 
     report: dict[str, Any] = {
         "schema": 1,

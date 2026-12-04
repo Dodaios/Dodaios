@@ -138,23 +138,40 @@ def _clusters(memories: list[Memory], threshold: float) -> list[list[Memory]]:
     return groups
 
 
-def _touchable(vault: MemoryVault) -> list[Memory]:
-    """Current memories the pass may change: never an owner-pinned one."""
+def _touchable(vault: MemoryVault, *, include_sensitive: bool = False) -> list[Memory]:
+    """Current memories the pass may change: never an owner-pinned one.
+
+    Sensitive (Art. 9 GDPR) and private-scoped memories stay out of background
+    consolidation unless ``include_sensitive=True``.
+    """
     state = lessons.load_state(vault)
-    return [m for m in vault.list() if not lessons.owner_pinned(vault, m, state)]
+    return [
+        m
+        for m in vault.list()
+        if not lessons.owner_pinned(vault, m, state)
+        and (include_sensitive or (m.sensitivity == "normal" and m.scope != "private"))
+    ]
 
 
-def similar_groups(vault: MemoryVault, *, limit: int = MAX_GROUPS) -> list[list[Memory]]:
+def similar_groups(
+    vault: MemoryVault, *, limit: int = MAX_GROUPS, include_sensitive: bool = False
+) -> list[list[Memory]]:
     """Groups of current, not owner-pinned memories of one kind whose words mostly overlap."""
-    return _clusters(_touchable(vault), SIMILARITY)[:limit]
+    return _clusters(_touchable(vault, include_sensitive=include_sensitive), SIMILARITY)[:limit]
 
 
 def related_groups(
-    vault: MemoryVault, merge_groups: list[list[Memory]], *, limit: int = MAX_GROUPS
+    vault: MemoryVault,
+    merge_groups: list[list[Memory]],
+    *,
+    limit: int = MAX_GROUPS,
+    include_sensitive: bool = False,
 ) -> list[list[Memory]]:
     """Groups on one subject that are not near-duplicates: candidates for a contradiction."""
     merging = {m.id for group in merge_groups for m in group}
-    candidates = [m for m in _touchable(vault) if m.id not in merging]
+    candidates = [
+        m for m in _touchable(vault, include_sensitive=include_sensitive) if m.id not in merging
+    ]
     return _clusters(candidates, RELATED)[:limit]
 
 
@@ -296,13 +313,13 @@ def resolve_conflicts(
     return closed
 
 
-def retire_stale(vault: MemoryVault) -> int:
+def retire_stale(vault: MemoryVault, *, include_sensitive: bool = False) -> int:
     """Close memories that went stale, with no model: a date long past, an unused how-to."""
     now = datetime.fromisoformat(vault.now())
     due_cutoff = (now - timedelta(days=STALE_DUE_DAYS)).isoformat()
     howto_cutoff = (now - timedelta(days=STALE_HOWTO_DAYS)).isoformat()
     retired = 0
-    for memory in _touchable(vault):
+    for memory in _touchable(vault, include_sensitive=include_sensitive):
         if memory.origin == "user":
             continue  # what the owner said is theirs to end
         stale_due = memory.due_at is not None and memory.due_at < due_cutoff
@@ -360,7 +377,25 @@ def _retry_soon(vault: MemoryVault) -> None:
     vault.set_meta(META_KEY, soon.isoformat())
 
 
-async def run_if_due(vault: MemoryVault, reviewer: Reviewer, notify: Notifier | None = None) -> int:
+def _select_reword_candidates(
+    vault: MemoryVault, *, include_sensitive: bool
+) -> list[Any]:
+    """Return unpinned lessons eligible for stronger rewording."""
+    return [
+        m
+        for m in lessons.needing_stronger(vault)
+        if not lessons.owner_pinned(vault, m)
+        and (include_sensitive or (m.sensitivity == "normal" and m.scope != "private"))
+    ][:MAX_REWORD]
+
+
+async def run_if_due(
+    vault: MemoryVault,
+    reviewer: Reviewer,
+    notify: Notifier | None = None,
+    *,
+    include_sensitive: bool = False,
+) -> int:
     """One pass when the last one is old enough; returns the number of changes.
 
     ``notify`` gets ONE sentence and the changes by name, only when something changed.
@@ -371,11 +406,20 @@ async def run_if_due(vault: MemoryVault, reviewer: Reviewer, notify: Notifier | 
 
     if not due(vault) or vault_runtime.learning_paused():
         return 0
-    tidy = Tidy(retired=await asyncio.to_thread(retire_stale, vault))
-    groups = await asyncio.to_thread(similar_groups, vault)
-    related = await asyncio.to_thread(related_groups, vault, groups)
-    reword = await asyncio.to_thread(lessons.needing_stronger, vault)
-    reword = [m for m in reword if not lessons.owner_pinned(vault, m)][:MAX_REWORD]
+    tidy = Tidy(
+        retired=await asyncio.to_thread(
+            retire_stale, vault, include_sensitive=include_sensitive
+        )
+    )
+    groups = await asyncio.to_thread(
+        similar_groups, vault, include_sensitive=include_sensitive
+    )
+    related = await asyncio.to_thread(
+        related_groups, vault, groups, include_sensitive=include_sensitive
+    )
+    reword = await asyncio.to_thread(
+        _select_reword_candidates, vault, include_sensitive=include_sensitive
+    )
     answered = True
     if groups or related or reword:
         raw: Any = None

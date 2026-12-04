@@ -18,6 +18,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 log = logging.getLogger(__name__)
@@ -77,7 +78,7 @@ def agent_mcp_clients() -> dict[str, Any]:
 
 
 @router.get("/snippet", openapi_extra={"x-jarvis-readonly": True})
-def agent_mcp_snippet(client: str = "claude-desktop", transport: str = "stdio") -> dict[str, Any]:
+def agent_mcp_snippet(client: str = "claude-desktop", transport: str = "stdio") -> JSONResponse:
     """The config block to paste into one client."""
     from dodaios.mcp.agents import export
 
@@ -86,11 +87,14 @@ def agent_mcp_snippet(client: str = "claude-desktop", transport: str = "stdio") 
     known = {t.key for t in export.targets()}
     if client not in known:
         raise HTTPException(404, f"unknown client {client!r}. Known: {sorted(known)}")
-    return {
-        "client": client,
-        "transport": transport,
-        "snippet": export.snippet(client, transport=transport),
-    }
+    return JSONResponse(
+        {
+            "client": client,
+            "transport": transport,
+            "snippet": export.snippet(client, transport=transport),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 class ConnectBody(BaseModel):
@@ -106,7 +110,7 @@ class ConnectBody(BaseModel):
 
 
 @router.post("/connect", openapi_extra={"x-jarvis-dangerous": True})
-def agent_mcp_connect(body: ConnectBody) -> dict[str, Any]:
+def agent_mcp_connect(body: ConnectBody) -> JSONResponse:
     """Write the Jarvis entry into a client's own MCP config."""
     from dodaios.mcp.agents import export
 
@@ -117,9 +121,9 @@ def agent_mcp_connect(body: ConnectBody) -> dict[str, Any]:
         # A refusal with a snippet is guidance, not a failure — hand it back at
         # 200 so the caller can show the text instead of an error toast.
         if result.get("snippet"):
-            return result
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
         raise HTTPException(400, result.get("error") or "could not write the config")
-    return result
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 # --------------------------------------------------------------- pairing
@@ -157,7 +161,7 @@ class PairBody(BaseModel):
 
 
 @router.post("/pair", openapi_extra={"x-jarvis-dangerous": True})
-def agent_mcp_pair(body: PairBody) -> dict[str, Any]:
+def agent_mcp_pair(body: PairBody) -> JSONResponse:
     """Issue a client its OWN credential and hand back the finished config.
 
     This is the one-click path: a named, scoped, individually revocable token
@@ -197,7 +201,7 @@ def agent_mcp_pair(body: PairBody) -> dict[str, Any]:
         result["installed"] = export.install(
             client_key, transport=body.transport, token=secret, base_url=base_url
         )
-    return result
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/tokens", openapi_extra={"x-jarvis-readonly": True})

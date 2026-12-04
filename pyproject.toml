@@ -25,6 +25,11 @@ license-files = [
     "third_party/*/LICENSE",
     "third_party/*/NOTICE*",
     "third_party/*/ThirdPartyNotices.txt",
+    "third_party/excalidraw/fonts/*",
+    "dodaios/assets/vad/LICENSE",
+    "dodaios/assets/wakeword/LICENSE",
+    "dodaios/assets/browser/LICENSE.browser-use",
+    "dodaios/skills/builtin/skill-creator/LICENSE.txt",
     "dodaios/ui/web/frontend/src/assets/octicons-LICENSE.txt",
 ]
 authors = [{ name = "Ruben Lütke" }]  # i18n-allow: maintainer proper name (umlaut)
@@ -178,9 +183,9 @@ dependencies = [
     # importers in dodaios/) — it only dragged in torch + a large transformers/HF
     # tree. It is gone from [local-voice] too, not relocated.
     # Desktop-only packages (global-hotkeys, pywinauto, pywin32, pystray,
-    # pywebview, pywinpty, win10toast-click, pyautogui, mss) live in the [desktop]
-    # extras group per the cloud-first doctrine (docs/os-parity.md). The base install must
-    # boot on a headless Linux VPS without them.
+    # pywebview, pywinpty, mss) live in the [desktop] extras group per the
+    # cloud-first doctrine (docs/os-parity.md). The base install must boot on a
+    # headless Linux VPS without them.
     "psutil>=6.1",
     # Floor 13.0.0: the October 2026 Pillow decoder advisory batch (41 OSV /
     # Dependabot alerts) affects every release through 12.3.0 and is fixed in
@@ -319,10 +324,6 @@ desktop = [
     "pywinauto>=0.6.9; sys_platform == 'win32'",
     "pywin32>=308; sys_platform == 'win32'",
     "pywinpty>=2.0; sys_platform == 'win32'",
-    # win10toast-click depends on pywin32; only one release on PyPI (0.1.2),
-    # so the version floor is relaxed from the original >=0.1.3 pin which
-    # no PyPI version satisfies.
-    "win10toast-click>=0.1.2; sys_platform == 'win32'",
     # Per-app audio ducking ("Mute music while dictating", Taskbar section):
     # Windows Core Audio session control. comtypes is pycaw's COM backend.
     "pycaw>=20240210; sys_platform == 'win32'",
@@ -340,17 +341,15 @@ desktop = [
     "pywebview>=5.3",
     # macOS Computer-Use keyboard actuation and Windows AppShot key events.
     # macOS global hotkeys use a listen-only Quartz event tap (BUG-077).
-    # Linux retains pyautogui/no-op fallbacks to avoid compiling evdev against
+    # Linux uses xdotool/no-op fallbacks to avoid compiling evdev against
     # host kernel headers on stock headless images. Windows AppShot shortcuts
     # use key events so brief taps are never polled away. ptyprocess is the
     # POSIX terminal backend; Windows keeps pywinpty above.
     "pynput>=1.7; sys_platform == 'darwin' or sys_platform == 'win32'",
     "ptyprocess>=0.7; sys_platform != 'win32'",
-    # Screen capture (mss) + desktop input automation (pyautogui) — all-platform
-    # desktop deps that need a display (useless on a headless VPS). Both are
-    # lazy-imported everywhere, so the base install degrades to a graceful English
-    # no-op when they are absent.
-    "pyautogui>=0.9.54",
+    # Screen capture (mss) — all-platform desktop dep that needs a display
+    # (useless on a headless VPS). Lazy-imported everywhere, so the base install
+    # degrades to a graceful English no-op when it is absent.
     "mss>=10.0",
     # Computer-Use screen indicator (dodaios/cu/indicator): the yellow glow
     # border + "Esc to cancel" pill rendered by a small PySide6 sidecar

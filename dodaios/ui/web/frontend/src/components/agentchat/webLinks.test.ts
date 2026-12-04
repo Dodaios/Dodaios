@@ -27,7 +27,7 @@ describe("webLinkInfo", () => {
   });
 
   it("names a post on X by its author", () => {
-    expect(bare("https://x.com/ai_hakase_/status/1988")?.kind).toEqual({ type: "x_post", user: "ai_hakase_" });
+    expect(bare("https://x.com/example_user/status/1988")?.kind).toEqual({ type: "x_post", user: "example_user" });
     expect(bare("https://twitter.com/dodaios")?.label).toBe("@dodaios");
     expect(bare("https://x.com/home")?.label).toBe("X");
   });

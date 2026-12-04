@@ -3721,6 +3721,18 @@
       "title": "节点实时构建",
       "open_title": "在构建时打开节点",
       "open_description": "当代理在你正在查看的对话中创建文档、表格或其他节点时，它会在对话旁打开，你可以看着它被写出来。"
+    },
+    "licenses": {
+      "title": "开源许可证",
+      "description": "本应用包含的第三方组件声明与许可证文本。",
+      "view": "查看许可证",
+      "modal_subtitle": "随附的开源组件与归属声明。",
+      "search_placeholder": "筛选软件包或许可证文本…",
+      "loading": "正在加载开源声明…",
+      "load_failed": "无法加载开源声明。",
+      "retry": "重试",
+      "no_matches": "没有匹配的许可证声明。",
+      "count": "显示 {shown} / {total} 条声明"
     }
   },
   "telephony_view": {
@@ -6741,7 +6753,7 @@
     "agent_model": "运行在你自己的模型上——不会带上发布者的任何账号或设置。",
     "agent_focus": "优先使用",
     "agent_asks": "执行前总是会询问",
-    "agent_asks_default": "在你更改之前，它在行动前都会先问你。",
+    "agent_asks_default": "在你为该智能体添加专门规则之前，操作遵循你选择的权限模式。",
     "agent_instructions": "它的常驻指令",
     "import_agent": "导入智能体文件",
     "import_failed": "无法导入该文件：{error}",

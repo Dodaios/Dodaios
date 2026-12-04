@@ -10,7 +10,8 @@ Endpoints (prefix ``/api/chats``):
     POST   /api/chats                         Create a new (empty) text thread.
     POST   /api/chats/{kind}/{id}/resume      Seed the web brain → continue by text.
     POST   /api/chats/{kind}/{id}/speak       Seed the voice brain + open the mic.
-    DELETE /api/chats/text/{id}               Delete a text thread.
+    DELETE /api/chats/text/{id}               Delete a text thread (cascades to recall).
+    DELETE /api/chats/voice/{session_id}      Delete a voice session (cascades to recall).
 
 Registered in ``server.py::_build_app()`` next to ``sessions_router``.
 
@@ -25,6 +26,7 @@ Loopback-only (server binds 127.0.0.1) — no auth token needed.
 from __future__ import annotations
 
 import logging
+import sqlite3
 import time
 from typing import Any
 
@@ -149,6 +151,28 @@ def _optional_brain(request: Request) -> Any | None:
 
 def _optional_pipeline(request: Request) -> Any | None:
     return getattr(request.app.state, "speech_pipeline", None)
+
+
+def _optional_recall_store(request: Request) -> Any | None:
+    """Resolve an attached RecallStore (directly on app.state or via the brain)."""
+    store = getattr(request.app.state, "recall_store", None)
+    if store is not None:
+        return store
+    brain = _optional_brain(request)
+    if brain is not None:
+        return getattr(brain, "_recall", None) or getattr(brain, "recall", None)
+    return None
+
+
+async def _cascade_recall_delete(request: Request, thread_id: str) -> None:
+    """Best-effort Art. 17 cascade into RecallStore when one is wired."""
+    recall = _optional_recall_store(request)
+    if recall is None or not hasattr(recall, "delete_thread"):
+        return
+    try:
+        await recall.delete_thread(thread_id)
+    except (OSError, sqlite3.Error, RuntimeError) as exc:
+        log.warning("recall delete cascade failed for %s: %s", thread_id, exc)
 
 
 # ----------------------------------------------------------------------
@@ -591,10 +615,23 @@ async def speak_in_conversation(
 
 @router.delete("/text/{cid}")
 async def delete_text_conversation(cid: str, request: Request) -> dict[str, Any]:
-    """Delete a text conversation. Voice sessions are retention-managed and not
-    deletable here."""
+    """Delete a text conversation and cascade erasure to the recall store."""
     chat_store = _require_chat_store(request)
     deleted = await chat_store.delete_thread(cid)
     if not deleted:
         raise HTTPException(status_code=404, detail="conversation-not-found")
+    await _cascade_recall_delete(request, cid)
     return {"deleted": True, "id": cid}
+
+
+@router.delete("/voice/{session_id}")
+async def delete_voice_conversation(session_id: str, request: Request) -> dict[str, Any]:
+    """Delete a voice session (turns + events) and cascade erasure to the recall store."""
+    session_store = _optional_session_store(request)
+    if session_store is None or not hasattr(session_store, "delete_session"):
+        raise HTTPException(status_code=503, detail="session-store-unavailable")
+    deleted = bool(session_store.delete_session(session_id))
+    if not deleted:
+        raise HTTPException(status_code=404, detail="conversation-not-found")
+    await _cascade_recall_delete(request, session_id)
+    return {"deleted": True, "id": session_id}

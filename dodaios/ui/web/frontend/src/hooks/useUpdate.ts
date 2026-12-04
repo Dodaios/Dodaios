@@ -17,6 +17,9 @@ export interface UpdateStatus {
   published_at: string | null;
   release_url?: string | null;
   check_failed?: boolean;
+  /** True when the user opted out of automatic update checks. */
+  disabled?: boolean;
+  auto_check_disabled?: boolean;
   /**
    * A downloaded-but-not-yet-installed transaction staged by an earlier apply
    * (the restart finishes it). Reported live so a failed/skipped restart still
@@ -73,7 +76,7 @@ export interface UpdateProgress {
 }
 
 // Slow poll: a new release is a rare event, so 6h keeps the button fresh
-// without hammering GitHub. A window focus also triggers a check.
+// without hammering GitHub or triggering network requests on every window focus.
 const POLL_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 /**
@@ -121,14 +124,19 @@ export function useUpdate() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    let intervalId: number | undefined;
     // Non-critical: the first status check waits out the boot burst.
-    void bootSettled().then(() => refresh());
-    const id = window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
-    const onFocus = () => void refresh();
-    window.addEventListener("focus", onFocus);
+    void bootSettled().then(async () => {
+      if (cancelled) return;
+      const data = await refresh();
+      if (cancelled) return;
+      if (data?.disabled || data?.auto_check_disabled) return;
+      intervalId = window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
+    });
     return () => {
-      window.clearInterval(id);
-      window.removeEventListener("focus", onFocus);
+      cancelled = true;
+      if (intervalId !== undefined) window.clearInterval(intervalId);
     };
   }, [refresh]);
 

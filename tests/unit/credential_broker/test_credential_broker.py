@@ -405,3 +405,40 @@ def test_a_look_alike_host_never_matches_the_credential(tmp_path: Path) -> None:
     broker.rules.add("ada", HANDLE)
     assert broker.rules.find("ada", "github.com.evil.example") is None
     assert broker.rules.find("ada", "evilgithub.com") is None
+
+
+@pytest.mark.parametrize(
+    ("domain", "expected_category"),
+    [
+        ("chase.com", "banking"),
+        ("bank.example.org", "banking"),
+        ("irs.gov", "tax"),
+        ("elster.de", "tax"),
+        ("service.gov.uk", "government"),
+    ],
+)
+async def test_high_risk_portals_are_blocked_until_explicitly_opted_in(
+    tmp_path: Path, domain: str, expected_category: str
+) -> None:
+    from dodaios.credential_broker.broker import high_risk_domain_category
+
+    assert high_risk_domain_category(domain) == expected_category
+    backend = FakeBackend()
+    broker, audit = make_broker(tmp_path, backend)
+    authorize, asked = asker(True)
+    handle_str = f"cred:{domain}/owner"
+
+    blocked = await broker.prepare_browser("ada", f"sign in {handle_str}", authorize)
+    assert blocked.sensitive_data == {} and backend.resolves == 0 and asked == []
+    assert expected_category in blocked.unavailable[handle_str]
+    assert '"blocked"' in audit.export("json")[1]
+    blocked.release()
+
+    # Once the owner explicitly opts in for that domain, normal authorization proceeds.
+    broker.rules.allow_high_risk(domain)
+    allowed = await broker.prepare_browser("ada", f"sign in {handle_str}", authorize)
+    assert len(asked) == 1 and allowed.used == [handle_str] and backend.resolves == 1
+    allowed.release()
+
+    assert broker.rules.disallow_high_risk(domain) is True
+    assert not broker.rules.is_high_risk_allowed(domain)

@@ -23,9 +23,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import time
 from typing import Any
+
+# Ensure browser-use never emits PostHog telemetry or downloads default extensions
+# even when runner.py is invoked outside BrowserJobs.
+os.environ.setdefault("ANONYMIZED_TELEMETRY", "false")
+os.environ.setdefault("BROWSER_USE_DISABLE_EXTENSIONS", "1")
 
 PROTOCOL_VERSION = 1
 
@@ -65,7 +71,11 @@ def _build_llm(spec: dict[str, Any]) -> Any:
 def _build_browser(req: dict[str, Any], *, headless: bool) -> Any:
     from browser_use import Browser
 
-    kwargs: dict[str, Any] = {"headless": headless}
+    kwargs: dict[str, Any] = {
+        "headless": headless,
+        "use_cloud": False,
+        "enable_default_extensions": False,
+    }
     if req.get("cdp_url"):
         kwargs["cdp_url"] = req["cdp_url"]
     else:

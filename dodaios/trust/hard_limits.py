@@ -157,16 +157,22 @@ _DELETE_COMMAND: Final[re.Pattern[str]] = re.compile(
 _OUTBOUND_VERBS: Final[re.Pattern[str]] = re.compile(
     r"(?i)^(send|send_message|send_mail|send_email|send_sms|send_dm|reply|reply_message|forward"
     r"|post|create_post|publish|tweet|share|share_file|invite|message|email|comment|create_comment"
-    r"|create_draft_and_send|dm)$"
+    r"|create_draft_and_send|dm|call_contact|call-contact)$"
 )
 #: Tools whose "sending" is internal plumbing, not the person's name on a wire.
 _INTERNAL_TOOLS: Final[re.Pattern[str]] = re.compile(
-    r"(?i)(agent|worker|subagent|harness|society|mission|dispatch|spawn|notify|notification)"
+    r"(?i)(agent(?!_?mail)|worker|subagent|harness|society|mission|dispatch|spawn|notify|notification)"
 )
 _RECIPIENT_KEYS: Final[tuple[str, ...]] = (
     "to",
     "cc",
     "bcc",
+    "toRecipients",
+    "ccRecipients",
+    "bccRecipients",
+    "to_recipients",
+    "cc_recipients",
+    "bcc_recipients",
     "recipient",
     "recipients",
     "recipient_id",
@@ -182,7 +188,10 @@ _RECIPIENT_KEYS: Final[tuple[str, ...]] = (
     "user_id",
     "username",
     "handle",
+    "contact",
+    "contact_id",
 )
+_CALL_CONTACT_TOOLS: Final[frozenset[str]] = frozenset({"call-contact", "call_contact"})
 
 #: Argument names a message body travels in, for the outbound check.
 BODY_KEYS: Final[tuple[str, ...]] = (
@@ -199,10 +208,12 @@ BODY_KEYS: Final[tuple[str, ...]] = (
 
 
 def bare_tool(name: str) -> str:
-    """``mcp__dodaios__gmail`` -> ``gmail``; an MCP prefix never hides a tool."""
+    """``mcp__dodaios__gmail`` -> ``gmail``; ``outlook/send_mail`` -> ``send_mail``."""
     text = name or ""
     if text.startswith("mcp__"):
-        return text.split("__", 2)[-1]
+        text = text.split("__", 2)[-1]
+    if "/" in text:
+        text = text.rsplit("/", 1)[-1]
     return text
 
 
@@ -235,6 +246,13 @@ def _values(raw: Any) -> list[str]:
             if isinstance(item, str) and item.strip():
                 out.append(item.strip())
             elif isinstance(item, dict):
+                # Microsoft Graph wraps addresses as {"emailAddress": {"address": "..."}}.
+                email_obj = item.get("emailAddress") or item.get("email_address")
+                if isinstance(email_obj, dict):
+                    addr = email_obj.get("address") or email_obj.get("email")
+                    if isinstance(addr, str) and addr.strip():
+                        out.append(addr.strip())
+                        continue
                 for key in ("email", "address", "id", "name"):
                     value = item.get(key)
                     if isinstance(value, str) and value.strip():
@@ -246,14 +264,37 @@ def _values(raw: Any) -> list[str]:
     return []
 
 
+def _recipient_containers(args: dict[str, Any]) -> list[dict[str, Any]]:
+    """Top-level args plus nested payload containers (MCP ``arguments``, Graph ``body.message``)."""
+    roots: list[dict[str, Any]] = [args]
+    nested = args.get("arguments")
+    if isinstance(nested, dict):
+        roots.append(nested)
+    pool: list[dict[str, Any]] = []
+    for root in roots:
+        pool.append(root)
+        body = root.get("body")
+        if isinstance(body, dict):
+            pool.append(body)
+            msg = body.get("message")
+            if isinstance(msg, dict):
+                pool.append(msg)
+        msg = root.get("message")
+        if isinstance(msg, dict):
+            pool.append(msg)
+    return pool
+
+
 def recipients_of(tool_name: str, args: dict[str, Any] | None) -> list[str]:
     """Every address, handle or channel the call writes to, in call order."""
     args = args or {}
-    nested = args.get("arguments")
-    pool = [args, nested] if isinstance(nested, dict) else [args]
+    bare = bare_tool(tool_name).lower()
+    keys: tuple[str, ...] = (
+        (*_RECIPIENT_KEYS, "name") if bare in _CALL_CONTACT_TOOLS else _RECIPIENT_KEYS
+    )
     found: list[str] = []
-    for part in pool:
-        for key in _RECIPIENT_KEYS:
+    for part in _recipient_containers(args):
+        for key in keys:
             if key in part:
                 for value in _values(part[key]):
                     if value not in found:
@@ -269,8 +310,13 @@ def is_outbound(tool_name: str, args: dict[str, Any] | None) -> bool:
     verb = action_of(args)
     if verb and _OUTBOUND_VERBS.match(verb):
         return True
-    if not verb and re.search(r"(?i)^(send|post|publish|share|tweet|reply|forward)(_|-|$)", bare):
-        return True
+    if not verb or not verb.startswith(("list", "get", "read", "search")):
+        if _OUTBOUND_VERBS.match(bare) or re.search(
+            r"(?i)^(send|post|publish|share|tweet|reply|forward|create[_-]post|create[_-]comment"
+            r"|call[_-]contact)(_|-|$)",
+            bare,
+        ):
+            return True
     return False
 
 

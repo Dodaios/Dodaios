@@ -60,7 +60,7 @@
     "login_keep_title": "Seguir usando la contraseña",
     "login_keep_body": "La contraseña se guarda en el llavero de tu sistema. Funciona, pero una clave es más segura.",
     "password_once_hint": "Solo para este inicio de sesión. Nunca se guarda.",
-    "password_keep_hint": "Guardada cifrada en el llavero de tu sistema, nunca en un archivo.",
+    "password_keep_hint": "Se guarda en el llavero de tu sistema cuando está disponible, o en un archivo local con permisos restringidos en sistemas sin un llavero desbloqueado.",
     "key_paste_hint": "Clave pública de {name}: pégala en los ajustes de claves SSH de tu proveedor",
     "connect": "Conectar",
     "connecting": "Conectando…",

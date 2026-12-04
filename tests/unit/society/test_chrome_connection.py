@@ -387,3 +387,36 @@ async def test_planner_never_runs_an_invalid_or_ambiguous_action_from_prose(tmp_
     result, applied, _prompts = await _run_with_answers(tmp_path, [text, text])
     assert not result["ok"] and "did not return a browser action" in result["error"]
     assert applied == []
+
+
+async def test_connected_chrome_passes_element_target_metadata_to_action_gate(tmp_path):
+    from dodaios.society.browser.commit_gate import commit_step
+
+    class ElementConnection(FakeConnection):
+        async def request(self, _profile_id, op, args):
+            result = await super().request(_profile_id, op, args)
+            if op == "observe":
+                result["elements"] = [
+                    {"index": 1, "tag": "button", "label": "Buy now", "href": ""},
+                ]
+            return result
+
+    connection = ElementConnection()
+    session = await ChromeSession("agent", "profile", connection, [], tmp_path).initialize()
+    answers = iter([{"action": {"click": {"index": 1}}}, {"done": "ok"}])
+    seen_targets = []
+
+    async def llm(_payload):
+        return {"ok": True, "text": json.dumps(next(answers))}
+
+    async def action(payload):
+        seen_targets.append(payload.get("target"))
+        return await payload["apply"]()
+
+    session.rpc = {"llm": llm, "action": action}
+    result = await session.command("run", {"task": "Buy item", "max_steps": 2})
+    assert result["ok"]
+    assert len(seen_targets) == 1 and seen_targets[0]["label"] == "Buy now"
+    step = commit_step("click", {"index": 1}, seen_targets[0], "https://example.com/")
+    assert step is not None and step.kind == "buy"
+    await session.close()

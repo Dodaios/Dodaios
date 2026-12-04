@@ -15,10 +15,13 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from dodaios.core.config import get_secret, set_secret
@@ -417,8 +420,8 @@ async def check_mcp(name: str, request: Request) -> dict[str, Any]:
     finally:
         try:
             await client.stop()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:  # noqa: BLE001 — best-effort cleanup of probe client
+            log.debug("MCP probe cleanup stop of %s failed", name, exc_info=True)
 
 
 @router.post("/{name}/credentials")
@@ -462,8 +465,32 @@ async def set_credentials(
     }
 
 
+_SECRET_MASK = "••••••"  # noqa: S105 — UI redaction placeholder, not a credential
+_SECRET_HEADER_TOKENS = ("auth", "token", "secret", "key", "cookie", "password")
+_AUTH_SCHEME_RE = re.compile(r"^(Bearer|Basic|Token)\s+(.+)$", re.IGNORECASE)
+_ENV_REF_ONLY_RE = re.compile(r"^\$[A-Z_][A-Z0-9_]*$")
+_RAW_BEARER_RE = re.compile(r"(Bearer\s+)(?!\$[A-Z_])[^\s\"']+", re.IGNORECASE)
+
+
+def _mask_header_value(name: str, value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    stripped = value.strip()
+    if not stripped or _ENV_REF_ONLY_RE.fullmatch(stripped):
+        return value
+    scheme_match = _AUTH_SCHEME_RE.match(stripped)
+    if scheme_match:
+        scheme, cred = scheme_match.group(1), scheme_match.group(2).strip()
+        if _ENV_REF_ONLY_RE.fullmatch(cred):
+            return value
+        return f"{scheme} {_SECRET_MASK}"
+    if any(tok in name.lower() for tok in _SECRET_HEADER_TOKENS):
+        return _SECRET_MASK
+    return value
+
+
 def _mask_env_literals(block: dict[str, Any]) -> dict[str, Any]:
-    """A copy of an mcp.json server block with literal ``env`` values hidden.
+    """A copy of an mcp.json server block with literal ``env`` and secret header values hidden.
 
     ``$NAME`` references resolve from the credential store and are safe to
     show; anything else may be a pasted token and is not.
@@ -472,9 +499,65 @@ def _mask_env_literals(block: dict[str, Any]) -> dict[str, Any]:
     env = out.get("env")
     if isinstance(env, dict):
         out["env"] = {
-            k: (v if isinstance(v, str) and v.startswith("$") else "••••••")
+            k: (v if isinstance(v, str) and v.startswith("$") else _SECRET_MASK)
             for k, v in env.items()
         }
+    headers = out.get("headers")
+    if isinstance(headers, dict):
+        out["headers"] = {k: _mask_header_value(str(k), v) for k, v in headers.items()}
+    return out
+
+
+def _mask_mcp_json_text(raw: str) -> str:
+    """Mask literal env and secret-looking header values in raw ``mcp.json`` text."""
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return _RAW_BEARER_RE.sub(rf"\1{_SECRET_MASK}", raw)
+    if not isinstance(parsed, dict):
+        return raw
+    servers = parsed.get("mcpServers")
+    if isinstance(servers, dict):
+        parsed = dict(parsed)
+        parsed["mcpServers"] = {
+            name: (_mask_env_literals(entry) if isinstance(entry, dict) else entry)
+            for name, entry in servers.items()
+        }
+    return json.dumps(parsed, indent=2, ensure_ascii=False)
+
+
+def _restore_masked_values(
+    incoming: dict[str, Any], existing_servers: dict[str, Any]
+) -> dict[str, Any]:
+    """Keep previously persisted literals when the UI editor submits back unchanged masks."""
+    servers = incoming.get("mcpServers")
+    if not isinstance(servers, dict) or not existing_servers:
+        return incoming
+    merged_servers: dict[str, Any] = {}
+    for name, entry in servers.items():
+        prior = existing_servers.get(name)
+        if not isinstance(entry, dict) or not isinstance(prior, dict):
+            merged_servers[name] = entry
+            continue
+        block = dict(entry)
+        if isinstance(block.get("env"), dict) and isinstance(prior.get("env"), dict):
+            block["env"] = {
+                k: (prior["env"][k] if v == _SECRET_MASK and k in prior["env"] else v)
+                for k, v in block["env"].items()
+            }
+        if isinstance(block.get("headers"), dict) and isinstance(prior.get("headers"), dict):
+            restored_headers: dict[str, Any] = {}
+            for k, v in block["headers"].items():
+                is_masked = isinstance(v, str) and (
+                    v == _SECRET_MASK or v.endswith(f" {_SECRET_MASK}")
+                )
+                restored_headers[k] = (
+                    prior["headers"][k] if is_masked and k in prior["headers"] else v
+                )
+            block["headers"] = restored_headers
+        merged_servers[name] = block
+    out = dict(incoming)
+    out["mcpServers"] = merged_servers
     return out
 
 
@@ -486,10 +569,8 @@ async def mcp_files(name: str, request: Request) -> dict[str, Any]:
     built-in default that was never written there); ``definition.json`` is the
     spec the registry actually runs — command, transport, URL, required
     credentials, platform notes — so a built-in server is readable too.
-    Secrets never appear: env literals are masked and headers are omitted.
+    Secrets never appear: env literals and secret headers are masked.
     """
-    import json
-
     registry = _get_registry(request)
     spec = registry.get_spec(name) if registry is not None else None
     spec = spec or next((s for s in BOOTSTRAP_SERVERS if s.name == name), None)
@@ -525,22 +606,72 @@ async def mcp_files(name: str, request: Request) -> dict[str, Any]:
 
 
 @router.get("/config/info")
-async def config_info() -> dict[str, Any]:
-    """Path + existence + raw content of mcp.json (for the UI editor)."""
+async def config_info() -> JSONResponse:
+    """Path + existence + masked content of mcp.json (for the UI editor)."""
     active_path = mcp_state._active_mcp_json_path()  # noqa: SLF001
 
     exists = active_path.exists()
     content: str | None = None
     if exists:
         try:
-            content = active_path.read_text(encoding="utf-8")
+            content = _mask_mcp_json_text(active_path.read_text(encoding="utf-8"))
         except OSError:
             content = None
-    return {
-        "path": str(active_path),
-        "exists": exists,
-        "content": content,
-    }
+    return JSONResponse(
+        {
+            "path": str(active_path),
+            "exists": exists,
+            "content": content,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _load_existing_mcp_servers() -> dict[str, Any]:
+    """Read previously persisted ``mcpServers`` map so masked values can be restored."""
+    try:
+        loaded = mcp_state.load_config()
+    except (OSError, ValueError, RuntimeError):
+        log.debug("mcp_routes: could not read existing mcp.json before raw save", exc_info=True)
+        return {}
+    servers = loaded.get("mcpServers") if isinstance(loaded, dict) else None
+    return servers if isinstance(servers, dict) else {}
+
+
+async def _sync_clients_after_raw_save(
+    request: Request, registry: Any, servers: dict[str, Any]
+) -> None:
+    """Stop disabled clients and start newly enabled ones after a raw ``mcp.json`` save."""
+    registry.load_from_mcp_json()
+    active_fn = getattr(registry, "active_clients", None)
+    active = active_fn() if callable(active_fn) else {}
+    enabled_names = [
+        name
+        for name, entry in servers.items()
+        if isinstance(entry, dict) and bool(entry.get("enabled"))
+    ]
+    enabled_set = set(enabled_names)
+    for running_name, client in list(active.items()):
+        if running_name not in enabled_set:
+            try:
+                await client.stop()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Stop of %s after raw config update failed: %s", running_name, exc)
+            if hasattr(registry, "_clients"):
+                registry._clients.pop(running_name, None)  # noqa: SLF001
+            await _sync_tools_for_server(request, registry, running_name, adding=False)
+
+    to_start = [name for name in enabled_names if name not in active]
+    start_enabled_fn = getattr(registry, "start_enabled", None)
+    if to_start and callable(start_enabled_fn):
+        try:
+            await start_enabled_fn(to_start)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Start of newly enabled MCP servers from raw config failed: %s", exc)
+        now_active = active_fn() if callable(active_fn) else {}
+        for name in to_start:
+            if name in now_active:
+                await _sync_tools_for_server(request, registry, name, adding=True)
 
 
 @router.put("/config/raw")
@@ -556,41 +687,13 @@ async def update_raw_config(payload: dict[str, Any], request: Request) -> dict[s
     if not isinstance(servers, dict):
         raise HTTPException(400, "'mcpServers' must be an object.")
 
+    payload = _restore_masked_values(payload, _load_existing_mcp_servers())
+    servers = payload["mcpServers"]
     mcp_state.save_config(payload)
 
-    # Reload registry from the freshly written file and sync running clients
     registry = _get_registry(request)
     if registry is not None:
-        registry.load_from_mcp_json()
-        active_fn = getattr(registry, "active_clients", None)
-        active = active_fn() if callable(active_fn) else {}
-        enabled_names = [
-            name
-            for name, entry in servers.items()
-            if isinstance(entry, dict) and bool(entry.get("enabled"))
-        ]
-        enabled_set = set(enabled_names)
-        for running_name, client in list(active.items()):
-            if running_name not in enabled_set:
-                try:
-                    await client.stop()
-                except Exception as exc:  # noqa: BLE001
-                    log.warning("Stop of %s after raw config update failed: %s", running_name, exc)
-                if hasattr(registry, "_clients"):
-                    registry._clients.pop(running_name, None)  # noqa: SLF001
-                await _sync_tools_for_server(request, registry, running_name, adding=False)
-
-        to_start = [name for name in enabled_names if name not in active]
-        start_enabled_fn = getattr(registry, "start_enabled", None)
-        if to_start and callable(start_enabled_fn):
-            try:
-                await start_enabled_fn(to_start)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("Start of newly enabled MCP servers from raw config failed: %s", exc)
-            now_active = active_fn() if callable(active_fn) else {}
-            for name in to_start:
-                if name in now_active:
-                    await _sync_tools_for_server(request, registry, name, adding=True)
+        await _sync_clients_after_raw_save(request, registry, servers)
 
     await _publish_brain_tools_changed(request, "mcp_config_raw")
 

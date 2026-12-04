@@ -159,17 +159,16 @@ for name in ("TERMS.md", "LICENSE-MIT-5.7.0.txt"):
 datas.append((str(PROJECT_ROOT / "docs" / "licensing.md"), "docs"))
 for name in ("LICENSE", "NOTICE"):
     datas.append((str(PROJECT_ROOT / name), "."))
-for pattern in ("*/LICENSE", "*/NOTICE*", "*/ThirdPartyNotices.txt"):
+for pattern in ("*/LICENSE", "*/NOTICE*", "*/ThirdPartyNotices.txt", "*/fonts/*"):
     for entry in sorted((PROJECT_ROOT / "third_party").glob(pattern)):
         if entry.is_file():
             datas.append((str(entry), str(entry.relative_to(PROJECT_ROOT).parent)))
 
-# Include build-time desktop assets such as icons and chimes when present.
-assets_dir = PROJECT_ROOT / "assets"
-if assets_dir.exists():
-    for entry in assets_dir.rglob("*"):
+# Include runtime desktop icon assets only (skip README, demo, brand, and art studies).
+if ICON_DIR.exists():
+    for entry in ICON_DIR.rglob("*"):
         if entry.is_file():
-            rel = entry.relative_to(assets_dir).parent
+            rel = entry.relative_to(PROJECT_ROOT / "assets").parent
             datas.append((str(entry), str(Path("assets") / rel)))
 
 # Package assets are runtime dependencies, not downloadable models. This
@@ -241,19 +240,6 @@ def _installed_distribution() -> str:
 
 
 datas += copy_metadata(_installed_distribution())
-
-# The local speech runtime keeps its package metadata in the frozen app. The
-# freezer collects the module and its native libraries but not the dist-info
-# folder, so importlib.metadata found no "sherpa-onnx" there and the on-device
-# voice failed on the first sentence (issue #1698). The voice no longer asks
-# the metadata first; the folder ships so that any other caller finds it too.
-# Collected only when installed: the runtime is an optional extra, and
-# upstream publishes no wheel for some platforms.
-for _dist in ("sherpa-onnx", "sherpa-onnx-core"):
-    try:
-        datas += copy_metadata(_dist)
-    except Exception as exc:
-        print(f"[dodaios.spec] no package metadata for {_dist}: {exc}")
 
 # Legacy optional data packages are collected only when installed.
 for pkg in ("chromadb", "sentence_transformers"):
@@ -360,6 +346,17 @@ excludes = [
     "PyQt6",
     "PySide2",
     "PySide6",
+    # License compliance: never freeze GPL binaries/packages into installers.
+    # Local speech (sherpa-onnx) and optional Qt/Tk extensions remain user-installed
+    # extras outside the frozen bundle.
+    "sherpa_onnx",
+    "sherpa_onnx_core",
+    "shiboken6",
+    "tkinterdnd2",
+    "win10toast_click",
+    "pyautogui",
+    "mouseinfo",
+    "python3_xlib",
     "matplotlib",
     "IPython",
     "jupyter",
@@ -404,9 +401,18 @@ a = Analysis(
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
-    # The offline Whisper readiness probe reads the installed alias table as
-    # source, without importing the native engine on a settings poll.
-    module_collection_mode={"faster_whisper.utils": "pyz+py"},
+    # - faster_whisper.utils: offline Whisper readiness probe reads the alias
+    #   table as source without importing the native engine on a settings poll.
+    # - LGPLv3 § 4(d) / LGPLv2.1 § 6: unpack LGPL Python libraries as loose
+    #   replaceable .py files outside PYZ so users can modify and relink them.
+    module_collection_mode={
+        "faster_whisper.utils": "pyz+py",
+        "telegram": "py",
+        "num2words": "py",
+        "pystray": "py",
+        "pynput": "py",
+        "Xlib": "py",
+    },
     noarchive=False,
 )
 

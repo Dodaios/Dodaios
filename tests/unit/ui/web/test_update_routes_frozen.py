@@ -159,6 +159,30 @@ def test_status_same_version_offers_nothing(
     assert body["notes"] is None
 
 
+def test_status_auto_check_disabled_skips_github_on_frozen(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    _patch_frozen(monkeypatch, running="1.5.3")
+    _forbid_git(monkeypatch)
+    monkeypatch.setattr(
+        "dodaios.core.config.load_config",
+        lambda: SimpleNamespace(ui=SimpleNamespace(auto_check_updates=False)),
+    )
+
+    async def _never() -> dict[str, Any] | None:
+        raise AssertionError("must not call GitHub when auto_check_updates is False")
+
+    monkeypatch.setattr(u, "_fetch_latest_release", _never)
+    body = client.get("/api/update/status").json()
+    assert body["kind"] == "frozen"
+    assert body["managed"] is True
+    assert body["update_available"] is False
+    assert body["latest"] is None
+    assert body["auto_check_disabled"] is True
+
+
 def test_status_without_an_installer_asset_offers_nothing(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

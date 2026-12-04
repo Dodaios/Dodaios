@@ -144,7 +144,9 @@ def test_clients_route_reports_installability(connect_app: FastAPI) -> None:
 
 def test_snippet_route_returns_pasteable_config(connect_app: FastAPI) -> None:
     with TestClient(connect_app) as client:
-        body = client.get("/api/agent-mcp/snippet", params={"client": "claude-desktop"}).json()
+        resp = client.get("/api/agent-mcp/snippet", params={"client": "claude-desktop"})
+        assert resp.headers.get("cache-control") == "no-store"
+        body = resp.json()
         parsed = json.loads(body["snippet"])
         assert list(parsed["mcpServers"]) == ["dodaios-agents"]
 
@@ -261,10 +263,12 @@ def test_pair_returns_a_finished_config_with_its_own_credential(
     connect_app: FastAPI, token_store
 ) -> None:
     with TestClient(connect_app) as client:
-        body = client.post(
+        resp = client.post(
             "/api/agent-mcp/pair",
             json={"name": "Claude Desktop - MacBook", "scope": "work", "client": "claude-desktop"},
-        ).json()
+        )
+        assert resp.headers.get("cache-control") == "no-store"
+        body = resp.json()
 
     assert body["secret_shown_once"] is True
     secret = body["secret"]

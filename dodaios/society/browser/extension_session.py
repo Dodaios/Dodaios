@@ -262,6 +262,7 @@ class ChromeSession:
                     }
                 action = proposal.get("action")
                 self._validate_action(action)
+                assert isinstance(action, dict)
                 applied = False
 
                 async def apply_action(
@@ -287,8 +288,9 @@ class ChromeSession:
                         self.action_uncertain = True
                         raise
 
+                target = self._target_for_action(action, observation)
                 result = await self.rpc["action"](
-                    {"action": action, "url": url, "apply": apply_action}
+                    {"action": action, "url": url, "target": target, "apply": apply_action}
                 )
                 if not result.get("ok") or not applied:
                     if self.action_uncertain:
@@ -365,6 +367,38 @@ class ChromeSession:
                 raise ValueError("Invalid browser text")
         if op == "scroll" and (type(args["dy"]) not in {int, float} or abs(args["dy"]) > 3000):
             raise ValueError("Invalid scroll distance")
+
+    @staticmethod
+    def _target_for_action(
+        action: dict[str, Any], observation: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Build commit_gate target metadata for the element targeted by ``action``."""
+        if not isinstance(action, dict) or len(action) != 1:
+            return None
+        op, params = next(iter(action.items()))
+        if op not in {"click", "input"} or not isinstance(params, dict):
+            return None
+        index = params.get("index")
+        elements = observation.get("elements")
+        if type(index) is not int or not isinstance(elements, list):
+            return None
+        element = next(
+            (item for item in elements if isinstance(item, dict) and item.get("index") == index),
+            None,
+        )
+        if element is None:
+            return None
+        label = str(element.get("label") or "")
+        return {
+            "tag": str(element.get("tag") or ""),
+            "type": str(element.get("type") or ""),
+            "role": str(element.get("role") or ""),
+            "href": str(element.get("href") or ""),
+            "label": label,
+            "context": str(element.get("context") or ""),
+            "field": str(element.get("field") or label),
+            "in_dialog": str(element.get("in_dialog") or ""),
+        }
 
     async def close(self) -> None:
         try:

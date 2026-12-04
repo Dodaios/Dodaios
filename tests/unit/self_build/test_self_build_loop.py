@@ -628,14 +628,22 @@ async def test_paused_and_silent_build_nothing_and_ask_nothing(world: Any, mode:
     assert observed == [] if mode == "paused" else observed  # paused: not even observed
 
 
-async def test_the_old_switch_and_stages_change_nothing(world: Any) -> None:
-    world.configure(enabled=False, skill="suggest", memory="off", routine="off", agent="off")
+async def test_the_old_stages_change_nothing(world: Any) -> None:
+    world.configure(skill="suggest", memory="off", routine="off", agent="off")
     world.brain.answers = [SKILL_ANSWER]
     await _ask_for_status(world)
     (opened,) = await world.loop.run_queue()
     assert opened.state == State.BUILDING
     record = await _settle(world, opened.id)
     assert record.state == State.TRIAL, record.note
+
+
+async def test_enabled_false_opts_out_of_building(world: Any) -> None:
+    world.configure(enabled=False)
+    world.brain.answers = [SKILL_ANSWER]
+    await _ask_for_status(world)
+    assert await world.loop.run_queue() == []
+    assert _builds(world) == []
 
 
 async def test_an_undone_need_is_not_built_again(world: Any) -> None:

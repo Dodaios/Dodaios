@@ -220,7 +220,7 @@ def test_proc_table_names_the_clients_uid() -> None:
 
 
 @pytest.mark.skipif(
-    not (sys.platform == "win32" or sys.platform.startswith("linux")),
+    not (sys.platform in ("win32", "darwin") or sys.platform.startswith("linux")),
     reason="no peer lookup on this platform",
 )
 def test_live_lookup_recognises_this_process_as_the_same_user() -> None:
@@ -242,3 +242,60 @@ def test_live_lookup_recognises_this_process_as_the_same_user() -> None:
     finally:
         client.close()
         server.close()
+
+
+def test_lsof_parser_matches_client_direction_and_not_server_socket() -> None:
+    sample = (
+        "p900\n"
+        "u501\n"
+        "f5\n"
+        "n127.0.0.1:47821->127.0.0.1:50000\n"
+        "p901\n"
+        "u502\n"
+        "f7\n"
+        "n127.0.0.1:50000->127.0.0.1:47821\n"
+    )
+    assert (
+        peer_owner._uid_from_lsof_output(sample, "127.0.0.1", 50000, "127.0.0.1", 47821) == 502
+    )
+    assert (
+        peer_owner._uid_from_lsof_output(sample, "127.0.0.1", 50001, "127.0.0.1", 47821) is None
+    )
+
+
+def test_lsof_parser_handles_ipv6_endpoints() -> None:
+    sample = "p902\nu503\nn[::1]:50000->[::1]:47821\n"
+    assert peer_owner._uid_from_lsof_output(sample, "::1", 50000, "::1", 47821) == 503
+
+
+@pytest.mark.parametrize(
+    ("peer_uid", "expected"),
+    [(501, "same"), (0, "system"), (502, "other")],
+)
+def test_macos_owner_classifies_uids_and_rejects_other(
+    monkeypatch: pytest.MonkeyPatch, peer_uid: int, expected: peer_owner.Verdict
+) -> None:
+    import subprocess
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(peer_owner.os, "geteuid", lambda: 501, raising=False)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: SimpleNamespace(
+            returncode=0,
+            stdout=f"p123\nu{peer_uid}\nn127.0.0.1:50000->127.0.0.1:47821\n",
+            stderr="",
+        ),
+    )
+    assert peer_owner._macos_owner("127.0.0.1", 50000, "127.0.0.1", 47821) == expected
+
+
+def test_macos_owner_fails_closed_when_lsof_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    def boom(*_a: object, **_kw: object) -> object:
+        raise OSError("lsof unavailable")
+
+    monkeypatch.setattr(subprocess, "run", boom)
+    assert peer_owner._macos_owner("127.0.0.1", 50000, "127.0.0.1", 47821) == "unknown"

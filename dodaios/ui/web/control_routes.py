@@ -24,6 +24,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from dodaios.core import config as cfg_mod
@@ -452,12 +453,15 @@ async def delete_secret_value(key: str, request: Request) -> dict[str, Any]:
 
 
 @router.get("/api-key", dependencies=[Depends(require_control_key_or_session)])
-def get_api_key(request: Request) -> dict[str, Any]:
+def get_api_key(request: Request) -> JSONResponse:
     key = control_key.get_control_key()
     # Audit every reveal without logging either credential.
     client = getattr(request, "client", None)
     log.info("control: API key revealed to %s", getattr(client, "host", "unknown"))
-    return {"key": key, "masked": control_key.mask_control_key(key)}
+    return JSONResponse(
+        {"key": key, "masked": control_key.mask_control_key(key)},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post(
@@ -465,7 +469,7 @@ def get_api_key(request: Request) -> dict[str, Any]:
     dependencies=[Depends(require_control_key_or_session)],
     openapi_extra={"x-jarvis-dangerous": True},
 )
-def rotate_api_key(body: RotateBody) -> dict[str, Any]:
+def rotate_api_key(body: RotateBody) -> JSONResponse:
     if not body.confirm:
         raise HTTPException(
             status_code=400,
@@ -476,7 +480,10 @@ def rotate_api_key(body: RotateBody) -> dict[str, Any]:
     except RuntimeError as exc:
         # Both stores rejected the new key — the old one is still active.
         raise HTTPException(status_code=500, detail=str(exc)) from exc
-    return {"ok": True, "key": key, "masked": control_key.mask_control_key(key)}
+    return JSONResponse(
+        {"ok": True, "key": key, "masked": control_key.mask_control_key(key)},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.put(

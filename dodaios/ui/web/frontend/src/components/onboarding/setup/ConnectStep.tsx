@@ -574,6 +574,9 @@ export function ConnectStep({ onConnectedChange }: { onConnectedChange: (any: bo
           <Lock aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />
           {t("first_run.connect.key_security")}
         </p>
+        <p className="text-micro text-muted-foreground/80" data-testid="trademark-notice">
+          {t("apikeys_view.trademark_notice")}
+        </p>
       </div>
     </div>
   );

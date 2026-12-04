@@ -40,7 +40,7 @@
       "key_partial": "Einige Teile wurden nicht umgestellt ({parts}). Du kannst das später auf der Seite API-Schlüssel beheben.",
       "live_ready": "Live-Sprache ist an: Sprich, und {name} antwortet sofort.",
       "live_missing": "Im Schritt „Stimme“ wählst du einen Anbieter für Anrufe.",
-      "key_security": "Abos kosten einen festen Monatspreis. Schlüssel landen im Schlüsselbund deines Systems und gehen nur an den Anbieter, den du gewählt hast.",
+      "key_security": "Abrechnung und Nutzungsgrenzen von Abos richten sich nach den Bedingungen deines Anbieters. Schlüssel werden nach Möglichkeit im Schlüsselbund deines Systems (sonst in einer geschützten lokalen Datei) gespeichert und nur an den gewählten Anbieter gesendet.",
       "nothing_yet": "Noch nichts verbunden. Ohne Abo oder Schlüssel bleiben Chat und Sprache aus. Du kannst später auf der Seite API-Schlüssel etwas verbinden.",
       "later": "Erst mal überspringen"
     },
@@ -86,7 +86,7 @@
         "chat": "Hi, ich bin {pet}! Ich zeig dir alles. Das ist dein Chat mit {name}. Schreib hier einfach rein: eine Frage, eine Aufgabe, eine Datei zum Anschauen. Du wählst nie selbst ein Werkzeug oder Modell; {name} entscheidet, was gebraucht wird.",
         "voice": "Lieber reden? Das ist der Sprach-Chat. Klick auf die Leiste, sag dein Weckwort oder drück dein Anruf-Tastenkürzel und sprich einfach los. Die Welle zeigt, wer gerade spricht.",
         "ide": "Die Agentic IDE lässt Coding-Agents wie Claude Code und Codex in echten Terminals an deinen eigenen Projekten arbeiten. Schreib ihnen direkt, oder lass {name} sie per Stimme steuern.",
-        "plugins": "Plugins verbinden {name} mit den Apps, die du nutzt: Mail, Kalender, Notizen, Smart Home und mehr. Jedes wird zu einem neuen Werkzeug, und alles, was etwas sendet oder ändert, fragt dich vorher.",
+        "plugins": "Plugins verbinden {name} mit den Apps, die du nutzt: Mail, Kalender, Notizen, Smart Home und mehr. Jedes wird zu einem neuen Werkzeug, und ob eine Aktion vorher fragt, richtet sich nach deinem gewählten Berechtigungsmodus.",
         "wake": "Dein Weckwort findest du hier in den Einstellungen. Sag „Hey {name}“, und {name} hört zu. Ändere das Wort, wähle seine Sprache oder teste es jederzeit.",
         "done": "Das war der Rundgang! Sprich mit {name}, wann immer du willst, und wenn du mal nicht weiterweißt, frag einfach. Unter Einstellungen → App startest du diese Einführung erneut."
       }
@@ -137,7 +137,7 @@
       },
       "other_label": "Etwas anderes",
       "other_placeholder": "Etwas anderes…",
-      "ask_accounts": "Welche Konten soll ich verbinden? Alles, was etwas sendet oder ändert, fragt dich vorher.",
+      "ask_accounts": "Welche Konten soll ich verbinden? Aktionen richten sich nach deinem gewählten Berechtigungsmodus, und riskante Aktionen fragen nach deiner Freigabe.",
       "accounts_none": "Gerade gibt es keine Konten zum Verbinden.",
       "accounts_later": "Weitere kannst du jederzeit unter Plugins verbinden.",
       "account_connect": "Verbinden",

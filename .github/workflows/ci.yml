@@ -336,7 +336,7 @@ jobs:
           with: typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging jsonschema
       - name: Run every static gate
         env:
-          PRIVACY_PRIVATE_EMAILS: ${{ vars.PRIVACY_PRIVATE_EMAILS }}
+          PRIVACY_PRIVATE_EMAIL_HASHES: ${{ vars.PRIVACY_PRIVATE_EMAIL_HASHES }}
           BASE: ${{ needs.detect.outputs.base }}
           PR_MODE: ${{ needs.detect.outputs.pr_mode }}
         run: |
@@ -418,6 +418,7 @@ jobs:
       - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
         with:
           fail-on-severity: high
+          deny-licenses: GPL-2.0, GPL-3.0, AGPL-3.0, SSPL-1.0, BUSL-1.1, CC-BY-NC-4.0
 
   # Third-party websites the app parses (ollama.com's model library) change
   # without notice. Those live checks are opt-in (JARVIS_LIVE_NETWORK_TESTS)

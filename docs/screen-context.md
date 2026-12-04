@@ -366,9 +366,14 @@ Five layers, in the order they run:
    explicit-intent path *only*; there is no configuration in which a capture
    happens without a matching utterance.
 2. **App denylist.** If the target window's app or title matches a denylist
-   entry (default entries cover password managers, banking, and private-browsing
-   windows by title pattern), **no capture is taken at all**. Not captured and
-   redacted — not captured. The user is told which rule blocked it.
+   entry, **no capture is taken at all**. Not captured and redacted — not
+   captured. The user is told which rule blocked it. Shipped defaults
+   (`DEFAULT_SCREEN_CONTEXT_DENYLIST` in `dodaios/core/config.py`) cover common
+   password managers (`1Password`, `Bitwarden`, `KeePass`, `KeePassXC`,
+   `LastPass`, `Dashlane`, `Keychain Access`) and private-browsing window titles
+   (`InPrivate`, `Incognito`, `Private Browsing`, and localized equivalents);
+   users can add additional app names or title patterns (such as banking apps)
+   via `[screen_context].denylist` or `dodaios api screen-context put-settings`.
 3. **Region redaction.** Accessibility nodes marked `is_password`, plus nodes
    whose text matches a sensitive pattern, have their bounds filled with opaque
    black in the image before it leaves the process.

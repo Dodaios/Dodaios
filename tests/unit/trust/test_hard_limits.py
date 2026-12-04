@@ -108,6 +108,54 @@ def test_an_mcp_prefix_never_hides_a_tool() -> None:
     assert hard_limit_for("mcp__dodaios__gmail", {"action": "delete_message"}) == "permanent_delete"
 
 
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("outlook/send_mail", {}),
+        ("teams/send_message", {}),
+        ("x/create_post", {}),
+        ("linkedin/create_post", {}),
+        ("meta/create_post", {}),
+        ("meta/publish_instagram_container", {}),
+        ("mcp__dodaios__outlook/send_mail", {}),
+        ("agentmail", {"action": "send_message", "to": "ada@example.com"}),
+        ("call-contact", {"name": "Christoph"}),
+        ("call_contact", {"name": "Laura"}),
+    ],
+)
+def test_prefixed_social_graph_agentmail_and_call_contact_are_outbound(
+    tool: str, args: dict
+) -> None:
+    assert is_outbound(tool, args)
+
+
+def test_microsoft_graph_nested_recipients_and_call_contact_are_extracted() -> None:
+    graph_args = {
+        "body": {
+            "message": {
+                "subject": "Quarterly update",
+                "toRecipients": [
+                    {"emailAddress": {"address": "alice@example.com"}},
+                    {"emailAddress": {"address": "bob@example.com"}},
+                ],
+                "ccRecipients": [{"emailAddress": {"address": "carol@example.com"}}],
+            }
+        }
+    }
+    assert recipients_of("outlook/send_mail", graph_args) == [
+        "alice@example.com",
+        "bob@example.com",
+        "carol@example.com",
+    ]
+    assert hard_limit_for("outlook/send_mail", graph_args, recipients_known=UNKNOWN) == (
+        "new_recipient"
+    )
+    assert recipients_of("call-contact", {"name": "Christoph"}) == ["Christoph"]
+    assert hard_limit_for("call-contact", {"name": "Christoph"}, recipients_known=UNKNOWN) == (
+        "new_recipient"
+    )
+
+
 def test_the_limit_names_are_stable() -> None:
     assert HARD_LIMITS == ("money", "credentials", "permanent_delete", "new_recipient")
     assert NO_RULE_LIMITS == {"money", "credentials", "permanent_delete"}

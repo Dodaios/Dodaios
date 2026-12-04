@@ -342,3 +342,18 @@ async def test_verify_caps_a_hung_stt_call(monkeypatch) -> None:
         f"wake-verify blocked {elapsed:.2f}s — the timeout cap did not fire"
     )
     assert stt.calls >= 1
+
+
+async def test_verify_does_not_log_raw_ambient_speech(caplog) -> None:
+    ambient_room_speech = "private salary negotiation in the next room"
+    stt = _FakeSTT(ambient_room_speech)
+
+    with caplog.at_level("INFO", logger="jarvis.wake.verifier"):
+        matched, _ = await verify_wake_with_stt(stt, PCM_2S_16K, matcher=_JARVIS)
+
+    assert matched is False
+    assert ambient_room_speech not in caplog.text
+    assert "salary" not in caplog.text
+    assert f"chars={len(ambient_room_speech)}" in caplog.text
+    assert "matched=False" in caplog.text
+

@@ -27,6 +27,7 @@ from datetime import date
 from typing import Any, Final
 
 from dodaios.memory.vault import lessons
+from dodaios.memory.vault.legacy_import import is_sensitive_text
 from dodaios.memory.vault.models import KINDS, Memory
 from dodaios.memory.vault.store import MemoryVault
 from dodaios.memory.vault.store import _secret_check as _secret
@@ -162,6 +163,37 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").casefold()).strip(" \"'“”„.,!?")
 
 
+def _resolve_sensitivity(item: dict[str, Any], text: str, evidence: str) -> str:
+    """Normalise sensitivity and enforce the Art. 9 GDPR guard programmatically."""
+    sensitivity = str(item.get("sensitivity") or "normal").strip().lower()
+    if sensitivity not in ("normal", "sensitive"):
+        sensitivity = "normal"
+    if sensitivity != "sensitive" and (is_sensitive_text(text) or is_sensitive_text(evidence)):
+        sensitivity = "sensitive"
+    return sensitivity
+
+
+def _parse_valid_to(item: dict[str, Any]) -> str | None:
+    """Parse an optional ``valid_to`` ISO date/timestamp."""
+    valid_to = str(item.get("valid_to") or "").strip() or None
+    if valid_to is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}(T.*)?", valid_to):
+        return None
+    if valid_to is not None and len(valid_to) == 10:
+        valid_to += "T23:59:59+00:00"
+    return valid_to
+
+
+def _parse_note_and_trigger(item: dict[str, Any]) -> tuple[str, str]:
+    """Validate optional lesson note type and scrubbed trigger text."""
+    note = str(item.get("note") or "").strip().lower()
+    if note not in lessons.NOTES:
+        note = ""
+    trigger = " ".join(str(item.get("trigger") or "").split())[: lessons.MAX_TRIGGER_CHARS]
+    if trigger and (_secret(trigger) or _hidden(trigger)):
+        trigger = ""
+    return note, trigger
+
+
 def validate(
     raw: list[dict[str, Any]],
     *,
@@ -203,21 +235,10 @@ def validate(
         elif op != "invalidate":
             rejected.append(f"unknown op {op!r}")
             continue
-        sensitivity = str(item.get("sensitivity") or "normal").strip().lower()
-        if sensitivity not in ("normal", "sensitive"):
-            sensitivity = "normal"
-        valid_to = str(item.get("valid_to") or "").strip() or None
-        if valid_to is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}(T.*)?", valid_to):
-            valid_to = None
-        if valid_to is not None and len(valid_to) == 10:
-            valid_to += "T23:59:59+00:00"
+        sensitivity = _resolve_sensitivity(item, text, evidence)
+        valid_to = _parse_valid_to(item)
         due_at = _iso_date(str(item.get("due") or "").strip())
-        note = str(item.get("note") or "").strip().lower()
-        if note not in lessons.NOTES:
-            note = ""
-        trigger = " ".join(str(item.get("trigger") or "").split())[: lessons.MAX_TRIGGER_CHARS]
-        if trigger and (_secret(trigger) or _hidden(trigger)):
-            trigger = ""
+        note, trigger = _parse_note_and_trigger(item)
         if note and op == "add":
             kind = "procedural"
         # Only a standing rule may pin itself into every conversation; a how-to
@@ -272,6 +293,23 @@ def anchor_for(evidence: str, anchors: list[dict[str, Any]]) -> dict[str, Any]:
     return {}
 
 
+def _build_op_source(
+    vault: MemoryVault, op: Op, source: dict[str, Any], where: dict[str, Any]
+) -> dict[str, Any]:
+    """Assemble provenance metadata for a memory write, preserving prior note/trigger on updates."""
+    src = {**source, **where, "evidence": op.evidence}
+    note, trigger = op.note, op.trigger
+    if op.op == "update" and not note:
+        prior = vault.get(op.memory_id)
+        note = lessons.note_of(prior) if prior is not None else ""
+        trigger = trigger or str(prior.source.get("trigger") or "") if prior else trigger
+    if note:
+        src["note"] = note
+    if trigger:
+        src["trigger"] = trigger
+    return src
+
+
 def apply(
     vault: MemoryVault,
     ops: list[Op],
@@ -292,16 +330,7 @@ def apply(
     written = 0
     for op in ops:
         where = anchor_for(op.evidence, anchors or [])
-        src = {**source, **where, "evidence": op.evidence}
-        note, trigger = op.note, op.trigger
-        if op.op == "update" and not note:
-            prior = vault.get(op.memory_id)
-            note = lessons.note_of(prior) if prior is not None else ""
-            trigger = trigger or str(prior.source.get("trigger") or "") if prior else trigger
-        if note:
-            src["note"] = note
-        if trigger:
-            src["trigger"] = trigger
+        src = _build_op_source(vault, op, source, where)
         # What the conversation notice needs to jump to the message.
         link = {k: where[k] for k in ("session_id", "turn_id", "message_seq") if k in where} | {
             "evidence": op.evidence
@@ -340,6 +369,7 @@ def apply(
                     entities=op.entities or None,
                     origin="inferred",
                     source=src,
+                    sensitivity="sensitive" if op.sensitivity == "sensitive" else None,
                     valid_to=op.valid_to,
                     due_at=op.due_at,
                 )

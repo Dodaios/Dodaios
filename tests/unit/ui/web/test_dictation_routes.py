@@ -160,7 +160,7 @@ def test_settings_report_every_persisted_key(client: TestClient) -> None:
     missing = [k for k in DICTATION_SETTING_KEYS if k not in body["settings"]]
     assert missing == []
     assert body["settings"]["language"] == "auto"
-    assert body["settings"]["keep_failed_audio"] is True
+    assert body["settings"]["keep_failed_audio"] is False
     assert body["settings"]["audio_retention_days"] == 7
     assert body["settings"]["audio_max_files"] == 20
 

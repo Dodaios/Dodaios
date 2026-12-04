@@ -10,8 +10,11 @@ a provider card connects to** — nominative use — and never to imply that the
 owner endorses, sponsors or is affiliated with this project. If you own a mark
 listed here and want it removed, open an issue and it will be taken out.
 
-> A CC0 or MIT licence on an SVG settles the **copyright in the drawing**. It
-> does not grant **trademark** rights, and no entry below claims otherwise.
+> Icon indexes such as `lobehub/lobe-icons`, `simple-icons`, and `svgl` license
+> their **repository code or index** under MIT or CC0, which does **not** grant
+> **trademark** rights or transfer third-party artwork rights. Every mark below
+> belongs to its respective owner and is used solely for nominative
+> identification, with no endorsement, sponsorship, or affiliation implied.
 
 ## How a card picks a mark
 
@@ -71,7 +74,7 @@ Two render paths, chosen per file and recorded in the table:
 | nvidia | lobehub/lobe-icons `nvidia-color.svg` | MIT | colour | 2026-08-23 |
 | ollama | lobehub/lobe-icons `ollama.svg` | MIT | mono | 2026-08-23 |
 | openai | lobehub/lobe-icons `openai.svg` (also Codex cards) | MIT | mono | 2026-08-23 |
-| opencode | simple-icons 16.30.0 `icons/opencode.svg` (byte-for-byte, same file as `../agents/opencode.svg`) | CC0-1.0 | mono | 2026-11-09 |
+| opencode | OpenCode mark (Anomaly Innovations / SST, MIT), sourced via simple-icons 16.30.0 `icons/opencode.svg` (byte-for-byte) | MIT (OpenCode / Anomaly Innovations / SST); nominative use | mono | 2026-11-09 |
 | openclaw | lobehub/lobe-icons 1.95.1 `openclaw-color.svg` (OpenClaw agent runtime) | MIT | colour | 2026-10-06 |
 | openrouter | lobehub/lobe-icons `openrouter.svg` | MIT | mono | 2026-08-23 |
 | oracle | simple-icons `oracle.svg` (Computers section, provider gallery) | CC0-1.0 | mono | 2026-09-28 |

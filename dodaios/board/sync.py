@@ -18,12 +18,13 @@ Security requirements:
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
-import platform
 import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -180,6 +181,63 @@ def _read_latest_bio_text(db_path: Path) -> str | None:
     return row["text"] if row is not None else None
 
 
+_LOOPBACK_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _is_loopback_host(hostname: str) -> bool:
+    host = hostname.lower()
+    if host in _LOOPBACK_HOSTNAMES:
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        log.debug("board sync: host %r is not an IP literal; skipping loopback IP check", host)
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return addr.is_loopback
+
+
+def validate_backend_url(backend_url: str) -> str:
+    """Validate federation backend URL: require ``https://`` for non-loopback hosts.
+
+    ``http://`` remains allowed only for loopback addresses (``localhost``,
+    ``127.0.0.1``, ``::1``) so local development and test setups continue to work.
+    """
+    cleaned = backend_url.strip().rstrip("/")
+    try:
+        parsed = urlsplit(cleaned)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("invalid backend_url") from exc
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or (port is not None and not 0 < port <= 65535)
+    ):
+        raise ValueError("backend_url must be a valid http(s) URL without credentials")
+    try:
+        addr = ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        log.debug(
+            "board sync: backend_url host %r is not an IP literal; skipping IP-range check",
+            parsed.hostname,
+        )
+        addr = None
+    if addr is not None:
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
+        if addr.is_link_local or addr.is_unspecified or addr.is_multicast:
+            raise ValueError("backend_url must not target a link-local or unspecified address")
+    if parsed.scheme == "http" and not _is_loopback_host(parsed.hostname):
+        raise ValueError("backend_url must use https:// for non-loopback hosts")
+    return cleaned
+
+
 # ----------------------------------------------------------------------
 # SyncClient
 # ----------------------------------------------------------------------
@@ -203,11 +261,11 @@ class SyncClient:
         secrets: SecretsBackend | None = None,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
-        self._url = backend_url.rstrip("/")
+        self._url = validate_backend_url(backend_url)
         self._aggregator = aggregator
         self._board_db_path = Path(board_db_path)
         self._interval_s = max(10, int(sync_interval_s))
-        self._display_name = display_name or platform.node()
+        self._display_name = (display_name or "").strip() or "Dodaios User"
         self._secrets = secrets if secrets is not None else _KeyringBackend()
         self._http = http_client
         self._owns_http = http_client is None

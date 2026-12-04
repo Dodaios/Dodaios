@@ -141,3 +141,38 @@ def test_explicit_cors_origin_is_the_only_browser_origin(tmp_path, monkeypatch):
         assert r.status_code == 201
         assert c.post("/api/conductor/jobs", json=SHELL_JOB,
                       headers={"Origin": "http://localhost:5174", **AUTH}).status_code == 403
+
+
+def test_webhook_bypass_requires_post_and_single_segment(client):
+    # GET on hooks prefix must NOT bypass host/bearer auth.
+    assert client.get(
+        "/api/conductor/hooks/" + "u" * 40,
+        headers={"Host": "hooks.example.org"},
+    ).status_code == 400
+    assert client.get("/api/conductor/hooks/" + "u" * 40).status_code == 401
+    # Empty token or multi-segment path must NOT bypass auth.
+    assert client.post("/api/conductor/hooks/", json={}).status_code == 401
+    assert client.post(
+        "/api/conductor/hooks/seg1/seg2",
+        json={},
+        headers={"Host": "hooks.example.org"},
+    ).status_code == 400
+
+
+def test_delete_run_endpoint_requires_auth_and_deletes_run(client):
+    created = client.post("/api/conductor/jobs", json=SHELL_JOB, headers=AUTH)
+    assert created.status_code == 201
+    run_resp = client.post(
+        f"/api/conductor/jobs/{created.json()['id']}/run", json={}, headers=AUTH,
+    )
+    assert run_resp.status_code == 200
+    run_id = run_resp.json()["run_id"]
+
+    # Unauthenticated delete is refused.
+    assert client.delete(f"/api/conductor/runs/{run_id}").status_code == 401
+    # Authenticated delete succeeds and removes the run.
+    deleted = client.delete(f"/api/conductor/runs/{run_id}", headers=AUTH)
+    assert deleted.status_code == 200
+    assert deleted.json() == {"ok": True, "id": run_id}
+    assert client.get(f"/api/conductor/runs/{run_id}", headers=AUTH).status_code == 404
+    assert client.delete(f"/api/conductor/runs/{run_id}", headers=AUTH).status_code == 404

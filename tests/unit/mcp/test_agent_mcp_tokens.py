@@ -185,3 +185,14 @@ def test_looks_like_token_separates_credentials(store: tk.TokenStore) -> None:
     assert tk.looks_like_token(secret) is True
     assert tk.looks_like_token("a-plain-control-key") is False
     assert tk.looks_like_token(None) is False
+
+
+def test_token_store_writes_owner_only_permissions_on_posix(store: tk.TokenStore) -> None:
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("POSIX file mode check")
+    store.issue(name="PermCheck")
+    mode = stat.S_IMODE(store.path.stat().st_mode)
+    assert mode == 0o600

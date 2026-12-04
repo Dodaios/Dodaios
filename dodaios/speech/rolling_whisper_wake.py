@@ -497,13 +497,13 @@ class RollingWhisperWake:
         ).strip()
         if unbiased and STT_HALLUCINATION_RE.search(unbiased) is None:
             log.info(
-                "echo-confirm: unprimed ear heard %r — genuine wake", unbiased[:60]
+                "echo-confirm: unprimed ear confirmed speech (chars=%d) — genuine wake",
+                len(unbiased),
             )
             return False
         log.info(
-            "echo-confirm: SUPPRESSED prompt echo — biased transcript was "
-            "exactly the phrase but the unprimed ear heard %r",
-            unbiased[:60],
+            "echo-confirm: SUPPRESSED prompt echo — unprimed ear chars=%d",
+            len(unbiased),
         )
         return True
 
@@ -558,7 +558,7 @@ class RollingWhisperWake:
                         dbfs = 20.0 * np.log10(max(self._max_rms, 1e-12))
                         log.info(
                             "💓 wake-heartbeat: chunks=%d bytes=%dKB "
-                            "max-rms=%.4f (%.1f dBFS) last-transcript=%r | "
+                            "max-rms=%.4f (%.1f dBFS) last-transcript-chars=%d | "
                             "windows=%d gated[rms=%d peak=%d] transcribed=%d "
                             "rejected[unreliable=%d no_match=%d] matched=%d "
                             "(conf_floor=%.2f peak_gate=%.3f noise_floor=%.4f)",
@@ -566,7 +566,7 @@ class RollingWhisperWake:
                             self._total_bytes // 1024,
                             self._max_rms,
                             dbfs,
-                            self._last_transcript[:80],
+                            len(self._last_transcript),
                             self._stat_windows_polled,
                             self._stat_gated_rms,
                             self._stat_gated_peak,
@@ -914,7 +914,7 @@ class RollingWhisperWake:
 
                 if not text:
                     self._stat_empty += 1
-                    log.info("rolling-whisper: rms=%.4f text=<empty>", rms)
+                    log.info("rolling-whisper: rms=%.4f chars=0", rms)
                     continue
 
                 if not _reliable_wake_transcript(
@@ -925,16 +925,16 @@ class RollingWhisperWake:
                     self._stat_rejected_unreliable += 1
                     log.info(
                         "rolling-whisper: rejected unreliable wake transcript "
-                        "rms=%.4f confidence=%.3f (floor %.2f) no_speech=%r text=%r",
+                        "rms=%.4f confidence=%.3f (floor %.2f) no_speech=%r chars=%d",
                         rms,
                         float(getattr(transcript, "confidence", 0.0) or 0.0),
                         self._min_wake_confidence,
                         _segment_no_speech_probs(transcript),
-                        text,
+                        len(text),
                     )
                     continue
 
-                log.info("rolling-whisper: rms=%.4f text=%r", rms, text)
+                log.info("rolling-whisper: rms=%.4f chars=%d", rms, len(text))
                 # Cross-snapshot prefix join: a short spoken phrase can still
                 # straddle two windows (one snapshot ends with "Hey", the next
                 # starts with the name). The strict full-phrase matcher
@@ -967,25 +967,23 @@ class RollingWhisperWake:
                     if match_gate > 0.0 and rms < match_gate:
                         self._stat_suppressed_silence += 1
                         log.info(
-                            "rolling-whisper: SUPPRESSED near-silent match %r in "
-                            "%r (rms=%.4f < %.4f) — bias-prompt hallucination on "
-                            "silence, not a spoken wake",
-                            m.group(0), joined, rms, match_gate,
+                            "rolling-whisper: SUPPRESSED near-silent match "
+                            "(rms=%.4f < %.4f, matched=False, chars=%d) — "
+                            "bias-prompt hallucination on silence, not a spoken wake",
+                            rms, match_gate, len(joined),
                         )
                         continue
                     # Bias-echo gate: a candidate whose transcript is EXACTLY
                     # the primed phrase may be the initial_prompt echoing on
                     # noise (ghost activations, live 2026-07-02). One unbiased
                     # second pass over the same window separates the two.
-                    if await self._is_prompt_echo(
-                        m, text, pcm_bytes, window_rms=rms
-                    ):
+                    if await self._is_prompt_echo(m, text, pcm_bytes, window_rms=rms):
                         self._stat_suppressed_echo += 1
                         continue
                     self._stat_matched += 1
                     last_trigger_t = now
                     log.info(
-                        "rolling-whisper: WAKE matched %r in %r", m.group(0), joined
+                        "rolling-whisper: WAKE matched=True rms=%.4f chars=%d", rms, len(joined)
                     )
                     yield m.group(0)
                 else:

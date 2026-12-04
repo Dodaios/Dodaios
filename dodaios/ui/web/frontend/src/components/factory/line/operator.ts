@@ -1,53 +1,25 @@
 import {
   CanvasTexture, Color, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, RingGeometry, SRGBColorSpace, Sprite, SpriteMaterial,
-  type Texture,
 } from "three";
 
-import { agentLogoAsset } from "@/components/agentic/AgentMark";
 import { mascotSolidFor } from "@/components/agentic/sidePanel/sim/mascotGeometry";
 import { mascotSpecFor } from "@/components/agentic/sidePanel/sim/mascotSpecs";
 
 import type { OrderState } from "../data/orders";
 
 /**
- * An order's operator: its coding agent, as that agent's own mark given
- * depth. It stands at the machine its piece is at and hops along the walkway
- * when the piece moves on. No arms and no rig: who it is must be readable at
- * a glance, and that is the mark's job.
+ * An order's operator: a first-party geometric totem for its coding agent.
+ * It stands at the machine its piece is at and hops along the walkway when
+ * the piece moves on, with a floating tag identifying the agent by name.
  *
- * The figure is the one the Agents board already draws (`mascotSpecs`), so an
- * agent looks the same in both places.
+ * The figure is shared with the Agents board (`mascotSpecs`), so an agent
+ * keeps a consistent silhouette and accent colour in both places.
  */
 
 const HEIGHT_M = 1.45;
 const HOP_M_PER_S = 3.4;
 const TAG_PX = { width: 512, height: 140 } as const;
 const EYE = "#1b1a19";
-
-const pictures = new Map<string, CanvasTexture>();
-
-/** A mark's file as a texture, for marks whose colour is a gradient. */
-function pictureFor(url: string, ready: (texture: Texture) => void): void {
-  const known = pictures.get(url);
-  if (known) {
-    ready(known);
-    return;
-  }
-  const image = new Image();
-  image.onload = () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 512;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    // Laid down a few pixels off in every direction first, so the sides take the edge's colour.
-    for (const [dx, dy] of [[-6, 0], [6, 0], [0, -6], [0, 6], [0, 0]]) context.drawImage(image, dx, dy, 512, 512);
-    const texture = new CanvasTexture(canvas);
-    texture.colorSpace = SRGBColorSpace;
-    pictures.set(url, texture);
-    ready(texture);
-  };
-  image.src = url;
-}
 
 export interface Operator {
   group: Group;
@@ -75,23 +47,17 @@ export function buildOperator(agent: string, hue: Color): Operator {
   const solid = mascotSolidFor(agent);
   const owned: (MeshStandardMaterial | MeshBasicMaterial | SpriteMaterial)[] = [];
   const paint = spec?.paint ?? "ink";
-  const pictured = new MeshStandardMaterial({ color: "#8f8f8f", roughness: 0.7, metalness: 0, emissive: new Color(0.12, 0.12, 0.12) });
-  owned.push(pictured);
-  if (paint === "picture") {
-    const url = agentLogoAsset(agent)?.url;
-    if (url) pictureFor(url, (texture) => { pictured.map = texture; pictured.emissiveMap = texture; pictured.needsUpdate = true; });
-  }
   for (const part of solid.parts) {
     let material: MeshStandardMaterial;
-    if (part.eye) material = new MeshStandardMaterial({ color: EYE, roughness: 0.3 });
-    else if (paint === "picture") material = pictured;
-    else {
-      // A single-colour glyph is drawn pale, the way it reads on the app's dark theme.
+    if (part.eye) {
+      material = new MeshStandardMaterial({ color: EYE, roughness: 0.3 });
+    } else {
+      // Unlisted runners render in warm neutral stone; listed totems keep their accent palette.
       const colour = paint === "flat" && part.fill ? part.fill : "#bdb6aa";
-      // A little of its own light, so the mark keeps its colour under the works' orange lamps.
+      // A little of its own light, so the figure keeps its colour under the works' orange lamps.
       material = new MeshStandardMaterial({ color: new Color(colour).multiplyScalar(0.55), roughness: 0.7, metalness: 0, emissive: new Color(colour).multiplyScalar(0.14) });
     }
-    if (material !== pictured) owned.push(material);
+    owned.push(material);
     body.add(new Mesh(part.geometry, material));
   }
   body.scale.setScalar(HEIGHT_M);

@@ -2,9 +2,9 @@
  * Which coloured glyph a file gets in the explorer, and in which colour.
  *
  * The name and extension tables are copied from @pierre/trees 1.0.0-beta.6
- * (src/builtInIcons.ts), Apache License 2.0, full text in
- * third_party/pierre-trees/LICENSE. The colour table and the agents/pnpm/video
- * rules are adapted from pingdotgg/t3code @ 31f9d83 (apps/web PierreEntryIcon.tsx,
+ * (src/builtInIcons.ts), Copyright 2025 Pierre Computer Company, Apache
+ * License 2.0, full text in third_party/pierre-trees/LICENSE. The colour table
+ * and the agents/pnpm/video rules are adapted from pingdotgg/t3code @ 31f9d83 (apps/web PierreEntryIcon.tsx,
  * pierre-icons.ts), MIT License, Copyright (c) 2026 T3 Tools Inc., full text in
  * third_party/t3code/LICENSE. Changes: Windows shell scripts, TOML and lock
  * files gained a rule.

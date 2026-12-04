@@ -30,10 +30,13 @@ never fails loudly: a hook that errors would print into the agent's pane.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import time
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 PANE_ENV = "JARVIS_PANE_ID"
 DIR_ENV = "JARVIS_PANE_SESSIONS_DIR"
@@ -47,6 +50,23 @@ PROMPT_MAX_CHARS = 4000
 
 def _safe_name(pane_id: str) -> str:
     return "".join(ch for ch in pane_id if ch.isalnum() or ch in "-_")[:80]
+
+
+def _chmod_private(path: Path) -> None:
+    if os.name != "nt":
+        os.chmod(path, 0o600)
+
+
+def _redact(text: str) -> str:
+    try:
+        from dodaios.core.redact import redact_secrets
+    except ImportError:
+        log.debug("claude_session_hook: dodaios not on sys.path; adding repo root for redaction")
+        root = str(Path(__file__).resolve().parents[2])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from dodaios.core.redact import redact_secrets
+    return redact_secrets(text)
 
 
 def record(pane_id: str, directory: Path, payload: dict) -> Path | None:
@@ -69,6 +89,7 @@ def record(pane_id: str, directory: Path, payload: dict) -> Path | None:
         ),
         encoding="utf-8",
     )
+    _chmod_private(tmp)
     os.replace(tmp, target)
     return target
 
@@ -90,16 +111,23 @@ def record_prompt(pane_id: str, directory: Path, payload: dict) -> Path | None:
             target.unlink()
     except FileNotFoundError:  # the pane's first prompt: there is no file to start over
         pass
+    clean_prompt = _redact(prompt)[:PROMPT_MAX_CHARS]
     line = json.dumps(
         {
             "at": time.time(),
-            "prompt": prompt[:PROMPT_MAX_CHARS],
+            "prompt": clean_prompt,
             "session_id": str(payload.get("session_id") or ""),
         },
         ensure_ascii=False,
     )
-    with target.open("a", encoding="utf-8", newline="\n") as handle:
-        handle.write(line + "\n")
+    if os.name != "nt":
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(line + "\n")
+        _chmod_private(target)
+    else:
+        with target.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(line + "\n")
     return target
 
 

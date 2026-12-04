@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Where the people who starred Personal Jarvis are, as points on a globe.
+ * Where the people who starred Dodaios are, as points on a globe.
  *
  * ## Why this runs at build time and not in the browser
  *
@@ -36,7 +36,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { geocode } from "./geocode.mjs";
@@ -45,8 +45,11 @@ import { geocode } from "./geocode.mjs";
 // it to the stargazer-map branch. The file itself is never committed.
 const OUT = join(fileURLToPath(new URL(".", import.meta.url)), "stargazers.json");
 
-const DEFAULT_REPO = "PersonalJarvis/PersonalJarvis";
+const DEFAULT_REPO = "Dodaios/Dodaios";
 const PAGE = 100;
+// k-anonymity floor: never emit a location marker representing fewer than
+// this many people; smaller clusters roll up to country level or are omitted.
+export const K_ANONYMITY_MIN = 3;
 
 function repoArg() {
   const i = process.argv.indexOf("--repo");
@@ -89,7 +92,7 @@ async function graphql(auth, variables) {
     headers: {
       authorization: `bearer ${auth}`,
       "content-type": "application/json",
-      "user-agent": "personal-jarvis-website-build",
+      "user-agent": "dodaios-website-build",
     },
     body: JSON.stringify({ query: QUERY, variables }),
   });
@@ -136,7 +139,7 @@ async function rest(auth, path) {
     headers: {
       authorization: `bearer ${auth}`,
       accept: "application/vnd.github+json",
-      "user-agent": "personal-jarvis-website-build",
+      "user-agent": "dodaios-website-build",
     },
   });
   if (!res.ok) {
@@ -253,6 +256,59 @@ async function collect(auth, owner, name) {
   }
 }
 
+/**
+ * Enforce a k-anonymity floor on geocoded clusters.
+ *
+ * Clusters with at least `minCount` people stay as-is. Smaller sub-country
+ * clusters roll up into a country-level bucket (using the country's centroid);
+ * any bucket still below `minCount` (including singletons with no country) is
+ * omitted so no individual stargazer can be singled out.
+ */
+export function applyKAnonymity(rawClusters, minCount = K_ANONYMITY_MIN, resolveCountry = geocode) {
+  const kept = new Map();
+  const countryRollup = new Map();
+
+  for (const cluster of rawClusters) {
+    if (cluster.count >= minCount) {
+      const key = `${cluster.label}|${cluster.country}`;
+      kept.set(key, {
+        lat: cluster.lat,
+        lon: cluster.lon,
+        label: cluster.label,
+        country: cluster.country,
+        count: cluster.count,
+      });
+      continue;
+    }
+    if (!cluster.country) continue;
+    countryRollup.set(cluster.country, (countryRollup.get(cluster.country) ?? 0) + cluster.count);
+  }
+
+  for (const [country, extra] of countryRollup.entries()) {
+    const countryKey = `${country}|${country}`;
+    const existingCountry = kept.get(countryKey);
+    if (existingCountry) {
+      existingCountry.count += extra;
+      continue;
+    }
+    if (extra < minCount) continue;
+    const hit = resolveCountry(country);
+    if (!hit) continue;
+    kept.set(countryKey, {
+      lat: hit.lat,
+      lon: hit.lon,
+      label: hit.country || country,
+      country: hit.country || country,
+      count: extra,
+    });
+  }
+
+  return [...kept.values()]
+    // Biggest first, so the globe can draw the small ones on top of the large
+    // ones rather than under them.
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
+
 async function main() {
   const repo = repoArg();
   const [owner, name] = repo.split("/");
@@ -278,26 +334,15 @@ async function main() {
     else clusters.set(key, { ...hit, count: 1 });
   }
 
-  const list = [...clusters.values()]
-    .map(({ lat, lon, label, country, count: n }) => ({
-      lat,
-      lon,
-      label,
-      country,
-      count: n,
-    }))
-    // Biggest first, so the globe can draw the small ones on top of the large
-    // ones rather than under them.
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  const list = applyKAnonymity(clusters.values());
 
   const previous = readPrevious();
   const out = {
     repo,
     count,
     forks,
-    // Everyone whose location resolved, which is what the markers add up to.
-    // Named plainly so the section can say "8 of 31" instead of implying the
-    // globe shows all of them.
+    // Everyone included in the published k-anonymous clusters, which is what
+    // the markers add up to.
     placed: list.reduce((s, c) => s + c.count, 0),
     stated: locations.length,
     generatedAt: new Date().toISOString(),
@@ -310,12 +355,14 @@ async function main() {
   console.log(
     [
       `stargazers: ${count} stars${delta === null ? "" : delta === 0 ? " (unchanged)" : ` (${delta > 0 ? "+" : ""}${delta})`}, ${forks} forks`,
-      `            ${locations.length} gave a location, ${out.placed} of those resolved, ${list.length} places`,
+      `            ${locations.length} gave a location, ${out.placed} placed in k>=${K_ANONYMITY_MIN} clusters across ${list.length} places`,
       `            ${requests} ${via} request${requests === 1 ? "" : "s"} -> .github/stargazer-map/stargazers.json`,
     ].join("\n"),
   );
   if (rejected.length) {
-    console.log(`            unresolved: ${rejected.map((r) => JSON.stringify(r)).join(", ")}`);
+    console.log(
+      `            ${rejected.length} unresolved location${rejected.length === 1 ? "" : "s"} omitted`,
+    );
   }
 }
 
@@ -327,4 +374,6 @@ function readPrevious() {
   }
 }
 
-await main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  await main();
+}

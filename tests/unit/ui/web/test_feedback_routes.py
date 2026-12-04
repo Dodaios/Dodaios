@@ -430,3 +430,89 @@ def test_board_failure_does_not_freeze_out_the_next_retry(
     assert client.get("/api/feedback/board").json()["available"] is False
     state["fail"] = False
     assert client.get("/api/feedback/board").json()["available"] is True
+
+
+@pytest.mark.parametrize(
+    "bad_webhook",
+    [
+        "http://discord.com/api/webhooks/123/abc",
+        "https://evil.example/api/webhooks/123/abc",
+        "http://169.254.169.254/latest/meta-data",
+        "https://discord.com/not-a-webhook/123/abc",
+        "https://user:pass@discord.com/api/webhooks/123/abc",
+    ],
+)
+def test_invalid_webhook_url_is_rejected_without_dispatch(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, bad_webhook: str,
+) -> None:
+    import dodaios.ui.web.feedback_routes as feedback_routes
+
+    called: list[str] = []
+
+    class _ExplodingClient:
+        def __init__(self, timeout: float | None = None) -> None:
+            called.append("init")
+
+    monkeypatch.setattr(feedback_routes, "get_secret", lambda *a, **k: bad_webhook)
+    monkeypatch.setattr(feedback_routes.httpx, "AsyncClient", _ExplodingClient)
+
+    status_resp = client.get("/api/feedback/status")
+    assert status_resp.status_code == 200
+    assert status_resp.json()["configured"] is False
+
+    post_resp = client.post("/api/feedback", json=_payload())
+    assert post_resp.status_code == 200
+    assert post_resp.json()["ok"] is False
+    assert post_resp.json()["status"] == "not_configured"
+    assert called == []
+
+
+def test_feedback_redacts_secrets_in_title_and_description(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import dodaios.ui.web.feedback_routes as feedback_routes
+
+    captured: dict = {}
+
+    class _FakeResponse:
+        is_success = True
+        status_code = 204
+        text = ""
+
+    class _FakeAsyncClient:
+        def __init__(self, timeout: float | None = None) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *exc: object) -> bool:
+            return False
+
+        async def post(self, url: str, **kwargs: object) -> _FakeResponse:
+            captured.update({"url": url, **kwargs})
+            return _FakeResponse()
+
+    monkeypatch.setattr(
+        feedback_routes,
+        "get_secret",
+        lambda *a, **k: "https://discordapp.com/api/webhooks/123/abc",
+    )
+    monkeypatch.setattr(feedback_routes.httpx, "AsyncClient", _FakeAsyncClient)
+
+    secret_key = "sk-proj-1234567890abcdefghijklmnop"  # noqa: S105 - synthetic test fixture
+    secret_tok = "api_key=supersecretvalue987654"  # noqa: S105 - synthetic test fixture
+    resp = client.post(
+        "/api/feedback",
+        json=_payload(
+            title=f"Bug with {secret_key}",
+            description=f"Logs showed {secret_tok} when failing",
+        ),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "sent"
+    embed = captured["json"]["embeds"][0]
+    assert secret_key not in embed["title"]
+    assert "supersecretvalue987654" not in embed["description"]
+    assert "<redacted:" in embed["title"]
+    assert "<redacted:" in embed["description"]

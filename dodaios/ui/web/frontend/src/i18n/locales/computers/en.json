@@ -60,7 +60,7 @@
     "login_keep_title": "Keep using the password",
     "login_keep_body": "The password is stored in your system’s keychain. Works, but a key is safer.",
     "password_once_hint": "Used only for this one login. It is never saved.",
-    "password_keep_hint": "Stored encrypted in your system’s keychain, never in a file.",
+    "password_keep_hint": "Stored in your system’s keychain when available, or in a local file with restricted permissions on systems without an unlocked keyring.",
     "key_paste_hint": "{name}’s public key — paste it into your provider’s SSH-key settings",
     "connect": "Connect",
     "connecting": "Connecting…",

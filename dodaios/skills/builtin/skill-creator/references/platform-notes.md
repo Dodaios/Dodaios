@@ -1,5 +1,13 @@
 # Platform-specific notes (`openclaw` CLI / Cowork)
 
+> **Attribution & Modification Notice (Apache License 2.0, § 4(b)–(c)):**
+> Derived from Anthropic's Skill Creator (`references/platform-notes.md`,
+> <https://github.com/anthropics/skills/tree/main/skills/skill-creator>),
+> Copyright Anthropic, PBC, licensed under the Apache License, Version 2.0
+> (see `../LICENSE.txt`).
+> **Modifications by Dodaios:** Adapted platform and CLI instructions for
+> `openclaw` (`openclaw agent`).
+
 ## `openclaw`-specific instructions
 
 In `openclaw`, the core workflow is the same (draft → test → review → improve → repeat), but because `openclaw` doesn't have subagents, some mechanics change. Here's what to adapt:

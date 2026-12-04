@@ -347,12 +347,13 @@ class ScreenContextService:
             attach_audio_effects(bus)
 
     def set_shutter_hook(self, hook: Any | None) -> None:
-        """Run ``hook(target, size, rgb, monitors)`` at every shutter.
+        """Run ``hook(target, size, rgb, monitors)`` after privacy checks and redaction.
 
-        Called synchronously right after the pixels are grabbed, on the event
-        loop, before redaction. It exists for the appshot effect, which must
-        start at the true shutter moment; the hook stays in-process and must
-        schedule anything slow itself. Its failures never affect the capture.
+        Called synchronously on the event loop only after post-shutter window-identity
+        and monitor-denylist checks succeed and pixel redaction has burned secret
+        regions into ``rgb``. A refused or unredacted frame never reaches the hook.
+        It exists for the appshot effect; the hook stays in-process and must schedule
+        anything slow itself. Its failures never affect the capture.
 
         A service with a shutter hook shows no pre-shutter border: the appshot
         flash over the captured window is the visible signal instead
@@ -774,7 +775,6 @@ class ScreenContextService:
             # This is the shutter boundary: pixels exist now. Publish only
             # metadata so the shared audio layer can play its cue at the
             # truthful moment without receiving or retaining screen content.
-            self._run_shutter_hook(target, size, rgb, monitors)
             await self._publish_grabbed(size, trace_id=event_trace_id)
 
             # Treat a post-shutter identity change as untrusted: discard the
@@ -804,7 +804,7 @@ class ScreenContextService:
                     message=monitor_privacy_error,
                 )
 
-            context = await self._build_context(
+            context, redacted_rgb = await self._build_context(
                 target=target,
                 raw_size=size,
                 rgb=rgb,
@@ -813,32 +813,13 @@ class ScreenContextService:
                 master=master_image,
             )
 
-            if self._closed:
-                return CaptureOutcome(
-                    status="refused",
-                    verdict=verdict,
-                    reason_kind="technical",
-                    reason_code="capture_backend_unavailable",
-                    message=(
-                        "Screen Context settings changed during capture, so the "
-                        "image was discarded. Ask again to use the new settings."
-                    ),
-                )
-            try:
-                # The handle keeps the model's copy only; the master is large
-                # and belongs to this one caller.
-                handle_id = self.store(replace(context, master=None))
-            except RuntimeError:
-                return CaptureOutcome(
-                    status="refused",
-                    verdict=verdict,
-                    reason_kind="technical",
-                    reason_code="capture_backend_unavailable",
-                    message=(
-                        "Screen Context settings changed during capture, so the "
-                        "image was discarded. Ask again to use the new settings."
-                    ),
-                )
+            handle_id, store_refusal = self._store_capture_context(verdict, context)
+            if store_refusal is not None:
+                return store_refusal
+            # Fire the visual shutter hook only AFTER post-shutter window/denylist
+            # verification, pixel redaction, and approval succeed — passing only
+            # redacted frame bytes so refused or unredacted pixels are never shown.
+            self._run_shutter_hook(target, size, redacted_rgb, monitors)
             # Mirror BEFORE the receipt goes out: the deck fetches the picture
             # the moment ``ScreenCaptureCompleted`` reaches it, and the bus
             # awaits that WebSocket send — mirroring afterwards let the deck
@@ -856,6 +837,30 @@ class ScreenContextService:
         finally:
             if border:
                 await self._dismiss_indicator(trace_id=event_trace_id)
+
+    def _store_capture_context(
+        self, verdict: IntentVerdict, context: ScreenContext
+    ) -> tuple[str | None, CaptureOutcome | None]:
+        """Store the model copy of ``context`` or refuse if settings changed mid-capture."""
+        refusal = CaptureOutcome(
+            status="refused",
+            verdict=verdict,
+            reason_kind="technical",
+            reason_code="capture_backend_unavailable",
+            message=(
+                "Screen Context settings changed during capture, so the "
+                "image was discarded. Ask again to use the new settings."
+            ),
+        )
+        if self._closed:
+            return None, refusal
+        try:
+            # The handle keeps the model's copy only; the master is large
+            # and belongs to this one caller.
+            return self.store(replace(context, master=None)), None
+        except RuntimeError:
+            log.debug("screen_context: capture discarded because service closed before store")
+            return None, refusal
 
     @staticmethod
     def _permission_feature(verdict: IntentVerdict) -> str:
@@ -1020,12 +1025,14 @@ class ScreenContextService:
         degradations: list[Degradation],
         expected_window_handle: int | None,
         master: MasterImage | None = None,
-    ) -> ScreenContext:
+    ) -> tuple[ScreenContext, bytes]:
         """Read text, redact pixels and text, encode. In that order.
 
         Order is load-bearing: redaction happens on the RAW frame, before any
         encoding or downscaling, so the black boxes are burned into the pixels
-        rather than layered over bytes that still hold the original.
+        rather than layered over bytes that still hold the original. Returns
+        the finished :class:`ScreenContext` alongside the redacted RGB bytes
+        (populated only when a shutter hook is installed).
         """
         from PIL import Image  # noqa: PLC0415
 
@@ -1140,23 +1147,27 @@ class ScreenContextService:
             master = await asyncio.to_thread(
                 _redacted_master, master, image, (*region_hits, *ocr_region_hits)
             )
+        redacted_rgb = image.tobytes() if self._shutter_hook is not None else b""
         image_bytes, encoded_size = _encode(image)
 
-        return ScreenContext(
-            image=image_bytes,
-            mime="image/jpeg",
-            size=encoded_size,
-            target=target,
-            ui_text=scrubbed_text,
-            ui_text_source=text_source,
-            redactions=redaction.merge_reports(
-                region_hits,
-                ocr_region_hits,
-                text_hits,
+        return (
+            ScreenContext(
+                image=image_bytes,
+                mime="image/jpeg",
+                size=encoded_size,
+                target=target,
+                ui_text=scrubbed_text,
+                ui_text_source=text_source,
+                redactions=redaction.merge_reports(
+                    region_hits,
+                    ocr_region_hits,
+                    text_hits,
+                ),
+                degradations=tuple(degradations),
+                captured_at_ns=self._wall_clock(),
+                master=master,
             ),
-            degradations=tuple(degradations),
-            captured_at_ns=self._wall_clock(),
-            master=master,
+            redacted_rgb,
         )
 
     def _foreground_still_matches(

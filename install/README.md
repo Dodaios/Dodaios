@@ -147,8 +147,8 @@ shell and PowerShell version. The safest pattern for ad-hoc testing is to
 clone manually and call `installer.py` directly:
 
 ```bash
-git clone https://github.com/Dodaios/Dodaios ~/.personal-jarvis
-cd ~/.personal-jarvis && python -m venv .venv
+git clone https://github.com/Dodaios/Dodaios ~/.dodaios
+cd ~/.dodaios && python -m venv .venv
 . .venv/bin/activate           # Windows: .\.venv\Scripts\Activate.ps1
 pip install packaging
 python install/installer.py --dry-run
@@ -158,16 +158,17 @@ python install/installer.py --dry-run
 
 The normal path is the uninstaller the installer put on disk. It removes the
 install folder, the autostart entry, and the keychain entries. `--dry-run`
-previews, `--yes` skips the confirmation:
+previews, `--yes` skips the confirmation (pre-rename installs created before
+October 2026 may still live under `~/.personal-jarvis` until migrated):
 
 ```powershell
 # Windows (PowerShell)
-& "$env:USERPROFILE\.personal-jarvis\install\uninstall.ps1"
+& "$env:USERPROFILE\.dodaios\install\uninstall.ps1"
 ```
 
 ```bash
 # macOS / Linux
-bash ~/.personal-jarvis/install/uninstall.sh
+bash ~/.dodaios/install/uninstall.sh
 ```
 
 If that script is missing or refuses to start, the app uninstalls itself. This
@@ -177,12 +178,12 @@ on macOS at all:
 
 ```bash
 # macOS / Linux
-~/.personal-jarvis/.venv/bin/python -m dodaios --uninstall
+~/.dodaios/.venv/bin/python -m dodaios --uninstall
 ```
 
 ```powershell
 # Windows (PowerShell)
-& "$env:USERPROFILE\.personal-jarvis\.venv\Scripts\python.exe" -m dodaios --uninstall
+& "$env:USERPROFILE\.dodaios\.venv\Scripts\python.exe" -m dodaios --uninstall
 ```
 
 ## How it looks in a terminal
@@ -215,7 +216,7 @@ Spinners only redraw while a real command runs; no step waits for effect.
 |---------------------------|--------|
 | `JARVIS_INSTALL_REPO`     | Clone from a fork instead of the upstream repo. |
 | `JARVIS_INSTALL_REF`      | Install this branch/tag instead of the newest published release (falls back to `main` when no release can be looked up). |
-| `JARVIS_INSTALL_DIR`      | Install to a directory other than `~/.personal-jarvis`. |
+| `JARVIS_INSTALL_DIR`      | Install to a directory other than `~/.dodaios` (existing pre-rename `~/.personal-jarvis` installs are detected and migrated automatically). |
 | `JARVIS_INSTALL_PREREQS`  | `ask` (default), `auto` (explicit unattended consent), or `never`. |
 | `JARVIS_PYTHON`           | Use one explicit Python interpreter; the pin is authoritative. |
 | `JARVIS_INSTALL_NO_PIP`   | Skip the pip steps (re-run only prefetch / launch). |

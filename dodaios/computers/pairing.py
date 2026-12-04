@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import ipaddress
+import logging
 import os
 import platform
 import secrets
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit, urlunsplit
@@ -27,6 +29,15 @@ PROTOCOL = "jarvis-pairing-v1"
 CODE_TTL = 300
 TICKET_TTL = 60
 _LOCK = threading.RLock()
+log = logging.getLogger(__name__)
+_REVOKE_CALLBACKS: list[Callable[[str], Any]] = []
+
+
+def register_revoke_callback(callback: Callable[[str], Any]) -> None:
+    """Register a hook invoked whenever a pairing grant is revoked."""
+    with _LOCK:
+        if callback not in _REVOKE_CALLBACKS:
+            _REVOKE_CALLBACKS.append(callback)
 
 
 class ServerIdentity(BaseModel):
@@ -204,6 +215,12 @@ class ServerPairing:
             self._tickets = {
                 key: value for key, value in self._tickets.items() if value[1] != grant_id
             }
+            callbacks = list(_REVOKE_CALLBACKS)
+        for callback in callbacks:
+            try:
+                callback(grant_id)
+            except Exception:  # broad-except: callback boundary; one hook must not block others
+                log.warning("pairing: revoke callback failed for grant %s", grant_id, exc_info=True)
 
     def issue_ticket(self, credential: str) -> str:
         with _LOCK:
@@ -216,13 +233,14 @@ class ServerPairing:
             self._tickets[_digest(ticket)] = (now + TICKET_TTL, grant.id)
             return ticket
 
-    def consume_ticket(self, ticket: str) -> None:
+    def consume_ticket(self, ticket: str) -> str:
         with _LOCK:
             expiry, grant_id = self._tickets.pop(_digest(ticket), (0, ""))
             if expiry <= time.time() or not any(g.id == grant_id for g in self._read().grants):
                 raise PairingError(
                     "This server link expired or was already used. Open it again.", 401
                 )
+            return grant_id
 
     def servers(self) -> list[PairedServer]:
         with _LOCK:

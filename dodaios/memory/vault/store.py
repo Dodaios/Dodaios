@@ -169,6 +169,7 @@ class MemoryVault:
             if str(path) != ":memory:":
                 self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA foreign_keys=ON")
+            self._db.execute("PRAGMA secure_delete=ON")
             self._db.executescript(_SCHEMA)
             self._migrate()
             self._db.execute(
@@ -287,6 +288,7 @@ class MemoryVault:
         origin: str = "user",
         source: dict[str, Any] | None = None,
         confidence: float | None = None,
+        sensitivity: str | None = None,
         valid_from: str | None = None,
         valid_to: str | None = None,
         due_at: str | None = None,
@@ -301,7 +303,8 @@ class MemoryVault:
             if not old.is_current(now):
                 raise ValueError(f"{old_id} is no longer current")
             new_kind = kind or old.kind
-            self._validate(text, new_kind, origin, old.sensitivity)
+            new_sensitivity = sensitivity or old.sensitivity
+            self._validate(text, new_kind, origin, new_sensitivity)
             if _secret_check(text):
                 return WriteResult("refused", reason="looks like a secret")
             digest = content_hash(new_kind, text)
@@ -323,7 +326,7 @@ class MemoryVault:
                 supersedes_id=old.id,
                 source=dict(source or {}),
                 confidence=old.confidence if confidence is None else confidence,
-                sensitivity=old.sensitivity,
+                sensitivity=new_sensitivity,
                 pinned=old.pinned,
                 due_at=old.due_at if due_at is None else (due_at or None),
             )
@@ -368,6 +371,8 @@ class MemoryVault:
                 self._purge(mid)
             self._audit("forget", None, {"count": len(chain), "reason": reason})
             self._db.commit()
+            if str(self.path) != ":memory:":
+                self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             return len(chain)
 
     def pin(self, memory_id: str, pinned: bool = True) -> bool:
@@ -760,6 +765,8 @@ class MemoryVault:
                 (memory_id, digest, forgotten_at, reason),
             )
             self._db.commit()
+            if str(self.path) != ":memory:":
+                self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     # -- internals ---------------------------------------------------------
 

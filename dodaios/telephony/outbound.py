@@ -30,10 +30,13 @@ always supplied by the caller via ``get_secret``, never hard-coded).
 from __future__ import annotations
 
 import re
+import time
+from collections import deque
+from collections.abc import Iterable
 from urllib.parse import urlencode
 
 from .provisioning import TelephonyProvisionError, sdk_failure
-from .security import public_url_for
+from .security import normalize_caller, public_url_for
 
 # Raw E.164: a leading '+' then 7..15 digits (first digit non-zero).
 _E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
@@ -42,6 +45,18 @@ _E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 # ``<Connect><Stream>`` machinery is identical; only the custom parameters
 # (direction/opening) differ. Keep this in sync with telephony_routes.py.
 _VOICE_WEBHOOK_PATH = "/api/telephony/voice"
+
+# Safety hygiene: cap outbound call bursts (sliding 60 s window) so a runaway
+# loop or prompt-injection cannot spam recipients (UWG § 7 / TCPA hygiene).
+_RATE_WINDOW_S = 60.0
+_DEFAULT_MAX_CALLS_PER_MINUTE = 10
+_MAX_OPENING_CHARS = 500
+_OUTBOUND_CALL_TIMESTAMPS: deque[float] = deque()
+
+
+def reset_outbound_rate_limit() -> None:
+    """Clear the process-local outbound call rate-limit window (for tests)."""
+    _OUTBOUND_CALL_TIMESTAMPS.clear()
 
 
 def _client(account_sid: str, auth_token: str):  # noqa: ANN202 - twilio Client type optional
@@ -75,6 +90,35 @@ def phone_voice_ready(cfg: object) -> bool:
     return realtime_phone_ready(cfg)
 
 
+def _check_do_not_call_list(
+    to: str, do_not_call_numbers: Iterable[str] | None
+) -> None:
+    """Refuse dialing when ``to`` matches any number in ``do_not_call_numbers``."""
+    if not do_not_call_numbers:
+        return
+    blocked = {
+        norm for item in do_not_call_numbers if (norm := normalize_caller(str(item)))
+    }
+    if to in blocked:
+        raise TelephonyProvisionError(
+            "Outbound call refused: destination number is on the do-not-call list."
+        )
+
+
+def _enforce_outbound_rate_limit(max_calls_per_minute: int) -> None:
+    """Enforce the process-local sliding-window outbound call burst limit."""
+    if max_calls_per_minute <= 0:
+        return
+    now = time.monotonic()
+    while _OUTBOUND_CALL_TIMESTAMPS and now - _OUTBOUND_CALL_TIMESTAMPS[0] >= _RATE_WINDOW_S:
+        _OUTBOUND_CALL_TIMESTAMPS.popleft()
+    if len(_OUTBOUND_CALL_TIMESTAMPS) >= max_calls_per_minute:
+        raise TelephonyProvisionError(
+            "Outbound call rate limit reached; wait a minute before placing another call."
+        )
+    _OUTBOUND_CALL_TIMESTAMPS.append(now)
+
+
 def place_call(
     *,
     to: str,
@@ -83,10 +127,14 @@ def place_call(
     auth_token: str,
     from_number: str,
     public_base_url: str,
+    do_not_call: bool = False,
+    do_not_call_numbers: Iterable[str] | None = None,
+    max_calls_per_minute: int = _DEFAULT_MAX_CALLS_PER_MINUTE,
 ) -> str:
     """Dial a raw E.164 number; Jarvis speaks ``opening`` first, then converses.
 
-    This is **Contract 2** (frozen — Chunk B codes against this exact signature).
+    This is **Contract 2** (frozen — Chunk B codes against this exact signature;
+    optional safety/compliance parameters default to backwards-compatible values).
 
     Args:
         to: The raw destination number in E.164 (e.g. ``+4915112345678``). The
@@ -100,6 +148,10 @@ def place_call(
         from_number: The owned Twilio number to place the call from (E.164).
         public_base_url: The HTTPS base URL Twilio can reach Jarvis on. The
             outbound TwiML webhook URL is derived from it.
+        do_not_call: When ``True``, immediately refuses to dial the recipient.
+        do_not_call_numbers: Optional iterable of phone numbers that must never
+            be dialed (matched after E.164 normalization).
+        max_calls_per_minute: Process-local sliding-window burst cap (0 disables).
 
     Returns:
         The Twilio ``CallSid`` of the placed call.
@@ -107,8 +159,14 @@ def place_call(
     Raises:
         TelephonyProvisionError: with a clear English message when the ``twilio``
             SDK is missing, credentials are absent, the configuration is
-            incomplete, ``to``/``from`` are not E.164, or the REST call fails.
+            incomplete, ``to``/``from`` are not E.164, ``do_not_call`` blocks
+            the call, the rate limit is exceeded, or the REST call fails.
     """
+    if do_not_call:
+        raise TelephonyProvisionError(
+            "Outbound call refused: recipient is marked do-not-call."
+        )
+
     to = (to or "").strip()
     from_number = (from_number or "").strip()
     public_base_url = (public_base_url or "").strip()
@@ -121,16 +179,26 @@ def place_call(
         raise TelephonyProvisionError(
             "Outbound calling requires a configured E.164 Twilio 'from' number."
         )
-    if not public_base_url:
+    if to == from_number:
+        raise TelephonyProvisionError(
+            "Outbound 'to' number must differ from the configured 'from' number."
+        )
+    _check_do_not_call_list(to, do_not_call_numbers)
+    if not public_base_url or not public_base_url.startswith(("https://", "http://")):
         raise TelephonyProvisionError(
             "Outbound calling requires 'public_base_url' (the HTTPS URL Twilio can reach)."
         )
 
     client = _client(account_sid, auth_token)
+    _enforce_outbound_rate_limit(max_calls_per_minute)
+
+    clean_opening = " ".join((opening or "").replace("\r", " ").replace("\n", " ").split())
+    if len(clean_opening) > _MAX_OPENING_CHARS:
+        clean_opening = clean_opening[:_MAX_OPENING_CHARS]
 
     url = public_url_for(public_base_url, _VOICE_WEBHOOK_PATH)
-    if opening:
-        url = f"{url}?{urlencode({'opening': opening})}"
+    if clean_opening:
+        url = f"{url}?{urlencode({'opening': clean_opening})}"
 
     try:
         call = client.calls.create(to=to, from_=from_number, url=url)
@@ -142,4 +210,4 @@ def place_call(
     return getattr(call, "sid", "") or ""
 
 
-__all__ = ["TelephonyProvisionError", "place_call"]
+__all__ = ["TelephonyProvisionError", "place_call", "reset_outbound_rate_limit"]

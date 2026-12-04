@@ -3009,7 +3009,7 @@
     "health_error": "Não está a funcionar",
     "health_ok": "A funcionar",
     "security_notice": "",
-    "trademark_notice": "Os nomes e logótipos de fornecedores e serviços são marcas registadas dos respetivos proprietários, mostrados apenas para identificar as integrações que podes ligar. Não é implícita qualquer afiliação ou aprovação.",
+    "trademark_notice": "Os nomes e logótipos de fornecedores e serviços são marcas comerciais dos respetivos proprietários, mostrados apenas para identificar as integrações que podes ligar. Não é implícita qualquer afiliação ou aprovação.",
     "realtime_model_label": "Modelo de tempo real",
     "realtime_voice_label": "Voz",
     "realtime_provider_default": "Predefinição do fornecedor (recomendado)",
@@ -3721,6 +3721,18 @@
       "title": "Nós enquanto são criados",
       "open_title": "Abrir os nós enquanto são criados",
       "open_description": "Quando um agente cria um documento, uma planilha ou outro nó na conversa que você está vendo, ele abre ao lado da conversa e você acompanha a escrita."
+    },
+    "licenses": {
+      "title": "Licenças de código aberto",
+      "description": "Avisos e textos de licença dos componentes de terceiros incluídos nesta aplicação.",
+      "view": "Ver licenças",
+      "modal_subtitle": "Componentes de código aberto incluídos e avisos de atribuição.",
+      "search_placeholder": "Filtrar pacotes ou texto de licença…",
+      "loading": "A carregar avisos de código aberto…",
+      "load_failed": "Não foi possível carregar os avisos de código aberto.",
+      "retry": "Tentar novamente",
+      "no_matches": "Nenhum aviso de licença corresponde ao teu filtro.",
+      "count": "A mostrar {shown} de {total} avisos"
     }
   },
   "telephony_view": {
@@ -6741,7 +6753,7 @@
     "agent_model": "Corre no teu próprio modelo — não traz nada das contas ou definições do editor.",
     "agent_focus": "Recorre primeiro a",
     "agent_asks": "Pergunta sempre antes de",
-    "agent_asks_default": "Pergunta-te antes de agir até alterares isso.",
+    "agent_asks_default": "As ações seguem o modo de permissões escolhido até definires regras específicas do agente.",
     "agent_instructions": "As suas instruções permanentes",
     "import_agent": "Importar um ficheiro de agente",
     "import_failed": "Não foi possível importar esse ficheiro: {error}",

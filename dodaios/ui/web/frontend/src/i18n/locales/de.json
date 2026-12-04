@@ -3721,6 +3721,18 @@
       "title": "Nodes beim Entstehen",
       "open_title": "Nodes beim Entstehen öffnen",
       "open_description": "Wenn ein Agent in der Unterhaltung, die du gerade ansiehst, ein Dokument, eine Tabelle oder einen anderen Node erstellt, öffnet er sich neben der Unterhaltung und du siehst zu, wie er geschrieben wird."
+    },
+    "licenses": {
+      "title": "Open-Source-Lizenzen",
+      "description": "Hinweise und Lizenztexte von Drittanbieter-Komponenten in dieser App.",
+      "view": "Lizenzen anzeigen",
+      "modal_subtitle": "Enthaltene Open-Source-Komponenten und Urheberrechtshinweise.",
+      "search_placeholder": "Pakete oder Lizenztexte filtern…",
+      "loading": "Open-Source-Hinweise werden geladen…",
+      "load_failed": "Open-Source-Hinweise konnten nicht geladen werden.",
+      "retry": "Erneut versuchen",
+      "no_matches": "Keine Lizenzhinweise entsprechen deinem Filter.",
+      "count": "{shown} von {total} Hinweisen angezeigt"
     }
   },
   "telephony_view": {
@@ -6741,7 +6753,7 @@
     "agent_model": "Läuft auf deinem eigenen Modell – nichts von den Konten oder Einstellungen des Veröffentlichenden kommt mit.",
     "agent_focus": "Greift zuerst zu",
     "agent_asks": "Fragt immer vor",
-    "agent_asks_default": "Er fragt dich, bevor er handelt, bis du das änderst.",
+    "agent_asks_default": "Aktionen richten sich nach deinem gewählten Berechtigungsmodus, bis du eigene Regeln für den Agenten festlegst.",
     "agent_instructions": "Seine festen Anweisungen",
     "import_agent": "Agenten-Datei importieren",
     "import_failed": "Die Datei konnte nicht importiert werden: {error}",

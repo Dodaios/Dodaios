@@ -29,3 +29,12 @@ activity panel was removed).
 `service.py` (scan, prepare, deliver, the digest routine). Routes: `/api/agent-chat/lead/life-admin`.
 The routine context hooks are in `agent_chat/proactive_checks.py`; the mail and calendar intake
 hook is `lead_triggers.wiring.submit_payload`.
+
+## Disclaimer — no professional advice
+
+Life admin is a best-effort personal productivity aid. It does **not** provide legal,
+tax, financial, or medical advice, and it cannot guarantee that every invoice, renewal,
+appointment, or obligation is detected or extracted accurately. Always verify statutory,
+contractual, tax, financial, and medical deadlines independently against the original
+documents and authoritative sources before relying on any reminder or draft.
+

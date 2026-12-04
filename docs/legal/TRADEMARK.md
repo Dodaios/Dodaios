@@ -5,10 +5,11 @@ in this project and what you may do with ours. It is informational, not legal ad
 
 ## Our mark
 
-**Dodaios™** and the Dodaios logo (the hooded figure) are trademarks of the Dodaios
-project. They are not registered; the ™ symbol marks the claim. The source code is
-distributed under the [Apache License, Version 2.0](../../LICENSE). Section 6
-of that license describes the limited use permitted for project marks.
+**Dodaios** and the Dodaios logo (the hooded figure) are unregistered project marks used
+by **Ruben Lütke**, maintainer of the Dodaios project, to identify this open-source <!-- i18n-allow -->
+software. Neither the name nor the logo is a registered trademark. The source code is
+distributed under the [Apache License, Version 2.0](../../LICENSE). Section 6 of that
+license describes the limited use permitted for project marks.
 
 ## Trademark policy
 
@@ -24,9 +25,10 @@ project or something else. In that spirit:
   or that you ship as your own product or service (free or paid). Pick a name and logo
   that will not be confused with Dodaios, and do not present your version as the official
   one. A line such as "based on Dodaios" is welcome.
-- **Do not** use the name or logo in a way that suggests this project endorses, sponsors,
-  or is affiliated with you, your product, or your company, or in a domain name, app-store
-  listing, or account name that could be mistaken for the project's own.
+- **Do not** use the name or logo in a way that suggests Ruben Lütke or this project <!-- i18n-allow -->
+  endorses, sponsors, or is affiliated with you, your product, or your company, or in a
+  domain name, app-store listing, or account name that could be mistaken for the
+  project's own.
 
 When in doubt, ask (see "Contact" below). We would rather say yes to a clear request than
 find a confusing fork later.
@@ -34,8 +36,8 @@ find a confusing fork later.
 ## Former name
 
 Dodaios was called "Personal Jarvis" until October 2026. "Jarvis" and "J.A.R.V.I.S." are
-third-party marks (among others, Marvel/Disney hold a JARVIS trademark); this project
-claims no rights in them and does not use them as its product name.
+third-party marks (among others, Marvel/Disney hold a JARVIS trademark); Ruben Lütke and <!-- i18n-allow -->
+this project claim no rights in them and do not use them as the product name.
 
 During the transition some technical names still carry the former name so that existing
 installs, scripts and links keep working: legacy download and package aliases, the
@@ -44,24 +46,29 @@ are being retired step by step ([docs/rename/migration-plan.md](../rename/migrat
 
 ## No affiliation
 
-Dodaios is an independent project. It is **not** affiliated with, endorsed by, or
-sponsored by Marvel, Disney, Amazon, Apple, Google, Microsoft, Samsung, OpenAI, Anthropic,
-xAI, GitHub, Cursor (Anysphere), Moonshot AI (Kimi), Zhipu AI / Z.ai (GLM), DeepSeek,
-OpenRouter, NVIDIA, Nous Research (Hermes Agent), the makers of OpenCode, OpenClaw, Aider,
-or GitHub Copilot, or any other company whose product, service, or character may share a
-name with this project, a feature, or a word a user could choose.
+Dodaios is an independent project maintained by Ruben Lütke. It is **not** affiliated <!-- i18n-allow -->
+with, endorsed by, or sponsored by Marvel, Disney, Amazon, Apple, Google, Microsoft,
+Meta (including WhatsApp), Samsung, OpenAI, Anthropic, xAI, GitHub, Cursor (Anysphere),
+Cognition AI (Devin), Moonshot AI (Kimi), Zhipu AI / Z.ai (GLM), DeepSeek, OpenRouter,
+NVIDIA, Nous Research (Hermes Agent), Figma, Notion, Linear, Dropbox, Spotify, YouTube,
+Home Assistant, Slack, Discord, Telegram, Twilio, Obsidian, Vercel, the makers of
+OpenCode, OpenClaw, Aider, or GitHub Copilot, or any other company whose product,
+service, or character may share a name with this project, a feature, or a word a user
+could choose.
 
 Dodaios can start and drive coding-agent command-line tools that you install and sign in
-to yourself, such as Claude Code, OpenAI Codex CLI, Google Gemini CLI, Kimi CLI, GLM-based
-CLIs, OpenCode, OpenClaw, Hermes Agent, Cursor's CLI, and Grok tools. Supporting a tool
-does not mean its vendor supports or approves of Dodaios.
+to yourself, such as Claude Code, OpenAI Codex CLI, Google Gemini CLI, Devin CLI, Kimi
+CLI, GLM-based CLIs, OpenCode, OpenClaw, Hermes Agent, Cursor's CLI, and Grok tools.
+Supporting a tool does not mean its vendor supports or approves of Dodaios.
 
 ## Third-party names and logos
 
-Names and logos such as Claude, Anthropic, OpenAI, ChatGPT, Codex, Gemini, Google, Grok,
-xAI, Kimi, GLM, DeepSeek, Ollama, OpenRouter, NVIDIA, Cursor, Slack, Discord, Telegram,
-Twilio, GitHub, Obsidian, Vercel, and any other product or company names referenced in
-this repository or shown in the app are trademarks of their respective owners.
+Names and logos such as Claude, Anthropic, OpenAI, ChatGPT, Codex, Gemini, Google,
+YouTube, Grok, xAI, Kimi, GLM, DeepSeek, Ollama, OpenRouter, NVIDIA, Cursor, Cognition
+AI, Devin, Meta, WhatsApp, Spotify, Home Assistant, Figma, Notion, Linear, Dropbox,
+Slack, Discord, Telegram, Twilio, GitHub, Obsidian, Vercel, and any other product or
+company names referenced in this repository or shown in the app are trademarks of their
+respective owners.
 
 They are used here **only for identification**: to show which third-party service a
 feature, plugin, or integration connects to (nominative use). Third-party logos are shown
@@ -80,5 +87,5 @@ ensuring their choice does not infringe anyone's rights; see
 
 If you hold rights in a mark and believe it is used incorrectly here, or you want to ask
 about using the Dodaios name or logo, open an issue on
-[GitHub](https://github.com/Dodaios/Dodaios/issues) or email **contact@dodaios.ai**. We
-will look at it promptly.
+[GitHub](https://github.com/Dodaios/Dodaios/issues) or email **contact@dodaios.ai**
+(Ruben Lütke, maintainer of the Dodaios project). We will look at it promptly. <!-- i18n-allow -->

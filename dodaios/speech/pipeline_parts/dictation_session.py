@@ -909,7 +909,7 @@ class DictationSessionMixin(_HostBase):
                 if (
                     audio
                     and bool(getattr(cfg, "history_enabled", True))
-                    and bool(getattr(cfg, "keep_failed_audio", True))
+                    and bool(getattr(cfg, "keep_failed_audio", False))
                 ):
                     detail += (
                         " The audio was kept — use Restore in the dictation "
@@ -955,7 +955,7 @@ class DictationSessionMixin(_HostBase):
                 f"About {lost_audio_s:.1f}s of the recording could not be "
                 "transcribed, so words are missing."
             )
-            if bool(getattr(cfg, "keep_failed_audio", True)):
+            if bool(getattr(cfg, "keep_failed_audio", False)):
                 lost_note += (
                     " The audio was kept — use Restore in the dictation "
                     "history to try again."
@@ -1199,7 +1199,7 @@ class DictationSessionMixin(_HostBase):
             entry is None
             or history is None
             or not audio
-            or not bool(getattr(cfg, "keep_failed_audio", True))
+            or not bool(getattr(cfg, "keep_failed_audio", False))
             or not is_recoverable(outcome_name)
         ):
             return

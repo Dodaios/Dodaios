@@ -6,10 +6,10 @@ Referenced by the Uvicorn CLI as ``board_backend.main:app``. Tests use
 from __future__ import annotations
 
 import logging
+import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy.orm import sessionmaker
 
 from . import __version__
 from .config import Settings
@@ -34,20 +34,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     init_schema(engine)
     session_factory = make_session_factory(engine)
 
+    enable_docs = os.environ.get("JARVIS_BOARD_ENABLE_DOCS", "").strip().lower() == "true"
     app = FastAPI(
         title="Jarvis Board Federation Backend",
         version=__version__,
-        docs_url="/api/docs",
-        openapi_url="/api/openapi.json",
+        docs_url="/api/docs" if enable_docs else None,
+        redoc_url="/api/redoc" if enable_docs else None,
+        openapi_url="/api/openapi.json" if enable_docs else None,
     )
     app.state.settings = settings
     app.state.engine = engine
     app.state.session_factory = session_factory
 
+    _attach_security_headers(app)
     _attach_routes(app)
     _attach_error_handlers(app)
     _attach_background(app)
     return app
+
+
+def _attach_security_headers(app: FastAPI) -> None:
+    """Add baseline HTTP security headers to every response."""
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next):  # noqa: ANN001, ANN202
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        return response
 
 
 def _attach_background(app: FastAPI) -> None:
@@ -82,16 +96,12 @@ def _attach_background(app: FastAPI) -> None:
 
 def _attach_routes(app: FastAPI) -> None:
     """Lazy import path — avoids cycles + allows skeleton-only tests."""
-    from .routes import (
-        activity as activity_route,
-        forget_me as forget_me_route,
-        health,
-        identity,
-        me,
-        pair as pair_route,
-        reactions as reactions_route,
-        sync as sync_route,
-    )
+    from .routes import activity as activity_route
+    from .routes import forget_me as forget_me_route
+    from .routes import health, identity, me
+    from .routes import pair as pair_route
+    from .routes import reactions as reactions_route
+    from .routes import sync as sync_route
 
     app.include_router(health.router)
     app.include_router(identity.router)

@@ -574,7 +574,7 @@
       "card_web_does": "Die Warte schaut auf das, was nicht dir gehört: Websuche und die eigene Browser-Sitzung des Agenten. Das Fernrohr zeigt aufs Meer, weil alles, was hier gelesen wird, von außerhalb der Insel kommt.",
       "card_web_how": "Die Suche braucht ein Backend, der Browser wird einmal pro Agent installiert. Danach läuft beides ohne weiteres Zutun.",
       "card_models_does": "Im Kesselhaus denkt ein Modell auf diesem Gerät. Ein Agent auf einem schlüssellosen, lokalen Anbieter steht hier, während sein eigenes Gehirn rechnet — statt im Laden eines Werkzeugs, das er gar nicht benutzt.",
-      "card_models_how": "Installiere im Bereich Lokale Modelle ein Modell und richte den Anbieter eines Agenten darauf. Nichts verlässt den Rechner.",
+      "card_models_how": "Installiere im Bereich Lokale Modelle ein Modell und richte den Anbieter eines Agenten darauf. Die Modellausführung läuft lokal auf diesem Rechner.",
       "card_civic_does": "Das Rathaus hält die Räume: ein abgegrenztes Gespräch zwischen benannten Agenten, das öffnet, läuft und geschlossen wird. Jedes Mitglied steht hier, solange der Raum offen ist.",
       "card_civic_how": "Öffne einen Raum über das Board oder lass einen Orchestrator einen öffnen. Der Aushang davor zeigt, was in der Gesellschaft ansteht.",
       "card_gallery_does": "In der Galerie landet fertige Arbeit. Sobald ein Agent ein Ergebnis abliefert, trägt er die Kiste hier herein — Seiten, Diagramme und Bilder werden dann in der App in voller Größe gezeigt.",

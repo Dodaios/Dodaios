@@ -46,23 +46,23 @@ import * as api from "@/lib/agenticIdeApi";
 import * as gitApi from "@/lib/gitApi";
 import * as githubApi from "./sidePanel/git/gitOverviewApi";
 
-const HOME = "/home/ruben";
+const HOME = "/home/alex";
 
 /** The folders of a small pretend machine: path -> names of its sub-folders. */
 const DISK: Record<string, string[]> = {
   "/": ["home", "srv"],
-  "/home": ["ruben"],
-  "/home/ruben": ["webshop", "notes"],
-  "/home/ruben/webshop": ["src"],
-  "/home/ruben/webshop/src": [],
-  "/home/ruben/notes": [],
+  "/home": ["alex"],
+  "/home/alex": ["webshop", "notes"],
+  "/home/alex/webshop": ["src"],
+  "/home/alex/webshop/src": [],
+  "/home/alex/notes": [],
   "/srv": ["deploy"],
   "/srv/deploy": [],
   // Where a downloaded repository lands; not listed under any folder above.
   "/clones/blog": [],
 };
 
-const REPOS = new Set(["/home/ruben/webshop"]);
+const REPOS = new Set(["/home/alex/webshop"]);
 
 function item(path: string) {
   return {
@@ -92,7 +92,7 @@ async function fakeFolders(target?: string | null, _hidden?: boolean, base?: str
       path: null,
       parent: null,
       entries: DISK[HOME].map((name) => item(`${HOME}/${name}`)),
-      device_name: "Rubens MacBook",
+      device_name: "Alex MacBook",
       home: HOME,
     };
   }
@@ -105,7 +105,7 @@ async function fakeFolders(target?: string | null, _hidden?: boolean, base?: str
       parent,
       entries: [],
       error: `There is no folder called ${path}. Check the spelling, or pick a folder from the list.`,
-      device_name: "Rubens MacBook",
+      device_name: "Alex MacBook",
       home: HOME,
     };
   }
@@ -113,7 +113,7 @@ async function fakeFolders(target?: string | null, _hidden?: boolean, base?: str
     path,
     parent,
     entries: names.map((name) => item(path === "/" ? `/${name}` : `${path}/${name}`)),
-    device_name: "Rubens MacBook",
+    device_name: "Alex MacBook",
     home: HOME,
   };
 }
@@ -121,7 +121,7 @@ async function fakeFolders(target?: string | null, _hidden?: boolean, base?: str
 beforeEach(() => {
   vi.mocked(api.fetchFolders).mockImplementation(fakeFolders);
   vi.mocked(api.fetchRecents).mockResolvedValue({
-    device_name: "Rubens MacBook",
+    device_name: "Alex MacBook",
     recents: [],
   });
   vi.mocked(api.searchFolders).mockResolvedValue({
@@ -190,9 +190,9 @@ function dataTransfer(opts: {
 describe("extractDropPayload", () => {
   it("prefers a real path from the URI list", () => {
     const payload = extractDropPayload(
-      dataTransfer({ uriList: "file:///home/ruben/webshop\r\n" }),
+      dataTransfer({ uriList: "file:///home/alex/webshop\r\n" }),
     );
-    expect(payload.path).toBe("file:///home/ruben/webshop");
+    expect(payload.path).toBe("file:///home/alex/webshop");
   });
 
   it("falls back to plain text", () => {
@@ -225,15 +225,15 @@ describe("extractDropPayload", () => {
 describe("the start view", () => {
   it("labels the machine by its own name, not the account folder", async () => {
     await open();
-    expect(screen.getByText("Rubens MacBook")).toBeTruthy();
+    expect(screen.getByText("Alex MacBook")).toBeTruthy();
   });
 
   it("offers recent workspaces and replays their layout", async () => {
     vi.mocked(api.fetchRecents).mockResolvedValue({
-      device_name: "Rubens MacBook",
+      device_name: "Alex MacBook",
       recents: [
         {
-          path: "/home/ruben/webshop",
+          path: "/home/alex/webshop",
           name: "webshop",
           terminals: 3,
           agents: { claude: 2, codex: 1 },
@@ -250,7 +250,7 @@ describe("the start view", () => {
     // The same folder is a place too; it is listed once, as the recent one.
     expect(screen.getAllByText("webshop")).toHaveLength(1);
     fireEvent.click(icon.closest("button")!);
-    expect(onSelect).toHaveBeenCalledWith("/home/ruben/webshop");
+    expect(onSelect).toHaveBeenCalledWith("/home/alex/webshop");
     expect(onSelectRecent).toHaveBeenCalledWith(
       expect.objectContaining({ terminals: 3, agents: { claude: 2, codex: 1 } }),
     );
@@ -258,7 +258,7 @@ describe("the start view", () => {
 
   it("shows recent folders on the start view only", async () => {
     vi.mocked(api.fetchRecents).mockResolvedValue({
-      device_name: "Rubens MacBook",
+      device_name: "Alex MacBook",
       recents: [
         { path: "/srv/deploy", name: "deploy", terminals: 1, agents: {}, last_used: 1, exists: true },
       ],
@@ -292,9 +292,9 @@ describe("clicking through folders", () => {
 
     fireEvent.click(screen.getByText("webshop"));
 
-    expect(onSelect).toHaveBeenCalledWith("/home/ruben/webshop");
+    expect(onSelect).toHaveBeenCalledWith("/home/alex/webshop");
     expect(await screen.findByText("src")).toBeTruthy();
-    expect(api.fetchFolders).toHaveBeenLastCalledWith("/home/ruben/webshop", false);
+    expect(api.fetchFolders).toHaveBeenLastCalledWith("/home/alex/webshop", false);
   });
 
   it("shows only the folder clicked last when answers arrive out of order", async () => {
@@ -304,7 +304,7 @@ describe("clicking through folders", () => {
     await open();
     let releaseSlow: () => void = () => {};
     vi.mocked(api.fetchFolders).mockImplementation(async (target, hidden, base) => {
-      if (target === "/home/ruben/webshop") {
+      if (target === "/home/alex/webshop") {
         await new Promise<void>((resolve) => {
           releaseSlow = resolve;
         });
@@ -327,7 +327,7 @@ describe("clicking through folders", () => {
     const onSelect = await open();
     let release: () => void = () => {};
     vi.mocked(api.fetchFolders).mockImplementation(async (target, hidden, base) => {
-      if (target === "/home/ruben/webshop") {
+      if (target === "/home/alex/webshop") {
         await new Promise<void>((resolve) => {
           release = resolve;
         });
@@ -355,7 +355,7 @@ describe("clicking through folders", () => {
   it("opens a crumb and chooses it, the same as opening a folder", async () => {
     const onSelect = await open();
     fireEvent.click(screen.getByText("notes"));
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/ruben/notes"));
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/alex/notes"));
 
     fireEvent.click(screen.getByRole("button", { name: "home" }));
 
@@ -371,7 +371,7 @@ describe("clicking through folders", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Go up one folder" }));
 
-    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("/home/ruben"));
+    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("/home/alex"));
   });
 
   it("goes up on Backspace in the empty field, but not on a held key", async () => {
@@ -384,7 +384,7 @@ describe("clicking through folders", () => {
     expect(onSelect).not.toHaveBeenCalled();
 
     fireEvent.keyDown(field(), { key: "Backspace" });
-    expect(onSelect).toHaveBeenCalledWith("/home/ruben");
+    expect(onSelect).toHaveBeenCalledWith("/home/alex");
   });
 
   it("lists hidden folders only once the switch is on", async () => {
@@ -410,7 +410,7 @@ describe("typing a name", () => {
     const onSelect = await open();
     type("not");
     fireEvent.keyDown(field(), { key: "Enter" });
-    expect(onSelect).toHaveBeenCalledWith("/home/ruben/notes");
+    expect(onSelect).toHaveBeenCalledWith("/home/alex/notes");
     // The field is ready for the next name, the way a terminal is.
     expect(field().value).toBe("");
   });
@@ -420,9 +420,9 @@ describe("typing a name", () => {
     // in its PATH, was listed above the Desktop itself, and "cd Desktop"
     // followed by Enter opened one of them.
     vi.mocked(api.fetchRecents).mockResolvedValue({
-      device_name: "Rubens MacBook",
+      device_name: "Alex MacBook",
       recents: [
-        { path: "/home/ruben/notes/drafts", name: "drafts", terminals: 1, agents: {}, last_used: 1, exists: true },
+        { path: "/home/alex/notes/drafts", name: "drafts", terminals: 1, agents: {}, last_used: 1, exists: true },
       ],
     });
     const onSelect = await open();
@@ -431,14 +431,14 @@ describe("typing a name", () => {
     type("cd notes");
     fireEvent.keyDown(field(), { key: "Enter" });
 
-    expect(onSelect).toHaveBeenCalledWith("/home/ruben/notes");
+    expect(onSelect).toHaveBeenCalledWith("/home/alex/notes");
   });
 
   it("reads a leading cd the way a shell does", async () => {
     const onSelect = await open();
     type("cd webshop");
     fireEvent.keyDown(field(), { key: "Enter" });
-    expect(onSelect).toHaveBeenCalledWith("/home/ruben/webshop");
+    expect(onSelect).toHaveBeenCalledWith("/home/alex/webshop");
   });
 
   it("moves through the list with the arrow keys", async () => {
@@ -446,7 +446,7 @@ describe("typing a name", () => {
     fireEvent.keyDown(field(), { key: "ArrowDown" });
     fireEvent.keyDown(field(), { key: "ArrowDown" });
     fireEvent.keyDown(field(), { key: "Enter" });
-    expect(onSelect).toHaveBeenCalledWith("/home/ruben/notes");
+    expect(onSelect).toHaveBeenCalledWith("/home/alex/notes");
   });
 
   it("also finds folders of that name elsewhere on the machine", async () => {
@@ -504,7 +504,7 @@ describe("typing a name", () => {
 
   it("confirms the choice on Enter in the empty field", async () => {
     const onConfirm = vi.fn();
-    render(<FolderPicker selected="/home/ruben/notes" onSelect={vi.fn()} onConfirm={onConfirm} />);
+    render(<FolderPicker selected="/home/alex/notes" onSelect={vi.fn()} onConfirm={onConfirm} />);
     await screen.findByText("webshop");
 
     fireEvent.keyDown(field(), { key: "Enter" });
@@ -521,8 +521,8 @@ describe("typing a name", () => {
 
 describe("typing a path", () => {
   it("splits what was typed into a folder and what to match", () => {
-    expect(splitTypedPath("/home/ruben/web")).toEqual({
-      dir: "/home/ruben/",
+    expect(splitTypedPath("/home/alex/web")).toEqual({
+      dir: "/home/alex/",
       leaf: "web",
     });
     expect(splitTypedPath("C:\\work\\sh")).toEqual({ dir: "C:\\work\\", leaf: "sh" });
@@ -539,16 +539,16 @@ describe("typing a path", () => {
     // The UI may well be open on a different machine than the backend, so
     // asking the browser which OS this is would answer about the wrong one.
     expect(separatorOf("C:\\work\\shop")).toBe("\\");
-    expect(separatorOf("/home/ruben")).toBe("/");
+    expect(separatorOf("/home/alex")).toBe("/");
     expect(joinPath("C:\\work", "shop")).toBe("C:\\work\\shop");
-    expect(joinPath("/home/ruben/", "webshop")).toBe("/home/ruben/webshop");
+    expect(joinPath("/home/alex/", "webshop")).toBe("/home/alex/webshop");
   });
 
   it("reads what was typed the way a shell would", () => {
     // People type the cd. It is not part of the path, and neither are the
     // quotes around a path pasted from a terminal.
-    expect(normalizeTypedPath("cd haral\\.personal-jarvis")).toBe(
-      "haral\\.personal-jarvis",
+    expect(normalizeTypedPath("cd alex\\.dodaios")).toBe(
+      "alex\\.dodaios",
     );
     expect(normalizeTypedPath("CD /d D:\\work")).toBe("D:\\work");
     expect(normalizeTypedPath('cd "C:\\My Projects\\shop"')).toBe(
@@ -569,7 +569,7 @@ describe("typing a path", () => {
     expect(isAbsolutePath("c:/work")).toBe(true);
     expect(isAbsolutePath("\\\\server\\share")).toBe(true);
     expect(isAbsolutePath("~/code")).toBe(true);
-    expect(isAbsolutePath("haral\\.personal-jarvis")).toBe(false);
+    expect(isAbsolutePath("alex\\.dodaios")).toBe(false);
     expect(isAbsolutePath("notes")).toBe(false);
     expect(looksLikePath("C:\\Users\\me")).toBe(true);
     expect(looksLikePath("Desktop/shop")).toBe(true);
@@ -578,14 +578,14 @@ describe("typing a path", () => {
   });
 
   it("resolves a relative path against the folder on screen, like cd", () => {
-    expect(resolveTypedPath("cd haral\\.personal-jarvis", "C:\\Users")).toBe(
-      "C:\\Users\\haral\\.personal-jarvis",
+    expect(resolveTypedPath("cd alex\\.dodaios", "C:\\Users")).toBe(
+      "C:\\Users\\alex\\.dodaios",
     );
-    expect(resolveTypedPath("notes", "/home/ruben")).toBe("/home/ruben/notes");
-    expect(resolveTypedPath("/srv/deploy", "/home/ruben")).toBe("/srv/deploy");
+    expect(resolveTypedPath("notes", "/home/alex")).toBe("/home/alex/notes");
+    expect(resolveTypedPath("/srv/deploy", "/home/alex")).toBe("/srv/deploy");
     // Nothing on screen yet: the text goes through as typed.
     expect(resolveTypedPath("projects/shop", null)).toBe("projects/shop");
-    expect(resolveTypedPath("cd", "/home/ruben")).toBe("");
+    expect(resolveTypedPath("cd", "/home/alex")).toBe("");
   });
 
   it("opens a relative path from the home folder on the start view", async () => {
@@ -594,21 +594,21 @@ describe("typing a path", () => {
     type("cd webshop/src");
     fireEvent.keyDown(field(), { key: "Enter" });
 
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/ruben/webshop/src"));
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/alex/webshop/src"));
     // The backend resolves it, against the home folder: it knows `..` and `~`.
-    expect(api.fetchFolders).toHaveBeenCalledWith("webshop/src", false, "/home/ruben");
+    expect(api.fetchFolders).toHaveBeenCalledWith("webshop/src", false, "/home/alex");
   });
 
   it("opens a relative path from the folder on screen", async () => {
     const onSelect = await open();
     fireEvent.click(screen.getByText("notes"));
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/ruben/notes"));
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/alex/notes"));
 
     type("cd ../webshop");
     fireEvent.keyDown(field(), { key: "Enter" });
 
-    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("/home/ruben/webshop"));
-    expect(api.fetchFolders).toHaveBeenCalledWith("../webshop", false, "/home/ruben/notes");
+    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("/home/alex/webshop"));
+    expect(api.fetchFolders).toHaveBeenCalledWith("../webshop", false, "/home/alex/notes");
   });
 
   it("goes up on cd ..", async () => {
@@ -618,19 +618,19 @@ describe("typing a path", () => {
     type("cd ..");
     fireEvent.keyDown(field(), { key: "Enter" });
 
-    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("/home/ruben"));
+    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("/home/alex"));
   });
 
   it("goes back to the folder before on cd -", async () => {
     const onSelect = await open();
     fireEvent.click(screen.getByText("webshop"));
     fireEvent.click(await screen.findByText("src"));
-    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("/home/ruben/webshop/src"));
+    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("/home/alex/webshop/src"));
 
     type("cd -");
     fireEvent.keyDown(field(), { key: "Enter" });
 
-    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("/home/ruben/webshop"));
+    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith("/home/alex/webshop"));
   });
 
   it("uses a full path exactly as typed", async () => {
@@ -646,10 +646,10 @@ describe("typing a path", () => {
   it("lists the folders a half-typed path could mean", async () => {
     await open();
 
-    type("/home/ruben/web");
+    type("/home/alex/web");
 
     // The list under the field is the completion: only what matches.
-    expect(await screen.findByText("Folders in /home/ruben")).toBeTruthy();
+    expect(await screen.findByText("Folders in /home/alex")).toBeTruthy();
     expect(screen.getByText("webshop")).toBeTruthy();
     expect(screen.queryByText("notes")).toBeNull();
   });
@@ -670,9 +670,9 @@ describe("typing a path", () => {
     // get that folder, not the one chosen before.
     const onSelect = await open();
 
-    type("/home/ruben/webshop");
+    type("/home/alex/webshop");
 
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/ruben/webshop"), {
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/alex/webshop"), {
       timeout: 2000,
     });
     expect(api.searchFolders).not.toHaveBeenCalled();
@@ -702,12 +702,12 @@ describe("typing a path", () => {
 
   it("offers to create the folder when the last part does not exist yet", async () => {
     vi.mocked(api.createFolder).mockResolvedValue({
-      folder: { name: "newshop", path: "/home/ruben/newshop", is_project: false, is_repo: false },
+      folder: { name: "newshop", path: "/home/alex/newshop", is_project: false, is_repo: false },
       error: null,
     });
     const onSelect = await open();
 
-    type("/home/ruben/newshop");
+    type("/home/alex/newshop");
 
     const offer = await screen.findByTestId("create-offer", {}, { timeout: 2000 });
     expect(offer.textContent).toContain("newshop");
@@ -718,9 +718,9 @@ describe("typing a path", () => {
 
     fireEvent.click(offer);
     await waitFor(() =>
-      expect(api.createFolder).toHaveBeenCalledWith({ parent: "/home/ruben", name: "newshop" }),
+      expect(api.createFolder).toHaveBeenCalledWith({ parent: "/home/alex", name: "newshop" }),
     );
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/ruben/newshop"));
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/alex/newshop"));
   });
 
   it("knows what can be the name of one new folder", () => {
@@ -736,22 +736,22 @@ describe("typing a path", () => {
 describe("a dropped folder", () => {
   it("is resolved through the backend", async () => {
     vi.mocked(api.resolveDroppedFolder).mockResolvedValue({
-      resolved: "/home/ruben/webshop",
+      resolved: "/home/alex/webshop",
       candidates: [],
       detail: "",
     });
     const onSelect = await open();
 
     fireEvent.drop(screen.getByTestId("folder-drop-zone"), {
-      dataTransfer: dataTransfer({ uriList: "file:///home/ruben/webshop" }),
+      dataTransfer: dataTransfer({ uriList: "file:///home/alex/webshop" }),
     });
 
     await waitFor(() =>
       expect(api.resolveDroppedFolder).toHaveBeenCalledWith({
-        path: "file:///home/ruben/webshop",
+        path: "file:///home/alex/webshop",
       }),
     );
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/ruben/webshop"));
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/alex/webshop"));
   });
 
   it("offers a choice when its name matches several folders", async () => {
@@ -860,7 +860,7 @@ describe("the system folder window", () => {
 
     expect(await screen.findByText(/folder window has opened/i)).toBeTruthy();
     await act(async () => {
-      release({ path: "/home/ruben/webshop" });
+      release({ path: "/home/alex/webshop" });
     });
   });
 
@@ -881,12 +881,12 @@ describe("the system folder window", () => {
   it("opens the window at the folder already chosen", async () => {
     vi.mocked(api.fetchNativePickerSupport).mockResolvedValue({ available: true });
     vi.mocked(api.openNativePicker).mockResolvedValue({ cancelled: true });
-    render(<FolderPicker selected="/home/ruben/webshop" onSelect={vi.fn()} />);
+    render(<FolderPicker selected="/home/alex/webshop" onSelect={vi.fn()} />);
 
     fireEvent.click(await screen.findByTestId("native-browse"));
 
     await waitFor(() =>
-      expect(api.openNativePicker).toHaveBeenCalledWith("/home/ruben/webshop"),
+      expect(api.openNativePicker).toHaveBeenCalledWith("/home/alex/webshop"),
     );
   });
 });
@@ -894,7 +894,7 @@ describe("the system folder window", () => {
 describe("a new folder", () => {
   it("is made in the folder on screen and becomes the selection", async () => {
     vi.mocked(api.createFolder).mockResolvedValue({
-      folder: { name: "shop2", path: "/home/ruben/notes/shop2", is_project: false, is_repo: false },
+      folder: { name: "shop2", path: "/home/alex/notes/shop2", is_project: false, is_repo: false },
       error: null,
     });
     const onSelect = await open();
@@ -905,14 +905,14 @@ describe("a new folder", () => {
     fireEvent.submit(screen.getByTestId("new-folder-form"));
 
     await waitFor(() =>
-      expect(api.createFolder).toHaveBeenCalledWith({ parent: "/home/ruben/notes", name: "shop2" }),
+      expect(api.createFolder).toHaveBeenCalledWith({ parent: "/home/alex/notes", name: "shop2" }),
     );
-    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/ruben/notes/shop2"));
+    await waitFor(() => expect(onSelect).toHaveBeenCalledWith("/home/alex/notes/shop2"));
   });
 
   it("goes into the home folder from the start view", async () => {
     vi.mocked(api.createFolder).mockResolvedValue({
-      folder: { name: "fresh", path: "/home/ruben/fresh", is_project: false, is_repo: false },
+      folder: { name: "fresh", path: "/home/alex/fresh", is_project: false, is_repo: false },
       error: null,
     });
     await open();
@@ -952,10 +952,10 @@ describe("the address bar", () => {
       { label: "Users", path: "C:\\Users" },
       { label: "me", path: "C:\\Users\\me" },
     ]);
-    expect(pathCrumbs("/home/ruben")).toEqual([
+    expect(pathCrumbs("/home/alex")).toEqual([
       { label: "/", path: "/" },
       { label: "home", path: "/home" },
-      { label: "ruben", path: "/home/ruben" },
+      { label: "alex", path: "/home/alex" },
     ]);
     // A server alone is not a folder anyone can open: the share is the root.
     expect(pathCrumbs("\\\\server\\share\\dir")).toEqual([
@@ -986,10 +986,10 @@ describe("the address bar", () => {
 
 describe("the chosen folder", () => {
   it("is named under the list", async () => {
-    render(<FolderPicker selected="/home/ruben/webshop" onSelect={vi.fn()} />);
+    render(<FolderPicker selected="/home/alex/webshop" onSelect={vi.fn()} />);
     const strip = await screen.findByTestId("folder-selection");
     expect(strip.textContent).toContain("webshop");
-    expect(strip.textContent).toContain("/home/ruben/webshop");
+    expect(strip.textContent).toContain("/home/alex/webshop");
   });
 
   it("says plainly when nothing is chosen yet", async () => {
@@ -1027,8 +1027,8 @@ describe("reading a GitHub address", () => {
   );
 
   it("finds repositories by the start of their name first", () => {
-    const repos = [{ name: "octo/notebook" }, { name: "octo/blog" }, { name: "ruben/notes" }];
-    expect(matchRepos(repos, "no").map((repo) => repo.name)).toEqual(["octo/notebook", "ruben/notes"]);
+    const repos = [{ name: "octo/notebook" }, { name: "octo/blog" }, { name: "alex/notes" }];
+    expect(matchRepos(repos, "no").map((repo) => repo.name)).toEqual(["octo/notebook", "alex/notes"]);
     expect(matchRepos(repos, "octo/b").map((repo) => repo.name)).toEqual(["octo/blog"]);
     expect(matchRepos(repos, "log").map((repo) => repo.name)).toEqual(["octo/blog"]);
   });
@@ -1049,7 +1049,7 @@ describe("GitHub repositories as folders", () => {
     vi.mocked(githubApi.fetchGitHubRepos).mockResolvedValue({
       connected: true,
       source: "gh",
-      login: "ruben",
+      login: "alex",
       repos,
       reason: "",
     });
@@ -1069,27 +1069,27 @@ describe("GitHub repositories as folders", () => {
   });
 
   it("lists the repositories under a place, and opens one that is here already", async () => {
-    connected([repo("ruben/webshop"), repo("ruben/blog", { private: true })]);
-    vi.mocked(gitApi.fetchLinkedFolders).mockResolvedValue({ "ruben/webshop": "/home/ruben/webshop" });
+    connected([repo("alex/webshop"), repo("alex/blog", { private: true })]);
+    vi.mocked(gitApi.fetchLinkedFolders).mockResolvedValue({ "alex/webshop": "/home/alex/webshop" });
     const onSelect = await open();
 
     const place = await screen.findByTestId("github-place");
-    expect(place.textContent).toContain("ruben");
+    expect(place.textContent).toContain("alex");
     fireEvent.click(place);
 
     expect(screen.getByTestId("github-crumb").textContent).toContain("GitHub");
-    expect(repoRow("ruben/webshop").textContent).toContain("/home/ruben/webshop");
+    expect(repoRow("alex/webshop").textContent).toContain("/home/alex/webshop");
     expect(screen.getByLabelText("Private")).toBeTruthy();
     // The folders of the start view give way to the repositories.
     expect(screen.queryByText("Places")).toBeNull();
 
-    fireEvent.click(repoRow("ruben/webshop"));
-    expect(onSelect).toHaveBeenCalledWith("/home/ruben/webshop");
+    fireEvent.click(repoRow("alex/webshop"));
+    expect(onSelect).toHaveBeenCalledWith("/home/alex/webshop");
     expect(gitApi.cloneGitHubRepo).not.toHaveBeenCalled();
   });
 
   it("waits for which repositories are here already before offering any", async () => {
-    connected([repo("ruben/webshop")]);
+    connected([repo("alex/webshop")]);
     let answer: (folders: Record<string, string>) => void = () => {};
     vi.mocked(gitApi.fetchLinkedFolders).mockReturnValue(
       new Promise((resolve) => {
@@ -1097,19 +1097,19 @@ describe("GitHub repositories as folders", () => {
       }),
     );
     const onSelect = await open();
-    // Offered now, ruben/webshop would be a download of a folder that exists.
+    // Offered now, alex/webshop would be a download of a folder that exists.
     await act(async () => {});
     expect(screen.queryByTestId("github-place")).toBeNull();
 
-    await act(async () => answer({ "ruben/webshop": "/home/ruben/webshop" }));
+    await act(async () => answer({ "alex/webshop": "/home/alex/webshop" }));
     fireEvent.click(await screen.findByTestId("github-place"));
-    fireEvent.click(repoRow("ruben/webshop"));
-    expect(onSelect).toHaveBeenCalledWith("/home/ruben/webshop");
+    fireEvent.click(repoRow("alex/webshop"));
+    expect(onSelect).toHaveBeenCalledWith("/home/alex/webshop");
     expect(gitApi.cloneGitHubRepo).not.toHaveBeenCalled();
   });
 
   it("offers no GitHub on an older backend, whose downloads would land in its own checkout", async () => {
-    connected([repo("ruben/blog")]);
+    connected([repo("alex/blog")]);
     // An older backend answers the route without the folders.
     vi.mocked(gitApi.fetchLinkedFolders).mockResolvedValue(null);
     await open();
@@ -1126,7 +1126,7 @@ describe("GitHub repositories as folders", () => {
   });
 
   it("downloads a repository that is not here and chooses its folder", async () => {
-    connected([repo("ruben/blog")]);
+    connected([repo("alex/blog")]);
     let finish: (value: gitApi.GitHubClone) => void = () => {};
     vi.mocked(gitApi.cloneGitHubRepo).mockReturnValue(
       new Promise((resolve) => {
@@ -1135,33 +1135,33 @@ describe("GitHub repositories as folders", () => {
     );
     const onSelect = await open();
     fireEvent.click(await screen.findByTestId("github-place"));
-    fireEvent.click(repoRow("ruben/blog"));
+    fireEvent.click(repoRow("alex/blog"));
 
-    expect(gitApi.cloneGitHubRepo).toHaveBeenCalledWith("ruben/blog");
+    expect(gitApi.cloneGitHubRepo).toHaveBeenCalledWith("alex/blog");
     expect(await screen.findByText("Downloading…")).toBeTruthy();
     expect(onSelect).not.toHaveBeenCalled();
 
-    await act(async () => finish({ folder: "/clones/blog", repo: "ruben/blog", created: true }));
+    await act(async () => finish({ folder: "/clones/blog", repo: "alex/blog", created: true }));
     expect(onSelect).toHaveBeenCalledWith("/clones/blog");
     await waitFor(() => expect(screen.queryByTestId("github-crumb")).toBeNull());
     expect(screen.getByRole("navigation").textContent).toContain("blog");
   });
 
   it("says why a download failed and keeps the choice", async () => {
-    connected([repo("ruben/blog")]);
-    vi.mocked(gitApi.cloneGitHubRepo).mockRejectedValue(new Error("Git could not download ruben/blog: not found"));
+    connected([repo("alex/blog")]);
+    vi.mocked(gitApi.cloneGitHubRepo).mockRejectedValue(new Error("Git could not download alex/blog: not found"));
     const onSelect = await open();
     fireEvent.click(await screen.findByTestId("github-place"));
-    fireEvent.click(repoRow("ruben/blog"));
+    fireEvent.click(repoRow("alex/blog"));
 
-    expect((await screen.findByRole("alert")).textContent).toContain("could not download ruben/blog");
+    expect((await screen.findByRole("alert")).textContent).toContain("could not download alex/blog");
     expect(onSelect).not.toHaveBeenCalled();
-    expect(repoRow("ruben/blog").disabled).toBe(false);
+    expect(repoRow("alex/blog").disabled).toBe(false);
   });
 
   it("finds repositories by a typed name, after the folders, and lists a folder once", async () => {
-    connected([repo("ruben/webshop"), repo("octo/blog")]);
-    vi.mocked(gitApi.fetchLinkedFolders).mockResolvedValue({ "ruben/webshop": "/home/ruben/webshop" });
+    connected([repo("alex/webshop"), repo("octo/blog")]);
+    vi.mocked(gitApi.fetchLinkedFolders).mockResolvedValue({ "alex/webshop": "/home/alex/webshop" });
     await open();
     await screen.findByTestId("github-place");
 
@@ -1171,7 +1171,7 @@ describe("GitHub repositories as folders", () => {
 
     type("webs");
     await screen.findAllByText("webshop");
-    // ruben/webshop IS the webshop folder: it is listed as that folder only.
+    // alex/webshop IS the webshop folder: it is listed as that folder only.
     expect(screen.queryAllByTestId("github-repo")).toHaveLength(0);
   });
 

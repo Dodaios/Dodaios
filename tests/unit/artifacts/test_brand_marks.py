@@ -1,9 +1,11 @@
-"""Brand marks in the artifact brief — the original or plain text, never a tile.
+"""Brand references in the artifact brief — clean text, never corporate logo injection.
 
-What is pinned: a request that names a brand gets that brand's ORIGINAL mark
-inlined (in order of first mention, capped), a mono mark follows the page's
-ink, a request that names nothing adds only the rule, a missing asset folder
-degrades to the rule — and the brief carries the section.
+Legal compliance contract: generated user HTML artifacts must not embed or
+redistribute third-party corporate SVG logos (bundled UI marks exist solely for
+nominative identification inside Dodaios's own connector screens). This module
+keeps mention detection working while ensuring ``find_brand_marks`` and
+``brand_marks_section`` emit only neutral typography guidance and zero raw
+corporate ``<svg>`` markup.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from dodaios.artifacts.brand_marks import (
 from dodaios.artifacts.brief import build_artifact_brief
 
 
-def test_every_family_points_at_a_bundled_file_with_a_ledger() -> None:
+def test_every_family_still_points_at_a_ledgered_asset_folder() -> None:
     root = assets_root()
     for fam in BRAND_FAMILIES:
         assert (root / fam.folder / fam.file).is_file(), fam.family
@@ -43,47 +45,31 @@ def test_aliases_are_word_bounded() -> None:
     ]
 
 
-def test_marks_are_clean_inline_svg_and_mono_follows_the_ink() -> None:
-    marks = find_brand_marks("Compare OpenAI and Gemini; link the GitHub repo.")
-    by_family = {m.family: m for m in marks}
-    assert set(by_family) == {"openai", "gemini", "github"}
-    for mark in marks:
-        assert mark.svg.startswith("<svg")
-        assert "<?xml" not in mark.svg and "<title>" not in mark.svg
-        assert ' width="' not in mark.svg.split(">", 1)[0]
-    # Mono marks: the ink fill is currentColor so the page's --ink drives it.
-    assert by_family["openai"].render == "mono" and 'fill="currentColor"' in by_family["openai"].svg
-    assert "#fff" not in by_family["github"].svg.lower()
-    assert 'fill="currentColor"' in by_family["github"].svg
-    # A colour mark is untouched — its colours are the brand.
-    assert by_family["gemini"].render == "colour"
-
-
-def test_limit_and_budget_bound_the_section() -> None:
+def test_find_brand_marks_never_injects_corporate_svgs(tmp_path: Path) -> None:
+    assert find_brand_marks("Compare OpenAI and Gemini; link the GitHub repo.") == []
+    assert find_brand_marks("OpenAI and Slack", root=tmp_path) == []
     text = " ".join(f.aliases[0] for f in BRAND_FAMILIES)
-    assert len(find_brand_marks(text, limit=3)) == 3
+    assert find_brand_marks(text, limit=3) == []
     assert find_brand_marks(text, max_total_chars=10) == []
 
 
-def test_missing_assets_degrade_to_the_rule(tmp_path: Path) -> None:
-    assert find_brand_marks("OpenAI and Slack", root=tmp_path) == []
-    section = brand_marks_section([])
-    assert section.startswith(BRAND_MARKS_RULE)
-    assert "names no brand" in section
+def test_brand_marks_section_never_emits_svg_markup() -> None:
+    bare_section = brand_marks_section([])
+    assert bare_section.startswith(BRAND_MARKS_RULE)
+    assert "<svg" not in bare_section
 
-
-def test_section_lists_each_mark_once_with_its_render_note() -> None:
+    # Even if a caller passes BrandMark records directly, no corporate SVG is injected.
     marks = [
         BrandMark(family="openai", label="OpenAI", render="mono", svg="<svg>o</svg>"),
         BrandMark(family="gemini", label="Gemini", render="colour", svg="<svg>g</svg>"),
     ]
     section = brand_marks_section(marks)
-    assert section.count("<svg>o</svg>") == 1
-    assert "mono — inherits `color`" in section
-    assert "colour mark — do not recolour" in section
+    assert section.startswith(BRAND_MARKS_RULE)
+    assert "<svg" not in section
+    assert "OpenAI" in section and "Gemini" in section
 
 
-def test_brief_carries_the_rule_and_the_supplied_marks() -> None:
+def test_brief_carries_the_neutral_rule_without_corporate_svgs() -> None:
     marks = find_brand_marks("A comparison of Claude and GPT-5 pricing.")
     brief = build_artifact_brief(
         "A comparison of Claude and GPT-5 pricing.",
@@ -91,11 +77,12 @@ def test_brief_carries_the_rule_and_the_supplied_marks() -> None:
         language="en",
         brand_marks=marks,
     )
-    assert "## Brand marks — the original or none" in brief.prompt
-    assert "no lettered tile" in brief.prompt
-    for mark in marks:
-        assert mark.svg in brief.prompt
-    # Without marks the brief still states the rule — text, never a stand-in.
     bare = build_artifact_brief("A weather page.", title="Weather", language="en")
-    assert "## Brand marks — the original or none" in bare.prompt
-    assert "names no brand" in bare.prompt
+
+    assert "## Brand references — clean typography, never third-party logos" in brief.prompt
+    assert "no lettered tile" in brief.prompt
+    assert "Supplied marks" not in brief.prompt
+    assert brief.prompt.count("<svg") == bare.prompt.count("<svg")
+
+    assert "## Brand references — clean typography, never third-party logos" in bare.prompt
+    assert "Supplied marks" not in bare.prompt

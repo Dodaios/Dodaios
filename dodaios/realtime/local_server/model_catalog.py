@@ -33,6 +33,7 @@ class VoiceProfile:
     streaming: bool = False
     frontier: bool = False
     size_gb: float = 0.0
+    commercial_restricted: bool = False
 
 
 _QWEN_LANGUAGES = ("de", "en", "es", "fr", "it", "pt", "zh", "ja", "ko", "ru")
@@ -63,7 +64,7 @@ def _pocket_profile(
         speaker=speaker,
         pocket_language=language,
         release_date=_POCKET_RELEASE,
-        license="MIT",
+        license="MIT (code) / CC-BY-4.0 (weights)",
         source_url=_POCKET_SOURCE,
         streaming=True,
         frontier=True,
@@ -190,6 +191,7 @@ VOICE_PROFILES: tuple[VoiceProfile, ...] = (
         source_url="https://github.com/2noise/ChatTTS",
         streaming=True,
         size_gb=2.0,
+        commercial_restricted=True,
     ),
     VoiceProfile(
         id="mms-tts",
@@ -199,13 +201,15 @@ VOICE_PROFILES: tuple[VoiceProfile, ...] = (
         languages=("single-language",),
         selectable=False,
         note=(
-            "The upstream adapter uses one checkpoint per language and cannot "
-            "follow automatic per-turn language switching yet."
+            "Non-commercial license (CC-BY-NC-4.0). The upstream adapter uses one "
+            "checkpoint per language and cannot follow automatic per-turn language "
+            "switching yet."
         ),
         release_date="2023-05",
         license="CC-BY-NC-4.0",
         source_url="https://huggingface.co/facebook/mms-tts",
         size_gb=0.15,
+        commercial_restricted=True,
     ),
     VoiceProfile(
         id="chatterbox-multilingual-v3",
@@ -380,6 +384,14 @@ def _profile_runtime_ready(profile: VoiceProfile) -> bool:
     return False
 
 
+_NC_LICENSE_RE = re.compile(r"(?<![A-Za-z0-9])NC(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def _is_commercial_restricted(profile: VoiceProfile) -> bool:
+    """True when a voice profile carries a non-commercial license restriction."""
+    return profile.commercial_restricted or bool(_NC_LICENSE_RE.search(profile.license or ""))
+
+
 def voice_catalog(command: str) -> dict[str, object]:
     """JSON-shaped speech model catalog with compatibility metadata."""
     current = current_voice_profile(command)
@@ -390,6 +402,7 @@ def voice_catalog(command: str) -> dict[str, object]:
         item["current"] = profile.id == current
         item["runtime_ready"] = _profile_runtime_ready(profile)
         item["platform"] = "macOS / Linux / Windows"
+        item["commercial_restricted"] = _is_commercial_restricted(profile)
         models.append(item)
     return {
         "current": current,
@@ -402,13 +415,23 @@ def voice_catalog(command: str) -> dict[str, object]:
     }
 
 
-def apply_voice_profile(command: str, profile_id: str) -> str:
+def apply_voice_profile(
+    command: str,
+    profile_id: str,
+    *,
+    allow_non_commercial: bool = False,
+) -> str:
     """Return ``command`` with one validated, selectable TTS profile applied."""
     profile = get_voice_profile(profile_id)
     if profile is None:
         raise ValueError(f"unknown voice model: {profile_id}")
     if not profile.selectable:
         raise ValueError(profile.note or f"voice model {profile_id} is not selectable")
+    if _is_commercial_restricted(profile) and not allow_non_commercial:
+        raise ValueError(
+            f"voice model {profile_id} is restricted to non-commercial use "
+            f"({profile.license or 'non-commercial license'})"
+        )
     rewritten = _replace_flag(command, _TTS_FLAG, f"--tts {profile.backend}")
     if profile.backend == "qwen3":
         rewritten = _replace_flag(

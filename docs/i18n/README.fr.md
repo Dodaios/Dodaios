@@ -58,7 +58,7 @@ avec des modèles Ollama locaux.
 https://github.com/user-attachments/assets/37cdc5a5-30d6-49c8-92ff-3454a075569f
 
 <p align="center">
-  <sub>Un vrai enregistrement à 60 images par seconde, lu à la vitesse du tournage ; les temps d'attente des modèles ont été coupés. Il a été enregistré avec Claude Fable 5.2 et Claude Opus 5.5 via Claude Code. La modification du code, les exécutions de tests et le commit sont réels. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>Voir la vidéo</b></a> (MP4, 42 s, 2,5 Mo)</sub>
+  <sub>Enregistré en direct depuis l'application de bureau en 1920 × 1080, 60 ips avec audio vocal : une demande parlée à Nova → brief de code rédigé automatiquement → agent de code lancé dans l'Agentic IDE → confirmation vocale en direct. <a href="https://github.com/Dodaios/Dodaios/blob/main/assets/demo/readme/dodaios-demo.mp4"><b>Voir / télécharger le MP4 complet en 1080p avec audio</b></a> (90 s, 7,6 Mo)</sub>
 </p>
 
 ## Installation
@@ -181,7 +181,7 @@ Merci à toutes celles et ceux qui ont livré quelque chose ici :
 
 ## Licence
 
-[MIT License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE),
+[Apache 2.0 License](https://github.com/Dodaios/Dodaios/blob/main/LICENSE),
 avec l'attribution figurant dans
 [NOTICE](https://github.com/Dodaios/Dodaios/blob/main/NOTICE). Le nom et le
 logo sont couverts par la
@@ -191,4 +191,3 @@ appartiennent à leurs éditeurs, et la prise en charge d'un outil ne signifie p
 que son éditeur approuve Dodaios.
 Jusqu'en octobre 2026, il s'appelait Personal Jarvis
 ([pourquoi le nom a changé](https://dodaios.ai/blog/personal-jarvis-is-now-dodaios/)).
-Les sponsors figurent dans [SPONSORS.md](https://github.com/Dodaios/Dodaios/blob/main/docs/legal/SPONSORS.md).

@@ -92,7 +92,8 @@ def test_without_secrets_the_build_is_ad_hoc_and_touches_no_keychain(layout: Pat
 
     assert result.returncode == 0, result.stderr
     assert "ad-hoc signing this build" in result.stdout
-    assert "codesign --force --deep -s -" in result.stdout
+    assert "codesign --force -s -" in result.stdout
+    assert "--deep" not in result.stdout
     assert "keychain" not in result.stdout.lower()
     assert "notarytool" not in result.stdout
 
@@ -118,10 +119,11 @@ def test_the_certificate_secrets_are_imported_and_the_app_is_signed_with_it(
         "security import",
         "security set-key-partition-list",
         "security list-keychains -d user -s",
-        "codesign --force --deep --timestamp --options runtime",
+        "codesign --force --timestamp --options runtime",
     ]
     positions = [out.index(marker) for marker in markers]
     assert positions == sorted(positions)
+    assert "--deep" not in out
     assert "notarytool submit" in out
     assert "ad-hoc" not in out
 
@@ -139,8 +141,8 @@ def test_the_localised_permission_text_is_written_before_anything_is_signed(
     )
 
     for result, first_signing in (
-        (ad_hoc, "codesign --force --deep -s -"),
-        (signed, "codesign --force --deep --timestamp --options runtime"),
+        (ad_hoc, "codesign --force -s -"),
+        (signed, "codesign --force --timestamp --options runtime"),
     ):
         assert result.returncode == 0, result.stderr
         out = result.stdout
@@ -433,7 +435,7 @@ def test_with_plutil_the_entitlements_are_linted_and_normalised_before_signing(
     normalized = str(layout / "dist" / "entitlements.normalized.plist")
     lint = f"plutil -lint {source}"
     convert = f"plutil -convert xml1 -o {normalized} {source}"
-    sign = "codesign --force --deep --timestamp --options runtime"
+    sign = "codesign --force --timestamp --options runtime"
     assert lint in out and convert in out
     assert out.index(lint) < out.index(convert) < out.index(sign)
     # codesign embeds the normalised copy, never the tracked file directly.

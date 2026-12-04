@@ -9,6 +9,7 @@ separate from Jarvis, so Conductor also runs without a Jarvis install.
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,7 @@ class ConductorStore:
     async def init(self) -> None:
         if self._conn is not None:
             return
+        self._ensure_private_db_file()
         self._conn = await aiosqlite.connect(self._db_path, isolation_level=None)
         self._conn.row_factory = aiosqlite.Row
         await self._conn.execute("PRAGMA journal_mode = WAL")
@@ -47,6 +49,16 @@ class ConductorStore:
         await self._conn.execute("PRAGMA foreign_keys = ON")
         schema = SCHEMA_FILE.read_text(encoding="utf-8")
         await self._conn.executescript(schema)
+        self._ensure_private_db_file()
+
+    def _ensure_private_db_file(self) -> None:
+        """Restrict the SQLite database file to owner read/write (0o600) on POSIX."""
+        if os.name != "posix" or str(self._db_path) == ":memory:":
+            return
+        if not self._db_path.exists():
+            fd = os.open(self._db_path, os.O_CREAT | os.O_WRONLY, 0o600)
+            os.close(fd)
+        os.chmod(self._db_path, 0o600)
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -320,6 +332,30 @@ class ConductorStore:
                 break
             streak += 1
         return streak
+
+    async def delete_run(self, run_id: str) -> bool:
+        """Delete a single run (and its cascaded run_steps). Returns True if deleted."""
+        conn = self._require_conn()
+        cur = await conn.execute("DELETE FROM runs WHERE id = ?", (run_id,))
+        rc = cur.rowcount
+        await cur.close()
+        return int(rc or 0) > 0
+
+    async def prune_old_runs(self, days: int = 30) -> int:
+        """Delete terminal runs older than ``days`` days. Returns deleted count."""
+        conn = self._require_conn()
+        cutoff_ns = time.time_ns() - max(0, int(days)) * 86_400 * 1_000_000_000
+        cur = await conn.execute(
+            """
+            DELETE FROM runs
+            WHERE state IN ('completed', 'failed', 'cancelled')
+              AND (CASE WHEN finished_at_ns > 0 THEN finished_at_ns ELSE started_at_ns END) < ?
+            """,
+            (cutoff_ns,),
+        )
+        rc = cur.rowcount
+        await cur.close()
+        return int(rc or 0)
 
     async def cleanup_interrupted_runs(self) -> int:
         """Startup: all running/pending → failed (app-exit detected)."""

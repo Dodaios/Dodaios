@@ -266,12 +266,58 @@ async def test_speak_arms_pipeline_with_seed() -> None:
 
 async def test_delete_text_conversation() -> None:
     app, store = await _make_app()
+    erased: list[str] = []
+
+    class _FakeRecall:
+        async def delete_thread(self, thread_id: str) -> int:
+            erased.append(thread_id)
+            return 1
+
+    app.state.recall_store = _FakeRecall()
     await store.add_message(thread_id="t1", role="user", text="bye")
     async with _client(app) as c:
         r = await c.delete("/api/chats/text/t1")
         assert r.status_code == 200
         r2 = await c.get("/api/chats/text/t1")
     assert r2.status_code == 404
+    assert erased == ["t1"]
+
+
+async def test_delete_voice_conversation_erases_session_and_cascades_recall() -> None:
+    app, _ = await _make_app(with_session=True)
+    deleted_sessions: list[str] = []
+    erased_recall: list[str] = []
+
+    def _delete_session(sid: str) -> bool:
+        if sid == "v1" and sid not in deleted_sessions:
+            deleted_sessions.append(sid)
+            return True
+        return False
+
+    class _FakeRecall:
+        async def delete_thread(self, thread_id: str) -> int:
+            erased_recall.append(thread_id)
+            return 2
+
+    app.state.session_store.delete_session = _delete_session
+    app.state.recall_store = _FakeRecall()
+
+    async with _client(app) as c:
+        r = await c.delete("/api/chats/voice/v1")
+        assert r.status_code == 200
+        assert r.json() == {"deleted": True, "id": "v1"}
+        r_missing = await c.delete("/api/chats/voice/v1")
+        assert r_missing.status_code == 404
+
+    assert deleted_sessions == ["v1"]
+    assert erased_recall == ["v1"]
+
+
+async def test_delete_voice_conversation_without_store_returns_503() -> None:
+    app, _ = await _make_app(with_session=False)
+    async with _client(app) as c:
+        r = await c.delete("/api/chats/voice/v1")
+    assert r.status_code == 503
 
 
 async def test_days_filter_excludes_old() -> None:

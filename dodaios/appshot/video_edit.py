@@ -79,21 +79,64 @@ def export_clip(recording_id: str, start_s: float, end_s: float, speed: float) -
 _HDR_TRANSFERS = (16, 18)
 
 
+_HDR_CLIP_CANDIDATES: tuple[tuple[str, str, dict[str, str]], ...] = (
+    ("av1_nvenc", "p010le", {"preset": "p5", "rc": "vbr", "cq": "24"}),
+    ("av1_amf", "p010le", {"usage": "lowlatency"}),
+    ("av1_qsv", "p010le", {"preset": "veryfast"}),
+    ("hevc_nvenc", "p010le", {"preset": "p5", "rc": "vbr", "cq": "22", "profile": "main10"}),
+    ("hevc_amf", "p010le", {"usage": "lowlatency", "profile": "main10"}),
+    ("hevc_qsv", "p010le", {"preset": "veryfast", "profile": "main10"}),
+    ("hevc_mf", "p010le", {}),
+    ("hevc_videotoolbox", "p010le", {"realtime": "1", "profile": "main10"}),
+    ("libsvtav1", "yuv420p10le", {"preset": "8", "crf": "26"}),
+    ("libx265", "yuv420p10le", {"preset": "veryfast", "crf": "20"}),
+)
+
+_SDR_CLIP_CANDIDATES: tuple[tuple[str, str, dict[str, str]], ...] = (
+    ("h264_mf", "nv12", {}),
+    ("h264_videotoolbox", "yuv420p", {"realtime": "1"}),
+    ("h264_nvenc", "yuv420p", {"preset": "p5", "rc": "vbr", "cq": "20"}),
+    ("h264_amf", "yuv420p", {"quality": "balanced"}),
+    ("h264_qsv", "nv12", {"preset": "veryfast"}),
+    ("libopenh264", "yuv420p", {}),
+    ("libx264", "yuv420p", {"preset": "veryfast", "crf": "20"}),
+    ("mpeg4", "yuv420p", {}),
+)
+
+
+def _clip_encoder_candidates(av: Any, source: Any) -> list[tuple[str, str, dict[str, str]]]:
+    """Available encoders for ``source``, preferring OS/hardware and open codecs."""
+    available = av.codecs_available
+    candidates: list[tuple[str, str, dict[str, str]]] = []
+    if int(getattr(source, "color_trc", 0) or 0) in _HDR_TRANSFERS:
+        candidates.extend(item for item in _HDR_CLIP_CANDIDATES if item[0] in available)
+    candidates.extend(item for item in _SDR_CLIP_CANDIDATES if item[0] in available)
+    return candidates or [("mpeg4", "yuv420p", {})]
+
+
 def _clip_encoder(av: Any, source: Any) -> tuple[str, str, dict[str, str]]:
     """An encoder that keeps the recording's colour: 10-bit for HDR, 8-bit otherwise."""
-    if int(getattr(source, "color_trc", 0) or 0) in _HDR_TRANSFERS:
-        for codec, pixel_format, options in (
-            ("libsvtav1", "yuv420p10le", {"preset": "8", "crf": "26"}),
-            ("libx265", "yuv420p10le", {"preset": "veryfast", "crf": "20"}),
-            ("av1_nvenc", "p010le", {"preset": "p5", "rc": "vbr", "cq": "24"}),
-            ("hevc_nvenc", "p010le", {"preset": "p5", "rc": "vbr", "cq": "22",
-                                      "profile": "main10"}),
-        ):
-            if codec in av.codecs_available:
-                return codec, pixel_format, options
-    if "libx264" in av.codecs_available:
-        return "libx264", "yuv420p", {"preset": "veryfast", "crf": "20"}
-    return "mpeg4", "yuv420p", {}
+    return _clip_encoder_candidates(av, source)[0]
+
+
+def _open_clip_writer(av: Any, path: Any, video: Any, fps: Fraction) -> tuple[Any, Any, str]:
+    """Open an MP4 writer with the first working candidate encoder."""
+    source_ctx = video.codec_context
+    for codec, pixel_format, options in _clip_encoder_candidates(av, source_ctx):
+        writer = av.open(str(path), "w", format="mp4")
+        try:
+            stream = writer.add_stream(codec, rate=fps, options=dict(options))
+            stream.width = source_ctx.width
+            stream.height = source_ctx.height
+            stream.pix_fmt = pixel_format
+            stream.codec_context.max_b_frames = 0
+            _copy_colour_tags(source_ctx, stream.codec_context)
+            stream.codec_context.open()
+            return writer, stream, pixel_format
+        except (av.error.FFmpegError, OSError, RuntimeError, ValueError):
+            log.debug("appshot: clip encoder %s unavailable; trying next", codec, exc_info=True)
+            writer.close()
+    raise ClipError("No working video encoder is available for this edit.")
 
 
 #: Whole-number rates the recorder captures at (its ``fps`` is an int); a
@@ -136,69 +179,67 @@ def _write_clip(source_id: str, clip_id: str, start: float, end: float, speed: f
     target = recording_dir() / f"{clip_id}.mp4"
     partial = target.with_suffix(".partial")
     try:
-        with av.open(str(source)) as reader, av.open(str(partial), "w", format="mp4") as writer:
+        with av.open(str(source)) as reader:
             video = reader.streams.video[0]
             fps = _nominal_rate(video)
             time_base = 1 / fps
             video.thread_type = "AUTO"
-            codec, pixel_format, options = _clip_encoder(av, video.codec_context)
-            stream = writer.add_stream(codec, rate=fps, options=options)
-            stream.width = video.codec_context.width
-            stream.height = video.codec_context.height
-            stream.pix_fmt = pixel_format
-            stream.codec_context.max_b_frames = 0
-            _copy_colour_tags(video.codec_context, stream.codec_context)
-            audio = None
-            if reader.streams.audio:
-                audio = writer.add_stream("aac", rate=48000)
-                audio.layout = "stereo"
-                audio.bit_rate = 192000
+            writer, stream, pixel_format = _open_clip_writer(av, partial, video, fps)
+            with writer:
+                audio = None
+                if reader.streams.audio:
+                    audio = writer.add_stream("aac", rate=48000)
+                    audio.layout = "stereo"
+                    audio.bit_rate = 192000
 
-            def encode(frame: Any, pts: int) -> None:
-                out = frame.reformat(format=pixel_format)
-                out.pts = pts
-                out.time_base = time_base
-                for packet in stream.encode(out):
-                    writer.mux(packet)
+                def encode(frame: Any, pts: int) -> None:
+                    out = frame.reformat(format=pixel_format)
+                    out.pts = pts
+                    out.time_base = time_base
+                    for packet in stream.encode(out):
+                        writer.mux(packet)
 
-            # Seek to the keyframe before the cut, then decode up to it: the
-            # frame on screen at ``start`` opens the clip.
-            reader.seek(max(0, int(start / video.time_base)), stream=video, backward=True)
-            held = None
-            last_pts = -1
-            for frame in reader.decode(video):
-                if frame.pts is None:
-                    continue
-                at = float(frame.pts * video.time_base)
-                if at <= start:
+                # Seek to the keyframe before the cut, then decode up to it: the
+                # frame on screen at ``start`` opens the clip.
+                video_tb = video.time_base
+                if video_tb is None:
+                    raise RuntimeError("Video stream is missing a time base.")
+                reader.seek(max(0, int(start / video_tb)), stream=video, backward=True)
+                held = None
+                last_pts = -1
+                for frame in reader.decode(video):
+                    if frame.pts is None:
+                        continue
+                    at = float(frame.pts * video_tb)
+                    if at <= start:
+                        held = frame
+                        continue
+                    if at > end:
+                        break
+                    if last_pts < 0 and held is not None:
+                        encode(held, 0)
+                        last_pts = 0
+                    pts = round((at - start) / speed * fps)
+                    if pts <= last_pts:
+                        continue  # Faster than real time: this frame is skipped.
+                    encode(frame, pts)
+                    last_pts = pts
                     held = frame
-                    continue
-                if at > end:
-                    break
-                if last_pts < 0 and held is not None:
+                if held is None:
+                    raise ClipError("The selected part of the video has no frames.")
+                if last_pts < 0:
                     encode(held, 0)
                     last_pts = 0
-                pts = round((at - start) / speed * fps)
-                if pts <= last_pts:
-                    continue  # Faster than real time: this frame is skipped.
-                encode(frame, pts)
-                last_pts = pts
-                held = frame
-            if held is None:
-                raise ClipError("The selected part of the video has no frames.")
-            if last_pts < 0:
-                encode(held, 0)
-                last_pts = 0
-            # Hold the last picture until the chosen end, like the recorder does.
-            final = max(0, round((end - start) / speed * fps) - 1)
-            if final > last_pts:
-                encode(held, final)
-            for packet in stream.encode(None):
-                writer.mux(packet)
-            if audio is not None:
-                from dodaios.appshot.recording_audio_edit import write_audio
+                # Hold the last picture until the chosen end, like the recorder does.
+                final = max(0, round((end - start) / speed * fps) - 1)
+                if final > last_pts:
+                    encode(held, final)
+                for packet in stream.encode(None):
+                    writer.mux(packet)
+                if audio is not None:
+                    from dodaios.appshot.recording_audio_edit import write_audio
 
-                write_audio(source, writer, audio, start, end, speed)
+                    write_audio(source, writer, audio, start, end, speed)
         partial.replace(target)
     except (ClipError, FileNotFoundError):
         raise

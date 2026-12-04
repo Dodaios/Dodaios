@@ -290,7 +290,7 @@ class WakeWordConfig(BaseModel):
     fuzzy_match_ratio: float = 0.8
     # Deprecated porcupine-era keys (never wired), kept so an old jarvis.toml still validates.
     provider: str = "openwakeword"
-    keyword: str = "jarvis"
+    keyword: str = ""
     custom_keyword_file: str = ""
 
     @field_validator("engine", mode="before")
@@ -1521,6 +1521,12 @@ class UIConfig(BaseModel):
     # Remembered "open with" choice for Outputs artifacts ("default", "browser" or an editor key);
     # empty = ask.
     preferred_opener: str = ""
+    # Automatic release check against GitHub Releases (GET /api/update/status);
+    # set False to opt out.
+    auto_check_updates: bool = True
+    # Opt-in remote favicon fetch for known chat link hosts (GET /api/link-icon). Off by default so
+    # rendering chat links never contacts third-party hosts without consent.
+    fetch_remote_link_icons: bool = False
 
     @field_validator("orb_style", mode="before")
     @classmethod
@@ -1784,6 +1790,8 @@ class BoardBioConfig(BaseModel):
 
     model_config = {"extra": "allow"}
 
+    # Opt-in automatic Board bio generation; stays off until the user enables it.
+    enabled: bool = False
     temperature: float = Field(default=0.85, ge=0.0, le=2.0)
     max_tokens: int = Field(default=400, ge=80, le=2000)
     override_provider: str | None = None
@@ -1806,6 +1814,13 @@ class VisionContextConfig(BaseModel):
     timeout_s: float = 0.25  # mandate: 250 ms latency cap per spawn
 
 
+DEFAULT_SCREEN_CONTEXT_DENYLIST: tuple[str, ...] = (
+    "1Password", "Bitwarden", "KeePass", "KeePassXC", "LastPass", "Dashlane",
+    "Keychain Access", "InPrivate", "Incognito", "Private Browsing",
+    "Privates Fenster", "Inkognito",  # i18n-allow: localized private-browsing window titles
+)
+
+
 class ScreenContextConfig(BaseModel):
     """``[screen_context]``: one on-request capture, never continuous (docs/screen-context.md)."""
 
@@ -1815,8 +1830,8 @@ class ScreenContextConfig(BaseModel):
 
     #: App names or window-title fragments that are never captured at all.
     #: Case-insensitive substring match on app name and title (survives version bumps).
-    #: Empty by default: the user states what is sensitive (§3).
-    denylist: list[str] = Field(default_factory=list)
+    #: Ships with common password managers and private-browsing window titles.
+    denylist: list[str] = Field(default_factory=lambda: list(DEFAULT_SCREEN_CONTEXT_DENYLIST))
 
     #: Extra ``"label:regex"`` redaction rules on top of the shipped set; the label shows in the
     #: report.
@@ -2360,9 +2375,9 @@ class DictationConfig(BaseModel):
     #: Independent of ``[stt].language`` and ``[wake].language`` on purpose.
     language: str = "auto"
 
-    #: Keep raw audio of a ``failed``/``cancelled``/``empty`` dictation so Restore can retry;
-    #: NEVER for a success (most sensitive data). Local-only, capped, deleted with its entry.
-    keep_failed_audio: bool = True
+    #: Opt-in: keep raw audio of a ``failed``/``cancelled``/``empty`` dictation so Restore can
+    #: retry; NEVER for a success (most sensitive data). Local-only, capped, deleted with its entry.
+    keep_failed_audio: bool = False
     audio_retention_days: int = Field(default=7, ge=0, le=365)
     #: Keep at most this many audio files; 0 disables the count cap (not "delete all").
     audio_max_files: int = Field(default=20, ge=0, le=1000)

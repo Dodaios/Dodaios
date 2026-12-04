@@ -563,7 +563,7 @@ function Get-UiPlatform {
     $arch = switch ($arch) { 'AMD64' { 'x64' } 'ARM64' { 'arm64' } default { $arch } }
     return "$name ($arch)"
 }
-$UiMeta = "Open source $GSkip MIT $GSkip github.com/$OfficialRepoSlug"
+$UiMeta = "Open source $GSkip Apache 2.0 $GSkip github.com/$OfficialRepoSlug"
 $UiVerb = if (Test-Path -LiteralPath (Join-Path $InstallDir '.git')) { 'Updating Dodaios on' } else { 'Installing on' }
 Write-Hero "$UiVerb $(Get-UiPlatform)" $UiMeta
 

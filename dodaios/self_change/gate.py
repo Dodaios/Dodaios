@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
 from .store import ChangeStore
 from .surfaces import Surface
 
@@ -178,22 +180,29 @@ def _replay_rate() -> tuple[float | None, list[str]]:
 
 def routing_replay(draft: Draft, gate: Gate) -> CheckResult:
     """The lead routing golden set must score at least what it scored before the change."""
+    if draft.sandbox is None:
+        return CheckResult(
+            ROUTING_SUITE,
+            UNAVAILABLE,
+            "no sandbox was provided to evaluate the candidate",
+        )
     try:
-        before, _ = gate.replay()
-        if draft.sandbox is not None:
-            with draft.sandbox():
-                after, problems = gate.replay()
-        else:
-            after, problems = before, []
+        before, before_problems = gate.replay()
+        with draft.sandbox():
+            after, problems = gate.replay()
     except Exception as exc:  # noqa: BLE001 — a build without the golden set cannot grade it
         log.info("self_change: routing replay unavailable", exc_info=True)
         detail = f"the golden set could not run ({exc})"
         return CheckResult(ROUTING_SUITE, UNAVAILABLE, detail[:200])
     if after is None or before is None:
         return CheckResult(ROUTING_SUITE, UNAVAILABLE, "no recorded replay to score")
-    if problems:
+    new_problems = [p for p in problems if p not in set(before_problems)]
+    if new_problems:
         return CheckResult(
-            ROUTING_SUITE, FAIL, f"the lead catalog drifted: {problems[0]}"[:200], score=after
+            ROUTING_SUITE,
+            FAIL,
+            f"the lead catalog drifted: {new_problems[0]}"[:200],
+            score=after,
         )
     if after + 1e-9 < before:
         detail = f"routing accuracy fell from {before:.1%} to {after:.1%}"
@@ -222,8 +231,11 @@ def _run_pytest(workdir: Path, tests: tuple[str, ...]) -> subprocess.CompletedPr
         cwd=workdir,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=1800,
         check=False,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
     )
 
 

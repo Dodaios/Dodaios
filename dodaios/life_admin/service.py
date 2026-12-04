@@ -38,8 +38,10 @@ _CLASSIFY_BATCH: Final[int] = 20
 DIGEST_PROMPT: Final[str] = (
     "Write the user's weekly life-admin digest from the list below. Group it by kind, one short "
     "line per item with its date and what is prepared for it, most urgent first, no greeting. "
-    "Say plainly that nothing has been sent, booked or bought. Use only the listed items. "
-    "Read only: never send, change, book, buy or delete anything."
+    "Say plainly that nothing has been sent, booked or bought, that this digest is an "
+    "informational reminder only (not legal, tax, financial, or medical advice), and that the "
+    "user should verify all dates and deadlines against the original documents. Use only the "
+    "listed items. Read only: never send, change, book, buy or delete anything."
 )
 
 Ask = Callable[[str], Awaitable["str | None"]]
@@ -110,9 +112,13 @@ def scan_local(book: Ledger, cfg: LifeAdminSettings, today: date) -> int:
         if vault is not None:
             seen: dict[str, Any] = {}
             for memory in vault.upcoming(days=extractors.HORIZON_DAYS):
+                if getattr(memory, "sensitivity", "normal") == "sensitive":
+                    continue
                 seen[memory.id] = memory
             for kind in ("relationship", "profile", "episode", "project"):
                 for memory in vault.list(kind=kind):
+                    if getattr(memory, "sensitivity", "normal") == "sensitive":
+                        continue
                     seen.setdefault(memory.id, memory)
             found += extractors.from_memories(seen.values(), today)
     except Exception:  # noqa: BLE001 - the vault is one source; the others still count
@@ -136,7 +142,12 @@ def _preferences(name: str) -> list[str]:
             return []
         first = name.split()[0].casefold()
         hits = vault.search(name, limit=10, kinds=("preference", "relationship", "profile"))
-        return [h.memory.text for h in hits if first in h.memory.text.casefold()][:6]
+        return [
+            h.memory.text
+            for h in hits
+            if getattr(h.memory, "sensitivity", "normal") != "sensitive"
+            and first in h.memory.text.casefold()
+        ][:6]
     except Exception:  # noqa: BLE001 - no likes is an honest gift list
         log.debug("life admin: preferences unreadable", exc_info=True)
         return []
@@ -533,3 +544,8 @@ async def dismiss_item(item_id: str) -> bool:
 
 async def finish_item(item_id: str) -> bool:
     return ledger().set_status(item_id, DONE)
+
+
+async def delete_item(item_id: str) -> bool:
+    """Permanently delete an item from the ledger (Art. 17 GDPR)."""
+    return ledger().delete_item(item_id)

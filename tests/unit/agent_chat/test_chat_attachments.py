@@ -272,6 +272,34 @@ def test_the_thumbnail_route_serves_nothing_outside_the_folder(tmp_path: Path) -
             assert res.status_code == 404, reference
 
 
+def test_the_thumbnail_route_refuses_media_outside_drops_directory(tmp_path: Path) -> None:
+    """Even a picture inside cwd (or under /) is refused unless inside .jarvis/drops."""
+    folder = tmp_path / "project"
+    folder.mkdir()
+    (folder / "private.png").write_bytes(PNG)
+    drops_dir = folder / ".jarvis" / "drops"
+    drops_dir.mkdir(parents=True)
+    (drops_dir / "allowed.png").write_bytes(PNG)
+
+    with TestClient(_app(tmp_path)) as client:
+        denied = client.get(
+            "/api/agent-chat/attachments/file",
+            params={"cwd": str(folder), "reference": '"private.png"'},
+        )
+        assert denied.status_code == 404
+        traversal = client.get(
+            "/api/agent-chat/attachments/file",
+            params={"cwd": str(folder), "reference": '".jarvis/drops/../../private.png"'},
+        )
+        assert traversal.status_code == 404
+        ok = client.get(
+            "/api/agent-chat/attachments/file",
+            params={"cwd": str(folder), "reference": '".jarvis/drops/allowed.png"'},
+        )
+        assert ok.status_code == 200
+        assert ok.content == PNG
+
+
 # ------------------------------------------------------------- composition
 
 

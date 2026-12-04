@@ -1,6 +1,6 @@
 """openWakeWord plugin — runs a user-trained wake model on the audio stream.
 
-openWakeWord is a free, open-source wake-word runtime (MIT) on top of the
+openWakeWord is a free, open-source wake-word runtime (Apache-2.0) on top of the
 ONNX runtime — zero API key needed. The product ships NO named wake model
 (design 2026-07-07): this provider only ever loads an explicit ``model_path``
 (the user's own trained custom .onnx); without one it is a logged no-op.

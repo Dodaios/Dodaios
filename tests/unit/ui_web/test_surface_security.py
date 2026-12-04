@@ -966,3 +966,20 @@ def test_toml_seed_tolerates_utf8_bom(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("JARVIS_CONFIG", str(config_file))
     surface_security.reset_browser_login_required()
     assert surface_security.browser_login_required() is True
+
+
+@pytest.mark.parametrize("relay_header", [b"x-forwarded-for", b"forwarded", b"cf-connecting-ip"])
+def test_is_secure_or_loopback_rejects_relayed_plaintext_loopback(relay_header: bytes) -> None:
+    direct = {
+        "type": "http",
+        "scheme": "http",
+        "client": ("127.0.0.1", 50_000),
+        "headers": [(b"host", b"127.0.0.1:47821")],
+    }
+    relayed = {
+        **direct,
+        "headers": [(b"host", b"127.0.0.1:47821"), (relay_header, b"203.0.113.9")],
+    }
+    assert surface_security.is_secure_or_loopback(direct) is True
+    assert surface_security.is_secure_or_loopback(relayed) is False
+    assert surface_security.is_secure_or_loopback({**relayed, "scheme": "https"}) is True

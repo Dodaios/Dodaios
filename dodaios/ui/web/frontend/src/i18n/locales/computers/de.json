@@ -60,7 +60,7 @@
     "login_keep_title": "Weiter mit Passwort anmelden",
     "login_keep_body": "Das Passwort liegt im Schlüsselbund deines Systems. Funktioniert, aber ein Schlüssel ist sicherer.",
     "password_once_hint": "Nur für diese eine Anmeldung. Es wird nie gespeichert.",
-    "password_keep_hint": "Verschlüsselt im Schlüsselbund deines Systems gespeichert, nie in einer Datei.",
+    "password_keep_hint": "Wird nach Möglichkeit im Schlüsselbund deines Systems gespeichert, oder auf Systemen ohne entsperrten Schlüsselbund in einer lokalen Datei mit eingeschränkten Zugriffsrechten.",
     "key_paste_hint": "Öffentlicher Schlüssel von {name} – füge ihn bei den SSH-Schlüsseln deines Anbieters ein",
     "connect": "Verbinden",
     "connecting": "Verbinde…",

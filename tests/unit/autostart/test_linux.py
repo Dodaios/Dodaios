@@ -200,6 +200,40 @@ def test_status_reports_drift_for_a_hidden_entry(monkeypatch, tmp_path: Path) ->
     assert mgr.status(spec).matches_spec is False
 
 
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-enabled=false"),
+        ("Hidden=false", "Hidden=true"),
+    ],
+)
+def test_boot_reconcile_respects_os_level_disablement(
+    monkeypatch, tmp_path: Path, before: str, after: str
+) -> None:
+    """Routine boot reconciliation must not overwrite a user-disabled .desktop entry."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    mgr = LinuxAutostart()
+    spec = _spec()
+    mgr.install(spec)
+    entry = tmp_path / "autostart" / "dodaios.desktop"
+    disabled_text = _entry_text(tmp_path).replace(before, after)
+    entry.write_text(disabled_text, encoding="utf-8")
+
+    # Non-interactive boot reconcile leaves the user's disablement intact.
+    status = mgr.install(spec, interactive=False)
+    assert status.installed is True
+    assert status.matches_spec is False
+    assert _entry_text(tmp_path) == disabled_text
+
+    # An explicit interactive enable from Settings DOES re-enable it.
+    reenabled = mgr.install(spec, interactive=True)
+    assert reenabled.installed is True
+    assert reenabled.matches_spec is True
+    assert "X-GNOME-Autostart-enabled=true" in _entry_text(tmp_path)
+    assert "Hidden=false" in _entry_text(tmp_path)
+
+
+
 def test_status_ignores_an_exec_from_another_group(monkeypatch, tmp_path: Path) -> None:
     """A ``[Desktop Action …]`` group legally carries its own ``Exec=``.
 

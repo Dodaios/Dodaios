@@ -180,6 +180,18 @@ def test_audio_unavailable_never_falls_back_to_microphone(monkeypatch):
     assert not recording_audio.capability()["available"]
 
 
+def test_audio_loopback_consent_metadata_documents_opt_in_requirement():
+    from dodaios.appshot import recording_audio
+
+    meta = recording_audio.consent_metadata()
+    assert meta["opt_in_required"] is True
+    assert meta["default_enabled"] is False
+    assert meta["captures_remote_audio"] is True
+    assert meta["config_key"] == "appshot.recording_system_audio"
+    assert "201 StGB" in meta["legal_notice"]
+    assert "consent" in meta["legal_notice"].lower()
+
+
 def test_duplicate_timestamps_do_not_stretch_video(tmp_path):
     encoder = _encoder(tmp_path)
     image = encoder.frames.queue[0][0]
@@ -258,7 +270,11 @@ def test_subframe_clock_jitter_keeps_frames_and_editor_rate(tmp_path, monkeypatc
     monkeypatch.setattr(video_edit, "_clips", {})
     result = video_edit.export_clip("b" * 32, 0.1, 0.9, 1)
     with av.open(str(tmp_path / f"{result}.mp4")) as source:
-        assert source.streams.video[0].codec_context.framerate == 60
+        video = source.streams.video[0]
+        # libopenh264 omits VUI timing info (codec_context.framerate is None),
+        # while container average_rate / base_rate records the exact 60 fps rate.
+        assert (video.codec_context.framerate or video.average_rate) == 60
+        assert video.average_rate == 60
 
 
 async def test_saved_display_details_do_not_collide_with_preview_geometry():

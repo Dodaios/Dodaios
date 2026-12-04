@@ -322,8 +322,8 @@ export function looksLikePath(value: string): boolean {
  * The folder a typed path means, given the folder on screen.
  *
  * Anything that does not name its own root is relative to what the list shows
- * — `haral\.personal-jarvis` typed while looking at `C:\Users` is
- * `C:\Users\haral\.personal-jarvis`, exactly as `cd` would read it.
+ * — `alex\.dodaios` typed while looking at `C:\Users` is
+ * `C:\Users\alex\.dodaios`, exactly as `cd` would read it.
  * Without a folder on screen (the start view) the text is passed on as typed.
  *
  * The backend does this again, and with the last word (it knows `..`, `~` and

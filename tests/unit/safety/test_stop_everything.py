@@ -91,7 +91,9 @@ async def test_stop_halts_turns_routines_and_jobs_within_a_bound(store: TaskStor
         kills.append(event)
 
     bus.subscribe(KillRequested, on_kill)
-    scheduler = TaskScheduler(store=store, bus=bus, runner=TaskRunner(store=store, bus=bus, agent_brain=_Brain()))
+    scheduler = TaskScheduler(
+        store=store, bus=bus, runner=TaskRunner(store=store, bus=bus, agent_brain=_Brain())
+    )
     recurring = await scheduler.schedule(_every())
     one_shot = await scheduler.schedule(_once())
     ledger = jobs.get_ledger()
@@ -164,7 +166,9 @@ async def test_held_routines_never_run_and_stay_paused_after_a_restart(
 
 async def test_resume_brings_back_only_what_the_stop_paused(store: TaskStore) -> None:
     bus = EventBus()
-    scheduler = TaskScheduler(store=store, bus=bus, runner=TaskRunner(store=store, bus=bus, agent_brain=_Brain()))
+    scheduler = TaskScheduler(
+        store=store, bus=bus, runner=TaskRunner(store=store, bus=bus, agent_brain=_Brain())
+    )
     stopped_by_all = await scheduler.schedule(_every("a"))
     own_pause = await scheduler.schedule(_every("b"))
     await scheduler.pause(own_pause, owner_reason="Paused by the owner")
@@ -216,7 +220,9 @@ async def test_a_running_routine_is_interrupted_and_parked_as_paused(store: Task
 
 
 def test_the_stop_and_resume_words_are_whole_messages_only() -> None:
-    words = ("stop", "Stop everything!", "STOPP", "alles stoppen", "para tudo", "alto")  # i18n-allow
+    words = (
+        "stop", "Stop everything!", "STOPP", "alles stoppen", "para tudo", "alto",  # i18n-allow
+    )
     for word in words:
         assert is_stop_everything(word), word
     for sentence in ("please stop the music", "stop by the shop", "don't stop", "stoppen"):
@@ -233,3 +239,30 @@ async def test_one_written_confirmation_in_the_owners_language() -> None:
     assert again.already_held and "already stopped" in again.message("en")
     assert "not stopped" not in (await resume_everything()).message("en")
     assert "nothing to resume" in (await resume_everything()).message("en")
+
+
+async def test_stop_everything_halts_cu_and_self_build_and_resumes_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from dodaios.control.cancel import CancelToken
+    from dodaios.core.config import SelfBuildConfig
+    from dodaios.harness.computer_use_context import register_active_cu_token
+    from dodaios.self_build import SelfBuild
+    from dodaios.self_build import service as sb_service
+
+    token = CancelToken()
+    register_active_cu_token(token)
+    svc = SelfBuild(tmp_path, lambda: SimpleNamespace(self_build=SelfBuildConfig()))
+    monkeypatch.setattr(sb_service, "_current", svc)
+    try:
+        assert not svc.status()["paused"]
+        await stop_everything(ledger=jobs.get_ledger(), source="desk")
+        assert token.is_cancelled()
+        assert svc.status()["paused"] is True
+        await resume_everything(source="desk")
+        assert svc.status()["paused"] is False
+    finally:
+        register_active_cu_token(None)
+        svc.ledger.close()

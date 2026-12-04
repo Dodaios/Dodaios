@@ -8,6 +8,7 @@ stays the one place that owns and patches them.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
@@ -29,6 +30,57 @@ if TYPE_CHECKING:
     from dodaios.speech.pipeline_parts._host_state import SpeechPipelineHostState as _HostBase
 else:
     _HostBase = object
+
+# Known remote cloud vs. on-device STT provider ids for pre-wake ambient-audio
+# privacy gating (§ 201 StGB / GDPR: pre-wake room audio must not be uploaded
+# to a remote cloud API without explicit opt-in).
+_REMOTE_CLOUD_STT_PROVIDERS = frozenset({
+    "groq-api",
+    "openai-api",
+    "gemini-api",
+    "vertex-stt",
+    "deepgram-api",
+    "openrouter-stt",
+})
+_LOCAL_STT_PROVIDERS = frozenset({
+    "faster-whisper",
+    "parakeet-local",
+    "nemotron-local",
+    "vosk",
+})
+
+
+def _is_remote_cloud_stt(stt: object, config: object = None) -> bool:
+    """Return True if ``stt`` (or ``config.stt.provider``) is a remote cloud provider."""
+    if getattr(stt, "is_remote", False) or getattr(stt, "is_cloud", False):
+        return True
+    stt_name = str(getattr(stt, "name", "") or "").strip().lower()
+    if stt_name:
+        if stt_name in _LOCAL_STT_PROVIDERS or stt_name.endswith("-local"):
+            return False
+        if stt_name in _REMOTE_CLOUD_STT_PROVIDERS or stt_name.endswith("-api"):
+            return True
+    cfg_provider = str(
+        getattr(getattr(config, "stt", None), "provider", "") or ""
+    ).strip().lower()
+    if cfg_provider:
+        if cfg_provider in _LOCAL_STT_PROVIDERS or cfg_provider.endswith("-local"):
+            return False
+        if cfg_provider in _REMOTE_CLOUD_STT_PROVIDERS or cfg_provider.endswith("-api"):
+            return True
+    return False
+
+
+def _cloud_wake_verify_opted_in(pipeline: object) -> bool:
+    """Return True only when the user explicitly opted into cloud pre-wake STT."""
+    if getattr(pipeline, "_allow_cloud_wake_verify", False):
+        return True
+    cfg = getattr(pipeline, "_config", None)
+    trigger = getattr(cfg, "trigger", None)
+    if getattr(trigger, "allow_cloud_wake_verify", False):
+        return True
+    env = os.environ.get("DODAIOS_ALLOW_CLOUD_WAKE_VERIFY", "").strip().lower()
+    return env in {"1", "true", "yes"}
 
 
 class WakeMixin(_HostBase):
@@ -635,6 +687,23 @@ class WakeMixin(_HostBase):
         # open is engine-dependent — see below.)
         if not pcm_snapshot:
             return False
+        # Privacy guard (§ 201 StGB / GDPR): never silently upload pre-wake
+        # ambient room audio to a remote cloud STT unless explicitly opted in.
+        cfg_obj = getattr(self, "_config", None)
+        if _is_remote_cloud_stt(self._utterance_stt, cfg_obj) and not _cloud_wake_verify_opted_in(
+            self
+        ):
+            if custom_model_hit:
+                _pl.log.info(
+                    "wake-verify: skipped remote cloud STT upload on custom-model hit "
+                    "(ambient audio privacy; configure local STT or opt in)"
+                )
+                return False
+            _pl.log.info(
+                "wake-verify: skipped remote cloud STT upload on strong OWW hit "
+                "(ambient audio privacy; accepting local detection without cloud upload)"
+            )
+            return True
         # Pass the RESOLVED wake language. Omitting it fell back to the
         # parameter default ("de"), so every custom-model wake on earth was
         # verified by telling the cloud STT the audio is German — a systematic
@@ -673,6 +742,15 @@ class WakeMixin(_HostBase):
         #   anything (it would be a deaf session), and hotkey/orb-click remain
         #   as in-app activation paths — honest degradation, not a bricked
         #   wake.
+        return self._evaluate_unmatched_oww_transcript(
+            text, custom_model_hit=custom_model_hit
+        )
+
+    @staticmethod
+    def _evaluate_unmatched_oww_transcript(
+        text: str | None, *, custom_model_hit: bool
+    ) -> bool:
+        """Decide accept vs suppress when verify STT did not match the wake phrase."""
         if text is None:
             if custom_model_hit:
                 _pl.log.info(
@@ -700,15 +778,15 @@ class WakeMixin(_HostBase):
         if text and _pl._STT_HALLUCINATION_RE.search(text) is not None:
             if custom_model_hit:
                 _pl.log.info(
-                    "wake-verify: suppressed — STT hallucination %r on a "
+                    "wake-verify: suppressed — STT hallucination (chars=%d) on a "
                     "custom-model hit (silence/noise false fire, fail-closed)",
-                    text[:80],
+                    len(text),
                 )
                 return False
             _pl.log.info(
-                "wake-verify: STT hallucination %r on a strong OWW hit — "
+                "wake-verify: STT hallucination (chars=%d) on a strong OWW hit — "
                 "accepting (degrade-open, not a real rejection)",
-                text[:80],
+                len(text),
             )
             return True
         # The verify STT WORKED and produced an empty transcript.
@@ -732,7 +810,7 @@ class WakeMixin(_HostBase):
             )
             return True
         _pl.log.info(
-            "wake-verify: suppressed — transcript %r has no wake prefix", text[:80]
+            "wake-verify: suppressed — no wake prefix (chars=%d)", len(text)
         )
         return False
 

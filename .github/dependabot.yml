@@ -174,3 +174,24 @@ updates:
     commit-message:
       prefix: deps
       include: scope
+
+  # Frontend npm dependencies — weekly updates with a 7-day supply-chain cooldown.
+  - package-ecosystem: npm
+    directory: /dodaios/ui/web/frontend
+    cooldown:
+      default-days: 7
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: "Europe/Berlin"
+    open-pull-requests-limit: 5
+    groups:
+      frontend-npm:
+        patterns: ["*"]
+    labels:
+      - dependencies
+      - frontend
+    commit-message:
+      prefix: deps
+      include: scope

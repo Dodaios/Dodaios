@@ -68,6 +68,7 @@ class SessionStore:
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.execute("PRAGMA busy_timeout=5000")
             conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA secure_delete=ON")
             schema_sql = _SCHEMA_PATH.read_text(encoding="utf-8")
             conn.executescript(schema_sql)
             conn.row_factory = sqlite3.Row
@@ -726,6 +727,34 @@ class SessionStore:
             return [r["id"] for r in cur.fetchall()]
 
     # --- Maintenance --------------------------------------------------
+
+    def delete_session(self, session_id: str) -> bool:
+        """Permanently delete a voice session and all its turns and events (Art. 17 GDPR).
+
+        Returns ``True`` when the session existed and was deleted, else ``False``.
+        """
+        if not session_id:
+            return False
+        with self._lock:
+            self._c.execute("BEGIN IMMEDIATE")
+            try:
+                self._c.execute(
+                    "DELETE FROM voice_events WHERE session_id = ?", (session_id,)
+                )
+                self._c.execute(
+                    "DELETE FROM voice_turns WHERE session_id = ?", (session_id,)
+                )
+                cur = self._c.execute(
+                    "DELETE FROM voice_sessions WHERE id = ?", (session_id,)
+                )
+                deleted = bool(cur.rowcount)
+                self._c.execute("COMMIT")
+            except (sqlite3.Error, OSError):
+                self._c.execute("ROLLBACK")
+                raise
+            if deleted:
+                self._c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            return deleted
 
     def prune_older_than(self, days: int) -> int:
         """Deletes sessions with ``started_ms`` older than N days.

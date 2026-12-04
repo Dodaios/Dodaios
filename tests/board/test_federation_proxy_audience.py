@@ -117,3 +117,153 @@ async def test_caller_body_cannot_choose_the_signed_endpoint(
     )
     assert resp.status_code == 200, resp.text
     assert seen[0]["aud"] == "POST /api/v1/activities"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "/api/v1/friends/../identity",
+        "/api/v1/friends/not-a-pubkey",
+        "/api/v1/friends/" + "a" * 63,
+        "/api/v1/friends/" + "a" * 64 + "/extra",
+        "/api/v1/friends/" + "a" * 64 + "?foo=bar",
+        "/api/v1/friends/" + "g" * 64,
+    ],
+)
+async def test_proxy_patch_rejects_path_traversal_and_malformed_pubkeys(
+    monkeypatch: pytest.MonkeyPatch, keypair: tuple[str, str], bad_path: str,
+) -> None:
+    called: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        called.append(str(request.url))
+        return httpx.Response(200, json={"ok": True})
+
+    app = _proxy_app(monkeypatch, keypair, httpx.MockTransport(_handler))
+    resp = await _call(
+        app,
+        "PATCH",
+        "/api/board/federation/patch",
+        json={"path": bad_path, "body": {"pull_interval_s": 120}},
+    )
+    assert resp.status_code == 400
+    assert called == []
+
+
+@pytest.mark.asyncio
+async def test_proxy_patch_allows_valid_64_hex_friend_pubkey(
+    monkeypatch: pytest.MonkeyPatch, keypair: tuple[str, str],
+) -> None:
+    seen: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(200, json={"ok": True})
+
+    app = _proxy_app(monkeypatch, keypair, httpx.MockTransport(_handler))
+    valid_path = "/api/v1/friends/" + "a" * 64
+    resp = await _call(
+        app,
+        "PATCH",
+        "/api/board/federation/patch",
+        json={"path": valid_path, "body": {"pull_interval_s": 120}},
+    )
+    assert resp.status_code == 200
+    assert seen == [valid_path]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_pair_url",
+    [
+        "http://friend.example.com/api/v1/pair/redeem?token=abc123",
+        "http://169.254.169.254/api/v1/pair/redeem?token=abc123",
+        "https://169.254.169.254/api/v1/pair/redeem?token=abc123",
+        "http://[::ffff:169.254.169.254]/api/v1/pair/redeem?token=abc123",
+        "http://0.0.0.0:8765/api/v1/pair/redeem?token=abc123",
+        "file:///etc/passwd?token=abc123",
+        "https://user:pass@friend.example.com/api/v1/pair/redeem?token=abc123",
+    ],
+)
+async def test_pair_accept_from_friend_rejects_unsafe_pair_urls(
+    monkeypatch: pytest.MonkeyPatch, keypair: tuple[str, str], bad_pair_url: str,
+) -> None:
+    app = _proxy_app(
+        monkeypatch, keypair, httpx.MockTransport(lambda _r: httpx.Response(200, json={})),
+    )
+    app.state.config.board.federation.display_name = "Tester"
+    resp = await _call(
+        app,
+        "POST",
+        "/api/board/federation/pair/accept-from-friend",
+        json={"pair_url": bad_pair_url},
+    )
+    assert resp.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_pair_accept_from_friend_disables_redirects(
+    monkeypatch: pytest.MonkeyPatch, keypair: tuple[str, str],
+) -> None:
+    captured_kwargs: list[dict[str, Any]] = []
+
+    def _client(*_args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        captured_kwargs.append(dict(kwargs))
+        return _RealAsyncClient(
+            transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"accepted": True})),
+            timeout=kwargs.get("timeout", 10.0),
+            follow_redirects=kwargs.get("follow_redirects", False),
+        )
+
+    monkeypatch.setattr(proxy.httpx, "AsyncClient", _client)
+    monkeypatch.setattr(proxy, "_KeyringBackend", lambda: None)
+    monkeypatch.setattr(proxy, "_load_or_create_privkey", lambda _kr: keypair)
+    monkeypatch.setattr(proxy, "_resolve_admin_token", lambda _kr: None)
+
+    app = FastAPI()
+    app.include_router(proxy.router)
+    app.state.config = SimpleNamespace(
+        board=SimpleNamespace(
+            federation=SimpleNamespace(
+                backend_url="https://own.example.com",
+                display_name="Owner",
+            )
+        )
+    )
+
+    resp = await _call(
+        app,
+        "POST",
+        "/api/board/federation/pair/accept-from-friend",
+        json={"pair_url": "https://friend.example.com/api/v1/pair/redeem?token=abcdef1234567890"},
+    )
+    assert resp.status_code == 200
+    assert captured_kwargs and captured_kwargs[0].get("follow_redirects") is False
+
+
+@pytest.mark.asyncio
+async def test_disconnect_persists_enabled_false_to_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    cfg_file = tmp_path / "jarvis.toml"
+    cfg_file.write_text("[board.federation]\nenabled = true\n", encoding="utf-8")
+
+    monkeypatch.setattr("dodaios.core.config.resolve_config_path", lambda: cfg_file)
+    app = FastAPI()
+    app.include_router(proxy.router)
+    app.state.config = SimpleNamespace(
+        board=SimpleNamespace(federation=SimpleNamespace(enabled=True, backend_url=""))
+    )
+
+    resp = await _call(app, "POST", "/api/board/federation/disconnect")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "disconnected"
+    assert body["persisted"] is True
+    assert app.state.config.board.federation.enabled is False
+
+    import tomllib
+
+    written = tomllib.loads(cfg_file.read_text(encoding="utf-8"))
+    assert written["board"]["federation"]["enabled"] is False

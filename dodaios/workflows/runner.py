@@ -304,6 +304,12 @@ class WorkflowRunner:
 
             step_start = time.perf_counter()
             try:
+                from dodaios.safety.stop_hold import stop_holds
+
+                hold = stop_holds().blocking(routine=str(wf.id))
+                if hold is not None:
+                    reason = hold.reason or "Stopped by the owner"
+                    raise RuntimeError(f"Workflow halted by stop hold ({hold.key}): {reason}")
                 output = await self._execute_step(step, step_outputs, input_data)
             except Exception as exc:  # noqa: BLE001
                 duration_ms = int((time.perf_counter() - step_start) * 1000)
@@ -595,6 +601,18 @@ class WorkflowRunner:
         import shlex
 
         cmd_expanded = _expand_template(step.command, outputs, input_data)
+        from dodaios.safety.action_policy import Severity, shell_risk
+
+        finding = shell_risk(cmd_expanded)
+        if finding is not None and finding.severity is Severity.BLOCK:
+            raise RuntimeError(
+                f"Shell command blocked by safety policy ({finding.category}): {finding.reason}"
+            )
+        if finding is not None and finding.severity is Severity.CONFIRM:
+            raise RuntimeError(
+                f"Shell command requires confirmation ({finding.category}) and cannot run "
+                f"unattended in a workflow: {finding.reason}"
+            )
         try:
             # posix=False so Windows paths with backslashes aren't
             # interpreted as escape sequences. Downside: quotes stay

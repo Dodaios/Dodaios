@@ -38,6 +38,8 @@ import httpx
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+from dodaios.core.branding import HTTP_USER_AGENT
+
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/ide-browser", tags=["ide-browser"])
@@ -169,11 +171,8 @@ async def ide_browser_open(body: OpenBody) -> dict[str, Any]:
 
 # A site answers within this or the frame would sit white for as long anyway.
 _FRAME_CHECK_TIMEOUT_S = 6.0
-# Some sites send other headers to clients that do not look like a browser.
-_FRAME_CHECK_UA = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
-    "(KHTML, like Gecko) Version/18.0 Safari/605.1.15"
-)
+# Identify honestly as Dodaios rather than spoofing a browser User-Agent.
+_FRAME_CHECK_UA = HTTP_USER_AGENT
 
 
 def framing_refused(x_frame_options: str | None, policies: Iterable[str]) -> bool:

@@ -38,16 +38,17 @@ def sync(
         # Deliberately 422 with a detailed Pydantic message — the client
         # can learn from it which field it should not have sent.
         # But never echo the body itself — only the paths.
+        errors = exc.errors(include_input=False, include_context=False)
         forbidden = [
             ".".join(str(x) for x in err["loc"])
-            for err in exc.errors() if err.get("type") == "extra_forbidden"
+            for err in errors if err.get("type") == "extra_forbidden"
         ]
         if forbidden:
             log.warning(
                 "rejecting sync from %s... — disallowed fields: %s",
                 auth.identity.pubkey[:8], forbidden,
             )
-        raise HTTPException(status_code=422, detail=exc.errors()) from exc
+        raise HTTPException(status_code=422, detail=errors) from exc
 
     received_at = datetime.now(timezone.utc)
 

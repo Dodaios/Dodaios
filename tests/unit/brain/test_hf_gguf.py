@@ -121,6 +121,7 @@ def test_search_parser_reads_the_gguf_block(search_payload) -> None:
     assert qwen["architecture"] == "qwen3"
     assert qwen["total_params"] == 27_200_000_000
     assert qwen["context_length"] == 262144
+    assert qwen["license"] == "apache-2.0"
 
 
 def test_search_parser_keeps_an_entry_without_gguf_metadata(search_payload) -> None:
@@ -131,6 +132,27 @@ def test_search_parser_keeps_an_entry_without_gguf_metadata(search_payload) -> N
     assert mystery["architecture"] == ""
     assert mystery["total_params"] is None
     assert mystery["context_length"] is None
+    assert mystery["license"] == ""
+
+
+def test_search_parser_extracts_license_from_card_data_and_tags() -> None:
+    repos = hf.parse_search_payload(
+        [
+            {"id": "org/a", "cardData": {"license": "mit"}, "tags": ["license:apache-2.0"]},
+            {
+                "id": "org/b",
+                "cardData": {"license": "other", "license_name": "nvidia-open-model-license"},
+            },
+            {"id": "org/c", "tags": ["gguf", "license:gemma"]},
+            {"id": "org/d", "cardData": {"license": ["apache-2.0", "mit"]}},
+        ]
+    )
+    assert [r["license"] for r in repos] == [
+        "mit",
+        "nvidia-open-model-license",
+        "gemma",
+        "apache-2.0, mit",
+    ]
 
 
 def test_search_parser_answers_empty_on_garbage() -> None:

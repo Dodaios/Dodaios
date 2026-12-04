@@ -175,3 +175,31 @@ async def test_hanging_up_closes_the_provider_connection(phone):
     await phone.call.end(reason="twilio_stop")
     assert phone.provider.connection.closed
     assert phone.built[0].hangup_reason == "client_stop"
+
+
+async def test_outbound_native_session_isolates_owner_tools(phone):
+    await phone.call.start()
+    await _settle(phone.call)
+    try:
+        config = phone.provider.opened_with[0]
+        declared_names = {tool["name"] for tool in config.tools}
+        assert declared_names <= {"end_call"}
+
+        session = phone.built[0]
+        await session._call(
+            RealtimeEvent(
+                type="tool_call",
+                call_id="inj-1",
+                tool_name="call_tool",
+                tool_args={"name": "remember", "arguments": {}},
+            ),
+            revision=1,
+        )
+        tool_results = phone.provider.connection.tool_results
+        assert len(tool_results) == 1
+        assert tool_results[0][0] == "inj-1"
+        assert tool_results[0][1] == "call_tool"
+        assert tool_results[0][2]["success"] is False
+    finally:
+        await phone.call.end(reason="test")
+

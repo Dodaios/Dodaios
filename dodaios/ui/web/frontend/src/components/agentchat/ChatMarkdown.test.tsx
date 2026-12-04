@@ -398,8 +398,8 @@ describe("web links in an answer", () => {
   });
 
   it("names a post on X in the reader's language", () => {
-    render(<ChatMarkdown text="https://x.com/ai_hakase_/status/1988" />);
-    expect(screen.getByTestId("web-link").textContent).toMatch(/@ai_hakase_/);
+    render(<ChatMarkdown text="https://x.com/example_user/status/1988" />);
+    expect(screen.getByTestId("web-link").textContent).toMatch(/@example_user/);
   });
 
   it("shows the site and the full address when the pointer rests on a link, and opens it from there", async () => {

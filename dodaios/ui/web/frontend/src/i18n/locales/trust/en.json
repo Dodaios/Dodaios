@@ -7,7 +7,7 @@
       "tab_privacy": "What it knows",
       "rules_title": "What {name} may do without asking",
       "rules_intro": "Every rule here came from an approval card you answered with “Always allow”. Revoke one and the next such action asks again.",
-      "rules_empty": "Nothing yet. {name} asks before every consequential action.",
+      "rules_empty": "Nothing yet. Approval prompts follow your chosen permission mode.",
       "revoke": "Revoke",
       "revoked": "Revoked.",
       "revoke_failed": "Could not revoke.",
@@ -19,7 +19,7 @@
       "agent_rules_intro": "A rule saved on an agent applies to that agent’s work only.",
       "agent_rule_row": "{agent}: {rule}",
       "limits_title": "Always asks",
-      "limits_intro": "No rule, setting or routine can lift these.",
+      "limits_intro": "These high-risk actions are protected by default and require approval according to your active permission mode.",
       "limit_money": "Moving money: payments, purchases, transfers, trades.",
       "limit_credentials": "Passwords, keys and tokens.",
       "limit_permanent_delete": "Deleting for good.",
@@ -222,6 +222,7 @@
     "state_on": "On",
     "state_off": "Off",
     "state_paused": "Paused",
-    "manage_screen": "Change in Appshots"
+    "manage_screen": "Change in Appshots",
+    "models_local_only": "Model inference runs locally on this computer. Connected accounts or channels still communicate with their external services."
   }
 }
