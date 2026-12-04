@@ -9,19 +9,53 @@ import pytest
 
 from dodaios.core.google_access import CallOptions, clean_call_options
 from dodaios.live import antigravity_handoff as handoff
+from dodaios.live import client_record
 from dodaios.live.antigravity_handoff import run_voice_client
 from tests.fakes.fake_pty_manager import FakePtyManager
 
 TID = "fake-pty-1"
 HANG_UP = "\x1b[18~"
+LEAVE = "/exit\r"
+CALL = "18c6b2e9-9b3a-4c47-b249-4190992a2c74"
 #: Where the state word starts in the status row (after "● Live 00:03 · ").
 STATE_COLUMN = 16
 
 
 @pytest.fixture(autouse=True)
 def _short_waits(monkeypatch):
-    # The stand-in terminal never confirms a hang-up; one test below does.
+    # The stand-in terminal never confirms a hang-up and never leaves by
+    # itself; the tests below that need it make it do so.
     monkeypatch.setattr(handoff, "_HANG_UP_WAIT", 0.05)
+    monkeypatch.setattr(handoff, "_LEAVE_WAIT", 0.05)
+    monkeypatch.setattr(client_record, "_RECORD_WAIT", 0.05)
+
+
+@pytest.fixture(autouse=True)
+def cleaned(monkeypatch, tmp_path) -> list[tuple[str, str]]:
+    """The client's own folder in a place of the test's; its command is never run."""
+    asked: list[tuple[str, str]] = []
+
+    async def clean(executable: str, conversation: str, _env: dict[str, str]) -> None:
+        asked.append((executable, conversation))
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(client_record, "_clean", clean)
+    return asked
+
+
+def keep(tmp_path: Path, fake, *lines: tuple[str, str]) -> None:
+    """What the client keeps of this call: the folder's conversation and its record."""
+    home = tmp_path / ".gemini" / "antigravity-cli"
+    (home / "cache").mkdir(parents=True, exist_ok=True)
+    (home / "voice_chats").mkdir(exist_ok=True)
+    workspace = Path(fake.spawns[0]["cwd"]).resolve()
+    (home / "cache" / "last_conversations.json").write_text(
+        json.dumps({str(workspace): CALL}), encoding="utf-8",
+    )
+    said = [{"role": role, "text": text, "time": "2026-12-04T09:58:14Z"} for role, text in lines]
+    (home / "voice_chats" / f"{CALL}.json").write_text(
+        json.dumps({"chats": [{"lines": said}]}), encoding="utf-8",
+    )
 
 
 def row(state: str, clock: str = "00:03") -> str:
@@ -98,6 +132,9 @@ async def test_entitled_client_starts_only_after_its_own_plan_report(monkeypatch
     settings = await settings_of(fake)
     assert settings["useG1Credits"] is False
     assert settings["modelProvider"] == ""
+    # Trusted for this session only: answering the client's question made it
+    # save one dead folder per call in the person's own settings.
+    assert settings["trustedWorkspaces"] == [str(await anyio.Path(spawn["cwd"]).resolve())]
     await fake.emit(TID, "Signed in with Google")
     assert not fake.writes
     publish(fake, tier)
@@ -181,7 +218,7 @@ async def test_a_client_that_never_listens_ends_the_call(monkeypatch):
     await fake.emit(TID, row("starting", "00:01"))
     await asyncio.wait_for(task, 4)
     assert states == ["unavailable"]
-    assert fake.typed[-1] == HANG_UP
+    assert fake.typed[-2:] == [HANG_UP, LEAVE]
     assert fake.closed
 
 
@@ -259,6 +296,9 @@ async def test_the_persons_choices_start_the_client():
     assert settings["voice"] == {"fullDuplex": True, "playbackSpeed": 1.25, "voice": "Cleo"}
     await hang_up(task)
     assert HANG_UP not in fake.typed  # no call was open yet
+    # Nor had the client reached its prompt: whatever it showed instead, a
+    # typed command would have been an answer to it.
+    assert fake.typed == []
 
 
 async def test_without_a_choice_the_call_uses_the_quick_model_and_googles_voice():
@@ -300,7 +340,7 @@ async def test_a_volume_changed_in_the_call_is_put_back_after_the_hang_up(monkey
     await fake.emit(TID, "Stopped voice chat")
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert fake.typed[-2:] == [HANG_UP, "/voice volume 60\r"]
+    assert fake.typed[-3:] == [HANG_UP, "/voice volume 60\r", LEAVE]
     assert handles == [handles[0], None]
     assert fake.closed == [TID]
 
@@ -312,7 +352,7 @@ async def test_a_call_that_left_the_volume_alone_types_nothing_after_the_hang_up
     task = await open_line(fake, states, controls=handles.append)
     handles[0].mic(True)
     await hang_up(task)
-    assert fake.typed[-1] == HANG_UP
+    assert fake.typed[-2:] == [HANG_UP, LEAVE]
     assert not any("volume" in text for text in fake.typed)
 
 
@@ -346,7 +386,9 @@ async def test_the_plan_check_starts_no_model_and_no_voice():
     publish(fake, "Google AI Pro")
     await asyncio.wait_for(task, 4)
     assert states == ["eligible"]
-    assert fake.writes == []
+    # Nothing but the client's own command for leaving: a client whose terminal
+    # is simply closed leaves the marker of a running process in its folder.
+    assert fake.typed == [LEAVE]
 
 
 class _Harness:
@@ -487,7 +529,7 @@ async def test_the_client_takes_microphone_and_speaker_from_the_app(monkeypatch)
     handles[0].volume(0.0)
     assert len(fake.typed) == typed
     await hang_up(task)
-    assert fake.typed[-1] == HANG_UP
+    assert fake.typed[-2:] == [HANG_UP, LEAVE]
     assert not any("volume" in text for text in fake.typed)
 
 
@@ -530,3 +572,94 @@ def test_the_client_only_ever_gets_an_audio_address_on_this_computer(
 
     assert handoff._client_env(offered).get("ANTIGRAVITY_MIC") == expected
     assert handoff.environment_bridge() == (own if own and expected == own else "")
+
+
+async def test_the_calls_text_is_handed_on_as_soon_as_the_client_wrote_it_down(
+    monkeypatch, tmp_path, cleaned,
+):
+    """The person's call must not wait for the rest of the client's goodbye."""
+    monkeypatch.setattr(handoff, "_HANG_UP_WAIT", 3.0)
+    monkeypatch.setattr(handoff, "_LEAVE_WAIT", 3.0)
+    fake = FakePtyManager()
+    states, records = [], []
+    task = await open_line(fake, states, record=records.append)
+    keep(tmp_path, fake, ("ROLE_USER", "Hello."), ("ROLE_VOICE", "Hello, this is Nova."))
+
+    task.cancel()
+    await wait_for(lambda: fake.typed[-1] == HANG_UP)
+    await asyncio.sleep(0.1)
+    # The client writes its record only once it has confirmed the hang-up.
+    assert records == []
+    await fake.emit(TID, "Stopped voice chat")
+    await wait_for(lambda: fake.typed[-1] == LEAVE)
+    assert [(turn.user, turn.voice) for turn in records[0]] == [
+        ("Hello.", "Hello, this is Nova."),
+    ]
+    # It is still leaving: its terminal stays, and so does its conversation.
+    assert fake.closed == [] and cleaned == []
+
+    await fake.die(TID, 0)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert fake.closed == [TID]
+    # The conversation was this call's own: it does not stay in the person's client.
+    assert cleaned == [("agy", CALL)]
+    assert len(records) == 1
+
+
+async def test_a_conversation_the_client_files_only_when_it_leaves_is_found_then(
+    monkeypatch, tmp_path, cleaned,
+):
+    """The client files a conversation under its folder with the first typed
+    message; without one the folder was unknown at the hang-up and the call
+    stayed in the client, with nothing of it in the chat."""
+    monkeypatch.setattr(handoff, "_HANG_UP_WAIT", 3.0)
+    monkeypatch.setattr(handoff, "_LEAVE_WAIT", 3.0)
+    fake = FakePtyManager()
+    states, records = [], []
+    task = await open_line(fake, states, record=records.append)
+
+    task.cancel()
+    await wait_for(lambda: fake.typed[-1] == HANG_UP)
+    await fake.emit(TID, "Stopped voice chat")
+    await wait_for(lambda: fake.typed[-1] == LEAVE)
+    assert records == []
+    keep(tmp_path, fake, ("ROLE_USER", "What time is it?"), ("ROLE_VOICE", "Three."))
+    await fake.die(TID, 0)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert [[(turn.user, turn.voice) for turn in said] for said in records] == [
+        [("What time is it?", "Three.")],
+    ]
+    assert cleaned == [("agy", CALL)]
+
+
+async def test_a_call_the_client_kept_nothing_of_says_so_once(cleaned):
+    fake = FakePtyManager()
+    states, records = [], []
+    task = await open_line(fake, states, record=records.append)
+    await hang_up(task)
+    assert records == [()]
+    # No conversation is known: none is removed, whatever else the client holds.
+    assert cleaned == []
+
+
+async def test_a_call_that_ended_before_the_line_opened_still_leaves_nothing_behind(
+    monkeypatch, tmp_path, cleaned,
+):
+    """The opening message alone made a conversation in the person's client."""
+    monkeypatch.setattr(handoff, "_LINE_TIMEOUT", 0.3)
+    fake = FakePtyManager()
+    states, records = [], []
+    task = await start(fake, states, record=records.append)
+    publish(fake, "Google AI Pro")
+    await wait_for(lambda: "\r" in fake.typed)
+    keep(tmp_path, fake, ("ROLE_USER", "Never heard."))
+    await fake.emit(TID, "Started voice chat")
+    await fake.emit(TID, row("starting", "00:01"))
+    await asyncio.wait_for(task, 4)
+
+    assert states == ["unavailable"]
+    assert cleaned == [("agy", CALL)]
+    assert len(records) == 1

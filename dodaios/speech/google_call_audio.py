@@ -54,6 +54,8 @@ class CallAudio:
         self._pump: asyncio.Task[None] | None = None
         self._stopped = False
         self._talking = False
+        #: The voice began to speak before the line was open; see ``_play``.
+        self._unheard = False
         self._quiet_until = 0.0
         self._speaker_warned = False
         #: What the call carried, for the one log line that tells a deaf
@@ -142,6 +144,7 @@ class CallAudio:
         return self._talking or time.monotonic() < self._quiet_until
 
     def _answer_over(self) -> None:
+        self._unheard = False
         if self._talking:
             self._talking = False
             latency = float(getattr(self.pipe._player, "output_latency_s", 0.0) or 0.0)
@@ -162,6 +165,14 @@ class CallAudio:
     async def _play(self, pcm: bytes, rate: int) -> None:
         playback = self._playback
         if playback is None:
+            return
+        if not self.open or self._unheard:
+            # Before the line is open the voice reads the answer to the opening
+            # message aloud, in some calls and not in others: whichever of the
+            # two was up first decides. Those words are not played, and neither
+            # is their rest when the line opens in the middle of them: every
+            # call starts the same way, with the listening cue.
+            self._unheard = True
             return
         self._talking = True
         self._played_bytes += len(pcm)

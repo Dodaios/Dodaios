@@ -150,9 +150,19 @@ class _FakePipe(FakeCallPipe):
         self.transitions: list[str] = []
         self.turn_states: list[Any] = []
         self.cues = 0
+        self.published: list[Any] = []
+        self.sounded = 0
+        #: Where the call notes the tools it ran (see ``_call_with``).
+        self.tool_notes: list[list[tuple[int, str]]] = []
 
     def _start_listening_cue(self) -> None:
         self.cues += 1
+
+    async def _publish_event(self, event: Any) -> None:
+        self.published.append(event)
+
+    async def _sound_disconnect(self) -> None:
+        self.sounded += 1
 
     @property
     def is_muted(self) -> bool:
@@ -227,6 +237,7 @@ async def test_a_client_with_its_own_devices_is_muted_and_set_by_typing(monkeypa
         call: Any = None,
         volume: Any = None,
         audio: Any = None,
+        record: Any = None,
     ) -> None:
         assert harness is not None
         assert call == CallOptions(voice="Cleo", thinking_model="gemini-4-neon-high")
@@ -357,10 +368,13 @@ def _call_with(monkeypatch, pipe: _FakePipe, client: Any) -> dict[str, Any]:
     from dodaios.live import antigravity_handoff
 
     opened: dict[str, Any] = {}
+    used: list[list[tuple[int, str]]] = pipe.tool_notes
 
     @asynccontextmanager
     async def fake_open(_cfg: Any, _call_id: str, language: str, **options: Any):
-        opened.update(language=language, **options)
+        opened.update(language=language, basis=options["basis"])
+        # The tools the call runs are noted in the caller's own list.
+        used.append(options["used"])
         yield object()
 
     monkeypatch.setattr(google_subscription_call, "client_path", lambda: "/usr/bin/agy")
@@ -606,13 +620,16 @@ async def test_a_chat_that_cannot_be_read_does_not_hold_the_call(monkeypatch, no
     assert opened == {"language": "en", "basis": "default"}
 
 
-async def test_a_hang_up_ends_the_call_at_once_while_the_client_closes_behind_it(monkeypatch):
-    """The client needs a moment to confirm; the person's call must not wait for it."""
+async def test_a_hang_up_ends_the_call_for_the_person_at_once(monkeypatch):
+    """The client needs seconds to say goodbye. For the person the call is over
+    when they hang up: its surface goes and its end is sounded, and the call
+    itself waits a bounded moment for the record, never for the client."""
     from contextlib import asynccontextmanager
 
     from dodaios.live import antigravity_handoff
     from dodaios.speech import pipeline as pl
 
+    monkeypatch.setattr(google_subscription_call, "_RECORD_WAIT_S", 0.3)
     pipe = _FakePipe(config("subscription"))
     monkeypatch.setattr(google_subscription_call, "client_path", lambda: "/usr/bin/agy")
     opened = asyncio.Event()
@@ -641,8 +658,17 @@ async def test_a_hang_up_ends_the_call_at_once_while_the_client_closes_behind_it
     task = asyncio.create_task(google_subscription_call.run_subscription_call(pipe))
     await asyncio.wait_for(opened.wait(), timeout=2.0)
     pipe._hangup_event.set()
+    async with asyncio.timeout(2):
+        while not pipe.sounded:  # noqa: ASYNC110 - the fake counts in a plain field
+            await asyncio.sleep(0.01)
+    # Over for the person, although the call has not returned yet.
+    assert pipe.turn_states[-1] is pl.TurnTakingState.IDLE
+    assert not task.done()
+
     assert await asyncio.wait_for(task, timeout=2.0) == pl.HANGUP_HOTKEY
     assert closed == []
+    assert pipe.published == []
+    assert pipe.sounded == 1
     assert all(not handlers for handlers in pipe._bus.handlers.values())
     # The client is kept until it has hung up, then its tools are closed too.
     assert len(google_subscription_call._closing) == 1
@@ -651,6 +677,133 @@ async def test_a_hang_up_ends_the_call_at_once_while_the_client_closes_behind_it
         while google_subscription_call._closing:  # noqa: ASYNC110 - a done-callback empties it
             await asyncio.sleep(0.01)
     assert closed == ["client", "tools"]
+
+
+def _said() -> tuple[Any, ...]:
+    from dodaios.live.client_record import Turn
+
+    return (
+        Turn("Wie viel ist zwei plus zwei?", "Zwei plus zwei ist vier.",  # i18n-allow
+             1_000, 2_000),
+        Turn("Und schick Anna die Liste.", "Ich schicke sie. Erledigt.",  # i18n-allow
+             3_000, 9_000, handed_over=True),
+    )
+
+
+async def test_what_was_said_is_filed_before_the_call_is_over(monkeypatch, no_bridge):
+    """The chat's recap said that no conversation was recorded, after every call:
+    the client keeps the words to itself until its voice chat stops."""
+    from dodaios.core.events import VoiceTurnCompleted, VoiceTurnStarted
+    from dodaios.speech import pipeline as pl
+
+    cfg = config("subscription")
+    pipe = _FakePipe(cfg)
+    pipe.language = "de"
+    pipe._brain = SimpleNamespace(reply_language="auto", conversation_language="de")
+    listening = asyncio.Event()
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        await report("active")
+        listening.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            # A tool of the app ran while the second request was being worked on.
+            pipe.tool_notes[0].extend([(5_000, "send_mail"), (4_000, "contact_lookup")])
+            await asyncio.sleep(0.1)  # the client writes its record a moment later
+            options["record"](_said())
+            await asyncio.sleep(0.5)  # ... and takes longer still to leave
+
+    _call_with(monkeypatch, pipe, client)
+    task = asyncio.create_task(google_subscription_call.run_subscription_call(pipe))
+    await asyncio.wait_for(listening.wait(), 2)
+    pipe._hangup_event.set()
+
+    assert await asyncio.wait_for(task, 2) == pl.HANGUP_HOTKEY
+    # Filed before the call returned: turns that come after its end are filed nowhere.
+    kinds = [type(event) for event in pipe.published]
+    assert kinds == [VoiceTurnStarted, VoiceTurnCompleted, VoiceTurnStarted, VoiceTurnCompleted]
+    first, second = pipe.published[1], pipe.published[3]
+    assert (first.user_text, first.jarvis_text) == (
+        "Wie viel ist zwei plus zwei?", "Zwei plus zwei ist vier.",  # i18n-allow
+    )
+    assert (first.session_id, first.turn_id, second.turn_id) == (
+        "call-123", "call-123-1", "call-123-2",
+    )
+    assert pipe.published[0].turn_index == 0 and pipe.published[2].turn_index == 1
+    assert (first.user_lang, first.jarvis_lang) == ("de", "de")
+    assert (first.provider, first.model, first.tier) == ("gemini-live", "Gemini Live", "realtime")
+    # At the times the client recorded, not at the end of the call.
+    assert [event.timestamp_ns for event in pipe.published] == [1_000, 2_000, 3_000, 9_000]
+    # The next typed turn can tell a call that did something from one that only talked.
+    assert first.tool_calls == ()
+    assert second.tool_calls == ("contact_lookup", "send_mail")
+    assert pipe.turn_states[-1] is pl.TurnTakingState.IDLE
+    assert pipe.sounded == 1
+
+
+async def test_a_call_the_client_ended_files_its_text_without_a_second_goodbye(
+    monkeypatch, no_bridge,
+):
+    from dodaios.speech import pipeline as pl
+
+    pipe = _FakePipe(config("subscription"))
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        await report("active")
+        await report("ended")
+        options["record"](_said())
+
+    _call_with(monkeypatch, pipe, client)
+
+    assert await google_subscription_call.run_subscription_call(pipe) == pl.HANGUP_HOTKEY
+    assert [event.turn_id for event in pipe.published] == [
+        "call-123-1", "call-123-1", "call-123-2", "call-123-2",
+    ]
+    # The session's own end sounds it and takes the surface away, as for every call.
+    assert pipe.sounded == 0
+    assert pl.TurnTakingState.IDLE not in pipe.turn_states
+
+
+async def test_a_hang_up_before_the_line_opened_waits_for_no_record(monkeypatch, no_bridge):
+    from dodaios.speech import pipeline as pl
+
+    monkeypatch.setattr(google_subscription_call, "_RECORD_WAIT_S", 30.0)
+    pipe = _FakePipe(config("subscription"))
+    starting = asyncio.Event()
+    released = asyncio.Event()
+
+    async def client(_mgr: Any, _exe: str, _report: Any, **_options: Any) -> None:
+        starting.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await released.wait()
+
+    _call_with(monkeypatch, pipe, client)
+    task = asyncio.create_task(google_subscription_call.run_subscription_call(pipe))
+    await asyncio.wait_for(starting.wait(), 2)
+    pipe._hangup_event.set()
+
+    assert await asyncio.wait_for(task, 2) == pl.HANGUP_HOTKEY
+    assert pipe.published == [] and pipe.sounded == 0
+    released.set()
+    async with asyncio.timeout(2):
+        while google_subscription_call._closing:  # noqa: ASYNC110 - a done-callback empties it
+            await asyncio.sleep(0.01)
+
+
+def test_a_tool_belongs_to_the_turn_that_had_begun_when_it_returned():
+    turns = _said()
+    tools_of = google_subscription_call._tools_of
+    assert tools_of(turns, []) == [(), ()]
+    assert tools_of(turns, [(1_500, "weather"), (8_000, "send_mail"), (3_000, "send_mail")]) == [
+        ("weather",), ("send_mail",),
+    ]
+    # Before anybody spoke (a clock that is off): the first turn, never lost.
+    assert tools_of(turns, [(10, "weather")]) == [("weather",), ()]
+    # A call nobody spoke in has no turn to carry them.
+    assert tools_of((), [(10, "weather")]) == []
 
 
 async def test_a_call_that_never_opens_gives_no_cue_and_names_the_reason(monkeypatch):
@@ -958,6 +1111,86 @@ def test_the_first_message_says_how_sure_the_language_is():
     assert other.endswith(
         "with only this sentence, said in Turkish: Hi, this is Nova. What can I do for you?"
     )
+
+
+def test_the_first_message_keeps_simple_answers_with_the_voice():
+    """With only its name and language the voice handed "what is two plus two"
+    to the thinking model: an announced look-up and six seconds for one word."""
+    cfg = config("subscription")
+    cfg.trigger = SimpleNamespace(wake_word=SimpleNamespace(phrase="Hey Nova"))
+    cfg.google.live_instructions = "Keep it short."
+    opening = GoogleVoiceTools(cfg, "call-1", "de", _FakeBridge()).opening()
+    assert (
+        "Answer small talk, everyday questions and whatever you know yourself directly "
+        "and at once, without announcing a look-up. "
+    ) in opening
+    # A request that needs the person's own things still goes to the tools.
+    assert (
+        "Pass a request on only when it needs the person's own data, accounts, devices "
+        "or one of the tools. "
+    ) in opening
+    # The person's own rules come after it: where they differ, theirs are the later word.
+    assert opening.index("without announcing a look-up") < opening.index("Keep it short.")
+    # One line for the paste, and the sentence to answer with stays its end.
+    assert "\n" not in opening
+    assert opening.endswith("Hallo, hier ist Nova. Was kann ich für dich tun?")  # i18n-allow
+
+
+@pytest.mark.parametrize(
+    ("hours", "minutes", "zone"),
+    [(1, 0, "UTC+01:00"), (-3, -30, "UTC-03:30"), (0, 0, "UTC+00:00"), (5, 45, "UTC+05:45")],
+)
+def test_the_first_message_names_the_persons_own_time(monkeypatch, hours, minutes, zone):
+    """The voice knows the time in UTC only: asked at one minute past eleven in
+    Berlin it said "ten o'clock and one minute UTC"."""
+    from datetime import datetime, timedelta, timezone
+
+    from dodaios.speech import google_voice_tools
+
+    local = datetime(2026, 12, 4, 11, 3, tzinfo=timezone(timedelta(hours=hours, minutes=minutes)))
+
+    class _Clock:
+        @staticmethod
+        def now() -> Any:
+            return SimpleNamespace(astimezone=lambda: local)
+
+    monkeypatch.setattr(google_voice_tools, "datetime", _Clock)
+    cfg = config("subscription")
+    cfg.trigger = SimpleNamespace(wake_word=SimpleNamespace(phrase="Hey Nova"))
+    opening = GoogleVoiceTools(cfg, "call-1", "de", _FakeBridge()).opening()
+    said = re.search(
+        r"The person's clock shows (\S+), 2026-12-04 11:03 now \((UTC.\d\d:\d\d)\)", opening,
+    )
+    assert said is not None and said.group(2) == zone
+    assert "say times and dates as their clock shows them, never in UTC. " in opening
+
+
+async def test_the_tools_a_call_ran_are_noted_with_the_moment_they_returned():
+    import time
+
+    class _Refusing(_FakeBridge):
+        async def execute_client_tool(
+            self, name: str, arguments: dict[str, Any], *, client_prompt: str = ""
+        ) -> tuple[str, dict[str, Any]]:
+            return name, {"success": False, "error": "The person said no."}
+
+    used: list[tuple[int, str]] = []
+    tools = GoogleVoiceTools(config("subscription"), "call-1", "de", _FakeBridge(), used=used)
+    tools.admitted = True
+    before = time.time_ns()
+    assert (await tools.invoke("send_mail", {"to": "anna"}))["success"] is True
+    assert [name for _at, name in used] == ["send_mail"]
+    assert before <= used[0][0] <= time.time_ns()
+    # The call's own context is no tool of the app, and an unknown tool did nothing.
+    await tools.invoke("get_call_context", {})
+    await tools.invoke("delete_everything", {})
+    # Nor did a tool the person refused: the chat must not say it ran.
+    refused = GoogleVoiceTools(config("subscription"), "call-2", "de", _Refusing(), used=used)
+    refused.admitted = True
+    assert (await refused.invoke("send_mail", {"to": "anna"}))["success"] is False
+    assert [name for _at, name in used] == ["send_mail"]
+    # Without a list of the caller's the tools keep their own.
+    assert GoogleVoiceTools(config("subscription"), "call-3", "de", _FakeBridge()).used == []
 
 
 async def test_realtime_switch_persists_subscription_even_when_sign_in_required(

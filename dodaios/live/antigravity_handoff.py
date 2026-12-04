@@ -35,6 +35,9 @@ _GREETING_SETTLE = 1.5
 #: F7, the client's own key for hanging up: it stops the audio at once.
 _HANG_UP = "\x1b[18~"
 _HANG_UP_WAIT = 3.0
+#: The client's own command for leaving; it then ends by itself within a moment.
+_LEAVE = "/exit\r"
+_LEAVE_WAIT = 1.5
 #: The client's own settings file, at the place its documentation names.
 _CLIENT_SETTINGS = Path(".gemini") / "antigravity-cli" / "settings.json"
 #: The client had a typed volume on disk within 0.2 s (measured).
@@ -120,6 +123,10 @@ def _settings(
         "toolPermission": "strict",
         "allowNonWorkspaceAccess": False,
         "statusLine": {"type": "command", "enabled": True, "command": command},
+        # Trusted for this session only. Answering the client's question
+        # instead made it save the folder for good: one dead entry in the
+        # person's own client settings per call.
+        "trustedWorkspaces": [str((root / "conversation").resolve())],
     }
     # Session-only: the person's own choices in the client stay as they are.
     voice: dict[str, Any] = {}
@@ -192,6 +199,8 @@ class _Screen:
         self.heard = ""
         self.ready = asyncio.Event()
         self.finished = asyncio.Event()
+        #: The client's process is gone.
+        self.exited = asyncio.Event()
         self._tail = ""
         self._display = ScreenBuffer(cols=120, rows=40, scrollback=0)
         self._queries = TerminalQueryResponder()
@@ -297,6 +306,7 @@ class _Screen:
         self.ended = True
         self.ready.set()
         self.finished.set()
+        self.exited.set()
 
 
 @asynccontextmanager
@@ -461,6 +471,77 @@ class ClientControls:
             self.volume_typed = True
 
 
+async def _leave(manager: PtyManager, tid: str, screen: _Screen) -> None:
+    """Let the client end by itself before its terminal is closed.
+
+    A client whose terminal is simply closed leaves the marker of a running
+    process behind in its own folder, one per call.
+    """
+    if screen.exited.is_set() or not manager.write(tid, _LEAVE):
+        return
+    try:
+        await asyncio.wait_for(screen.exited.wait(), _LEAVE_WAIT)
+    except TimeoutError:
+        log.info("Google call: the client did not leave by itself in time")
+
+
+async def _said_in(workspace: Path, screen: _Screen) -> tuple[str, tuple[Any, ...]]:
+    """The call's conversation in the client, and what was said in it."""
+    from dodaios.live import client_record
+
+    conversation = await client_record.conversation_in(workspace)
+    if not conversation or not screen.active:
+        return conversation, ()
+    return conversation, await client_record.read(conversation)
+
+
+async def _end(
+    manager: PtyManager, tid: str, screen: _Screen, handle: ClientControls | None,
+    workspace: Path, executable: str, record: Callable[[tuple[Any, ...]], None] | None,
+    *, at_prompt: bool,
+) -> None:
+    """Hang up, take the client's record of the call and leave nothing of it behind.
+
+    ``record`` gets what was said (``live.client_record.Turn``) as soon as the
+    client has it, before the slower rest of the goodbye; always exactly once.
+    ``at_prompt`` says the client reached its own prompt: only there is a typed
+    command a command, and not an answer to whatever question it shows instead.
+    """
+    from dodaios.live import client_record
+
+    conversation = ""
+    said: tuple[Any, ...] = ()
+    told = False
+
+    def tell() -> None:
+        nonlocal told
+        if record is not None and not told:
+            told = True
+            record(said)
+
+    try:
+        try:
+            await _hang_up(manager, tid, screen)
+            conversation, said = await _said_in(workspace, screen)
+            if said:
+                tell()
+        finally:
+            try:
+                await _restore_volume(manager, tid, handle)
+                if at_prompt:
+                    await _leave(manager, tid, screen)
+            finally:
+                manager.close(tid)
+        if not said:
+            # The client files a conversation under its folder with the first
+            # typed message; a call without one is found only once it has left.
+            conversation, said = await _said_in(workspace, screen)
+    finally:
+        tell()
+    # The conversation was this call's own: it does not stay in the person's client.
+    await client_record.forget(executable, conversation, _client_env())
+
+
 async def _restore_volume(manager: PtyManager, tid: str, handle: ClientControls | None) -> None:
     """Put the client's own volume back after a call that changed it.
 
@@ -528,6 +609,7 @@ async def run_voice_client(
     call: Any | None = None,
     volume: float | None = None,
     audio: Any | None = None,
+    record: Callable[[tuple[Any, ...]], None] | None = None,
 ) -> None:
     """Start voice in the very process that proves its personal subscription.
 
@@ -537,6 +619,7 @@ async def run_voice_client(
     client the app's microphone and speaker; the controls say whether it took
     them. "active" is reported when the client hears the person, and ``phase``
     gets every later change between listening, thinking and speaking.
+    ``record`` gets what was said once the call is over (``live.client_record``).
     """
     if manager is None:
         manager = PtyManager()
@@ -555,9 +638,11 @@ async def run_voice_client(
             argv += ("--model", call.model)
         tid = await _spawn(manager, argv, workspace, screen, audio)
         handle: ClientControls | None = None
+        at_prompt = False
         try:
             account = await _await_entitlement(manager, tid, screen, status)
-            if account != "eligible" or check_only:
+            at_prompt = account == "eligible"
+            if not at_prompt or check_only:
                 if not check_only:
                     log.info("Google call: not started (%s)", account)
                 await report(account)
@@ -586,8 +671,5 @@ async def run_voice_client(
                 controls(None)
             if harness is not None:
                 harness.revoke()
-            try:
-                await _hang_up(manager, tid, screen)
-                await _restore_volume(manager, tid, handle)
-            finally:
-                manager.close(tid)
+            await _end(manager, tid, screen, handle, workspace, executable, record,
+                       at_prompt=at_prompt)

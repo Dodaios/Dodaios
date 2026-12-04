@@ -237,7 +237,7 @@ answers small talk within a second or two. Anything that needs a tool goes to
 its **thinking model**, which reads the workspace's `AGENTS.md` and reaches
 Dodaios through the client's own tool `call_mcp_tool`. A tool request takes
 about 8 to 15 seconds end to end, most of it inside the client; the voice says
-a short filler sentence first. A call is built around seven facts that were
+a short filler sentence first. A call is built around these facts, all
 measured against the real client:
 
 - **The call opens when the client listens, not when it says so.** The client
@@ -306,6 +306,26 @@ measured against the real client:
   voice greets in the default language and is told to follow the person. A
   German speaker whose app had just restarted was greeted in English before
   this, and the voice was told that English is their language.
+  Two more sentences go in with it. One tells the voice to answer small talk,
+  everyday questions and whatever it knows by itself at once, and to pass a
+  request on only when it needs the person's own data, accounts, devices or a
+  tool: with only its name and language it handed "what is two plus two" to
+  the thinking model, announced a look-up and took six seconds and more, and
+  after such a hand-over it sometimes said its sentence twice. The other names
+  the person's own time (`_clock`): the voice knows the time in UTC only and
+  said "ten o'clock and one minute UTC" at 11:01 in Berlin.
+  The opening is the only way in. A custom agent of the client (`--agent`)
+  does not reach the voice (it introduced itself under the client's name), and
+  a first message whose answer is cancelled is not part of what the voice
+  knows. So the call waits for the thinking model's answer to the opening,
+  usually 2 to 7 seconds and 16 in one measured call; that wait is most of the
+  time a call needs to connect (9 to 14 seconds, seldom more).
+- **What the voice says before the line is open is never played.** The voice
+  reads the answer to the opening aloud when it arrives after voice is up, and
+  says nothing when it arrives before: a spoken greeting in some calls and
+  none in others. `CallAudio._play` drops those words, and their rest when the
+  line opens in the middle of them, so every call starts with the listening
+  cue. A client on its own devices can still be heard greeting.
 - **Tools must not wait for an answer nobody can give.** The client asks about
   a tool in its own window, which is invisible in a call. Every declared
   Dodaios tool is therefore allowed at client level (shell commands and file
@@ -329,15 +349,46 @@ measured against the real client:
   `~/.gemini/antigravity-cli/settings.json`), so the client sounds the same
   when the person uses it on its own.
 
-Hanging up sends the client's own hang-up key (F7) before the terminal closes:
-the audio stops at once and the client writes its record of the call. The
-person's call ends immediately; the client finishes behind it.
+#### The end of a subscription call
 
-Not built yet: the call's text is neither shown as live captions nor added to
-the chat. The client writes its record (`voice_chats/<id>.json` in its own
-folder) about three seconds after the call has ended, which is after
-`VoiceSessionEnded`. The recap card of such a call therefore says that no
-conversation was recorded.
+Hanging up sends the client's own hang-up key (F7): the audio stops at once
+and the client writes its record of the call. Three things follow from how the
+client does that.
+
+- **The call's text comes from the client's own record.** During a call the
+  client shows the conversation only in its terminal (wrapped, repainted cell
+  by cell, some lines twice). About two seconds after F7 it confirms the stop
+  and writes both sides' lines, with their times, to
+  `voice_chats/<conversation id>.json` in its own folder.
+  `dodaios/live/client_record.py` reads that file and turns it into turns:
+  each starts with the person's words, an announcement and the answer after
+  it are one reply, a sentence the hang-up cut off is kept as far as it was
+  spoken, and what the voice said before the person spoke belongs to no turn.
+  `_file_turns` publishes them as `VoiceTurnStarted` and `VoiceTurnCompleted`
+  at the client's times, with the tools the call ran in each turn
+  (`GoogleVoiceTools.used`). The archive, the chat's history and the recap
+  card then work as for every other live call. Captions during the call are
+  not built: the client gives no text before its voice chat stops.
+- **The call is over for the person when they hang up.** The turns have to be
+  published before `VoiceSessionEnded`: the recorder files nothing after it.
+  So the call returns only when it has the record, at most 4.5 seconds later
+  (`_RECORD_WAIT_S`; a call without a record ends without its text). The
+  person does not wait for that: the call's surface goes and the disconnect
+  earcon plays with the hang-up (`_sound_disconnect`), and the session's own
+  earcon at its end is skipped once (`_disconnect_earcon_due`).
+- **Nothing of a call stays in the person's client.** The call's folder is
+  trusted through `trustedWorkspaces` in the session-only settings: answering
+  the client's trust question made it save one dead folder per call in the
+  person's own settings. The client is left with its own `/exit`, typed only
+  once it had reached its prompt (anywhere else Enter would answer the
+  question it shows); a client whose terminal is simply closed leaves the
+  marker of a running process behind. Then the call's conversation is removed
+  with the client's own `conversations clean`, and what that command leaves
+  (the working folder with clips of the person's voice, and the record) is
+  deleted. The conversation is found through the client's map from folder to
+  conversation (`cache/last_conversations.json`); the client writes the entry
+  with the first typed message, or when it leaves, so the call looks again
+  after `/exit`. Only an id found for the call's own folder is ever removed.
 
 ### Options for subscription calls
 

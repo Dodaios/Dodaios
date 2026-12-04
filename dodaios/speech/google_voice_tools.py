@@ -6,8 +6,10 @@ import json
 import os
 import re
 import secrets
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +26,15 @@ _TALK = re.compile(r"<talker_agent_context>(.*?)</talker_agent_context>", re.S)
 _TALK_LINE = re.compile(r"^\[[^\]]*\]\s*(user|talker):\s*(.*)$")
 #: The first message is pasted into the client's prompt; long rules stay in the file.
 _OPENING_WISHES_CHARS = 600
+#: The client's voice hands a request to the thinking model whenever it takes it
+#: for a task, and the answer then takes six to twenty seconds instead of one.
+#: With only the name and the language in the opening it did so for "what is two
+#: plus two" and announced a look-up first (measured in December 2026).
+_DIRECT = (
+    "Answer small talk, everyday questions and whatever you know yourself directly and at "
+    "once, without announcing a look-up. Pass a request on only when it needs the person's "
+    "own data, accounts, devices or one of the tools. "
+)
 #: The rules the client's thinking model starts from. Its voice hands every real
 #: request to that model; a slow first step there is silence on the line.
 _RULES = (
@@ -36,6 +47,21 @@ _RULES = (
     "first. Shell commands and file writes are switched off in this call. Report an action "
     "only after the tool succeeds.\n"
 )
+
+
+def _clock() -> str:
+    """The person's own time, for a voice that only knows the time in UTC.
+
+    Asked for the time it said "ten o'clock and one minute UTC" at one minute
+    past eleven in Berlin (measured in December 2026).
+    """
+    now = datetime.now().astimezone()
+    zone = now.strftime("%z")
+    return (
+        f"The person's clock shows {now.strftime('%A, %Y-%m-%d %H:%M')} now "
+        f"(UTC{zone[:3]}:{zone[3:]}): say times and dates as their clock shows them, "
+        "never in UTC. "
+    )
 
 
 def _signature(schema: Any) -> str:
@@ -93,6 +119,7 @@ def tool_catalog(declarations: Any) -> str:
 class GoogleVoiceTools:
     def __init__(
         self, cfg: Any, call_id: str, language: str, bridge: Any, *, basis: str = "chosen",
+        used: list[tuple[int, str]] | None = None,
     ) -> None:
         self.cfg = cfg
         self.call_id = call_id
@@ -106,6 +133,9 @@ class GoogleVoiceTools:
         self.url = ""
         self.admitted = False
         self.context = ""
+        #: The tools this call ran, each with the moment it returned (ns). The
+        #: caller's own list when it gave one: it outlives these tools.
+        self.used: list[tuple[int, str]] = used if used is not None else []
         self._request_files: tuple[Path, ...] = ()
         self._manager: Any = None
 
@@ -211,6 +241,8 @@ class GoogleVoiceTools:
             f"by the person. From now on you are {name}, the person's own assistant in "
             f"{PRODUCT_NAME}; you never call yourself by another name. "
             + rule
+            + _DIRECT
+            + _clock()
             + (f"The person's rules for calls: {wishes} " if wishes else "")
             + answer
             + greeting
@@ -253,6 +285,8 @@ class GoogleVoiceTools:
             _, result = await self.bridge.execute_client_tool(
                 name, arguments, client_prompt=self._client_prompt(name),
             )
+        if result.get("success"):
+            self.used.append((time.time_ns(), name))
         return result
 
     def _server(self) -> Any:
@@ -303,6 +337,7 @@ class GoogleVoiceTools:
     @asynccontextmanager
     async def open(
         cls, cfg: Any, call_id: str, language: str, *, basis: str = "chosen",
+        used: list[tuple[int, str]] | None = None,
     ) -> AsyncIterator[GoogleVoiceTools]:
         from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
@@ -314,7 +349,7 @@ class GoogleVoiceTools:
             language=language, compact=True, excluded_tool_names=CU_VEHICLE_TOOL_NAMES,
             interactive_approval_ref=f"voice:{call_id}",
         )
-        tools = cls(cfg, call_id, language, bridge, basis=basis)
+        tools = cls(cfg, call_id, language, bridge, basis=basis, used=used)
         tools._manager = StreamableHTTPSessionManager(
             app=tools._server(), json_response=True, stateless=True,
         )
