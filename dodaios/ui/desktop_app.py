@@ -1932,6 +1932,7 @@ class DesktopApp:
         # _run_backend). The real app is delegated to it once built.
         self._bootstrap: Any = None
         self._window: Any = None
+        self._electron_host: Any = None
         # Guards the window against staying blank in silence — a page that never
         # arrives leaves nothing behind that could report it (see
         # dodaios/ui/window_watchdog.py). Armed right after create_window.
@@ -1974,7 +1975,10 @@ class DesktopApp:
 
     def is_window_visible(self) -> bool:
         """Return whether voice activation is allowed for the desktop UI."""
-        return bool(self._window is not None and self._window_visible)
+        from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
+
+        has_window = self._window is not None or active_electron_host(self) is not None
+        return bool(has_window and self._window_visible)
 
     def realtime_audio_renderer(self) -> str | None:
         """Return the renderer for the embedded window, once it is available."""
@@ -3860,6 +3864,12 @@ class DesktopApp:
             # A second launch during a quit must not "raise" the window that is
             # being destroyed and then exit as if it had succeeded (2026-09-30).
             return {"ok": False, "focused": False, "reason": "quitting"}
+        from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
+
+        if (host := active_electron_host(self)) is not None:
+            self._window_visible = True
+            self._restore_overlay_for_visible_window()
+            return host.focus_window()
         if self._window is None:
             # A detached view also keeps the GUI loop alive after main closes.
             # A second launch must reopen main just like the tray's Open action,
@@ -3903,9 +3913,9 @@ class DesktopApp:
 
     def set_fullscreen(self, enabled: bool) -> dict[str, Any]:
         """Set the main window's fullscreen state without blocking the API loop."""
-        from dodaios.ui.window_fullscreen import set_window_fullscreen
+        from dodaios.ui.electron_host import dispatch_window_fullscreen  # noqa: PLC0415
 
-        return set_window_fullscreen(self._window, enabled)
+        return dispatch_window_fullscreen(self, enabled)
 
     def window_chrome_snapshot(self) -> dict[str, Any]:
         """What the page should draw in the title-bar corner.
@@ -3913,15 +3923,9 @@ class DesktopApp:
         ``frameless`` follows the live window. A shell that has not opened one
         yet reports no buttons, so a page never shows controls that cannot work.
         """
-        from dodaios.ui.window_command import window_chrome
+        from dodaios.ui.electron_host import dispatch_window_chrome  # noqa: PLC0415
 
-        info = window_chrome()
-        window = self._window
-        frameless = bool(getattr(window, "frameless", False)) if window is not None else False
-        info["frameless"] = frameless
-        if not frameless:
-            info["controls"] = "none"
-        return info
+        return dispatch_window_chrome(self)
 
     def window_command(self, action: str, view: str | None) -> dict[str, Any]:
         """Minimize, maximize or close one live window. Worker-thread safe.
@@ -3930,22 +3934,9 @@ class DesktopApp:
         window. Maximize toggles, using the real zoomed state on Windows when
         the frame hook can read it.
         """
-        from dodaios.ui.window_command import run_window_command
+        from dodaios.ui.electron_host import dispatch_window_command  # noqa: PLC0415
 
-        window = self._detached_windows.get(section_window(view)) if view else self._window
-        maximized: bool | None = None
-        if sys.platform == "win32" and window is not None:
-            try:
-                from dodaios.ui.window_frame import native_hwnd, window_is_maximized
-
-                hwnd = native_hwnd(window)
-                if hwnd:
-                    maximized = window_is_maximized(hwnd)
-            except Exception:  # noqa: BLE001
-                from loguru import logger
-
-                logger.exception("Could not read whether the window is maximized")
-        return run_window_command(window, action, maximized=maximized)
+        return dispatch_window_command(self, action, view)
 
     def set_window_zoom(self, factor: float, view: str | None) -> dict[str, Any]:
         """Zoom one live window's page. Worker-thread safe.
@@ -3953,10 +3944,9 @@ class DesktopApp:
         A detached view targets only that window. An omitted view targets the main
         window. See ``dodaios.ui.window_zoom`` for the per-engine details.
         """
-        from dodaios.ui.window_zoom import set_window_zoom
+        from dodaios.ui.electron_host import dispatch_window_zoom  # noqa: PLC0415
 
-        window = self._detached_windows.get(section_window(view)) if view else self._window
-        return set_window_zoom(window, factor)
+        return dispatch_window_zoom(self, factor, view)
 
     def browser_panel_host(self, view: str | None) -> int | None:
         """The native handle of the window that shows ``view`` (main when None).
@@ -4081,6 +4071,12 @@ class DesktopApp:
         fallback = f"/?view={requested}&solo=1{identity}{suffix}"
         if view not in DETACHABLE_VIEWS:
             return {"ok": False, "reason": "unknown_view"}
+        from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
+
+        if (host := active_electron_host(self)) is not None:
+            return host.open_detached_window(
+                view, title=self._detached_title(view), url_path=fallback
+            )
         existing = self._detached_windows.get(view)
         if existing is not None and view == "appshot-editor":
             # The editor window is kept warm and hidden between uses: point it
@@ -4259,28 +4255,16 @@ class DesktopApp:
         window's ``closed`` hook, so this path and the user's own X on the
         window behave identically.
         """
-        view = section_window(view)
-        window = self._detached_windows.get(view)
-        if window is None:
-            return {"ok": False, "reason": "not_detached"}
-        if view == "appshot-editor":
-            # Hidden, not destroyed: the next appshot opens it at once.
-            try:
-                window.hide()
-                return {"ok": True, "view": view, "hidden": True}
-            except Exception as exc:  # noqa: BLE001 - a window that will not hide is closed
-                from loguru import logger
+        from dodaios.ui.electron_host import dispatch_close_detached_window  # noqa: PLC0415
 
-                logger.opt(exception=exc).debug("Appshot editor window would not hide; closing it")
-        try:
-            window.destroy()
-        except Exception as exc:  # noqa: BLE001
-            # Reported through the returned reason field, not a log call.
-            return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
-        return {"ok": True, "view": view}
+        return dispatch_close_detached_window(self, view)
 
     def detached_views_snapshot(self) -> list[str]:
         """Currently detached view ids — the GET /api/window/detached payload."""
+        from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
+
+        if (host := active_electron_host(self)) is not None:
+            return host.detached_views_snapshot()
         return list(self._detached_windows)
 
     def _on_detached_closed(self, view: str) -> None:
@@ -4371,23 +4355,9 @@ class DesktopApp:
         detached registry or the process would keep running headless behind a
         set quit flag.
         """
-        for view in list(self._detached_windows):
-            window = self._detached_windows.pop(view, None)
-            if window is None:
-                continue
-            try:
-                window.destroy()
-            except Exception:  # noqa: BLE001, S110
-                # Teardown best-effort: the window may already be gone.
-                pass
-        window = self._window
-        if window is not None:
-            try:
-                window.destroy()
-            except Exception:  # noqa: BLE001, S110
-                # Teardown best-effort: the window may already be gone.
-                pass
-        self._destroy_background_keeper()
+        from dodaios.ui.electron_host import dispatch_destroy_all_windows  # noqa: PLC0415
+
+        dispatch_destroy_all_windows(self)
 
     def _main_window_kwargs(self) -> dict[str, Any]:
         """The main window's ``create_window`` kwargs — one source of truth.
@@ -4483,6 +4453,11 @@ class DesktopApp:
         (non-MainThread → pywebview accepts the runtime create). Failure is an
         honest logged no-op — the tray must survive it.
         """
+        from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
+
+        if (host := active_electron_host(self)) is not None:
+            host.focus_window()
+            return
         if self._window is not None:
             self._safe_window_show()
             return
@@ -4848,9 +4823,8 @@ class DesktopApp:
         self._backend_thread.start()
         return self.run_window_only()
 
-    def run_window_only(self) -> int:
-        """The main-thread pywebview window. Assumes the backend thread is
-        already running (started by :meth:`run` or the fast-boot launcher)."""
+    def _prepare_window_process(self) -> None:
+        """Prepare OS-level process flags before creating any native desktop window."""
         if sys.platform == "darwin":
             # BUG-065: snapshot the keyboard layout HERE — the one chokepoint
             # every desktop boot path runs on the main thread — so pynput
@@ -4908,6 +4882,15 @@ class DesktopApp:
 
         # Never with the browser lock on: the port would bypass the lock.
         enable_webview_remote_debugging(browser_locked=browser_login_required())
+
+    def run_window_only(self) -> int:
+        """The main-thread desktop window. Assumes the backend thread is
+        already running (started by :meth:`run` or the fast-boot launcher)."""
+        self._prepare_window_process()
+        from dodaios.ui.electron_host import try_run_electron_shell  # noqa: PLC0415
+
+        if (electron_exit := try_run_electron_shell(self)) is not None:
+            return electron_exit
         try:
             import webview  # type: ignore[import-not-found]
         except ModuleNotFoundError as exc:
@@ -5738,6 +5721,9 @@ class DesktopApp:
         self._shutdown_done = True
         _mark_instance_quitting()
         self._window_visible = False
+        from dodaios.ui.electron_host import shutdown_electron_host  # noqa: PLC0415
+
+        shutdown_electron_host(self)
         if sys.platform == "win32":
             from dodaios.ui.browser_embed import shutdown_embed
 

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, Check, ChevronDown, ChevronRight, FolderGit2, Loader2 } from "lucide-react";
+import { ArrowLeftRight, Check, ChevronRight, FolderGit2, Loader2 } from "lucide-react";
 import {
   DEFAULT_HANDOVER_CONTINUE_PROMPT,
   pendingHandover,
@@ -67,12 +67,13 @@ function modelRowsFor(
 }
 
 /**
- * Context Handover control tucked into the right end of `ThreadBranchBar`,
- * directly under the composer card. Clicking it opens a compact upward popover
- * with every connected coding agent & model, This thread / New thread (+ git
- * worktree), and an optional next instruction. When a handover is already armed
- * (e.g. after switching agents in the composer picker), the chip shows the
- * target beside a one-click Continue button right in the same strip.
+ * Context Handover action placed beside the dictation mic and send button in
+ * `ThreadComposer`. Idle it is a compact round icon button matching the mic;
+ * clicking it opens a self-contained upward popover with every connected coding
+ * agent & model, This thread / New thread (+ git worktree), and an optional
+ * next instruction. When a handover is already armed (e.g. after switching
+ * agents in the composer picker), the icon highlights and a compact Continue
+ * pill appears beside it.
  */
 export function ThreadHandoverChip({
   session,
@@ -81,12 +82,8 @@ export function ThreadHandoverChip({
   folder,
   timeline,
   locked,
-  repo,
-  className,
 }: ThreadHandoverTarget & {
   locked: boolean;
-  repo: boolean;
-  className: string;
 }) {
   const t = useT();
   const chat = useThreadChat();
@@ -229,7 +226,7 @@ export function ThreadHandoverChip({
           model: targetModel,
           effort,
           mode,
-          worktree: mode === "new_thread" && repo && worktree,
+          worktree: mode === "new_thread" && Boolean(folder) && worktree,
           title: mode === "new_thread" ? fill(t("ide_threads.handover.new_title"), { thread: title }) : "",
           prompt: prompt.trim(),
           send_now: sendNow,
@@ -260,28 +257,26 @@ export function ThreadHandoverChip({
 
   return <>
     <div className="flex shrink-0 items-center gap-1">
-      <button ref={anchor} type="button" disabled={locked} aria-haspopup="dialog" aria-expanded={open}
-        data-testid="thread-handover-chip" title={chipTitle}
-        onClick={() => (open ? setOpen(false) : openPopover())}
-        className={cn(
-          className,
-          "shrink-0",
-          pending && "bg-accent/10 text-accent hover:bg-accent/15 hover:text-accent",
-        )}>
-        <ArrowLeftRight aria-hidden className="h-3.5 w-3.5 shrink-0" />
-        <span className="max-w-[140px] truncate">
-          {pending ? `→ ${pending.toLabel}` : t("ide_threads.handover.chip_label")}
-        </span>
-        <ChevronDown aria-hidden className="h-3 w-3 shrink-0" />
-      </button>
       {pending && (
         <button type="button" data-testid="thread-handover-continue" disabled={locked || busy}
           onClick={continuePending}
-          title={t("ide_threads.handover.banner_hint")}
-          className="h-6 shrink-0 rounded-md bg-accent/15 px-2 text-xs font-medium text-accent transition-colors hover:bg-accent/25 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          title={chipTitle}
+          className="inline-flex h-8 shrink-0 items-center rounded-full bg-accent/15 px-2.5 text-xs font-medium text-accent transition-colors hover:bg-accent/25 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           {t("ide_threads.handover.continue_now")}
         </button>
       )}
+      <button ref={anchor} type="button" disabled={locked} aria-haspopup="dialog" aria-expanded={open}
+        aria-label={t("ide_threads.handover.dialog_title")}
+        data-testid="thread-handover-chip" title={chipTitle}
+        onClick={() => (open ? setOpen(false) : openPopover())}
+        className={cn(
+          "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong",
+          pending
+            ? "bg-accent/15 text-accent hover:bg-accent/25"
+            : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+        )}>
+        <ArrowLeftRight aria-hidden className="h-4 w-4" />
+      </button>
     </div>
 
     <ThreadPopover anchor={anchor} open={open} onClose={() => { if (!submitting) setOpen(false); }}
@@ -376,7 +371,7 @@ export function ThreadHandoverChip({
         )}
 
         <div className="space-y-2 border-t border-border px-2.5 py-2">
-          {mode === "new_thread" && repo && folder && (
+          {mode === "new_thread" && folder && (
             <label className="flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
               <input type="checkbox" checked={worktree} onChange={(e) => setWorktree(e.target.checked)}
                 data-testid="handover-chip-worktree"

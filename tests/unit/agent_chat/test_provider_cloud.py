@@ -596,3 +596,249 @@ async def test_cloud_pty_handles_dsr_and_early_exits_attached_tui(
         "https://claude.ai/code/session_pty_99",
         None,
     )
+
+
+@pytest.mark.asyncio
+async def test_claude_cloud_streams_setup_and_real_assistant_reply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Claude Cloud streams setup steps and real assistant answers via /v1/code/sessions/*."""
+    from dodaios.agent_chat.runner_cli import claude_cloud_stream, cloud_runner
+
+    assert claude_cloud_stream.to_cse_id("session_01abc") == "cse_01abc"
+    assert claude_cloud_stream.to_cse_id("cse_01abc") == "cse_01abc"
+
+    handle = _FakeHandle("turn-claude-live")
+    auth = claude_cloud_stream.ClaudeCloudAuth(
+        access_token="test-oauth-bearer",  # noqa: S106
+        org_uuid="org_1",
+    )
+
+    def _ev_line(payload: dict[str, Any], seq: str = "") -> str:
+        env: dict[str, Any] = {"payload": payload}
+        if seq:
+            env["sequence_num"] = seq
+        return f"data: {json.dumps(env)}"
+
+    sse_lines = [
+        "event: session_update",
+        'data: {"connection_status":"connecting","worker_status":"WORKER_STATUS_UNSPECIFIED"}',
+        "",
+        "event: client_event",
+        "id: 1",
+        _ev_line({"type": "env_manager_log", "message": "Cloning repo Dodaios/Dodaios..."}, "1"),
+        "",
+        "event: client_event",
+        "id: 2",
+        _ev_line({"type": "system", "subtype": "init", "model": "claude-opus-4-6"}, "2"),
+        "",
+        "event: ephemeral_event",
+        _ev_line(
+            {
+                "type": "stream_event",
+                "event": {
+                    "type": "content_block_delta",
+                    "delta": {"type": "text_delta", "text": "I am in "},
+                },
+            }
+        ),
+        "",
+        "event: client_event",
+        "id: 3",
+        _ev_line(
+            {
+                "type": "assistant",
+                "message": {
+                    "id": "msg_1",
+                    "content": [
+                        {"type": "text", "text": "I am in Claude Cloud working on Dodaios/Dodaios."}
+                    ],
+                },
+            },
+            "3",
+        ),
+        "",
+        "event: client_event",
+        "id: 4",
+        _ev_line({"type": "result", "subtype": "success", "is_error": False}, "4"),
+        "",
+    ]
+
+    class _FakeResp:
+        status_code = 200
+
+        async def __aenter__(self) -> _FakeResp:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def aiter_lines(self):
+            for line in sse_lines:
+                yield line
+
+    class _FakeAsyncClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        def stream(self, method: str, url: str, headers: dict[str, str]):
+            assert method == "GET"
+            assert "/v1/code/sessions/cse_01abc/events/stream?from_sequence_num=0" in url
+            assert headers["Authorization"] == "Bearer test-oauth-bearer"
+            assert headers["x-organization-uuid"] == "org_1"
+            return _FakeResp()
+
+    monkeypatch.setattr(claude_cloud_stream.httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(cloud_runner._rc, "claude_argv_prefix", lambda: ["claude"])
+    monkeypatch.setattr(cloud_runner._rc, "_account_env", lambda _p: {})
+    monkeypatch.setattr(cloud_runner, "load_claude_cloud_auth", lambda _env=None: auth)
+
+    async def _fake_pty(*args: Any, **kwargs: Any):
+        return 0, "https://claude.ai/code/session_01abc\n", "", False
+
+    monkeypatch.setattr(cloud_runner, "run_pty_for_url", _fake_pty)
+
+    status, err, sid = await cloud_runner.run_async_cloud_turn(
+        handle,
+        runner="claude-cli",
+        prompt="Auf welchem PC bist du?",
+        cwd=tmp_path,
+        model="",
+        effort="",
+        resume=None,
+        cloud_env="",
+        cloud_repo="Dodaios/Dodaios",
+    )
+    assert (status, err, sid) == ("done", None, "session_01abc")
+    steps = [ev["payload"]["step"] for ev in handle.events if ev["kind"] == "setup_step"]
+    assert "connect" in steps
+    assert "fetch" in steps
+    assert "start" in steps
+    texts = [ev["payload"]["text"] for ev in handle.events if ev["kind"] == "assistant_text"]
+    assert any("Claude Cloud working on Dodaios/Dodaios" in t for t in texts)
+    assert not any("Started a **Claude Cloud** session" in t for t in texts)
+
+
+@pytest.mark.asyncio
+async def test_codex_cloud_wham_returns_real_assistant_answer_for_qa(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex Cloud uses WHAM directly and renders real assistant answers even with no diff."""
+    from dodaios.agent_chat.runner_cli import cloud_runner, codex_cloud_wham
+    from dodaios.agent_chat.runner_cli.cloud import CodexEnvResolution
+
+    expected_answer = "I am running in a Codex Cloud Linux VM on Dodaios/Dodaios."
+    parsed = codex_cloud_wham.parse_wham_task_details(
+        "task_qa_1",
+        {
+            "task": {
+                "id": "task_qa_1",
+                "title": "Where are you running?",
+                "task_status_display": {
+                    "state": "ready",
+                    "latest_turn_status_display": {"turn_status": "completed"},
+                },
+            },
+            "current_assistant_turn": {
+                "turn_status": "completed",
+                "output_items": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"content_type": "text", "text": expected_answer}],
+                    }
+                ],
+                "worklog": {
+                    "messages": [
+                        {
+                            "author": {"role": "tool"},
+                            "content": {"parts": ["Checking hostname and git remote"]},
+                        },
+                        {
+                            "author": {"role": "assistant"},
+                            "content": {
+                                "parts": [
+                                    "I am running in a Codex Cloud Linux VM on Dodaios/Dodaios."
+                                ]
+                            },
+                        },
+                    ]
+                },
+            },
+        },
+    )
+    assert parsed.state == "ready"
+    assert parsed.diff == ""
+    assert parsed.assistant_messages == (
+        "I am running in a Codex Cloud Linux VM on Dodaios/Dodaios.",
+    )
+    assert "Checking hostname and git remote" in parsed.worklog_steps
+
+    handle = _FakeHandle("turn-codex-qa")
+    monkeypatch.setattr(cloud_runner._rc, "_account_env", lambda _p: {})
+    monkeypatch.setattr(
+        cloud_runner,
+        "resolve_codex_environment",
+        lambda repo, cwd, auto_provision=False: CodexEnvResolution(
+            env_id="env_wham_1", label="Dodaios/Dodaios"
+        ),
+    )
+    monkeypatch.setattr(
+        cloud_runner,
+        "create_wham_task",
+        lambda env_id, prompt, branch, env=None: (
+            "task_qa_1",
+            "https://chatgpt.com/codex/tasks/task_qa_1",
+            None,
+        ),
+    )
+    polls = [
+        codex_cloud_wham.CodexTaskDetails(
+            task_id="task_qa_1",
+            state="pending",
+            turn_status="in_progress",
+            title="Where are you running?",
+            assistant_messages=(),
+            worklog_steps=("Cloning Dodaios/Dodaios",),
+            diff="",
+            error="",
+        ),
+        parsed,
+    ]
+    monkeypatch.setattr(
+        codex_cloud_wham,
+        "get_wham_task_details",
+        lambda tid, env=None: polls.pop(0) if len(polls) > 1 else polls[0],
+    )
+
+    async def _fast_sleep(_delay: float, _cancel: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(codex_cloud_wham, "_sleep_cancel", _fast_sleep)
+
+    status, err, sid = await cloud_runner.run_async_cloud_turn(
+        handle,
+        runner="codex-cli",
+        prompt="Auf welchem PC bist du?",
+        cwd=tmp_path,
+        model="",
+        effort="",
+        resume=None,
+        cloud_env="",
+        cloud_repo="Dodaios/Dodaios",
+        cloud_branch="main",
+    )
+    assert (status, err, sid) == ("done", None, "task_qa_1")
+    steps = [ev["payload"]["step"] for ev in handle.events if ev["kind"] == "setup_step"]
+    assert steps == ["connect", "fetch", "start"]
+    deltas = [ev["payload"]["text"] for ev in handle.events if ev["kind"] == "reasoning_delta"]
+    assert any("Cloning Dodaios/Dodaios" in d for d in deltas)
+    texts = [ev["payload"]["text"] for ev in handle.events if ev["kind"] == "assistant_text"]
+    assert texts == ["I am running in a Codex Cloud Linux VM on Dodaios/Dodaios."]
+

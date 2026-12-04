@@ -257,6 +257,46 @@ measured against the real client:
   `_GREETING_START` for a greeting that has not started yet: the voice begins
   about one second after the voice chat is up, and a call opened at once got
   the greeting into the open line.
+- **A client is ready before anybody calls** (`speech/google_call_standby.py`).
+  Starting the client, signing in and answering the opening took nine to ten
+  seconds of every call. One client is started ahead (`VoiceClient.prepare`):
+  20 seconds after the voice pipeline runs, after every call, and again when
+  what it was told no longer holds (another language, other call options; a
+  look every five minutes) or after six hours. The next call takes it over and
+  only starts its voice: the call shows itself open about a quarter of a
+  second after it was asked for (`early`), and what the person says until the
+  client hears (three to four seconds later) is kept and handed on four times
+  faster than it was said (`CallAudio.keep_words`); the real client understood
+  it whole and answered in full. A call that comes while the next client is
+  being made takes it over once its opening is sent and starts its voice like
+  a fresh client. A client that does not start its voice within
+  `_READY_START` gives way to a fresh one (`stale`). The client's tools are
+  held open in a task of their own (the tool server's task group must be left
+  in the task that entered it). Its folder is noted in
+  `data/google-call-ready.json`; the next start removes what an app ended hard
+  left behind (`forget_left_behind`). Costs: one answer of the thinking model
+  per client made ready, the same one every call needs anyway, plus one per
+  app start that is not followed by a call.
+- **A fresh client is connected with the ringback.** Without a client held
+  ready the call still takes about ten seconds; the outgoing ringback plays
+  meanwhile, and stops (awaited, or the listening cue right after it was
+  skipped) when the call opens.
+- **What is played says when the call speaks.** With the app's own speaker the
+  first played piece of an answer sets `JARVIS_SPEAKING` and the end of its
+  playback sets `LISTENING` (`CallAudio.turn`); the client's row only says
+  when the thinking model works. The row says speaking and listening half a
+  second early or late, and the Dodaios Bar flickered between its looks. The
+  person's level on the Bar comes only from what reaches the client
+  (`mic_level.feed_as` under the call's own claim): the call's own voice in the
+  microphone moved the person's bars.
+- **Captions come from the client's screen** (`speech/google_call_captions.py`).
+  The client gives its record only when its voice chat stops, but it draws the
+  person's words in its status row (`You: …`), their understood line
+  (`> …`), and the answer as it is generated, ahead of the voice
+  (`_Screen.exchange`). These are published as `VoiceTranscriptUpdated`, one
+  segment per side and turn. When the call is over the client's record
+  replaces them (`CallCaptions.settle`), and the reopened chat leaves out
+  filed turns whose words the captions already show.
 - **The state is read from the drawn screen.** The client repaints only the
   cells that changed, so a single chunk rarely holds the status row. `_Screen`
   feeds a terminal emulator and reads the row from it; the middle part of the
