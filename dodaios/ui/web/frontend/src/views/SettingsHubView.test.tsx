@@ -83,6 +83,7 @@ vi.mock("@/views/ApiKeysView", () => ({ ApiKeysView: stub("TAB_APIKEYS") }));
 vi.mock("@/views/TelephonyView", () => ({
   TelephonySetupView: stub("TAB_TELEPHONY_SETUP"),
 }));
+vi.mock("@/views/ComputersView", () => ({ ComputersView: stub("TAB_COMPUTERS") }));
 vi.mock("@/views/PetsView", () => ({ PetsView: stub("TAB_PETS") }));
 vi.mock("@/views/CostsView", () => ({ CostsView: stub("TAB_COSTS") }));
 vi.mock("@/views/NotificationsView", () => ({ NotificationsView: stub("TAB_NOTIFICATIONS") }));
@@ -102,6 +103,7 @@ const NAV_IDS = [
   "costs",
   "shortcuts",
   "apikeys",
+  "computers",
   "agent-instructions",
   "pets",
   "trust",
@@ -175,7 +177,6 @@ describe("SettingsHubView header and navigation", () => {
       "settings",
       "socials",
       "designs",
-      "computers",
       "phone",
       "appshots",
       "feedback",
@@ -222,6 +223,7 @@ describe("SettingsHubView tab resolution", () => {
     ["agent-instructions", "TAB_INSTRUCTIONS"],
     ["socials", "TAB_SOCIALS"],
     ["apikeys", "TAB_APIKEYS"],
+    ["computers", "TAB_COMPUTERS"],
     ["pets", "TAB_PETS"],
     ["costs", "TAB_COSTS"],
     ["feedback", "TAB_FEEDBACK"],

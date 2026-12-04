@@ -107,6 +107,7 @@ export const HUB_GROUPS: readonly { id: string; labelKey: string; entries: reado
     labelKey: "design.settings.group_agents",
     entries: [
       { kind: "tab", id: "apikeys" },
+      { kind: "tab", id: "computers" },
       { kind: "tab", id: "agent-instructions" },
       { kind: "link", id: "memory", labelKey: "design.settings.memory", icon: WikiIcon },
       { kind: "tab", id: "pets" },
