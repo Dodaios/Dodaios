@@ -59,6 +59,10 @@ except ImportError:  # jinja2 is optional
 log = logging.getLogger(__name__)
 
 _TOOL_LINE_RE = re.compile(r"^\s*TOOL:\s*(?P<name>\S+)\s*(?P<args>\{.*\})?\s*$")
+_RAW_TOOL_LINE_RE = re.compile(
+    r"^[ \t]*TOOL:[ \t]*(?P<name>\S+)[ \t]*(?P<args>\{.*\})?[ \t]*$"
+)
+_FENCE_RE = re.compile(r"^[ \t]*(?P<marker>`{3,}|~{3,})(?P<tail>.*)$")
 _VALID_TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _TIER_RANK: Final[dict[str, int]] = {"safe": 0, "monitor": 1, "ask": 2, "block": 3}
 _RANK_TO_TIER: Final[dict[int, RiskTier]] = {0: "safe", 1: "monitor", 2: "ask", 3: "block"}
@@ -161,11 +165,24 @@ def _parse_raw_tool_directives(raw_body: str) -> list[_RawToolDirective]:
 
     Because extraction runs before Jinja2 interpolation, untrusted template
     variables can never synthesize new ``TOOL:`` lines or inject sibling JSON
-    keys into an existing directive.
+    keys into an existing directive. Fenced code is documentation, and only
+    physical line endings and ASCII horizontal padding delimit directives.
     """
     directives: list[_RawToolDirective] = []
-    for line in raw_body.splitlines():
-        m = _TOOL_LINE_RE.match(line)
+    open_fence = ""
+    for line in re.split(r"\r\n|\n|\r", raw_body):
+        fence = _FENCE_RE.fullmatch(line)
+        if fence is not None:
+            marker, tail = fence.group("marker", "tail")
+            if open_fence:
+                if marker.startswith(open_fence) and not tail.strip(" \t"):
+                    open_fence = ""
+            elif marker[0] == "~" or "`" not in tail:
+                open_fence = marker
+            continue
+        if open_fence:
+            continue
+        m = _RAW_TOOL_LINE_RE.fullmatch(line)
         if not m:
             continue
         name = m.group("name")
