@@ -107,6 +107,7 @@ async def test_the_voice_plays_on_the_apps_speaker_at_the_clients_rate(quick):
     pipe = FakeCallPipe()
     desk, client = await opened(pipe)
     try:
+        desk.open = True
         await client.say(VOICE)
         await client.say(VOICE)
 
@@ -116,10 +117,50 @@ async def test_the_voice_plays_on_the_apps_speaker_at_the_clients_rate(quick):
         await closed(desk, client)
 
 
+OTHER = b"\x20\x00" * 2400
+
+
+async def test_what_the_voice_says_before_the_line_is_open_is_never_played(quick):
+    """The voice reads the answer to the opening message aloud in some calls and
+    not in others; every call starts the same way, with the listening cue."""
+    pipe = FakeCallPipe()
+    desk, client = await opened(pipe)
+    try:
+        await client.say(VOICE)
+        await until(lambda: desk._unheard)
+        # The line opens in the middle of those words: their rest stays unheard too.
+        desk.open = True
+        await client.say(VOICE)
+        await asyncio.sleep(0.3)
+        assert pipe._player.pcm == b""
+
+        # The pause after them ends them: the first answer to the person plays.
+        await client.say(OTHER)
+        await until(lambda: pipe._player.pcm == OTHER)
+    finally:
+        await closed(desk, client)
+
+
+async def test_talking_over_the_unheard_words_ends_them_at_once(quick):
+    pipe = FakeCallPipe()
+    desk, client = await opened(pipe)
+    try:
+        await client.say(VOICE)
+        await until(lambda: desk._unheard)
+        desk.open = True
+        await client.clear()
+        await client.say(OTHER)
+
+        await until(lambda: pipe._player.pcm == OTHER)
+    finally:
+        await closed(desk, client)
+
+
 async def test_talking_over_the_answer_stops_the_speaker_at_once(quick):
     pipe = FakeCallPipe()
     desk, client = await opened(pipe)
     try:
+        desk.open = True
         await client.say(VOICE)
         await client.clear()
 
@@ -181,6 +222,7 @@ async def test_a_speaker_fault_does_not_cut_the_line(quick, caplog):
     pipe = FakeCallPipe()
     desk, client = await opened(pipe)
     try:
+        desk.open = True
         pipe._player.fail = RuntimeError("no output device")
         await client.say(VOICE)
         await until(lambda: any("the speaker failed" in r.getMessage() for r in caplog.records))
