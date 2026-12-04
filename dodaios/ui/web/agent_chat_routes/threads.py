@@ -261,6 +261,28 @@ def _apply_computer_patch(
             fields["vendor_session"] = ""
 
 
+def _apply_cloud_fields_patch(
+    current: Any,
+    body: PatchSessionBody,
+    fields: dict[str, Any],
+) -> None:
+    """Validate and apply optional cloud_repo / cloud_branch updates."""
+    if body.cloud_repo is not None:
+        from dodaios.agent_chat.runner_cli.cloud import validate_cloud_repo
+
+        try:
+            clean_repo = validate_cloud_repo(body.cloud_repo)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if clean_repo != current.cloud_repo:
+            fields["cloud_repo"] = clean_repo
+            fields["vendor_session"] = ""
+    if body.cloud_branch is not None:
+        clean_branch = body.cloud_branch.strip()
+        if clean_branch != current.cloud_branch:
+            fields["cloud_branch"] = clean_branch
+
+
 @router.patch("/sessions/{session_id}")
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
@@ -302,20 +324,7 @@ async def patch_session(
             # A CLI keeps its conversations per folder: the old id cannot be
             # resumed from the new one.
             fields["vendor_session"] = ""
-    if body.cloud_repo is not None:
-        from dodaios.agent_chat.runner_cli.cloud import validate_cloud_repo
-
-        try:
-            clean_repo = validate_cloud_repo(body.cloud_repo)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if clean_repo != current.cloud_repo:
-            fields["cloud_repo"] = clean_repo
-            fields["vendor_session"] = ""
-    if body.cloud_branch is not None:
-        clean_branch = body.cloud_branch.strip()
-        if clean_branch != current.cloud_branch:
-            fields["cloud_branch"] = clean_branch
+    _apply_cloud_fields_patch(current, body, fields)
     effective_account = fields.get("account_id", current.account_id)
     runner = _r.resolve_runner(
         fields.get("provider") or current.provider,

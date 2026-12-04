@@ -287,8 +287,27 @@ def _chatgpt_get_json(url: str, access_token: str, account_id: str) -> Any | Non
         return None
 
 
+def _extract_repo_hints(row: dict[str, Any]) -> list[str]:
+    """Extract repository slug hints from one WHAM environment object."""
+    hints: list[str] = []
+    for key in ("repo_hints", "repos", "repositories"):
+        val = row.get(key)
+        if not isinstance(val, list):
+            continue
+        for item in val:
+            if isinstance(item, str) and item.strip():
+                hints.append(item.strip())
+            elif isinstance(item, dict):
+                slug = str(
+                    item.get("full_name") or item.get("name") or item.get("repo") or ""
+                ).strip()
+                if slug:
+                    hints.append(slug)
+    return hints
+
+
 def _parse_wham_environments(payload: Any) -> list[dict[str, str]]:
-    """Normalize WHAM ``/environments`` list or dict into ``{id, label, detail, pinned, repos}``."""
+    """Normalize WHAM ``/environments`` list or dict into ``{id, label, detail, pinned}``."""
     rows: list[Any]
     if isinstance(payload, list):
         rows = payload
@@ -307,20 +326,7 @@ def _parse_wham_environments(payload: Any) -> list[dict[str, str]]:
             continue
         seen.add(env_id)
         label = str(row.get("label") or row.get("name") or env_id).strip()
-        repo_hints: list[str] = []
-        for key in ("repo_hints", "repos", "repositories"):
-            val = row.get(key)
-            if isinstance(val, list):
-                for item in val:
-                    if isinstance(item, str) and item.strip():
-                        repo_hints.append(item.strip())
-                    elif isinstance(item, dict):
-                        slug = str(
-                            item.get("full_name") or item.get("name") or item.get("repo") or ""
-                        ).strip()
-                        if slug:
-                            repo_hints.append(slug)
-        detail = ", ".join(repo_hints) if repo_hints else ""
+        detail = ", ".join(_extract_repo_hints(row))
         entry: dict[str, str] = {"id": env_id, "label": label, "detail": detail}
         if row.get("is_pinned"):
             entry["pinned"] = "1"
@@ -373,15 +379,24 @@ def _codex_cloud_environments(cwd: Path | None) -> list[dict[str, str]]:
     return _parse_codex_environments(payload)
 
 
-def resolve_codex_environment(repo: str = "", cwd: Path | None = None) -> CodexEnvResolution:
-    """Auto-discover Codex Cloud environments and match one to ``repo`` (``owner/repo``).
+def _has_caas_environments(access: str, account_id: str) -> bool:
+    """Return True when the newer Codex Cloud CaaS endpoint reports environments."""
+    if not access:
+        return False
+    caas_payload = _chatgpt_get_json(_CAAS_ENVS_URL, access, account_id)
+    if isinstance(caas_payload, dict):
+        items = caas_payload.get("items") or caas_payload.get("data") or []
+        return isinstance(items, list) and len(items) > 0
+    return isinstance(caas_payload, list) and len(caas_payload) > 0
 
-    Queries the same WHAM endpoints ``codex cloud`` CLI uses (authenticated via
-    ``$CODEX_HOME/auth.json``), falling back to ``codex cloud list --json`` if
-    direct HTTP is unavailable. When WHAM returns nothing, checks the newer
-    CaaS environment-configs endpoint so callers can surface an honest message
-    about the upstream CLI split instead of a dead-end error.
-    """
+
+def _pick_pinned_first(envs: list[dict[str, str]]) -> dict[str, str]:
+    ordered = sorted(envs, key=lambda e: 0 if e.get("pinned") else 1)
+    return ordered[0]
+
+
+def resolve_codex_environment(repo: str = "", cwd: Path | None = None) -> CodexEnvResolution:
+    """Auto-discover Codex Cloud environments and match one to ``repo`` (``owner/repo``)."""
     from dodaios.agent_chat import runner_cli as _rc
 
     clean_repo = (repo or "").strip()
@@ -390,7 +405,6 @@ def resolve_codex_environment(repo: str = "", cwd: Path | None = None) -> CodexE
 
     by_repo_envs: list[dict[str, str]] = []
     all_envs: list[dict[str, str]] = []
-
     if access:
         if clean_repo and "/" in clean_repo:
             owner, name = clean_repo.split("/", 1)
@@ -398,53 +412,37 @@ def resolve_codex_environment(repo: str = "", cwd: Path | None = None) -> CodexE
                 f"{_WHAM_BASE}/environments/by-repo/github/"
                 f"{urllib.parse.quote(owner, safe='')}/{urllib.parse.quote(name, safe='')}"
             )
-            payload = _chatgpt_get_json(url, access, account_id)
-            by_repo_envs = _parse_wham_environments(payload)
+            by_repo_envs = _parse_wham_environments(_chatgpt_get_json(url, access, account_id))
         if not by_repo_envs:
-            payload = _chatgpt_get_json(f"{_WHAM_BASE}/environments", access, account_id)
-            all_envs = _parse_wham_environments(payload)
+            all_envs = _parse_wham_environments(
+                _chatgpt_get_json(f"{_WHAM_BASE}/environments", access, account_id)
+            )
 
     if by_repo_envs:
-        ordered = sorted(by_repo_envs, key=lambda e: 0 if e.get("pinned") else 1)
-        picked = ordered[0]
+        picked = _pick_pinned_first(by_repo_envs)
         return CodexEnvResolution(
             env_id=picked["id"],
             label=picked["label"],
-            environments=tuple(ordered),
+            environments=tuple(by_repo_envs),
         )
 
     if not all_envs:
         all_envs = _codex_cloud_environments(cwd)
 
     if all_envs:
-        if clean_repo:
-            matched = [e for e in all_envs if _env_matches_repo(e, clean_repo)]
-            if matched:
-                ordered = sorted(matched, key=lambda e: 0 if e.get("pinned") else 1)
-                return CodexEnvResolution(
-                    env_id=ordered[0]["id"],
-                    label=ordered[0]["label"],
-                    environments=tuple(all_envs),
-                )
+        matched = [e for e in all_envs if _env_matches_repo(e, clean_repo)] if clean_repo else []
+        if matched:
+            picked = _pick_pinned_first(matched)
+            return CodexEnvResolution(
+                env_id=picked["id"], label=picked["label"], environments=tuple(all_envs)
+            )
         if len(all_envs) == 1 and not clean_repo:
             return CodexEnvResolution(
-                env_id=all_envs[0]["id"],
-                label=all_envs[0]["label"],
-                environments=tuple(all_envs),
+                env_id=all_envs[0]["id"], label=all_envs[0]["label"], environments=tuple(all_envs)
             )
         return CodexEnvResolution(environments=tuple(all_envs))
 
-    caas_only = False
-    if access:
-        caas_payload = _chatgpt_get_json(_CAAS_ENVS_URL, access, account_id)
-        if isinstance(caas_payload, dict):
-            items = caas_payload.get("items") or caas_payload.get("data") or []
-            if isinstance(items, list) and len(items) > 0:
-                caas_only = True
-        elif isinstance(caas_payload, list) and len(caas_payload) > 0:
-            caas_only = True
-
-    return CodexEnvResolution(caas_only=caas_only)
+    return CodexEnvResolution(caas_only=_has_caas_environments(access, account_id))
 
 
 def list_cloud_environments(

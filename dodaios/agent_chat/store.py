@@ -1743,6 +1743,9 @@ class AgentChatStore:
 
     @staticmethod
     def _row_to_session(row: sqlite3.Row) -> AgentChatSession:
+        keys = set(row.keys())
+        s = lambda col: str(row[col] or "") if col in keys else ""  # noqa: E731
+        i = lambda col: int(row[col] or 0) if col in keys else 0  # noqa: E731
         return AgentChatSession(
             session_id=row["session_id"],
             title=row["title"],
@@ -1757,16 +1760,14 @@ class AgentChatStore:
             message_count=int(row["message_count"]),
             preview=row["preview"],
             surface=str(row["surface"] or DEFAULT_SURFACE),
-            account_id=str(row["account_id"] or "") if "account_id" in row.keys() else "",
-            runtime=str(row["runtime"] or "") if "runtime" in row.keys() else "",
-            computer_id=str(row["computer_id"] or "") if "computer_id" in row.keys() else "",
-            last_message_ms=(
-                int(row["last_message_ms"] or 0) if "last_message_ms" in row.keys() else 0
-            ),
-            speed=str(row["speed"] or "") if "speed" in row.keys() else "",
-            started_by=str(row["started_by"] or "") if "started_by" in row.keys() else "",
-            build_mode=str(row["build_mode"] or "") if "build_mode" in row.keys() else "",
-            cleared_seq=int(row["cleared_seq"] or 0) if "cleared_seq" in row.keys() else 0,
-            cloud_repo=str(row["cloud_repo"] or "") if "cloud_repo" in row.keys() else "",
-            cloud_branch=str(row["cloud_branch"] or "") if "cloud_branch" in row.keys() else "",
+            account_id=s("account_id"),
+            runtime=s("runtime"),
+            computer_id=s("computer_id"),
+            last_message_ms=i("last_message_ms"),
+            speed=s("speed"),
+            started_by=s("started_by"),
+            build_mode=s("build_mode"),
+            cleared_seq=i("cleared_seq"),
+            cloud_repo=s("cloud_repo"),
+            cloud_branch=s("cloud_branch"),
         )

@@ -80,3 +80,16 @@ export function draftFromSession(session: AgentChatSession): ComposerDraft {
     cloudBranch: session.cloud_branch ?? "",
   };
 }
+
+export function cloudFieldsForCreate(d: ComposerDraft): { computer_id?: string; cloud_repo?: string; cloud_branch?: string } {
+  return {
+    ...(d.computerId ? { computer_id: d.computerId } : {}),
+    ...(d.cloudRepo ? { cloud_repo: d.cloudRepo } : {}),
+    ...(d.cloudBranch ? { cloud_branch: d.cloudBranch } : {}),
+  };
+}
+
+export function clearUnsupportedCloud(draft: ComposerDraft, hasCloud: boolean): Partial<ComposerDraft> {
+  const wasCloud = Boolean(draft.computerId && (draft.computerId === "cloud" || draft.computerId.startsWith("cloud:")));
+  return wasCloud && !hasCloud ? { computerId: "" } : {};
+}

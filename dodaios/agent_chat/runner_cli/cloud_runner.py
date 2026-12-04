@@ -230,7 +230,7 @@ def _persist_conversation(handle: Any, sid: str) -> None:
     if callable(hook):
         try:
             hook(clean)
-        except Exception as exc:  # noqa: BLE001 — persistence hook must not break turn output
+        except (OSError, RuntimeError, ValueError) as exc:
             log.debug("cloud on_conversation hook failed: %s", exc)
 
 
@@ -278,6 +278,45 @@ async def _emit_text(handle: Any, text: str) -> None:
     )
 
 
+def _build_claude_cloud_argv(
+    *,
+    prefix: list[str],
+    prompt: str,
+    model: str,
+    effort: str,
+    resume: str | None,
+    cloud_env: str,
+) -> tuple[list[str], str | None, str | None]:
+    """Build ``(argv, stdin_text, error)`` for a Claude Cloud create or follow-up turn."""
+    if resume:
+        return [*prefix, "-p", "--output-format", "json", "--cloud", resume], prompt, None
+    if os.name == "nt" and len(prompt) > _WIN_ARGV_MAX_CHARS:
+        return (
+            [],
+            None,
+            "This prompt is too long for a new Claude Cloud session on Windows. "
+            "Shorten the opening message and send details as a follow-up.",
+        )
+    argv = [*prefix]
+    if model:
+        argv += ["--model", model]
+    if effort == "ultracode":
+        argv += ["--effort", "xhigh", "--settings", json.dumps({"ultracode": True})]
+    elif effort:
+        argv += ["--effort", effort]
+    if cloud_env:
+        if not cloud_env.startswith("ccpool_"):
+            return (
+                [],
+                None,
+                "Claude Cloud CLI --environment only accepts self-hosted ccpool_... IDs. "
+                "Use the default Claude Cloud target for Anthropic-hosted environments.",
+            )
+        argv += ["--environment", cloud_env]
+    argv += ["--cloud", prompt]
+    return argv, None, None
+
+
 async def _run_claude_cloud_turn(
     handle: Any,
     *,
@@ -296,40 +335,16 @@ async def _run_claude_cloud_turn(
         if linked is not None:
             work = linked
 
-    if resume:
-        # Follow-ups use headless JSON mode with prompt on stdin; model/effort
-        # belong to the existing remote session.
-        argv = [*prefix, "-p", "--output-format", "json", "--cloud", resume]
-        stdin_text: str | None = prompt
-    else:
-        # Creating a new Claude Cloud session takes the prompt as the argument
-        # to ``--cloud`` without ``-p`` (Claude Code rejects ``-p --cloud``
-        # without an existing session id).
-        if os.name == "nt" and len(prompt) > _WIN_ARGV_MAX_CHARS:
-            return (
-                "error",
-                "This prompt is too long for a new Claude Cloud session on Windows. "
-                "Shorten the opening message and send details as a follow-up.",
-                None,
-            )
-        argv = [*prefix]
-        if model:
-            argv += ["--model", model]
-        if effort == "ultracode":
-            argv += ["--effort", "xhigh", "--settings", json.dumps({"ultracode": True})]
-        elif effort:
-            argv += ["--effort", effort]
-        if cloud_env:
-            if not cloud_env.startswith("ccpool_"):
-                return (
-                    "error",
-                    "Claude Cloud CLI --environment only accepts self-hosted ccpool_... IDs. "
-                    "Use the default Claude Cloud target for Anthropic-hosted environments.",
-                    None,
-                )
-            argv += ["--environment", cloud_env]
-        argv += ["--cloud", prompt]
-        stdin_text = None
+    argv, stdin_text, argv_err = _build_claude_cloud_argv(
+        prefix=prefix,
+        prompt=prompt,
+        model=model,
+        effort=effort,
+        resume=resume,
+        cloud_env=cloud_env,
+    )
+    if argv_err:
+        return "error", argv_err, None
 
     env = _rc._account_env("claude")
     code, stdout, stderr, cancelled = await _run_subproc(
@@ -344,6 +359,14 @@ async def _run_claude_cloud_turn(
     final_sid = sid or resume or ""
     final_url = url or cloud_session_url("claude-cli", final_sid)
     _persist_conversation(handle, final_sid)
+    lines = _format_claude_cloud_reply(resume, final_sid, final_url, cloud_repo)
+    await _emit_text(handle, "\n".join(lines))
+    return "done", None, final_sid or None
+
+
+def _format_claude_cloud_reply(
+    resume: str | None, final_sid: str, final_url: str, cloud_repo: str
+) -> list[str]:
     if resume:
         lines = [f"Sent your follow-up to **Claude Cloud** session `{final_sid}`."]
     else:
@@ -355,11 +378,8 @@ async def _run_claude_cloud_turn(
     if final_url:
         lines.append(f"- Web: [Open in Claude Cloud]({final_url})")
     if not resume:
-        lines.append(
-            "\nFollow-up messages in this thread will continue the same cloud session."
-        )
-    await _emit_text(handle, "\n".join(lines))
-    return "done", None, final_sid or None
+        lines.append("\nFollow-up messages in this thread will continue the same cloud session.")
+    return lines
 
 
 def _parse_codex_exec_output(stdout: str, stderr: str) -> tuple[str, str]:
@@ -479,6 +499,80 @@ async def _poll_codex_task(
     return "pending", last_output, False
 
 
+def _resolve_codex_env_or_error(
+    cloud_env: str, repo: str, work: Path
+) -> tuple[str, str, str | None]:
+    """Return ``(env_id, label, error_message)`` for a Codex Cloud turn."""
+    cleaned = (cloud_env or "").strip()
+    if cleaned:
+        return cleaned, "", None
+    resolution = resolve_codex_environment(repo, work)
+    if resolution.env_id:
+        return resolution.env_id, resolution.label, None
+    if resolution.caas_only:
+        return (
+            "",
+            "",
+            "Your Codex Cloud account currently uses newer Codex Cloud environments that "
+            "the Codex CLI cannot target yet. Create or connect a compatible environment "
+            "at https://chatgpt.com/codex, then try again.",
+        )
+    if repo:
+        return (
+            "",
+            "",
+            f"No Codex Cloud environment is connected for `{repo}` yet. "
+            "Connect this repository at https://chatgpt.com/codex, then try again.",
+        )
+    return (
+        "",
+        "",
+        "No Codex Cloud environment was found for your account. "
+        "Connect a GitHub repository at https://chatgpt.com/codex, then try again.",
+    )
+
+
+async def _emit_codex_ready_result(
+    handle: Any,
+    base: list[str],
+    task_id: str,
+    status_text: str,
+    *,
+    work: Path,
+    env: dict[str, str],
+    cancel: asyncio.Event | None,
+) -> None:
+    _, diff_out, _, _ = await _run_subproc(
+        [*base, "cloud", "diff", task_id],
+        cwd=work,
+        env=env,
+        cancel=cancel,
+        timeout_s=_ACTION_TIMEOUT_S,
+    )
+    diff_text = diff_out.strip()
+    if diff_text:
+        clipped = diff_text[:_DIFF_PREVIEW_CHARS]
+        suffix = "\n... (diff truncated)" if len(diff_text) > _DIFF_PREVIEW_CHARS else ""
+        await _emit_text(
+            handle, f"**Codex Cloud task finished.**\n\n```diff\n{clipped}{suffix}\n```"
+        )
+        return
+    await _emit_text(handle, f"**Codex Cloud task finished.**\n\n{status_text}")
+
+
+def _format_codex_intro(
+    task_id: str, repo: str, env_label: str, branch: str, url: str
+) -> str:
+    intro = [f"Submitted **Codex Cloud** task{f' `{task_id}`' if task_id else ''}."]
+    if repo or env_label:
+        intro.append(f"- {'Repository' if repo else 'Environment'}: `{repo or env_label}`")
+    if branch:
+        intro.append(f"- Branch: `{branch}`")
+    if url:
+        intro.append(f"- Web: [Open in Codex Cloud]({url})")
+    return "\n".join(intro)
+
+
 async def _run_codex_cloud_turn(
     handle: Any,
     *,
@@ -490,35 +584,11 @@ async def _run_codex_cloud_turn(
 ) -> tuple[str, str | None, str | None]:
     work = _safe_cwd(cwd)
     repo = (cloud_repo or "").strip() or await asyncio.to_thread(_detect_github_repo, work)
-    resolved_env = (cloud_env or "").strip()
-    env_label = ""
-    if not resolved_env:
-        resolution = await asyncio.to_thread(resolve_codex_environment, repo, work)
-        if resolution.env_id:
-            resolved_env = resolution.env_id
-            env_label = resolution.label
-        elif resolution.caas_only:
-            return (
-                "error",
-                "Your Codex Cloud account currently uses newer Codex Cloud environments that "
-                "the Codex CLI cannot target yet. Create or connect a compatible environment "
-                "at https://chatgpt.com/codex, then try again.",
-                None,
-            )
-        elif repo:
-            return (
-                "error",
-                f"No Codex Cloud environment is connected for `{repo}` yet. "
-                "Connect this repository at https://chatgpt.com/codex, then try again.",
-                None,
-            )
-        else:
-            return (
-                "error",
-                "No Codex Cloud environment was found for your account. "
-                "Connect a GitHub repository at https://chatgpt.com/codex, then try again.",
-                None,
-            )
+    resolved_env, env_label, env_err = await asyncio.to_thread(
+        _resolve_codex_env_or_error, cloud_env, repo, work
+    )
+    if env_err:
+        return "error", env_err, None
 
     base = _rc.codex_argv_prefix()
     branch = await asyncio.to_thread(_remote_cloud_branch, work, cloud_branch)
@@ -541,16 +611,7 @@ async def _run_codex_cloud_turn(
     task_id, url = _parse_codex_exec_output(stdout, stderr)
     if task_id:
         _persist_conversation(handle, task_id)
-    intro = [f"Submitted **Codex Cloud** task{f' `{task_id}`' if task_id else ''}."]
-    if repo:
-        intro.append(f"- Repository: `{repo}`")
-    elif env_label:
-        intro.append(f"- Environment: `{env_label}`")
-    if branch:
-        intro.append(f"- Branch: `{branch}`")
-    if url:
-        intro.append(f"- Web: [Open in Codex Cloud]({url})")
-    await _emit_text(handle, "\n".join(intro))
+    await _emit_text(handle, _format_codex_intro(task_id, repo, env_label, branch, url))
     if not task_id:
         return "done", None, None
 
@@ -558,39 +619,16 @@ async def _run_codex_cloud_turn(
         base, task_id, cwd=work, env=env, cancel=cancel
     )
     if poll_cancelled:
-        await _emit_text(
-            handle,
-            "Stopped waiting locally; the task continues in Codex Cloud.",
-        )
+        await _emit_text(handle, "Stopped waiting locally; the task continues in Codex Cloud.")
         return "cancelled", None, task_id
     if state == "failed":
         return "error", status_text or f"Codex Cloud task {task_id} failed.", task_id
     if state in ("ready", "applied"):
-        _, diff_out, _, _ = await _run_subproc(
-            [*base, "cloud", "diff", task_id],
-            cwd=work,
-            env=env,
-            cancel=cancel,
-            timeout_s=_ACTION_TIMEOUT_S,
+        await _emit_codex_ready_result(
+            handle, base, task_id, status_text, work=work, env=env, cancel=cancel
         )
-        diff_text = diff_out.strip()
-        if diff_text:
-            clipped = diff_text[:_DIFF_PREVIEW_CHARS]
-            suffix = "\n... (diff truncated)" if len(diff_text) > _DIFF_PREVIEW_CHARS else ""
-            await _emit_text(
-                handle,
-                f"**Codex Cloud task finished.**\n\n```diff\n{clipped}{suffix}\n```",
-            )
-        else:
-            await _emit_text(
-                handle,
-                f"**Codex Cloud task finished.**\n\n{status_text}",
-            )
         return "done", None, task_id
-    await _emit_text(
-        handle,
-        "Still running in Codex Cloud — use Refresh below to check progress.",
-    )
+    await _emit_text(handle, "Still running in Codex Cloud — use Refresh below to check progress.")
     return "done", None, task_id
 
 
