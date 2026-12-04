@@ -1,0 +1,1 @@
+import{v as t}from"./index-BHhOJ8f6.js";function n(e){const r=String(e||"").trim().toLowerCase().replace(/_/g,"-").split("-",1)[0];return r==="de"?"de-DE":r==="es"?"es-ES":r==="zh"?"zh-CN":r==="pt"?"pt-PT":"en-US"}function i(){return n(t())}function a(e,r){return e.toLocaleString(r)}export{a as f,n as l,i as u};
