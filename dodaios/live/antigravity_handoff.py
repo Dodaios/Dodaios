@@ -713,8 +713,8 @@ async def forget_left_behind(executable: str, workspace: Path) -> None:
     root = workspace.parent
     if not root.name.startswith("dodaios-google-voice-"):
         return
-    if not await asyncio.to_thread(workspace.is_dir):
-        return
+    # The client keeps the folder's conversation also when the system has
+    # already emptied its temporary folders (a restart does).
     conversation = await client_record.conversation_in(workspace)
     if conversation:
         await client_record.forget(executable, conversation, _client_env())
