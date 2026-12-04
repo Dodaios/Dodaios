@@ -21,6 +21,9 @@ log = logging.getLogger(__name__)
 _closing: set[asyncio.Task[None]] = set()
 #: Reading the chat's language is a few milliseconds; a busy disk must not hold a call.
 _LANGUAGE_WAIT_S = 1.5
+#: The client needs 2 to 2.5 s after the hang-up before it has written down what
+#: was said (measured). A call whose record takes longer ends without its text.
+_RECORD_WAIT_S = 4.5
 
 
 def _closed(task: asyncio.Task[None]) -> None:
@@ -152,6 +155,60 @@ async def _own_audio(pipe: Any, interruptions: bool) -> Any:
     return desk
 
 
+def _tools_of(turns: tuple[Any, ...], used: list[tuple[int, str]]) -> list[tuple[str, ...]]:
+    """Which of the call's tools ran in which turn: the last one that had begun by then."""
+    ran: list[set[str]] = [set() for _ in turns]
+    for at, name in used if turns else ():
+        begun = [i for i, turn in enumerate(turns) if turn.started_ns and turn.started_ns <= at]
+        ran[begun[-1] if begun else 0].add(name)
+    return [tuple(sorted(names)) for names in ran]
+
+
+async def _file_turns(
+    pipe: Any, call_id: str, language: str, turns: tuple[Any, ...],
+    used: list[tuple[int, str]],
+) -> None:
+    """Publish what was said as this call's turns, like every other live call.
+
+    The chat the call belongs to, the call's recap and the archive all read
+    these events. They are published before the call is reported as ended:
+    turns that arrive after that are filed nowhere. ``used`` are the tools the
+    call ran: the next typed turn can then tell a call that did something from
+    one that only talked about it.
+    """
+    from dodaios.core.events import VoiceTurnCompleted, VoiceTurnStarted
+    from dodaios.core.turn_language import resolve_transcript_language
+
+    layer = f"realtime.{PROVIDER}"
+    for index, (turn, tools) in enumerate(zip(turns, _tools_of(turns, used), strict=True)):
+        turn_id = f"{call_id}-{index + 1}"
+        heard = resolve_transcript_language(language, turn.user)
+        spoken = language if heard == "unknown" else heard
+        # Filed at the times the client recorded, not at the end of the call.
+        began = {"timestamp_ns": turn.started_ns} if turn.started_ns else {}
+        ended = {"timestamp_ns": turn.ended_ns} if turn.ended_ns else {}
+        await pipe._publish_event(VoiceTurnStarted(
+            source_layer=layer, session_id=call_id, turn_id=turn_id, turn_index=index, **began,
+        ))
+        await pipe._publish_event(VoiceTurnCompleted(
+            source_layer=layer, session_id=call_id, turn_id=turn_id,
+            user_text=turn.user, user_lang=spoken, jarvis_text=turn.voice, jarvis_lang=spoken,
+            tier="realtime", provider=PROVIDER, model="Gemini Live", tool_calls=tools, **ended,
+        ))
+
+
+async def _record_of(
+    said: asyncio.Future[tuple[Any, ...]], call: asyncio.Task[None],
+) -> tuple[Any, ...]:
+    """What the client wrote down of the call, once it has; nothing when it never does."""
+    either: set[asyncio.Future[Any]] = {said, call}
+    await asyncio.wait(either, timeout=_RECORD_WAIT_S, return_when=asyncio.FIRST_COMPLETED)
+    if said.done():
+        return said.result()
+    log.info("Google call: ended without the client's record of it")
+    return ()
+
+
 async def _microphone_lost(desk: Any) -> None:
     """Returns when the call's own microphone ended; never for a client on its own devices."""
     await (desk.lost if desk is not None else asyncio.Event()).wait()
@@ -165,6 +222,15 @@ async def run_subscription_call(pipe: Any) -> str:
     ready = False
     reason = pl.HANGUP_ERROR
     desk: Any = None
+    call_id = pipe._current_voice_session_id or str(uuid4())
+    #: What was said, as the client wrote it down when its voice chat stopped.
+    said: asyncio.Future[tuple[Any, ...]] = asyncio.get_running_loop().create_future()
+    #: The tools the call ran, each with the moment it returned.
+    used: list[tuple[int, str]] = []
+
+    def record(turns: tuple[Any, ...]) -> None:
+        if not said.done():
+            said.set_result(turns)
 
     async def report(state: str) -> None:
         nonlocal ready, reason
@@ -199,16 +265,16 @@ async def run_subscription_call(pipe: Any) -> str:
     async def client(executable: str) -> None:
         from dodaios.live.antigravity_handoff import run_voice_client
 
-        session_id = pipe._current_voice_session_id or str(uuid4())
         try:
             async with GoogleVoiceTools.open(
-                pipe._config, session_id, language, basis=basis,
+                pipe._config, call_id, language, basis=basis, used=used,
             ) as harness:
                 media.started = media.client_volume()
                 await run_voice_client(None, executable, report, harness=harness,
                                        controls=media.attach, phase=phase,
                                        call=options, volume=media.started,
-                                       audio=desk.server if desk is not None else None)
+                                       audio=desk.server if desk is not None else None,
+                                       record=record)
         finally:
             if desk is not None:
                 # The address stays until the client's process is gone, so its
@@ -248,9 +314,20 @@ async def run_subscription_call(pipe: Any) -> str:
         if desk is not None:
             # Silence and a closed microphone at once, whatever the client still does.
             await desk.stop()
+        sounded: asyncio.Task[None] | None = None
+        if hung_up and ready:
+            # For the person the call is over now: its surface goes and its end
+            # is sounded with the audio, while the client still writes down
+            # what was said (two seconds, measured).
+            await pipe._set_turn_state(pl.TurnTakingState.IDLE)
+            sounded = asyncio.create_task(pipe._sound_disconnect())
+        if ready:
+            await _file_turns(pipe, call_id, language, await _record_of(said, call), used)
+        if sounded is not None:
+            # Played out before the session goes on to open the microphone again.
+            await asyncio.gather(sounded, return_exceptions=True)
         if hung_up:
-            # The client stops its audio at once but takes a moment to confirm.
-            # The call ends for the person now; the client finishes behind it.
+            # The client takes a moment longer to leave; it finishes behind the call.
             _closing.add(call)
             call.add_done_callback(_closed)
         else:
