@@ -121,5 +121,43 @@ def test_try_run_electron_shell_returns_none_when_pywebview_selected(
 ) -> None:
     from dodaios.ui import electron_runtime
 
+    auto_called: list[object] = []
     monkeypatch.setattr(electron_runtime, "resolve_desktop_shell", lambda _d=None: "pywebview")
+    monkeypatch.setattr(
+        electron_runtime,
+        "maybe_auto_provision_electron",
+        lambda d=None: auto_called.append(d) or False,
+    )
     assert eh.try_run_electron_shell(SimpleNamespace()) is None
+    assert len(auto_called) == 1
+
+
+def test_schedule_restart_recognizes_electron_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dodaios.ui import desktop_app as da
+    from dodaios.ui import relauncher
+
+    spawned: list[list[str]] = []
+    quit_called: list[bool] = []
+    monkeypatch.setattr(
+        relauncher, "spawn_detached", lambda argv, **_kw: spawned.append(list(argv))
+    )
+    monkeypatch.setattr(
+        relauncher,
+        "run_restart_quit_sequence",
+        lambda **_kw: quit_called.append(True),
+    )
+    app = SimpleNamespace(
+        _window=None,
+        _electron_host=object(),
+        _detached_windows={},
+        _background=None,
+        _destroy_all_windows=lambda: None,
+    )
+    ok, detail = da.DesktopApp._schedule_restart(
+        app, drop_elevation=False, reason="electron_switch"
+    )
+    assert ok is True
+    assert detail == "restart scheduled"
+    assert len(spawned) == 1
+
+

@@ -1013,6 +1013,11 @@ dodaios = [
     # Path(__file__) (dodaios/ui/pets/loader.py). Scoped to the two file kinds
     # a pet folder holds.
     "ui/pets/builtin/*/*.json",
+    # Thin Electron desktop shell runtime files read via Path(__file__)
+    # (dodaios/ui/electron_runtime.py). Explicit globs keep tests and
+    # node_modules out of published wheels.
+    "ui/electron_shell/*.js",
+    "ui/electron_shell/package.json",
     "ui/pets/builtin/*/*.png",
     "ui/pets/template/*.json",
     "ui/pets/template/*.png",
