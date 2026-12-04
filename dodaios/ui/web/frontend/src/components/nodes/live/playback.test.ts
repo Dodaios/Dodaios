@@ -318,15 +318,67 @@ describe("the arrow's own motion", () => {
     vi.useRealTimers();
   });
 
-  it("places the cursor in standby before the first edit arrives", () => {
+  it("places the cursor near the center in standby before the first edit arrives", () => {
     const host = document.createElement("div");
+    Object.defineProperty(host, "clientWidth", { value: 800, configurable: true });
+    Object.defineProperty(host, "clientHeight", { value: 600, configurable: true });
+    host.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
     document.body.appendChild(host);
     const make = () => host.appendChild(document.createElement("div"));
-    const player = new LivePlayer(host, { cursor: make(), frame: make(), tag: make() }, () => false);
+    const cursor = make();
+    const player = new LivePlayer(host, { cursor, frame: make(), tag: make() }, () => false);
     expect(host.dataset.placed).toBe("false");
     player.standby();
     expect(host.dataset.placed).toBe("true");
     expect(host.dataset.phase).toBe("thinking");
+    expect(cursor.style.transform).toBe("translate3d(352.0px, 252.0px, 0)");
     player.destroy();
+  });
+
+  it("syncs frame synchronously on scroll and clips cleanly beneath a sticky table header", () => {
+    vi.useFakeTimers();
+    const wrapper = document.createElement("div");
+    const scroller = document.createElement("div");
+    scroller.style.overflowY = "auto";
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 500, 300);
+
+    const table = document.createElement("table");
+    const thead = document.createElement("thead");
+    thead.style.position = "sticky";
+    thead.getBoundingClientRect = () => new DOMRect(0, 0, 500, 40);
+    const tbody = document.createElement("tbody");
+    const row = document.createElement("tr");
+    row.textContent = "Row";
+    (row as unknown as { animate: unknown }).animate = vi.fn(() => ({ cancel: vi.fn() }));
+    let rowTop = 100;
+    row.getBoundingClientRect = () => new DOMRect(0, rowTop, 400, 50);
+    tbody.appendChild(row);
+    table.append(thead, tbody);
+    scroller.appendChild(table);
+
+    const host = document.createElement("div");
+    Object.defineProperty(host, "clientWidth", { value: 500, configurable: true });
+    Object.defineProperty(host, "clientHeight", { value: 300, configurable: true });
+    host.getBoundingClientRect = () => new DOMRect(0, 0, 500, 300);
+    const make = () => host.appendChild(document.createElement("div"));
+    const frame = make();
+    wrapper.append(scroller, host);
+    document.body.appendChild(wrapper);
+
+    const player = new LivePlayer(host, { cursor: make(), frame, tag: make() }, () => false);
+    player.play([{ elements: [row] }]);
+    vi.advanceTimersByTime(LIVE_TIMING.staggerMs + 50);
+
+    // Scroll so the row slides partially underneath the 40px sticky thead (top=20..70 -> clipped to 40..70).
+    rowTop = 20;
+    scroller.dispatchEvent(new Event("scroll", { bubbles: false }));
+
+    expect(frame.dataset.shown).toBe("true");
+    // Clipped top=40 minus FRAME_PAD(6) = 34px; clipped height=30 plus 2*FRAME_PAD(12) = 42px.
+    expect(frame.style.transform).toBe("translate3d(1.0px, 34.0px, 0)");
+    expect(Number.parseFloat(frame.style.height)).toBe(42);
+
+    player.destroy();
+    vi.useRealTimers();
   });
 });
