@@ -7991,6 +7991,15 @@
       "more_hidden_one": "mais {count}",
       "more_hidden_other": "mais {count}",
       "took": "Levou {duration}"
+    },
+    "context_handover": {
+      "switched": "Contexto transferido · {from} → {to}",
+      "fresh": "Transferência para nova sessão · {to}",
+      "resume_lost": "Sessão anterior indisponível · contexto transferido para {to}",
+      "turn_one": "1 turno",
+      "turns_many": "{count} turnos",
+      "turns_partial": "{included} de {total} turnos",
+      "tokens": "~{tokens} tokens"
     }
   },
   "work_trace": {
@@ -10973,6 +10982,30 @@
       "show_in_grid": "Mostrar na grelha",
       "close": "Voltar ao chat (o agente continua a funcionar)",
       "gone": "Este agente de terminal foi fechado."
+    },
+    "hint_context_handover": "transferir contexto",
+    "hint_turn_running": "a trabalhar",
+    "handover": {
+      "menu_item": "Transferir contexto…",
+      "dialog_title": "Transferir contexto",
+      "dialog_description": "Passa o histórico desta conversa para outro agente, modelo ou sessão nova.",
+      "target_label": "Agente e modelo de destino",
+      "where_label": "Onde continuar",
+      "mode_in_place": "Este tópico",
+      "mode_in_place_hint": "Mudar este tópico e levar o contexto na próxima mensagem.",
+      "mode_new_thread": "Novo tópico",
+      "mode_new_thread_hint": "Manter este tópico intacto e abrir um novo com o seu contexto.",
+      "new_worktree": "Iniciar num novo worktree do git",
+      "new_title": "{thread} (passagem)",
+      "prompt_label": "Próxima instrução (opcional)",
+      "prompt_placeholder": "Diz ao novo agente o que fazer a seguir, ou deixa em branco para continuar…",
+      "action_prepare": "Preparar",
+      "action_continue": "Transferir e continuar",
+      "action_send": "Transferir e enviar",
+      "banner_switch": "Transferência de contexto: {from} → {to}",
+      "banner_fresh": "Nova sessão com contexto → {to}",
+      "banner_hint": "A tua próxima mensagem leva o contexto deste tópico.",
+      "continue_now": "Continuar"
     }
   },
   "plan_review": {

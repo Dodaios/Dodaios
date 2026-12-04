@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Archive, Check, FileDiff, FileDown, FolderGit2, GitBranch, GitFork, Hash, LayoutList, Loader2, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, SquarePlus, X } from "lucide-react";
+import { lazy, Suspense, useMemo, useRef, useState, type ReactNode } from "react";
+import { Archive, ArrowLeftRight, Check, FileDiff, FileDown, FolderGit2, GitBranch, GitFork, Hash, LayoutList, Loader2, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, SquarePlus, X } from "lucide-react";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { patchAgentChatSession, type AgentChatSession } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
@@ -18,6 +18,8 @@ import { prefetchPaneChanges } from "../paneChangesApi";
 import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "./ThreadPopover";
 import { copyThreadCode, shownThreadCode } from "./threadCode";
 import { threadTitle, useThreadChatStore } from "./threadModel";
+
+const ContextHandoverDialog = lazy(() => import("./ContextHandoverDialog").then((m) => ({ default: m.ContextHandoverDialog })));
 
 const ACTION = cn(
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors",
@@ -74,6 +76,7 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
+  const [handoverOpen, setHandoverOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const title = threadTitle(listed ?? session);
@@ -198,6 +201,8 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
           onSelect={() => { setMenuOpen(false); setRenaming(title); }} />
         <ThreadMenuItem icon={<SquarePlus className="h-3.5 w-3.5" />} label={t("ide_threads.new_thread_here")}
           onSelect={() => { setMenuOpen(false); newThread(); }} />
+        <ThreadMenuItem icon={<ArrowLeftRight className="h-3.5 w-3.5" />} label={t("ide_threads.handover.menu_item")} disabled={busy}
+          onSelect={() => { setMenuOpen(false); setHandoverOpen(true); }} />
         <ThreadMenuItem icon={<GitFork className="h-3.5 w-3.5" />} label={t("ide_threads.fork")} disabled={busy}
           onSelect={() => { setMenuOpen(false); void fork(false); }} />
         <ThreadMenuItem icon={<GitBranch className="h-3.5 w-3.5" />} label={t("ide_threads.fork_worktree")} disabled={busy || !folder}
@@ -218,6 +223,9 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
     </ThreadPopover>
     {folder && <PaneChangesDialog open={changesOpen} onOpenChange={setChangesOpen} workspaceId={workspaceId ?? ""} pane=""
       folder={folder} title={title} />}
+    {handoverOpen && <Suspense fallback={null}>
+      <ContextHandoverDialog open={handoverOpen} onOpenChange={setHandoverOpen} session={session} projectId={projectId} title={title} folder={folder} />
+    </Suspense>}
   </>;
 }
 
