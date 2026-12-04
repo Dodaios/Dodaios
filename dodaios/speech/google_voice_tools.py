@@ -210,6 +210,17 @@ class GoogleVoiceTools:
         self._request_files: tuple[Path, ...] = ()
         self._manager: Any = None
 
+    def bind(self, call_id: str, used: list[tuple[int, str]]) -> None:
+        """Act for the call ``call_id`` from now on: tools started ready for the next call.
+
+        Approval cards go to that call, and what its tools ran is noted in
+        ``used``.
+        """
+        self.call_id = call_id
+        self.used = used
+        if self.bridge is not None:
+            self.bridge.approve_for(f"voice:{call_id}")
+
     def revoke(self) -> None:
         self.admitted = False
         self.context = ""

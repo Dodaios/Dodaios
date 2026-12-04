@@ -56,6 +56,30 @@ async def test_the_client_hears_the_person_once_the_line_is_open(quick):
         await closed(desk, client)
 
 
+async def test_words_said_before_the_client_hears_reach_it_first_and_faster(quick):
+    """A client held ready shows the call open while its voice still starts: what
+    the person says meanwhile is kept and handed on when the client hears,
+    four times faster than it was said (understood whole by the real client)."""
+    pipe = FakeCallPipe()
+    desk, client = await opened(pipe)
+    try:
+        # The listening cue sounds first: the microphone hears it, it is not kept.
+        desk.keep_words(after_s=0.15)
+        pipe.microphone.say(tone(0.02, 500))
+        await asyncio.sleep(0.25)
+        pipe.microphone.say(tone(0.02, 1000))
+        pipe.microphone.say(tone(0.02, 1100))
+        await asyncio.sleep(0.1)
+        desk.open = True
+        pipe.microphone.say(tone(0.02, 2000))
+
+        # The first sound the client gets is the kept sentence, not the cue.
+        assert await client.heard_voice() == tone(0.01, 1000)
+        assert await client.heard(960) == tone(0.01, 1000) + tone(0.02, 1100)
+    finally:
+        await closed(desk, client)
+
+
 async def test_mute_and_a_dictation_beside_the_call_reach_the_client_as_silence(quick):
     pipe = FakeCallPipe()
     desk, client = await opened(pipe)
@@ -364,3 +388,54 @@ async def test_a_real_pipeline_gives_the_call_a_live_microphone(quick, monkeypat
     pipe._hangup_event.set()
     assert await asyncio.wait_for(call, 3) == pipeline_mod.HANGUP_HOTKEY
     assert closed == ["microphone"]
+
+
+async def test_the_call_speaks_with_the_first_played_piece_and_listens_once_it_was_heard(quick):
+    """The client's status row says "speaking" and "listening" half a second early
+    or late; the Dodaios Bar flickered between its looks. What is played decides."""
+    pipe = FakeCallPipe()
+    desk, client = await opened(pipe)
+    turns: list[tuple[str, bytes]] = []
+
+    async def turn(state: str) -> None:
+        # What had reached the speaker when the state changed.
+        turns.append((state, pipe._player.pcm))
+
+    desk.turn = turn
+    desk.open = True
+    try:
+        await client.say(VOICE)
+        await until(lambda: len(turns) == 2)
+        # "speaking" before any of it was played, "listening" after all of it.
+        assert turns == [("speaking", b""), ("listening", VOICE)]
+    finally:
+        await closed(desk, client)
+
+
+async def test_the_bar_shows_the_persons_level_only_for_what_the_client_hears(quick):
+    """The call's own voice in the microphone moved the person's bars."""
+    from dodaios.audio import mic_level
+
+    pipe = FakeCallPipe()
+    levels: list[float] = []
+    unsubscribe = mic_level.subscribe(levels.append)
+    desk, client = await opened(pipe)
+    try:
+        # The line is not open yet: nothing reaches the client, the bars stay still.
+        pipe.microphone.say(tone(0.2, 8000))
+        await asyncio.sleep(0.15)
+        assert levels == []
+        # Something else feeding the meter the old way is not shown during the call.
+        mic_level.feed(0.5)
+        assert levels == []
+        desk.open = True
+        pipe.microphone.say(tone(0.2, 8000))
+        await until(lambda: any(level > 0 for level in levels))
+        await closed(desk, client)
+        # After the call the meter is free again.
+        before = len(levels)
+        mic_level.feed(0.5)
+        assert len(levels) == before + 1
+    finally:
+        await closed(desk, client)
+        unsubscribe()
