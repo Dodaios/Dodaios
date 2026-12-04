@@ -60,10 +60,11 @@ def _name(text: Any) -> str:
     return words if len(words) <= _TITLE_CHARS else words[: _TITLE_CHARS - 1].rstrip() + "…"
 
 
-def _docs(spec: dict[str, Any]) -> list[str]:
+def _doc_sections(spec: dict[str, Any]) -> list[tuple[str, bool]]:
+    """Return ``(title, filled)`` for every heading section in a docs spec."""
     markdown = str(spec.get("markdown") or "")
     if not markdown.strip():
-        return ["the document has no text"]
+        return []
     # (level, title, has text of its own or a filled part under it)
     sections: list[list[Any]] = []
     fence = ""
@@ -76,19 +77,34 @@ def _docs(spec: dict[str, Any]) -> list[str]:
             sections.append([len(heading.group(1)), heading.group(2), False])
         elif line.strip() and sections:
             sections[-1][2] = True
-    found: list[str] = []
+    out: list[tuple[str, bool]] = []
     for index, (level, title, filled) in enumerate(sections):
         if filled:
+            out.append((_name(title), True))
             continue
         # A heading with nothing of its own is no gap while a part under it has text.
-        parts = []
-        for deeper_level, _, deeper_filled in sections[index + 1 :]:
-            if deeper_level <= level:
-                break
-            parts.append(deeper_filled)
-        if not any(parts):
-            found.append(f"the section '{_name(title)}'")
-    return found
+        has_deeper = any(
+            deeper_filled
+            for deeper_level, _, deeper_filled in _sub_sections(sections, index, level)
+        )
+        out.append((_name(title), has_deeper))
+    return out
+
+
+def _sub_sections(sections: list[list[Any]], index: int, level: int) -> list[list[Any]]:
+    sub: list[list[Any]] = []
+    for entry in sections[index + 1 :]:
+        if entry[0] <= level:
+            break
+        sub.append(entry)
+    return sub
+
+
+def _docs(spec: dict[str, Any]) -> list[str]:
+    markdown = str(spec.get("markdown") or "")
+    if not markdown.strip():
+        return ["the document has no text"]
+    return [f"the section '{title}'" for title, filled in _doc_sections(spec) if not filled]
 
 
 def _slide_is_empty(slide: dict[str, Any]) -> bool:
@@ -189,4 +205,67 @@ def named(found: tuple[str, ...] | list[str]) -> str:
     return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
 
 
-__all__ = ["BUILT_BY", "MAX_NAMED", "gaps", "named", "reader_for", "unfinished"]
+def _slides_progress(spec: dict[str, Any]) -> tuple[int, int, int, str]:
+    slides = [s for s in spec.get("slides") or [] if isinstance(s, dict)]
+    total = len(slides)
+    empty = [s for s in slides if _slide_is_empty(s)]
+    next_label = _name(empty[0].get("title")) if empty else ""
+    return (max(0, total - len(empty)), total, len(empty), next_label)
+
+
+def _docs_progress(spec: dict[str, Any]) -> tuple[int, int, int, str]:
+    sections = _doc_sections(spec)
+    total = len(sections)
+    empty = [title for title, filled in sections if not filled]
+    return (max(0, total - len(empty)), total, len(empty), empty[0] if empty else "")
+
+
+def _sheets_progress(spec: dict[str, Any]) -> tuple[int, int, int, str]:
+    sheets = [s for s in spec.get("sheets") or [] if isinstance(s, dict)]
+    total = len(sheets)
+    empty = [s for s in sheets if not any(_row_has_value(r) for r in (s.get("rows") or []))]
+    next_label = _name(empty[0].get("name")) if empty else ""
+    return (max(0, total - len(empty)), total, len(empty), next_label)
+
+
+def _data_progress(spec: dict[str, Any]) -> tuple[int, int, int, str]:
+    sections = [s for s in spec.get("sections") or [] if isinstance(s, dict)]
+    total = len(sections)
+    empty = [
+        s
+        for s in sections
+        if not any(s.get(k) for k in ("text", "metrics", "charts", "tables"))
+    ]
+    next_label = _name(empty[0].get("title")) if empty else ""
+    return (max(0, total - len(empty)), total, len(empty), next_label)
+
+
+_PROGRESS_BY_TYPE: Final[dict[str, Callable[[dict[str, Any]], tuple[int, int, int, str]]]] = {
+    "slides": _slides_progress,
+    "docs": _docs_progress,
+    "sheets": _sheets_progress,
+    "data": _data_progress,
+}
+
+
+def outline_progress(type_name: str, spec: Any) -> tuple[int, int, int, str]:
+    """Structured outline progress ``(done, total, remaining, next_label)`` for live UI.
+
+    ``next_label`` is the clean title/name of the first remaining empty section,
+    slide or sheet from the spec itself (never localized prose).
+    """
+    reader = _PROGRESS_BY_TYPE.get(type_name)
+    if reader is None or not isinstance(spec, dict):
+        return (0, 0, 0, "")
+    return reader(spec)
+
+
+__all__ = [
+    "BUILT_BY",
+    "MAX_NAMED",
+    "gaps",
+    "named",
+    "outline_progress",
+    "reader_for",
+    "unfinished",
+]

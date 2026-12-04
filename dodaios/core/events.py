@@ -1663,6 +1663,10 @@ class NodeChanged(Event):
     author_id: str = ""
     session_id: str = ""
     step: str = ""
+    progress_done: int = 0
+    progress_total: int = 0
+    remaining_gaps: int = 0
+    next_gap: str = ""
 
 
 @dataclass(frozen=True, slots=True)

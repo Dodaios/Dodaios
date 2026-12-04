@@ -75,3 +75,11 @@ it("plays what an agent's revision added, and leaves the rest as it was", () => 
   expect(animated.length).toBeGreaterThan(0);
   expect((animate.mock.contexts as unknown[]).includes(screen.getByText("One"))).toBe(false);
 });
+
+it("shows determinate progress and next gap on the presence bar and status tag", () => {
+  change({ progress_done: 1, progress_total: 3, remaining_gaps: 2, next_gap: "Agenda" });
+  render(<Harness lines={["One"]} remote={null} />);
+  const progress = screen.getByTestId("live-presence-progress");
+  expect(progress.getAttribute("data-mode")).toBe("determinate");
+  expect(screen.getByTestId("live-presence-status").textContent).toContain("Ada");
+});
