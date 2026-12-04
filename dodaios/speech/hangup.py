@@ -78,6 +78,8 @@ _HANGUP_PATTERNS: Final[tuple[str, ...]] = (
     r"\bexit\b",
     r"\bquit\b",
     r"\bciao\b",
+    # Spanish and Portuguese commands can take the same polite framing.
+    r"\b(?:cuelga|colgar|desliga|desligar)\b",
     # REMOVED 2026-07-07: the "English mis-hearings of auflegen" aliases
     # ("let's get up", "let us get up", "just get up"). Live incident: right
     # after a vosk wake, Groq garbled the 448 ms wake-phrase tail into
@@ -90,10 +92,17 @@ _HANGUP_PATTERNS: Final[tuple[str, ...]] = (
     # kills the session).
 )
 
+# An acknowledgement can be its own short sentence before a closing. It
+# cannot request or confirm a hang-up on its own.
+_ACKNOWLEDGEMENT = (
+    r"(?:all right|alright|ok(?:ay)?|right|yes|yeah|yep|sure|good|great|perfect|cool|fine|"
+    r"ja|gut|super|alles klar|vale|bien|perfecto|sim|ótimo|está bem)"  # i18n-allow: speech
+)
+
 # A closing word inside a task, quotation or negation is never call control.
 HANGUP_RE: Final[re.Pattern[str]] = re.compile(
-    r"\A\s*(?:(?:please|bitte|por favor|okay|ok|jarvis|can you|could you|"  # i18n-allow
-    r"kannst du|könntest du|du kannst|puedes|podrías|podes|podias)[\s,]+)*"  # i18n-allow
+    rf"\A\s*(?:(?:{_ACKNOWLEDGEMENT}|please|bitte|por favor|jarvis|can you|could you|"
+    r"kannst du|könntest du|du kannst|puedes|podrías|podes|podias)[\s,.!]+)*"  # i18n-allow
     r"(?:" + "|".join(_HANGUP_PATTERNS) + r")"
     r"(?:[\s,]+(?:please|bitte|por favor|now|jetzt|ahora|agora|jarvis))*[\s.!?]*\Z",  # i18n-allow
     re.IGNORECASE,
@@ -123,7 +132,7 @@ def contains_end_signal(text: str | None) -> bool:
 # Gratitude alone is not closing intent, and neither is the assistant saying
 # that it has completed the requested work.
 _SEMANTIC_CLOSING_RE = re.compile(
-    r"\s*(?:(?:okay|ok|thanks|thank you|danke|gracias|obrigad[oa])[\s,.!]+)*"  # i18n-allow
+    rf"\s*(?:(?:{_ACKNOWLEDGEMENT}|thanks|thank you|danke|gracias|obrigad[oa])[\s,.!]+)*"
     r"(?:(?:i think|i guess|ich glaube|ich denke|creo que|acho que)[\s,]+)?"  # i18n-allow
     r"(?:"
     r"(?:we are|we're|i am|i'm) (?:done|finished)(?: (?:here|for now|for today))?"
