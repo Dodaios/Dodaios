@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from dodaios.agent_chat.runner_cli import _ClaudeState, translate_claude_line
 
 
@@ -109,6 +111,48 @@ def test_a_command_the_agent_waits_for_does_not_run_beside_it() -> None:
         [("Run the suite", "shell"), ("Build the bundle", "shell")],
         [("Build the bundle", "shell")],
     ]
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
+def test_overview_task_snapshots_follow_concurrent_shells(status: str) -> None:
+    foreground = {"id": "fg", "text": "Build", "kind": "shell"}
+    background = {"id": "bg", "text": "Test", "kind": "shell"}
+    monitor = {"id": "watch", "text": "Watch", "kind": "task"}
+    steps = [
+        (_task("task_started", "fg", task_type="local_bash", description="Build",
+               is_backgrounded=False), []),
+        (_task("task_started", "bg", task_type="local_bash", description="Test",
+               is_backgrounded=True), [background]),
+        (_task("task_progress", "bg", description="Still running"), [background]),
+        (
+            _task("task_started", "watch", task_type="monitor", description="Watch"),
+            [background, monitor],
+        ),
+        (_task("task_updated", "bg", patch={"is_backgrounded": False}), [monitor]),
+        (_task("task_updated", "fg", patch={"is_backgrounded": True}), [foreground, monitor]),
+        (_task("task_updated", "fg", patch={"status": status}), [monitor]),
+        (_task("task_notification", "watch", status="completed"), []),
+        (_task("task_notification", "bg", status="completed"), []),
+    ]
+    state = _ClaudeState(turn_id="t1")
+    listed: list[dict[str, str]] = []
+    for line, expected in steps:
+        for event in translate_claude_line(line, state):
+            if event["kind"] == "background_tasks":
+                listed = event["payload"]["tasks"]
+        assert listed == expected, line
+
+
+def test_overview_wait_does_not_list_a_foreground_shell() -> None:
+    assert _waits([
+        _start("m1"),
+        _task("task_started", "fg", task_type="local_bash", description="Build",
+              is_backgrounded=False),
+        _task("task_started", "bg", task_type="local_bash", description="Test",
+              is_backgrounded=True),
+        _stop("end_turn"),
+        _task("task_updated", "bg", patch={"is_backgrounded": False}),
+    ]) == [["Test"], []]
 
 
 def test_a_background_agent_names_the_call_that_opens_its_conversation() -> None:

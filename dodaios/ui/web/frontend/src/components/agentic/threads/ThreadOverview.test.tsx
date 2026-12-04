@@ -211,6 +211,29 @@ describe("ThreadOverview", () => {
     expect(rows[0].tagName).toBe("DIV");
   });
 
+  it("restores only the latest background tasks from persisted thread events", async () => {
+    const history = [
+      event("user_message", { text: "Build and test" }),
+      event("turn_started", { turn_id: "t1", runner: "claude-cli" }),
+      event("background_tasks", { turn_id: "t1", tasks: [
+        { id: "build", text: "Build the bundle", kind: "shell" },
+        { id: "test", text: "Run tests", kind: "shell" },
+      ] }, 1100),
+      event("background_wait", { turn_id: "t1", tasks: ["Build the bundle", "Run tests"] }, 1200),
+      event("background_tasks", { turn_id: "t1", tasks: [
+        { id: "test", text: "Run tests", kind: "shell" },
+      ] }, 1300),
+      event("background_wait", { turn_id: "t1", tasks: ["Run tests"] }, 1300),
+    ];
+    const persisted: typeof history = JSON.parse(JSON.stringify(history));
+    show(reduceEvents(EMPTY_TIMELINE, persisted).items, { running: true });
+    const rows = screen.getAllByTestId("thread-overview-task");
+    expect(rows.map((row) => row.getAttribute("data-kind"))).toEqual(["shell"]);
+    expect(rows[0].textContent).toMatch(/^Run tests\d/);
+    expect(screen.queryByText("Build the bundle")).toBeNull();
+    await waitFor(() => expect(mocks.loadPaneChanges).toHaveBeenCalled());
+  });
+
   it("opens a background agent's conversation, once the thread knows that agent", async () => {
     const items = working({ tasks: [{ id: "a1", text: "Review the diff", kind: "agent", agent_id: "call-1" }] });
     const { rerender } = show(items, { running: true });
