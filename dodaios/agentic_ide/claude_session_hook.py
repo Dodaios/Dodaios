@@ -167,14 +167,10 @@ def record_prompt(pane_id: str, directory: Path, payload: dict) -> Path | None:
         },
         ensure_ascii=False,
     )
-    if os.name != "nt":
-        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as handle:
-            handle.write(line + "\n")
-        _chmod_private(target)
-    else:
-        with target.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(line + "\n")
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as handle:
+        handle.write(line + "\n")
+    _chmod_private(target)
     return target
 
 
