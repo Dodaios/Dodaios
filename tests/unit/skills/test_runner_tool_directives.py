@@ -8,6 +8,7 @@ import pytest
 from dodaios.core.bus import EventBus
 from dodaios.core.config import SafetyConfig
 from dodaios.core.events import ActionDenied, ActionExecuted
+from dodaios.safety.reversibility import autonomy_origin
 from dodaios.safety.risk_tier import RiskTierEvaluator
 from dodaios.safety.stop_hold import stop_holds
 from dodaios.skills.runner import SkillRunner
@@ -93,11 +94,13 @@ async def test_raw_directives_execute_only_through_the_executor(
     assert denied == []
 
     holds = stop_holds()
-    holds.hold("everything", reason="directive test")
+    trigger_id = "directive-test"
+    holds.hold("trigger", trigger_id, reason="directive test")
     try:
-        blocked = await runner.run(skill)
+        with autonomy_origin("trigger", trigger_id=trigger_id):
+            blocked = await runner.run(skill)
     finally:
-        holds.release("everything")
+        holds.release("trigger", trigger_id)
 
     assert not blocked.success
     assert len(tool.calls) == len(executed) == len(denied) == 1 + len(expected_args)
