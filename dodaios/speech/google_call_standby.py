@@ -51,7 +51,7 @@ def _notes() -> Path:
 def _noted() -> dict[str, str]:
     try:
         data = json.loads(_notes().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError):  # no notes yet, or a damaged file: nothing to remove
         return {}
     return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
@@ -149,7 +149,7 @@ class ReadyClient:
                 ) as harness:
                     opened.set_result(harness)
                     await self._done.wait()
-            except BaseException as exc:
+            except BaseException as exc:  # broad-except: handed to the waiting call, re-raised
                 if not opened.done():
                     opened.set_exception(exc)
                 raise
@@ -266,7 +266,7 @@ class Standby:
                 await asyncio.wait_for(self._nudge.wait(), delay)
                 self._nudge.clear()
                 await asyncio.sleep(AFTER_CALL_S)
-            except TimeoutError:
+            except TimeoutError:  # the regular look, nobody nudged
                 pass
             delay = CHECK_EVERY_S
             if not swept:

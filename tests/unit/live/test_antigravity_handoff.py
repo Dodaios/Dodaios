@@ -911,9 +911,9 @@ async def test_what_the_client_draws_of_the_conversation_is_passed_on():
         "  ⎿  🎤 Started voice chat · 3:51PM\r\n"
         "     Talk to the agent; typed prompts still work.\r\n"
         + "─" * 60 + "\r\n"
-        "> Erzähl mir in drei Sätzen etwas über Berlin.\r\n"
-        "  Berlin ist die Hauptstadt\r\n"
-        "  von Deutschland.\r\n"
+        "> Tell me about Berlin in three sentences.\r\n"
+        "  Berlin is the capital\r\n"
+        "  of Germany.\r\n"
         "⣾  Thinking about the census\r\n"
         "└ Tip: Use /diff to view changes.\r\n"
         + "─" * 118 + "\r\n"
@@ -923,8 +923,8 @@ async def test_what_the_client_draws_of_the_conversation_is_passed_on():
     await fake.emit(TID, screen)
     await wait_for(lambda: drawn and drawn[-1][2])
     assert drawn[-1] == (
-        "", "Erzähl mir in drei Sätzen etwas über Berlin.",
-        "Berlin ist die Hauptstadt von Deutschland.",
+        "", "Tell me about Berlin in three sentences.",
+        "Berlin is the capital of Germany.",
     )
     await hang_up(task)
 

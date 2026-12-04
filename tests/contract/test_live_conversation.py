@@ -222,15 +222,15 @@ async def test_a_call_whose_record_comes_at_the_end_reopens_once_per_turn(tmp_pa
     recorder.attach(bus)
     try:
         spoken_ns = time.time_ns()
-        await bus.publish(VoiceSessionStarted(session_id="voice", language="de"))
+        await bus.publish(VoiceSessionStarted(session_id="voice", language="en"))
         captions = CallCaptions(bus.publish, "voice")
-        await captions.show("", "Wie spät ist es?", "Es ist vier Uhr.")
-        await captions.show("", "Danke", "Gern.")
+        await captions.show("", "What time is it?", "It is four o'clock.")
+        await captions.show("", "Thanks", "Sure.")
         turns = (
             SimpleNamespace(
-                user="Wie spät ist es?", voice="Es ist vier Uhr.", started_ns=spoken_ns,
+                user="What time is it?", voice="It is four o'clock.", started_ns=spoken_ns,
             ),
-            SimpleNamespace(user="Danke.", voice="Gern geschehen.", started_ns=spoken_ns + 1),
+            SimpleNamespace(user="Thanks.", voice="You are welcome.", started_ns=spoken_ns + 1),
         )
         await captions.settle(turns)
         for index, turn in enumerate(turns):
@@ -244,10 +244,10 @@ async def test_a_call_whose_record_comes_at_the_end_reopens_once_per_turn(tmp_pa
             ))
         messages = _normalized_messages(CONVERSATION_KIND_VOICE, "voice", None, store)  # type: ignore[arg-type]
         assert [(m.role, m.text) for m in messages or []] == [
-            ("user", "Wie spät ist es?"),
-            ("assistant", "Es ist vier Uhr."),
-            ("user", "Danke."),
-            ("assistant", "Gern geschehen."),
+            ("user", "What time is it?"),
+            ("assistant", "It is four o'clock."),
+            ("user", "Thanks."),
+            ("assistant", "You are welcome."),
         ]
     finally:
         store.close()
