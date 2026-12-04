@@ -3715,7 +3715,12 @@
       "orb": "Sprach-Orb (Standard)",
       "by": "von {author}",
       "saved": "Look gewechselt.",
-      "failed": "Dieser Look ist nicht gestartet, deshalb ist der Sprach-Orb zu sehen."
+      "failed": "Dieser Look ist nicht gestartet, deshalb ist der Sprach-Orb zu sehen.",
+      "customize": "Look anpassen",
+      "reset_defaults": "Standard wiederherstellen",
+      "reset_size": "Größe zurücksetzen",
+      "reset_placement": "Position und Größe zurücksetzen",
+      "drag_resize_hint": "Ziehen zum Verschieben, Mausrad für Größe"
     },
     "node_live": {
       "title": "Nodes beim Entstehen",

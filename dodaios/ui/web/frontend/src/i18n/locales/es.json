@@ -3715,7 +3715,12 @@
       "orb": "Orbe de voz (predeterminado)",
       "by": "de {author}",
       "saved": "Aspecto cambiado.",
-      "failed": "Este aspecto no se inició, así que se muestra el orbe de voz."
+      "failed": "Este aspecto no se inició, así que se muestra el orbe de voz.",
+      "customize": "Personalizar aspecto",
+      "reset_defaults": "Restablecer valores",
+      "reset_size": "Restablecer tamaño",
+      "reset_placement": "Restablecer posición y tamaño",
+      "drag_resize_hint": "Arrastra para mover, rueda para cambiar el tamaño"
     },
     "node_live": {
       "title": "Nodos mientras se crean",
