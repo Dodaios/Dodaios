@@ -297,7 +297,7 @@ class _Screen:
         for index, row in enumerate(rows):
             if "started voice chat" in row.lower():
                 start = index + 1
-        said, answer = "", []
+        said, answer = "", list[str]()
         for row in rows[start:]:
             if row.startswith("> ") and row[2:].strip():
                 said, answer = " ".join(row[2:].split()), []
