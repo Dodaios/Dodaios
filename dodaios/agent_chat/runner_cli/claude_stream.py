@@ -384,9 +384,11 @@ def _claude_track_task(obj: dict[str, Any], st: _ClaudeState) -> None:
     if subtype == "task_updated":
         raw_patch = obj.get("patch")
         patch: dict[str, Any] = raw_patch if isinstance(raw_patch, dict) else {}
-        if patch.get("is_backgrounded") is True and task_id in st.open_tasks:
-            # What the agent stopped waiting for runs beside it from here on.
+        backgrounded = patch.get("is_backgrounded")
+        if backgrounded is True and task_id in st.open_tasks:
             st.task_kinds.setdefault(task_id, st.task_types.get(task_id, "task"))
+        elif backgrounded is False:
+            st.task_kinds.pop(task_id, None)
         if str(patch.get("status") or "").lower() not in _TASK_ENDED_STATUSES:
             return
     if subtype in {"task_updated", "task_notification"}:
@@ -581,7 +583,10 @@ def _claude_wait_events(st: _ClaudeState) -> list[dict[str, Any]]:
     or nothing is left open).
     """
     out = _background_task_events(st)
-    tasks = tuple(st.open_tasks.values()) if st.idle else ()
+    tasks = (
+        tuple(text for task_id, text in st.open_tasks.items() if task_id in st.task_kinds)
+        if st.idle else ()
+    )
     if tasks == st.wait_sent:
         return out
     st.wait_sent = tasks
