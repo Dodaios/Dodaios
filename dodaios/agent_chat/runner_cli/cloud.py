@@ -287,6 +287,105 @@ def _chatgpt_get_json(url: str, access_token: str, account_id: str) -> Any | Non
         return None
 
 
+def _chatgpt_post_json(
+    url: str, access_token: str, account_id: str, payload: dict[str, Any]
+) -> Any | None:
+    """Issue a JSON POST to ChatGPT Codex endpoints using Codex OAuth tokens."""
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "User-Agent": "dodaios/codex-cloud",
+    }
+    if account_id:
+        headers["ChatGPT-Account-Id"] = account_id
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")  # noqa: S310 — hardcoded https://chatgpt.com URL
+    try:
+        with urllib.request.urlopen(req, timeout=_DISCOVERY_TIMEOUT_S) as resp:  # noqa: S310
+            body = resp.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        log.debug("codex cloud HTTP POST %s failed: %s", url, exc)
+        return None
+    try:
+        return json.loads(body)
+    except ValueError:
+        log.debug("codex cloud HTTP POST %s returned non-JSON", url)
+        return None
+
+
+def _github_numeric_repo_id(repo: str) -> int | None:
+    """Resolve the numeric GitHub repository ID for ``owner/repo``."""
+    clean = (repo or "").strip()
+    if "/" not in clean or not _REPO_PATTERN.match(clean):
+        return None
+    owner, name = clean.split("/", 1)
+    url = (
+        f"https://api.github.com/repos/"
+        f"{urllib.parse.quote(owner, safe='')}/{urllib.parse.quote(name, safe='')}"
+    )
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "dodaios/codex-cloud",
+    }
+    try:
+        from dodaios.agentic_ide import github_link
+
+        cred = github_link.credential()
+        if cred and cred.token:
+            headers["Authorization"] = f"Bearer {cred.token}"
+    except (ImportError, OSError) as exc:
+        log.debug("github credential lookup skipped for %s: %s", clean, exc)
+    req = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310 — hardcoded https://api.github.com URL
+    try:
+        with urllib.request.urlopen(req, timeout=_DISCOVERY_TIMEOUT_S) as resp:  # noqa: S310
+            body = resp.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        log.debug("github repo id lookup failed for %s: %s", clean, exc)
+        return None
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        log.debug("github repo id lookup returned non-JSON for %s", clean)
+        return None
+    repo_id = parsed.get("id") if isinstance(parsed, dict) else None
+    return int(repo_id) if isinstance(repo_id, int) and repo_id > 0 else None
+
+
+def provision_codex_wham_environment(
+    repo: str, access_token: str, account_id: str
+) -> dict[str, str] | None:
+    """Create a CLI-compatible Codex Cloud WHAM environment for ``owner/repo``.
+
+    Works around the upstream ``openai/codex#50182`` split where accounts with
+    new Settings -> Codex Cloud (CaaS) environments have an empty legacy WHAM
+    catalog that ``codex cloud exec`` requires.
+    """
+    if not access_token or not repo or "/" not in repo:
+        return None
+    repo_id = _github_numeric_repo_id(repo)
+    if repo_id is None:
+        return None
+    created = _chatgpt_post_json(
+        f"{_WHAM_BASE}/environments",
+        access_token,
+        account_id,
+        {
+            "machine_id": "wham-public/wham-universal",
+            "label": repo,
+            "repos": [f"github-{repo_id}"],
+        },
+    )
+    if not isinstance(created, dict):
+        return None
+    env_id = str(created.get("id") or created.get("environment_id") or "").strip()
+    if not env_id:
+        return None
+    label = str(created.get("label") or repo).strip()
+    log.info("provisioned Codex Cloud WHAM environment %s for %s", env_id, repo)
+    return {"id": env_id, "label": label, "detail": repo}
+
+
 def _extract_repo_hints(row: dict[str, Any]) -> list[str]:
     """Extract repository slug hints from one WHAM environment object."""
     hints: list[str] = []
@@ -395,7 +494,12 @@ def _pick_pinned_first(envs: list[dict[str, str]]) -> dict[str, str]:
     return ordered[0]
 
 
-def resolve_codex_environment(repo: str = "", cwd: Path | None = None) -> CodexEnvResolution:
+def resolve_codex_environment(
+    repo: str = "",
+    cwd: Path | None = None,
+    *,
+    auto_provision: bool = False,
+) -> CodexEnvResolution:
     """Auto-discover Codex Cloud environments and match one to ``repo`` (``owner/repo``)."""
     from dodaios.agent_chat import runner_cli as _rc
 
@@ -403,46 +507,73 @@ def resolve_codex_environment(repo: str = "", cwd: Path | None = None) -> CodexE
     env = _rc._account_env("codex")
     access, account_id = _codex_auth_tokens(env)
 
-    by_repo_envs: list[dict[str, str]] = []
-    all_envs: list[dict[str, str]] = []
-    if access:
-        if clean_repo and "/" in clean_repo:
-            owner, name = clean_repo.split("/", 1)
-            url = (
-                f"{_WHAM_BASE}/environments/by-repo/github/"
-                f"{urllib.parse.quote(owner, safe='')}/{urllib.parse.quote(name, safe='')}"
-            )
-            by_repo_envs = _parse_wham_environments(_chatgpt_get_json(url, access, account_id))
-        if not by_repo_envs:
-            all_envs = _parse_wham_environments(
-                _chatgpt_get_json(f"{_WHAM_BASE}/environments", access, account_id)
-            )
-
+    by_repo_envs, all_envs = _fetch_wham_catalogs(clean_repo, access, account_id)
     if by_repo_envs:
         picked = _pick_pinned_first(by_repo_envs)
         return CodexEnvResolution(
-            env_id=picked["id"],
-            label=picked["label"],
-            environments=tuple(by_repo_envs),
+            env_id=picked["id"], label=picked["label"], environments=tuple(by_repo_envs)
         )
 
     if not all_envs:
         all_envs = _codex_cloud_environments(cwd)
 
+    matched_res = _match_existing_wham(all_envs, clean_repo)
+    if matched_res is not None:
+        return matched_res
+
+    if auto_provision and clean_repo and access:
+        created = provision_codex_wham_environment(clean_repo, access, account_id)
+        if created is not None:
+            return CodexEnvResolution(
+                env_id=created["id"],
+                label=created["label"],
+                environments=(created, *all_envs),
+            )
+
     if all_envs:
-        matched = [e for e in all_envs if _env_matches_repo(e, clean_repo)] if clean_repo else []
+        return CodexEnvResolution(environments=tuple(all_envs))
+    return CodexEnvResolution(caas_only=_has_caas_environments(access, account_id))
+
+
+def _fetch_wham_catalogs(
+    clean_repo: str, access: str, account_id: str
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    if not access:
+        return [], []
+    by_repo_envs: list[dict[str, str]] = []
+    if clean_repo and "/" in clean_repo:
+        owner, name = clean_repo.split("/", 1)
+        url = (
+            f"{_WHAM_BASE}/environments/by-repo/github/"
+            f"{urllib.parse.quote(owner, safe='')}/{urllib.parse.quote(name, safe='')}"
+        )
+        by_repo_envs = _parse_wham_environments(_chatgpt_get_json(url, access, account_id))
+    if by_repo_envs:
+        return by_repo_envs, []
+    all_envs = _parse_wham_environments(
+        _chatgpt_get_json(f"{_WHAM_BASE}/environments", access, account_id)
+    )
+    return [], all_envs
+
+
+def _match_existing_wham(
+    all_envs: list[dict[str, str]], clean_repo: str
+) -> CodexEnvResolution | None:
+    if not all_envs:
+        return None
+    if clean_repo:
+        matched = [e for e in all_envs if _env_matches_repo(e, clean_repo)]
         if matched:
             picked = _pick_pinned_first(matched)
             return CodexEnvResolution(
                 env_id=picked["id"], label=picked["label"], environments=tuple(all_envs)
             )
-        if len(all_envs) == 1 and not clean_repo:
-            return CodexEnvResolution(
-                env_id=all_envs[0]["id"], label=all_envs[0]["label"], environments=tuple(all_envs)
-            )
-        return CodexEnvResolution(environments=tuple(all_envs))
-
-    return CodexEnvResolution(caas_only=_has_caas_environments(access, account_id))
+        return None
+    if len(all_envs) == 1:
+        return CodexEnvResolution(
+            env_id=all_envs[0]["id"], label=all_envs[0]["label"], environments=tuple(all_envs)
+        )
+    return None
 
 
 def list_cloud_environments(
