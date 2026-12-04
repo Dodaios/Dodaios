@@ -126,8 +126,11 @@ psutil>=6.1
 pillow>=13.0.0
 
 # Observability
-opentelemetry-api>=1.45.1
-opentelemetry-sdk>=1.28
+# Ceiling <1.46: opentelemetry-api 1.46.0 made every get_logger() parameter
+# after `name` keyword-only, breaking fastapi 0.165.1's native ASGI telemetry
+# middleware on every HTTP request. Lift once FastAPI adapts.
+opentelemetry-api>=1.45.1,<1.46
+opentelemetry-sdk>=1.28,<1.46
 prometheus-client>=0.21
 
 # HTTP / async
