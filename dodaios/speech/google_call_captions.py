@@ -31,20 +31,29 @@ class CallCaptions:
         self._began_ns = time.time_ns()
         #: The person's understood lines, in order: one per turn.
         self._said: list[str] = []
+        #: The last turn's answer has begun: a line after it is a new turn.
+        self._answered = False
         #: segment id -> (revision, text, start_ms)
         self._shown: dict[str, tuple[int, str, int]] = {}
 
     async def show(self, heard: str, said: str, answer: str) -> None:
         """What the client draws now: words being heard, the last line, its answer."""
-        if said and (not self._said or said != self._said[-1]):
-            self._said.append(said)
         if said:
+            if not self._said or (self._answered and (said != self._said[-1] or not answer)):
+                self._said.append(said)
+                self._answered = False
+            else:
+                # The client extends the line while the person goes on
+                # ("What's up?", then "What's up? Okay."): the same turn.
+                self._said[-1] = said
             turn = len(self._said) - 1
             await self._caption(turn, "user", said)
             if answer:
+                self._answered = True
                 await self._caption(turn, "assistant", answer)
-        if heard and heard != said:
-            # Still speaking: the next turn's line, until the client has it.
+        if heard and heard != said and (not self._said or self._answered):
+            # Speaking again after an answer: the next turn's line, until the
+            # client has it.
             await self._caption(len(self._said), "user", heard)
 
     async def settle(self, turns: tuple[Any, ...]) -> None:
@@ -61,6 +70,12 @@ class CallCaptions:
             await self._caption(index, "assistant", str(getattr(turn, "voice", "") or ""),
                                 start + 1)
             floor = start + 1
+        # Lines the screen showed as turns of their own that the record does
+        # not have: emptied, so the chat keeps only what was written down.
+        for segment, (revision, text, start_ms) in list(self._shown.items()):
+            if int(segment.rsplit(":", 1)[1][1:]) >= len(turns) and text:
+                await self._emit(segment, "user" if segment.rsplit(":", 1)[1][0] == "u"
+                                 else "assistant", "", start_ms, revision + 1)
 
     def _ms(self, at_ns: int) -> int | None:
         return max(0, (at_ns - self._began_ns) // 1_000_000) if at_ns else None
@@ -79,7 +94,13 @@ class CallCaptions:
             # A turn's answer follows its line on the call's own clock.
             start_ms = known[2] if known is not None else now_ms
         revision = known[0] + 1 if known is not None else 1
+        await self._emit(segment, role, text, start_ms, revision)
+
+    async def _emit(
+        self, segment: str, role: str, text: str, start_ms: int, revision: int,
+    ) -> None:
         self._shown[segment] = (revision, text, start_ms)
+        now_ms = (time.time_ns() - self._began_ns) // 1_000_000
         await self._publish(VoiceTranscriptUpdated(
             session_id=self._call_id, segment_id=segment, role=role,  # type: ignore[arg-type]
             text=redact_secrets(text), start_ms=start_ms, end_ms=max(start_ms, now_ms),
