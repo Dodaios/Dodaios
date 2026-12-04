@@ -17,6 +17,7 @@ visit the provider's own connected-apps page.
 from __future__ import annotations
 
 import logging
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -183,8 +184,20 @@ async def revoke_tokens(
                     "token_endpoint_auth_method", "client_secret_post" if client_secret else "none"
                 ),
             )
+        from urllib.parse import urlsplit
+
+        from dodaios.core.http_guard import public_only_async
+
+        if urlsplit(endpoint).scheme != "https":
+            log.info("plugin %s revocation skipped: non-https endpoint", spec.id)
+            return "failed"
+        guard_kwargs: dict[str, Any] = (
+            public_only_async(schemes=("https",)) if transport is None else {}
+        )
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(_TIMEOUT_SECONDS), transport=transport
+            timeout=httpx.Timeout(_TIMEOUT_SECONDS),
+            transport=transport,
+            **guard_kwargs,
         ) as client:
             response = await client.post(
                 endpoint,

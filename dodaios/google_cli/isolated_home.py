@@ -20,9 +20,9 @@ from __future__ import annotations
 import json
 import logging
 import os
-import shutil
 import threading
 from contextlib import suppress
+from pathlib import Path
 
 from dodaios.core.config import DATA_DIR
 
@@ -82,6 +82,28 @@ def iso_home_root() -> str:
     return os.path.join(str(DATA_DIR), "agy_cli_home")
 
 
+def _copy_private_file(src: str, dst: str) -> None:
+    """Copy a credential file atomically so it is never world-readable on POSIX."""
+    os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+    tmp = f"{dst}.{os.getpid()}.tmp"
+    with suppress(OSError):
+        os.remove(tmp)
+    data = Path(src).read_bytes()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    committed = False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        if os.name == "posix":
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, dst)
+        committed = True
+    finally:
+        if not committed:
+            with suppress(OSError):
+                os.remove(tmp)
+
+
 def ensure_isolated_home(*, real_dir: str, dest_root: str, model: str = "") -> str | None:
     """Build/refresh an isolated CLI home so agy/gemini never boot the user's
     per-turn hooks or MCP servers — the actual lag fix.
@@ -98,7 +120,10 @@ def ensure_isolated_home(*, real_dir: str, dest_root: str, model: str = "") -> s
     try:
         with _ISO_HOME_LOCK:
             g = os.path.join(dest_root, ".gemini")
-            os.makedirs(g, exist_ok=True)
+            os.makedirs(g, mode=0o700, exist_ok=True)
+            if os.name == "posix":
+                with suppress(OSError):
+                    os.chmod(g, 0o700)
             marker = os.path.join(g, _MTIME_MARKER)
             login_mtime = _latest_login_mtime(real_dir)
             if login_mtime is not None:
@@ -115,8 +140,7 @@ def ensure_isolated_home(*, real_dir: str, dest_root: str, model: str = "") -> s
                         src = os.path.join(real_dir, *rel)
                         if os.path.isfile(src):
                             dst = os.path.join(g, *rel)
-                            os.makedirs(os.path.dirname(dst), exist_ok=True)
-                            shutil.copy2(src, dst)
+                            _copy_private_file(src, dst)
                     with open(marker, "w", encoding="utf-8") as fh:
                         fh.write(stamp)
             else:

@@ -62,15 +62,23 @@ _COMMAND_PATTERNS: Final[tuple[re.Pattern[str], ...]] = tuple(
         r"\bGet-StoredCredential\b",
         r"\bCredRead\w*",
         r"Windows\.Security\.Credentials",
-        # The 0600 file store the app falls back to without a working keyring.
-        r"(?:^|[\s'\"/=:])data(?:-dev)?[/\\]credentials\.json\b",
+        # The 0600 file store and local secret files on disk.
+        r"(?:^|[\s'\"/=:])(?:data(?:-dev)?[/\\]|\.[/\\])?credentials\.json\b",
+        r"(?:^|[\s'\"/=:])(?:data(?:-dev)?[/\\]|\.[/\\])?\.control_api_key\b",
+        r"(?:^|[\s'\"/=:])(?:data(?:-dev)?[/\\])?mobile[/\\]vapid\.json\b",
+        r"(?:^|[\s'\"/=:])(?:oauth_creds\.json|antigravity-oauth-token)\b",
+        r"(?:^|[\s'\"/=:])(?:\.codex[/\\]auth\.json|\.claude[/\\]\.credentials\.json|\.grok[/\\]auth\.json)\b",
     )
 )
 
 #: Fields of a file tool (Read, Grep, Glob …) that name what it opens.
 _PATH_KEYS: Final[tuple[str, ...]] = ("file_path", "path", "notebook_path", "pattern")
 _FILE_STORE: Final[re.Pattern[str]] = re.compile(
-    r"(?:^|[/\\])data(?:-dev)?[/\\]credentials\.json$", re.IGNORECASE
+    r"(?:(?:^|[/\\])(?:data(?:-dev)?[/\\])?(?:credentials\.json|\.control_api_key)"
+    r"|(?:^|[/\\])mobile[/\\]vapid\.json"
+    r"|(?:^|[/\\])(?:oauth_creds\.json|antigravity-oauth-token)"
+    r"|(?:^|[/\\])(?:\.codex[/\\]auth\.json|\.claude[/\\]\.credentials\.json|\.grok[/\\]auth\.json))$",
+    re.IGNORECASE,
 )
 
 

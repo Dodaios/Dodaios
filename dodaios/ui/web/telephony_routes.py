@@ -774,6 +774,29 @@ def _call_config(state: Any) -> Any:
         return None
 
 
+async def _receive_media_frame(
+    ws: WebSocket, *, authenticated: bool, call_sid: str
+) -> dict[str, Any] | None:
+    """Receive one JSON frame; enforce a 10s handshake timeout before ``start``."""
+    try:
+        if not authenticated:
+            return await asyncio.wait_for(ws.receive_json(), timeout=10.0)
+        return await ws.receive_json()
+    except TimeoutError:
+        log.warning("telephony: media socket timed out awaiting start frame")
+        await ws.close(code=1008, reason="handshake timeout")
+        return None
+    except WebSocketDisconnect:
+        return None
+    except ValueError:
+        log.warning("telephony: media socket received non-JSON frame")
+        await ws.close(code=1008, reason="invalid json")
+        return None
+    except RuntimeError:
+        log.info("telephony: media socket closed for %s", call_sid)
+        return None
+
+
 @router.websocket("/media")
 async def media_socket(ws: WebSocket) -> None:
     """Twilio Media Streams socket: bridge the call to a realtime session."""
@@ -806,18 +829,8 @@ async def media_socket(ws: WebSocket) -> None:
 
     try:
         while True:
-            try:
-                data = await ws.receive_json()
-            except WebSocketDisconnect:
-                break
-            except RuntimeError:
-                # The socket is gone — e.g. starlette raises
-                # RuntimeError('WebSocket is not connected ...') after an
-                # unclean client disconnect or after the call hung up from our
-                # side. `continue` would re-call receive_json on the dead
-                # socket forever (AP-20 log-storm); leave the loop. Cleanup
-                # below is unconditional (finally).
-                log.info("telephony: media socket closed for %s", call_sid)
+            data = await _receive_media_frame(ws, authenticated=call is not None, call_sid=call_sid)
+            if data is None:
                 break
             event = data.get("event")
 

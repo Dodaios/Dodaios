@@ -8,6 +8,7 @@ separate from Jarvis, so Conductor also runs without a Jarvis install.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import time
 from pathlib import Path
@@ -139,13 +140,20 @@ class ConductorStore:
         return dict(row) if row is not None else None
 
     async def get_job_by_webhook_token(self, token: str) -> dict[str, Any] | None:
+        if not token:
+            return None
         conn = self._require_conn()
         cur = await conn.execute(
-            "SELECT * FROM jobs WHERE webhook_token = ?", (token,)
+            "SELECT * FROM jobs WHERE webhook_token IS NOT NULL AND webhook_token != ''"
         )
-        row = await cur.fetchone()
+        rows = await cur.fetchall()
         await cur.close()
-        return dict(row) if row is not None else None
+        matched: dict[str, Any] | None = None
+        for row in rows:
+            stored = str(row["webhook_token"] or "")
+            if stored and hmac.compare_digest(stored, token):
+                matched = dict(row)
+        return matched
 
     async def list_jobs(self) -> list[dict[str, Any]]:
         conn = self._require_conn()

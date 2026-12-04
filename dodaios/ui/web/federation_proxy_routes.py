@@ -164,8 +164,15 @@ async def pair_accept_from_friend(
     """
     from urllib.parse import parse_qs, urlparse
 
+    from dodaios.core.http_guard import public_only_async
+
     parsed = urlparse(payload.pair_url)
-    if not parsed.scheme or not parsed.netloc:
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
         raise HTTPException(status_code=400, detail="invalid pair url")
     qs = parse_qs(parsed.query)
     token_list = qs.get("token") or []
@@ -186,27 +193,16 @@ async def pair_accept_from_friend(
         "friend_url": own_backend,
         "friend_display_name": display,
     }
-    async with httpx.AsyncClient(timeout=10.0) as c:
+    async with httpx.AsyncClient(
+        timeout=10.0, **public_only_async(schemes=("https",))
+    ) as c:
         resp = await c.post(f"{target_owner_url}/api/v1/pair/accept", json=body)
         if resp.status_code != 200:
-            raise HTTPException(status_code=resp.status_code, detail=resp.text)
-        accept_resp = resp.json()
-
-        # Bidirectional: we now register A as our friend too.
-        # That would happen via OUR backend's pair/initiate → A sends an
-        # accept back — too complex. Pragma: we add A directly into our
-        # own backend via an admin-only "manual add" route that we add
-        # here. (Future: A could automatically accept back in a
-        # two-phase handshake.)
-        admin = _resolve_admin_token(kr)
-        if admin:
-            await c.post(
-                f"{own_backend}/api/v1/pair/initiate",
-                json={}, headers={"X-Admin-Token": admin},
+            raise HTTPException(
+                status_code=502 if resp.status_code >= 500 else resp.status_code,
+                detail="friend backend rejected pairing request",
             )
-            # The initiate token is consumed by the friend, who mirrors this
-            # action. For MVP: we return the accept response and the user
-            # initiates the second pair step themselves if needed.
+        accept_resp = resp.json()
         return accept_resp
 
 
@@ -271,7 +267,9 @@ class ProxyPatchRequest(BaseModel):
 
 @router.patch("/patch")
 async def proxy_patch(request: Request, payload: ProxyPatchRequest) -> Any:
-    if not any(payload.path.startswith(p) for p in ALLOWED_PATCH_PREFIXES):
+    import re
+
+    if not re.fullmatch(r"/api/v1/friends/[0-9a-f]{64}", payload.path):
         raise HTTPException(status_code=400, detail=f"path not allowed: {payload.path}")
     backend = _backend_url(request)
     kr = _KeyringBackend()
