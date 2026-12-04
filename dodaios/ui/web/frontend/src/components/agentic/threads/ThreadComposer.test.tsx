@@ -1,0 +1,219 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentChatEvent, AgentChatProvider, AgentChatSession } from "@/lib/agentChatApi";
+import { createAgentChatStore } from "@/store/agentChat";
+import { ThreadComposer } from "./ThreadComposer";
+import { useRecalledMessages } from "./recalledMessages";
+import { ThreadChatContext } from "./threadModel";
+
+const provider: AgentChatProvider = {
+  id: "coding-seat", label: "Coding seat", family: "anthropic", agent: "claude", runner: "claude-cli",
+  models_source: "curated", curated_models: [], default_model: "", keyless: true, native_resume: true,
+  effort_levels: [], default_effort: "", permission_modes: [], default_permission_mode: "",
+  cli_installed: true,
+};
+
+let nextThread = 0;
+
+function mount({ existing = true, connected = true, prepareDraft = vi.fn(async () => "/worktree") }: {
+  existing?: boolean;
+  connected?: boolean;
+  prepareDraft?: () => Promise<string | null>;
+} = {}) {
+  const threadKey = `composer-${++nextThread}`;
+  const store = createAgentChatStore("agent", "threads");
+  const session: AgentChatSession = {
+    session_id: threadKey, title: "Test thread", provider: provider.id, model: "", effort: "",
+    cwd: "/project", permission_mode: "", surface: "agent", vendor_session: null,
+    created_ms: 1, updated_ms: 1, message_count: 0, preview: "",
+  };
+  type ChatState = ReturnType<typeof store.getState>;
+  const send = vi.fn<ChatState["send"]>()
+    .mockResolvedValue("sent");
+  const cancel = vi.fn().mockResolvedValue(undefined);
+  const setDraft = vi.fn<ChatState["setDraft"]>(async (patch) => store.setState(({ draft }) => ({ draft: { ...draft, ...patch } })));
+  const onSessionCreated = vi.fn();
+  store.setState(({ draft }) => ({
+    activeSessionId: existing ? threadKey : null,
+    activeSession: existing ? session : null,
+    catalog: { providers: [{ ...provider, cli_installed: connected }], default_cwd: "/project", shell: "bash" },
+    draft: { ...draft, provider: provider.id, cwd: "/project", effort: "" },
+    send, cancel, setDraft,
+  }));
+
+  const composer = (key = threadKey, onScreen = true) => (
+    <ThreadChatContext.Provider value={store}>
+      <ThreadComposer threadKey={key} prepareDraft={prepareDraft} onSessionCreated={onSessionCreated}
+        autoFocusNonce={0} onScreen={onScreen} />
+    </ThreadChatContext.Provider>
+  );
+  const view = render(composer());
+  const box = screen.getByTestId("thread-composer-input") as HTMLTextAreaElement;
+  const write = (value: string) => fireEvent.change(box, { target: { value } });
+  const clickSend = () => fireEvent.click(screen.getByTestId("thread-send"));
+  const show = (key?: string, onScreen?: boolean) => view.rerender(composer(key, onScreen));
+  return { store, session, send, cancel, setDraft, onSessionCreated, threadKey, box, write, clickSend, show };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+afterEach(() => {
+  cleanup();
+  useRecalledMessages.setState(useRecalledMessages.getInitialState());
+});
+
+describe("ThreadComposer", () => {
+  it("sends trimmed text on Enter and leaves Shift+Enter and IME confirmation to the textarea", () => {
+    const { box, write, send } = mount();
+    write("   ");
+    expect((screen.getByTestId("thread-send") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(box, { key: "Enter" });
+    write("  First line\nSecond line  ");
+    expect(fireEvent.keyDown(box, { key: "Enter", shiftKey: true })).toBe(true);
+    expect(fireEvent.keyDown(box, { key: "Enter", isComposing: true })).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+
+    expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(false);
+    expect(send).toHaveBeenCalledExactlyOnceWith("First line\nSecond line", [], [], expect.any(Function), undefined);
+    expect(box.value).toBe("");
+  });
+
+  it("keeps a separate unsent draft when switching threads", () => {
+    const { box, write, show, threadKey } = mount();
+    write("First draft");
+    show(`${threadKey}-other`);
+    expect(box.value).toBe("");
+    write("Second draft");
+    show();
+    expect(box.value).toBe("First draft");
+    show(`${threadKey}-other`);
+    expect(box.value).toBe("Second draft");
+  });
+
+  it("prepares the working folder once before dispatch and forwards the created session", async () => {
+    const preparation = deferred<string>();
+    const prepareDraft = vi.fn(() => preparation.promise);
+    const { session, store, send, setDraft, onSessionCreated, box, write, clickSend } =
+      mount({ existing: false, prepareDraft });
+    send.mockImplementation(async (_text, _files, _tools, created) => {
+      expect(store.getState().draft.cwd).toBe("/worktree");
+      created?.(session);
+      return "sent";
+    });
+
+    write("Start here");
+    clickSend();
+    write("Next message");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(prepareDraft).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+    expect((screen.getByTestId("thread-send") as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => preparation.resolve("/worktree"));
+    expect(setDraft).toHaveBeenCalledExactlyOnceWith({ cwd: "/worktree" });
+    expect(send).toHaveBeenCalledExactlyOnceWith("Start here", [], [], expect.any(Function), undefined);
+    expect(onSessionCreated).toHaveBeenCalledExactlyOnceWith(session);
+    expect(box.value).toBe("Next message");
+  });
+
+  it("restores the draft when folder preparation is cancelled or fails", async () => {
+    const prepareDraft = vi.fn<() => Promise<string | null>>()
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error("Cannot prepare folder"));
+    const { send, box, write, clickSend } = mount({ existing: false, prepareDraft });
+
+    write("Keep this draft");
+    clickSend();
+    await waitFor(() => expect(box.value).toBe("Keep this draft"));
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    clickSend();
+    expect((await screen.findByRole("alert")).textContent).toBe("Cannot prepare folder");
+    expect(box.value).toBe("Keep this draft");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("returns a pending first message to its own draft if another thread opens during preparation", async () => {
+    const preparation = deferred<string>();
+    const { store, threadKey, show, setDraft, send, box, write, clickSend } =
+      mount({ existing: false, prepareDraft: () => preparation.promise });
+    write("Start the new thread");
+    clickSend();
+    const openedThread = `${threadKey}-opened`;
+    act(() => store.setState({ activeSessionId: openedThread }));
+    show(openedThread);
+    write("Leave this here");
+
+    await act(async () => preparation.resolve("/worktree"));
+    expect(setDraft).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(box.value).toBe("Leave this here");
+    show(threadKey);
+    expect(box.value).toBe("Start the new thread");
+  });
+
+  it("puts a failed send back ahead of text entered while it was pending", async () => {
+    const delivery = deferred<"failed">();
+    const { send, box, write, clickSend } = mount();
+    send.mockReturnValueOnce(delivery.promise);
+
+    write("Original message");
+    clickSend();
+    write("New draft");
+    await act(async () => delivery.resolve("failed"));
+
+    expect(box.value).toBe("Original message\nNew draft");
+    expect((screen.getByTestId("thread-send") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps a message for a disconnected agent but still dispatches /clear for an existing thread", () => {
+    const { send, box, write, clickSend } = mount({ connected: false });
+
+    write("Keep these words");
+    clickSend();
+    expect(screen.getByRole("alert").textContent).toBeTruthy();
+    expect(box.value).toBe("Keep these words");
+    expect(send).not.toHaveBeenCalled();
+
+    write("/clear");
+    clickSend();
+    expect(send).toHaveBeenCalledExactlyOnceWith("/clear", [], [], expect.any(Function), undefined);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(box.value).toBe("");
+  });
+
+  it("stops a working turn when the composer has no follow-up", () => {
+    const { store, cancel, send } = mount();
+    act(() => store.getState().ingest({
+      seq: 1, ts_ms: 1, kind: "turn_started", payload: { turn_id: "t1", provider: provider.id },
+    } as AgentChatEvent));
+    fireEvent.click(screen.getByTestId("thread-stop"));
+    expect(cancel).toHaveBeenCalledExactlyOnceWith("thread-stop-button");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("leaves Escape alone when hidden and recalls an unanswered send when shown", () => {
+    const { store, threadKey, box, cancel, write, clickSend, show } = mount();
+    write("Take this back");
+    clickSend();
+    act(() => store.getState().ingest({
+      seq: 1, ts_ms: 1, kind: "user_message", payload: { text: "Take this back" },
+    } as AgentChatEvent));
+
+    show(undefined, false);
+    expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(true);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(box.value).toBe("");
+
+    show();
+    expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(false);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith("thread-recall");
+    expect(useRecalledMessages.getState().bySession[threadKey]).toEqual(["u-1"]);
+    expect(box.value).toBe("Take this back");
+    expect(document.activeElement).toBe(box);
+  });
+});
