@@ -152,6 +152,11 @@ export function ConnectDialog({
   const [promptCopied, setPromptCopied] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
   const [check, setCheck] = useState<CheckState | null>(null);
+  const [pendingHostKey, setPendingHostKey] = useState<{
+    hostKey: string;
+    fingerprint: string;
+    algorithm?: string | null;
+  } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -201,7 +206,8 @@ export function ConnectDialog({
   // A different server starts over: what one was missing says nothing about the next.
   useEffect(() => {
     setMissing(null);
-  }, [detected.host]);
+    setPendingHostKey(null);
+  }, [detected.host, effectivePort]);
   useEffect(() => {
     if (missing === "password" && method === "password") passwordInput.current?.focus();
   }, [missing, method]);
@@ -228,18 +234,19 @@ export function ConnectDialog({
     window.setTimeout(() => setPromptCopied(false), 2000);
   }
 
-  async function connect() {
+  async function connect(trustedHostKey?: string) {
     if (connectionType !== "ssh" || !ready || !detected.host || connecting.current) return;
     connecting.current = true;
     try {
-      await connectSsh();
+      await connectSsh(trustedHostKey);
     } finally {
       connecting.current = false;
     }
   }
 
-  async function connectSsh() {
+  async function connectSsh(trustedHostKey?: string) {
     if (!detected.host) return;
+    const requireHostKey = !trustedHostKey && (login === "password" || login === "private_key");
     const input: AddServerInput = {
       name: name.trim() || detected.host,
       host: detected.host,
@@ -252,6 +259,8 @@ export function ConnectDialog({
       passphrase: login === "private_key" && passphrase ? passphrase : undefined,
       provider: "generic",
       ssh_alias: login === "auto" && picked?.host === detected.host ? picked.alias : undefined,
+      ...(trustedHostKey ? { host_key: trustedHostKey } : {}),
+      ...(requireHostKey ? { require_host_key: true } : {}),
     };
     let state = startCheck();
     const show = (next: CheckState) => {
@@ -262,8 +271,18 @@ export function ConnectDialog({
     setScreen({ kind: "check" });
 
     // Steps 1-3: a dry-run login that saves and plants nothing.
+    let verifiedHostKey: string | undefined = trustedHostKey;
     try {
       const test = await computersApi.test(input);
+      if (!test.ok && test.kind === "host_key_unverified" && test.host_key && test.host_fingerprint) {
+        setPendingHostKey({
+          hostKey: test.host_key,
+          fingerprint: test.host_fingerprint,
+          algorithm: test.host_key_algorithm,
+        });
+        setScreen({ kind: "form" });
+        return;
+      }
       if (!test.ok && login === "auto" && (test.kind === "needs_password" || test.kind === "key_only")) {
         // Not a failure to show: the form asks for exactly what is missing.
         setMissing(test.kind === "needs_password" ? "password" : "key_only");
@@ -283,6 +302,8 @@ export function ConnectDialog({
         });
         return;
       }
+      verifiedHostKey = verifiedHostKey ?? test.host_key ?? undefined;
+      setPendingHostKey(null);
       show({
         ...state,
         steps: { reach: "ok", login: "ok", probe: test.facts ? "ok" : "warn", save: "run" },
@@ -297,7 +318,12 @@ export function ConnectDialog({
 
     // Step 4: save for real (and plant the key when a password was used).
     try {
-      const computer = await computersApi.add(input);
+      const addInput: AddServerInput = {
+        ...input,
+        ...(verifiedHostKey ? { host_key: verifiedHostKey } : {}),
+        require_host_key: undefined,
+      };
+      const computer = await computersApi.add(addInput);
       upsert(computer);
       const healthy = computer.health.status === "online";
       show({
@@ -609,6 +635,41 @@ export function ConnectDialog({
                 </div>
 
                 <div className="mt-4" role="tabpanel">
+                  {pendingHostKey && (
+                    <div
+                      className="mb-4 space-y-2.5 rounded-lg border border-warning/50 bg-warning/10 p-3.5"
+                      data-testid="cx-verify-hostkey"
+                    >
+                      <div className="text-sm font-medium text-foreground-strong">
+                        {t("computers.cx_verify_hostkey_title")}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {t("computers.cx_verify_hostkey_body")}
+                      </p>
+                      <p className="break-all font-mono text-xs text-foreground-secondary">
+                        {pendingHostKey.algorithm ? `${pendingHostKey.algorithm} · ` : ""}
+                        {pendingHostKey.fingerprint}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          data-testid="cx-trust-connect"
+                          onClick={() => void connect(pendingHostKey.hostKey)}
+                        >
+                          {t("computers.cx_trust_and_connect")}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setPendingHostKey(null)}
+                        >
+                          {t("computers.cancel")}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                   {method === "password" && (
                     <div className="space-y-3">
                       {missing === "password" && (

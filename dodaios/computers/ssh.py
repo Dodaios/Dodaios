@@ -25,7 +25,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-SshErrorKind = Literal["unreachable", "timeout", "auth", "host_key_changed", "protocol"]
+SshErrorKind = Literal[
+    "unreachable", "timeout", "auth", "host_key_changed", "host_key_unverified", "protocol"
+]
 
 #: A busy machine (measured: a loaded Windows box) needed more than 12 s to log in.
 CONNECT_TIMEOUT_S = 20.0
@@ -68,6 +70,17 @@ class SshTarget:
     #: With ``use_this_pc``: further key files to offer, the ``IdentityFile``
     #: lines this PC's ``~/.ssh/config`` names for the host.
     extra_key_files: tuple[str, ...] = ()
+    #: Refuse to open an authenticated session unless ``host_key`` is pinned.
+    require_host_key: bool = False
+
+
+@dataclass(frozen=True)
+class HostKeyProbe:
+    """Server host key learned via key-exchange only (no credentials sent)."""
+
+    host_key: str
+    host_fingerprint: str
+    algorithm: str
 
 
 @dataclass(frozen=True)
@@ -166,6 +179,41 @@ def _classify(exc: BaseException) -> SshError:
     return SshError("protocol", f"The SSH connection failed: {type(exc).__name__}")
 
 
+def parse_host_key_fingerprint(host_key: str) -> str:
+    """Validate an OpenSSH public host key line and return its SHA-256 fingerprint."""
+    import asyncssh
+
+    try:
+        key = asyncssh.import_public_key(host_key)
+    except (asyncssh.KeyImportError, ValueError) as exc:
+        raise SshError("protocol", "The server identity is unreadable.") from exc
+    return key.get_fingerprint("sha256")
+
+
+async def probe_host_key(
+    host: str, port: int = 22, *, timeout_s: float = CONNECT_TIMEOUT_S
+) -> HostKeyProbe:
+    """Fetch the server's SSH host key via key exchange only — never sends credentials."""
+    import asyncssh
+
+    try:
+        server_key = await asyncio.wait_for(
+            asyncssh.get_server_host_key(host, port=port, config=[]),
+            timeout=timeout_s,
+        )
+    except (TimeoutError, OSError, asyncssh.Error) as exc:
+        error = _classify(exc)
+        log.info("computers: ssh host-key probe %s:%s failed (%s)", host, port, error.kind)
+        raise error from exc
+    if server_key is None:
+        raise SshError("protocol", "The server did not present an identity.")
+    return HostKeyProbe(
+        host_key=server_key.export_public_key("openssh").decode("utf-8").strip(),
+        host_fingerprint=server_key.get_fingerprint("sha256"),
+        algorithm=server_key.get_algorithm(),
+    )
+
+
 async def open_session(target: SshTarget, *, timeout_s: float = CONNECT_TIMEOUT_S) -> Session:
     """Connect and authenticate; raise :class:`SshError` on any failure."""
     import asyncssh
@@ -177,6 +225,11 @@ async def open_session(target: SshTarget, *, timeout_s: float = CONNECT_TIMEOUT_
         except (asyncssh.KeyImportError, ValueError) as exc:
             raise SshError("protocol", "The saved server identity is unreadable.") from exc
         known_hosts = ([pinned], [], [])
+    elif target.require_host_key:
+        raise SshError(
+            "host_key_unverified",
+            "Verify the server's identity before sending login credentials.",
+        )
     else:
         known_hosts = None  # first contact: pin whatever key answers
 

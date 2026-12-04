@@ -33,6 +33,9 @@ from dodaios.ui.web.peer_owner import peer_is_local_user
 log = logging.getLogger(__name__)
 
 COOKIE_NAME = SESSION_COOKIE_NAME
+MOBILE_COOKIE_NAME = "jarvis_mobile"
+MOBILE_COOKIE_PATH = "/api/mobile/app"
+_MOBILE_COOKIE_MAX_AGE_S = 365 * 24 * 3600
 
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _SAFE_HTTP_METHODS = frozenset({"GET", "HEAD"})
@@ -44,7 +47,7 @@ Receive = Callable[[], Awaitable[dict[str, Any]]]
 Send = Callable[[dict[str, Any]], Awaitable[None]]
 ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 CredentialValidator = Callable[[str], bool]
-AuthKind = Literal["control", "session", "open", "mcp", "gateway", "mobile"]
+AuthKind = Literal["control", "session", "open", "mcp", "gateway", "mobile", "mobile_cookie"]
 Origin = tuple[str, str, int | None]
 
 _BOOTSTRAP_TOKEN_LOCK = threading.Lock()
@@ -598,7 +601,37 @@ def _presented_bearer(scope: Scope) -> tuple[bool, str | None]:
     return True, None
 
 
-def _presented_session_cookie(scope: Scope) -> str | None:
+def build_mobile_cookie_header(token: str, secure: bool) -> str:
+    """Build the HttpOnly mobile-device cookie scoped strictly to ``/api/mobile/app``."""
+    if not token or not _TOKEN_RE.fullmatch(token):
+        raise ValueError("mobile device token must be a non-empty URL-safe value")
+    cookie = SimpleCookie()
+    cookie[MOBILE_COOKIE_NAME] = token
+    morsel = cookie[MOBILE_COOKIE_NAME]
+    morsel["path"] = MOBILE_COOKIE_PATH
+    morsel["httponly"] = True
+    morsel["samesite"] = "Strict"
+    morsel["max-age"] = str(_MOBILE_COOKIE_MAX_AGE_S)
+    if secure:
+        morsel["secure"] = True
+    return morsel.OutputString()
+
+
+def build_clear_mobile_cookie_header(secure: bool) -> str:
+    """Expire the mobile-device cookie on unpair or revocation."""
+    cookie = SimpleCookie()
+    cookie[MOBILE_COOKIE_NAME] = ""
+    morsel = cookie[MOBILE_COOKIE_NAME]
+    morsel["path"] = MOBILE_COOKIE_PATH
+    morsel["httponly"] = True
+    morsel["samesite"] = "Strict"
+    morsel["max-age"] = "0"
+    if secure:
+        morsel["secure"] = True
+    return morsel.OutputString()
+
+
+def _presented_cookie(scope: Scope, name: str) -> str | None:
     found: list[str] = []
     for header in _headers(scope, "cookie"):
         try:
@@ -606,12 +639,20 @@ def _presented_session_cookie(scope: Scope) -> str | None:
             cookie.load(header)
         except (CookieError, ValueError):
             return None
-        morsel = cookie.get(COOKIE_NAME)
+        morsel = cookie.get(name)
         if morsel is not None and morsel.value:
             found.append(morsel.value)
     if not found or len(set(found)) != 1:
         return None
     return found[0]
+
+
+def _presented_session_cookie(scope: Scope) -> str | None:
+    return _presented_cookie(scope, COOKIE_NAME)
+
+
+def _presented_mobile_cookie(scope: Scope) -> str | None:
+    return _presented_cookie(scope, MOBILE_COOKIE_NAME)
 
 
 def _default_control_key_validator(token: str) -> bool:
@@ -982,6 +1023,9 @@ class SurfaceSecurity:
                 return "session" if self._session_validator(bearer) else None
             except Exception:
                 return None
+        mobile_token = _presented_mobile_cookie(scope)
+        if mobile_token is not None and self._mobile_token_accepted(scope, mobile_token):
+            return "mobile_cookie"
         token = _presented_session_cookie(scope)
         if token is None:
             return None
@@ -1267,7 +1311,7 @@ class SurfaceSecurity:
             # methods keep the CSRF defense: a browser always attaches Origin
             # to POST/PUT/PATCH/DELETE. A local non-browser tool that sends no
             # Origin must present the control key instead (Bearer is exempt).
-            if auth_kind in ("session", "open") and method in _UNSAFE_HTTP_METHODS:
+            if auth_kind in ("session", "open", "mobile_cookie") and method in _UNSAFE_HTTP_METHODS:
                 if not self.origin_is_trusted(scope, required=True):
                     await reject_origin(scope, send, receive)
                     return
@@ -1276,7 +1320,7 @@ class SurfaceSecurity:
             # no Origin, so only fetch metadata can refuse it. A configured
             # trusted Origin (the Vite dev server) still passes.
             if (
-                auth_kind in ("session", "open")
+                auth_kind in ("session", "open", "mobile_cookie")
                 and foreign_site_initiated(scope)
                 and not self.origin_is_trusted(scope, required=True)
             ):
@@ -1336,10 +1380,14 @@ class SurfaceSecurity:
 
 __all__ = [
     "COOKIE_NAME",
+    "MOBILE_COOKIE_NAME",
+    "MOBILE_COOKIE_PATH",
     "SurfaceSecurity",
     "WS_TICKET_SCOPE_KEY",
     "append_session_cookie",
     "browser_login_required",
+    "build_clear_mobile_cookie_header",
+    "build_mobile_cookie_header",
     "build_set_cookie_header",
     "credentials_valid",
     "foreign_site_initiated",
