@@ -38,9 +38,17 @@ function bridge(): NativeMessageBridge | undefined {
     : undefined;
 }
 
+function electronDragBridge(): ((path: string) => boolean) | undefined {
+  const host = window as unknown as {
+    dodaiosDesktop?: { startFileDrag?: (filePath: string) => boolean };
+  };
+  const fn = host.dodaiosDesktop?.startFileDrag;
+  return typeof fn === "function" ? fn : undefined;
+}
+
 /** True in a desktop shell that exposes a native file-drag message bridge. */
 export function canNativeDrag(): boolean {
-  return bridge() !== undefined;
+  return electronDragBridge() !== undefined || bridge() !== undefined;
 }
 
 /**
@@ -48,8 +56,11 @@ export function canNativeDrag(): boolean {
  * the button is held. No-op (returns false) outside the desktop shell.
  */
 export function startNativeFileDrag(path: string): boolean {
+  if (!path) return false;
+  const electronDrag = electronDragBridge();
+  if (electronDrag) return electronDrag(path);
   const nativeBridge = bridge();
-  if (!nativeBridge || !path) return false;
+  if (!nativeBridge) return false;
   nativeBridge.postMessage([DRAG_MESSAGE_TAG, { files: [path] }]);
   return true;
 }
