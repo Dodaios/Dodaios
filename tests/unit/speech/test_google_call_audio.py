@@ -56,6 +56,30 @@ async def test_the_client_hears_the_person_once_the_line_is_open(quick):
         await closed(desk, client)
 
 
+async def test_words_said_before_the_client_hears_reach_it_first_and_faster(quick):
+    """A client held ready shows the call open while its voice still starts: what
+    the person says meanwhile is kept and handed on when the client hears,
+    four times faster than it was said (understood whole by the real client)."""
+    pipe = FakeCallPipe()
+    desk, client = await opened(pipe)
+    try:
+        # The listening cue sounds first: the microphone hears it, it is not kept.
+        desk.keep_words(after_s=0.15)
+        pipe.microphone.say(tone(0.02, 500))
+        await asyncio.sleep(0.25)
+        pipe.microphone.say(tone(0.02, 1000))
+        pipe.microphone.say(tone(0.02, 1100))
+        await asyncio.sleep(0.1)
+        desk.open = True
+        pipe.microphone.say(tone(0.02, 2000))
+
+        # The first sound the client gets is the kept sentence, not the cue.
+        assert await client.heard_voice() == tone(0.01, 1000)
+        assert await client.heard(960) == tone(0.01, 1000) + tone(0.02, 1100)
+    finally:
+        await closed(desk, client)
+
+
 async def test_mute_and_a_dictation_beside_the_call_reach_the_client_as_silence(quick):
     pipe = FakeCallPipe()
     desk, client = await opened(pipe)

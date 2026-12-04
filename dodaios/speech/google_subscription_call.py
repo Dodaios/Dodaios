@@ -14,6 +14,7 @@ from uuid import uuid4
 from dodaios.core.events import VoiceInputHeld, VoiceMuteChanged, VoiceSpeakerMuteChanged
 from dodaios.core.google_access import PROVIDER, call_options, client_path
 from dodaios.i18n.catalog import t
+from dodaios.speech.google_call_standby import Terms, standby
 from dodaios.speech.google_voice_tools import GoogleVoiceTools
 
 log = logging.getLogger(__name__)
@@ -133,7 +134,20 @@ class _Media:
             control.volume(0 if event.muted else event.volume)
 
 
-async def _own_audio(pipe: Any, interruptions: bool) -> Any:
+async def call_terms(pipe: Any) -> Terms:
+    """What a client must be told for a call that started now."""
+    language, basis = await _opening_language(pipe)
+    return Terms(language, basis, call_options(pipe._config))
+
+
+def _cue_seconds() -> float:
+    """How long the listening cue sounds: the microphone hears it too."""
+    from dodaios.audio.chime import CHIME_PCM, CHIME_SAMPLE_RATE
+
+    return len(CHIME_PCM) / 2 / CHIME_SAMPLE_RATE
+
+
+async def _own_audio(pipe: Any, interruptions: bool, server: Any = None) -> Any:
     """The app's microphone and speaker for this call, opened.
 
     None when the client keeps its own: the app was started with a microphone
@@ -144,7 +158,7 @@ async def _own_audio(pipe: Any, interruptions: bool) -> Any:
 
     if environment_bridge():
         return None
-    desk = CallAudio(pipe, interruptions=interruptions)
+    desk = CallAudio(pipe, interruptions=interruptions, server=server)
     try:
         await desk.start()
     except OSError as exc:
@@ -215,37 +229,62 @@ async def _microphone_lost(desk: Any) -> None:
 
 
 async def run_subscription_call(pipe: Any) -> str:
+    try:
+        return await _run_call(pipe)
+    finally:
+        # The next call finds a client ready again.
+        standby.after_call()
+
+
+async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, kept in one place
     from dodaios.speech import pipeline as pl
+    from dodaios.speech.realtime_session_runner import ring_until_cancelled
 
     language, basis = await _opening_language(pipe)
     options = call_options(pipe._config)
     ready = False
     reason = pl.HANGUP_ERROR
     desk: Any = None
+    ringing: asyncio.Task[None] | None = None
     call_id = pipe._current_voice_session_id or str(uuid4())
     #: What was said, as the client wrote it down when its voice chat stopped.
     said: asyncio.Future[tuple[Any, ...]] = asyncio.get_running_loop().create_future()
     #: The tools the call ran, each with the moment it returned.
     used: list[tuple[int, str]] = []
+    #: The client held ready did not start its voice: a fresh one takes over.
+    stale = False
 
     def record(turns: tuple[Any, ...]) -> None:
         if not said.done():
             said.set_result(turns)
 
+    def stop_ringing() -> None:
+        if ringing is not None:
+            ringing.cancel()
+
     async def report(state: str) -> None:
-        nonlocal ready, reason
-        if state == "active":
-            # The client hears the person from here on. Until now the call
-            # stayed on "connecting": words spoken earlier went nowhere.
-            ready = True
+        nonlocal ready, reason, stale
+        if state in ("early", "active"):
             if desk is not None:
-                desk.open = True
+                if state == "active":
+                    # The client hears the person: kept words go first.
+                    desk.open = True
+                else:
+                    desk.keep_words(_cue_seconds())
+            if ready:
+                return
+            # Until now the call stayed on "connecting": words spoken earlier
+            # went nowhere. From here on they reach the client.
+            ready = True
+            stop_ringing()
             pipe._active_realtime_provider = PROVIDER
             pipe._active_realtime_model = "Gemini Live"
             pipe._voice_engine_transitioning = False
             pipe._last_realtime_start_error = None
             await pipe._transition("LISTENING")
             pipe._start_listening_cue()
+        elif state == "stale":
+            stale = True
         elif state == "ended":
             reason = pl.HANGUP_HOTKEY
         else:
@@ -262,20 +301,46 @@ async def run_subscription_call(pipe: Any) -> str:
                     "speaking": pl.TurnTakingState.JARVIS_SPEAKING}[state]
             await pipe._set_turn_state(turn)
 
+    async def fresh(executable: str) -> None:
+        nonlocal ringing
+        from dodaios.live.antigravity_handoff import run_voice_client
+
+        # The client starts from nothing (about ten seconds): the person hears
+        # that the call is being connected.
+        ringing = asyncio.create_task(ring_until_cancelled(pipe), name="google-call-ringback")
+        async with GoogleVoiceTools.open(
+            pipe._config, call_id, language, basis=basis, used=used,
+        ) as harness:
+            media.started = media.client_volume()
+            await run_voice_client(None, executable, report, harness=harness,
+                                   controls=media.attach, phase=phase,
+                                   call=options, volume=media.started,
+                                   audio=desk.server if desk is not None else None,
+                                   record=record)
+
     async def client(executable: str) -> None:
         from dodaios.live.antigravity_handoff import run_voice_client
 
         try:
-            async with GoogleVoiceTools.open(
-                pipe._config, call_id, language, basis=basis, used=used,
-            ) as harness:
-                media.started = media.client_volume()
-                await run_voice_client(None, executable, report, harness=harness,
-                                       controls=media.attach, phase=phase,
-                                       call=options, volume=media.started,
-                                       audio=desk.server if desk is not None else None,
-                                       record=record)
+            if held is not None:
+                def kept(turns: tuple[Any, ...]) -> None:
+                    # A client that never started its voice heard nothing.
+                    if turns or not stale:
+                        record(turns)
+
+                try:
+                    held.bind(call_id, used)
+                    await run_voice_client(None, executable, report, controls=media.attach,
+                                           phase=phase, record=kept, client=held.client)
+                finally:
+                    await held.close()
+                if not stale:
+                    return
+                log.info("Google call: a fresh client takes over")
+                await desk.renew()
+            await fresh(executable)
         finally:
+            stop_ringing()
             if desk is not None:
                 # The address stays until the client's process is gone, so its
                 # hang-up never meets a closed door.
@@ -288,7 +353,12 @@ async def run_subscription_call(pipe: Any) -> str:
     await pipe._transition(pl._REALTIME_CONNECTING_STATE)
     if pipe._hangup_event.is_set():
         return pl.HANGUP_HOTKEY
-    desk = await _own_audio(pipe, options.interruptions)
+    held = await standby.take(Terms(language, basis, options))
+    desk = await _own_audio(pipe, options.interruptions, held.server if held is not None else None)
+    if held is not None and desk is None:
+        # The app's audio could not be opened: the client held ready expects it.
+        await held.close()
+        held = None
     media = _Media(pipe, desk)
     media.listen(pipe._bus)
     call = asyncio.create_task(client(executable))
@@ -311,6 +381,7 @@ async def run_subscription_call(pipe: Any) -> str:
     finally:
         for task in (stop, lost, call):
             task.cancel()
+        stop_ringing()
         if desk is not None:
             # Silence and a closed microphone at once, whatever the client still does.
             await desk.stop()

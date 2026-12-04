@@ -1,0 +1,234 @@
+"""A Google subscription call that is ready before anybody calls.
+
+Every call on the Google subscription started Google's client, waited for it to
+sign in and told it who it is, and only then started its voice: ten to twelve
+seconds before the person could speak (December 2026). One client is now
+started ahead, signed in and told who it is (``VoiceClient.prepare``), and the
+next call takes it over: only its voice is left to start.
+
+The client held ready costs one answer of the thinking model to the opening
+message, the same one every call needs anyway, and it is made again only when
+what it was told no longer holds: another language, other call options. A
+client that has died or no longer starts its voice is given up and the call
+starts a fresh one, as before.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections.abc import Callable
+from contextlib import AsyncExitStack
+from dataclasses import dataclass
+from typing import Any
+from uuid import uuid4
+
+log = logging.getLogger(__name__)
+
+#: The first client is started this long after the voice pipeline runs: never
+#: on the way to the app being ready.
+FIRST_S = 20.0
+#: After a call the next client is started this long after the last one left.
+AFTER_CALL_S = 3.0
+#: How often the client held ready is compared with what a call would need now.
+CHECK_EVERY_S = 300.0
+#: A client held this long is replaced, whether or not it was used.
+MAX_AGE_S = 6 * 3600.0
+#: How long a call waits for a client that is being made ready.
+_READY_WAIT_S = 45.0
+
+
+@dataclass(frozen=True, slots=True)
+class Terms:
+    """What a client is told before the call: it must hold when the call starts."""
+
+    language: str
+    basis: str
+    options: Any
+
+
+async def _drop_voice(_pcm: bytes, _rate: int) -> None:
+    """Nobody calls yet: nothing the client sends is played."""
+
+
+async def _nothing() -> None:
+    """Nobody calls yet: there is no answer to finish or clear."""
+
+
+class ReadyClient:
+    """One client, started and told who it is, with its tools and its address."""
+
+    def __init__(self, terms: Terms) -> None:
+        self.terms = terms
+        self.made_at = time.monotonic()
+        self.client: Any = None
+        self.harness: Any = None
+        self.server: Any = None
+        self._stack = AsyncExitStack()
+
+    @property
+    def alive(self) -> bool:
+        return self.client is not None and self.client.alive
+
+    def fits(self, terms: Terms) -> bool:
+        """Whether this client can carry a call that needs ``terms``."""
+        return self.alive and self.terms == terms and time.monotonic() - self.made_at < MAX_AGE_S
+
+    async def prepare(self, cfg: Any, executable: str) -> bool:
+        from dodaios.live.antigravity_handoff import VoiceClient
+        from dodaios.live.client_audio import ClientAudio
+        from dodaios.speech.google_voice_tools import GoogleVoiceTools
+
+        terms = self.terms
+        self.harness = await self._stack.enter_async_context(GoogleVoiceTools.open(
+            cfg, f"ready-{uuid4()}", terms.language, basis=terms.basis,
+        ))
+        self.server = ClientAudio(_drop_voice, _nothing, _nothing)
+        await self.server.start()
+        self._stack.push_async_callback(self.server.close)
+        # The app's own speaker plays the call: the client sends at full scale.
+        self.client = VoiceClient(executable, harness=self.harness, call=terms.options,
+                                  volume=1.0, audio=self.server)
+        account = await self.client.start()
+        if account != "eligible":
+            log.info("Google call: no client held ready (%s)", account)
+            return False
+        return await self.client.prepare()
+
+    def bind(self, call_id: str, used: list[tuple[int, str]]) -> None:
+        """Hand the client to the call ``call_id``: its tools act for that call."""
+        self.harness.bind(call_id, used)
+
+    async def close(self, record: Callable[[tuple[Any, ...]], None] | None = None) -> None:
+        try:
+            if self.client is not None:
+                await self.client.close(record)
+            elif record is not None:
+                record(())
+        finally:
+            await self._stack.aclose()
+
+
+class Standby:
+    """Keeps one client ready while calls go over the Google subscription."""
+
+    def __init__(self) -> None:
+        self._ready: ReadyClient | None = None
+        self._making: asyncio.Task[ReadyClient | None] | None = None
+        self._keeper: asyncio.Task[None] | None = None
+        self._nudge = asyncio.Event()
+        self._closing: set[asyncio.Task[None]] = set()
+        #: A call runs: no client is made beside it.
+        self.in_call = False
+
+    def keep(self, pipe: Any) -> None:
+        """Keep a client ready for ``pipe``'s calls from now on.
+
+        Cheap when calls do not go over the Google subscription: every few
+        minutes a look at the settings, nothing is started.
+        """
+        if self._keeper is None or self._keeper.done():
+            self._keeper = asyncio.create_task(self._keep(pipe), name="google-call-ready")
+
+    def after_call(self) -> None:
+        """A call is over: make the next client ready soon."""
+        self.in_call = False
+        self._nudge.set()
+
+    async def take(self, terms: Terms) -> ReadyClient | None:
+        """The client held ready, when it fits a call that needs ``terms``."""
+        self.in_call = True
+        making = self._making
+        if making is not None and not making.done():
+            # Started a moment ago: it is ready no later than a fresh client.
+            with contextlib.suppress(TimeoutError, asyncio.CancelledError):
+                await asyncio.wait_for(asyncio.shield(making), _READY_WAIT_S)
+        ready, self._ready = self._ready, None
+        if ready is None:
+            return None
+        if ready.fits(terms):
+            return ready
+        log.info("Google call: the client held ready does not fit this call")
+        self._close_later(ready)
+        return None
+
+    async def close(self) -> None:
+        keeper, self._keeper = self._keeper, None
+        if keeper is not None:
+            keeper.cancel()
+            await asyncio.gather(keeper, return_exceptions=True)
+        making, self._making = self._making, None
+        if making is not None:
+            making.cancel()
+            await asyncio.gather(making, return_exceptions=True)
+        ready, self._ready = self._ready, None
+        if ready is not None:
+            await ready.close()
+        await asyncio.gather(*self._closing, return_exceptions=True)
+
+    async def _keep(self, pipe: Any) -> None:
+        delay = FIRST_S
+        while True:
+            try:
+                await asyncio.wait_for(self._nudge.wait(), delay)
+                self._nudge.clear()
+                await asyncio.sleep(AFTER_CALL_S)
+            except TimeoutError:
+                pass
+            delay = CHECK_EVERY_S
+            try:
+                await self._refresh(pipe)
+            except Exception as exc:  # broad-except: a failed preparation only costs speed; logged
+                log.warning("Google call: no client held ready (%s: %s)", type(exc).__name__, exc)
+
+    async def _refresh(self, pipe: Any) -> None:
+        from dodaios.core.google_access import client_path, subscription_selected
+        from dodaios.live.antigravity_handoff import environment_bridge
+        from dodaios.speech.google_subscription_call import call_terms
+
+        if self.in_call:
+            return
+        executable = client_path()
+        if not subscription_selected(pipe._config) or not executable or environment_bridge():
+            ready, self._ready = self._ready, None
+            if ready is not None:
+                await ready.close()
+            return
+        now = await call_terms(pipe)
+        if self._ready is not None:
+            if self._ready.fits(now):
+                return
+            ready, self._ready = self._ready, None
+            await ready.close()
+        self._making = asyncio.create_task(self._make(pipe._config, executable, now))
+        await asyncio.shield(self._making)
+
+    async def _make(self, cfg: Any, executable: str, terms: Terms) -> ReadyClient | None:
+        ready = ReadyClient(terms)
+        started = time.monotonic()
+        try:
+            if await ready.prepare(cfg, executable):
+                log.info("Google call: a client is ready for the next call (%.1f s)",
+                         time.monotonic() - started)
+                # Set before this task ends: a call waiting for it finds it there.
+                self._ready = ready
+                return ready
+        except asyncio.CancelledError:
+            await ready.close()
+            raise
+        except Exception as exc:  # broad-except: whatever the client did, it is closed; logged
+            log.warning("Google call: making a client ready failed (%s: %s)",
+                        type(exc).__name__, exc)
+        await ready.close()
+        return None
+
+    def _close_later(self, ready: ReadyClient) -> None:
+        task = asyncio.create_task(ready.close(), name="google-call-ready-close")
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+
+
+#: The one standby of this process.
+standby = Standby()

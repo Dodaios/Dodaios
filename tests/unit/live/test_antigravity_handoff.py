@@ -436,6 +436,62 @@ async def test_the_opening_message_goes_in_as_one_paste_before_voice_starts():
     assert harness.events == ["configure", "admit", "revoke"]
 
 
+async def _prepared(monkeypatch, fake, harness):
+    """A client started and told who it is, before anybody calls."""
+    monkeypatch.setattr(handoff, "_ANSWERED_QUIET", 0.1)
+    client = handoff.VoiceClient("agy", manager=fake, harness=harness)
+    starting = asyncio.create_task(client.start())
+    await wait_for(lambda: fake.spawns)
+    publish(fake, "Google AI Pro")
+    assert await starting == "eligible"
+    preparing = asyncio.create_task(client.prepare())
+    await wait_for(lambda: len(fake.typed) >= 2)
+    # The thinking model answers the opening: its spinner moves, then stands still.
+    await fake.emit(TID, "\u28fe")
+    assert await preparing is True
+    return client
+
+
+async def test_a_client_held_ready_only_starts_its_voice_when_the_call_comes(monkeypatch):
+    """Starting, signing in and answering the opening took nine to ten seconds of
+    every call; a client held ready has done all of it before anybody calls."""
+    fake = FakePtyManager()
+    harness = _Harness()
+    client = await _prepared(monkeypatch, fake, harness)
+    assert fake.typed[-1] == "\r" and "/voice live" not in fake.typed
+    assert harness.events == ["configure", "admit"]
+    states: list[str] = []
+
+    async def report(state):
+        states.append(state)
+
+    task = asyncio.create_task(handoff.run_voice_client(fake, "agy", report, client=client))
+    await wait_for(lambda: fake.typed[-2:] == ["/voice live", "\r"])
+    # The opening is not sent a second time.
+    assert sum("Setup for this call" in typed for typed in fake.typed) == 1
+    await fake.emit(TID, "Started voice chat")
+    # Shown open at once: the person may speak while the voice starts.
+    await wait_for(lambda: states == ["early"])
+    await fake.emit(TID, row("listening"))
+    await wait_for(lambda: states == ["early", "active"])
+    await hang_up(task)
+    assert harness.events == ["configure", "admit", "revoke"]
+
+
+async def test_a_client_held_ready_that_does_not_start_its_voice_gives_way(monkeypatch):
+    """A client that died or hangs is given up before the call shows anything."""
+    monkeypatch.setattr(handoff, "_READY_START", 0.2)
+    fake = FakePtyManager()
+    client = await _prepared(monkeypatch, fake, _Harness())
+    states: list[str] = []
+
+    async def report(state):
+        states.append(state)
+
+    await asyncio.wait_for(handoff.run_voice_client(fake, "agy", report, client=client), 3)
+    assert states == ["stale"]
+
+
 @pytest.mark.parametrize(
     ("tier", "remaining", "reason"),
     [

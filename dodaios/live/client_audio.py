@@ -86,6 +86,19 @@ class ClientAudio:
         #: When the last piece of the client's voice arrived (monotonic clock).
         self._voice_at = float("-inf")
 
+    def rebind(
+        self,
+        play: Callable[[bytes, int], Awaitable[None]],
+        finish: Callable[[], Awaitable[None]],
+        clear: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Send the voice to another call's speaker from now on.
+
+        A client held ready for the next call gets its address when it starts,
+        long before anybody calls; the call that takes it over plays its voice.
+        """
+        self._play, self._finish, self._clear = play, finish, clear
+
     def voice_quiet_for(self) -> float:
         """Seconds since the client last sent a piece of its voice."""
         return time.monotonic() - self._voice_at
