@@ -296,18 +296,18 @@ export default function App() {
         {/* No z-index on the stage column — see the shell below. */}
         <main className="relative flex min-w-0 flex-1 flex-col">
           <div className="h-8 shrink-0" />
-          <div className="jarvis-sheet flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="jarvis-sheet relative flex min-h-0 min-w-0 flex-1 flex-col">
           <SectionStage visualization={visualizationActive}>
             <MainView />
           </SectionStage>
+          {/* A page card in a detached chat docks its node beside it. */}
+          <NodePeekHost />
           </div>
         </main>
         <ToastLayer />
         {/* Only this window's own "Edit" opens it here; the card's request
             goes to the main window (handleAppshotEditRequest). */}
         <AppshotEditorHost />
-        {/* A page card in a detached chat opens its node over that window. */}
-        <NodePeekHost />
         <EditContextMenu />
         <ZoomIndicator />
         {shortcutsOpen && (
@@ -368,7 +368,7 @@ export default function App() {
         {/* Room for the caption. The Agents page draws its own columns up to
             the window's top edge, so it has none. */}
         {!(sectionFullscreen && activeSection === "agents") && <div className="h-8 shrink-0" data-testid="caption-rule" />}
-        <div className={sectionFullscreen ? "flex min-h-0 min-w-0 flex-1 flex-col" : "jarvis-sheet flex min-h-0 min-w-0 flex-1 flex-col"}>
+        <div className={sectionFullscreen ? "relative flex min-h-0 min-w-0 flex-1 flex-col" : "jarvis-sheet relative flex min-h-0 min-w-0 flex-1 flex-col"}>
         {/* Outside input software (dictation, text expanders, auto-type) cannot
             reach an elevated window: an OS-level gate the user must be told
             about, since nothing else reports it. */}
@@ -378,16 +378,14 @@ export default function App() {
         <SectionStage visualization={visualizationActive}>
           <MainView />
         </SectionStage>
+        {/* A node opened from a conversation: docked split-panel beside the chat (components/nodes/peek). */}
+        <NodePeekHost />
         </div>
       </main>
 
       <ToastLayer>
         <PluginReconnectHost />
       </ToastLayer>
-      {/* A node opened from a conversation: a window over the app, the node on
-          the left and that conversation on the right (components/nodes/peek).
-          Inside this root, so the window caption stays above it. */}
-      <NodePeekHost />
       {/* The appshot editor, over whatever is open (a click on the appshot
           card in the screen corner opens it). */}
       <AppshotEditorHost />

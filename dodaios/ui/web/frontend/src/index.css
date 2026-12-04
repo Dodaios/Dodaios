@@ -3293,14 +3293,14 @@ textarea:not(:focus)::selection {
   }
 }
 
-/* The node window sliding in from the right when it opens by itself as an
+/* The docked node panel sliding in from the right when it opens by itself as an
    agent makes a node (components/nodes/live, docs/node-live-build.md). In the
-   entry stylesheet because the window's first frame is drawn from the entry. */
+   entry stylesheet because the panel's first frame is drawn from the entry. */
 .live-window-in {
-  animation: live-window-in 150ms ease-out;
+  animation: live-window-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes live-window-in {
-  from { transform: translateX(28px); opacity: 0; }
+  from { transform: translateX(32px); opacity: 0; }
   to { transform: none; opacity: 1; }
 }

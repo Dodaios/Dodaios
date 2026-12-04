@@ -10,7 +10,7 @@
  * (and the next batch) can finish it at once. With reduced motion nothing
  * moves.
  */
-import { LIVE_TIMING } from "../playback";
+import { LIVE_TIMING, type UnitMotion } from "../playback";
 
 /**
  * A figure such as "$1,240", "98.5%", "48,2k €" or "1.204", cut into what
@@ -312,4 +312,111 @@ export function moveChart(run: Run, piece: Element, plan: ChartPlan, span: numbe
     run.atEnd(span + 80, () => onShape(chartShape(svg, plan.now.signature)));
     return true;
   });
+}
+
+/**
+ * A metric card whose figure counts from its old value to its new one under
+ * `LivePlayer`'s control, keeping the agent's cursor next to the live number.
+ */
+export function metricMotion(card: Element, from: string | null): UnitMotion {
+  const input = card.querySelector<HTMLInputElement>('[data-testid="data-metric-value"]');
+  const target = input?.value ?? "";
+  const canCount = input !== null && countText(from, target, 0) !== null;
+  const canAnimate = typeof (card as { animate?: unknown }).animate === "function";
+  let hold: Animation | null = null;
+  let done = false;
+  const steps = canCount ? 14 : 1;
+
+  const restore = () => {
+    if (input && input.isConnected && input.value !== target) input.value = target;
+  };
+
+  return {
+    durationMs: canCount ? 520 : 220,
+    steps,
+    prepare() {
+      if (canAnimate) hold = card.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 600_000, fill: "forwards" });
+    },
+    start() {
+      hold?.cancel();
+      hold = null;
+      if (canAnimate) card.animate([{ opacity: 0.3 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
+      if (canCount && input && input.isConnected) {
+        const startText = countText(from, target, 0);
+        if (startText !== null) input.value = startText;
+      }
+    },
+    advance(step) {
+      if (done || !canCount || !input || !input.isConnected) return;
+      const text = countText(from, target, Math.min(1, step / steps));
+      if (text !== null) input.value = text;
+    },
+    finish() {
+      done = true;
+      hold?.cancel();
+      hold = null;
+      restore();
+    },
+    caret() {
+      const targetEl = input && input.isConnected ? input : card;
+      if (!targetEl.isConnected) return null;
+      const box = targetEl.getBoundingClientRect();
+      if (box.width === 0 && box.height === 0) return null;
+      return { x: box.right, y: box.top, h: Math.min(box.height, 28), within: card };
+    },
+  };
+}
+
+/**
+ * A chart card whose bars/curves draw in while the agent's cursor sweeps
+ * across the plot area under `LivePlayer`'s control.
+ */
+export function chartMotion(
+  card: Element,
+  plan: ChartPlan,
+  onShape: (shape: ChartShape) => void,
+): UnitMotion {
+  const canAnimate = typeof (card as { animate?: unknown }).animate === "function";
+  const steps = 16;
+  const durationMs = 680;
+  let hold: Animation | null = null;
+  let run: Run | null = null;
+  let share = 0;
+  let done = false;
+
+  return {
+    durationMs,
+    steps,
+    prepare() {
+      if (canAnimate) hold = card.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 600_000, fill: "forwards" });
+    },
+    start() {
+      hold?.cancel();
+      hold = null;
+      if (canAnimate) card.animate([{ opacity: 0.3 }, { opacity: 1 }], { duration: 220, easing: "ease-out" });
+      run = new Run();
+      moveChart(run, card, plan, durationMs - 40, onShape);
+    },
+    advance(step) {
+      if (done) return;
+      share = Math.min(1, Math.max(0, step / steps));
+    },
+    finish() {
+      done = true;
+      share = 1;
+      hold?.cancel();
+      hold = null;
+      run?.finish();
+      run = null;
+    },
+    caret() {
+      if (!card.isConnected) return null;
+      const plot = card.querySelector("svg.recharts-surface") ?? card;
+      const box = plot.getBoundingClientRect();
+      if (box.width === 0 && box.height === 0) return null;
+      const x = box.left + box.width * (0.08 + 0.84 * share);
+      const y = box.top + box.height * 0.52;
+      return { x, y, h: 0, within: card };
+    },
+  };
 }
