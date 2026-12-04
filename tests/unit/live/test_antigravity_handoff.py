@@ -891,3 +891,39 @@ async def test_a_call_that_ended_before_the_line_opened_still_leaves_nothing_beh
     assert states == ["unavailable"]
     assert cleaned == [("agy", CALL)]
     assert len(records) == 1
+
+
+async def test_what_the_client_draws_of_the_conversation_is_passed_on():
+    """The client gives its record only at the end; its screen shows both sides
+    while they are said (rows as the real client draws them, December 2026)."""
+    fake = FakePtyManager()
+    states: list[str] = []
+    drawn: list[tuple[str, str, str]] = []
+
+    async def words(*seen: str) -> None:
+        drawn.append(seen)
+
+    task = await open_line(fake, states, words=words)
+    screen = (
+        "\x1b[2J\x1b[1;1H"
+        "> Setup for this live voice call\r\n"
+        "  Hallo, ich bin Nova.\r\n"
+        "  ⎿  🎤 Started voice chat · 3:51PM\r\n"
+        "     Talk to the agent; typed prompts still work.\r\n"
+        + "─" * 60 + "\r\n"
+        "> Erzähl mir in drei Sätzen etwas über Berlin.\r\n"
+        "  Berlin ist die Hauptstadt\r\n"
+        "  von Deutschland.\r\n"
+        "⣾  Thinking about the census\r\n"
+        "└ Tip: Use /diff to view changes.\r\n"
+        + "─" * 118 + "\r\n"
+        ">\r\n"
+        + "─" * 118 + "\r\n"
+    ) + row("speaking", "00:23")
+    await fake.emit(TID, screen)
+    await wait_for(lambda: drawn and drawn[-1][2])
+    assert drawn[-1] == (
+        "", "Erzähl mir in drei Sätzen etwas über Berlin.",
+        "Berlin ist die Hauptstadt von Deutschland.",
+    )
+    await hang_up(task)

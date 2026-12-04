@@ -238,6 +238,7 @@ async def test_a_client_with_its_own_devices_is_muted_and_set_by_typing(monkeypa
         volume: Any = None,
         audio: Any = None,
         record: Any = None,
+        words: Any = None,
     ) -> None:
         assert harness is not None
         assert call == CallOptions(voice="Cleo", thinking_model="gemini-4-neon-high")
@@ -693,7 +694,7 @@ def _said() -> tuple[Any, ...]:
 async def test_what_was_said_is_filed_before_the_call_is_over(monkeypatch, no_bridge):
     """The chat's recap said that no conversation was recorded, after every call:
     the client keeps the words to itself until its voice chat stops."""
-    from dodaios.core.events import VoiceTurnCompleted, VoiceTurnStarted
+    from dodaios.core.events import VoiceTranscriptUpdated, VoiceTurnCompleted, VoiceTurnStarted
     from dodaios.speech import pipeline as pl
 
     cfg = config("subscription")
@@ -721,9 +722,15 @@ async def test_what_was_said_is_filed_before_the_call_is_over(monkeypatch, no_br
 
     assert await asyncio.wait_for(task, 2) == pl.HANGUP_HOTKEY
     # Filed before the call returned: turns that come after its end are filed nowhere.
+    captions = [event for event in pipe.published if isinstance(event, VoiceTranscriptUpdated)]
+    pipe.published = [event for event in pipe.published if event not in captions]
     kinds = [type(event) for event in pipe.published]
     assert kinds == [VoiceTurnStarted, VoiceTurnCompleted, VoiceTurnStarted, VoiceTurnCompleted]
     first, second = pipe.published[1], pipe.published[3]
+    # The call's captions end as exactly what the client wrote down.
+    assert [(c.role, c.text) for c in captions][:2] == [
+        ("user", first.user_text), ("assistant", first.jarvis_text),
+    ]
     assert (first.user_text, first.jarvis_text) == (
         "Wie viel ist zwei plus zwei?", "Zwei plus zwei ist vier.",  # i18n-allow
     )
@@ -757,7 +764,7 @@ async def test_a_call_the_client_ended_files_its_text_without_a_second_goodbye(
     _call_with(monkeypatch, pipe, client)
 
     assert await google_subscription_call.run_subscription_call(pipe) == pl.HANGUP_HOTKEY
-    assert [event.turn_id for event in pipe.published] == [
+    assert [event.turn_id for event in pipe.published if hasattr(event, "turn_id")] == [
         "call-123-1", "call-123-1", "call-123-2", "call-123-2",
     ]
     # The session's own end sounds it and takes the surface away, as for every call.

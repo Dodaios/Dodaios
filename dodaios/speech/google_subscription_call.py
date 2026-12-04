@@ -14,6 +14,7 @@ from uuid import uuid4
 from dodaios.core.events import VoiceInputHeld, VoiceMuteChanged, VoiceSpeakerMuteChanged
 from dodaios.core.google_access import PROVIDER, call_options, client_path
 from dodaios.i18n.catalog import t
+from dodaios.speech.google_call_captions import CallCaptions
 from dodaios.speech.google_call_standby import Terms, standby
 from dodaios.speech.google_voice_tools import GoogleVoiceTools
 
@@ -255,6 +256,11 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
     stale = False
     #: What the client's status row said last, whether or not it was passed on.
     row = "listening"
+    captions = CallCaptions(pipe._publish_event, call_id)
+
+    async def words(heard: str, line: str, answer: str) -> None:
+        if ready and not pipe._hangup_event.is_set():
+            await captions.show(heard, line, answer)
 
     def record(turns: tuple[Any, ...]) -> None:
         if not said.done():
@@ -333,7 +339,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
                                    controls=media.attach, phase=phase,
                                    call=options, volume=media.started,
                                    audio=desk.server if desk is not None else None,
-                                   record=record)
+                                   record=record, words=words)
 
     async def client(executable: str) -> None:
         from dodaios.live.antigravity_handoff import run_voice_client
@@ -348,7 +354,8 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
                 try:
                     held.bind(call_id, used)
                     await run_voice_client(None, executable, report, controls=media.attach,
-                                           phase=phase, record=kept, client=held.client)
+                                           phase=phase, record=kept, client=held.client,
+                                           words=words)
                 finally:
                     await held.close()
                 if not stale:
@@ -410,7 +417,10 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
             await pipe._set_turn_state(pl.TurnTakingState.IDLE)
             sounded = asyncio.create_task(pipe._sound_disconnect())
         if ready:
-            await _file_turns(pipe, call_id, language, await _record_of(said, call), used)
+            turns = await _record_of(said, call)
+            # The chat keeps exactly what the client wrote down.
+            await captions.settle(turns)
+            await _file_turns(pipe, call_id, language, turns, used)
         if sounded is not None:
             # Played out before the session goes on to open the microphone again.
             await asyncio.gather(sounded, return_exceptions=True)

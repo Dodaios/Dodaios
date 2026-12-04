@@ -66,6 +66,9 @@ _VOLUME_SAVE_WAIT = 0.5
 #: state, or ``You: ...`` while the person talks.
 _STATUS_ROW = re.compile(r"live\s+\d+:\d+\s*·\s*(.+?)\s*·\s*f6\b", re.I)
 _STATES = frozenset({"starting", "listening", "thinking", "speaking", "stopping"})
+#: A row of the answer as the client draws it: indented by two, then words.
+#: Its own marks (tools, spinner, tips, frames, the status row) are not words.
+_ANSWER_ROW = re.compile(r"  [^\s\u2500-\u257f\u2800-\u28ff●⎿└│]")
 _TIER = re.compile(r"(?:google ai )?(?:plus|pro|ultra(?:\s*\(?\d+x\)?)?)", re.I)
 _LOOPBACK = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\]):\d{1,5}")
 _OS_ENV = frozenset(
@@ -287,6 +290,21 @@ class _Screen:
         elif word.lower() in _STATES:
             self.state, self.heard = word.lower(), ""
 
+    def exchange(self) -> tuple[str, str]:
+        """The person's last understood line and the answer to it so far, as drawn."""
+        rows = self._display.display()
+        start = 0
+        for index, row in enumerate(rows):
+            if "started voice chat" in row.lower():
+                start = index + 1
+        said, answer = "", []
+        for row in rows[start:]:
+            if row.startswith("> ") and row[2:].strip():
+                said, answer = " ".join(row[2:].split()), []
+            elif said and _ANSWER_ROW.match(row):
+                answer.append(" ".join(row.split()))
+        return said, " ".join(answer)
+
     def quiet_for(self) -> float:
         """Seconds since the thinking model's spinner last moved."""
         return time.monotonic() - self._busy_at
@@ -503,6 +521,7 @@ async def _open_call(
 
 async def _follow(
     screen: _Screen, phase: Callable[[str], Awaitable[None]] | None, voice: Any | None = None,
+    words: Callable[[str, str, str], Awaitable[None]] | None = None,
 ) -> None:
     """Pass each change of the call's state on until the call ends.
 
@@ -514,7 +533,11 @@ async def _follow(
     """
     last = ""
     was_silent = False
+    drawn: tuple[str, str, str] = ("", "", "")
     while not screen.finished.is_set():
+        if words is not None and (seen := (screen.heard, *screen.exchange())) != drawn:
+            drawn = seen
+            await words(*seen)
         now = screen.phase()
         if screen.unheard:
             # The greeting nobody hears is still being read: for the person
@@ -814,8 +837,13 @@ class VoiceClient:
         self, report: Callable[[str], Awaitable[None]], *,
         controls: Callable[[ClientControls | None], None] | None = None,
         phase: Callable[[str], Awaitable[None]] | None = None,
+        words: Callable[[str, str, str], Awaitable[None]] | None = None,
     ) -> None:
-        """Start the voice and pass the call's states on until it ends."""
+        """Start the voice and pass the call's states on until it ends.
+
+        ``words`` gets what the client draws of the conversation whenever it
+        changes: the words it hears now, the person's last line, its answer.
+        """
         if self.prepared:
             refusal = await _open_ready(self.manager, self.tid, self.screen, report)
         else:
@@ -833,7 +861,7 @@ class VoiceClient:
                 controls(self._handle)
             await report("active")
             own = self._handle is not None and self._handle.own_audio
-            await _follow(self.screen, phase, self.audio if own else None)
+            await _follow(self.screen, phase, self.audio if own else None, words)
             log.info("Google call: ended by the client (%s)", self.screen.error or "ended")
             await report(self.screen.error or "ended")
         finally:
@@ -871,6 +899,7 @@ async def run_voice_client(
     audio: Any | None = None,
     record: Callable[[tuple[Any, ...]], None] | None = None,
     client: VoiceClient | None = None,
+    words: Callable[[str, str, str], Awaitable[None]] | None = None,
 ) -> None:
     """Start voice in the very process that proves its personal subscription.
 
@@ -895,6 +924,6 @@ async def run_voice_client(
                     log.info("Google call: not started (%s)", account)
                 await report(account)
                 return
-        await client.talk(report, controls=controls, phase=phase)
+        await client.talk(report, controls=controls, phase=phase, words=words)
     finally:
         await client.close(record)
