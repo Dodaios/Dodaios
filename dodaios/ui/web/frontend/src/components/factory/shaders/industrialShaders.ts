@@ -6,6 +6,7 @@ export interface MoltenEdgeOptions {
   moltenLow?: THREE.ColorRepresentation;
   moltenHigh?: THREE.ColorRepresentation;
   emissiveBoost?: number;
+  coreHeat?: number;
   minY?: number;
   maxY?: number;
 }
@@ -60,8 +61,17 @@ varying vec3 vLocalPos;
 void main() {
   vUv = uv;
   vLocalPos = position;
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vNormalWorld = normalize(mat3(modelMatrix) * normal);
+  mat4 worldMat = modelMatrix;
+  #ifdef USE_INSTANCING
+    worldMat = modelMatrix * instanceMatrix;
+  #endif
+  vec4 wp = worldMat * vec4(position, 1.0);
+  vec3 instScale = vec3(
+    max(length(worldMat[0].xyz), 1e-4),
+    max(length(worldMat[1].xyz), 1e-4),
+    max(length(worldMat[2].xyz), 1e-4)
+  );
+  vNormalWorld = normalize(mat3(worldMat) * (normal / instScale));
   vViewDir = normalize(cameraPosition - wp.xyz);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
@@ -77,31 +87,41 @@ void main() {
 
 // 1. Molten Forged-Metal Edge Glow Shader (W01 '{' braces & W05 copper rods)
 const MOLTEN_EDGE_FRAG = /* glsl */ `
-uniform float uTime, uHeat, uEmissiveBoost, uMinY, uMaxY;
+uniform float uTime, uHeat, uEmissiveBoost, uCoreHeat, uMinY, uMaxY;
 uniform vec3 uBaseColor, uMoltenLow, uMoltenHigh;
 varying vec3 vNormalWorld, vViewDir, vLocalPos;
 varying vec2 vUv;
 ${SHARED_NOISE}
 void main() {
-  vec3 N = normalize(vNormalWorld + vec3(1e-5));
+  vec3 Ngeom = normalize(vNormalWorld + vec3(1e-5));
   vec3 V = normalize(vViewDir + vec3(1e-5));
-  vec3 L = normalize(vec3(0.35, 0.85, 0.42));
-  float pit = fbm2(vLocalPos.xy * 6.5 + vLocalPos.zy * 5.2);
-  float coolKey = max(dot(N, L), 0.0);
-  float warmUp = max(dot(N, vec3(0.0, -1.0, 0.0)), 0.0);
-  float spec = pow(max(dot(N, normalize(L + V)), 0.0), 22.0) * (0.35 + 0.35 * pit);
-  vec3 metalCore = uBaseColor * (0.28 + 0.55 * coolKey + 0.25 * pit)
-    + vec3(0.56, 0.70, 0.85) * spec * 0.42 + vec3(1.0, 0.42, 0.13) * warmUp * 0.24;
+  vec3 L = normalize(vec3(0.32, 0.88, 0.38));
 
-  // Fresnel rim + edge-height molten gradient cooling smoothly via uHeat (0..1)
-  float fresnel = pow(max(0.0, 1.0 - abs(dot(N, V))), 2.15);
-  float heightGrad = 1.0 - smoothstep(uMinY, uMaxY, vLocalPos.y);
-  float edgeGlow = clamp(fresnel * 0.82 + heightGrad * 0.62 + (pit - 0.5) * 0.22, 0.0, 1.0);
-  float pulse = 0.94 + 0.06 * sin(uTime * 1.9 + pit * 5.0);
-  float heatMask = smoothstep(0.18, 0.96, edgeGlow) * clamp(uHeat, 0.0, 1.0);
+  // Dark sand-cast pitted iron flat face relief (coarse slag pits + fine forge grain)
+  float pitCoarse = fbm2(vLocalPos.xy * 7.5 + vLocalPos.zy * 6.2);
+  float pitFine = vNoise(vLocalPos.xy * 28.0 + vLocalPos.zy * 24.0);
+  float grain = pitCoarse * 0.62 + pitFine * 0.38;
+  vec3 Npit = normalize(Ngeom + vec3(pitFine - 0.5, pitCoarse - 0.5, (pitFine - pitCoarse) * 0.7) * 0.24);
 
-  vec3 moltenCol = mix(uMoltenLow, uMoltenHigh, smoothstep(0.32, 0.92, heatMask));
-  vec3 emissive = moltenCol * pow(max(heatMask, 0.0), 1.25) * uEmissiveBoost * pulse;
+  float coolKey = max(dot(Npit, L), 0.0);
+  float warmUp = max(dot(Npit, vec3(0.0, -1.0, 0.0)), 0.0);
+  float spec = pow(max(dot(Npit, normalize(L + V)), 0.0), 24.0) * (0.28 + 0.58 * grain);
+  float pitShade = 0.58 + 0.64 * grain;
+  vec3 metalCore = uBaseColor * pitShade * (0.56 + 1.08 * coolKey)
+    + vec3(0.20, 0.24, 0.30) * spec * 0.54
+    + vec3(0.42, 0.14, 0.03) * warmUp * 0.18;
+
+  // Strictly grazing beveled outer edges + hottest lower dripping tip glow molten orange-gold
+  float fresnel = pow(max(0.0, 1.0 - abs(dot(Ngeom, V))), 2.2);
+  float rimMask = smoothstep(0.24, 0.78, fresnel);
+  float yNorm = clamp((vLocalPos.y - uMinY) / max(uMaxY - uMinY, 1e-4), 0.0, 1.0);
+  float lowerTip = pow(1.0 - smoothstep(0.0, 0.20, yNorm), 1.75);
+  float edgeGlow = clamp(rimMask * (0.86 + 0.32 * (1.0 - yNorm)) + lowerTip * 0.96 + uCoreHeat, 0.0, 1.0);
+  float pulse = 0.95 + 0.05 * sin(uTime * 1.9 + pitCoarse * 5.0);
+  float heatMask = smoothstep(0.18, 0.94, edgeGlow) * clamp(uHeat, 0.0, 1.0);
+
+  vec3 moltenCol = mix(uMoltenLow, uMoltenHigh, smoothstep(0.26, 0.86, heatMask));
+  vec3 emissive = moltenCol * pow(max(heatMask, 0.0), 1.2) * uEmissiveBoost * pulse;
   gl_FragColor = vec4(metalCore + emissive, 1.0);
 }
 `;
@@ -265,20 +285,44 @@ ${SHARED_NOISE}
 void main() {
   vec3 N = normalize(vNormalWorld + vec3(1e-5));
   vec3 V = normalize(vViewDir + vec3(1e-5));
-  float flutes = 0.5 + 0.5 * sin(vUv.x * 28.0 + vLocalPos.z * 6.0);
-  float bubble = vNoise(vec2(vUv.x * 16.0, vUv.y * 24.0 - uTime * 0.18));
-  vec3 col = mix(uDeepColor, uBodyColor, 0.35 + 0.55 * smoothstep(0.0, 1.0, vUv.y));
-  col += uRimColor * (flutes * 0.12 + smoothstep(0.78, 0.96, bubble) * 0.14);
+  float hNorm = clamp(vLocalPos.y + 0.5, 0.0, 1.0);
+  float sideMask = 1.0 - smoothstep(0.60, 0.90, abs(N.y));
+  float topMask = smoothstep(0.65, 0.95, N.y);
 
-  // Crisp Fresnel rim highlight + overhead bevel specular
-  float fresnel = pow(max(0.0, 1.0 - abs(dot(N, V))), 2.5);
-  float spec = pow(max(dot(N, normalize(normalize(vec3(0.4, 0.88, 0.35)) + V)), 0.0), 42.0);
-  col += uRimColor * (fresnel * 0.85 * uGlowStrength + spec * 0.65);
+  // Deep translucent blown-emerald core with subtle vertical depth attenuation
+  vec3 col = mix(uDeepColor, uBodyColor, 0.20 + 0.38 * smoothstep(0.08, 0.92, hNorm));
 
-  // Warm bottom reflection from iron sled & molten crucibles + top crown sheen
-  float baseReflect = smoothstep(0.28, 0.0, vUv.y) * (0.45 + 0.55 * fresnel);
-  col = mix(col, uSledReflectColor, baseReflect * 0.52) + uRimColor * smoothstep(0.88, 1.0, vUv.y) * 0.28;
-  gl_FragColor = vec4(col, clamp(uOpacity + fresnel * 0.28 + spec * 0.20, 0.32, 0.94));
+  // Sharp vertical internal glass flute refraction highlights + fine trapped air bubbles
+  float viewShift = dot(V, vec3(0.75, 0.0, -0.66));
+  float fluteA = pow(0.5 + 0.5 * sin(vUv.x * 25.1327 + viewShift * 4.2 + vLocalPos.z * 5.0), 5.5);
+  float fluteB = pow(0.5 + 0.5 * sin(vUv.x * 43.9822 - viewShift * 3.1 + 1.4), 7.0);
+  float bubble = smoothstep(0.82, 0.97, vNoise(vec2(vUv.x * 18.0, hNorm * 22.0 - uTime * 0.12)));
+  col += uRimColor * sideMask * (fluteA * 0.36 + fluteB * 0.22 + bubble * 0.16);
+
+  // Intense crystalline aqua Fresnel rim + sharp prism corner bevel edges
+  float fresnel = pow(max(0.0, 1.0 - abs(dot(N, V))), 2.25);
+  float edgeU = smoothstep(0.37, 0.495, abs(vUv.x - 0.5));
+  float topLip = smoothstep(0.91, 0.995, hNorm);
+  float cornerRim = clamp(edgeU * sideMask * 0.74 + topLip * 0.64, 0.0, 1.0);
+  col += uRimColor * (fresnel * 1.08 + cornerRim * 0.70) * uGlowStrength;
+
+  // Bright glazed top cap specular highlight
+  vec3 Lkey = normalize(vec3(0.35, 0.90, 0.32));
+  float spec = pow(max(dot(N, normalize(Lkey + V)), 0.0), 52.0);
+  float topGlaze = topMask * (0.36 + 0.64 * pow(max(dot(N, normalize(vec3(0.25, 0.85, 0.45) + V)), 0.0), 14.0));
+  col += mix(uRimColor, vec3(0.92, 1.0, 0.99), 0.55) * (spec * 1.15 + topGlaze * 0.62);
+
+  // Warm molten-amber reflection tint near the iron sled base (hNorm < 0.25)
+  float baseReflect = smoothstep(0.25, 0.0, hNorm);
+  col = mix(col, uSledReflectColor * 0.88, baseReflect * (0.38 + 0.36 * fresnel));
+  col += uSledReflectColor * baseReflect * sideMask * 0.24;
+
+  float alpha = clamp(
+    uOpacity * (0.64 + 0.24 * hNorm) + fresnel * 0.32 + cornerRim * 0.24 + spec * 0.26 + topMask * 0.16,
+    0.42,
+    0.95
+  );
+  gl_FragColor = vec4(col, alpha);
 }
 `;
 
@@ -292,12 +336,13 @@ export function createMoltenEdgeMaterial(options: MoltenEdgeOptions = {}): THREE
     uniforms: {
       uTime: { value: 0 },
       uHeat: { value: options.heat ?? 0.9 },
-      uEmissiveBoost: { value: options.emissiveBoost ?? 2.4 },
+      uEmissiveBoost: { value: options.emissiveBoost ?? 1.75 },
+      uCoreHeat: { value: options.coreHeat ?? 0.0 },
       uMinY: { value: options.minY ?? -0.8 },
       uMaxY: { value: options.maxY ?? 1.4 },
-      uBaseColor: { value: new THREE.Color(options.baseColor ?? '#2a2e35') },
+      uBaseColor: { value: new THREE.Color(options.baseColor ?? '#242326') },
       uMoltenLow: { value: new THREE.Color(options.moltenLow ?? '#ff5a0e') },
-      uMoltenHigh: { value: new THREE.Color(options.moltenHigh ?? '#ffbe38') },
+      uMoltenHigh: { value: new THREE.Color(options.moltenHigh ?? '#ffc83a') },
     },
     vertexShader: WORLD_POS_VERT,
     fragmentShader: MOLTEN_EDGE_FRAG,
@@ -363,11 +408,11 @@ export function createGlassChartShaderMaterial(
     uniforms: {
       uTime: { value: 0 },
       uOpacity: { value: options.opacity ?? 0.62 },
-      uGlowStrength: { value: options.glowStrength ?? 1.12 },
-      uDeepColor: { value: new THREE.Color(options.deepColor ?? '#0d6a64') },
-      uBodyColor: { value: new THREE.Color(options.bodyColor ?? '#24ccb9') },
-      uRimColor: { value: new THREE.Color(options.rimColor ?? '#86fff2') },
-      uSledReflectColor: { value: new THREE.Color(options.sledReflectColor ?? '#e5862e') },
+      uGlowStrength: { value: options.glowStrength ?? 1.15 },
+      uDeepColor: { value: new THREE.Color(options.deepColor ?? '#094542') },
+      uBodyColor: { value: new THREE.Color(options.bodyColor ?? '#127a74') },
+      uRimColor: { value: new THREE.Color(options.rimColor ?? '#5efff4') },
+      uSledReflectColor: { value: new THREE.Color(options.sledReflectColor ?? '#e87f24') },
     },
     vertexShader: WORLD_POS_VERT,
     fragmentShader: GLASS_CHART_FRAG,

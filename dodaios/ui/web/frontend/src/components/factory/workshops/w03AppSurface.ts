@@ -1,6 +1,6 @@
 import {
   BoxGeometry, CanvasTexture, Color, CylinderGeometry, Group, InstancedMesh, LinearFilter,
-  LinearMipmapLinearFilter, Matrix4, Mesh, MeshStandardMaterial, Object3D,
+  LinearMipmapLinearFilter, Matrix4, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Object3D,
   PlaneGeometry, Quaternion, SRGBColorSpace, Vector3,
 } from "three";
 
@@ -74,106 +74,249 @@ function clipText(ctx: CanvasRenderingContext2D, text: string, maxW: number): st
   return `${cut}...`;
 }
 
-/** Paint a luminous fjord-landscape + live App UI header onto the tablet screen canvas. */
+/** Paint a vivid mountain-fjord coastal landscape with recessed metallic bezel + subtle live UI badge. */
 function paintViewportCanvas(canvas: HTMLCanvasElement, data: ScreenBinding): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const { width: w, height: h } = canvas;
   const phase = (data.seed % 997) / 997;
 
-  // 1. Vibrant cerulean-to-turquoise sky gradient echoing 03-App-Oberflaeche.png
-  const sky = ctx.createLinearGradient(0, 0, 0, h * 0.68);
-  sky.addColorStop(0, "#0b5c78");
-  sky.addColorStop(0.45, "#1fa3ab");
-  sky.addColorStop(1, "#a7ece2");
-  ctx.fillStyle = sky;
+  // 1. Crisp recessed metallic bezel frame around the entire display viewport
+  const bezelGrad = ctx.createLinearGradient(0, 0, w, h);
+  bezelGrad.addColorStop(0, "#5b646e");
+  bezelGrad.addColorStop(0.35, "#323840");
+  bezelGrad.addColorStop(0.7, "#1f242a");
+  bezelGrad.addColorStop(1, "#484f58");
+  ctx.fillStyle = bezelGrad;
   ctx.fillRect(0, 0, w, h);
 
-  // 2. Warm sunlit cumulus clouds positioned deterministically by order seed
-  for (let i = 0; i < 6; i += 1) {
-    const cx = w * (0.14 + ((i * 0.17 + phase * 0.4) % 0.78));
-    const cy = h * (0.24 + (i % 3) * 0.08);
-    const rx = w * (0.075 + (i % 2) * 0.035);
-    const ry = h * (0.036 + (i % 3) * 0.012);
-    const grad = ctx.createRadialGradient(cx, cy - ry * 0.25, ry * 0.2, cx, cy, rx);
-    grad.addColorStop(0, "rgba(255, 248, 224, 0.92)");
-    grad.addColorStop(0.6, "rgba(210, 240, 236, 0.55)");
-    grad.addColorStop(1, "rgba(210, 240, 236, 0.0)");
-    ctx.fillStyle = grad;
+  ctx.strokeStyle = "#9fb0be";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
+  ctx.strokeStyle = "#0e1116";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(12, 12, w - 24, h - 24);
+
+  const pad = 16;
+  const ix = pad;
+  const iy = pad;
+  const iw = w - pad * 2;
+  const ih = h - pad * 2;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(ix, iy, iw, ih);
+  ctx.clip();
+
+  // 2. Sunlit cerulean coastal sky gradient + warm golden alpine pass glow
+  const sky = ctx.createLinearGradient(0, iy, 0, iy + ih * 0.64);
+  sky.addColorStop(0, "#0b4c8a");
+  sky.addColorStop(0.38, "#1b7fc6");
+  sky.addColorStop(0.74, "#6fd0e0");
+  sky.addColorStop(1, "#eaf5e2");
+  ctx.fillStyle = sky;
+  ctx.fillRect(ix, iy, iw, ih);
+
+  const sunX = ix + iw * (0.48 + (phase - 0.5) * 0.06);
+  const sunY = iy + ih * 0.49;
+  const sunGlow = ctx.createRadialGradient(sunX, sunY, ih * 0.03, sunX, sunY, iw * 0.36);
+  sunGlow.addColorStop(0, "rgba(255, 249, 218, 0.94)");
+  sunGlow.addColorStop(0.38, "rgba(218, 246, 238, 0.52)");
+  sunGlow.addColorStop(1, "rgba(180, 234, 240, 0.0)");
+  ctx.fillStyle = sunGlow;
+  ctx.fillRect(ix, iy, iw, ih * 0.72);
+
+  // 3. Glowing layered cumulus clouds across sunlit cerulean sky
+  const cloudSeeds: readonly [number, number, number, number][] = [
+    [0.16, 0.22, 0.12, 0.055],
+    [0.25, 0.27, 0.09, 0.042],
+    [0.42, 0.18, 0.11, 0.048],
+    [0.64, 0.21, 0.14, 0.058],
+    [0.75, 0.26, 0.10, 0.044],
+    [0.86, 0.19, 0.09, 0.040],
+  ];
+  for (let i = 0; i < cloudSeeds.length; i += 1) {
+    const [u, v, ru, rv] = cloudSeeds[i];
+    const cx = ix + iw * ((u + phase * 0.09) % 0.94 + 0.03);
+    const cy = iy + ih * v;
+    const rx = iw * ru;
+    const ry = ih * rv;
+    const shadeGrad = ctx.createRadialGradient(cx, cy + ry * 0.35, ry * 0.1, cx, cy + ry * 0.2, rx);
+    shadeGrad.addColorStop(0, "rgba(74, 134, 182, 0.46)");
+    shadeGrad.addColorStop(1, "rgba(74, 134, 182, 0.0)");
+    ctx.fillStyle = shadeGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + ry * 0.28, rx * 0.95, ry * 0.78, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const puffGrad = ctx.createRadialGradient(cx - rx * 0.12, cy - ry * 0.32, ry * 0.12, cx, cy, rx);
+    puffGrad.addColorStop(0, "rgba(255, 251, 236, 0.96)");
+    puffGrad.addColorStop(0.55, "rgba(232, 246, 250, 0.72)");
+    puffGrad.addColorStop(1, "rgba(220, 244, 248, 0.0)");
+    ctx.fillStyle = puffGrad;
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 3. Distant turquoise mountain ridge + foreground fjord crags
-  const horizonY = h * 0.62;
-  ctx.fillStyle = "#1d7a78";
-  ctx.beginPath();
-  ctx.moveTo(0, horizonY);
-  for (let i = 0; i <= 16; i += 1) {
-    const u = i / 16;
-    const ridge = Math.abs(Math.sin(u * 5.2 + phase * 6.28)) * h * 0.14 + Math.sin(u * 13 + 1.1) * h * 0.035;
-    ctx.lineTo(u * w, horizonY - ridge - h * 0.03);
-  }
-  ctx.lineTo(w, horizonY);
-  ctx.closePath();
-  ctx.fill();
-
-  const drawPeak = (pts: ReadonlyArray<readonly [number, number]>, fill: string): void => {
+  // 4. Distant misty blue-teal alpine silhouettes in central fjord gap
+  const horizonY = iy + ih * 0.56;
+  const drawPoly = (pts: ReadonlyArray<readonly [number, number]>, fill: string | CanvasGradient): void => {
     ctx.fillStyle = fill;
     ctx.beginPath();
-    ctx.moveTo(pts[0][0] * w, pts[0][1] * h);
-    for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i][0] * w, pts[i][1] * h);
+    ctx.moveTo(ix + pts[0][0] * iw, iy + pts[0][1] * ih);
+    for (let i = 1; i < pts.length; i += 1) ctx.lineTo(ix + pts[i][0] * iw, iy + pts[i][1] * ih);
     ctx.closePath();
     ctx.fill();
   };
-  drawPeak([[0, 0.66], [0.06, 0.36], [0.16, 0.45], [0.24, 0.30], [0.34, 0.54], [0.43, 0.66]], "#154f4b");
-  drawPeak([[0.06, 0.36], [0.12, 0.44], [0.24, 0.30], [0.29, 0.48], [0.17, 0.58]], "#2c7f69");
-  drawPeak([[0.58, 0.66], [0.68, 0.46], [0.76, 0.24], [0.85, 0.38], [0.93, 0.28], [1.0, 0.48], [1.0, 0.66]], "#124744");
-  drawPeak([[0.76, 0.24], [0.81, 0.36], [0.93, 0.28], [0.96, 0.48], [0.78, 0.56]], "#32866b");
 
-  // 4. Reflective emerald-teal fjord water with sunlit ripples
-  const water = ctx.createLinearGradient(0, horizonY, 0, h);
-  water.addColorStop(0, "#7de2d8");
-  water.addColorStop(0.45, "#1f8e8c");
-  water.addColorStop(1, "#0d474c");
-  ctx.fillStyle = water;
-  ctx.fillRect(0, horizonY, w, h - horizonY);
+  drawPoly(
+    [[0.26, 0.58], [0.36, 0.40], [0.43, 0.47], [0.51, 0.36], [0.59, 0.48], [0.68, 0.39], [0.76, 0.58]],
+    "#3f8b9c",
+  );
+  drawPoly(
+    [[0.30, 0.58], [0.40, 0.44], [0.48, 0.51], [0.56, 0.42], [0.65, 0.50], [0.72, 0.58]],
+    "#2a6c7b",
+  );
 
-  ctx.fillStyle = "rgba(235, 255, 248, 0.32)";
-  for (let r = 0; r < 10; r += 1) {
-    const ry = horizonY + 8 + r * ((h - horizonY - 14) / 10);
-    const rw = w * (0.34 - r * 0.018);
-    ctx.fillRect(w * 0.5 - rw * 0.5 + Math.sin(r * 1.9 + phase * 6) * 24, ry, rw, 2.5);
+  // 5. Winding turquoise-emerald fjord river valley base (craggy shores carve over it below)
+  const riverGrad = ctx.createLinearGradient(0, horizonY, 0, iy + ih);
+  riverGrad.addColorStop(0, "#9df5ea");
+  riverGrad.addColorStop(0.24, "#24c6b8");
+  riverGrad.addColorStop(0.62, "#118786");
+  riverGrad.addColorStop(1, "#094b54");
+  ctx.fillStyle = riverGrad;
+  ctx.fillRect(ix, horizonY, iw, iy + ih - horizonY);
+
+  // 6. Craggy green-slate coastal mountains flanking left & right framing the winding river
+  // Left craggy mountain massif + sunlit emerald slopes & slate ridge highlights
+  drawPoly(
+    [[0, 1.0], [0, 0.34], [0.06, 0.25], [0.13, 0.36], [0.21, 0.22], [0.30, 0.40], [0.38, 0.52],
+      [0.44, 0.59], [0.35, 0.68], [0.26, 0.78], [0.22, 0.90], [0.16, 1.0]],
+    "#153a3b",
+  );
+  drawPoly(
+    [[0.06, 0.25], [0.13, 0.36], [0.21, 0.22], [0.28, 0.44], [0.36, 0.57], [0.24, 0.65], [0.12, 0.52]],
+    "#2a6b54",
+  );
+  drawPoly(
+    [[0.21, 0.22], [0.25, 0.33], [0.30, 0.40], [0.38, 0.52], [0.43, 0.59], [0.33, 0.57], [0.24, 0.42]],
+    "#479268",
+  );
+  drawPoly(
+    [[0.06, 0.25], [0.09, 0.34], [0.13, 0.36], [0.11, 0.44], [0.03, 0.40]],
+    "#7ca398",
+  );
+  drawPoly(
+    [[0.21, 0.22], [0.24, 0.32], [0.28, 0.37], [0.22, 0.35]],
+    "#a8ccc0",
+  );
+  // Left foreground wooded headland jutting toward river bend
+  drawPoly(
+    [[0, 0.64], [0.14, 0.62], [0.28, 0.72], [0.33, 0.77], [0.22, 0.87], [0.14, 1.0], [0, 1.0]],
+    "#19473d",
+  );
+  drawPoly(
+    [[0.04, 0.65], [0.16, 0.66], [0.28, 0.73], [0.18, 0.78], [0.06, 0.74]],
+    "#3a7f56",
+  );
+
+  // Right dramatic craggy fjord peak + emerald alpine meadows + rocky shoreline
+  drawPoly(
+    [[1.0, 1.0], [0.84, 1.0], [0.78, 0.88], [0.72, 0.76], [0.60, 0.65], [0.55, 0.58],
+      [0.64, 0.46], [0.72, 0.28], [0.79, 0.18], [0.86, 0.32], [0.93, 0.22], [1.0, 0.38]],
+    "#133538",
+  );
+  drawPoly(
+    [[0.79, 0.18], [0.72, 0.28], [0.64, 0.46], [0.56, 0.58], [0.68, 0.62], [0.80, 0.48], [0.86, 0.32]],
+    "#286652",
+  );
+  drawPoly(
+    [[0.79, 0.18], [0.75, 0.34], [0.67, 0.49], [0.58, 0.58], [0.64, 0.56], [0.74, 0.44]],
+    "#4f9970",
+  );
+  drawPoly(
+    [[0.79, 0.18], [0.76, 0.29], [0.81, 0.33], [0.83, 0.25]],
+    "#b0d4c8",
+  );
+  drawPoly(
+    [[0.93, 0.22], [0.89, 0.35], [0.95, 0.37], [0.98, 0.30]],
+    "#82a99e",
+  );
+  // Right foreground promontory sculpting the sinuous river channel
+  drawPoly(
+    [[1.0, 0.64], [0.86, 0.66], [0.70, 0.74], [0.66, 0.80], [0.76, 0.90], [0.86, 1.0], [1.0, 1.0]],
+    "#17443c",
+  );
+  drawPoly(
+    [[0.96, 0.66], [0.84, 0.69], [0.71, 0.75], [0.79, 0.82], [0.92, 0.76]],
+    "#3d845a",
+  );
+
+  // 7. Sunlit winding turquoise river shimmer & coastal reflection ripples
+  ctx.strokeStyle = "rgba(198, 255, 248, 0.52)";
+  ctx.lineWidth = 2.6;
+  for (let r = 0; r < 14; r += 1) {
+    const t = r / 13;
+    const ry = horizonY + 8 + t * (iy + ih - horizonY - 16);
+    const bendX = ix + iw * (0.49 + Math.sin(t * 3.9 + 0.4) * 0.065);
+    const halfSpan = iw * (0.045 + t * 0.145) * (0.75 + 0.25 * Math.sin(r * 2.3 + phase * 6));
+    ctx.strokeStyle = t < 0.35 ? "rgba(248, 255, 240, 0.64)" : "rgba(150, 250, 240, 0.36)";
+    ctx.beginPath();
+    ctx.moveTo(bendX - halfSpan, ry);
+    ctx.lineTo(bendX + halfSpan, ry);
+    ctx.stroke();
   }
 
-  // 5. Crisp App UI HUD top chrome & bottom status strip bound to active order
-  ctx.fillStyle = "rgba(8, 26, 32, 0.72)";
-  ctx.fillRect(0, 0, w, 54);
-  ctx.fillStyle = data.active ? "#36c6bb" : "#c89644";
-  ctx.fillRect(0, 52, w, 3);
+  // Diagonal subtle cover-glass optical sheen sweep across the fjord landscape
+  const glassSheen = ctx.createLinearGradient(ix, iy, ix + iw * 0.75, iy + ih);
+  glassSheen.addColorStop(0, "rgba(225, 250, 255, 0.14)");
+  glassSheen.addColorStop(0.32, "rgba(225, 250, 255, 0.0)");
+  glassSheen.addColorStop(0.68, "rgba(255, 255, 255, 0.06)");
+  glassSheen.addColorStop(1, "rgba(0, 0, 0, 0.0)");
+  ctx.fillStyle = glassSheen;
+  ctx.fillRect(ix, iy, iw, ih);
 
+  // Deep recessed bezel shadow cast onto the top & left inner edges of the landscape
+  const topShadow = ctx.createLinearGradient(0, iy, 0, iy + 20);
+  topShadow.addColorStop(0, "rgba(4, 10, 14, 0.68)");
+  topShadow.addColorStop(1, "rgba(4, 10, 14, 0.0)");
+  ctx.fillStyle = topShadow;
+  ctx.fillRect(ix, iy, iw, 20);
+
+  const leftShadow = ctx.createLinearGradient(ix, 0, ix + 18, 0);
+  leftShadow.addColorStop(0, "rgba(4, 10, 14, 0.56)");
+  leftShadow.addColorStop(1, "rgba(4, 10, 14, 0.0)");
+  ctx.fillStyle = leftShadow;
+  ctx.fillRect(ix, iy, 18, ih);
+
+  // 8. Sleek unobtrusive translucent glass UI micro-badges bound to active order (>88% landscape unobstructed)
   ctx.textBaseline = "middle";
-  ctx.font = `700 22px ${MONO}`;
+  ctx.font = `700 18px ${MONO}`;
+  const codeLabel = data.code ? `#${data.code}` : "W03";
+  ctx.font = `600 17px ${SANS}`;
+  const titleStr = clipText(ctx, data.title, 260);
+  const pillW = Math.min(iw * 0.44, 86 + ctx.measureText(titleStr).width + 24);
+  ctx.fillStyle = "rgba(8, 24, 30, 0.56)";
+  ctx.fillRect(ix + 10, iy + 10, pillW, 30);
+  ctx.fillStyle = data.active ? "#48e5d8" : "#d8a448";
+  ctx.fillRect(ix + 10, iy + 10, 4, 30);
+  ctx.font = `700 17px ${MONO}`;
   ctx.fillStyle = "#ffcf5c";
-  const codeLabel = data.code ? `#${data.code}` : "W03-UI";
-  ctx.fillText(codeLabel, 18, 27);
-
-  ctx.font = `600 21px ${SANS}`;
+  ctx.fillText(codeLabel, ix + 20, iy + 25);
+  ctx.font = `600 16px ${SANS}`;
   ctx.fillStyle = "#eefaf8";
-  const codeW = ctx.measureText(codeLabel).width;
-  ctx.fillText(clipText(ctx, data.title, w - codeW - 220), 32 + codeW, 27);
+  ctx.fillText(titleStr, ix + 28 + ctx.measureText(codeLabel).width + 10, iy + 25);
 
-  ctx.font = `600 18px ${MONO}`;
-  ctx.fillStyle = "#86fff2";
-  const badge = clipText(ctx, data.fileName, 175);
-  ctx.fillText(badge, w - 18 - ctx.measureText(badge).width, 27);
+  ctx.font = `600 15px ${MONO}`;
+  const rightTag = clipText(ctx, `${data.fileName} · ${data.status}`, iw * 0.46);
+  const rightW = ctx.measureText(rightTag).width + 22;
+  ctx.fillStyle = "rgba(8, 24, 30, 0.56)";
+  ctx.fillRect(ix + iw - rightW - 10, iy + ih - 36, rightW, 26);
+  ctx.fillStyle = data.active ? "#84fff4" : "#f1dcb4";
+  ctx.fillText(rightTag, ix + iw - rightW + 1, iy + ih - 23);
 
-  ctx.fillStyle = "rgba(8, 26, 32, 0.68)";
-  ctx.fillRect(0, h - 40, w, 40);
-  ctx.font = `600 17px ${MONO}`;
-  ctx.fillStyle = data.active ? "#74e39b" : "#f1dcb4";
-  ctx.fillText(clipText(ctx, data.status, w - 36), 18, h - 20);
+  ctx.restore();
 }
 
 function createViewportTexture(initial: ScreenBinding): {
@@ -182,8 +325,8 @@ function createViewportTexture(initial: ScreenBinding): {
 } {
   if (typeof document === "undefined") return { canvas: null, texture: null };
   const canvas = document.createElement("canvas");
-  canvas.width = 768;
-  canvas.height = 320;
+  canvas.width = 1024;
+  canvas.height = 428;
   paintViewportCanvas(canvas, initial);
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
@@ -274,12 +417,51 @@ export function buildW03AppSurface(kit: GlbKit, site: WorkshopSite, detail: 0 | 
     color: "#ffffff",
     emissive: new Color("#ffffff"),
     emissiveMap: screenTex,
-    emissiveIntensity: 0.35,
-    roughness: 0.28,
-    metalness: 0.05,
+    emissiveIntensity: 0.66,
+    roughness: 0.14,
+    metalness: 0.04,
     toneMapped: true,
   }));
   const screenGeo = keepGeo(new PlaneGeometry(SCREEN_W, SCREEN_H));
+
+  // Crystal-clear glossy optical cover glass & crisp beveled specular rim
+  const gantryCoverGlassMat = keepMat(new MeshPhysicalMaterial({
+    color: "#36505e",
+    transparent: true,
+    opacity: 0.16,
+    roughness: 0.05,
+    metalness: 0.14,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    reflectivity: 1.0,
+    envMapIntensity: 1.9,
+    depthWrite: false,
+  }));
+  const chassisGlassMat = keepMat(new MeshPhysicalMaterial({
+    color: "#385260",
+    transparent: true,
+    opacity: 0.12,
+    roughness: 0.05,
+    metalness: 0.12,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    reflectivity: 1.0,
+    envMapIntensity: 1.65,
+    depthWrite: false,
+  }));
+  const glassSpecularRimMat = keepMat(new MeshPhysicalMaterial({
+    color: "#ccefff",
+    emissive: new Color("#84d4eb"),
+    emissiveIntensity: 0.28,
+    transparent: true,
+    opacity: 0.44,
+    roughness: 0.04,
+    metalness: 0.65,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.02,
+    envMapIntensity: 2.1,
+    depthWrite: false,
+  }));
 
   // 4. Hero center rail sled carrying w03_app_chassis + dynamic viewport screen
   const heroSled = kit.clone("rail_sled");
@@ -296,30 +478,23 @@ export function buildW03AppSurface(kit: GlbKit, site: WorkshopSite, detail: 0 | 
   heroSled.add(heroChassis);
 
   const amberMats: MeshStandardMaterial[] = [];
-  const tuneChassisMaterials = (root: Object3D): void => {
+  const tuneChassisMaterials = (root: Object3D, isSuctionGantry = false): void => {
     root.traverse((node) => {
       if (!(node instanceof Mesh) || !(node.material instanceof MeshStandardMaterial)) return;
       const lower = `${node.name} ${node.material.name}`.toLowerCase();
       if (lower.includes("amber_glow")) {
         const cloned = keepMat(node.material.clone());
         cloned.emissive.set("#ff8c18");
-        cloned.emissiveIntensity = 1.2;
+        cloned.emissiveIntensity = 1.25;
         node.material = cloned;
         amberMats.push(cloned);
       } else if (lower.includes("glass") || lower.includes("cover")) {
-        const cloned = keepMat(node.material.clone());
-        cloned.transparent = true;
-        cloned.opacity = 0.24;
-        cloned.roughness = 0.08;
-        cloned.metalness = 0.04;
-        cloned.depthWrite = false;
-        cloned.emissiveIntensity = 0;
-        node.material = cloned;
-        node.renderOrder = 6;
+        node.material = isSuctionGantry ? gantryCoverGlassMat : chassisGlassMat;
+        node.renderOrder = isSuctionGantry ? 7 : 6;
       }
     });
   };
-  tuneChassisMaterials(heroChassis);
+  tuneChassisMaterials(heroChassis, false);
 
   const heroScreen = new Mesh(screenGeo, screenMat);
   heroScreen.name = "w03_hero_viewport_screen";
@@ -376,7 +551,22 @@ export function buildW03AppSurface(kit: GlbKit, site: WorkshopSite, detail: 0 | 
 
   const suctionGlb = kit.clone("w03_suction_gantry");
   suctionGlb.scale.setScalar(GANTRY_SCALE);
-  tuneChassisMaterials(suctionGlb);
+  tuneChassisMaterials(suctionGlb, true);
+  // Crisp beveled specular perimeter edge highlight framing the floating cover glass (+0.018 m non-coplanar)
+  const rimLongGeo = keepGeo(new BoxGeometry(3.09, 0.044, 0.020));
+  const rimShortGeo = keepGeo(new BoxGeometry(0.020, 0.044, 1.98));
+  for (const rz of [-1.006, 1.006]) {
+    const rim = new Mesh(rimLongGeo, glassSpecularRimMat);
+    rim.position.set(0, 0.068, rz);
+    rim.renderOrder = 8;
+    suctionGlb.add(rim);
+  }
+  for (const rx of [-1.556, 1.556]) {
+    const rim = new Mesh(rimShortGeo, glassSpecularRimMat);
+    rim.position.set(rx, 0.068, 0);
+    rim.renderOrder = 8;
+    suctionGlb.add(rim);
+  }
   suctionRig.add(suctionGlb);
 
   const mastH = 1.65;

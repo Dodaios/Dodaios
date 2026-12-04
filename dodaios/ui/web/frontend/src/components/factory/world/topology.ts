@@ -269,12 +269,12 @@ export const AUDIT_CAMERA_PRESETS: Record<AuditCameraPresetId, CameraPreset> = {
   w04: localHeroPreset("w04", [-3.4, 3.6, 6.2], [0.2, 1.8, -0.2], 44),
   // W05: dramatic 3/4 diagonal along sculpted copper waveform, twin rollers left, inspection deck right
   w05: localHeroPreset("w05", [-3.6, 4.1, 7.4], [0.35, 1.55, 0.45], 44),
-  // W06: heroic front-3/4 framing Muse's porcelain face + hoppers top-left & glowing sunset mosaic bed foreground
-  w06: localHeroPreset("w06", [-3.35, 5.75, 7.45], [0.45, 2.85, 0.15], 46),
+  // W06: tighter diagonal framing putting Muse head + hoppers upper-left & 72x48 sunset mosaic bed + brass roller filling frame
+  w06: localHeroPreset("w06", [-2.55, 5.45, 7.05], [0.32, 2.95, 0.18], 45),
   // W07: close-up along sweeping backlit perforated 4-bird celluloid filmstrip into spoked copper reel
   w07: localHeroPreset("w07", [-2.6, 2.85, 6.8], [0.55, 2.45, -0.15], 45),
-  // W08: heroic 3/4 portrait of bronze-wireframe & verdigris stag bust with full branching antlers & welding arm
-  w08: localHeroPreset("w08", [-8.1, 4.65, -2.35], [0.1, 3.65, 0.35], 45),
+  // W08: tighter rotated front-3/4 stag portrait keeping full antlers inside top margin at heroic scale
+  w08: localHeroPreset("w08", [-7.35, 4.85, -1.55], [0.05, 4.10, 0.35], 44),
   // W09: full 3/4 framing brass 4-prong claw gantry + insulators, stone-bridge waterfall diorama & outgoing rail bridge
   w09: localHeroPreset("w09", [-6.35, 6.25, 11.35], [0.55, 3.65, 0.7], 47),
   // W10: elevated 3/4 hub vista looking cleanly into crystal-clear Product Cube, rotary ring, 3 cranes & 4 trunks
@@ -283,12 +283,12 @@ export const AUDIT_CAMERA_PRESETS: Record<AuditCameraPresetId, CameraPreset> = {
   overview_low: { position: [46.0, 1.5, 42.0], target: [0, -4.0, 0], fov: 52 },
   tram_vista_a: { position: [45.2, 10.2, 37.9], target: [4.0, 4.0, 2.0], fov: 50 },
   tram_vista_b: { position: [-55.0, 6.2, -20.0], target: [0, 4.5, 0], fov: 50 },
-  catwalk_hub: { position: [0.0, 2.4, 16.0], target: [0, 2.6, 0], fov: 48 },
+  catwalk_hub: { position: [0.0, 2.25, 13.3], target: [0.0, 2.55, 0.0], fov: 48 },
   catwalk_north: { position: [24.1, 5.2, 9.7], target: [-4.0, 3.2, -2.0], fov: 50 },
   convergence_ne: { position: [18.0, 8.5, -18.0], target: [6.0, 2.0, -6.0], fov: 46 },
   convergence_sw: { position: [-18.0, 8.5, 18.0], target: [-6.0, 2.0, 6.0], fov: 46 },
-  approval_console: { position: [15.8, 3.4, 6.2], target: [10.5, 2.1, 2.5], fov: 42 },
-  follow_deliverable: { position: [26.5, 6.4, 17.5], target: [12.5, 1.4, 11.5], fov: 46 },
+  approval_console: { position: [4.6, 2.9, 19.4], target: [0.0, 2.1, 14.4], fov: 46 },
+  follow_deliverable: { position: [14.5, 8.6, -13.2], target: [4.8, 2.3, -4.4], fov: 46 },
 };
 
 export const AUDIT_CAMERA_PRESET_IDS: readonly AuditCameraPresetId[] = [

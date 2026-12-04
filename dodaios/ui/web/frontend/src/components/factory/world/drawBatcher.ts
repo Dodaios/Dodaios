@@ -7,6 +7,8 @@ import {
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
+import { applyIndustrialSurfaceShader } from "../shaders/industrialPbrPatch";
+
 /**
  * Runtime Static & Skinned Rigid-Body Draw-Call Batcher.
  *
@@ -54,10 +56,12 @@ class StaticPbrAtlas {
     this.mrMap.colorSpace = NoColorSpace;
     this.mrMap.minFilter = this.mrMap.magFilter = NearestFilter;
     this.mrMap.generateMipmaps = false;
-    this.material = new MeshStandardMaterial({
-      name: "M_StaticBatchAtlas", color: 0xffffff, map: this.colorMap,
-      roughness: 1, metalness: 1, roughnessMap: this.mrMap, metalnessMap: this.mrMap, envMapIntensity: 0.95,
-    });
+    this.material = applyIndustrialSurfaceShader(
+      new MeshStandardMaterial({
+        name: "M_StaticBatchAtlas", color: 0xffffff, map: this.colorMap,
+        roughness: 1, metalness: 1, roughnessMap: this.mrMap, metalnessMap: this.mrMap, envMapIntensity: 0.95,
+      }),
+    );
   }
 
   register(mat: MeshStandardMaterial): number {

@@ -1,6 +1,6 @@
 import {
   BoxGeometry, Color, CylinderGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, Object3D, SphereGeometry, TorusGeometry, Vector3,
+  MeshStandardMaterial, Object3D, PointLight, SphereGeometry, TorusGeometry, Vector3,
   type Material,
 } from "three";
 
@@ -95,8 +95,8 @@ function tuneHubMaterials(
     const name = node.material.name;
     if (clearGlass && name === "M_CoverGlass") {
       const glass = node.material.clone();
-      glass.opacity = 0.15;
-      glass.roughness = 0.06;
+      glass.opacity = 0.13;
+      glass.roughness = 0.05;
       glass.transparent = true;
       glass.depthWrite = false;
       glass.envMapIntensity = 1.15;
@@ -114,6 +114,39 @@ function tuneHubMaterials(
       node.material = teal;
       trackMat(teal);
     }
+  });
+}
+
+/** Brightens a showcase deliverable inside W10's glass containment cube with warm rim lift. */
+function brightenInteriorDeliverable(
+  root: Object3D,
+  trackMat: <T extends Material>(mat: T) => T,
+  rimEmissiveHex: string,
+  rimEmissiveIntensity: number,
+  envBoost: number,
+): void {
+  root.traverse((node) => {
+    if (!(node instanceof Mesh) || !(node.material instanceof MeshStandardMaterial)) return;
+    const cloned = trackMat(node.material.clone());
+    const name = cloned.name;
+    cloned.envMapIntensity = envBoost;
+    if (name === "M_TealGlow") {
+      cloned.color.set("#52f6e8");
+      cloned.emissive.set("#28dfd0");
+      cloned.emissiveIntensity = 1.28;
+    } else if (name === "M_EmeraldGlass") {
+      cloned.emissive.set("#26d8ca");
+      cloned.emissiveIntensity = 0.78;
+      cloned.opacity = Math.max(cloned.opacity, 0.56);
+    } else if (name === "M_MoltenEdge") {
+      cloned.emissiveIntensity = 1.98;
+    } else if (name === "M_AmberGlow") {
+      cloned.emissiveIntensity = 1.25;
+    } else {
+      cloned.emissive = new Color(rimEmissiveHex);
+      cloned.emissiveIntensity = rimEmissiveIntensity;
+    }
+    node.material = cloned;
   });
 }
 
@@ -195,14 +228,14 @@ export function buildW10FinalAssembly(
   interiorGroup.position.set(0, CUBE_BASE_Y, 0);
   group.add(interiorGroup);
 
-  // Pedestals arranged Left (+Z), Center (0), Right (-Z) facing the +X hero camera
+  // Pedestals arranged Left (+Z/-X), Center, Right (-Z/+X) so all 4 deliverables shine from BOTH w10 & catwalk_hub
   const pedSpecs: readonly [number, number, number, number][] = [
-    [-0.35, 0.68, 1.52, Math.PI * 0.44],
-    [0.48, 0.64, 0.0, Math.PI * 0.5],
-    [-0.32, 0.68, -1.52, Math.PI * 0.54],
+    [-1.08, 0.68, 1.26, Math.PI * 0.28],
+    [0.28, 0.64, 0.08, Math.PI * 0.34],
+    [0.82, 0.68, -1.36, Math.PI * 0.36],
   ];
-  const interiorPedestals = trackInst(new InstancedMesh(trackGeo(new BoxGeometry(1.12, 0.34, 1.48)), ironMat, 3));
-  const interiorTrims = trackInst(new InstancedMesh(trackGeo(new BoxGeometry(1.18, 0.08, 1.54)), brassMat, 3));
+  const interiorPedestals = trackInst(new InstancedMesh(trackGeo(new BoxGeometry(1.18, 0.34, 1.54)), ironMat, 3));
+  const interiorTrims = trackInst(new InstancedMesh(trackGeo(new BoxGeometry(1.24, 0.08, 1.60)), brassMat, 3));
   for (let i = 0; i < pedSpecs.length; i += 1) {
     const [px, py, pz, ry] = pedSpecs[i];
     interiorPedestals.setMatrixAt(i, tmpMat.makeRotationY(ry).setPosition(px, py, pz));
@@ -212,38 +245,42 @@ export function buildW10FinalAssembly(
   interiorTrims.instanceMatrix.needsUpdate = true;
   interiorGroup.add(interiorPedestals, interiorTrims);
 
-  // Left pedestal (+Z): gleaming sculpted cast-iron `{}` curly brace pair
-  const interiorBraces = createCurlyBracePair(kit, 0.78);
-  interiorBraces.position.set(-0.35, 0.93, 1.52);
-  interiorBraces.rotation.y = Math.PI * 0.44;
+  // Left pedestal: gleaming sculpted cast-iron `{}` curly brace pair (+12% fuller)
+  const interiorBraces = createCurlyBracePair(kit, 0.88);
+  interiorBraces.position.set(-1.08, 0.93, 1.26);
+  interiorBraces.rotation.y = Math.PI * 0.28;
+  brightenInteriorDeliverable(interiorBraces, trackMat, "#4c5666", 0.36, 1.52);
   interiorGroup.add(interiorBraces);
 
-  // Center pedestal: glowing emerald-teal beveled UI panel
+  // Center pedestal: luminous emerald-teal beveled UI panel (+12% fuller)
   const interiorUiPanel = kit.clone("w03_teal_ui_panel");
   interiorUiPanel.name = "w10_interior_ui_panel";
-  interiorUiPanel.position.set(0.48, 0.89, 0.0);
-  interiorUiPanel.rotation.y = Math.PI * 0.5;
-  interiorUiPanel.scale.setScalar(0.98);
+  interiorUiPanel.position.set(0.28, 0.89, 0.08);
+  interiorUiPanel.rotation.y = Math.PI * 0.34;
+  interiorUiPanel.scale.setScalar(1.10);
+  brightenInteriorDeliverable(interiorUiPanel, trackMat, "#2c464a", 0.26, 1.42);
   interiorGroup.add(interiorUiPanel);
 
-  // Right pedestal (-Z): sculpted 3D copper audio waveform
+  // Right pedestal: gleaming sculpted 3D copper audio waveform (+12% fuller)
   const interiorWaveform = kit.clone("w05_copper_waveform");
   interiorWaveform.name = "w10_interior_copper_waveform";
-  interiorWaveform.position.set(-0.32, 0.93, -1.52);
-  interiorWaveform.rotation.y = Math.PI * 0.54;
-  interiorWaveform.scale.set(0.34, 0.72, 0.55);
+  interiorWaveform.position.set(0.82, 0.93, -1.36);
+  interiorWaveform.rotation.y = Math.PI * 0.36;
+  interiorWaveform.scale.set(0.38, 0.81, 0.62);
+  brightenInteriorDeliverable(interiorWaveform, trackMat, "#b2521e", 0.38, 1.55);
   interiorGroup.add(interiorWaveform);
 
-  // Upper-right hoist bay: miniature pine/waterfall `w09_terrain_chunk` suspended on taut cables
+  // Upper-right hoist bay: miniature pine/waterfall `w09_terrain_chunk` (+12% fuller) suspended on taut cables
   const interiorHoistSlot = new Group();
   interiorHoistSlot.name = "w10_interior_diorama_hoist";
-  interiorHoistSlot.position.set(0.85, 2.72, -1.28);
+  interiorHoistSlot.position.set(0.96, 2.86, -0.96);
   const interiorDioramaChunk = kit.clone("w09_terrain_chunk");
-  interiorDioramaChunk.scale.setScalar(0.54);
+  interiorDioramaChunk.scale.setScalar(0.61);
+  brightenInteriorDeliverable(interiorDioramaChunk, trackMat, "#34442a", 0.34, 1.38);
   const slotCables = trackInst(new InstancedMesh(trackGeo(new CylinderGeometry(0.018, 0.018, 2.25, 6)), steelCableMat, 4));
   let scIdx = 0;
-  for (const cx of [-0.48, 0.48]) {
-    for (const cz of [-0.48, 0.48]) {
+  for (const cx of [-0.54, 0.54]) {
+    for (const cz of [-0.54, 0.54]) {
       slotCables.setMatrixAt(scIdx, tmpMat.makeTranslation(cx, 1.44, cz));
       scIdx += 1;
     }
@@ -251,6 +288,11 @@ export function buildW10FinalAssembly(
   slotCables.instanceMatrix.needsUpdate = true;
   interiorHoistSlot.add(interiorDioramaChunk, slotCables);
   interiorGroup.add(interiorHoistSlot);
+
+  // Warm interior rim light bathing all 4 deliverables inside the glass containment cube
+  const cubeInteriorRimLight = new PointLight("#ffb85c", 11.5, 9.5, 1.65);
+  cubeInteriorRimLight.position.set(-1.25, 3.65, -0.65);
+  interiorGroup.add(cubeInteriorRimLight);
 
   // Sleek internal warm brass & emerald-teal delivery energy ring (STRICTLY inside the cube frame)
   const deliveryRingGroup = new Group();
@@ -290,10 +332,11 @@ export function buildW10FinalAssembly(
     const clampX = 8.95 * CRANE_SCALE;
     const clampY = 1.98 * CRANE_SCALE;
     if (i === 0) {
-      // Hero right-side crane hoisting miniature pine/waterfall terrain chunk into the glass cube
+      // Hero right-side crane hoisting miniature pine/waterfall terrain chunk into the glass cube (+12% fuller)
       const grippedDiorama = kit.clone("w09_terrain_chunk");
       grippedDiorama.position.set(clampX, clampY + 0.15, 0);
-      grippedDiorama.scale.setScalar(0.62);
+      grippedDiorama.scale.setScalar(0.70);
+      brightenInteriorDeliverable(grippedDiorama, trackMat, "#34442a", 0.30, 1.35);
       pivot.add(grippedDiorama);
     } else if (i === 1) {
       const grippedPanel = kit.clone("w03_teal_ui_panel");
@@ -428,9 +471,9 @@ export function buildW10FinalAssembly(
   hoistCables.instanceMatrix.needsUpdate = true;
   group.add(hoistCables);
 
-  // 7. World-Space Lamp, Spark & Steam Anchors (2 elevated balanced lights — ZERO foreground white bloom!)
+  // 7. World-Space Lamp, Spark & Steam Anchors (upper front-right cube showcase key + perimeter rim)
   const lampSpots: Vector3[] = [
-    new Vector3(site.x, site.y + 6.4, site.z),
+    new Vector3(site.x + 1.5, site.y + 4.4, site.z + 1.4),
     new Vector3(site.x - 7.5, site.y + 5.6, site.z - 7.5),
   ];
   const baseWeldSparkSpot = new Vector3(site.x - 5.4, site.y + 8.6, site.z + 6.4);
@@ -517,7 +560,7 @@ export function buildW10FinalAssembly(
       rig.pivot.rotation.y = rig.baseYaw + slew;
     }
 
-    interiorHoistSlot.position.y = ctx.still ? 2.72 : 2.72 + Math.sin(t * 0.7 * speed) * 0.3;
+    interiorHoistSlot.position.y = ctx.still ? 2.86 : 2.86 + Math.sin(t * 0.7 * speed) * 0.28;
 
     for (const cart of apronCarts) {
       const r = APRON_CART_RADIUS + (ctx.still ? 0 : Math.sin(t * 0.35 * speed + cart.phaseOffset) * 0.36);

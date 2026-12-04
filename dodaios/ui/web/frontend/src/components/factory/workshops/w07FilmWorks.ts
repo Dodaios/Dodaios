@@ -1,14 +1,13 @@
 import {
-  AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color,
-  ConeGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, PlaneGeometry, Quaternion, ShaderMaterial, SRGBColorSpace,
-  TorusGeometry, Vector3, type Material, type Object3D,
+  AdditiveBlending, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, ClampToEdgeWrapping,
+  Color, ConeGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4, Mesh,
+  MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, PointLight, Quaternion, RepeatWrapping,
+  ShaderMaterial, SRGBColorSpace, TorusGeometry, Vector3, type Material, type Object3D,
 } from "three";
 
 import type { FactoryOrder } from "../data/orders";
 import type { OrderWorkshopRouting } from "../data/workshopRouter";
 import type { Say } from "../line/plateArt";
-import { createFilmstripShaderMaterial } from "../shaders/industrialShaders";
 import type { GlbKit } from "../world/glbKit";
 import { siteToWorld, type WorkshopSite } from "../world/topology";
 import type { WorkshopModule, WorkshopUpdateContext } from "./types";
@@ -21,6 +20,13 @@ const REEL_ROTATING_NODES = new Set<string>([
   "ReelCopperCoil", "ReelBrassFlanges", "ReelPolishedBrass", "ReelBronzeTrim", "ReelSteelAxle",
 ]);
 
+const FILM_TEX_W = 2048;
+const FILM_TEX_H = 512;
+const FRAME_COUNT = 4;
+const FRAME_W = FILM_TEX_W / FRAME_COUNT;
+const BORDER_H = 70;
+const DIVIDER_PAD = 18;
+
 const BEAM_VERT = `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`;
 const BEAM_FRAG = `
 uniform vec3 uColor; uniform float uOpacity; varying vec2 vUv;
@@ -29,6 +35,27 @@ void main(){
   float edge = pow(sin(clamp(vUv.x,0.0,1.0)*3.14159265),0.85);
   gl_FragColor = vec4(uColor*0.78, along*(0.38+0.62*edge)*uOpacity);
 }`;
+
+const FILM_RIBBON_FRAG = `
+uniform sampler2D uMap;
+uniform float uScrollOffset;
+uniform float uBacklight;
+varying vec2 vUv;
+void main() {
+  vec2 sampleUv = vec2(fract(vUv.x - uScrollOffset), clamp(vUv.y, 0.001, 0.999));
+  vec4 texel = texture2D(uMap, sampleUv);
+  float leftPunch = exp(-vUv.x * 2.35) * 0.34;
+  float rightGold = exp(-(1.0 - vUv.x) * 2.6) * 0.22;
+  vec3 tint = vec3(1.0 + leftPunch * 0.92 + rightGold * 1.15, 1.0 + leftPunch * 0.96 + rightGold * 0.72, 1.0 + leftPunch * 1.12 + rightGold * 0.24);
+  gl_FragColor = vec4(texel.rgb * tint * uBacklight, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+function detNoise(seed: number): number {
+  const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
 
 function createRadialGlowTexture(innerHex: string, midHex: string): CanvasTexture | null {
   if (typeof document === "undefined") return null;
@@ -45,6 +72,328 @@ function createRadialGlowTexture(innerHex: string, midHex: string): CanvasTextur
   const tex = new CanvasTexture(canvas);
   tex.colorSpace = SRGBColorSpace;
   return tex;
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number,
+): void {
+  const rr = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y); ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+  ctx.lineTo(x + w, y + h - rr); ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+  ctx.lineTo(x + rr, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+  ctx.lineTo(x, y + rr); ctx.quadraticCurveTo(x, y, x + rr, y);
+  ctx.closePath();
+}
+
+function fillSoftOval(
+  ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number,
+  gx: number, gy: number, gr: number, stops: readonly (readonly [number, string])[],
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(1, ry / rx);
+  const g = ctx.createRadialGradient(gx, gy, 3, 0, 0, gr);
+  for (const [stop, color] of stops) g.addColorStop(stop, color);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, rx, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawDisc(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string): void {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+/** Paints rich cerulean-cobalt sky (#1b529e -> #68a8e8) and sunlit painterly cumulus clouds. */
+function paintSkyAndClouds(
+  ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, frameIdx: number,
+): void {
+  const skyGrad = ctx.createLinearGradient(0, y, 0, y + h);
+  skyGrad.addColorStop(0.0, "#1b529e");
+  skyGrad.addColorStop(0.36, "#2d6ec0");
+  skyGrad.addColorStop(0.72, "#5192dc");
+  skyGrad.addColorStop(1.0, "#7ab6ee");
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(x, y, w, h);
+
+  const drift = frameIdx * 18;
+  const cirrusStops: readonly (readonly [number, string])[] = [
+    [0.0, "rgba(255,244,224,0.30)"], [0.55, "rgba(204,224,246,0.14)"], [1.0, "rgba(104,168,232,0)"],
+  ];
+  for (let i = 0; i < 6; i += 1) {
+    const cx = x + ((i * 92 + drift * 0.7 + detNoise(i * 13.7 + frameIdx) * 35) % (w + 60)) - 30;
+    const cy = y + 48 + detNoise(i * 7.3) * 95;
+    const rx = 58 + detNoise(i * 19.1) * 48;
+    fillSoftOval(ctx, cx, cy, rx, 14 + detNoise(i * 5.9) * 14, 0, 0, rx, cirrusStops);
+  }
+
+  const puffs: readonly [number, number, number, number][] = [
+    [0.08, 0.86, 84, 52], [0.24, 0.79, 96, 62], [0.42, 0.88, 92, 56],
+    [0.58, 0.80, 102, 64], [0.76, 0.74, 96, 66], [0.92, 0.82, 88, 56],
+    [0.16, 0.94, 86, 46], [0.48, 0.95, 98, 48], [0.84, 0.92, 92, 52],
+  ];
+  const shadowStops: readonly (readonly [number, string])[] = [
+    [0.0, "rgba(88,112,152,0.58)"], [0.65, "rgba(108,136,178,0.28)"], [1.0, "rgba(108,136,178,0)"],
+  ];
+  const crownStops: readonly (readonly [number, string])[] = [
+    [0.0, "rgba(255,248,234,0.92)"], [0.45, "rgba(232,235,240,0.72)"],
+    [0.78, "rgba(176,194,220,0.28)"], [1.0, "rgba(150,180,220,0)"],
+  ];
+  for (const [pu, pv, rx, ry] of puffs) {
+    const cx = x + ((pu * w + drift * 0.45) % (w + 40)) - 20;
+    fillSoftOval(ctx, cx, y + pv * h + 14, rx, ry, 0, 6, rx, shadowStops);
+  }
+  for (const [pu, pv, rx, ry] of puffs) {
+    const cx = x + ((pu * w + drift * 0.45) % (w + 40)) - 20;
+    fillSoftOval(ctx, cx, y + pv * h, rx, ry, -rx * 0.14, -rx * 0.24, rx * 0.94, crownStops);
+  }
+}
+
+/** Draws a single sculpted curved ivory-and-brass feather blade with shaded shaft. */
+function drawSculptedFeather(
+  ctx: CanvasRenderingContext2D,
+  bx: number, by: number, angle: number, length: number, width: number, curve: number, dim: number,
+): void {
+  ctx.save();
+  ctx.translate(bx, by);
+  ctx.rotate(angle);
+  const grad = ctx.createLinearGradient(0, -width * 0.6, length, width * 0.6);
+  const hi = Math.round(248 * dim), mid = Math.round(218 * dim), lo = Math.round(142 * dim);
+  grad.addColorStop(0.0, `rgb(${hi},${Math.round(hi * 0.96)},${Math.round(hi * 0.88)})`);
+  grad.addColorStop(0.55, `rgb(${mid},${Math.round(mid * 0.95)},${Math.round(mid * 0.84)})`);
+  grad.addColorStop(1.0, `rgb(${lo},${Math.round(lo * 0.91)},${Math.round(lo * 0.78)})`);
+
+  ctx.beginPath();
+  ctx.moveTo(0, -width * 0.34);
+  ctx.bezierCurveTo(length * 0.36, -width * 0.82 + curve * 0.4, length * 0.78, -width * 0.56 + curve, length, curve * 0.9);
+  ctx.bezierCurveTo(length * 0.76, width * 0.66 + curve * 0.9, length * 0.34, width * 0.72 + curve * 0.35, 0, width * 0.34);
+  ctx.closePath();
+  ctx.fillStyle = grad; ctx.fill();
+  ctx.strokeStyle = "rgba(44,32,22,0.72)"; ctx.lineWidth = 1.45; ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(3, 0);
+  ctx.quadraticCurveTo(length * 0.52, curve * 0.52, length * 0.91, curve * 0.84);
+  ctx.strokeStyle = "rgba(164,122,62,0.62)"; ctx.lineWidth = 1.15; ctx.stroke();
+  ctx.restore();
+}
+
+/** Draws an articulated feathered ivory-and-brass mechanical wing with shoulder & elbow gears. */
+function drawFeatheredWing(
+  ctx: CanvasRenderingContext2D,
+  sx: number, sy: number, baseAngle: number, span: number, sweepSign: number, isFar: boolean,
+): void {
+  const dim = isFar ? 0.80 : 1.0;
+  const elbowX = sx + Math.cos(baseAngle) * (span * 0.44);
+  const elbowY = sy + Math.sin(baseAngle) * (span * 0.44);
+  const tipAngle = baseAngle + sweepSign * 0.24;
+  const wristX = elbowX + Math.cos(tipAngle) * (span * 0.38);
+  const wristY = elbowY + Math.sin(tipAngle) * (span * 0.38);
+
+  for (let i = 0; i < 11; i += 1) {
+    const t = i / 10;
+    const rootX = t < 0.48 ? sx + (elbowX - sx) * (t / 0.48) : elbowX + (wristX - elbowX) * ((t - 0.48) / 0.52);
+    const rootY = t < 0.48 ? sy + (elbowY - sy) * (t / 0.48) : elbowY + (wristY - elbowY) * ((t - 0.48) / 0.52);
+    const fanAngle = baseAngle + sweepSign * (-0.52 + t * 0.88) + (isFar ? 0.08 : 0.0);
+    const fLen = span * (0.42 + 0.40 * Math.sin(t * Math.PI * 0.78 + 0.18));
+    drawSculptedFeather(ctx, rootX, rootY, fanAngle, fLen, 14.5 - t * 3.8, sweepSign * (8.5 - t * 4.5), dim * (0.88 + 0.12 * t));
+  }
+  for (let c = 0; c < 6; c += 1) {
+    const t = c / 5;
+    drawSculptedFeather(
+      ctx, sx + (wristX - sx) * (t * 0.86), sy + (wristY - sy) * (t * 0.86),
+      baseAngle + sweepSign * (-0.28 + t * 0.44), span * (0.28 - t * 0.08), 11.5, sweepSign * 3.5, dim * 1.02,
+    );
+  }
+
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.strokeStyle = isFar ? "#6d4d24" : "#9c7032"; ctx.lineWidth = isFar ? 4.5 : 5.8;
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(elbowX, elbowY); ctx.lineTo(wristX, wristY); ctx.stroke();
+  ctx.strokeStyle = isFar ? "#aa8038" : "#dfb158"; ctx.lineWidth = 2.0;
+  ctx.beginPath(); ctx.moveTo(sx, sy - 1); ctx.lineTo(elbowX, elbowY - 1); ctx.lineTo(wristX, wristY - 1); ctx.stroke();
+
+  const drawJoint = (jx: number, jy: number, rad: number): void => {
+    drawDisc(ctx, jx, jy, rad, "#4d3518");
+    drawDisc(ctx, jx, jy, rad * 0.78, isFar ? "#a87c34" : "#d8a64c");
+    drawDisc(ctx, jx, jy, rad * 0.34, "#261c12");
+    drawDisc(ctx, jx - rad * 0.25, jy - rad * 0.25, rad * 0.18, "#fff4d8");
+  };
+  drawJoint(sx, sy, isFar ? 7.5 : 10.5);
+  drawJoint(elbowX, elbowY, isFar ? 6.0 : 8.2);
+  drawJoint(wristX, wristY, isFar ? 4.6 : 5.8);
+  ctx.restore();
+}
+
+/** Draws one of the 4 sequential soaring ivory-and-brass mechanical doves from `07-Filmwerk.png`. */
+function drawMechanicalDove(ctx: CanvasRenderingContext2D, cx: number, cy: number, frameIdx: number): void {
+  const poses: readonly { liftY: number; pitch: number; nearAng: number; farAng: number; sweep: number; tailAng: number }[] = [
+    { liftY: 16,  pitch: -0.22, nearAng: 2.38,  farAng: -2.02, sweep: -1, tailAng: 2.86 },
+    { liftY: 4,   pitch: -0.26, nearAng: 2.82,  farAng: -1.78, sweep: -1, tailAng: 2.94 },
+    { liftY: -10, pitch: -0.30, nearAng: -2.35, farAng: -1.48, sweep: 1,  tailAng: 3.00 },
+    { liftY: -18, pitch: -0.32, nearAng: -1.96, farAng: -1.16, sweep: 1,  tailAng: 3.06 },
+  ];
+  const pose = poses[frameIdx % poses.length];
+
+  ctx.save();
+  ctx.translate(cx, cy + pose.liftY);
+  ctx.rotate(pose.pitch);
+
+  drawFeatheredWing(ctx, -4, -14, pose.farAng, 142, 1, true);
+  for (let i = 0; i < 6; i += 1) {
+    const t = i / 5 - 0.5;
+    drawSculptedFeather(ctx, -64, 4 + t * 10, pose.tailAng + t * 0.44, 64 - Math.abs(t) * 14, 12.5, t * 6, 0.90);
+  }
+  ctx.fillStyle = "#9e7232";
+  ctx.beginPath(); ctx.ellipse(-62, 4, 7, 13, 0.12, 0, Math.PI * 2); ctx.fill();
+
+  const bodyGrad = ctx.createLinearGradient(-50, -34, 44, 34);
+  bodyGrad.addColorStop(0.0, "#fbf6ea"); bodyGrad.addColorStop(0.45, "#e2d7c2");
+  bodyGrad.addColorStop(0.82, "#a89d8c"); bodyGrad.addColorStop(1.0, "#6d6968");
+  ctx.beginPath();
+  ctx.moveTo(-64, 2);
+  ctx.bezierCurveTo(-48, -24, -8, -28, 30, -18);
+  ctx.bezierCurveTo(48, -14, 58, -26, 74, -24);
+  ctx.bezierCurveTo(88, -22, 95, -12, 94, -2);
+  ctx.bezierCurveTo(92, 10, 74, 15, 56, 18);
+  ctx.bezierCurveTo(30, 32, -26, 30, -64, 8);
+  ctx.closePath();
+  ctx.fillStyle = bodyGrad; ctx.fill();
+  ctx.strokeStyle = "rgba(42,30,20,0.82)"; ctx.lineWidth = 2.0; ctx.stroke();
+
+  ctx.strokeStyle = "rgba(64,46,28,0.52)"; ctx.lineWidth = 1.3;
+  for (const sx of [-28, -6, 20, 48]) {
+    ctx.beginPath();
+    ctx.moveTo(sx, -18 + Math.abs(sx) * 0.14);
+    ctx.quadraticCurveTo(sx + 6, 2, sx - 2, 22 - Math.abs(sx) * 0.12);
+    ctx.stroke();
+  }
+  for (const [rx, ry] of [[-18, -4], [8, 6], [34, -2], [58, -8]] as const) drawDisc(ctx, rx, ry, 2.3, "#c99640");
+
+  const beakGrad = ctx.createLinearGradient(91, -12, 118, -4);
+  beakGrad.addColorStop(0.0, "#e2b254"); beakGrad.addColorStop(0.6, "#b47c2e"); beakGrad.addColorStop(1.0, "#684418");
+  ctx.beginPath();
+  ctx.moveTo(90, -13); ctx.quadraticCurveTo(106, -11, 118, -5); ctx.quadraticCurveTo(104, 0, 89, -2);
+  ctx.closePath();
+  ctx.fillStyle = beakGrad; ctx.fill();
+  ctx.strokeStyle = "#3a2612"; ctx.lineWidth = 1.2; ctx.stroke();
+
+  drawDisc(ctx, 79, -12, 6.2, "#b88636");
+  drawDisc(ctx, 79, -12, 4.1, "#181412");
+  drawDisc(ctx, 77.6, -13.4, 1.5, "#fff8e8");
+
+  ctx.fillStyle = "rgba(38,26,18,0.22)";
+  ctx.beginPath(); ctx.ellipse(-6, 4, 24, 12, -0.2, 0, Math.PI * 2); ctx.fill();
+  drawFeatheredWing(ctx, 2, -2, pose.nearAng, 162, pose.sweep, false);
+  ctx.restore();
+}
+
+/**
+ * Paints the high-resolution 2048x512 backlit celluloid filmstrip CanvasTexture:
+ * 4 sequential sculpted ivory-and-brass mechanical doves soaring across cerulean-cobalt
+ * sky & cumulus clouds, framed by warm glowing scratched amber celluloid sprocket borders.
+ */
+function paintFilmstripTexture(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const ambGrad = ctx.createLinearGradient(0, 0, 0, FILM_TEX_H);
+  const ambStops: readonly (readonly [number, string])[] = [
+    [0.0, "#692205"], [0.06, "#c65c0e"], [0.125, "#ee9222"], [0.145, "#8f3808"],
+    [0.5, "#cc6612"], [0.855, "#8f3808"], [0.875, "#ee9222"], [0.94, "#c65c0e"], [1.0, "#692205"],
+  ];
+  for (const [s, col] of ambStops) ambGrad.addColorStop(s, col);
+  ctx.fillStyle = ambGrad;
+  ctx.fillRect(0, 0, FILM_TEX_W, FILM_TEX_H);
+
+  // Translucent backlit amber acetate organic mottling
+  for (let i = 0; i < 42; i += 1) {
+    const mx = detNoise(i * 19.3) * FILM_TEX_W;
+    const my = i % 2 === 0 ? detNoise(i * 7.1) * BORDER_H : FILM_TEX_H - detNoise(i * 11.7) * BORDER_H;
+    const mr = 32 + detNoise(i * 23.9) * 58;
+    const g = ctx.createRadialGradient(mx, my, 2, mx, my, mr);
+    g.addColorStop(0.0, i % 3 !== 0 ? "rgba(255,198,74,0.34)" : "rgba(74,22,4,0.34)");
+    g.addColorStop(1.0, "rgba(180,82,12,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2); ctx.fill();
+  }
+
+  const fillEdgeWash = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number, c0: string, c1: string): void => {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0.0, c0); g.addColorStop(1.0, c1);
+    ctx.fillStyle = g; ctx.fillRect(rx, ry, rw, rh);
+  };
+
+  // Render all 4 sequential animated cinema frames + translucent backlit amber edge vignette
+  const picY = BORDER_H, picH = FILM_TEX_H - BORDER_H * 2, picW = FRAME_W - DIVIDER_PAD * 2;
+  for (let f = 0; f < FRAME_COUNT; f += 1) {
+    const picX = f * FRAME_W + DIVIDER_PAD;
+    ctx.save();
+    drawRoundedRectPath(ctx, picX, picY, picW, picH, 7);
+    ctx.clip();
+    paintSkyAndClouds(ctx, picX, picY, picW, picH, f);
+    drawMechanicalDove(ctx, picX + picW * 0.50, picY + picH * 0.50, f);
+    fillEdgeWash(picX, 0, picX + 26, 0, picX, picY, 26, picH, "rgba(196,86,16,0.52)", "rgba(196,86,16,0)");
+    fillEdgeWash(picX + picW - 26, 0, picX + picW, 0, picX + picW - 26, picY, 26, picH, "rgba(196,86,16,0)", "rgba(196,86,16,0.52)");
+    fillEdgeWash(0, picY, 0, picY + 20, picX, picY, picW, 20, "rgba(218,108,22,0.44)", "rgba(218,108,22,0)");
+    fillEdgeWash(0, picY + picH - 22, 0, picY + picH, picX, picY + picH - 22, picW, 22, "rgba(218,108,22,0)", "rgba(218,108,22,0.48)");
+    ctx.restore();
+
+    ctx.strokeStyle = "rgba(92,34,6,0.85)"; ctx.lineWidth = 3;
+    drawRoundedRectPath(ctx, picX, picY, picW, picH, 7); ctx.stroke();
+  }
+
+  // Crisp dark rectangular sprocket perforations + golden backlit bevel rims (28 across 2048 px)
+  const holeCount = 28, stepX = FILM_TEX_W / holeCount, holeW = 30, holeH = 36;
+  for (let i = 0; i < holeCount; i += 1) {
+    const hx = (i + 0.5) * stepX - holeW * 0.5;
+    for (const hy of [17, FILM_TEX_H - 17 - holeH]) {
+      ctx.fillStyle = "rgba(255,208,92,0.52)"; drawRoundedRectPath(ctx, hx - 3, hy - 3, holeW + 6, holeH + 6, 6); ctx.fill();
+      ctx.fillStyle = "#120602"; drawRoundedRectPath(ctx, hx, hy, holeW, holeH, 4); ctx.fill();
+      ctx.strokeStyle = "rgba(255,196,74,0.72)"; ctx.lineWidth = 1.6;
+      drawRoundedRectPath(ctx, hx + 0.8, hy + 0.8, holeW - 1.6, holeH - 1.6, 3.5); ctx.stroke();
+    }
+  }
+
+  // Subtle vertical celluloid film scratches & vintage emulsion grain
+  for (let s = 0; s < 160; s += 1) {
+    const sx = detNoise(s * 37.3 + 4.1) * FILM_TEX_W;
+    const isLong = detNoise(s * 13.9) > 0.72;
+    const sy0 = isLong ? 0 : detNoise(s * 21.7) * FILM_TEX_H;
+    const sy1 = isLong ? FILM_TEX_H : sy0 + 45 + detNoise(s * 9.3) * 140;
+    ctx.strokeStyle = detNoise(s * 53.1) > 0.45 ? "rgba(255,222,148,0.14)" : "rgba(48,18,4,0.16)";
+    ctx.lineWidth = isLong ? 1.1 : 0.8;
+    ctx.beginPath(); ctx.moveTo(sx, sy0); ctx.lineTo(sx + (detNoise(s * 5.7) - 0.5) * 2.2, sy1); ctx.stroke();
+  }
+}
+
+function createBacklitFilmstripMaterial(map: CanvasTexture | null): ShaderMaterial {
+  return new ShaderMaterial({
+    name: "W07BacklitFilmstripCanvasShader",
+    vertexShader: BEAM_VERT, fragmentShader: FILM_RIBBON_FRAG,
+    side: DoubleSide, transparent: false, depthWrite: true, toneMapped: true, fog: false,
+    uniforms: { uMap: { value: map }, uScrollOffset: { value: 0 }, uBacklight: { value: 1.05 } },
+  });
+}
+
+/** Expands `FilmstripFramesWindow` along the exact S-curve from [0.34..1.86] to [0.01..2.19] for single-row sprockets. */
+function expandFilmstripWindowToFullHeight(src: BufferGeometry): BufferGeometry {
+  const geo = src.clone();
+  const pos = geo.getAttribute("position");
+  const uv = geo.getAttribute("uv");
+  if (pos && uv) {
+    for (let i = 0; i < pos.count; i += 1) pos.setY(i, pos.getY(i) + (uv.getY(i) - 0.5) * 0.66);
+    pos.needsUpdate = true;
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+  }
+  return geo;
 }
 
 function buildGeometryFromIndices(src: BufferGeometry, triIndices: readonly number[], offsetY: number): BufferGeometry {
@@ -240,21 +589,36 @@ export function buildW07FilmWorks(kit: GlbKit, site: WorkshopSite, detail: 0 | 1
   for (const mesh of reelMeshes) splitCinemaReelMesh(mesh, reelWheelPivot, disposableGeos);
   group.add(reelRoot);
 
-  // 3. Heavy projector gate on the left + spinning brass sprocket rollers & toned-down aperture window
+  // 3. Heavy projector gate on the left + spinning brass sprocket rollers & crisp cool-white aperture glow
   const gateRoot = kit.clone("w07_projector_gate");
   gateRoot.position.copy(GATE_POS);
   gateRoot.traverse((node) => {
     if (!(node instanceof Mesh) || !(node.material instanceof MeshStandardMaterial)) return;
     if (node.name === "GateProjectorApertureGlow" || node.material.name === "M_WeldArc") {
       const toned = node.material.clone();
-      toned.color.set("#cce8ff");
-      toned.emissive.set("#7ec8f8");
-      toned.emissiveIntensity = 0.95; // Controlled crisp glow — zero white-out supernova
+      toned.color.set("#eaf6ff");
+      toned.emissive.set("#a6dcff");
+      toned.emissiveIntensity = 1.38; // Crisp cool-white projector aperture glow without white-out wash
       node.material = toned;
       disposableMats.push(toned);
     }
   });
   group.add(gateRoot);
+
+  const apertureGlowTex = createRadialGlowTexture("rgba(236, 248, 255, 0.92)", "rgba(148, 214, 255, 0.42)");
+  if (apertureGlowTex) disposableTextures.push(apertureGlowTex);
+  const apertureFlareMat = new MeshBasicMaterial({
+    map: apertureGlowTex ?? undefined, color: new Color("#ccecff"), transparent: true, opacity: 0.36,
+    depthWrite: false, blending: AdditiveBlending, side: DoubleSide, toneMapped: true, fog: false,
+  });
+  const apertureFlareGeo = new PlaneGeometry(1.38, 1.38);
+  disposableMats.push(apertureFlareMat);
+  disposableGeos.push(apertureFlareGeo);
+  const apertureFlare = new Mesh(apertureFlareGeo, apertureFlareMat);
+  apertureFlare.position.set(-3.92, 1.92, 0.68);
+  apertureFlare.rotation.y = 0.25;
+  apertureFlare.renderOrder = 7;
+  group.add(apertureFlare);
 
   const upperSprocket = makeSprocketRoller(0.32, 0.66, brassMat, bronzeMat, steelMat, disposableGeos);
   upperSprocket.position.set(-3.26, 2.94, 0.76);
@@ -293,11 +657,28 @@ export function buildW07FilmWorks(kit: GlbKit, site: WorkshopSite, detail: 0 | 1
   beamGroup.add(outerBeamMesh, coreBeamMesh);
   group.add(beamGroup);
 
-  // 5. Sweeping S-curved backlit filmstrip ribbon with vivid 4-frame flapping mechanical bird shader
-  const filmstripShader = createFilmstripShaderMaterial({
-    frameCount: 4.0, scrollSpeed: 0.14, flapSpeed: 0.38, borderGlow: 0.92,
-  });
-  disposableMats.push(filmstripShader);
+  // 5. Sweeping S-curved 2048x512 backlit celluloid filmstrip (4 sculpted mechanical doves + single amber sprocket strip)
+  let filmstripTex: CanvasTexture | null = null;
+  if (typeof document !== "undefined") {
+    const filmCanvas = document.createElement("canvas");
+    filmCanvas.width = FILM_TEX_W;
+    filmCanvas.height = FILM_TEX_H;
+    paintFilmstripTexture(filmCanvas);
+    filmstripTex = new CanvasTexture(filmCanvas);
+    filmstripTex.colorSpace = SRGBColorSpace;
+    filmstripTex.wrapS = RepeatWrapping;
+    filmstripTex.wrapT = ClampToEdgeWrapping;
+    filmstripTex.anisotropy = 8;
+    filmstripTex.needsUpdate = true;
+    disposableTextures.push(filmstripTex);
+  }
+  const filmstripShader = filmstripTex ? createBacklitFilmstripMaterial(filmstripTex) : null;
+  const filmstripFallbackMat = filmstripShader
+    ? null
+    : new MeshBasicMaterial({ color: "#4e88d4", side: DoubleSide, toneMapped: true });
+  if (filmstripShader) disposableMats.push(filmstripShader);
+  if (filmstripFallbackMat) disposableMats.push(filmstripFallbackMat);
+
   const filmstripRoot = kit.clone("w07_filmstrip_ribbon");
   filmstripRoot.position.set(-0.15, 1.55, 0.06);
   filmstripRoot.rotation.z = 0.14;
@@ -306,31 +687,39 @@ export function buildW07FilmWorks(kit: GlbKit, site: WorkshopSite, detail: 0 | 1
     if (!(node instanceof Mesh)) return;
     const mat = node.material;
     if (node.name === "FilmstripFramesWindow" || (!Array.isArray(mat) && mat.name === "M_FilmFrames")) {
-      node.material = filmstripShader;
-    } else if (mat instanceof MeshStandardMaterial && mat.name === "M_CelluloidAmber") {
-      const tonedAmber = mat.clone();
-      tonedAmber.emissiveIntensity = 0.62; // Warm backlit amber border, zero bloom bleed onto bird frames
-      node.material = tonedAmber;
-      disposableMats.push(tonedAmber);
+      const expanded = expandFilmstripWindowToFullHeight(node.geometry);
+      disposableGeos.push(expanded);
+      node.geometry = expanded;
+      node.material = filmstripShader ?? (filmstripFallbackMat as Material);
+    } else if (
+      node.name === "FilmstripAmberBorders"
+      || node.name === "FilmstripAmberEdgeGlow"
+      || (mat instanceof MeshStandardMaterial && (mat.name === "M_CelluloidAmber" || mat.name === "M_AmberGlow"))
+    ) {
+      node.visible = false; // Replaced by single crisp scrolling scratched amber sprocket texture
     }
   });
   group.add(filmstripRoot);
 
-  // 6. Subtle warm copper-amber rim glow behind the colossal cinema reel (toneMapped, non-blinding)
-  const amberGlowTex = createRadialGlowTexture("rgba(232, 146, 56, 0.72)", "rgba(196, 86, 22, 0.3)");
+  // 6. Warm golden backlight halo & rim point light behind the colossal spoked copper cinema reel
+  const amberGlowTex = createRadialGlowTexture("rgba(255, 198, 84, 0.88)", "rgba(224, 108, 22, 0.38)");
   if (amberGlowTex) disposableTextures.push(amberGlowTex);
   const reelBacklightMat = new MeshBasicMaterial({
-    map: amberGlowTex ?? undefined, color: new Color("#d86a1e"), transparent: true, opacity: 0.18,
+    map: amberGlowTex ?? undefined, color: new Color("#f08824"), transparent: true, opacity: 0.34,
     depthWrite: false, blending: AdditiveBlending, side: DoubleSide, toneMapped: true, fog: false,
   });
-  const backlightGeo = new PlaneGeometry(4.4, 4.4);
+  const backlightGeo = new PlaneGeometry(5.4, 5.4);
   disposableMats.push(reelBacklightMat);
   disposableGeos.push(backlightGeo);
   const reelBacklight = new Mesh(backlightGeo, reelBacklightMat);
-  reelBacklight.position.set(4.55, 3.15, -2.18);
-  reelBacklight.rotation.y = -0.35;
+  reelBacklight.position.set(4.55, 3.15, -2.05);
+  reelBacklight.rotation.y = -0.32;
   reelBacklight.renderOrder = 5;
   group.add(reelBacklight);
+
+  const reelGoldLight = new PointLight("#ffaa3c", 8.5, 11.5, 2.0);
+  reelGoldLight.position.set(4.35, 3.1, -1.75);
+  group.add(reelGoldLight);
 
   // 7. Rear overhead gantry beam, slim dark flanged stanchions tucked behind machines & insulators
   const gantryRoot = kit.clone("gantry_beam");
@@ -443,8 +832,10 @@ export function buildW07FilmWorks(kit: GlbKit, site: WorkshopSite, detail: 0 | 1
       const energy = Math.min(1, Math.max(0, ctx.activity));
       const drive = 0.48 + 0.72 * energy + (boundCount > 0 ? 0.18 : 0);
 
-      filmstripShader.uniforms.uTime.value = t * drive;
-      filmstripShader.uniforms.uBorderGlow.value = 0.88 + 0.1 * energy;
+      if (filmstripShader) {
+        filmstripShader.uniforms.uScrollOffset.value = ctx.still ? 0 : t * 0.055 * drive;
+        filmstripShader.uniforms.uBacklight.value = 1.02 + 0.08 * energy;
+      }
       reelWheelPivot.rotation.z = -t * 0.42 * drive;
       upperSprocket.rotation.z = -t * 1.45 * drive;
       lowerSprocket.rotation.z = t * 1.45 * drive;
@@ -454,7 +845,8 @@ export function buildW07FilmWorks(kit: GlbKit, site: WorkshopSite, detail: 0 | 1
       const pulse = ctx.still ? 0 : Math.sin(t * 3.6) * 0.012;
       beamMatOuter.uniforms.uOpacity.value = Math.min(0.11, 0.075 + 0.025 * energy + pulse);
       beamMatCore.uniforms.uOpacity.value = Math.min(0.14, 0.105 + 0.025 * energy + pulse);
-      reelBacklightMat.opacity = 0.16 + 0.05 * energy + (ctx.still ? 0 : Math.sin(t * 2.1) * 0.015);
+      apertureFlareMat.opacity = 0.34 + 0.05 * energy + (ctx.still ? 0 : Math.sin(t * 4.2) * 0.02);
+      reelBacklightMat.opacity = 0.31 + 0.06 * energy + (ctx.still ? 0 : Math.sin(t * 2.1) * 0.02);
       for (let i = 0; i < cassettes.length; i += 1) {
         cassettes[i].position.x = cassetteBaseX[i] + (ctx.still ? 0 : Math.sin(t * 0.48 + i * 2.1) * 0.34);
       }

@@ -1,7 +1,8 @@
 import {
   BoxGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, Euler, Group, InstancedMesh,
-  LinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion,
-  SRGBColorSpace, Vector3, type BufferGeometry, type Material, type Object3D, type ShaderMaterial, type Texture,
+  LinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, PointLight,
+  Quaternion, SRGBColorSpace, SpotLight, Vector3, type BufferGeometry, type Material, type Object3D,
+  type ShaderMaterial, type Texture,
 } from "three";
 
 import type { FactoryOrder } from "../data/orders";
@@ -139,8 +140,10 @@ export function buildW01SyntaxFoundry(
 
   const ironMat = trackMat(new MeshStandardMaterial({ color: "#1e2228", metalness: 0.8, roughness: 0.58, envMapIntensity: 0.9 }));
   const darkSteelMat = trackMat(new MeshStandardMaterial({ color: "#181c22", metalness: 0.84, roughness: 0.44, envMapIntensity: 0.92 }));
+  const machinedSteelMat = trackMat(new MeshStandardMaterial({ color: "#9ba8b8", metalness: 0.88, roughness: 0.24, envMapIntensity: 1.38 }));
   const bronzeMat = trackMat(new MeshStandardMaterial({ color: "#745228", metalness: 0.84, roughness: 0.44, envMapIntensity: 0.95 }));
   const amberBulbMat = trackMat(new MeshBasicMaterial({ color: new Color(1.55, 0.96, 0.36), toneMapped: false }));
+  const coolWorkBulbMat = trackMat(new MeshBasicMaterial({ color: new Color(1.22, 1.36, 1.52), toneMapped: false }));
 
   // 1. Hero Clamshell Mold grounded at (-2.2, 0, -0.8) facing the W01 audit camera
   const clamshell = kit.clone("w01_clamshell_mold");
@@ -225,8 +228,8 @@ export function buildW01SyntaxFoundry(
 
   const curlyBrace = kit.clone("w01_curly_brace");
   const moltenEdgeMat: ShaderMaterial = trackMat(createMoltenEdgeMaterial({
-    heat: 0.78, baseColor: "#1f2329", moltenLow: "#e84408", moltenHigh: "#ffaa24",
-    emissiveBoost: 1.38, minY: 0.0, maxY: 2.55,
+    heat: 0.88, baseColor: "#242326", moltenLow: "#ff5a0e", moltenHigh: "#ffc83a",
+    emissiveBoost: 1.75, minY: 0.04, maxY: 2.76,
   }));
   const braceHotMats: MeshStandardMaterial[] = [];
   curlyBrace.traverse((node) => {
@@ -235,13 +238,48 @@ export function buildW01SyntaxFoundry(
       node.material = moltenEdgeMat;
     } else if (node.material instanceof MeshStandardMaterial) {
       const cloned = trackMat(node.material.clone());
-      cloned.emissive.set("#ff5a10");
-      cloned.roughness = Math.max(cloned.roughness, 0.4);
+      const isHotTip = node.name.includes("AmberHot") || cloned.name.includes("AmberGlow");
+      cloned.emissive.set(isHotTip ? "#ffb828" : "#ff6212");
+      cloned.roughness = Math.max(cloned.roughness, 0.38);
       node.material = cloned;
       braceHotMats.push(cloned);
     }
   });
   bracePivot.add(curlyBrace);
+
+  // 5 fine molten-iron strands dripping from the lower serif tip of `{` straight into the molten pit
+  const dripGroup = new Group();
+  dripGroup.name = "w01_molten_drip_group";
+  const dripGeo = trackGeo(new CylinderGeometry(0.016, 0.008, 0.72, 6));
+  dripGeo.translate(0, -0.36, 0); // Anchor top of strand right inside lower serif underside
+  const moltenDripMat = trackMat(new MeshStandardMaterial({
+    name: "M_MoltenEdge",
+    color: "#ff6e14",
+    emissive: new Color("#ff9e26"),
+    emissiveIntensity: 1.75,
+    roughness: 0.24,
+    metalness: 0.12,
+  }));
+  const dripOffsets: readonly [number, number, number, number][] = [
+    [0.14, 0.05, -0.05, 0.96],
+    [0.24, 0.04, 0.06, 1.04],
+    [0.34, 0.04, -0.02, 1.08],
+    [0.44, 0.05, 0.05, 1.00],
+    [0.53, 0.06, -0.04, 0.94],
+  ];
+  const dripStrands = new InstancedMesh(dripGeo, moltenDripMat, dripOffsets.length);
+  dripStrands.name = "w01_molten_drip_strands";
+  dripStrands.renderOrder = 1;
+  const dripMat4 = new Matrix4();
+  const dripQuat = new Quaternion();
+  for (let i = 0; i < dripOffsets.length; i += 1) {
+    const [dx, dy, dz, lenScale] = dripOffsets[i];
+    dripMat4.compose(new Vector3(dx, dy, dz), dripQuat, new Vector3(1, lenScale, 1));
+    dripStrands.setMatrixAt(i, dripMat4);
+  }
+  dripStrands.instanceMatrix.needsUpdate = true;
+  dripGroup.add(dripStrands);
+  bracePivot.add(dripGroup);
 
   // Forged steel hoist shackle stem connecting pincer jaws cleanly to brace crown during dip/lift
   const hoistStem = new Mesh(trackGeo(new CylinderGeometry(0.045, 0.045, 0.42, 8)), darkSteelMat);
@@ -286,6 +324,13 @@ export function buildW01SyntaxFoundry(
   group.add(conveyorGroup);
 
   const syntaxConveyor = kit.clone("w01_syntax_tokens");
+  syntaxConveyor.traverse((node) => {
+    if (!(node instanceof Mesh) || !(node.material instanceof MeshStandardMaterial)) return;
+    const brightMat = trackMat(node.material.clone());
+    brightMat.color.multiply(new Color(1.16, 1.22, 1.30));
+    brightMat.envMapIntensity = 1.55;
+    node.material = brightMat;
+  });
   conveyorGroup.add(syntaxConveyor);
   pickables.push(syntaxConveyor);
 
@@ -293,7 +338,7 @@ export function buildW01SyntaxFoundry(
   const extLegInst = new InstancedMesh(trackGeo(new BoxGeometry(0.18, 0.82, 0.18)), darkSteelMat, 2);
   const extRollerGeo = trackGeo(new CylinderGeometry(0.105, 0.105, 1.62, detail === 0 ? 8 : 12));
   extRollerGeo.rotateX(Math.PI * 0.5);
-  const extRollers = new InstancedMesh(extRollerGeo, darkSteelMat, 4);
+  const extRollers = new InstancedMesh(extRollerGeo, machinedSteelMat, 4);
   for (let i = 0; i < 2; i += 1) {
     const sz = i === 0 ? -0.88 : 0.88;
     extFrameInst.setMatrixAt(i, matAt(4.32, EXTENSION_ROLLER_Y - 0.04, sz));
@@ -307,7 +352,9 @@ export function buildW01SyntaxFoundry(
 
   const glidingTokens: Group[] = [];
   const tokenCount = detail === 0 ? 1 : 2;
-  const cooledTokenMat = trackMat(new MeshStandardMaterial({ color: "#323842", metalness: 0.86, roughness: 0.36, envMapIntensity: 1.0 }));
+  const cooledTokenMat = trackMat(new MeshStandardMaterial({
+    color: "#9aa8b8", metalness: 0.88, roughness: 0.22, envMapIntensity: 1.42,
+  }));
   for (let i = 0; i < tokenCount; i += 1) {
     const token = kit.clone("w01_curly_brace");
     token.name = `w01_gliding_token_${i}`;
@@ -318,6 +365,22 @@ export function buildW01SyntaxFoundry(
     conveyorGroup.add(token);
     glidingTokens.push(token);
   }
+
+  // Cool overhead industrial work-lamp rig mounted to gantry beam illuminating the steel rollers & cast syntax tokens
+  const conveyorWorkSpot = new SpotLight("#d4eaff", 46, 15, 0.82, 0.56, 1.4);
+  conveyorWorkSpot.position.set(5.2, 4.35, 0.25);
+  conveyorWorkSpot.target.position.set(2.55, 0.95, 1.85);
+  const conveyorFillLight = new PointLight("#c4e2ff", 18, 11, 1.55);
+  conveyorFillLight.position.set(2.45, 3.15, 2.25);
+  group.add(conveyorWorkSpot, conveyorWorkSpot.target, conveyorFillLight);
+
+  const coolLampStem = new Mesh(trackGeo(new CylinderGeometry(0.032, 0.032, 0.34, 8)), darkSteelMat);
+  coolLampStem.position.set(3.55, GANTRY_Y - 0.06, 0.38);
+  const coolLampHood = new Mesh(trackGeo(new CylinderGeometry(0.11, 0.28, 0.22, 10)), ironMat);
+  coolLampHood.position.set(3.55, GANTRY_Y - 0.24, 0.38);
+  const coolLampBulb = new Mesh(trackGeo(new CylinderGeometry(0.08, 0.10, 0.16, 10)), coolWorkBulbMat);
+  coolLampBulb.position.set(3.55, GANTRY_Y - 0.38, 0.38);
+  gantryFrame.add(coolLampStem, coolLampHood, coolLampBulb);
 
   // 5. Flanking Steam Pipe Risers + Warm Amber Forge Work Lamps
   const pipeLeft = kit.clone("steam_pipe_kit");
@@ -396,9 +459,14 @@ export function buildW01SyntaxFoundry(
     bracePivot.position.y = BRACE_BASE_Y + hoistLift;
     hoistStem.position.y = 4.12 + hoistLift * 0.5;
     moltenEdgeMat.uniforms.uTime.value = shaderTime;
-    moltenEdgeMat.uniforms.uHeat.value = heat * (0.85 + 0.15 * forgePower);
+    moltenEdgeMat.uniforms.uHeat.value = Math.min(1, heat * (0.94 + 0.14 * forgePower));
 
-    const rimIntensity = 0.65 + heat * (0.55 + 0.25 * forgePower);
+    const overPit = still ? 1 : 1 - smoothstep(0.15, 1.15, Math.abs(craneS - CRANE_PIT_S));
+    dripGroup.scale.set(1, Math.max(0.01, overPit), 1);
+    dripGroup.visible = overPit > 0.02;
+    moltenDripMat.emissiveIntensity = 1.25 + heat * 0.65;
+
+    const rimIntensity = 0.82 + heat * (0.68 + 0.25 * forgePower);
     for (const mat of braceHotMats) mat.emissiveIntensity = rimIntensity;
 
     for (let i = 0; i < glidingTokens.length; i += 1) {
@@ -436,6 +504,9 @@ export function buildW01SyntaxFoundry(
   const update = (ctx: WorkshopUpdateContext): void => { applyPose(ctx.time, ctx.still, ctx.activity); };
 
   const dispose = (): void => {
+    conveyorWorkSpot.dispose();
+    conveyorFillLight.dispose();
+    dripStrands.dispose();
     webInst.dispose();
     flangeInst.dispose();
     footInst.dispose();

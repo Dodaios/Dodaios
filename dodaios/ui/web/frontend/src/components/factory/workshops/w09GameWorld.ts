@@ -1,6 +1,11 @@
 import {
+  AdditiveBlending,
   BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
   CylinderGeometry,
+  DataTexture,
   Group,
   InstancedMesh,
   Matrix4,
@@ -10,12 +15,15 @@ import {
   Object3D,
   Quaternion,
   ShaderMaterial,
+  SphereGeometry,
   Vector3,
+  type Material,
 } from "three";
 
 import type { FactoryOrder } from "../data/orders";
 import type { OrderWorkshopRouting } from "../data/workshopRouter";
 import type { Say } from "../line/plateArt";
+import { applyIndustrialSurfaceShader } from "../shaders/industrialPbrPatch";
 import { createWaterfallShaderMaterial } from "../shaders/industrialShaders";
 import type { GlbKit } from "../world/glbKit";
 import { siteToWorld, type WorkshopSite } from "../world/topology";
@@ -71,19 +79,154 @@ function tagPickable(root: Object3D, workshopId: "w09", role: string): void {
   });
 }
 
-function upgradeWaterfallMeshes(root: Object3D, waterfallMat: ShaderMaterial): void {
+function upgradeWaterfallAndAmberGlow(
+  root: Object3D,
+  waterfallMat: ShaderMaterial,
+  trackMat: <T extends Material>(m: T) => T,
+): void {
   root.traverse((node) => {
     if (!(node instanceof Mesh)) return;
-    const materials = Array.isArray(node.material) ? node.material : [node.material];
-    const hasWaterfall = materials.some((mat) => mat.name === "M_WaterfallTeal");
-    if (!hasWaterfall) return;
     if (Array.isArray(node.material)) {
-      node.material = node.material.map((mat) => (mat.name === "M_WaterfallTeal" ? waterfallMat : mat));
-    } else {
-      node.material = waterfallMat;
+      if (node.material.some((mat) => mat.name === "M_WaterfallTeal")) {
+        node.material = node.material.map((mat) => (mat.name === "M_WaterfallTeal" ? waterfallMat : mat));
+        node.renderOrder = 3;
+      }
+      return;
     }
-    node.renderOrder = 3;
+    if (node.material.name === "M_WaterfallTeal") {
+      node.material = waterfallMat;
+      node.renderOrder = 3;
+    } else if (node.material instanceof MeshStandardMaterial && node.material.name === "M_AmberGlow") {
+      const warmGlow = trackMat(node.material.clone());
+      warmGlow.color.set("#ffde80");
+      warmGlow.emissive.set("#ffab24");
+      warmGlow.emissiveIntensity = 1.62;
+      node.material = warmGlow;
+    }
   });
+}
+
+function terrainHash(x: number, y: number, z: number): number {
+  const s = Math.sin(x * 19.3 + y * 41.7 + z * 27.1) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+/**
+ * Extracts stone, moss, and pine triangles from merged diorama GLBs into a single
+ * vertex-shaded mesh with deeper gorge/moss/stone crevice contrast.
+ */
+function enhanceDioramaTerrainContrast(
+  root: Object3D,
+  terrainMat: MeshStandardMaterial,
+  trackGeo: <T extends BufferGeometry>(g: T) => T,
+): void {
+  const paletteMeshes: Mesh[] = [];
+  root.traverse((node) => {
+    if (node instanceof Mesh && node.material instanceof MeshStandardMaterial
+      && node.material.name === "M_FactoryPbrPalette" && node.material.map instanceof DataTexture) {
+      paletteMeshes.push(node);
+    }
+  });
+
+  const cTmp = new Color();
+  for (const mesh of paletteMeshes) {
+    const mat = mesh.material as MeshStandardMaterial;
+    const cImg = (mat.map as DataTexture).image as { data?: Uint8Array; width?: number } | undefined;
+    const mrImg = mat.metalnessMap instanceof DataTexture
+      ? (mat.metalnessMap.image as { data?: Uint8Array } | undefined)
+      : undefined;
+    const cData = cImg?.data;
+    const pWidth = cImg?.width ?? 0;
+    const posAttr = mesh.geometry.getAttribute("position") as BufferAttribute | undefined;
+    const nrmAttr = mesh.geometry.getAttribute("normal") as BufferAttribute | undefined;
+    const uvAttr = mesh.geometry.getAttribute("uv") as BufferAttribute | undefined;
+    if (!cData || pWidth <= 0 || !posAttr || !uvAttr) continue;
+
+    const idx = mesh.geometry.getIndex();
+    const tris = idx ? Math.floor(idx.count / 3) : Math.floor(posAttr.count / 3);
+    const tPos: number[] = [];
+    const tNrm: number[] = [];
+    const tCol: number[] = [];
+    const kPos: number[] = [];
+    const kNrm: number[] = [];
+    const kUv: number[] = [];
+
+    for (let t = 0; t < tris; t += 1) {
+      const a = idx ? idx.getX(t * 3) : t * 3;
+      const b = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+      const c = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      const slot = Math.max(0, Math.min(pWidth - 1, Math.floor(uvAttr.getX(a) * pWidth)));
+      const off = slot * 4;
+      const sr = cData[off], sg = cData[off + 1], sb = cData[off + 2];
+      const sm = mrImg?.data ? mrImg.data[off + 2] : 255;
+
+      const isStone = sm < 42 && Math.abs(sr - 107) < 22 && Math.abs(sg - 102) < 22 && Math.abs(sb - 93) < 22;
+      const isMoss = sm < 42 && sg > sr + 18 && sg > sb + 36 && sr > 52;
+      const isPine = sm < 42 && sg > sr + 22 && sg > sb + 12 && sr <= 52;
+
+      if (!isStone && !isMoss && !isPine) {
+        for (const vi of [a, b, c]) {
+          kPos.push(posAttr.getX(vi), posAttr.getY(vi), posAttr.getZ(vi));
+          if (nrmAttr) kNrm.push(nrmAttr.getX(vi), nrmAttr.getY(vi), nrmAttr.getZ(vi));
+          kUv.push(uvAttr.getX(vi), uvAttr.getY(vi));
+        }
+        continue;
+      }
+
+      const cx = (posAttr.getX(a) + posAttr.getX(b) + posAttr.getX(c)) / 3;
+      const cy = (posAttr.getY(a) + posAttr.getY(b) + posAttr.getY(c)) / 3;
+      const cz = (posAttr.getZ(a) + posAttr.getZ(b) + posAttr.getZ(c)) / 3;
+      const ny = nrmAttr ? (nrmAttr.getY(a) + nrmAttr.getY(b) + nrmAttr.getY(c)) / 3 : 0.5;
+      const jit = terrainHash(cx, cy, cz);
+
+      if (isStone) {
+        const gorgeDip = Math.exp(-Math.pow((cx + 0.25) / 0.85, 2)) * (cy < 2.0 ? 0.28 : 0.08);
+        const shade = Math.max(0.42, Math.min(1.02, 0.56 + (cy - 1.1) * 0.16 + Math.max(0, ny) * 0.18 - gorgeDip + (jit - 0.5) * 0.14));
+        const mossHint = ny > 0.72 && jit > 0.52 ? 0.08 : 0.0;
+        cTmp.setRGB((0.36 - mossHint * 0.5) * shade, (0.34 + mossHint) * shade, (0.30 - mossHint * 0.6) * shade).convertSRGBToLinear();
+      } else if (isMoss) {
+        const lift = Math.max(0.54, Math.min(1.12, 0.68 + Math.max(0, ny) * 0.26 + (cy - 1.5) * 0.10 + (jit - 0.5) * 0.18));
+        cTmp.setRGB(0.24 * lift, 0.44 * lift, 0.14 * lift).convertSRGBToLinear();
+      } else {
+        const crown = Math.max(0.52, Math.min(1.14, 0.64 + (cy - 1.8) * 0.16 + Math.max(0, ny) * 0.22 + (jit - 0.5) * 0.14));
+        cTmp.setRGB(0.11 * crown, 0.29 * crown, 0.15 * crown).convertSRGBToLinear();
+      }
+
+      for (const vi of [a, b, c]) {
+        tPos.push(posAttr.getX(vi), posAttr.getY(vi), posAttr.getZ(vi));
+        if (nrmAttr) tNrm.push(nrmAttr.getX(vi), nrmAttr.getY(vi), nrmAttr.getZ(vi));
+        tCol.push(cTmp.r, cTmp.g, cTmp.b);
+      }
+    }
+
+    if (tPos.length === 0) continue;
+    const tGeo = trackGeo(new BufferGeometry());
+    tGeo.setAttribute("position", new BufferAttribute(new Float32Array(tPos), 3));
+    if (tNrm.length > 0) tGeo.setAttribute("normal", new BufferAttribute(new Float32Array(tNrm), 3));
+    else tGeo.computeVertexNormals();
+    tGeo.setAttribute("color", new BufferAttribute(new Float32Array(tCol), 3));
+    tGeo.computeBoundingBox();
+    tGeo.computeBoundingSphere();
+
+    const terrainMesh = new Mesh(tGeo, terrainMat);
+    terrainMesh.name = `${mesh.name}_ShadedTerrain`;
+    terrainMesh.castShadow = mesh.castShadow;
+    terrainMesh.receiveShadow = mesh.receiveShadow;
+    mesh.parent?.add(terrainMesh);
+
+    if (kPos.length > 0) {
+      const kGeo = trackGeo(new BufferGeometry());
+      kGeo.setAttribute("position", new BufferAttribute(new Float32Array(kPos), 3));
+      if (kNrm.length > 0) kGeo.setAttribute("normal", new BufferAttribute(new Float32Array(kNrm), 3));
+      else kGeo.computeVertexNormals();
+      kGeo.setAttribute("uv", new BufferAttribute(new Float32Array(kUv), 2));
+      kGeo.computeBoundingBox();
+      kGeo.computeBoundingSphere();
+      mesh.geometry = kGeo;
+    } else {
+      mesh.visible = false;
+    }
+  }
 }
 
 function makeTransform(pos: Vector3, rotY = 0, scale = 1): Matrix4 {
@@ -115,7 +258,39 @@ export function buildW09GameWorld(
     new MeshStandardMaterial({ color: "#606874", metalness: 0.9, roughness: 0.28, envMapIntensity: 1.25 }),
   );
   const beaconMat = trackMat(new MeshBasicMaterial({ color: "#d89232", toneMapped: true }));
-  const trailLampMat = trackMat(new MeshBasicMaterial({ color: "#f2be52", toneMapped: true }));
+  const trailLampMat = trackMat(new MeshBasicMaterial({ color: "#ffd260", toneMapped: true }));
+  const streetlampHaloMat = trackMat(
+    new MeshBasicMaterial({
+      color: "#ffbe48",
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      toneMapped: true,
+    }),
+  );
+  const obsWindowHaloMat = trackMat(
+    new MeshBasicMaterial({
+      color: "#ffbe44",
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      toneMapped: true,
+    }),
+  );
+  const terrainContrastMat = trackMat(
+    applyIndustrialSurfaceShader(
+      new MeshStandardMaterial({
+        color: "#ffffff",
+        vertexColors: true,
+        roughness: 0.84,
+        metalness: 0.03,
+        envMapIntensity: 0.72,
+      }),
+      { grainStrength: 1.45, edgeWear: 0.65, normalBump: 1.55, abyssBounce: 0.40 },
+    ),
+  );
   const waterfallMat = trackMat(
     createWaterfallShaderMaterial({
       flowSpeed: 0.78,
@@ -146,21 +321,25 @@ export function buildW09GameWorld(
   couplerMesh.position.set(0.0, 0.26, DIORAMA_POS.z);
   group.add(couplerMesh);
 
-  // 2. Hero Diorama Platform + Luminous Cascading Waterfall Shader
+  // 2. Hero Diorama Platform + Cascading Waterfall + Deeper Moss/Stone Contrast + Golden Observatory Glow
   const heroDiorama = kit.clone("w09_diorama_base");
   heroDiorama.name = "w09_hero_diorama";
   heroDiorama.position.copy(DIORAMA_POS);
-  upgradeWaterfallMeshes(heroDiorama, waterfallMat);
+  upgradeWaterfallAndAmberGlow(heroDiorama, waterfallMat, trackMat);
+  enhanceDioramaTerrainContrast(heroDiorama, terrainContrastMat, trackGeo);
   tagPickable(heroDiorama, "w09", "diorama_base");
   group.add(heroDiorama);
 
-  // Tiny warm glowing streetlamp orbs along the cobblestone trail & observatory dome
-  const miniLampGeo = trackGeo(new CylinderGeometry(0.052, 0.042, 0.1, 8));
-  const trailLampCoords: readonly [number, number, number][] = [
+  // Tiny warm glowing streetlamp lanterns + subtle amber halo orbs along the cobblestone trail
+  const miniLampGeo = trackGeo(new CylinderGeometry(0.056, 0.044, 0.11, 8));
+  const streetlampCoords: readonly [number, number, number][] = [
     [-1.58, 2.26, 1.78],
     [-1.24, 2.38, 0.52],
     [0.76, 2.38, 0.45],
     [-0.34, 2.76, -0.96],
+  ];
+  const trailLampCoords: readonly [number, number, number][] = [
+    ...streetlampCoords,
     [-0.82, 3.66, -1.88],
   ];
   const miniLamps = trackInst(new InstancedMesh(miniLampGeo, trailLampMat, trailLampCoords.length));
@@ -172,7 +351,41 @@ export function buildW09GameWorld(
     miniLamps.setMatrixAt(i, tmpMat);
   }
   miniLamps.instanceMatrix.needsUpdate = true;
-  group.add(miniLamps);
+
+  // 4 subtle warm glowing amber halo orbs encircling the miniature cobblestone streetlamps
+  const streetlampHalos = trackInst(
+    new InstancedMesh(trackGeo(new SphereGeometry(0.075, 10, 8)), streetlampHaloMat, streetlampCoords.length),
+  );
+  streetlampHalos.name = "w09_streetlamp_halo_orbs";
+  streetlampHalos.renderOrder = 6;
+  for (let i = 0; i < streetlampCoords.length; i += 1) {
+    const [lx, ly, lz] = streetlampCoords[i];
+    tmpMat.makeTranslation(DIORAMA_POS.x + lx, DIORAMA_POS.y + ly + 0.02, DIORAMA_POS.z + lz);
+    streetlampHalos.setMatrixAt(i, tmpMat);
+  }
+  streetlampHalos.instanceMatrix.needsUpdate = true;
+
+  // Warm interior golden window glow halos around the 5 arched brass observatory windows (+0.03 m proud)
+  const obsWindowHalos = trackInst(
+    new InstancedMesh(trackGeo(new SphereGeometry(0.145, 10, 8)), obsWindowHaloMat, 6),
+  );
+  obsWindowHalos.name = "w09_observatory_window_glows";
+  obsWindowHalos.renderOrder = 6;
+  const obsCenterX = DIORAMA_POS.x - 0.82;
+  const obsCenterY = DIORAMA_POS.y + 3.00;
+  const obsCenterZ = DIORAMA_POS.z - 1.88;
+  for (let wi = 0; wi < 5; wi += 1) {
+    const wa = ((-145 + wi * 48) * Math.PI) / 180;
+    const wx = obsCenterX + 0.615 * Math.cos(wa);
+    const wz = obsCenterZ - 0.615 * Math.sin(wa);
+    tmpMat.makeScale(0.92, 1.32, 0.92).setPosition(wx, obsCenterY, wz);
+    obsWindowHalos.setMatrixAt(wi, tmpMat);
+  }
+  // Warm interior dome-slit golden glow tucked inside the upper brass observatory aperture
+  tmpMat.makeScale(1.55, 1.25, 1.55).setPosition(obsCenterX + 0.16, obsCenterY + 0.54, obsCenterZ + 0.18);
+  obsWindowHalos.setMatrixAt(5, tmpMat);
+  obsWindowHalos.instanceMatrix.needsUpdate = true;
+  group.add(miniLamps, streetlampHalos, obsWindowHalos);
 
   // 3. Overhead Gantry Beam, Far-Rear Slim Flanged H-Beam Stanchions (z < -4.5) & Claw Crane
   const gantryBeam = kit.clone("gantry_beam");
@@ -244,6 +457,7 @@ export function buildW09GameWorld(
   const terrainChunk = kit.clone("w09_terrain_chunk");
   terrainChunk.name = "w09_active_terrain_chunk";
   terrainChunk.position.set(0, 0, 0);
+  enhanceDioramaTerrainContrast(terrainChunk, terrainContrastMat, trackGeo);
   tagPickable(terrainChunk, "w09", "terrain_chunk");
   hoistAssembly.add(terrainChunk);
 
@@ -273,11 +487,13 @@ export function buildW09GameWorld(
   completedDiorama.scale.setScalar(0.58);
 
   const completedBase = kit.clone("w09_diorama_base");
-  upgradeWaterfallMeshes(completedBase, waterfallMat);
+  upgradeWaterfallAndAmberGlow(completedBase, waterfallMat, trackMat);
+  enhanceDioramaTerrainContrast(completedBase, terrainContrastMat, trackGeo);
   completedDiorama.add(completedBase);
 
   const completedChunk = kit.clone("w09_terrain_chunk");
   completedChunk.position.copy(SOCKET_LOCAL);
+  enhanceDioramaTerrainContrast(completedChunk, terrainContrastMat, trackGeo);
   completedDiorama.add(completedChunk);
 
   carrierGroup.add(completedDiorama);
@@ -386,9 +602,11 @@ export function buildW09GameWorld(
     const glideU = ctx.still ? 0.25 : ((t * 0.055 * speedScale) % 1 + 1) % 1;
     carrierGroup.position.x = CARRIER_START_X + glideU * CARRIER_TRAVEL_X;
 
-    // 4. Subtle deterministic warm lamp glow (strictly zero variation when still, non-bleaching)
+    // 4. Subtle deterministic warm lamp & observatory glow (strictly zero variation when still)
     const lampBoost = ctx.still ? 1.0 : 0.96 + 0.08 * Math.sin(t * 3.1);
-    trailLampMat.color.set("#f2be52").multiplyScalar(lampBoost);
+    trailLampMat.color.set("#ffd260").multiplyScalar(lampBoost);
+    streetlampHaloMat.opacity = 0.34 * lampBoost;
+    obsWindowHaloMat.opacity = 0.42 * (ctx.still ? 1.0 : 0.97 + 0.06 * Math.sin(t * 2.2));
   }
 
   function dispose(): void {

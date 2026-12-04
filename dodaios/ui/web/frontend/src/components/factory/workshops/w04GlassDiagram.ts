@@ -1,9 +1,10 @@
 import {
   BoxGeometry, CatmullRomCurve3, CircleGeometry, Color, CylinderGeometry, Group, InstancedMesh,
-  Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, TubeGeometry, Vector3,
-  type BufferAttribute, type BufferGeometry, type InterleavedBufferAttribute,
-  type ShaderMaterial,
+  Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PointLight, Quaternion,
+  SphereGeometry, SpotLight, TubeGeometry, Vector3, type BufferAttribute, type BufferGeometry,
+  type InterleavedBufferAttribute, type ShaderMaterial,
 } from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import type { FactoryOrder } from "../data/orders";
 import type { OrderWorkshopRouting } from "../data/workshopRouter";
@@ -32,8 +33,7 @@ const BAR_X_END = 2.18;
 const BAR_BASE_Y = 0.71;
 const BAR_MIN_H = 0.34;
 const BAR_MAX_H = 1.92;
-const FINIAL_POST_H = 0.26;
-const WIRE_EYELET_OFF = 0.145;
+const WIRE_EYELET_OFF = 0.22;
 
 const CRUCIBLE_POS: readonly [number, number, number] = [-4.2, 0.0, -0.6];
 const CRUCIBLE_XS: readonly [number, number, number] = [-1.62, 0.0, 1.62];
@@ -110,18 +110,37 @@ function buildTrendWireGeo(heights: readonly number[]): TubeGeometry {
     [new Vector3(BAR_X_START - 0.22, pts[0].y - 0.10, 0), ...pts, new Vector3(BAR_X_END + 0.22, pts[pts.length - 1].y + 0.06, 0)],
     false, "centripetal", 0.5,
   );
-  return new TubeGeometry(curve, 52, 0.038, 8, false);
+  return new TubeGeometry(curve, 44, 0.030, 7, false);
+}
+
+/** Build one lean merged polished-brass finial pin (ferrule + shaft + wire eyelet + bead tip). */
+function buildMergedFinialGeo(): BufferGeometry {
+  const rawParts: BufferGeometry[] = [
+    new CylinderGeometry(0.052, 0.062, 0.044, 6).translate(0, 0.022, 0),
+    new CylinderGeometry(0.014, 0.021, 0.36, 6).translate(0, 0.215, 0),
+    new CylinderGeometry(0.042, 0.042, 0.054, 6).translate(0, WIRE_EYELET_OFF, 0),
+    new SphereGeometry(0.030, 6, 5).translate(0, 0.405, 0),
+  ];
+  const nonIndexed = rawParts.map((g) => {
+    const out = g.index ? g.toNonIndexed() : g.clone();
+    g.dispose();
+    return out;
+  });
+  const merged = mergeGeometries(nonIndexed, false);
+  for (const g of nonIndexed) g.dispose();
+  if (!merged) return new CylinderGeometry(0.015, 0.022, 0.36, 6).translate(0, 0.18, 0);
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 function buildDynamicChartSled(
   kit: GlbKit,
   glassMat: ShaderMaterial,
-  coreMat: MeshStandardMaterial,
   brassMat: MeshStandardMaterial,
   copperMat: MeshStandardMaterial,
   unitBarGeo: BoxGeometry,
-  unitCoreGeo: BoxGeometry,
-  finialGeo: CylinderGeometry,
+  finialGeo: BufferGeometry,
   initialMetrics: readonly number[],
 ): DynamicChartSled {
   const root = kit.clone("w04_glass_chart");
@@ -144,17 +163,16 @@ function buildDynamicChartSled(
   const glassBars = new InstancedMesh(unitBarGeo, glassMat, BAR_COUNT);
   glassBars.name = "w04_dynamic_glass_bars";
   glassBars.renderOrder = 5;
-  const coreBars = new InstancedMesh(unitCoreGeo, coreMat, BAR_COUNT);
-  coreBars.name = "w04_dynamic_core_bars";
-  coreBars.renderOrder = 3;
   const finials = new InstancedMesh(finialGeo, brassMat, BAR_COUNT);
   finials.name = "w04_dynamic_finials";
-  root.add(glassBars, coreBars, finials);
+  finials.renderOrder = 1;
+  root.add(glassBars, finials);
 
   const heights = new Array<number>(BAR_COUNT).fill(1.0);
   let wireGeo = buildTrendWireGeo(heights);
   const wireMesh = new Mesh(wireGeo, copperMat);
   wireMesh.name = "w04_copper_trend_wire";
+  wireMesh.renderOrder = 1;
   root.add(wireMesh);
 
   const applyMetrics = (metrics: readonly number[]): void => {
@@ -163,11 +181,9 @@ function buildDynamicChartSled(
       heights[i] = h;
       const bx = BAR_X_START + (BAR_X_END - BAR_X_START) * (i / (BAR_COUNT - 1));
       glassBars.setMatrixAt(i, composeMat(bx, BAR_BASE_Y + h * 0.5, 0, 0, 1, h, 1));
-      coreBars.setMatrixAt(i, composeMat(bx, BAR_BASE_Y + h * 0.5, 0, 0, 1, Math.max(0.14, h - 0.14), 1));
-      finials.setMatrixAt(i, composeMat(bx, BAR_BASE_Y + h + FINIAL_POST_H * 0.5, 0));
+      finials.setMatrixAt(i, composeMat(bx, BAR_BASE_Y + h, 0));
     }
     glassBars.instanceMatrix.needsUpdate = true;
-    coreBars.instanceMatrix.needsUpdate = true;
     finials.instanceMatrix.needsUpdate = true;
     const nextWire = buildTrendWireGeo(heights);
     wireMesh.geometry = nextWire;
@@ -182,7 +198,6 @@ function buildDynamicChartSled(
     applyMetrics,
     dispose: () => {
       glassBars.dispose();
-      coreBars.dispose();
       finials.dispose();
       wireGeo.dispose();
       for (const geo of ownedGeos) geo.dispose();
@@ -196,17 +211,24 @@ export function buildW04GlassDiagram(kit: GlbKit, site: WorkshopSite, detail: 0 
   const matIron = keepMat(new MeshStandardMaterial({ color: "#1c2026", metalness: 0.78, roughness: 0.62, envMapIntensity: 0.85 }));
   const matSteel = keepMat(new MeshStandardMaterial({ color: "#454c56", metalness: 0.86, roughness: 0.34, envMapIntensity: 0.95 }));
   const matBronze = keepMat(new MeshStandardMaterial({ color: "#765429", metalness: 0.84, roughness: 0.44, envMapIntensity: 0.95 }));
-  const matBrass = keepMat(new MeshStandardMaterial({ color: "#b6883a", metalness: 0.86, roughness: 0.34, envMapIntensity: 0.98 }));
-  const matCopper = keepMat(new MeshStandardMaterial({ color: "#d67840", metalness: 0.90, roughness: 0.24, envMapIntensity: 1.05 }));
-  const matCore = keepMat(new MeshStandardMaterial({
-    color: "#148f85", emissive: new Color("#20c8b8"), emissiveIntensity: 0.42, metalness: 0.06, roughness: 0.18,
-  }));
+  const matPolishedBrass = keepMat(new MeshStandardMaterial({ color: "#e6b856", metalness: 0.90, roughness: 0.20, envMapIntensity: 1.38 }));
+  const matCopper = keepMat(new MeshStandardMaterial({ color: "#eb8e4e", metalness: 0.92, roughness: 0.20, envMapIntensity: 1.32 }));
   const glassChartMat = keepMat(createGlassChartShaderMaterial({
-    opacity: 0.54, glowStrength: 0.52,
-    deepColor: "#0a4f4a", bodyColor: "#20c8b8", rimColor: "#5ef2e2", sledReflectColor: "#c86a20",
+    opacity: 0.62, glowStrength: 1.15,
+    deepColor: "#094542", bodyColor: "#137c75", rimColor: "#5efff4", sledReflectColor: "#e87f24",
+  }));
+  const crucibleGlassMat = keepMat(createGlassChartShaderMaterial({
+    opacity: 0.72, glowStrength: 1.58,
+    deepColor: "#0d5f59", bodyColor: "#24c6b6", rimColor: "#8afffa", sledReflectColor: "#ffaa2e",
+  }));
+  const pullFilamentMat = keepMat(new MeshBasicMaterial({
+    color: new Color(0.42, 1.44, 1.34), transparent: true, opacity: 0.48, depthWrite: false, toneMapped: false,
+  }));
+  const moltenMeniscusMat = keepMat(new MeshBasicMaterial({
+    color: new Color(1.85, 1.24, 0.36), toneMapped: false,
   }));
   const moltenPoolMat = keepMat(createMoltenPoolMaterial({
-    intensity: 1.05, scale: 4.8, crustColor: "#5c1205", magmaColor: "#d9460c", coreColor: "#ffa832",
+    intensity: 1.55, scale: 3.4, crustColor: "#b84408", emberColor: "#eb6e10", magmaColor: "#ffa828", coreColor: "#fff099",
   }));
 
   // 1. Left crucible foundation deck + two parallel elevated iron rail tracks (open chasm between them!)
@@ -253,10 +275,11 @@ export function buildW04GlassDiagram(kit: GlbKit, site: WorkshopSite, detail: 0 
   });
   crucibleRoot.add(crucibleGlb);
 
-  const poolGeo = keepGeo(new CircleGeometry(0.41, 24));
-  const pullPrismGeo = keepGeo(new BoxGeometry(0.23, 1.0, 0.23));
-  const pullCoreGeo = keepGeo(new BoxGeometry(0.11, 1.0, 0.11));
-  const pullCollarGeo = keepGeo(new BoxGeometry(0.30, 0.10, 0.30));
+  const poolGeo = keepGeo(new CircleGeometry(0.42, 24));
+  const meniscusGeo = keepGeo(new CylinderGeometry(0.24, 0.35, 0.04, 16));
+  const pullPrismGeo = keepGeo(new BoxGeometry(0.24, 1.0, 0.24));
+  const pullCoreGeo = keepGeo(new BoxGeometry(0.08, 1.0, 0.08));
+  const pullCollarGeo = keepGeo(new BoxGeometry(0.32, 0.10, 0.32));
   const pulledPrisms: { glass: Mesh; core: Mesh; collar: Mesh; baseH: number }[] = [];
 
   for (let i = 0; i < CRUCIBLE_XS.length; i += 1) {
@@ -265,12 +288,15 @@ export function buildW04GlassDiagram(kit: GlbKit, site: WorkshopSite, detail: 0 
     const pool = new Mesh(poolGeo, moltenPoolMat);
     pool.rotation.x = -Math.PI * 0.5;
     pool.position.set(cx, 1.365, 0);
-    const glass = new Mesh(pullPrismGeo, glassChartMat);
+    // Glowing golden molten meniscus collar cleanly +0.025 m above pool disc
+    const meniscus = new Mesh(meniscusGeo, moltenMeniscusMat);
+    meniscus.position.set(cx, 1.39, 0);
+    const glass = new Mesh(pullPrismGeo, crucibleGlassMat);
     glass.renderOrder = 5;
-    const core = new Mesh(pullCoreGeo, matCore);
-    core.renderOrder = 3;
-    const collar = new Mesh(pullCollarGeo, matBrass);
-    crucibleRoot.add(pool, glass, core, collar);
+    const core = new Mesh(pullCoreGeo, pullFilamentMat);
+    core.renderOrder = 4;
+    const collar = new Mesh(pullCollarGeo, matPolishedBrass);
+    crucibleRoot.add(pool, meniscus, glass, core, collar);
     pulledPrisms.push({ glass, core, collar, baseH: CRUCIBLE_BASE_H[i] });
   }
 
@@ -279,29 +305,36 @@ export function buildW04GlassDiagram(kit: GlbKit, site: WorkshopSite, detail: 0 
       const p = pulledPrisms[i];
       const cx = CRUCIBLE_XS[i];
       const lift = still ? 0 : Math.sin(time * (0.7 + activity * 0.5) + i * 1.6) * 0.22;
-      const h = Math.max(0.78, p.baseH + lift);
+      const h = Math.max(0.84, p.baseH + lift);
       p.glass.scale.set(1, h, 1);
-      p.glass.position.set(cx, 1.34 + h * 0.5, 0);
-      p.core.scale.set(1, Math.max(0.45, h - 0.16), 1);
-      p.core.position.set(cx, 1.34 + h * 0.5, 0);
-      p.collar.position.set(cx, 1.28 + h, 0);
+      p.glass.position.set(cx, 1.36 + h * 0.5, 0);
+      p.core.scale.set(1, Math.max(0.50, h - 0.14), 1);
+      p.core.position.set(cx, 1.36 + h * 0.5, 0);
+      p.collar.position.set(cx, 1.30 + h, 0);
     }
   };
   updateCruciblePrisms(0, 0, true);
 
+  // Warm golden crucible dipping-vat glow + cool crystalline top rim light over both glass charts
+  const crucibleGlowLight = new PointLight("#ffae3c", 20, 10, 1.65);
+  crucibleGlowLight.position.set(CRUCIBLE_POS[0] + 0.55, 2.35, CRUCIBLE_POS[2] + 0.35);
+  const chartRimSpot = new SpotLight("#caf6ff", 22, 14, 0.82, 0.62, 1.55);
+  chartRimSpot.position.set(1.2, 4.45, 2.85);
+  chartRimSpot.target.position.set(0.8, 1.4, -0.1);
+  group.add(crucibleGlowLight, chartRimSpot, chartRimSpot.target);
+
   // 3. Hero foreground glass-chart sled (1.2, 0.2, 1.2) + staggered rear sled (0.2, 0.2, -1.6)
-  const unitBarGeo = keepGeo(new BoxGeometry(0.23, 1.0, 0.37));
-  const unitCoreGeo = keepGeo(new BoxGeometry(0.11, 1.0, 0.21));
-  const finialGeo = keepGeo(new CylinderGeometry(0.015, 0.022, FINIAL_POST_H, 8));
+  const unitBarGeo = keepGeo(new BoxGeometry(0.24, 1.0, 0.38));
+  const finialGeo = keepGeo(buildMergedFinialGeo());
 
   const heroChart = buildDynamicChartSled(
-    kit, glassChartMat, matCore, matBrass, matCopper, unitBarGeo, unitCoreGeo, finialGeo, DEFAULT_HERO_BARS,
+    kit, glassChartMat, matPolishedBrass, matCopper, unitBarGeo, finialGeo, DEFAULT_HERO_BARS,
   );
   heroChart.root.position.set(HERO_SLED_POS[0], HERO_SLED_POS[1], HERO_SLED_POS[2]);
   group.add(heroChart.root);
 
   const rearChart = buildDynamicChartSled(
-    kit, glassChartMat, matCore, matBrass, matCopper, unitBarGeo, unitCoreGeo, finialGeo, DEFAULT_REAR_BARS,
+    kit, glassChartMat, matPolishedBrass, matCopper, unitBarGeo, finialGeo, DEFAULT_REAR_BARS,
   );
   rearChart.root.position.set(REAR_SLED_POS[0], REAR_SLED_POS[1], REAR_SLED_POS[2]);
   group.add(rearChart.root);
@@ -423,7 +456,7 @@ export function buildW04GlassDiagram(kit: GlbKit, site: WorkshopSite, detail: 0 
   const lampSpots: Vector3[] = [
     siteToWorld(site, CRUCIBLE_POS[0] + 0.2, 3.0, CRUCIBLE_POS[2] + 0.2),
     siteToWorld(site, HERO_SLED_POS[0], 3.9, HERO_SLED_POS[2] + 0.4),
-    siteToWorld(site, REAR_SLED_POS[0] + 0.2, 4.1, REAR_SLED_POS[2] + 0.2),
+    siteToWorld(site, REAR_SLED_POS[0] - 1.1, 4.8, REAR_SLED_POS[2] + 1.35),
   ];
   const steamSpots: Vector3[] = CRUCIBLE_XS.map((cx) =>
     siteToWorld(site, CRUCIBLE_POS[0], 1.65, CRUCIBLE_POS[2] - cx),
@@ -458,6 +491,7 @@ export function buildW04GlassDiagram(kit: GlbKit, site: WorkshopSite, detail: 0 
     if (ctx.still) {
       moltenPoolMat.uniforms.uTime.value = 0;
       glassChartMat.uniforms.uTime.value = 0;
+      crucibleGlassMat.uniforms.uTime.value = 0;
       updateCruciblePrisms(0, 0, true);
       sawTrolley.position.x = SAW_REST_X;
       sawCarriage.position.x = SAW_REST_X;
@@ -468,6 +502,7 @@ export function buildW04GlassDiagram(kit: GlbKit, site: WorkshopSite, detail: 0 
     }
     moltenPoolMat.uniforms.uTime.value = ctx.time;
     glassChartMat.uniforms.uTime.value = ctx.time;
+    crucibleGlassMat.uniforms.uTime.value = ctx.time;
     updateCruciblePrisms(ctx.time, ctx.activity, false);
 
     const sawX = REAR_SLED_POS[0] + Math.sin(ctx.time * (0.42 + ctx.activity * 0.52)) * 1.92;
@@ -480,6 +515,8 @@ export function buildW04GlassDiagram(kit: GlbKit, site: WorkshopSite, detail: 0 
   };
 
   const dispose = (): void => {
+    crucibleGlowLight.dispose();
+    chartRimSpot.dispose();
     heroChart.dispose();
     rearChart.dispose();
     disposeAll();

@@ -48,6 +48,7 @@ import w10OverseerConsoleUrl from "@/assets/factory/glb/w10_overseer_console.glb
 import w10ProductCubeUrl from "@/assets/factory/glb/w10_product_cube.glb";
 import w10RotaryHubUrl from "@/assets/factory/glb/w10_rotary_hub.glb";
 
+import { applyIndustrialSurfaceShader } from "../shaders/industrialPbrPatch";
 import { noiseField } from "./textures";
 
 /**
@@ -212,16 +213,18 @@ class SharedPbrPalette {
     this.mrMap.generateMipmaps = false;
     this.mrMap.needsUpdate = true;
 
-    this.material = new MeshStandardMaterial({
-      name: "M_FactoryPbrPalette",
-      color: 0xffffff,
-      map: this.colorMap,
-      roughness: 1.0,
-      metalness: 1.0,
-      roughnessMap: this.mrMap,
-      metalnessMap: this.mrMap,
-      envMapIntensity: ENV_INTENSITY_CLAMP,
-    });
+    this.material = applyIndustrialSurfaceShader(
+      new MeshStandardMaterial({
+        name: "M_FactoryPbrPalette",
+        color: 0xffffff,
+        map: this.colorMap,
+        roughness: 1.0,
+        metalness: 1.0,
+        roughnessMap: this.mrMap,
+        metalnessMap: this.mrMap,
+        envMapIntensity: ENV_INTENSITY_CLAMP,
+      }),
+    );
   }
 
   register(mat: MeshStandardMaterial): number {
@@ -338,6 +341,14 @@ function enhanceMaterial(material: Material, maps: BrushedMetalMaps | null): boo
     if (clampedEmissive !== undefined) {
       material.emissiveIntensity = clampedEmissive;
       material.needsUpdate = true;
+    }
+
+    const isEmissive =
+      clampedEmissive !== undefined ||
+      (material.emissiveIntensity > 0 &&
+        (material.emissive.r + material.emissive.g + material.emissive.b) > 0.001);
+    if (!isGlass && !isEmissive && !SPECIAL_SHADER_MATERIALS.has(name)) {
+      applyIndustrialSurfaceShader(material);
     }
   }
 

@@ -1,10 +1,15 @@
 import {
-  BackSide, BoxGeometry, CircleGeometry, Color, CylinderGeometry, Group, InstancedMesh,
+  BoxGeometry, CircleGeometry, Color, CylinderGeometry, Group, InstancedMesh,
   Matrix4, Mesh, MeshStandardMaterial, SphereGeometry, Vector3,
   type BufferGeometry, type Material,
 } from "three";
 
-import { createAbyssDomeMaterial, createMoltenPoolMaterial } from "../shaders/abyssShaders";
+import {
+  createAbyssDomeMaterial,
+  createMidChasmMistMaterial,
+  createMoltenPoolMaterial,
+  createShaftWallShaderMaterial,
+} from "../shaders/abyssShaders";
 import type { GlbKit } from "./glbKit";
 import {
   addInstanced, composeMat, mergeBucket, normalizeGeometry, pushBox, pushCylinder,
@@ -300,23 +305,33 @@ export function buildMegastructureChasm(kit: GlbKit, detail: 0 | 1 | 2): ChasmWo
     group.add(mesh);
   };
 
-  // 1. Abyssal dome (1), deep moody crimson-amber ember pit floor at Y = -52 m (1), circular shaft wall (1)
-  const domeMat = createAbyssDomeMaterial({ heatIntensity: 0.88 });
-  const moltenMat = createMoltenPoolMaterial({
-    intensity: 0.48,
-    scale: 3.6,
-    crustColor: "#140402",
-    magmaColor: "#781906",
-    coreColor: "#d95614",
+  // 1. Abyssal dome (1), cavernous fiery furnace pit floor at Y = -52 m (1),
+  //    vaulted crimson-amber circular shaft wall (1), and mid-chasm crimson mist curtain (1)
+  const domeMat = createAbyssDomeMaterial({ heatIntensity: 0.92 });
+  const moltenMat = createMoltenPoolMaterial({ abyssFloor: true, intensity: 0.92, scale: 4.5 });
+  const shaftWallMat = createShaftWallShaderMaterial({
+    bayCount: PILASTER_COUNT,
+    shaftBottomY: SHAFT_BOTTOM_Y,
+    shaftTopY: SHAFT_TOP_Y,
   });
+  const mistCurtainMat = createMidChasmMistMaterial({ opacity: 0.28 });
   const segs = detail === 0 ? 32 : 48;
   addStatic("chasm:abyss-dome", new SphereGeometry(175, 32, 20), domeMat, 0, 0, -10, false);
   addStatic("chasm:molten-floor", new CircleGeometry(SHAFT_RADIUS + 1.5, segs), moltenMat, MOLTEN_FLOOR_Y, -Math.PI * 0.5);
   addStatic(
     "chasm:shaft-wall",
     new CylinderGeometry(SHAFT_RADIUS, SHAFT_RADIUS, SHAFT_HEIGHT, segs, 1, true),
-    new MeshStandardMaterial({ color: new Color("#191c22"), metalness: 0.72, roughness: 0.72, side: BackSide }),
+    shaftWallMat,
     SHAFT_MID_Y,
+  );
+  addStatic(
+    "chasm:mist-curtain",
+    new CylinderGeometry(68, 68, 42, 32, 1, true),
+    mistCurtainMat,
+    -6,
+    0,
+    -5,
+    false,
   );
 
   // 2. 24 monumental vertical riveted iron pilaster columns (1 InstancedMesh draw call)
@@ -398,6 +413,8 @@ export function buildMegastructureChasm(kit: GlbKit, detail: 0 | 1 | 2): ChasmWo
       const t = still ? 0 : time;
       domeMat.uniforms.uTime.value = t;
       moltenMat.uniforms.uTime.value = t;
+      shaftWallMat.uniforms.uTime.value = t;
+      mistCurtainMat.uniforms.uTime.value = t;
     },
     dispose(): void {
       for (const inst of ownedInstanced) inst.dispose();

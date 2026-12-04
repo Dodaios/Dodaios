@@ -1,7 +1,8 @@
 import {
   BoxGeometry, CanvasTexture, Color, CylinderGeometry, Euler, Group, InstancedMesh, LinearFilter,
-  Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, SRGBColorSpace,
-  TorusGeometry, Vector3, type BufferGeometry, type Material, type Object3D, type Texture,
+  Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, PointLight, Quaternion,
+  SpotLight, SRGBColorSpace, TorusGeometry, Vector3, type BufferGeometry, type Material,
+  type Object3D, type Texture,
 } from "three";
 
 import type { FactoryOrder } from "../data/orders";
@@ -59,63 +60,149 @@ function makeCanvasTex(w: number, h: number, ownedTexs: Texture[]): { canvas: HT
   return { canvas, tex };
 }
 
+function seededUnit(seed: number): number {
+  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
 /** Paint one raised metallic brass-and-steel letterpress slug row for the tilted chase bed. */
 function paintSlugRowCanvas(canvas: HTMLCanvasElement, snippet: string, rowIndex: number, active: boolean): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const { width, height } = canvas;
-  ctx.fillStyle = "#0e1014";
+
+  // 1. Dark stippled cast-iron chase-bed texture visible in empty slots & rail margins
+  const bedGrad = ctx.createLinearGradient(0, 0, 0, height);
+  bedGrad.addColorStop(0, "#0b0d11");
+  bedGrad.addColorStop(0.14, "#171a20");
+  bedGrad.addColorStop(0.5, "#1f232b");
+  bedGrad.addColorStop(0.86, "#16191f");
+  bedGrad.addColorStop(1, "#090b0f");
+  ctx.fillStyle = bedGrad;
   ctx.fillRect(0, 0, width, height);
+
+  // Deterministic sand-cast iron stipple micro-pits across the chase bed
+  const stippleCount = 1800;
+  for (let s = 0; s < stippleCount; s += 1) {
+    const base = rowIndex * 9137 + s * 3.17;
+    const sx = seededUnit(base) * width;
+    const sy = seededUnit(base + 1.31) * height;
+    const bright = seededUnit(base + 2.73);
+    const sz = bright > 0.78 ? 2.4 : 1.5;
+    ctx.fillStyle = bright > 0.56 ? "rgba(118, 128, 144, 0.19)" : "rgba(5, 6, 8, 0.44)";
+    ctx.fillRect(sx, sy, sz, sz);
+  }
+  // Recessed chase guide-rail grooves along top and bottom
+  ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+  ctx.fillRect(0, 0, width, 11);
+  ctx.fillRect(0, height - 11, width, 11);
+  ctx.fillStyle = "rgba(148, 134, 108, 0.22)";
+  ctx.fillRect(0, 11, width, 2);
+  ctx.fillRect(0, height - 13, width, 2);
 
   const chars = Array.from((snippet.trim() || DEFAULT_SNIPPETS[rowIndex]).slice(0, 22));
   const padX = 28;
-  const blockW = Math.max(40, Math.min(82, Math.floor((width - padX * 2) / Math.max(chars.length, 6))));
-  const blockH = height - 24;
-  const topY = 12;
+  const blockW = Math.max(48, Math.min(96, Math.floor((width - padX * 2) / Math.max(chars.length, 6))));
+  const blockH = height - 26;
+  const topY = 13;
   let cursorX = padX;
 
   for (let i = 0; i < chars.length; i += 1) {
     const ch = chars[i];
-    const w = ch === " " ? Math.round(blockW * 0.58) : blockW;
+    const w = ch === " " ? Math.round(blockW * 0.56) : blockW;
     if (cursorX + w > width - padX) break;
 
-    const grad = ctx.createLinearGradient(cursorX, topY, cursorX, topY + blockH);
-    grad.addColorStop(0, i % 2 === 0 ? "#9a6f28" : "#8b6322");
-    grad.addColorStop(0.55, i % 2 === 0 ? "#6e4b16" : "#614213");
-    grad.addColorStop(1, i % 2 === 0 ? "#47300d" : "#3e290b");
-    ctx.fillStyle = grad;
-    ctx.fillRect(cursorX + 2, topY, w - 4, blockH);
+    const shadeShift = (seededUnit(rowIndex * 311 + i * 19.7) - 0.5) * 0.12;
+    const bx = cursorX + 2;
+    const bw = w - 4;
 
-    ctx.strokeStyle = "#c89844";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(cursorX + 3, topY + 1, w - 6, blockH - 2);
-    ctx.strokeStyle = "#1a1005";
-    ctx.lineWidth = 3;
+    // 2. Patinated brass backing block with brushed horizontal brass grain
+    const grad = ctx.createLinearGradient(bx, topY, bx, topY + blockH);
+    grad.addColorStop(0, shadeShift > 0 ? "#c2923c" : "#b38332");
+    grad.addColorStop(0.28, shadeShift > 0 ? "#9c6f27" : "#8e6321");
+    grad.addColorStop(0.68, shadeShift > 0 ? "#6f4c17" : "#644314");
+    grad.addColorStop(1, "#432b0a");
+    ctx.fillStyle = grad;
+    ctx.fillRect(bx, topY, bw, blockH);
+
+    // Brushed horizontal brass machining grain streaks across the slug block
+    const grainLines = 22;
+    for (let g = 0; g < grainLines; g += 1) {
+      const seed = rowIndex * 2131 + i * 97 + g * 7.3;
+      const gy = topY + 4 + seededUnit(seed) * (blockH - 8);
+      const isHighlight = seededUnit(seed + 1.9) > 0.45;
+      const alpha = 0.08 + seededUnit(seed + 3.1) * 0.14;
+      ctx.fillStyle = isHighlight ? `rgba(255, 226, 150, ${alpha.toFixed(2)})` : `rgba(24, 13, 4, ${alpha.toFixed(2)})`;
+      ctx.fillRect(bx + 2, gy, bw - 4, g % 4 === 0 ? 1.8 : 1.0);
+    }
+
+    // Chamfered top-left golden specular highlight bevel & deep oil-dark right/bottom groove
+    ctx.strokeStyle = "#e8be66";
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(cursorX + 3, topY + blockH - 1);
-    ctx.lineTo(cursorX + w - 3, topY + blockH - 1);
-    ctx.lineTo(cursorX + w - 3, topY + 1);
+    ctx.moveTo(bx + 1, topY + blockH - 2);
+    ctx.lineTo(bx + 1, topY + 1);
+    ctx.lineTo(bx + bw - 2, topY + 1);
     ctx.stroke();
 
+    ctx.strokeStyle = "#160d04";
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(bx + 1, topY + blockH - 1);
+    ctx.lineTo(bx + bw - 1, topY + blockH - 1);
+    ctx.lineTo(bx + bw - 1, topY + 1);
+    ctx.stroke();
+
+    // 3. Raised machined-steel glyph with physical embossed 3D drop-shadow + metallic vertical gradient
     if (ch !== " ") {
-      ctx.font = `800 ${Math.round(Math.min(116, w * 1.48))}px ${MONO_FONT}`;
+      const fontSize = Math.round(Math.min(138, w * 1.48));
+      ctx.font = `900 ${fontSize}px ${MONO_FONT}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       const cx = cursorX + w * 0.5;
-      const cy = topY + blockH * 0.54;
-      ctx.fillStyle = "#0e0803";
-      ctx.fillText(ch, cx + 5, cy + 6);
-      ctx.fillStyle = active ? "#cbd6df" : "#b0bcc6";
+      const cy = topY + blockH * 0.53;
+
+      // Soft cast ambient occlusion shadow onto the brass block
+      ctx.fillStyle = "rgba(10, 5, 2, 0.55)";
+      ctx.fillText(ch, cx + 8, cy + 10);
+      ctx.fillStyle = "rgba(14, 8, 3, 0.42)";
+      ctx.fillText(ch, cx + 6, cy + 8);
+
+      // Physical 3D extruded machined-steel side wall steps
+      const steps = 5;
+      for (let d = steps; d >= 1; d -= 1) {
+        const shade = Math.round(24 + (steps - d) * 14);
+        ctx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 10})`;
+        ctx.fillText(ch, cx + d * 1.15, cy + d * 1.35);
+      }
+
+      // Metallic vertical steel face gradient (#d8e2ec top -> #7b8591 bottom)
+      const steelGrad = ctx.createLinearGradient(cx, cy - fontSize * 0.46, cx, cy + fontSize * 0.46);
+      steelGrad.addColorStop(0, active ? "#e2ebf4" : "#d8e2ec");
+      steelGrad.addColorStop(0.45, active ? "#b8c4d0" : "#a8b4c0");
+      steelGrad.addColorStop(1, "#7b8591");
+
+      // Crisp bright top-left specular bevel lip
+      ctx.fillStyle = "rgba(242, 248, 255, 0.72)";
+      ctx.fillText(ch, cx - 1.0, cy - 1.2);
+
+      ctx.fillStyle = steelGrad;
       ctx.fillText(ch, cx, cy);
-      ctx.strokeStyle = "#4a5662";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#313944";
+      ctx.lineWidth = 1.6;
       ctx.strokeText(ch, cx, cy);
     }
     cursorX += w;
   }
 
-  ctx.fillStyle = "#191c22";
-  for (let gx = cursorX + 16; gx < width - 20; gx += 18) ctx.fillRect(gx, topY + 18, 4, blockH - 36);
+  // Dark recessed iron shadow lip right after the last brass slug in the empty chase slot
+  if (cursorX < width - padX) {
+    const lipGrad = ctx.createLinearGradient(cursorX, 0, cursorX + 26, 0);
+    lipGrad.addColorStop(0, "rgba(0, 0, 0, 0.72)");
+    lipGrad.addColorStop(1, "rgba(0, 0, 0, 0.0)");
+    ctx.fillStyle = lipGrad;
+    ctx.fillRect(cursorX, topY, 26, blockH);
+  }
   ctx.textAlign = "left";
 }
 
@@ -191,6 +278,7 @@ export function buildW02CodeAssembly(
   const darkSteelMat = trackMat(new MeshStandardMaterial({ color: "#181c22", metalness: 0.84, roughness: 0.44, envMapIntensity: 0.92 }));
   const brightSteelMat = trackMat(new MeshStandardMaterial({ color: "#7c8694", metalness: 0.88, roughness: 0.32, envMapIntensity: 1.0 }));
   const brassMat = trackMat(new MeshStandardMaterial({ color: "#b08236", metalness: 0.86, roughness: 0.36, envMapIntensity: 0.98 }));
+  const polishedBrassMat = trackMat(new MeshStandardMaterial({ color: "#d9a84c", metalness: 0.90, roughness: 0.24, envMapIntensity: 1.32 }));
   const bronzeMat = trackMat(new MeshStandardMaterial({ color: "#745228", metalness: 0.84, roughness: 0.44, envMapIntensity: 0.95 }));
   const tungstenBulbMat = trackMat(new MeshBasicMaterial({ color: new Color(1.55, 1.04, 0.42), toneMapped: false }));
 
@@ -200,10 +288,10 @@ export function buildW02CodeAssembly(
   pressGroup.position.copy(LINOTYPE_POS);
   pressGroup.rotation.y = LINOTYPE_YAW;
   pressGroup.add(kit.clone("w02_linotype_press"));
-  const mainGear = buildGearAccent(0.48, 0.08, 14, brassMat, brightSteelMat, trackGeo);
+  const mainGear = buildGearAccent(0.48, 0.08, 14, polishedBrassMat, brightSteelMat, trackGeo);
   mainGear.name = "w02_linotype_main_gear";
   mainGear.position.set(-1.66, 3.02, -0.02); // +0.22 m clear of static side gear
-  const lowerCamGear = buildGearAccent(0.32, 0.08, 10, bronzeMat, brightSteelMat, trackGeo);
+  const lowerCamGear = buildGearAccent(0.32, 0.08, 10, polishedBrassMat, brightSteelMat, trackGeo);
   lowerCamGear.name = "w02_linotype_cam_gear";
   lowerCamGear.position.set(-1.66, 2.12, 0.62);
   pressGroup.add(mainGear, lowerCamGear);
@@ -235,13 +323,13 @@ export function buildW02CodeAssembly(
   const rowPlaneGeo = trackGeo(new PlaneGeometry(3.74, 0.64));
   rowPlaneGeo.rotateX(-Math.PI * 0.5);
   for (let r = 0; r < 3; r += 1) {
-    const entry = makeCanvasTex(1024, 176, ownedTexs);
+    const entry = makeCanvasTex(1280, 220, ownedTexs);
     rowPlates.push(entry);
     const rowPlate = new Mesh(
       rowPlaneGeo,
       trackMat(new MeshStandardMaterial({
         map: entry.tex, color: entry.tex ? "#ffffff" : "#a87e34",
-        metalness: 0.34, roughness: 0.48, envMapIntensity: 0.72,
+        metalness: 0.44, roughness: 0.38, envMapIntensity: 0.92,
       })),
     );
     rowPlate.name = `w02_diff_slug_row_${r}`;
@@ -249,28 +337,46 @@ export function buildW02CodeAssembly(
     chaseBedGroup.add(rowPlate);
   }
 
-  // 3. 3D Code Slugs Galley + Hanging Brass Cartridge + Curled Brass Shavings
+  // 3. 3D Code Slugs Galley + Hanging Brass Cartridge + Curled Brass Shavings Mound
   const codeSlugs = kit.clone("w02_code_slugs");
   codeSlugs.position.copy(SLUGS_POS);
   codeSlugs.rotation.y = SLUGS_YAW;
   group.add(codeSlugs);
   pickables.push(codeSlugs);
 
+  let curlInst: InstancedMesh | null = null;
   if (detail > 0) {
-    const curlCount = detail === 2 ? 18 : 10;
-    const curlInst = new InstancedMesh(trackGeo(new TorusGeometry(0.11, 0.022, 6, 12, Math.PI * 1.65)), brassMat, curlCount);
+    const curlCount = detail === 2 ? 28 : 14;
+    curlInst = new InstancedMesh(trackGeo(new TorusGeometry(0.115, 0.024, 6, 12, Math.PI * 1.68)), polishedBrassMat, curlCount);
     curlInst.name = "w02_foreground_brass_shavings";
+    curlInst.renderOrder = 1;
     for (let i = 0; i < curlCount; i += 1) {
       const a = i * 2.39996;
-      const rad = 0.14 + Math.sqrt(i / curlCount) * 0.62;
+      const frac = i / curlCount;
+      const rad = 0.08 + Math.sqrt(frac) * 0.64;
+      const moundH = (1 - Math.sqrt(frac)) * 0.28 + 0.055 + (i % 3) * 0.035;
       curlInst.setMatrixAt(
         i,
-        matAt(-1.35 + Math.cos(a) * rad, 0.06 + (i % 3) * 0.055, -2.35 + Math.sin(a) * rad, new Euler(0.4 + (i % 5) * 0.35, a, 0.25 * i), 0.8 + (i % 4) * 0.14),
+        matAt(
+          1.12 + Math.cos(a) * rad,
+          moundH,
+          -2.92 + Math.sin(a) * rad,
+          new Euler(0.45 + (i % 5) * 0.38, a, 0.31 * i),
+          0.78 + (i % 4) * 0.16,
+        ),
       );
     }
     curlInst.instanceMatrix.needsUpdate = true;
     group.add(curlInst);
   }
+
+  // Warm golden rim accent lighting kissing the left Linotype brass gear train & foreground brass shavings mound
+  const linoRimSpot = new SpotLight("#ffbc64", 22, 12, 0.78, 0.62, 1.55);
+  linoRimSpot.position.set(-0.6, 3.65, -3.55);
+  linoRimSpot.target.position.set(1.05, 1.35, -2.95);
+  const shavingsRimLight = new PointLight("#ffae46", 11, 8, 1.7);
+  shavingsRimLight.position.set(0.45, 1.25, -3.35);
+  group.add(linoRimSpot, linoRimSpot.target, shavingsRimLight);
 
   // 4. Overhead Gantry Beam + Grounded Stanchions + Oscillating Turquoise-Insulated Gripper Arm
   const gantryOffset = new Vector3(0, 0, -0.35).applyAxisAngle(new Vector3(0, 1, 0), CHASE_YAW);
@@ -374,8 +480,8 @@ export function buildW02CodeAssembly(
   gantryFrame.add(shadeInst, bulbInst);
 
   const lampSpots: Vector3[] = [
-    siteToWorld(site, CHASE_POS.x, 3.65, CHASE_POS.z),
-    siteToWorld(site, LINOTYPE_POS.x, 4.15, LINOTYPE_POS.z + 0.6),
+    siteToWorld(site, CHASE_POS.x, 4.65, CHASE_POS.z + 1.35),
+    siteToWorld(site, LINOTYPE_POS.x, 4.25, LINOTYPE_POS.z + 0.6),
     siteToWorld(site, SLUGS_POS.x, 3.1, SLUGS_POS.z),
   ];
   const steamSpots: Vector3[] = [siteToWorld(site, 4.6, 5.2, -4.8), siteToWorld(site, -5.4, 4.95, 2.6)];
@@ -438,6 +544,9 @@ export function buildW02CodeAssembly(
 
   const update = (ctx: WorkshopUpdateContext): void => { applyPose(ctx.time, ctx.still, ctx.activity); };
   const dispose = (): void => {
+    linoRimSpot.dispose();
+    shavingsRimLight.dispose();
+    curlInst?.dispose();
     carrierInst.dispose();
     webInst.dispose();
     flangeInst.dispose();

@@ -1,8 +1,9 @@
 import {
   AdditiveBlending, BoxGeometry, CanvasTexture, Color, ConeGeometry, CylinderGeometry,
-  DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
-  Object3D, PlaneGeometry, Quaternion, SRGBColorSpace, ShaderMaterial, SphereGeometry, SpotLight,
-  Vector3, type BufferGeometry, type Material, type Texture,
+  DoubleSide, Group, InstancedMesh, LinearFilter, Matrix4, Mesh, MeshBasicMaterial,
+  MeshStandardMaterial, Object3D, PlaneGeometry, PointLight, Quaternion, SRGBColorSpace,
+  ShaderMaterial, SphereGeometry, SpotLight, Vector3, type BufferGeometry, type Material,
+  type Texture,
 } from "three";
 
 import type { FactoryOrder } from "../data/orders";
@@ -26,67 +27,165 @@ const INSPECT_Z = 3.8;
 const INSPECT_DECK_Y = 0.34;
 const STILL_TIME = 1.4;
 
+/** Paint a warm furnace-lit riveted lower iron viaduct deck with the iconic crisp 3-lobe waveform shadow. */
 function paintWaveformShadowTexture(): CanvasTexture | null {
   if (typeof document === "undefined") return null;
   const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 192;
+  canvas.width = 1024;
+  canvas.height = 320;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  const cxMid = canvas.width * 0.5;
-  const midY = canvas.height * 0.5;
+  const { width: w, height: h } = canvas;
+  const cxMid = w * 0.5;
+  const midY = h * 0.5;
+  ctx.clearRect(0, 0, w, h);
 
-  // Soft ambient contact haze beneath the rail & waveform (feathered to zero at all edges)
-  ctx.save();
-  ctx.translate(cxMid, midY);
-  ctx.scale(1.0, 0.36);
-  const ambientGrad = ctx.createRadialGradient(0, 0, 24, 0, 0, canvas.width * 0.44);
-  ambientGrad.addColorStop(0, "rgba(10, 5, 4, 0.34)");
-  ambientGrad.addColorStop(0.65, "rgba(10, 5, 4, 0.14)");
-  ambientGrad.addColorStop(1, "rgba(10, 5, 4, 0.0)");
-  ctx.fillStyle = ambientGrad;
-  ctx.beginPath();
-  ctx.arc(0, 0, canvas.width * 0.44, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+  // 1. Warm furnace-lit lower iron viaduct deck plating catching amber chasm illumination
+  const deckGrad = ctx.createRadialGradient(cxMid, midY * 0.92, 40, cxMid, midY, w * 0.48);
+  deckGrad.addColorStop(0.0, "#a8612c");
+  deckGrad.addColorStop(0.38, "#7e4620");
+  deckGrad.addColorStop(0.72, "#4a2714");
+  deckGrad.addColorStop(1.0, "#24130b");
+  ctx.fillStyle = deckGrad;
+  ctx.fillRect(0, 0, w, h);
 
-  // Projected dark silhouette of the 3-envelope copper waveform
-  ctx.fillStyle = "rgba(8, 4, 3, 0.64)";
-  ctx.fillRect(42, midY - 2.5, canvas.width - 84, 5);
+  // Riveted iron viaduct floor plate seams & subtle bolted cross-ribs
+  ctx.strokeStyle = "rgba(20, 10, 6, 0.42)";
+  ctx.lineWidth = 2;
+  for (let px = 64; px < w; px += 96) {
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, h);
+    ctx.stroke();
+  }
+  for (let py = 64; py < h; py += 96) {
+    ctx.beginPath();
+    ctx.moveTo(0, py);
+    ctx.lineTo(w, py);
+    ctx.stroke();
+  }
+  ctx.fillStyle = "rgba(255, 198, 132, 0.16)";
+  for (let px = 68; px < w - 20; px += 96) {
+    for (let py = 24; py < h - 20; py += 48) ctx.fillRect(px, py, 3, 3);
+  }
+
+  // 2. Crisp projected dark shadow silhouette of the 3-envelope copper audio waveform
   const lobes: readonly [number, number, number][] = [
-    [0.24, 0.085, 58], [0.52, 0.075, 46], [0.78, 0.08, 52],
+    [0.24, 0.082, 108],
+    [0.52, 0.074, 86],
+    [0.78, 0.078, 98],
   ];
-  for (let i = 0; i < 64; i += 1) {
-    const u = 0.1 + (i / 63) * 0.8;
+  // Soft warm-dark penumbra halo beneath the sharp silhouette
+  ctx.fillStyle = "rgba(12, 5, 3, 0.36)";
+  ctx.fillRect(68, midY - 9, w - 136, 18);
+  for (let i = 0; i < 84; i += 1) {
+    const u = 0.08 + (i / 83) * 0.84;
     let env = 0;
     for (const [cx, sigma, amp] of lobes) {
       const d = (u - cx) / sigma;
       env += amp * Math.exp(-0.5 * d * d);
     }
-    const h = Math.max(3, env * (0.58 + 0.42 * Math.abs(Math.cos(i * 0.92 + 0.4))));
-    ctx.fillRect(u * canvas.width - 2.2, midY - h, 4.4, h * 2);
+    const barH = Math.max(8, env * (0.56 + 0.44 * Math.abs(Math.cos(i * 0.94 + 0.35))));
+    ctx.fillRect(u * w - 5.2, midY - barH - 4, 10.4, (barH + 4) * 2);
   }
 
-  // Elliptical alpha feather mask so zero rectangular plane edge ever appears
+  // Sharp core shadow of the 3 waveform envelopes + central spine rod
+  ctx.fillStyle = "rgba(9, 4, 3, 0.86)";
+  ctx.fillRect(72, midY - 4.5, w - 144, 9);
+  for (let i = 0; i < 84; i += 1) {
+    const u = 0.08 + (i / 83) * 0.84;
+    let env = 0;
+    for (const [cx, sigma, amp] of lobes) {
+      const d = (u - cx) / sigma;
+      env += amp * Math.exp(-0.5 * d * d);
+    }
+    const barH = Math.max(5, env * (0.56 + 0.44 * Math.abs(Math.cos(i * 0.94 + 0.35))));
+    ctx.fillRect(u * w - 3.2, midY - barH, 6.4, barH * 2);
+  }
+
+  // 3. Elliptical alpha feather mask so zero rectangular decal boundary ever appears
   ctx.globalCompositeOperation = "destination-in";
   ctx.save();
   ctx.translate(cxMid, midY);
-  ctx.scale(1.0, canvas.height / canvas.width);
-  const maskGrad = ctx.createRadialGradient(0, 0, canvas.width * 0.24, 0, 0, canvas.width * 0.47);
-  maskGrad.addColorStop(0, "rgba(255, 255, 255, 1.0)");
-  maskGrad.addColorStop(0.75, "rgba(255, 255, 255, 0.72)");
-  maskGrad.addColorStop(1, "rgba(255, 255, 255, 0.0)");
+  ctx.scale(1.0, h / w);
+  const maskGrad = ctx.createRadialGradient(0, 0, w * 0.28, 0, 0, w * 0.48);
+  maskGrad.addColorStop(0.0, "rgba(255, 255, 255, 1.0)");
+  maskGrad.addColorStop(0.76, "rgba(255, 255, 255, 0.84)");
+  maskGrad.addColorStop(1.0, "rgba(255, 255, 255, 0.0)");
   ctx.fillStyle = maskGrad;
   ctx.beginPath();
-  ctx.arc(0, 0, canvas.width * 0.47, 0, Math.PI * 2);
+  ctx.arc(0, 0, w * 0.48, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
   ctx.globalCompositeOperation = "source-over";
 
   const tex = new CanvasTexture(canvas);
   tex.colorSpace = SRGBColorSpace;
+  tex.minFilter = LinearFilter;
+  tex.magFilter = LinearFilter;
+  return tex;
+}
+
+/** Paint a matte dark oiled riveted steel deck texture (multiplied by #1e232a) for zero flat specular glare. */
+function paintRivetedSteelDeckTexture(): CanvasTexture | null {
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  const { width: w, height: h } = canvas;
+  ctx.fillStyle = "#c8d0da";
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle brushed dark steel plate patina & oil-grain variation
+  for (let i = 0; i < 420; i += 1) {
+    const s = Math.sin(i * 17.31 + 3.7) * 43758.5453;
+    const u = s - Math.floor(s);
+    const s2 = Math.sin(i * 31.17 + 9.2) * 43758.5453;
+    const v = s2 - Math.floor(s2);
+    ctx.fillStyle = i % 2 === 0 ? "rgba(255, 255, 255, 0.09)" : "rgba(32, 38, 46, 0.16)";
+    ctx.fillRect(u * w, v * h, 36 + (i % 5) * 14, 2);
+  }
+
+  // Welded steel floor plate panel seams (4 x 2 grid)
+  ctx.strokeStyle = "#48505c";
+  ctx.lineWidth = 3;
+  for (let x = 128; x < w; x += 128) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(0, 128);
+  ctx.lineTo(w, 128);
+  ctx.stroke();
+
+  // Rivet rows along every steel plate perimeter
+  for (let px = 0; px < w; px += 128) {
+    for (let py = 0; py < h; py += 128) {
+      for (let rx = 14; rx <= 114; rx += 20) {
+        for (const ry of [12, 116]) {
+          ctx.fillStyle = "#343b44";
+          ctx.beginPath();
+          ctx.arc(px + rx + 1, py + ry + 1, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#eef4fc";
+          ctx.beginPath();
+          ctx.arc(px + rx, py + ry, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  tex.minFilter = LinearFilter;
+  tex.magFilter = LinearFilter;
   return tex;
 }
 
@@ -248,8 +347,13 @@ export function buildW05SoundMill(
   const copperMat = trackMat(new MeshStandardMaterial({ color: "#c9723c", metalness: 0.90, roughness: 0.26, envMapIntensity: 1.05 }));
   const tealMat = trackMat(new MeshStandardMaterial({ color: "#23aba0", metalness: 0.1, roughness: 0.20, envMapIntensity: 0.95 }));
   const moltenRodMat: ShaderMaterial = trackMat(createMoltenEdgeMaterial({
-    heat: 0.82, baseColor: "#783214", moltenLow: "#e84a0c", moltenHigh: "#ffb63a",
-    emissiveBoost: 1.45, minY: -0.08, maxY: 0.08,
+    heat: 0.88, coreHeat: 0.44, baseColor: "#783214", moltenLow: "#e84a0c", moltenHigh: "#ffc23c",
+    emissiveBoost: 1.65, minY: -0.08, maxY: 0.08,
+  }));
+  const inspectSteelTex = paintRivetedSteelDeckTexture();
+  if (inspectSteelTex) localTextures.push(inspectSteelTex);
+  const inspectSteelMat = trackMat(new MeshStandardMaterial({
+    color: "#1e232a", map: inspectSteelTex, roughness: 0.74, metalness: 0.48, envMapIntensity: 0.62,
   }));
   const stampGlowMat = trackMat(new MeshBasicMaterial({ color: new Color(1.65, 0.85, 0.25), toneMapped: false }));
   const coolSpotBulbMat = trackMat(new MeshBasicMaterial({ color: new Color(1.24, 1.34, 1.44), toneMapped: false }));
@@ -260,21 +364,30 @@ export function buildW05SoundMill(
     blending: AdditiveBlending, side: DoubleSide, toneMapped: true,
   }));
 
-  // 1. Grounded dark oiled cast-iron workshop deck (top y = 0.0) & feathered waveform shadow (+0.022 m)
+  // 1. Grounded dark oiled cast-iron workshop deck (top y = 0.0) & warm-lit lower iron viaduct deck + 3-envelope shadow
   const deckSlab = addBox(group, 15.0, 0.38, 14.0, 0, -0.19, 0, deckIronMat);
   deckSlab.receiveShadow = true;
   for (const sz of [-6.92, 6.92]) addBox(group, 15.0, 0.08, 0.16, 0, 0.04, sz, brassMat);
 
+  let shadowBay: Mesh | null = null;
   const shadowTex = paintWaveformShadowTexture();
   if (shadowTex) {
     localTextures.push(shadowTex);
-    const shadowBayMat = trackMat(new MeshBasicMaterial({
-      map: shadowTex, transparent: true, opacity: 0.68, depthWrite: false, toneMapped: true,
+    const shadowBayMat = trackMat(new MeshStandardMaterial({
+      map: shadowTex,
+      emissive: new Color("#ffac64"),
+      emissiveMap: shadowTex,
+      emissiveIntensity: 0.46,
+      roughness: 0.72,
+      metalness: 0.30,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
     }));
-    const shadowBay = new Mesh(trackGeom(new PlaneGeometry(9.6, 2.9)), shadowBayMat);
+    shadowBay = new Mesh(trackGeom(new PlaneGeometry(9.4, 2.34)), shadowBayMat);
     shadowBay.name = "w05_waveform_shadow_decal";
     shadowBay.rotation.x = -Math.PI * 0.5;
-    shadowBay.position.set(2.3, 0.022, 1.35);
+    shadowBay.position.set(WAVE_BASE_X + 0.06, 0.026, 1.39); // Cleanly between rail (+0.19) & inspectDeck (+2.60)
     shadowBay.renderOrder = 2;
     group.add(shadowBay);
   }
@@ -346,17 +459,41 @@ export function buildW05SoundMill(
   heroWaveform.name = "w05_hero_copper_waveform";
   heroWaveform.position.set(WAVE_BASE_X, RAIL_CROWN_Y, RAIL_Z);
   heroWaveform.userData = { workshopId: "w05" };
-  heroWaveform.traverse((n) => { if (n instanceof Mesh) n.castShadow = detail > 0; });
+  heroWaveform.traverse((n) => {
+    if (!(n instanceof Mesh)) return;
+    n.castShadow = detail > 0;
+    if (n.material instanceof MeshStandardMaterial) {
+      const brightCopper = trackMat(n.material.clone());
+      brightCopper.color.multiply(new Color(1.16, 1.07, 0.98));
+      brightCopper.envMapIntensity = 1.48;
+      n.material = brightCopper;
+    }
+  });
   group.add(heroWaveform);
   pickables.push(heroWaveform);
 
-  // 7. Lower-Right Riveted Brass Inspection Deck + Secondary Waveform + Cool-White Work Spotlight
+  // Warm copper rim accent lighting along the main 7.2 m sculpted 3D copper audio waveform
+  const waveRimSpot = new SpotLight("#ffbc72", 42, 16, 0.86, 0.58, 1.4);
+  waveRimSpot.position.set(0.6, 4.45, -2.45);
+  waveRimSpot.target.position.set(2.45, 1.65, RAIL_Z);
+  const waveAccentLight = new PointLight("#ff9e4c", 22, 11.5, 1.6);
+  waveAccentLight.position.set(3.85, 2.85, 1.05);
+  group.add(waveRimSpot, waveRimSpot.target, waveAccentLight);
+
+  // 7. Lower-Right Dark Oiled Riveted Steel Inspection Deck + Secondary Waveform + Cool-White Spotlight
   const inspectDeck = new Group();
   inspectDeck.name = "w05_inspection_deck";
   inspectDeck.position.set(INSPECT_X, 0, INSPECT_Z);
   inspectDeck.userData = { workshopId: "w05" };
-  addBox(inspectDeck, 4.8, INSPECT_DECK_Y, 2.4, 0, INSPECT_DECK_Y * 0.5, 0, ironMat);
-  addBox(inspectDeck, 4.88, 0.06, 2.48, 0, INSPECT_DECK_Y - 0.03, 0, brassMat);
+  const inspectSubH = INSPECT_DECK_Y - 0.025;
+  addBox(inspectDeck, 4.80, inspectSubH, 2.40, 0, inspectSubH * 0.5, 0, ironMat);
+  // Dark oiled riveted steel floor surface cleanly seated above substructure (zero coplanar brass sheen)
+  const inspectTop = addBox(inspectDeck, 4.76, 0.025, 2.36, 0, INSPECT_DECK_Y - 0.0125, 0, inspectSteelMat);
+  inspectTop.name = "w05_inspection_riveted_steel_floor";
+  inspectTop.receiveShadow = true;
+  // Separate narrow perimeter brass curb borders (never covering the dark oiled steel floor)
+  for (const cz of [-1.215, 1.215]) addBox(inspectDeck, 4.92, 0.06, 0.07, 0, INSPECT_DECK_Y - 0.008, cz, brassMat);
+  for (const cx of [-2.425, 2.425]) addBox(inspectDeck, 0.07, 0.06, 2.36, cx, INSPECT_DECK_Y - 0.008, 0, brassMat);
 
   const postPos: readonly [number, number][] = [
     [-2.25, -1.08], [-0.75, -1.08], [0.75, -1.08], [2.25, -1.08],
@@ -381,6 +518,14 @@ export function buildW05SoundMill(
   const secondaryWave = kit.clone("w05_copper_waveform");
   secondaryWave.position.set(-0.2, INSPECT_DECK_Y, 0);
   secondaryWave.scale.setScalar(0.44);
+  secondaryWave.traverse((n) => {
+    if (n instanceof Mesh && n.material instanceof MeshStandardMaterial) {
+      const secCopper = trackMat(n.material.clone());
+      secCopper.color.multiply(new Color(1.18, 1.08, 0.98));
+      secCopper.envMapIntensity = 1.42;
+      n.material = secCopper;
+    }
+  });
   inspectDeck.add(secondaryWave);
 
   let plateCanvas: HTMLCanvasElement | null = null;
@@ -401,7 +546,7 @@ export function buildW05SoundMill(
   plateMesh.position.set(0, INSPECT_DECK_Y + 0.38, 1.12);
   inspectDeck.add(plateMesh);
 
-  // Industrial goose-neck cool-white work spotlight illuminating the inspection deck
+  // Industrial goose-neck cool-white work spotlight illuminating the secondary copper waveform cleanly
   const lampPost = new Mesh(trackGeom(new CylinderGeometry(0.05, 0.065, 1.95, 10)), ironMat);
   lampPost.position.set(1.95, INSPECT_DECK_Y + 0.975, -0.35);
   addBox(inspectDeck, 0.75, 0.09, 0.09, 1.62, INSPECT_DECK_Y + 1.92, -0.35, brassMat);
@@ -414,9 +559,9 @@ export function buildW05SoundMill(
   lightCone.position.set(1.12, INSPECT_DECK_Y + 1.12, -0.28);
   lightCone.rotation.z = -0.22;
   lightCone.renderOrder = 7;
-  const inspectSpot = new SpotLight("#e4eef8", 5.2, 6.2, 0.56, 0.72, 2.0);
+  const inspectSpot = new SpotLight("#dcecff", 11.5, 7.8, 0.56, 0.68, 1.75);
   inspectSpot.position.set(1.26, INSPECT_DECK_Y + 1.62, -0.32);
-  inspectSpot.target.position.set(-0.15, INSPECT_DECK_Y + 0.35, 0.0);
+  inspectSpot.target.position.set(-0.2, INSPECT_DECK_Y + 0.45, 0.0);
   inspectDeck.add(lampPost, lampHood, lampBulb, lightCone, inspectSpot, inspectSpot.target);
   group.add(inspectDeck);
   pickables.push(inspectDeck);
@@ -566,6 +711,7 @@ export function buildW05SoundMill(
 
       const glideU = ctx.still ? 0.22 : 0.5 - 0.5 * Math.cos(t * (0.28 + act * 0.22));
       heroWaveform.position.x = WAVE_BASE_X + glideU * WAVE_GLIDE_SPAN;
+      if (shadowBay) shadowBay.position.x = heroWaveform.position.x + 0.06;
 
       for (let i = 0; i < trolleys.length; i += 1) {
         trolleys[i].position.x = trolleyBaseX[i] + Math.sin(t * (0.42 + i * 0.11) + i * 2.1) * 0.55;
@@ -573,6 +719,8 @@ export function buildW05SoundMill(
     },
 
     dispose(): void {
+      waveRimSpot.dispose();
+      waveAccentLight.dispose();
       inspectSpot.dispose();
       for (const inst of localInstanced) inst.dispose();
       for (const g of localGeoms) g.dispose();

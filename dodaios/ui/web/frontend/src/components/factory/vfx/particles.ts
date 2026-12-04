@@ -54,21 +54,26 @@ function fract(x: number): number {
   return x - Math.floor(x);
 }
 
+function smoothstep01(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return t * t * (3 - 2 * t);
+}
+
 type VentTuple = readonly [string, THREE.Vector3, number, number, number, number, number, number, number];
 
 function createDefaultSteamVents(): SteamVentConfig[] {
   // W01 casting pit, W04 crucibles, W05 wave stamper, W10 under-hub, and 6 deep chasm vents
   const specs: readonly VentTuple[] = [
-    ['w01_casting_pit', polarPos(20, 44, 6.2), 2.2, 9.5, 3.4, 0.14, 1.0, 12, 1.3],
-    ['w04_crucibles', polarPos(140, 46, 9.2), 2.4, 8.5, 3.0, 0.13, 0.92, 10, 2.7],
-    ['w05_wave_stamper', polarPos(180, 44, 5.2), 1.8, 7.5, 2.6, 0.16, 0.88, 8, 4.1],
-    ['w10_under_hub', new THREE.Vector3(0, -4.2, 0), 10.5, 14.5, 5.8, 0.085, 0.95, 16, 6.4],
-    ['chasm_vent_0', polarPos(35, 34, -15.0), 4.5, 22.0, 7.5, 0.065, 0.85, 7, 11.2],
-    ['chasm_vent_1', polarPos(95, 56, -13.5), 5.0, 24.0, 8.2, 0.06, 0.82, 7, 13.8],
-    ['chasm_vent_2', polarPos(155, 32, -16.0), 4.5, 21.0, 7.4, 0.068, 0.86, 7, 16.5],
-    ['chasm_vent_3', polarPos(215, 58, -12.0), 5.2, 23.0, 8.0, 0.058, 0.8, 7, 19.1],
-    ['chasm_vent_4', polarPos(275, 36, -15.5), 4.8, 22.0, 7.6, 0.064, 0.84, 7, 22.4],
-    ['chasm_vent_5', polarPos(330, 54, -14.0), 5.0, 24.0, 8.4, 0.062, 0.82, 7, 25.9],
+    ['w01_casting_pit', polarPos(20, 44, 6.2), 1.35, 4.8, 2.55, 0.16, 1.35, 18, 1.3],
+    ['w04_crucibles', polarPos(140, 46, 9.2), 2.2, 6.4, 2.95, 0.14, 1.15, 14, 2.7],
+    ['w05_wave_stamper', polarPos(180, 44, 5.2), 1.55, 6.0, 2.8, 0.17, 1.05, 12, 4.1],
+    ['w10_under_hub', new THREE.Vector3(0, -6.2, 0), 13.5, 16.5, 7.4, 0.075, 1.12, 20, 6.4],
+    ['chasm_vent_0', polarPos(35, 34, -17.0), 5.6, 26.0, 9.6, 0.06, 1.02, 9, 11.2],
+    ['chasm_vent_1', polarPos(95, 56, -15.5), 6.2, 28.0, 10.4, 0.056, 0.98, 9, 13.8],
+    ['chasm_vent_2', polarPos(155, 32, -18.0), 5.5, 25.0, 9.4, 0.064, 1.04, 9, 16.5],
+    ['chasm_vent_3', polarPos(215, 58, -14.5), 6.4, 27.0, 10.2, 0.055, 0.96, 9, 19.1],
+    ['chasm_vent_4', polarPos(275, 36, -17.5), 5.8, 26.0, 9.8, 0.06, 1.0, 9, 22.4],
+    ['chasm_vent_5', polarPos(330, 54, -16.0), 6.2, 29.0, 10.6, 0.058, 0.98, 9, 25.9],
   ];
   return specs.map(
     ([id, position, spreadRadius, riseHeight, baseScale, speed, intensity, puffCount, seed]) => ({
@@ -130,9 +135,12 @@ export class FactoryParticleSystem {
     this.steamGeom.setAttribute('aSteamMeta', this.steamMetaAttr);
 
     this.steamMat = createSteamPlumeMaterial({
-      opacity: options.steamOpacity ?? 0.52,
+      opacity: options.steamOpacity ?? 0.42,
       billboard: true,
       useInstancedPhase: true,
+      smokeColor: '#724c3d',
+      underGlowColor: '#ff6c1e',
+      coolRimColor: '#90a6bd',
     });
     this.steamMesh = new THREE.InstancedMesh(this.steamGeom, this.steamMat, this.totalPuffs);
     this.steamMesh.name = 'FactorySteamClouds';
@@ -211,22 +219,23 @@ export class FactoryParticleSystem {
         const phase = p / vent.puffCount + hash01(seed + 1.9) * (0.65 / vent.puffCount);
         const age = fract(time * vent.speed + phase);
         const driftAngle = hash01(seed + 3.1) * Math.PI * 2 + age * 1.15;
-        const radial = Math.sqrt(hash01(seed + 4.7)) * vent.spreadRadius * (1.0 + age * 0.72);
+        const radial = Math.sqrt(hash01(seed + 4.7)) * vent.spreadRadius * (0.52 + age * 0.85);
 
         this.pos.set(
           vent.position.x + Math.cos(driftAngle) * radial,
-          vent.position.y + age * vent.riseHeight,
+          vent.position.y - 0.12 + age * vent.riseHeight,
           vent.position.z + Math.sin(driftAngle) * radial,
         );
-        const size = vent.baseScale * (0.58 + age * 1.18) * (0.82 + hash01(seed + 6.3) * 0.36);
+        const size = vent.baseScale * (0.62 + age * 1.24) * (0.84 + hash01(seed + 6.3) * 0.36);
         this.quat.identity();
-        this.scaleVec.set(size, size * 1.08, 1);
+        this.scaleVec.set(size, size * 1.12, 1);
         this.mat4.compose(this.pos, this.quat, this.scaleVec);
         this.steamMesh.setMatrixAt(idx, this.mat4);
 
-        const fade = Math.sin(age * Math.PI);
+        const fadeIn = smoothstep01(age / 0.14);
+        const fadeOut = smoothstep01((1.0 - age) / 0.56);
         meta[idx * 2] = hash01(seed + 9.2);
-        meta[idx * 2 + 1] = fade * fade * vent.intensity;
+        meta[idx * 2 + 1] = fadeIn * fadeOut * vent.intensity;
         idx++;
       }
     }

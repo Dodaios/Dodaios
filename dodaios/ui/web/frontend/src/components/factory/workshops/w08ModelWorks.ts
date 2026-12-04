@@ -1,7 +1,7 @@
 import {
   AdditiveBlending, Box3, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color,
   CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
-  PlaneGeometry, Quaternion, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector3,
+  PlaneGeometry, PointLight, Quaternion, SphereGeometry, SRGBColorSpace, TorusGeometry, Vector3,
   type Material, type Object3D,
 } from "three";
 
@@ -21,6 +21,7 @@ const FLYWHEEL_LOCAL = new Vector3(4.06, 1.82, 0);
 const ARM_ANCHOR_POS = new Vector3(-0.13, 1.38, -2.02);
 const ARM_ANCHOR_ROT_Y = -1.62;
 const ARM_SHOULDER_LOCAL = new Vector3(0.52, 3.12, -0.02);
+const WELD_TIP_ARM_OFFSET = new Vector3(1.06, -1.46, 0.40); // Exact torch tip (1.58, 1.66, 0.38) minus ARM_SHOULDER_LOCAL
 const WELD_TIP_WORKSHOP = new Vector3(-0.59, 3.04, -0.46);
 const ARM_MOVING_NODES = new Set<string>([
   "WeldingBronzeArm", "WeldingPolishedBrassTip", "WeldingIvoryPolygons", "WeldingArcFlash",
@@ -32,14 +33,28 @@ function createPinpointGlintTexture(): CanvasTexture | null {
   canvas.width = canvas.height = 128;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  const grad = ctx.createRadialGradient(64, 64, 1, 64, 64, 54);
-  grad.addColorStop(0.0, "rgba(255,252,245,0.95)");
-  grad.addColorStop(0.2, "rgba(180,235,255,0.75)");
-  grad.addColorStop(0.5, "rgba(140,210,255,0.22)");
+  const grad = ctx.createRadialGradient(64, 64, 1, 64, 64, 56);
+  grad.addColorStop(0.0, "rgba(255,253,240,0.98)");
+  grad.addColorStop(0.18, "rgba(255,222,138,0.84)");
+  grad.addColorStop(0.46, "rgba(255,154,48,0.28)");
   grad.addColorStop(1.0, "rgba(0,0,0,0)");
-  ctx.fillStyle = grad; ctx.fillRect(0, 0, 128, 128);
-  ctx.strokeStyle = "rgba(215,242,255,0.72)"; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(18, 64); ctx.lineTo(110, 64); ctx.moveTo(64, 18); ctx.lineTo(64, 110); ctx.stroke();
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Crisp golden-white 6-point welding starburst rays
+  ctx.strokeStyle = "rgba(255,244,210,0.88)";
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(10, 64); ctx.lineTo(118, 64);
+  ctx.moveTo(64, 10); ctx.lineTo(64, 118);
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(255,212,126,0.58)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(26, 26); ctx.lineTo(102, 102);
+  ctx.moveTo(102, 26); ctx.lineTo(26, 102);
+  ctx.stroke();
+
   const tex = new CanvasTexture(canvas);
   tex.colorSpace = SRGBColorSpace;
   return tex;
@@ -257,9 +272,9 @@ export function buildW08ModelWorks(kit: GlbKit, site: WorkshopSite, detail: 0 | 
     if (!(node instanceof Mesh) || !(node.material instanceof MeshStandardMaterial)) return;
     if (node.name === "WeldingArcFlash" || node.material.name === "M_WeldArc") {
       const tonedArc = node.material.clone();
-      tonedArc.color.set("#d4f4ff");
-      tonedArc.emissive.set("#84d4ff");
-      tonedArc.emissiveIntensity = 1.15; // Crisp pinpoint tip — never hides the stag
+      tonedArc.color.set("#fff8e4");
+      tonedArc.emissive.set("#ffc462");
+      tonedArc.emissiveIntensity = 1.55; // Crisp golden-white incandescent torch contact point
       node.material = tonedArc;
       disposableMats.push(tonedArc);
     }
@@ -280,24 +295,23 @@ export function buildW08ModelWorks(kit: GlbKit, site: WorkshopSite, detail: 0 | 
       disposableGeos,
     );
   }
-  armAnchor.add(armRoot);
-  group.add(armAnchor);
 
-  // Tiny crisp pinpoint welding spark (radius = 0.08 m) where the arm meets the stag's shoulder
+  // Crisp pinpoint golden-white welding spark glow (radius = 0.075 m) locked to torch tip at ivory shoulder seam
   const weldGlintTex = createPinpointGlintTexture();
   if (weldGlintTex) disposableTextures.push(weldGlintTex);
-  const weldCoreMat = new MeshBasicMaterial({ color: new Color("#dcf6ff"), toneMapped: true });
+  const weldCoreMat = new MeshBasicMaterial({ color: new Color("#fff8e2"), toneMapped: true });
   const weldGlintMat = new MeshBasicMaterial({
-    map: weldGlintTex ?? undefined, color: new Color("#b8ebff"), transparent: true,
-    opacity: 0.42, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, toneMapped: true, fog: false,
+    map: weldGlintTex ?? undefined, color: new Color("#ffd482"), transparent: true,
+    opacity: 0.64, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, toneMapped: true, fog: false,
   });
-  const coreGeo = new SphereGeometry(0.08, 12, 10);
-  const glintGeo = new PlaneGeometry(0.26, 0.26);
+  const coreGeo = new SphereGeometry(0.075, 14, 12);
+  const glintGeo = new PlaneGeometry(0.48, 0.48);
   disposableMats.push(weldCoreMat, weldGlintMat);
   disposableGeos.push(coreGeo, glintGeo);
 
   const weldFlashGroup = new Group();
-  weldFlashGroup.position.copy(WELD_TIP_WORKSHOP);
+  weldFlashGroup.name = "w08_weld_tip_spark_glow";
+  weldFlashGroup.position.copy(WELD_TIP_ARM_OFFSET);
   const weldGlintA = new Mesh(glintGeo, weldGlintMat);
   weldGlintA.rotation.y = 0.72;
   weldGlintA.renderOrder = 8;
@@ -305,7 +319,15 @@ export function buildW08ModelWorks(kit: GlbKit, site: WorkshopSite, detail: 0 | 
   weldGlintB.rotation.set(0.45, -0.78, 0.78);
   weldGlintB.renderOrder = 8;
   weldFlashGroup.add(new Mesh(coreGeo, weldCoreMat), weldGlintA, weldGlintB);
-  group.add(weldFlashGroup);
+  armOscPivot.add(weldFlashGroup);
+
+  armAnchor.add(armRoot);
+  group.add(armAnchor);
+
+  // Warm bronze rim light sculpting the stag's weathered verdigris head facets & branching antlers
+  const stagBronzeRimLight = new PointLight("#ffa248", 10.5, 13.5, 1.75);
+  stagBronzeRimLight.position.set(1.85, 5.35, 2.45);
+  group.add(stagBronzeRimLight);
 
   // 4. Rear overhead gantry beam, slim dark flanged rear stanchions & turquoise insulators
   const gantryBeam = kit.clone("gantry_beam");
@@ -482,8 +504,8 @@ export function buildW08ModelWorks(kit: GlbKit, site: WorkshopSite, detail: 0 | 
 
       // Gentle smooth pinpoint shimmer — zero high-frequency strobe/jitter
       const shimmer = ctx.still ? 1.0 : 0.9 + 0.1 * Math.sin(t * 3.0);
-      weldFlashGroup.scale.setScalar(shimmer * (0.9 + 0.12 * energy));
-      weldGlintMat.opacity = 0.36 + 0.1 * shimmer;
+      weldFlashGroup.scale.setScalar(shimmer * (0.94 + 0.1 * energy));
+      weldGlintMat.opacity = 0.54 + 0.14 * shimmer;
 
       const sledU = ctx.still ? 0.36 : 0.18 + 0.64 * (0.5 - 0.5 * Math.cos(t * 0.24 * drive));
       miniCartGroup.position.lerpVectors(trackStart, trackEnd, sledU);

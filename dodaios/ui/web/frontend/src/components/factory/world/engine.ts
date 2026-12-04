@@ -79,7 +79,7 @@ export interface PerfReport {
   drawCalls: number; triangles: number; pixelRatio: number; width: number; height: number; renderer: string;
 }
 
-const FOG = 0x220905;
+const FOG = 0x1e0804;
 const MAX_FPS = 60;
 const FROZEN_HERO_TIME = 12.4;
 const CAMERA_CYCLE: readonly CameraMode[] = ["overview", "walk", "tram", "follow"];
@@ -89,25 +89,26 @@ function buildEnvironment(renderer: WebGLRenderer): Texture {
   const shell = new Mesh(new SphereGeometry(50, 24, 16), new MeshBasicMaterial({ side: BackSide, vertexColors: true }));
   const position = shell.geometry.getAttribute("position");
   const colours = new Float32Array(position.count * 3);
-  const top = new Color(0.08, 0.12, 0.18);
-  const middle = new Color(0.18, 0.065, 0.032);
-  const bottom = new Color(1.12, 0.34, 0.09);
+  const top = new Color(0.11, 0.17, 0.25);
+  const middle = new Color(0.24, 0.075, 0.036);
+  const bottom = new Color(1.78, 0.54, 0.14);
   const c = new Color();
   for (let i = 0; i < position.count; i += 1) {
     const h = position.getY(i) / 50;
     if (h > 0) c.copy(middle).lerp(top, Math.min(1, h * 1.4));
-    else c.copy(middle).lerp(bottom, Math.min(1, -h * 1.2) ** 1.45);
+    else c.copy(middle).lerp(bottom, Math.min(1, -h * 1.2) ** 1.35);
     colours.set([c.r, c.g, c.b], i * 3);
   }
   shell.geometry.setAttribute("color", new BufferAttribute(colours, 3));
   envScene.add(shell);
 
   const lamps: readonly [number, number, number, number, number, number][] = [
-    [22, 16, 10, 2.0, 1.35, 0.72], [-18, 18, -22, 1.85, 1.22, 0.65],
-    [6, 26, 24, 1.2, 1.65, 2.15], [-26, 12, 18, 0.95, 1.7, 2.0],
+    [22, 14, 10, 2.35, 1.42, 0.62], [-18, 15, -22, 2.15, 1.30, 0.56],
+    [6, 28, 22, 1.9, 2.5, 3.2], [-24, 24, -14, 1.9, 2.5, 3.2],
+    [0, -24, 0, 2.5, 0.85, 0.22],
   ];
   for (const [x, y, z, r, g, b] of lamps) {
-    const orb = new Mesh(new SphereGeometry(2.6, 8, 6), new MeshBasicMaterial({ color: new Color(r, g, b) }));
+    const orb = new Mesh(new SphereGeometry(2.8, 8, 6), new MeshBasicMaterial({ color: new Color(r, g, b) }));
     orb.position.set(x, y, z);
     envScene.add(orb);
   }
@@ -191,21 +192,21 @@ export class FactoryEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.spec.pixelRatio));
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.info.autoReset = false;
     Object.assign(this.renderer.domElement.style, { display: "block", width: "100%", height: "100%" });
     host.appendChild(this.renderer.domElement);
 
     this.scene.background = new Color(FOG);
-    this.scene.fog = new FogExp2(FOG, 0.0048);
+    this.scene.fog = new FogExp2(FOG, 0.0052);
     this.environment = buildEnvironment(this.renderer);
     this.scene.environment = this.environment;
-    this.scene.add(new HemisphereLight(0x4a5b72, 0xe85a1c, 0.72));
-    this.scene.add(new AmbientLight(0x462d24, 0.22));
+    this.scene.add(new HemisphereLight(0x5a708c, 0xf25818, 0.92));
+    this.scene.add(new AmbientLight(0x4d2a1f, 0.28));
 
-    const abyssUp = new DirectionalLight(0xff6e26, 1.15);
+    const abyssUp = new DirectionalLight(0xff641c, 1.40);
     abyssUp.position.set(24, -180, 32);
-    const steelRim = new DirectionalLight(0x94b8e2, 0.78);
+    const steelRim = new DirectionalLight(0xa2c6f2, 0.98);
     steelRim.position.set(-45, 160, -35);
     this.scene.add(abyssUp, steelRim);
 
@@ -228,7 +229,7 @@ export class FactoryEngine {
       this.composer = new EffectComposer(this.renderer, target);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       const halfRes = new Vector2(Math.max(1, Math.floor(size.x / 2)), Math.max(1, Math.floor(size.y / 2)));
-      this.bloomPass = new UnrealBloomPass(halfRes, 0.20, 0.26, 1.45);
+      this.bloomPass = new UnrealBloomPass(halfRes, 0.22, 0.28, 1.42);
       this.composer.addPass(this.bloomPass);
       this.composer.addPass(new OutputPass());
     } else {
@@ -293,9 +294,9 @@ export class FactoryEngine {
         this.particles.setW06Origin(ws.tileOrigin, WORKSHOP_SITES.w06.yaw);
         this.particles.setW06Active(true, 1.0);
       }
-      if (ws.id === "w01" && ws.steamSpots?.[0]) this.particles.setSteamVent("w01_casting_pit", ws.steamSpots[0], 1.1);
-      if (ws.id === "w04" && ws.steamSpots?.[0]) this.particles.setSteamVent("w04_crucibles", ws.steamSpots[0], 0.95);
-      if (ws.id === "w05" && ws.steamSpots?.[0]) this.particles.setSteamVent("w05_wave_stamper", ws.steamSpots[0], 0.9);
+      if (ws.id === "w01" && ws.steamSpots?.[0]) this.particles.setSteamVent("w01_casting_pit", ws.steamSpots[0], 1.35);
+      if (ws.id === "w04" && ws.steamSpots?.[0]) this.particles.setSteamVent("w04_crucibles", ws.steamSpots[1] ?? ws.steamSpots[0], 1.15);
+      if (ws.id === "w05" && ws.steamSpots?.[0]) this.particles.setSteamVent("w05_wave_stamper", ws.steamSpots[0], 1.05);
     }
 
     this.orderFlow = new OrderFlowSystem(this.kit);
@@ -549,7 +550,7 @@ export class FactoryEngine {
       const spot = nearest[i];
       if (!spot) { light.intensity = 0; return; }
       light.position.copy(spot);
-      light.intensity = 14;
+      light.intensity = 15;
     });
   }
 
