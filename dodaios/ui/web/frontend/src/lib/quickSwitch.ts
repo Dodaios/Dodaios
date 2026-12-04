@@ -243,6 +243,8 @@ function initialsMatch(term: string, needle: string): boolean {
   return initials.length > 1 && initials.startsWith(needle);
 }
 
+const EXACT_MATCH = 100;
+
 /**
  * How well one term matches the query: 0 means not at all.
  *
@@ -252,7 +254,7 @@ function initialsMatch(term: string, needle: string): boolean {
  */
 export function scoreTerm(term: string, needle: string): number {
   if (!needle) return 0;
-  if (term === needle) return 100;
+  if (term === needle) return EXACT_MATCH;
   if (term.startsWith(needle)) return 80;
   if (term.split(/[\s\-_.&/]+/).some((word) => word.startsWith(needle))) return 60;
   if (initialsMatch(term, needle)) return 50;
@@ -326,9 +328,13 @@ export function rankQuickSwitch(
   // Rows reached through another name (a German query for Settings) rank by how
   // well that name matched before the alphabet: an exact other-language name
   // beats one that merely contains the query (the German Game settings label).
+  // Keep the index order when the visible name exists. Otherwise an exact
+  // alias or translation (e.g. "IDE") takes priority over a partial name.
+  const hasExactName = rows.some(({ label }) => normalizeQuery(label) === needle);
   return rows
     .sort(
       (a, b) =>
+        (hasExactName ? 0 : Number(b.score === EXACT_MATCH) - Number(a.score === EXACT_MATCH)) ||
         (a.prefix === b.prefix && !a.prefix ? b.score - a.score : 0) ||
         compareMatches(a, b) ||
         Number(Boolean(a.entry.parentLabelKey)) - Number(Boolean(b.entry.parentLabelKey)),

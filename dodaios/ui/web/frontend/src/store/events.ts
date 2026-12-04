@@ -309,7 +309,7 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   marketplace: "Marketplace",
   "self-build": "Built for you",
   "self-improvement": "Self-improvement",
-  folio: "Folio",
+  folio: "Ideas & Implementation",
   factory: "Factory",
   trust: "Trust and privacy",
 };

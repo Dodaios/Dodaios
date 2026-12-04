@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "创意与实现",
     "subtitle": "{name} 在你的代码项目里提议和构建的工作。什么可以运行、什么可以合并，由你在这里决定。",
-    "loading": "正在加载 Folio",
+    "loading": "正在加载 创意与实现",
     "error": {
-      "unavailable": "Folio 还没有在这个应用里运行。请重启应用。如果这条消息仍然出现，应用日志里写着原因。",
-      "load": "无法加载 Folio（{detail}）。请确认应用正在运行，然后重试。",
+      "unavailable": "创意与实现 还没有在这个应用里运行。请重启应用。如果这条消息仍然出现，应用日志里写着原因。",
+      "load": "无法加载 创意与实现（{detail}）。请确认应用正在运行，然后重试。",
       "retry": "重试"
     },
     "status": {
@@ -289,7 +289,7 @@
       "watching": "正在关注你的项目",
       "paused": "已暂停",
       "open_pr": "在 GitHub 上打开",
-      "status_title": "Folio 最近做了什么",
+      "status_title": "创意与实现 最近做了什么",
       "pr": {
         "draft": "草稿",
         "open": "打开",
@@ -401,6 +401,23 @@
         "merged": "已合并：{n}"
       },
       "rest": "自 {since} 起休整：它最近的 {n} 项提议都被谢绝或丢弃（谢绝：{declined}，丢弃：{discarded}）。在 {until} 之前，{name} 不会自行开始它的任何提议。你仍然可以批准它们。"
+    },
+    "research": {
+      "scope": "确定研究问题",
+      "title": "研究",
+      "inspect": "检查项目现状",
+      "sources": "阅读来源",
+      "compare": "比较方案",
+      "verify": "核验证据",
+      "ready": "等待开发空位",
+      "building": "跟进开发",
+      "closed": "研究已结束",
+      "measured": "已衡量效果",
+      "unknown": "证据尚不充分",
+      "references": "证据",
+      "unread": "未能读取的来源",
+      "capacity": "研究正在等待空闲资源。",
+      "retry": "研究稍后将重试。"
     }
   }
 }
