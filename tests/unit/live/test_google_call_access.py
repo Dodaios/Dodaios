@@ -1684,6 +1684,10 @@ async def test_a_client_left_behind_by_a_hard_end_is_removed_at_the_next_start(
 
     assert forgotten == [("/usr/bin/agy", "conv-1")]
     assert not root.exists()
+    # A folder the system already removed still has its conversation in the client.
+    google_call_standby._note(workspace, "/usr/bin/agy")
+    await google_call_standby._forget_left_behind()
+    assert forgotten[-1] == ("/usr/bin/agy", "conv-1")
     # Only the app's own call folders are ever removed.
     assert other.exists()
     assert google_call_standby._noted() == {}
