@@ -33,6 +33,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from dodaios.mobile.devices import PairedDevice, PairingError, PushSubscription, get_devices
+from dodaios.ui.web.surface_security import (
+    MOBILE_COOKIE_NAME,
+    build_clear_mobile_cookie_header,
+    build_mobile_cookie_header,
+)
 
 log = logging.getLogger(__name__)
 
@@ -88,16 +93,30 @@ def _bearer(request: Request) -> str | None:
     return None
 
 
+def _device_credential(request: Request) -> tuple[str | None, bool]:
+    """Return ``(token, from_bearer)`` from Authorization header or HttpOnly mobile cookie."""
+    bearer = _bearer(request)
+    if bearer is not None:
+        return bearer, True
+    cookie = (request.cookies.get(MOBILE_COOKIE_NAME) or "").strip()
+    return (cookie or None), False
+
+
 def require_device(request: Request) -> PairedDevice:
     """FastAPI dependency: the paired phone behind this call, or 401."""
     _require_transport(request)
-    device = get_devices().authenticate(_bearer(request))
+    token, from_bearer = _device_credential(request)
+    device = get_devices().authenticate(token)
     if device is None:
         raise HTTPException(
             401,
             "This phone is not paired. Scan the pairing code in Settings → Phone.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if from_bearer and token is not None and not request.cookies.get(MOBILE_COOKIE_NAME):
+        # Remember legacy Bearer callers so /api/mobile/app/me can upgrade them
+        # to the HttpOnly cookie seamlessly.
+        request.state.mobile_upgrade_token = token
     try:
         get_devices().touch(device.id)
     except Exception:  # noqa: BLE001 — a last-seen stamp is never worth failing a call
@@ -278,7 +297,7 @@ class RedeemBody(BaseModel):
 
 @router.post("/api/mobile/pair/redeem", operation_id="mobile_pair_redeem")
 def redeem_pairing_code(request: Request, body: RedeemBody) -> JSONResponse:
-    """Spend a shown code for this phone's token (returned once, never stored)."""
+    """Spend a shown code for this phone's HttpOnly device cookie."""
     _require_transport(request)
     try:
         device, token = get_devices().redeem(
@@ -287,13 +306,18 @@ def redeem_pairing_code(request: Request, body: RedeemBody) -> JSONResponse:
     except PairingError as exc:
         raise _failure(exc) from exc
     log.info("mobile: a phone paired (%s)", device.id)
-    return _json(
+    response = _json(
         {
-            "token": token,
+            "paired": True,
             "device": device.public(),
             "assistant_name": _assistant_name(request),
         }
     )
+    response.headers.append(
+        "set-cookie",
+        build_mobile_cookie_header(token, secure=request.url.scheme == "https"),
+    )
+    return response
 
 
 # ------------------------------------------------------------- phone side
@@ -326,7 +350,7 @@ def phone_me(
         push_key = get_vapid().public_key_b64url()
     except Exception:  # noqa: BLE001 — the phone shows push as unavailable
         push_key = ""
-    return _json(
+    response = _json(
         {
             "device": device.public(),
             "assistant_name": _assistant_name(request),
@@ -334,14 +358,27 @@ def phone_me(
             "push_subscribed": device.push is not None,
         }
     )
+    upgrade_token = getattr(request.state, "mobile_upgrade_token", None)
+    if isinstance(upgrade_token, str) and upgrade_token:
+        response.headers.append(
+            "set-cookie",
+            build_mobile_cookie_header(upgrade_token, secure=request.url.scheme == "https"),
+        )
+    return response
 
 
 @router.post("/api/mobile/app/unpair", operation_id="mobile_unpair")
 def phone_unpair(
+    request: Request,
     device: PairedDevice = Depends(require_device),  # noqa: B008
 ) -> JSONResponse:
     get_devices().revoke(device.id)
-    return _json({"removed": True})
+    response = _json({"removed": True})
+    response.headers.append(
+        "set-cookie",
+        build_clear_mobile_cookie_header(secure=request.url.scheme == "https"),
+    )
+    return response
 
 
 @router.get("/api/mobile/app/lead", operation_id="mobile_lead")
