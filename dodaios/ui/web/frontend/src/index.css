@@ -3304,9 +3304,3 @@ textarea:not(:focus)::selection {
   from { transform: translateX(32px); opacity: 0; }
   to { transform: none; opacity: 1; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .live-window-in {
-    animation: none;
-  }
-}
