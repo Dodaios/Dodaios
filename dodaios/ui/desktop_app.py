@@ -2812,7 +2812,7 @@ class DesktopApp:
             spawn_detached,
         )
 
-        window = getattr(self, "_window", None)
+        window = getattr(self, "_window", None) or getattr(self, "_electron_host", None)
         if window is None and not self._detached_windows and not getattr(
             getattr(self, "_background", None), "keeper", None
         ):

@@ -34,6 +34,13 @@ structural limits that cannot be patched around inside a canvas stream:
      installed (controlled by `DODAIOS_DESKTOP_SHELL=auto|electron|pywebview`),
      falling back transparently to `pywebview` or headless browser UI when
      Electron is absent.
+   - When `auto` falls back to `pywebview`, `dodaios/ui/electron_runtime.py`
+     schedules a delayed off-boot-path background download of the official
+     prebuilt Electron GitHub Release ZIP (`SHASUMS256.txt`-verified, extracted
+     in pure Python with zero Node.js/npm requirement into
+     `<data_dir>/desktop/electron/runtime/`). Inside `FallbackBrowserTab`,
+     `NativeBrowserUpgradeBanner.tsx` shows live progress and a 1-click
+     **Restart & switch** action (`POST /api/settings/restart-app`) once ready.
    - Native browser surfaces live as sibling `WebContentsView` children inside
      `BaseWindow.contentView`, each with:
      - Isolated persistent session partitions (`persist:dodaios-browser-*`),
@@ -55,7 +62,8 @@ structural limits that cannot be patched around inside a canvas stream:
      remote, headless VPS, and `pywebview` sessions also gain real
      `pointer_down` / `pointer_move` / `pointer_up` drag text selection,
      `Ctrl/Cmd+C` clipboard copy, monitor HiDPI `devicePixelRatio` scaling via
-     CDP `Emulation.setDeviceMetricsOverride`, and quality-90 screencasts.
+     CDP `Emulation.setDeviceMetricsOverride` on the active screencast session
+     with immediate screencast refresh, and quality-92 screencasts.
 
 ## Consequences
 

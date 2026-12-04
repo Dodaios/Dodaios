@@ -258,7 +258,7 @@ class Worker:
         self.viewers = False
         self.panel_view: tuple[int, int] | None = None
         self.panel_dpr: float = 1.0
-        self._applied_dpr: dict[Any, float] = {}
+        self._applied_dpr: dict[Any, tuple[int, int, float]] = {}
         self.pinned_target_id: str = ""
         self.manual = False
         self.closed = False
@@ -546,6 +546,7 @@ class Worker:
         self.target = ""
         self.tabs = {}
         self.target_ids = {}
+        self._applied_dpr.clear()
         self.input_cdp = None
         self.pointer_at = None
         self.page = None
@@ -742,13 +743,30 @@ class Worker:
         width, height = self.view_of(page)
         return {"width": width, "height": height}
 
+    async def _start_screencast(self, cdp: Any) -> None:
+        await cdp.send(
+            "Page.startScreencast",
+            {
+                "format": "jpeg",
+                "quality": 92,
+                # Frames come in monitor HiDPI pixels up to 4K for crisp text.
+                "maxWidth": 3840,
+                "maxHeight": 2160,
+                "everyNthFrame": 1,
+            },
+        )
+
     async def _apply_page_dpr(self, page: Any, width: int, height: int) -> None:
-        """Apply monitor HiDPI scaling via CDP so remote/fallback streams stay sharp."""
+        """Apply monitor HiDPI scaling on the active screencast CDP session."""
         wanted_dpr = self.panel_dpr if (self.viewers and self.panel_view) else 1.0
-        if self._applied_dpr.get(page, 1.0) == wanted_dpr:
+        desired = (int(width), int(height), float(wanted_dpr))
+        if self._applied_dpr.get(page) == desired:
             return
+        stream_cdp = (
+            self.cdp if (self.cdp is not None and self.tabs.get(self.target) is page) else None
+        )
         try:
-            session = await self.input_session(page)
+            session = stream_cdp if stream_cdp is not None else await self.input_session(page)
             if wanted_dpr <= 1.0:
                 await session.send("Emulation.clearDeviceMetricsOverride")
             else:
@@ -761,7 +779,11 @@ class Worker:
                         "mobile": False,
                     },
                 )
-            self._applied_dpr[page] = wanted_dpr
+            self._applied_dpr[page] = desired
+            if stream_cdp is not None and not self.capture_fallback:
+                with contextlib.suppress(Exception):
+                    await stream_cdp.send("Page.stopScreencast")
+                await self._start_screencast(stream_cdp)
         except (RuntimeError, ValueError, OSError, KeyError, AttributeError):
             logging.getLogger(__name__).debug(
                 "HiDPI device metrics override skipped", exc_info=True
@@ -931,18 +953,26 @@ class Worker:
                 logging.getLogger(__name__).debug("Detached browser frame", exc_info=True)
 
         cdp.on("Page.screencastFrame", frame)
+        self._applied_dpr.pop(page, None)
+        if self.viewers and self.panel_view and self.panel_dpr > 1.0:
+            width, height = self.view_of(page)
+            try:
+                await cdp.send(
+                    "Emulation.setDeviceMetricsOverride",
+                    {
+                        "width": int(width),
+                        "height": int(height),
+                        "deviceScaleFactor": float(self.panel_dpr),
+                        "mobile": False,
+                    },
+                )
+                self._applied_dpr[page] = (int(width), int(height), float(self.panel_dpr))
+            except (RuntimeError, ValueError, OSError, KeyError, AttributeError):
+                logging.getLogger(__name__).debug(
+                    "Initial HiDPI device metrics override skipped", exc_info=True
+                )
         try:
-            await cdp.send(
-                "Page.startScreencast",
-                {
-                    "format": "jpeg",
-                    "quality": 90,
-                    # Frames come in monitor HiDPI pixels up to 4K for crisp text.
-                    "maxWidth": 3840,
-                    "maxHeight": 2160,
-                    "everyNthFrame": 1,
-                },
-            )
+            await self._start_screencast(cdp)
         except Exception:
             logging.getLogger(__name__).warning(
                 "Screencast unavailable; using screenshots", exc_info=True
