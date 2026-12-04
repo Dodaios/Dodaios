@@ -67,17 +67,22 @@ _RULES = (
 
 
 def _clock() -> str:
-    """The person's own time, for a voice that only knows the time in UTC.
+    """The person's time zone, for a voice that knows the time in UTC only.
 
     Asked for the time it said "ten o'clock and one minute UTC" at one minute
-    past eleven in Berlin (measured in December 2026).
+    past eleven in Berlin. Told what the person's clock showed when the call
+    began, it repeated that time minutes later and rounded it ("exactly twenty
+    to one" at 12:45): only the zone is named, and the voice works out the
+    rest from the time it knows (both measured in December 2026).
     """
     now = datetime.now().astimezone()
     zone = now.strftime("%z")
+    name = " ".join(str(now.tzname() or "").split())
+    named = f" ({name})" if name.isprintable() and name[:3].upper() not in ("", "UTC") else ""
     return (
-        f"The person's clock shows {now.strftime('%A, %Y-%m-%d %H:%M')} now "
-        f"(UTC{zone[:3]}:{zone[3:]}): say times and dates as their clock shows them, "
-        "never in UTC. "
+        f"The person's clock is at UTC{zone[:3]}:{zone[3:]}{named}: work out their time "
+        "and date from the current time, say them to the minute as their clock shows "
+        "them, and never give a time in UTC. "
     )
 
 

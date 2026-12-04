@@ -1250,17 +1250,28 @@ def test_the_first_message_keeps_simple_answers_with_the_voice():
 
 
 @pytest.mark.parametrize(
-    ("hours", "minutes", "zone"),
-    [(1, 0, "UTC+01:00"), (-3, -30, "UTC-03:30"), (0, 0, "UTC+00:00"), (5, 45, "UTC+05:45")],
+    ("hours", "minutes", "name", "zone"),
+    [
+        (1, 0, "CET", "UTC+01:00 (CET)"),
+        (-3, -30, "NST", "UTC-03:30 (NST)"),
+        # A zone without a name of its own is named by its offset alone.
+        (0, 0, None, "UTC+00:00"),
+        (5, 45, None, "UTC+05:45"),
+    ],
 )
-def test_the_first_message_names_the_persons_own_time(monkeypatch, hours, minutes, zone):
+def test_the_first_message_names_the_persons_time_zone(monkeypatch, hours, minutes, name, zone):
     """The voice knows the time in UTC only: asked at one minute past eleven in
-    Berlin it said "ten o'clock and one minute UTC"."""
+    Berlin it said "ten o'clock and one minute UTC". Told what the person's
+    clock showed when the call began, it gave that time minutes later and
+    rounded it ("exactly twenty to one" at 12:45)."""
     from datetime import datetime, timedelta, timezone
 
     from dodaios.speech import google_voice_tools
 
-    local = datetime(2026, 12, 4, 11, 3, tzinfo=timezone(timedelta(hours=hours, minutes=minutes)))
+    offset = timedelta(hours=hours, minutes=minutes)
+    local = datetime(
+        2026, 12, 4, 11, 3, tzinfo=timezone(offset, name) if name else timezone(offset),
+    )
 
     class _Clock:
         @staticmethod
@@ -1271,11 +1282,11 @@ def test_the_first_message_names_the_persons_own_time(monkeypatch, hours, minute
     cfg = config("subscription")
     cfg.trigger = SimpleNamespace(wake_word=SimpleNamespace(phrase="Hey Nova"))
     opening = GoogleVoiceTools(cfg, "call-1", "de", _FakeBridge()).opening()
-    said = re.search(
-        r"The person's clock shows (\S+), 2026-12-04 11:03 now \((UTC.\d\d:\d\d)\)", opening,
-    )
-    assert said is not None and said.group(2) == zone
-    assert "say times and dates as their clock shows them, never in UTC. " in opening
+    assert f"The person's clock is at {zone}: work out their time and date" in opening
+    assert "say them to the minute as their clock shows them" in opening
+    assert "never give a time in UTC. " in opening
+    # No time of day that is wrong a minute later, and no date either.
+    assert "11:03" not in opening and "2026" not in opening
 
 
 async def test_the_tools_a_call_ran_are_noted_with_the_moment_they_returned():
