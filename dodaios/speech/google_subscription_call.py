@@ -330,13 +330,17 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
             await pipe._set_turn_state(turn_of["thinking" if state == "listening"
                                                and row == "thinking" else state])
 
-    async def fresh(executable: str) -> None:
+    def ring() -> None:
         nonlocal ringing
+        if ringing is None and not ready:
+            # The client still starts (up to ten seconds): the person hears
+            # that the call is being connected.
+            ringing = asyncio.create_task(ring_until_cancelled(pipe), name="google-call-ringback")
+
+    async def fresh(executable: str) -> None:
         from dodaios.live.antigravity_handoff import run_voice_client
 
-        # The client starts from nothing (about ten seconds): the person hears
-        # that the call is being connected.
-        ringing = asyncio.create_task(ring_until_cancelled(pipe), name="google-call-ringback")
+        ring()
         async with GoogleVoiceTools.open(
             pipe._config, call_id, language, basis=basis, used=used,
         ) as harness:
@@ -357,6 +361,9 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
                     if turns or not stale:
                         record(turns)
 
+                if not held.client.prepared:
+                    # Taken over while it was being made ready.
+                    ring()
                 try:
                     held.bind(call_id, used)
                     await run_voice_client(None, executable, report, controls=media.attach,

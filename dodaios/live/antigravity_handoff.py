@@ -493,7 +493,7 @@ async def _open_ready(
 
 async def _open_call(
     manager: PtyManager, tid: str, screen: _Screen, opening: str,
-    voice: Any | None = None, *, talk_over: bool = False,
+    voice: Any | None = None, *, talk_over: bool = False, greeted: bool | None = None,
 ) -> str:
     """Send the opening and start voice; "" once the client hears the person.
 
@@ -514,7 +514,8 @@ async def _open_call(
     if not screen.active or screen.error or screen.ended:
         log.info("Google call: refused (%s)", screen.error or "unavailable")
         return screen.error or "unavailable"
-    if not await _line_opens(screen, voice, greeted=bool(opening), talk_over=talk_over):
+    greeted = bool(opening) if greeted is None else greeted
+    if not await _line_opens(screen, voice, greeted=greeted, talk_over=talk_over):
         return screen.error or "unavailable"
     return ""
 
@@ -782,6 +783,8 @@ class VoiceClient:
         self.workspace: Path | None = None
         #: The opening message was sent and answered: only the voice is left.
         self.prepared = False
+        #: The opening message was sent; its answer may still be on its way.
+        self.opened = asyncio.Event()
         self._at_prompt = False
         self._handle: ClientControls | None = None
         self._stack = AsyncExitStack()
@@ -828,8 +831,10 @@ class VoiceClient:
         opening = self.harness.opening() if self.harness is not None else ""
         if opening:
             await _send_opening(self.manager, self.tid, opening)
+            self.opened.set()
             if not await _answered(self.screen):
                 return False
+        self.opened.set()
         self.prepared = True
         return self.alive
 
@@ -846,6 +851,13 @@ class VoiceClient:
         """
         if self.prepared:
             refusal = await _open_ready(self.manager, self.tid, self.screen, report)
+        elif self.opened.is_set():
+            # Taken over while the opening's answer is still on its way: the
+            # client starts its voice once it has answered, like a fresh one.
+            refusal = await _open_call(
+                self.manager, self.tid, self.screen, "", self.audio,
+                talk_over=bool(self.call is not None and self.call.interruptions), greeted=True,
+            )
         else:
             opening = self.harness.opening() if self.harness is not None else ""
             refusal = await _open_call(
