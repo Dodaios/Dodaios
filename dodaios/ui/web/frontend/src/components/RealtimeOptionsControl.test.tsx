@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Identity translator so rendered text equals the i18n key.
@@ -75,17 +75,19 @@ describe("RealtimeOptionsControl", () => {
     getRealtimeOptions.mockResolvedValue(OPTIONS);
     render(<RealtimeOptionsControl providerId="openai-realtime" />);
 
-    await openModelPanel();
+    const modelTrigger = await openModelPanel();
+    const modelPanel = document.getElementById(modelTrigger.getAttribute("aria-controls")!)!;
     expect(getRealtimeOptions).toHaveBeenCalledWith("openai-realtime");
-    expect(screen.getByText("GPT Realtime")).toBeTruthy();
-    expect(screen.getByText("GPT Realtime Mini")).toBeTruthy();
+    expect(within(modelPanel).getByText("GPT Realtime")).toBeTruthy();
+    expect(within(modelPanel).getByText("GPT Realtime Mini")).toBeTruthy();
 
-    await openVoicePanel();
-    expect(screen.getByText("Alloy")).toBeTruthy();
-    expect(screen.getByText("Echo")).toBeTruthy();
+    const voiceTrigger = await openVoicePanel();
+    const voicePanel = document.getElementById(voiceTrigger.getAttribute("aria-controls")!)!;
+    expect(within(voicePanel).getByText("Alloy")).toBeTruthy();
+    expect(within(voicePanel).getByText("Echo")).toBeTruthy();
   });
 
-  it("shows the 'Provider default' label when current_model/current_voice are empty", async () => {
+  it("shows the concrete provider default model and voice when current_model/current_voice are empty", async () => {
     getRealtimeOptions.mockResolvedValue(OPTIONS);
     render(<RealtimeOptionsControl providerId="openai-realtime" />);
 
@@ -96,12 +98,8 @@ describe("RealtimeOptionsControl", () => {
       "apikeys_view.realtime_voice_label",
     );
 
-    expect(modelTrigger.textContent).toContain(
-      "apikeys_view.realtime_provider_default",
-    );
-    expect(voiceTrigger.textContent).toContain(
-      "apikeys_view.realtime_provider_default",
-    );
+    expect(modelTrigger.textContent).toContain("GPT Realtime");
+    expect(voiceTrigger.textContent).toContain("Alloy");
   });
 
   it("pre-selects the persisted current_model/current_voice", async () => {
@@ -134,8 +132,9 @@ describe("RealtimeOptionsControl", () => {
     });
     render(<RealtimeOptionsControl providerId="openai-realtime" />);
 
-    await openModelPanel();
-    fireEvent.click(screen.getByText("GPT Realtime"));
+    const trigger = await openModelPanel();
+    const panel = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+    fireEvent.click(within(panel).getByText("GPT Realtime"));
 
     await waitFor(() =>
       expect(saveRealtimeOptions).toHaveBeenCalledWith("openai-realtime", {
@@ -377,5 +376,37 @@ describe("RealtimeOptionsControl", () => {
     expect(panel?.className).not.toContain("absolute");
     expect(screen.getByText("Gemini 4 Live")).toBeTruthy();
     expect(screen.getByText("Gemini 3.8 Live")).toBeTruthy();
+  });
+
+  it("renders SettingsRow pickers in rows layout and shows the active default live model", async () => {
+    getRealtimeOptions.mockResolvedValue({
+      provider: "grok-realtime",
+      models: [
+        { id: "grok-voice-latest", label: "Grok Voice Latest (default)" },
+        { id: "grok-voice-3.0", label: "Grok Voice 3.0" },
+      ],
+      voices: [
+        { id: "eve", label: "eve" },
+        { id: "ara", label: "ara" },
+      ],
+      current_model: "",
+      current_voice: "",
+      preview_available: false,
+    });
+    saveRealtimeOptions.mockResolvedValue({ ok: true });
+    render(<RealtimeOptionsControl providerId="grok-realtime" layout="rows" />);
+
+    const modelSelect = await screen.findByRole("combobox", { name: "live.live_model" });
+    expect(modelSelect.textContent).toContain("Grok Voice Latest (default)");
+    const voiceSelect = screen.getByRole("combobox", { name: "live.voice" });
+    expect(voiceSelect.textContent).toContain("Eve (live.default_tag)");
+
+    fireEvent.click(modelSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "Grok Voice 3.0" }));
+    await waitFor(() =>
+      expect(saveRealtimeOptions).toHaveBeenCalledWith("grok-realtime", {
+        model: "grok-voice-3.0",
+      }),
+    );
   });
 });

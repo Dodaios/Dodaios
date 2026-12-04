@@ -232,15 +232,9 @@ def _realtime_provider_display(
         label = None
     model: str | None = None
     try:
-        providers = getattr(getattr(cfg, "brain", None), "providers", None)
-        pc = providers.get(provider_id) if isinstance(providers, dict) else None
-        model = (getattr(pc, "model", None) or "") if pc is not None else ""
-        if not model:
-            from dodaios.brain.model_catalog import REALTIME_MODELS
+        from dodaios.ui.web.live_routes import resolve_realtime_display_model
 
-            entries = REALTIME_MODELS.get(provider_id) or ()
-            model = entries[0].id if entries else ""
-        model = model or None
+        model = resolve_realtime_display_model(cfg, provider_id) or None
     except Exception:  # noqa: BLE001 — model is cosmetic, never fatal
         model = None
     return label, model, _realtime_model_label(provider_id, model)

@@ -273,3 +273,62 @@ it("keeps subscription selection when its catalog fails instead of using API opt
   expect(writes).toHaveLength(0);
   client.clear();
 });
+
+it("displays and switches the GPT-Live voice model in API-key mode", async () => {
+  const writes: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        writes.push(JSON.parse(String(init.body)));
+        return { ok: true, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        json: async () =>
+          path.endsWith("options")
+            ? {
+                models: [{ id: "gpt-5", label: "GPT-5" }],
+                live_models: [
+                  { id: "gpt-live-1", label: "GPT-Live 1" },
+                  { id: "gpt-live-1.1", label: "GPT-Live 1.1" },
+                ],
+                voices: ["gleam"],
+                efforts: ["medium"],
+              }
+            : {
+                key_ready: true,
+                active: true,
+                agent_configured: true,
+                profile: {
+                  model: "gpt-live-1",
+                  voice: "gleam",
+                  backend_model: "gpt-5",
+                  reasoning_effort: "medium",
+                  web_search: true,
+                  instructions: "",
+                  backend_instructions: "",
+                  configured: true,
+                },
+              },
+      };
+    }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><LiveProfile /></QueryClientProvider>);
+  const picker = await screen.findByRole("combobox", { name: "live.live_model" });
+  expect(picker.textContent).toContain("GPT-Live 1");
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole("option", { name: /GPT-Live 1\.1/ }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({ model: "gpt-live-1.1", backend_model: "gpt-5" });
+  client.clear();
+});
+
+it("shows the fixed ChatGPT subscription live model row", async () => {
+  const { client } = subscriptionSetup();
+  await selectSubscription();
+  const label = await screen.findByTestId("live-subscription-model");
+  expect(label.textContent).toContain("GPT-Live 1 (ChatGPT subscription)");
+  client.clear();
+});
