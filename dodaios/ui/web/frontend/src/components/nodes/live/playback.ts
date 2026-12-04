@@ -158,6 +158,12 @@ export class LivePlayer {
   /** Units with their own motion that are prepared and not yet over. */
   private moving = new Set<UnitMotion>();
   private frameBox: Box | null = null;
+  private frameRevealed = 0;
+  private frameSettled = true;
+  private scrollDirty = false;
+  private inStandby = false;
+  private standbyAnchor: Element | null = null;
+  private scrollRoot: HTMLElement | null = null;
   /** Where the cursor's tip is, and where it heads, inside the layer. */
   private at: Point | null = null;
   private goal: Point | null = null;
@@ -168,10 +174,6 @@ export class LivePlayer {
   private leanShown = 0;
   /** A longer move is under way: a ring opens where it lands. */
   private ringDue = false;
-  /** The scroller the cursor's work sits in, and its offsets at the last frame: a scroll moves frame and cursor rigidly. */
-  private scrollRef: { el: Element; left: number; top: number } | null = null;
-  /** The frame's target at the last frame: a target that only moved (a pan, a reflow) takes the frame along at once. */
-  private lastTarget: Box | null = null;
   /** Where the work is when it is out of view ("" when in view). */
   private offscreen: Side | "" = "";
   /** The element the cursor last worked on, for a jump back to it. */
@@ -185,6 +187,12 @@ export class LivePlayer {
   /** The view scrolls to what is written; off once the person scrolled or worked. */
   following = true;
 
+  private onScroll = (): void => {
+    if (!this.alive) return;
+    this.scrollDirty = true;
+    this.syncVisuals(0);
+  };
+
   constructor(
     private readonly host: HTMLElement,
     private readonly view: PresenceElements,
@@ -192,6 +200,8 @@ export class LivePlayer {
     private readonly timing = LIVE_TIMING,
   ) {
     this.host.dataset.placed = "false";
+    this.scrollRoot = host.parentElement ?? host;
+    this.scrollRoot.addEventListener("scroll", this.onScroll, { capture: true, passive: true });
     this.loop = window.requestAnimationFrame((now) => this.tick(now));
   }
 
@@ -206,7 +216,10 @@ export class LivePlayer {
     this.units = [];
     this.revealed = 0;
     this.frameBox = null;
-    this.lastTarget = null;
+    this.frameRevealed = 0;
+    this.frameSettled = true;
+    this.inStandby = false;
+    this.standbyAnchor = null;
     // The last batch's frame goes at once, not one tick later.
     this.view.frame.dataset.shown = "false";
     this.add(units);
@@ -219,6 +232,8 @@ export class LivePlayer {
       .map((u) => ({ ...u, elements: u.elements.filter((el) => !known.has(el)) }))
       .filter((u) => u.elements.length > 0);
     if (fresh.length === 0) return;
+    this.inStandby = false;
+    this.standbyAnchor = null;
     const start = this.units.length;
     this.units = [...this.units, ...grouped(fresh, Math.max(1, this.timing.maxUnits - start))];
     this.writing();
@@ -294,25 +309,40 @@ export class LivePlayer {
   /** Place the cursor softly before the first batch lands so the agent is visible while starting. */
   standby(anchorEl?: Element | null): void {
     if (!this.alive || this.playing || this.host.dataset.placed === "true") return;
+    this.inStandby = true;
+    this.standbyAnchor = anchorEl ?? null;
+    this.host.dataset.phase = "thinking";
+    this.placeStandby();
+    this.host.dataset.placed = "true";
+  }
+
+  private placeStandby(): void {
     const outer = this.host.getBoundingClientRect();
     const width = this.host.clientWidth || outer.width || 400;
     const height = this.host.clientHeight || outer.height || 300;
-    let x = 44;
-    let y = 44;
+    let left = 0;
+    let top = 0;
+    let w = width;
+    let h = height;
+    const anchorEl = this.standbyAnchor;
     if (anchorEl && anchorEl.isConnected) {
       const box = anchorEl.getBoundingClientRect();
       if (box.width > 0 && box.height > 0) {
-        x = Math.min(Math.max(28, box.left - outer.left + 40), Math.max(28, width - 40));
-        y = Math.min(Math.max(28, box.top - outer.top + 40), Math.max(28, height - 40));
+        left = Math.max(0, box.left - outer.left);
+        top = Math.max(0, box.top - outer.top);
+        w = Math.min(width - left, box.width);
+        h = Math.min(height - top, box.height);
       }
     }
+    const padX = Math.min(48, Math.floor(width / 4));
+    const padY = Math.min(48, Math.floor(height / 4));
+    const x = Math.min(Math.max(padX, Math.round(left + w * 0.44)), Math.max(padX, width - padX));
+    const y = Math.min(Math.max(padY, Math.round(top + h * 0.42)), Math.max(padY, height - padY));
     const point = { x, y };
     this.at = point;
     this.goal = point;
-    this.host.dataset.phase = "thinking";
     this.view.cursor.style.transform = `translate3d(${point.x.toFixed(1)}px, ${point.y.toFixed(1)}px, 0)`;
     this.placeTag(point);
-    this.host.dataset.placed = "true";
   }
 
   private placeTag(at: Point): void {
@@ -339,6 +369,8 @@ export class LivePlayer {
 
   destroy(): void {
     this.alive = false;
+    this.scrollRoot?.removeEventListener("scroll", this.onScroll, { capture: true });
+    this.scrollRoot = null;
     this.finish();
     window.clearTimeout(this.thinkTimer);
     for (const animation of this.hidden.values()) animation.cancel();
@@ -435,8 +467,8 @@ export class LivePlayer {
     const stop = this.host.parentElement;
     for (let at = el.parentElement; at && at !== stop; at = at.parentElement) {
       if (typeof window.getComputedStyle !== "function") break;
-      const overflow = window.getComputedStyle(at).overflow;
-      if (/(auto|scroll|hidden)/.test(overflow)) {
+      const style = window.getComputedStyle(at);
+      if (/(auto|scroll|hidden)/.test(`${style.overflow} ${style.overflowY} ${style.overflowX}`)) {
         found = at;
         break;
       }
@@ -445,23 +477,36 @@ export class LivePlayer {
     return found;
   }
 
-  /** The nearest ancestor of `el` inside the host's parent that scrolls (or can): its offsets move the work. */
-  private scrollers = new WeakMap<Element, Element | null>();
+  private hasSticky(section: Element): boolean {
+    if (typeof window.getComputedStyle !== "function") return false;
+    const candidates = [section, section.firstElementChild, section.querySelector("th, td")];
+    for (const node of candidates) {
+      if (!node) continue;
+      const pos = window.getComputedStyle(node).position;
+      if (pos === "sticky" || pos === "fixed") return true;
+    }
+    return false;
+  }
 
-  private scrollerOf(el: Element): Element | null {
-    if (this.scrollers.has(el)) return this.scrollers.get(el) ?? null;
-    let found: Element | null = null;
-    const stop = this.host.parentElement;
-    for (let at = el.parentElement; at && at !== stop; at = at.parentElement) {
-      if (typeof window.getComputedStyle !== "function") break;
-      const style = window.getComputedStyle(at);
-      if (/(auto|scroll)/.test(style.overflowY) || /(auto|scroll)/.test(style.overflowX)) {
-        found = at;
-        break;
+  /** Visible bounds of `clip`, trimmed below a sticky `<thead>` and above a sticky `<tfoot>`. */
+  private clipRect(clip: Element, el: Element): { left: number; top: number; right: number; bottom: number } {
+    const view = clip.getBoundingClientRect();
+    let { left, top, right, bottom } = view;
+    if (!el.closest("thead")) {
+      const head = clip.querySelector("thead");
+      if (head && this.hasSticky(head)) {
+        const headBox = head.getBoundingClientRect();
+        if (headBox.height > 0 && headBox.bottom > top && headBox.bottom < bottom) top = headBox.bottom;
       }
     }
-    this.scrollers.set(el, found);
-    return found;
+    if (!el.closest("tfoot")) {
+      const foot = clip.querySelector("tfoot");
+      if (foot && this.hasSticky(foot)) {
+        const footBox = foot.getBoundingClientRect();
+        if (footBox.height > 0 && footBox.top < bottom && footBox.top > top) bottom = footBox.top;
+      }
+    }
+    return { left, top, right, bottom };
   }
 
   /** The element's box inside the layer, cut to the scrolling area it sits in; w and h are 0 when it is scrolled out of view. */
@@ -474,7 +519,7 @@ export class LivePlayer {
     let bottom = box.bottom;
     const clip = clipped ? this.clipOf(el) : null;
     if (clip) {
-      const view = clip.getBoundingClientRect();
+      const view = this.clipRect(clip, el);
       left = Math.max(left, view.left);
       top = Math.max(top, view.top);
       right = Math.min(right, view.right);
@@ -528,9 +573,9 @@ export class LivePlayer {
     const height = this.host.clientHeight;
     let box: Box = { x: 0, y: 0, w: width, h: height };
     const clip = el ? this.clipOf(el) : null;
-    if (clip) {
+    if (clip && el) {
       const outer = this.host.getBoundingClientRect();
-      const view = clip.getBoundingClientRect();
+      const view = this.clipRect(clip, el);
       const x0 = Math.max(0, view.left - outer.left);
       const y0 = Math.max(0, view.top - outer.top);
       const x1 = Math.min(width, view.right - outer.left);
@@ -601,58 +646,59 @@ export class LivePlayer {
     if (!this.alive) return;
     const dt = this.last === 0 ? 16 : Math.min(64, now - this.last);
     this.last = now;
+    this.syncVisuals(dt);
+    this.loop = window.requestAnimationFrame((time) => this.tick(time));
+  }
+
+  private syncVisuals(dt: number): void {
+    if (!this.alive) return;
     const reduced = this.reduced();
 
-    /* The person scrolled (or the view followed the writing): what is drawn over the work moves
-       with it at once, rigidly. Only the presence's own moves are eased, never a scroll. */
-    const lastShown = this.revealed > 0 ? this.units[this.revealed - 1] : null;
-    const workEl = lastShown ? lastShown.elements[lastShown.elements.length - 1] : null;
-    const scroller = workEl && workEl.isConnected ? this.scrollerOf(workEl) : null;
-    if (scroller) {
-      const left = scroller.scrollLeft;
-      const top = scroller.scrollTop;
-      const ref = this.scrollRef;
-      if (ref && ref.el === scroller && (ref.left !== left || ref.top !== top)) {
-        const dx = left - ref.left;
-        const dy = top - ref.top;
-        if (this.frameBox) this.frameBox = { ...this.frameBox, x: this.frameBox.x - dx, y: this.frameBox.y - dy };
-        if (this.lastTarget) this.lastTarget = { ...this.lastTarget, x: this.lastTarget.x - dx, y: this.lastTarget.y - dy };
-        if (this.at) this.at = { x: this.at.x - dx, y: this.at.y - dy };
-        if (this.goal) this.goal = { x: this.goal.x - dx, y: this.goal.y - dy };
-      }
-      this.scrollRef = { el: scroller, left, top };
+    if (this.inStandby && this.revealed === 0) {
+      this.placeStandby();
+      this.scrollDirty = false;
+      return;
     }
 
-    /* The frame grows toward what has been written, and follows it when the body scrolls.
-       A jump to a place apart from it (the next slide, a new column) is not a flight across
-       the editor: the frame lands there and fades in. */
+    if (this.revealed !== this.frameRevealed) {
+      this.frameRevealed = this.revealed;
+      this.frameSettled = false;
+    }
+
+    /* The frame eases only while growing to include a newly revealed unit; once settled or during a
+       scroll, it snaps rigidly to the content's measured bounding box so nothing lags or drifts. */
     const target = this.frameTarget();
     const frame = this.view.frame;
-    // The same box, only moved (the board panned, the window resized, an inner area scrolled):
-    // the frame goes with it at once; only its growth is eased.
-    const moved = this.lastTarget;
-    if (target && moved && this.frameBox && Math.abs(target.w - moved.w) < 0.5 && Math.abs(target.h - moved.h) < 0.5) {
-      const dx = target.x - moved.x;
-      const dy = target.y - moved.y;
-      if (dx !== 0 || dy !== 0) this.frameBox = { ...this.frameBox, x: this.frameBox.x + dx, y: this.frameBox.y + dy };
-    }
-    this.lastTarget = target;
     if (target === null) {
       this.frameBox = null;
-    } else if (this.frameBox === null || reduced) {
+      this.frameSettled = true;
+    } else if (this.frameBox === null || reduced || this.scrollDirty || this.frameSettled) {
       this.frameBox = target;
+      this.frameSettled = true;
     } else if (!overlaps(this.frameBox, target)) {
       this.frameBox = target;
+      this.frameSettled = true;
       if (canAnimate(frame)) frame.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
-    } else {
+    } else if (dt > 0) {
       const k = 1 - Math.exp(-dt / FRAME_EASE_MS);
       const f = this.frameBox;
-      this.frameBox = {
+      const next = {
         x: f.x + (target.x - f.x) * k,
         y: f.y + (target.y - f.y) * k,
         w: f.w + (target.w - f.w) * k,
         h: f.h + (target.h - f.h) * k,
       };
+      if (
+        Math.abs(target.x - next.x) < 0.5 &&
+        Math.abs(target.y - next.y) < 0.5 &&
+        Math.abs(target.w - next.w) < 0.5 &&
+        Math.abs(target.h - next.h) < 0.5
+      ) {
+        this.frameBox = target;
+        this.frameSettled = true;
+      } else {
+        this.frameBox = next;
+      }
     }
     if (this.frameBox === null) {
       frame.dataset.shown = "false";
@@ -701,7 +747,7 @@ export class LivePlayer {
     if (point) {
       const before = this.at ? { ...this.at } : null;
       let ride = { x: 0, y: 0 };
-      if (this.at === null || this.goal === null || reduced) {
+      if (this.at === null || this.goal === null || reduced || this.scrollDirty) {
         this.at = { ...point };
       } else if (!caret && el === this.aimed) {
         // The same element moved (a scroll, a reflow): the cursor rides along instead of trailing it.
@@ -713,22 +759,26 @@ export class LivePlayer {
       if (caret) this.ringDue = false;
       this.goal = point;
       this.aimed = caret ? null : el;
-      const k = 1 - Math.exp(-dt / (caret ? CARET_EASE_MS : HOP_EASE_MS));
-      this.at = { x: this.at.x + (point.x - this.at.x) * k, y: this.at.y + (point.y - this.at.y) * k };
+      if (!this.scrollDirty && dt > 0) {
+        const k = 1 - Math.exp(-dt / (caret ? CARET_EASE_MS : HOP_EASE_MS));
+        this.at = { x: this.at.x + (point.x - this.at.x) * k, y: this.at.y + (point.y - this.at.y) * k };
+      }
 
       /* The arrow leans with its speed, as a hand tilts a mouse it moves; riding along a scroll is no move. */
       const arrow = this.view.arrow;
       if (arrow) {
-        let target = 0;
-        if (before && !reduced) {
+        let targetLean = 0;
+        if (before && !reduced && !this.scrollDirty && dt > 0) {
           const vx = (this.at.x - before.x - ride.x) / dt;
           const vy = (this.at.y - before.y - ride.y) / dt;
-          target = LEAN_MAX_DEG * Math.tanh(((vx - vy) * Math.SQRT1_2) / LEAN_AT_PX_PER_MS);
+          targetLean = LEAN_MAX_DEG * Math.tanh(((vx - vy) * Math.SQRT1_2) / LEAN_AT_PX_PER_MS);
         }
-        this.lean = reduced ? 0 : this.lean + (target - this.lean) * (1 - Math.exp(-dt / LEAN_EASE_MS));
-        if (Math.abs(this.lean - this.leanShown) > 0.05) {
-          this.leanShown = this.lean;
-          arrow.style.transform = Math.abs(this.lean) < 0.05 ? "" : `rotate(${this.lean.toFixed(2)}deg)`;
+        if (dt > 0) {
+          this.lean = reduced ? 0 : this.lean + (targetLean - this.lean) * (1 - Math.exp(-dt / LEAN_EASE_MS));
+          if (Math.abs(this.lean - this.leanShown) > 0.05) {
+            this.leanShown = this.lean;
+            arrow.style.transform = Math.abs(this.lean) < 0.05 ? "" : `rotate(${this.lean.toFixed(2)}deg)`;
+          }
         }
       }
 
@@ -754,6 +804,6 @@ export class LivePlayer {
         caretBar.dataset.shown = "false";
       }
     }
-    this.loop = window.requestAnimationFrame((time) => this.tick(time));
+    this.scrollDirty = false;
   }
 }

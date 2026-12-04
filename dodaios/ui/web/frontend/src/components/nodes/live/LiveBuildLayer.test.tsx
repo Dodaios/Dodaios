@@ -83,3 +83,28 @@ it("shows determinate progress and next gap on the presence bar and status tag",
   expect(progress.getAttribute("data-mode")).toBe("determinate");
   expect(screen.getByTestId("live-presence-status").textContent).toContain("Ada");
 });
+
+it("blocks typing and input mutations while building, while leaving scrolling and navigation free", () => {
+  change({});
+  render(<Harness lines={["One"]} remote={null} />);
+  const body = screen.getByTestId("body");
+
+  const typing = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true });
+  body.dispatchEvent(typing);
+  expect(typing.defaultPrevented).toBe(true);
+
+  const input = new Event("beforeinput", { bubbles: true, cancelable: true });
+  body.dispatchEvent(input);
+  expect(input.defaultPrevented).toBe(true);
+
+  const nav = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  body.dispatchEvent(nav);
+  expect(nav.defaultPrevented).toBe(false);
+
+  const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  body.dispatchEvent(esc);
+  expect(esc.defaultPrevented).toBe(false);
+
+  body.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 120 }));
+  expect(screen.getByTestId("live-presence").getAttribute("data-visible")).toBe("true");
+});
