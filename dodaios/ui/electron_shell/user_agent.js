@@ -16,7 +16,7 @@ function sanitizeChromeUserAgent(rawUa) {
   }
   const cleaned = rawUa
     .replace(/\s+Electron\/[^\s]+/g, "")
-    .replace(/\s+(?:Dodaios|dodaios-electron-shell|Jarvis)\/[^\s]+/gi, "")
+    .replace(/\s+(?:Dodaios|dodaios-electron-shell)\/[^\s]+/gi, "")
     .replace(/\s{2,}/g, " ")
     .trim();
   return cleaned;
