@@ -280,6 +280,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
                     desk.open = True
                 else:
                     desk.keep_words(_cue_seconds())
+                    log.info("Google call: open for the person; the client hears in a moment")
             if ready:
                 return
             # Until now the call stayed on "connecting": words spoken earlier
