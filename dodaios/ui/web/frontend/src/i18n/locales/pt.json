@@ -8409,6 +8409,16 @@
       "devtools": "Ferramentas de programador",
       "zoom_reset": "Repor zoom",
       "untitled_tab": "Novo separador",
+      "upgrade": {
+        "available_title": "Navegador Chromium nativo disponível",
+        "available_hint": "Resolução total do monitor, seleção de texto, separadores e sem atraso.",
+        "enable": "Ativar",
+        "installing": "A instalar navegador Chromium nativo…",
+        "ready_title": "Navegador Chromium nativo pronto",
+        "ready_hint": "Reinicie o Dodaios para mudar para a janela nativa do Chromium.",
+        "restart_now": "Reiniciar e mudar",
+        "dismiss": "Dispensar"
+      },
       "native": {
         "opening": "Abrindo {browser}…",
         "opening_hint": "Seu próprio navegador abre aqui, conectado com o perfil escolhido.",

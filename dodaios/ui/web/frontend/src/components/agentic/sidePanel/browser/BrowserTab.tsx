@@ -10,6 +10,7 @@ import { SidePanelOnScreen } from "../sidePanelOnScreen";
 import { browserFrameSandbox, browserShortcuts, isLocalBrowserAddress, localPreviewUrl, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
 import { pageSizeFor, useOnScreen, useSettledSize } from "./browserViewport";
 import { useIdeBrowserLinkStore } from "./ideBrowserLinks";
+import { NativeBrowserUpgradeBanner } from "./NativeBrowserUpgradeBanner";
 import { NativeElectronBrowser } from "./NativeElectronBrowser";
 
 const URL_KEY = "jarvis.agenticIde.browserUrl.v1";
@@ -122,6 +123,7 @@ function FallbackBrowserTab() {
   }
 
   return <section data-testid="ide-browser-tab" className="flex h-full min-h-0 flex-col">
+    <NativeBrowserUpgradeBanner />
     {url && <form className="flex h-10 shrink-0 items-center gap-1 border-b border-border/60 px-2" onSubmit={navigate}>
       {([["back", ArrowLeft, t("topbar.nav_back")], ["forward", ArrowRight, t("topbar.nav_forward")],
         ["reload", RotateCw, t("ide_side_panel.browser.reload")]] as const).map(([op, Icon, label]) =>
