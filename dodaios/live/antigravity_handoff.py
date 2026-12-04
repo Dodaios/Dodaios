@@ -578,6 +578,9 @@ async def _end(
             # The client files a conversation under its folder with the first
             # typed message; a call without one is found only once it has left.
             conversation, said = await _said_in(workspace, screen)
+        if screen.active and not conversation:
+            log.warning("Google call: the client names no conversation for this call's "
+                        "folder; what was said is not kept")
     finally:
         tell()
     # The conversation was this call's own: it does not stay in the person's client.

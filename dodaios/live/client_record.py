@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import shutil
 from dataclasses import dataclass
@@ -59,6 +60,12 @@ def _home() -> Path:
     return Path.home() / _HOME
 
 
+def _same_folder(path: str) -> str:
+    """One spelling per folder: the client writes the path its system gave it
+    (``/private/var`` for ``/var`` on a Mac, another case or slash on Windows)."""
+    return os.path.normcase(os.path.realpath(path))
+
+
 def conversation_of(workspace: Path) -> str:
     """The client's conversation that ran in ``workspace``; "" when it kept none."""
     try:
@@ -68,9 +75,10 @@ def conversation_of(workspace: Path) -> str:
         return ""
     if not isinstance(folders, dict):
         return ""
-    for name in (str(workspace.resolve()), str(workspace)):
-        found = folders.get(name)
-        if isinstance(found, str) and _ID.fullmatch(found):
+    wanted = _same_folder(str(workspace))
+    for name, found in folders.items():
+        if (isinstance(name, str) and isinstance(found, str) and _ID.fullmatch(found)
+                and _same_folder(name) == wanted):
             return found
     return ""
 

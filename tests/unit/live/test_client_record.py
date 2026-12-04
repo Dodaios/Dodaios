@@ -134,6 +134,29 @@ def test_the_conversation_is_found_through_the_folder_the_call_ran_in(home, tmp_
     assert client_record.conversation_of(workspace) == ""
 
 
+def test_the_folder_is_found_however_the_client_spells_its_path(home, tmp_path, monkeypatch):
+    """The client writes the path its system gave it: resolved through links on
+    a Mac (``/private/var`` for ``/var``), another case or slash on Windows."""
+    real = tmp_path / "real" / "conversation"
+    real.mkdir(parents=True)
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(tmp_path / "real", target_is_directory=True)
+    except OSError:
+        pytest.skip("this system does not let the test make a link")
+    folders = home / "cache" / "last_conversations.json"
+    # The call knows the folder through the link, the client through the real path,
+    folders.write_text(json.dumps({7: OTHER, str(real): CALL, "/else": OTHER}), "utf-8")
+    assert client_record.conversation_of(link / "conversation") == CALL
+    # and the other way round.
+    folders.write_text(json.dumps({str(link / "conversation"): CALL}), encoding="utf-8")
+    assert client_record.conversation_of(real) == CALL
+    # Another spelling of the same folder, as a Windows client writes it.
+    monkeypatch.setattr(client_record.os.path, "normcase", lambda path: path.lower())
+    folders.write_text(json.dumps({str(real).upper(): CALL}), encoding="utf-8")
+    assert client_record.conversation_of(real) == CALL
+
+
 async def test_the_record_is_read_as_soon_as_the_client_has_written_it(home, monkeypatch):
     """The client writes it a moment after it confirmed the hang-up."""
     monkeypatch.setattr(client_record, "_RECORD_WAIT", 3.0)

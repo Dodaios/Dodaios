@@ -707,14 +707,19 @@ async def test_hanging_up_never_answers_a_question_of_the_client_with_yes(monkey
     assert DISMISS in after[:first_enter]
 
 
-async def test_a_call_the_client_kept_nothing_of_says_so_once(cleaned):
+async def test_a_call_the_client_kept_nothing_of_says_so_once(cleaned, caplog):
+    import logging
+
     fake = FakePtyManager()
     states, records = [], []
     task = await open_line(fake, states, record=records.append)
-    await hang_up(task)
+    with caplog.at_level(logging.WARNING, logger=handoff.__name__):
+        await hang_up(task)
     assert records == [()]
     # No conversation is known: none is removed, whatever else the client holds.
     assert cleaned == []
+    # A call whose text is lost says so in the log.
+    assert "names no conversation for this call's folder" in caplog.text
 
 
 async def test_a_call_that_ended_before_the_line_opened_still_leaves_nothing_behind(
