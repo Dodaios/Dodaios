@@ -1,5 +1,5 @@
 import { create, type StoreApi, type UseBoundStore } from "zustand";
-import { draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
+import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
@@ -1020,6 +1020,7 @@ export function createAgentChatStore(
               speed: patch.speed ?? "",
               permissionMode: patch.permissionMode ?? p.default_permission_mode,
               buildMode: patch.permissionMode ?? p.default_permission_mode,
+              ...clearUnsupportedCloud(draft, Boolean(p.cloud)),
             };
           }
           void get().loadModels(patch.provider);
@@ -1051,11 +1052,10 @@ export function createAgentChatStore(
           if (patch.provider !== undefined || patch.model !== undefined) body.model = draft.model;
           if (patch.provider !== undefined || patch.effort !== undefined) body.effort = draft.effort;
           if (patch.provider !== undefined || patch.speed !== undefined) body.speed = draft.speed ?? "";
-          if (patch.provider !== undefined || patch.permissionMode !== undefined) {
-            body.permission_mode = draft.permissionMode;
-          }
+          if (patch.provider !== undefined || patch.permissionMode !== undefined) body.permission_mode = draft.permissionMode;
           if (patch.cwd !== undefined) body.cwd = draft.cwd;
           if (patch.computerId !== undefined) body.computer_id = patch.computerId;
+          if (patch.cloudRepo !== undefined) body.cloud_repo = patch.cloudRepo; if (patch.cloudBranch !== undefined) body.cloud_branch = patch.cloudBranch;
           const revision = (patchRevisions.get(sid) ?? 0) + 1;
           patchRevisions.set(sid, revision);
           const previous = surface === "jarvis"
@@ -1271,7 +1271,7 @@ export function createAgentChatStore(
               permission_mode: d.permissionMode,
               // A thread that starts in Plan: the pill's mode is where Build returns to.
               ...(d.permissionMode === "plan" && d.buildMode && d.buildMode !== "plan" ? { build_mode: d.buildMode } : {}),
-              ...(d.computerId ? { computer_id: d.computerId } : {}),
+              ...cloudFieldsForCreate(d),
               surface,
             });
             const visible = isVisible();

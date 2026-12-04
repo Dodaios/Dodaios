@@ -280,11 +280,12 @@ def plan_agy(
     if mode == "plan":
         argv += ["--mode", "plan"]
     else:
-        # Print-mode agy 1.1.26: a tool that still wants a confirmation is
-        # soft-denied and the process exits. ``accept-edits`` still asks for
-        # RunCommand, so without this flag the turn dies after the first
-        # shell call (live 2026-09-04, society:test / society:gamil-agent).
-        argv += ["--dangerously-skip-permissions"]
+        if not cloud:
+            # Print-mode agy 1.1.26: a tool that still wants a confirmation is
+            # soft-denied and the process exits. ``accept-edits`` still asks for
+            # RunCommand, so without this flag the turn dies after the first
+            # shell call (live 2026-09-04, society:test / society:gamil-agent).
+            argv += ["--dangerously-skip-permissions"]
         if mode == "accept-edits":
             argv += ["--mode", "accept-edits"]
     argv += agy_model_args(model, effort, _rc._agy_catalog_cached(), live=_agy_catalog_is_live())

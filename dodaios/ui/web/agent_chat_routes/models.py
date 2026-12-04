@@ -60,6 +60,10 @@ class CreateSessionBody(BaseModel):
     #: Continue an existing Claude Code / Codex session (a grid pane's): the
     #: thread's next turn resumes it. Empty = a fresh conversation.
     vendor_session: str = ""
+    #: GitHub repository slug (``owner/repo``) targeted in provider cloud mode.
+    cloud_repo: str = Field(default="", max_length=200)
+    #: Remote branch name targeted in provider cloud mode.
+    cloud_branch: str = Field(default="", max_length=200)
 
 
 class ForkSessionBody(BaseModel):
@@ -89,6 +93,8 @@ class PatchSessionBody(BaseModel):
     #: plan builds in. Ignored for a session that is not in Plan.
     build_mode: str | None = Field(default=None, max_length=64)
     computer_id: str | None = None
+    cloud_repo: str | None = Field(default=None, max_length=200)
+    cloud_branch: str | None = Field(default=None, max_length=200)
 
 
 class MessageBody(BaseModel):
