@@ -501,8 +501,27 @@ def phone_push_subscribe(
     body: SubscriptionBody, device: PairedDevice = Depends(require_device)  # noqa: B008
 ) -> JSONResponse:
     """Keep this phone's push subscription (one per device; replaces the previous)."""
-    if not body.endpoint.startswith("https://"):
-        raise HTTPException(422, "A push endpoint must be an HTTPS address.")
+    from urllib.parse import urlsplit
+
+    parsed = urlsplit(body.endpoint.strip())
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme != "https"
+        or not host
+        or parsed.username is not None
+        or parsed.password is not None
+        or host == "localhost"
+    ):
+        raise HTTPException(422, "A push endpoint must be a public HTTPS address.")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:  # hostname rather than IP literal
+        ip = None
+    if ip is not None:
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if not ip.is_global or ip.is_multicast:
+            raise HTTPException(422, "A push endpoint must be a public HTTPS address.")
     try:
         subscription = PushSubscription(
             endpoint=body.endpoint,

@@ -44,7 +44,7 @@ from pydantic import BaseModel, Field
 
 from dodaios.core.branding import HTTP_USER_AGENT
 from dodaios.core.events import MarketplaceItemInstalled
-from dodaios.core.http_guard import https_only_async
+from dodaios.core.http_guard import https_only_async, public_only_async
 from dodaios.core.process_utils import resolve_executable
 from dodaios.core.uploads import UploadRejected, stage_upload
 from dodaios.marketplace.auth import (
@@ -1504,7 +1504,7 @@ async def _download_text(raw_url: str, *, transport: Any = None) -> tuple[str, b
         follow_redirects=True,
         timeout=httpx.Timeout(connect=5.0, read=20.0, write=20.0, pool=20.0),
         transport=transport,
-        **https_only_async(),
+        **(public_only_async(schemes=("https",)) if transport is None else https_only_async()),
     ) as client:
         try:
             async with client.stream("GET", raw_url) as resp:

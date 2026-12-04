@@ -9,11 +9,14 @@ of ``BoardAggregator.export_all_for_federation()`` (Plan §A-Smoke
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+import socket
 from datetime import datetime
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
+import httpx
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 PubkeyHex = Annotated[
@@ -57,6 +60,35 @@ def _check_backend_origin(value: str) -> str:
     if address.is_link_local or address.is_unspecified or address.is_multicast:
         raise ValueError("friend_url must not point at a link-local or unspecified address")
     return value.strip()
+
+
+def _is_forbidden_resolved_ip(raw_ip: str) -> bool:
+    addr = ipaddress.ip_address(raw_ip.split("%", 1)[0])
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return addr.is_link_local or addr.is_unspecified or addr.is_multicast
+
+
+async def check_federation_request_host(request: httpx.Request) -> None:
+    """Block DNS-based SSRF to link-local (cloud metadata), unspecified, or multicast IPs."""
+    host = request.url.host
+    if not host:
+        raise httpx.RequestError("missing destination host", request=request)
+    try:
+        if _is_forbidden_resolved_ip(host):
+            raise httpx.RequestError(f"forbidden destination address {host}", request=request)
+        return
+    except ValueError:
+        pass
+    port = request.url.port or (443 if request.url.scheme == "https" else 80)
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise httpx.RequestError(f"cannot resolve {host}", request=request) from exc
+    if any(_is_forbidden_resolved_ip(str(info[4][0])) for info in infos):
+        raise httpx.RequestError(
+            f"refusing {host}: resolves to link-local or unspecified address", request=request
+        )
 
 
 BackendOrigin = Annotated[
