@@ -127,7 +127,7 @@ async def test_what_the_voice_says_before_the_line_is_open_is_never_played(quick
     desk, client = await opened(pipe)
     try:
         await client.say(VOICE)
-        await asyncio.sleep(0.05)
+        await until(lambda: desk._unheard)
         # The line opens in the middle of those words: their rest stays unheard too.
         desk.open = True
         await client.say(VOICE)
@@ -146,7 +146,7 @@ async def test_talking_over_the_unheard_words_ends_them_at_once(quick):
     desk, client = await opened(pipe)
     try:
         await client.say(VOICE)
-        await asyncio.sleep(0.05)
+        await until(lambda: desk._unheard)
         desk.open = True
         await client.clear()
         await client.say(OTHER)

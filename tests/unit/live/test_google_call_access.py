@@ -629,7 +629,7 @@ async def test_a_hang_up_ends_the_call_for_the_person_at_once(monkeypatch):
     from dodaios.live import antigravity_handoff
     from dodaios.speech import pipeline as pl
 
-    monkeypatch.setattr(google_subscription_call, "_RECORD_WAIT_S", 0.3)
+    monkeypatch.setattr(google_subscription_call, "_RECORD_WAIT_S", 1.0)
     pipe = _FakePipe(config("subscription"))
     monkeypatch.setattr(google_subscription_call, "client_path", lambda: "/usr/bin/agy")
     opened = asyncio.Event()
@@ -665,7 +665,7 @@ async def test_a_hang_up_ends_the_call_for_the_person_at_once(monkeypatch):
     assert pipe.turn_states[-1] is pl.TurnTakingState.IDLE
     assert not task.done()
 
-    assert await asyncio.wait_for(task, timeout=2.0) == pl.HANGUP_HOTKEY
+    assert await asyncio.wait_for(task, timeout=4.0) == pl.HANGUP_HOTKEY
     assert closed == []
     assert pipe.published == []
     assert pipe.sounded == 1

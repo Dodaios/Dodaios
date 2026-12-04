@@ -303,11 +303,12 @@ async def test_the_server_knows_how_long_ago_the_voice_last_spoke(served):
     await speaker.until("play")
     assert audio.voice_quiet_for() < 1.0
     await asyncio.sleep(0.3)
-    assert 0.3 <= audio.voice_quiet_for() < 2.0
+    # (A timer may fire a clock tick early, 16 ms on Windows.)
+    assert 0.25 <= audio.voice_quiet_for() < 2.0
     # Talking over the answer is no voice: the clock is not wound back.
     await client.clear()
-    await asyncio.sleep(0.1)
-    assert audio.voice_quiet_for() >= 0.4
+    await speaker.until("play", "finish", "clear")
+    assert audio.voice_quiet_for() >= 0.25
 
 
 async def test_a_side_the_client_closes_in_a_call_is_named_in_the_log(served, caplog):
