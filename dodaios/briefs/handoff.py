@@ -27,6 +27,7 @@ from dodaios.briefs import effort as effort_module
 from dodaios.briefs import gate, glossary
 from dodaios.briefs import log as log_module
 from dodaios.briefs import settings as settings_module
+from dodaios.briefs import synthesizer as synthesizer_module
 from dodaios.briefs.model import (
     WRITER_COMPOSER,
     WRITER_LEAD,
@@ -53,6 +54,7 @@ __all__ = [
     "note_delivery",
     "order_from",
     "receipt",
+    "synthesize",
     "who_asks",
 ]
 
@@ -197,6 +199,31 @@ async def check(
         gave_up.set()
         log.warning("brief hand-off: repository look-up took too long; checking wording only")
         return await asyncio.to_thread(run, False)
+
+
+async def synthesize(
+    request: str,
+    recipient: Recipient,
+    *,
+    conversation: Sequence[tuple[str, str]] = (),
+    attachments: Sequence[str] = (),
+    wishes: str = "",
+    brain: Any | None = None,
+    timeout_s: float = synthesizer_module.DEFAULT_TIMEOUT_S,
+) -> synthesizer_module.SynthesisResult:
+    """Synthesize a repo-grounded brief asynchronously and record learned glossary terms."""
+    spec = synthesizer_module.SynthesisInput(
+        request=request,
+        folder=recipient.folder,
+        recipient=recipient,
+        conversation=tuple(conversation),
+        attachments=tuple(attachments),
+        wishes=wishes,
+    )
+    result = await synthesizer_module.synthesize(spec, brain=brain, timeout_s=timeout_s)
+    if result.resolved_words and recipient.folder:
+        learn_words(recipient.folder, list(result.resolved_words))
+    return result
 
 
 async def kit_for(args: dict[str, Any], recipients: Sequence[Recipient]) -> dict[str, Any]:
