@@ -161,6 +161,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
-    setupFiles: ["./src/test-setup/nodeEditorStrings.ts"],
+    setupFiles: ["./src/test-setup/browserStorage.ts", "./src/test-setup/nodeEditorStrings.ts"],
+    sequence: { setupFiles: "list" },
   },
 });
