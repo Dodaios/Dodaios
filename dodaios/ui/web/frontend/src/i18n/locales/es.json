@@ -8409,6 +8409,16 @@
       "devtools": "Herramientas de desarrollo",
       "zoom_reset": "Restablecer zoom",
       "untitled_tab": "Nueva pestaña",
+      "upgrade": {
+        "available_title": "Navegador Chromium nativo disponible",
+        "available_hint": "Resolución completa del monitor, selección de texto, pestañas y sin retraso.",
+        "enable": "Activar",
+        "installing": "Instalando navegador Chromium nativo…",
+        "ready_title": "Navegador Chromium nativo listo",
+        "ready_hint": "Reinicia Dodaios para cambiar a la ventana nativa de Chromium.",
+        "restart_now": "Reiniciar y cambiar",
+        "dismiss": "Descartar"
+      },
       "native": {
         "opening": "Abriendo {browser}…",
         "opening_hint": "Aquí se abre tu propio navegador, con la sesión del perfil que elegiste.",

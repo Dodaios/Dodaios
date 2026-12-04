@@ -7,6 +7,17 @@ contextBridge.exposeInMainWorld("__JARVIS_EMBEDDED_DESKTOP", true);
 contextBridge.exposeInMainWorld("__DODAIOS_SHELL", "electron");
 contextBridge.exposeInMainWorld("__DODAIOS_NATIVE_TEXT_MENU", true);
 
+function markElectronShell() {
+  if (document.documentElement) {
+    document.documentElement.dataset.dodaiosShell = "electron";
+  }
+}
+if (document.documentElement) {
+  markElectronShell();
+} else {
+  window.addEventListener("DOMContentLoaded", markElectronShell, { once: true });
+}
+
 // Native drag-and-drop path resolution: resolve OS file paths via Electron's
 // sandbox-safe webUtils.getPathForFile and dispatch the exact `jarvis-native-drop`
 // CustomEvent that Dodaios's frontend (`src/lib/nativeDrop.ts`) listens for.

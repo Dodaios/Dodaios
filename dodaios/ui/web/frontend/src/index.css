@@ -68,6 +68,20 @@ label,
   user-select: none;
 }
 
+/* Frameless Electron shell window dragging (matches pywebview's drag handle class). */
+[data-dodaios-shell="electron"] .pywebview-drag-region {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+[data-dodaios-shell="electron"] .pywebview-drag-region button,
+[data-dodaios-shell="electron"] .pywebview-drag-region a,
+[data-dodaios-shell="electron"] .pywebview-drag-region input,
+[data-dodaios-shell="electron"] .pywebview-drag-region [role="button"] {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
 @layer components {
   /*
    * Voice-orb state language. The procedural material stays inside the sphere;

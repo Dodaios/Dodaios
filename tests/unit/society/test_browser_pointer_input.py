@@ -122,3 +122,50 @@ def test_worker_filter_pinned_tabs_isolates_host_ui_page() -> None:
     # Pinned keeps ONLY the requested WebContentsView surface target
     worker.pinned_target_id = "SURFACE-TARGET"
     assert worker._filter_pinned_tabs(tabs) == {"SURFACE-TARGET": browser_page}
+
+
+@pytest.mark.asyncio
+async def test_worker_apply_page_dpr_uses_stream_cdp_and_restarts_screencast() -> None:
+    Worker, _ = _import_worker()
+    worker = Worker()
+    page = object()
+    cdp_calls: list[tuple[str, dict | None]] = []
+
+    class FakeCdp:
+        async def send(self, method: str, params: dict | None = None) -> None:
+            cdp_calls.append((method, params))
+
+    worker.cdp = FakeCdp()
+    worker.target = "T1"
+    worker.tabs = {"T1": page}
+    worker.viewers = True
+    worker.panel_view = (1000, 700)
+    worker.panel_dpr = 2.0
+
+    await worker._apply_page_dpr(page, 1000, 700)
+    assert [method for method, _ in cdp_calls] == [
+        "Emulation.setDeviceMetricsOverride",
+        "Page.stopScreencast",
+        "Page.startScreencast",
+    ]
+    assert cdp_calls[0][1] == {
+        "width": 1000,
+        "height": 700,
+        "deviceScaleFactor": 2.0,
+        "mobile": False,
+    }
+    assert cdp_calls[2][1]["maxWidth"] == 3840
+
+    # Same size + same DPR is a no-op
+    cdp_calls.clear()
+    await worker._apply_page_dpr(page, 1000, 700)
+    assert cdp_calls == []
+
+    # Viewport resize with same DPR re-applies metrics and restarts screencast
+    await worker._apply_page_dpr(page, 1200, 800)
+    assert [method for method, _ in cdp_calls] == [
+        "Emulation.setDeviceMetricsOverride",
+        "Page.stopScreencast",
+        "Page.startScreencast",
+    ]
+

@@ -132,7 +132,11 @@ class ElectronDesktopHost:
         env = self._build_env(cdp_port)
         tree = make_process_tree("electron-shell")
         cmd = [str(exe), str(shell_dir)]
-        if sys.platform == "linux" and env.get("DODAIOS_ELECTRON_NO_SANDBOX") == "1":
+        no_sandbox = (
+            env.get("DODAIOS_ELECTRON_NO_SANDBOX") or env.get("JARVIS_ELECTRON_NO_SANDBOX") or ""
+        ).strip() == "1"
+        if sys.platform == "linux" and no_sandbox:
+            env["DODAIOS_ELECTRON_NO_SANDBOX"] = "1"
             cmd.insert(1, "--no-sandbox")
 
         popen_extra: dict[str, Any] = {"start_new_session": True} if os.name != "nt" else {}
@@ -519,10 +523,15 @@ def try_run_electron_shell(desktop_app: Any) -> int | None:
     lifecycle, or ``None`` when ``pywebview`` should be used instead.
     """
     from dodaios.core.config import DATA_DIR  # noqa: PLC0415
-    from dodaios.ui.electron_runtime import SHELL_ENV_VAR, resolve_desktop_shell  # noqa: PLC0415
+    from dodaios.ui.electron_runtime import (  # noqa: PLC0415
+        SHELL_ENV_VAR,
+        maybe_auto_provision_electron,
+        resolve_desktop_shell,
+    )
     from dodaios.ui.web.surface_security import browser_login_required  # noqa: PLC0415
 
     if resolve_desktop_shell(DATA_DIR) != "electron":
+        maybe_auto_provision_electron(DATA_DIR)
         return None
 
     if not desktop_app._wait_for_backend():
@@ -573,7 +582,9 @@ def try_run_electron_shell(desktop_app: Any) -> int | None:
         data_dir=Path(DATA_DIR),
     )
     host = ElectronDesktopHost(config)
-    forced = (os.environ.get(SHELL_ENV_VAR) or "").strip().lower() == "electron"
+    forced = (
+        os.environ.get(SHELL_ENV_VAR) or os.environ.get("JARVIS_DESKTOP_SHELL") or ""
+    ).strip().lower() == "electron"
     try:
         host.start()
     except RuntimeError as exc:
@@ -587,13 +598,16 @@ def try_run_electron_shell(desktop_app: Any) -> int | None:
     desktop_app._webview_persistent_profile = user_data_dir is not None
     desktop_app._start_tray_and_bridge()
     desktop_app._start_desktop_integration_repair()
+    exit_code = 0
     try:
-        host.wait()
+        exit_code = host.wait()
     finally:
         desktop_app._window_visible = False
         desktop_app._electron_host = None
         host.shutdown()
 
+    if exit_code == 0 and not getattr(desktop_app, "_user_requested_quit", False):
+        desktop_app._user_requested_quit = True
     if desktop_app._user_requested_quit:
         desktop_app._arm_force_exit(after_s=20.0)
         desktop_app._hand_off_to_background_service()

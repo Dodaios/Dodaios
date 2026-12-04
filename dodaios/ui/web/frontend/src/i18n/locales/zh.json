@@ -8409,6 +8409,16 @@
       "devtools": "开发者工具",
       "zoom_reset": "重置缩放",
       "untitled_tab": "新标签页",
+      "upgrade": {
+        "available_title": "原生 Chromium 浏览器可用",
+        "available_hint": "支持原生显示器分辨率、文本选择、多标签页且无画面延迟。",
+        "enable": "启用",
+        "installing": "正在安装原生 Chromium 浏览器…",
+        "ready_title": "原生 Chromium 浏览器已就绪",
+        "ready_hint": "重启 Dodaios 即可切换到原生 Chromium 窗口。",
+        "restart_now": "立即重启并切换",
+        "dismiss": "关闭"
+      },
       "native": {
         "opening": "正在打开 {browser}…",
         "opening_hint": "你自己的浏览器会在这里打开，并使用你选择的配置文件登录。",

@@ -8409,6 +8409,16 @@
       "devtools": "Developer tools",
       "zoom_reset": "Reset zoom",
       "untitled_tab": "New tab",
+      "upgrade": {
+        "available_title": "Native Chromium browser available",
+        "available_hint": "Full monitor resolution, text selection, tabs, and zero stream lag.",
+        "enable": "Enable",
+        "installing": "Installing native Chromium browser…",
+        "ready_title": "Native Chromium browser ready",
+        "ready_hint": "Restart Dodaios to switch to the native Chromium window.",
+        "restart_now": "Restart & switch",
+        "dismiss": "Dismiss"
+      },
       "native": {
         "opening": "Opening {browser}…",
         "opening_hint": "Your own browser opens here, signed in with the profile you picked.",
