@@ -202,7 +202,7 @@ describe("Context handover UI", () => {
     expect(notice.textContent).toContain("Gemini 4 Neon");
   });
 
-  it("opens the footer handover chip popover and hands over to another model/thread", async () => {
+  it("opens the handover popover from the composer action button and hands over to another model/thread", async () => {
     const openThread = vi.spyOn(useIdeThreadsStore.getState(), "openThread").mockImplementation(() => {});
     handoverApi.handoverAgentChatSession.mockResolvedValue({
       ...SESSION,
@@ -221,13 +221,11 @@ describe("Context handover UI", () => {
         folder="/repo"
         timeline={EMPTY_TIMELINE}
         locked={false}
-        repo
-        className=""
       />,
     );
 
     const chip = screen.getByTestId("thread-handover-chip");
-    expect(chip.textContent).toContain("Hand over");
+    expect(chip.getAttribute("aria-label")).toBe("Hand over context");
     fireEvent.click(chip);
 
     expect(screen.getByTestId("thread-handover-popover")).toBeTruthy();
@@ -236,7 +234,7 @@ describe("Context handover UI", () => {
     fireEvent.click(screen.getByTestId("handover-chip-mode-new_thread"));
     fireEvent.click(screen.getByTestId("handover-chip-worktree"));
     fireEvent.change(screen.getByTestId("handover-chip-prompt"), {
-      target: { value: "Finish the footer chip" },
+      target: { value: "Finish the composer button" },
     });
     fireEvent.click(screen.getByTestId("handover-chip-continue"));
 
@@ -248,7 +246,7 @@ describe("Context handover UI", () => {
         model: "gemini-4-neon",
         mode: "new_thread",
         worktree: true,
-        prompt: "Finish the footer chip",
+        prompt: "Finish the composer button",
         send_now: true,
       }),
     );
@@ -256,7 +254,7 @@ describe("Context handover UI", () => {
     openThread.mockRestore();
   });
 
-  it("shows the armed target and Continue button in the footer chip instead of a composer banner", async () => {
+  it("places the handover button and armed Continue pill beside the microphone in ThreadComposer", async () => {
     const send = vi.fn(async () => "sent" as const);
     const switched: AgentChatSession = {
       ...SESSION,
@@ -305,28 +303,28 @@ describe("Context handover UI", () => {
     } as never);
 
     render(
-      <>
-        <ThreadComposer
-          threadKey={switched.session_id}
-          prepareDraft={async () => "/repo"}
-          autoFocusNonce={0}
-        />
-        <ThreadHandoverChip
-          session={switched}
-          projectId="p1"
-          title="Auth refactor"
-          folder="/repo"
-          timeline={timeline}
-          locked={false}
-          repo
-          className=""
-        />
-      </>,
+      <ThreadComposer
+        threadKey={switched.session_id}
+        prepareDraft={async () => "/repo"}
+        autoFocusNonce={0}
+        handover={
+          <ThreadHandoverChip
+            session={switched}
+            projectId="p1"
+            title="Auth refactor"
+            folder="/repo"
+            timeline={timeline}
+            locked={false}
+          />
+        }
+      />,
     );
 
     expect(screen.queryByTestId("thread-handover-ready")).toBeNull();
     const chip = screen.getByTestId("thread-handover-chip");
-    expect(chip.textContent).toContain("Gemini 4 Neon");
+    const mic = screen.getByTestId("dictation-button");
+    expect(chip.getAttribute("title")).toContain("Gemini 4 Neon");
+    expect(chip.closest("div")?.parentElement?.contains(mic)).toBe(true);
     fireEvent.click(screen.getByTestId("thread-handover-continue"));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send).toHaveBeenCalledWith(DEFAULT_HANDOVER_CONTINUE_PROMPT, []);

@@ -385,6 +385,7 @@ export function ThreadComposer({
   autoFocusNonce,
   strip,
   tray,
+  handover,
   subagentModel = "",
   onScreen = true,
 }: {
@@ -398,6 +399,8 @@ export function ThreadComposer({
   strip?: ReactNode;
   /** The tray that sits on the card's top edge — the thread's sub-agents. */
   tray?: ReactNode;
+  /** Context Handover control placed beside the dictation mic and send button. */
+  handover?: ReactNode;
   /** The model of the sub-agent open on screen, shown in place of the main agent's pick. */
   subagentModel?: string;
   /** False while the IDE section is hidden: its keys belong to whatever is on screen. */
@@ -884,6 +887,7 @@ export function ThreadComposer({
           onPlan={(on) => void chat.getState().setPlan(on)} />
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          {!dictation.dictating && !dictation.finishing && handover}
           <DictationButton dictating={dictation.dictating} transcribing={dictation.finishing} sendQueued={dictation.sendQueued}
             onToggle={() => { dictationOwner = threadKey; dictation.toggle(); }} disabled={dictation.micHeld}
             startLabel={t("chats_view.dictation_start")} stopLabel={t("chats_view.dictation_stop")} shape="round" />

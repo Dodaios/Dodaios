@@ -31,7 +31,6 @@ vi.mock("../useSessionGitHub", async (importOriginal) => ({
 }));
 
 import type { AgentChatSession } from "@/lib/agentChatApi";
-import { EMPTY_TIMELINE } from "@/components/agentchat/reduce";
 import { ThreadBranchBar } from "./ThreadBranchBar";
 import { ThreadTree } from "./ThreadTree";
 import { useThreadChatStore } from "./threadModel";
@@ -166,29 +165,7 @@ describe("ThreadBranchBar", () => {
     expect(screen.getByTestId("thread-folder").tagName).toBe("SPAN");
     expect(screen.queryByTestId("thread-worktree-toggle")).toBeNull();
     expect((screen.getByTestId("thread-machine") as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it("shows the Hand over chip on the right of the bar for started threads, not drafts", async () => {
-    const session = {
-      session_id: "s1",
-      title: "Refactor auth",
-      provider: "claude-api",
-      model: "claude-fable-5-2",
-      effort: "high",
-      cwd: app.path,
-      permission_mode: "default",
-      surface: "agent",
-      vendor_session: "v1",
-      created_ms: 1,
-      updated_ms: 2,
-      message_count: 2,
-      preview: "",
-    } as AgentChatSession;
-    bar({ draft: true, handover: { session, projectId: "p1", title: session.title, folder: app.path, timeline: EMPTY_TIMELINE } });
     expect(screen.queryByTestId("thread-handover-chip")).toBeNull();
-    cleanup();
-    bar({ draft: false, handover: { session, projectId: "p1", title: session.title, folder: app.path, timeline: EMPTY_TIMELINE } });
-    expect(screen.getByTestId("thread-handover-chip").textContent).toContain("Hand over");
   });
 });
 
