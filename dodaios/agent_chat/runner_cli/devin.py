@@ -37,17 +37,20 @@ def devin_argv_prefix() -> list[str]:
 
 
 def _dodaios_tools(identity: dodaios_harness.Identity | None) -> list[McpServer]:
-    """Dodaios' own tools for a turn that runs as Dodaios; a plain thread gets none."""
+    """Dodaios' shared MCP hub, offered to both identity turns and coding threads."""
     url, key = dodaios_harness.endpoint(), dodaios_harness.control_key()
-    if identity is None or not url or not key:
+    if not url or not key:
         return []
     from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
 
     headers = {
         # Travels inside the ACP frame on stdin, never on argv.
         "Authorization": f"Bearer {key}",
-        dodaios_harness.HEADER_NAME: identity.session_id,
     }
+    if identity is not None:
+        headers[dodaios_harness.HEADER_NAME] = identity.session_id
+        if span := dodaios_harness._turn_span(identity.session_id):  # noqa: SLF001
+            headers[dodaios_harness.SPAN_HEADER_NAME] = span
     return [McpServer(name=MCP_TOOLS_SERVER_NAME, url=url, headers=headers)]
 
 

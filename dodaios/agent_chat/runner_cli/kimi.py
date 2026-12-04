@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import dodaios_harness, mcp_mounts
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.permissions import (
@@ -17,6 +17,7 @@ from dodaios.agent_chat.permissions import (
 )
 from dodaios.agent_chat.runner_cli.base import (
     _PLAN_PREAMBLE,
+    _REMOTE_PLANNING,
     CLI_BINARIES,
     CliPlan,
     CliUnavailable,
@@ -84,12 +85,24 @@ def plan_kimi(
         # Long form on purpose: the two Kimi generations disagree on the short
         # flag (``agent_sessions``).
         argv += ["--session", resume]
+    after_turn = None
+    if not _REMOTE_PLANNING.get():
+        mounted = mcp_mounts.kimi_mcp_config_file(identity.session_id if identity else None)
+        if mounted is not None:
+            cfg_path, after_turn = mounted
+            argv += ["--mcp-config-file", str(cfg_path)]
     is_slash = prompt.lstrip().startswith("/")
     text = _PLAN_PREAMBLE + prompt if mode == "plan" and not is_slash else prompt
     argv += ["--prompt", _argv_prompt(argv, text)]
     env = _rc._registry_env("kimi", _rc._account_env("kimi"))
     return CliPlan(
-        argv, env, None, "kimi", resume, discover=None if resume else _kimi_session_after
+        argv,
+        env,
+        None,
+        "kimi",
+        resume,
+        discover=None if resume else _kimi_session_after,
+        after_turn=after_turn,
     )
 
 

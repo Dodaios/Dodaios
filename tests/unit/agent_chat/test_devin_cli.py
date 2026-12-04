@@ -359,11 +359,22 @@ def test_dodaios_tools_go_only_to_a_devin_that_can_use_them(
     monkeypatch.setattr(dodaios_harness, "endpoint", lambda: "http://127.0.0.1:1/mcp")
     monkeypatch.setattr(dodaios_harness, "control_key", lambda: "made-up")
     identity = dodaios_harness.Identity("jarvis:1", "who", "who")
-    assert _plan(tmp_path).acp.mcp_servers == []
+
+    # Both a plain coding thread and an identity turn mount the shared Dodaios MCP hub,
+    # gated on Devin advertising HTTP MCP support during ACP initialize.
+    thread_plan = _plan(tmp_path)
+    assert "made-up" not in " ".join(thread_plan.argv)
+    thread_plan.acp._take_initialize({"agentCapabilities": {"mcpCapabilities": {"http": http}}})
+    assert len(thread_plan.acp._session_params()["mcpServers"]) == int(http)
+
     plan = _plan(tmp_path, identity=identity)
     assert "made-up" not in " ".join(plan.argv)
     plan.acp._take_initialize({"agentCapabilities": {"mcpCapabilities": {"http": http}}})
-    assert len(plan.acp._session_params()["mcpServers"]) == int(http)
+    servers = plan.acp._session_params()["mcpServers"]
+    assert len(servers) == int(http)
+    if http:
+        header_names = {h["name"] for h in servers[0]["headers"]}
+        assert dodaios_harness.HEADER_NAME in header_names
 
 
 def test_the_login_is_read_by_presence_only(

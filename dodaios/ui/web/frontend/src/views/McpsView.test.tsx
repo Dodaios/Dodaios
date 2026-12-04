@@ -74,6 +74,42 @@ function installFetchMock(): Call[] {
         text: async () => JSON.stringify(body),
       }) as Response;
     if (method === "GET" && url === "/api/mcps") return respond(SERVERS);
+    if (method === "GET" && url === "/api/mcps/import-sources") {
+      return respond({
+        sources: [
+          {
+            id: "codex",
+            label: "Codex",
+            path: "/home/me/.codex/config.toml",
+            found: true,
+            server_count: 2,
+            new_count: 1,
+            error: null,
+          },
+          {
+            id: "cursor",
+            label: "Cursor",
+            path: "/home/me/.cursor/mcp.json",
+            found: false,
+            server_count: 0,
+            new_count: 0,
+            error: null,
+          },
+        ],
+      });
+    }
+    if (method === "POST" && url === "/api/mcps/import-from-clis") {
+      return respond({
+        ok: true,
+        count: 1,
+        added: ["postgres"],
+        skipped: 1,
+        sources_used: ["Codex"],
+        note: "1 new servers imported from Codex, 1 skipped (already exist).",
+        note_code: "imported_with_skipped",
+        note_params: { added: "1", sources: "Codex", skipped: "1" },
+      });
+    }
     if (method === "GET" && url.endsWith("/files")) {
       return respond({
         config_path: "/tmp/mcp.json",
@@ -175,5 +211,32 @@ describe("McpsView — detail page", () => {
     // Back returns to the table.
     fireEvent.click(screen.getByRole("button", { name: "MCPs" }));
     await screen.findByRole("row", { name: "context7" });
+  });
+});
+
+describe("McpsView — import from installed CLIs", () => {
+  it("lists detected CLI configs and imports the selected sources", async () => {
+    const calls = installFetchMock();
+    renderView();
+
+    await screen.findByRole("row", { name: "notebooklm-mcp" });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Import from installed CLIs" }));
+
+    await screen.findByRole("dialog", { name: "Import MCP servers from CLIs" });
+    expect(await screen.findByText("Codex")).toBeTruthy();
+    expect(screen.getByText("1 new · 2 total")).toBeTruthy();
+    // Uninstalled CLIs are omitted from the list.
+    expect(screen.queryByText("Cursor")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Import selected" }));
+    await waitFor(() => {
+      expect(
+        calls.some((c) => c.method === "POST" && c.url === "/api/mcps/import-from-clis"),
+      ).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Import MCP servers from CLIs" })).toBeNull();
+    });
   });
 });

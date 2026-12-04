@@ -115,6 +115,8 @@ def test_plan_agy_cloud_adds_remote_agent_and_omits_add_dir(
     assert "--project" in plan.argv
     assert plan.argv[plan.argv.index("--project") + 1] == "my-remote-proj"
     assert "--add-dir" not in plan.argv
+    assert plan.after_turn is None
+    assert not (tmp_path / ".agents").exists()
     assert "--output-format" in plan.argv
     assert "--conversation" in plan.argv
     assert plan.argv[plan.argv.index("--conversation") + 1] == "conv-42"

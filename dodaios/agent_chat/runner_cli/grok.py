@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import dodaios_harness, mcp_mounts
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import catalog_key
 from dodaios.agent_chat.effort import (
@@ -20,6 +20,7 @@ from dodaios.agent_chat.permissions import (
     normalize_permission,
 )
 from dodaios.agent_chat.runner_cli.base import (
+    _REMOTE_PLANNING,
     CLI_BINARIES,
     CliPlan,
     CliUnavailable,
@@ -59,10 +60,16 @@ def plan_grok(
     prompt = _identity_message("grok-cli", prompt, identity, resume)
     mode = normalize_permission("grok-cli", permission_mode)
     work = _resolved_cwd(cwd)
-    if identity is not None:
-        # grok has no --mcp-config; a project `.grok/config.toml` is how
-        # print-mode actually sees Jarvis' tools (gmail, calendar, the rest).
-        dodaios_harness.install_grok_jarvis_mcp(work, identity.session_id)
+    after_turn = None
+    if not _REMOTE_PLANNING.get():
+        if identity is not None:
+            # grok has no --mcp-config; a project `.grok/config.toml` is how
+            # print-mode actually sees Jarvis' tools (gmail, calendar, the rest).
+            dodaios_harness.install_grok_jarvis_mcp(work, identity.session_id)
+        else:
+            mounted = mcp_mounts.mount_grok_jarvis_mcp(work)
+            if mounted is not None:
+                _, after_turn = mounted
     argv = [
         *_rc.grok_argv_prefix(),
         "--no-auto-update",
@@ -98,7 +105,7 @@ def plan_grok(
     argv += ["-p", _argv_prompt(argv, prompt)]
     env = dodaios_harness.apply_env(_rc._account_env("grok-build"))
     env.setdefault("PYTHONIOENCODING", "utf-8")
-    return CliPlan(argv, env, None, "claude", sid)
+    return CliPlan(argv, env, None, "claude", sid, after_turn=after_turn)
 
 
 def parse_grok_models(text: str) -> list[str] | None:
