@@ -283,7 +283,9 @@ class GoogleVoiceTools:
                 "Google call: the rules of this call are %d bytes longer than the client reads",
                 -room,
             )
-        (workspace / "AGENTS.md").write_text(text + tools, encoding="utf-8")
+        # The same bytes on every system: with Windows line ends the file is
+        # one byte per line longer than what was fitted above.
+        (workspace / "AGENTS.md").write_text(text + tools, encoding="utf-8", newline="\n")
 
     def opening(self) -> str:
         """The call's first message: who the assistant is and which language it speaks.

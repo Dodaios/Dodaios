@@ -1157,6 +1157,8 @@ async def test_the_rule_file_stays_inside_what_the_client_reads_of_it(
 
     rules = (workspace / "AGENTS.md").read_bytes()
     assert len(rules) <= 24_000
+    # The bytes that were fitted are the bytes on disk, on every system.
+    assert b"\r" not in rules
     text = rules.decode("utf-8")
     # Everything the model must know is whole, in this order,
     assert text.index("You are Nova.") < text.index("Keep it short.") < text.index("## Tools")
