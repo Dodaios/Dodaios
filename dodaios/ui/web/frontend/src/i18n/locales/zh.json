@@ -11005,7 +11005,11 @@
       "banner_switch": "上下文交接：{from} → {to}",
       "banner_fresh": "全新会话交接 → {to}",
       "banner_hint": "你的下一条消息将携带当前线程的上下文。",
-      "continue_now": "继续"
+      "continue_now": "继续",
+      "chip_label": "交接",
+      "chip_title": "将此线程的上下文交接给其他代理或模型",
+      "search_placeholder": "搜索代理或模型…",
+      "no_connected": "请先连接一个编码代理"
     }
   },
   "plan_review": {
