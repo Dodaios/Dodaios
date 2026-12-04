@@ -42,7 +42,7 @@ export function agentName(provider: Pick<ProviderOption, "agent" | "label">): st
  * A row's own mark: a coding agent's, or the provider's logo for a seat that
  * is an API behind a key. Never a letter in a box.
  */
-function ProviderMark({ provider }: { provider: ProviderOption }) {
+export function ProviderMark({ provider }: { provider: ProviderOption }) {
   return provider.agent
     ? <AgentMark agent={provider.agent} label={provider.label} logoUrl={provider.logoUrl} variant="plain" size="sm" />
     : <ProviderLogo providerId={provider.id} label={provider.label} size="sm" />;
