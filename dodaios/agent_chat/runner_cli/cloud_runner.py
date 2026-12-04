@@ -29,12 +29,25 @@ from typing import Any, Final
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.events import make_event
 from dodaios.agent_chat.runner_cli.base import CliUnavailable
+from dodaios.agent_chat.runner_cli.claude_cloud_stream import (
+    fetch_claude_cloud_status,
+    fetch_latest_sequence_num,
+    load_claude_cloud_auth,
+    stream_claude_cloud_turn,
+)
 from dodaios.agent_chat.runner_cli.cloud import (
     cloud_capability,
     cloud_session_url,
     resolve_codex_environment,
 )
 from dodaios.agent_chat.runner_cli.cloud_pty import run_pty_for_url, strip_terminal_noise
+from dodaios.agent_chat.runner_cli.codex_cloud_wham import (
+    CodexTaskDetails,
+    apply_diff_with_git,
+    create_wham_task,
+    get_wham_task_details,
+    poll_wham_task,
+)
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.cloud_runner")
@@ -348,7 +361,11 @@ async def _run_claude_cloud_turn(
 
     env = _rc._account_env("claude")
     cancel = getattr(handle, "cancel", None)
+    start_seq = 0
     if resume:
+        pre_auth = await asyncio.to_thread(load_claude_cloud_auth, env)
+        if pre_auth is not None:
+            start_seq = await fetch_latest_sequence_num(resume, pre_auth)
         code, stdout, stderr, cancelled = await _run_subproc(
             argv, cwd=work, env=env, stdin_text=stdin_text, cancel=cancel
         )
@@ -370,6 +387,21 @@ async def _run_claude_cloud_turn(
     final_sid = sid or resume or ""
     final_url = url or cloud_session_url("claude-cli", final_sid)
     _persist_conversation(handle, final_sid)
+
+    auth = await asyncio.to_thread(load_claude_cloud_auth, env)
+    if auth is not None and final_sid:
+        outcome = await stream_claude_cloud_turn(
+            handle,
+            sid=final_sid,
+            auth=auth,
+            env=env,
+            start_seq=start_seq,
+            session_url=final_url,
+            cancel=cancel,
+        )
+        if outcome.streamed:
+            return outcome.status, outcome.error, final_sid or None
+
     lines = _format_claude_cloud_reply(resume, final_sid, final_url, cloud_repo)
     await _emit_text(handle, "\n".join(lines))
     return "done", None, final_sid or None
@@ -584,6 +616,58 @@ def _format_codex_intro(
     return "\n".join(intro)
 
 
+def _format_codex_wham_answer(details: CodexTaskDetails) -> str:
+    """Format assistant messages and optional unified diff from WHAM task details."""
+    parts: list[str] = []
+    if details.assistant_messages:
+        parts.append("\n\n".join(details.assistant_messages))
+    if details.diff:
+        clipped = details.diff[:_DIFF_PREVIEW_CHARS]
+        suffix = "\n... (diff truncated)" if len(details.diff) > _DIFF_PREVIEW_CHARS else ""
+        parts.append(f"```diff\n{clipped}{suffix}\n```")
+    if parts:
+        return "\n\n".join(parts)
+    return details.title or "**Codex Cloud task finished.**"
+
+
+async def _submit_codex_task(
+    resolved_env: str,
+    prompt: str,
+    branch: str,
+    *,
+    work: Path,
+    env: dict[str, str],
+    cancel: asyncio.Event | None,
+) -> tuple[str, str, str | None, bool, bool]:
+    """Submit a Codex Cloud task via WHAM HTTP (falling back to ``codex cloud exec``).
+
+    Returns ``(task_id, url, error, cancelled, used_wham)``.
+    """
+    tid, url, wham_err = await asyncio.to_thread(
+        create_wham_task, resolved_env, prompt, branch, env=env
+    )
+    if wham_err:
+        return "", "", wham_err, False, True
+    if tid:
+        return tid, url, None, False, True
+
+    base = _rc.codex_argv_prefix()
+    argv = [*base, "cloud", "exec", "--env", resolved_env]
+    if branch:
+        argv += ["--branch", branch]
+    argv.append("-")
+    code, stdout, stderr, cancelled = await _run_subproc(
+        argv, cwd=work, env=env, stdin_text=prompt, cancel=cancel, timeout_s=_EXEC_TIMEOUT_S
+    )
+    if cancelled:
+        return "", "", None, True, False
+    if code != 0:
+        msg = _strip_ansi(stderr or stdout).strip() or f"Codex Cloud failed (exit {code})."
+        return "", "", msg, False, False
+    cli_tid, cli_url = _parse_codex_exec_output(stdout, stderr)
+    return cli_tid, cli_url, None, False, False
+
+
 async def _run_codex_cloud_turn(
     handle: Any,
     *,
@@ -601,31 +685,46 @@ async def _run_codex_cloud_turn(
     if env_err:
         return "error", env_err, None
 
-    base = _rc.codex_argv_prefix()
+    await handle.emit(
+        make_event(
+            "setup_step",
+            {"turn_id": handle.turn_id, "step": "connect", "where": "Codex Cloud"},
+        )
+    )
     branch = await asyncio.to_thread(_remote_cloud_branch, work, cloud_branch)
-    argv = [*base, "cloud", "exec", "--env", resolved_env]
-    if branch:
-        argv += ["--branch", branch]
-    # Pass prompt via stdin ("-") so prompts starting with "-" and long prompts
-    # on Windows never break CLI argument parsing.
-    argv.append("-")
     env = _rc._account_env("codex")
     cancel = getattr(handle, "cancel", None)
-    code, stdout, stderr, cancelled = await _run_subproc(
-        argv, cwd=work, env=env, stdin_text=prompt, cancel=cancel, timeout_s=_EXEC_TIMEOUT_S
+    task_id, url, submit_err, cancelled, used_wham = await _submit_codex_task(
+        resolved_env, prompt, branch, work=work, env=env, cancel=cancel
     )
     if cancelled:
         return "cancelled", None, None
-    if code != 0:
-        msg = _strip_ansi(stderr or stdout).strip() or f"Codex Cloud failed (exit {code})."
-        return "error", msg, None
-    task_id, url = _parse_codex_exec_output(stdout, stderr)
+    if submit_err:
+        return "error", submit_err, None
     if task_id:
         _persist_conversation(handle, task_id)
-    await _emit_text(handle, _format_codex_intro(task_id, repo, env_label, branch, url))
     if not task_id:
+        await _emit_text(handle, _format_codex_intro(task_id, repo, env_label, branch, url))
         return "done", None, None
 
+    if used_wham:
+        details, poll_cancelled = await poll_wham_task(handle, task_id, env=env, cancel=cancel)
+        if poll_cancelled:
+            await _emit_text(handle, "Stopped waiting locally; the task continues in Codex Cloud.")
+            return "cancelled", None, task_id
+        if details is not None:
+            if details.state == "failed":
+                return "error", details.error or f"Codex Cloud task {task_id} failed.", task_id
+            if details.state in ("ready", "applied"):
+                await _emit_text(handle, _format_codex_wham_answer(details))
+                return "done", None, task_id
+            await _emit_text(
+                handle, "Still running in Codex Cloud — use Refresh below to check progress."
+            )
+            return "done", None, task_id
+
+    await _emit_text(handle, _format_codex_intro(task_id, repo, env_label, branch, url))
+    base = _rc.codex_argv_prefix()
     state, status_text, poll_cancelled = await _poll_codex_task(
         base, task_id, cwd=work, env=env, cancel=cancel
     )
@@ -773,6 +872,45 @@ def _run_sync(argv: list[str], cwd: Path, env: dict[str, str]) -> subprocess.Com
     )
 
 
+def _read_codex_status(sid: str, cwd: Path, cap: Any, url: str) -> dict[str, Any]:
+    env = _rc._account_env("codex")
+    details = get_wham_task_details(sid, env=env)
+    if details is not None:
+        summary = (
+            details.assistant_messages[-1] if details.assistant_messages else details.title
+        ) or ""
+        return {
+            "runner": "codex-cli",
+            "mode": cap.mode,
+            "task_id": sid,
+            "status": details.state,
+            "url": url,
+            "summary": summary[:400],
+            "can_diff": bool(cap.supports_diff and details.diff),
+            "can_apply": bool(cap.supports_apply and details.diff and details.state == "ready"),
+        }
+    proc = _run_sync([*_rc.codex_argv_prefix(), "cloud", "status", sid], cwd, env)
+    raw_out = _strip_ansi(proc.stdout).strip()
+    raw_err = _strip_ansi(proc.stderr).strip()
+    summary = raw_out or raw_err
+    if raw_out:
+        state = _classify_codex_status(raw_out)
+    elif proc.returncode == 0:
+        state = "pending"
+    else:
+        state = "error"
+    return {
+        "runner": "codex-cli",
+        "mode": cap.mode,
+        "task_id": sid,
+        "status": state,
+        "url": url,
+        "summary": summary,
+        "can_diff": bool(cap.supports_diff and state in ("ready", "applied")),
+        "can_apply": bool(cap.supports_apply and state == "ready"),
+    }
+
+
 def read_cloud_status(runner: str, vendor_session: str, cwd: Path) -> dict[str, Any]:
     """Inspect current cloud status for an existing cloud thread."""
     cap = cloud_capability(runner)
@@ -790,39 +928,19 @@ def read_cloud_status(runner: str, vendor_session: str, cwd: Path) -> dict[str, 
             "can_apply": False,
         }
     if runner == "codex-cli":
-        proc = _run_sync(
-            [*_rc.codex_argv_prefix(), "cloud", "status", sid],
-            cwd,
-            _rc._account_env("codex"),
-        )
-        raw_out = _strip_ansi(proc.stdout).strip()
-        raw_err = _strip_ansi(proc.stderr).strip()
-        summary = raw_out or raw_err
-        # ``codex cloud status`` exits 1 for PENDING, APPLIED and ERROR; only
-        # treat exit != 0 as an unknown error when stdout has no status header.
-        if raw_out:
-            state = _classify_codex_status(raw_out)
-        elif proc.returncode == 0:
-            state = "pending"
-        else:
-            state = "error"
-        return {
-            "runner": runner,
-            "mode": cap.mode,
-            "task_id": sid,
-            "status": state,
-            "url": url,
-            "summary": summary,
-            "can_diff": bool(cap.supports_diff and state in ("ready", "applied")),
-            "can_apply": bool(cap.supports_apply and state == "ready"),
-        }
+        return _read_codex_status(sid, cwd, cap, url)
+    status, summary = "active", ""
+    if runner == "claude-cli":
+        live = fetch_claude_cloud_status(sid, _rc._account_env("claude"))
+        if live is not None:
+            status, summary = live
     return {
         "runner": runner,
         "mode": cap.mode,
         "task_id": sid,
-        "status": "active",
+        "status": status,
         "url": url,
-        "summary": "",
+        "summary": summary,
         "can_diff": cap.supports_diff,
         "can_apply": cap.supports_apply,
     }
@@ -834,11 +952,11 @@ def read_cloud_diff(runner: str, vendor_session: str, cwd: Path) -> dict[str, An
     sid = (vendor_session or "").strip()
     if cap is None or not cap.supports_diff or not sid:
         raise ValueError("Cloud diff is not available for this thread.")
-    proc = _run_sync(
-        [*_rc.codex_argv_prefix(), "cloud", "diff", sid],
-        cwd,
-        _rc._account_env("codex"),
-    )
+    env = _rc._account_env("codex")
+    details = get_wham_task_details(sid, env=env)
+    if details is not None:
+        return {"task_id": sid, "diff": details.diff}
+    proc = _run_sync([*_rc.codex_argv_prefix(), "cloud", "diff", sid], cwd, env)
     if proc.returncode != 0:
         raise RuntimeError(
             _strip_ansi(proc.stderr or proc.stdout).strip() or "Could not fetch cloud diff."
@@ -853,22 +971,36 @@ def apply_cloud_result(runner: str, vendor_session: str, cwd: Path) -> dict[str,
     if cap is None or not cap.supports_apply or not sid:
         raise ValueError("Applying cloud changes is not supported for this thread.")
     if runner == "codex-cli":
-        proc = _run_sync(
-            [*_rc.codex_argv_prefix(), "cloud", "apply", sid],
-            cwd,
-            _rc._account_env("codex"),
-        )
-        output = _strip_ansi(proc.stdout or proc.stderr).strip()
-        if proc.returncode != 0:
-            raise RuntimeError(output or "Could not apply Codex Cloud diff.")
-        return {
-            "ok": True,
-            "applied": True,
-            "task_id": sid,
-            "output": output,
-            "command": f"codex cloud apply {sid}",
-            "url": cloud_session_url(runner, sid),
-        }
+        env = _rc._account_env("codex")
+        output = ""
+        try:
+            proc = _run_sync([*_rc.codex_argv_prefix(), "cloud", "apply", sid], cwd, env)
+            output = _strip_ansi(proc.stdout or proc.stderr).strip()
+            if proc.returncode == 0:
+                return {
+                    "ok": True,
+                    "applied": True,
+                    "task_id": sid,
+                    "output": output,
+                    "command": f"codex cloud apply {sid}",
+                    "url": cloud_session_url(runner, sid),
+                }
+        except CliUnavailable as exc:
+            log.debug("codex CLI apply unavailable, trying WHAM git apply: %s", exc)
+        details = get_wham_task_details(sid, env=env)
+        if details is not None and details.diff:
+            ok, git_out = apply_diff_with_git(details.diff, _safe_cwd(cwd))
+            if ok:
+                return {
+                    "ok": True,
+                    "applied": True,
+                    "task_id": sid,
+                    "output": git_out,
+                    "command": "git apply",
+                    "url": cloud_session_url(runner, sid),
+                }
+            raise RuntimeError(git_out or output or "Could not apply Codex Cloud diff.")
+        raise RuntimeError(output or "Could not apply Codex Cloud diff.")
     if runner == "claude-cli":
         return {
             "ok": True,
