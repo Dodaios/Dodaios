@@ -3715,7 +3715,12 @@
       "orb": "Orbe de voz (predefinido)",
       "by": "de {author}",
       "saved": "Aspeto alterado.",
-      "failed": "Este aspeto não arrancou, por isso aparece o orbe de voz."
+      "failed": "Este aspeto não arrancou, por isso aparece o orbe de voz.",
+      "customize": "Personalizar aspeto",
+      "reset_defaults": "Repor predefinições",
+      "reset_size": "Repor tamanho",
+      "reset_placement": "Repor posição e tamanho",
+      "drag_resize_hint": "Arraste para mover, roda do rato para redimensionar"
     },
     "node_live": {
       "title": "Nós enquanto são criados",

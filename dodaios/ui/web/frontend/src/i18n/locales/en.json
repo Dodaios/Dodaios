@@ -3715,7 +3715,12 @@
       "orb": "Voice orb (default)",
       "by": "by {author}",
       "saved": "Look switched.",
-      "failed": "This look did not start, so the voice orb is showing instead."
+      "failed": "This look did not start, so the voice orb is showing instead.",
+      "customize": "Customize look",
+      "reset_defaults": "Reset defaults",
+      "reset_size": "Reset size",
+      "reset_placement": "Reset position and size",
+      "drag_resize_hint": "Drag to move, scroll to resize"
     },
     "node_live": {
       "title": "Nodes as they are built",
