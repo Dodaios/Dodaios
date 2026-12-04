@@ -63,6 +63,7 @@ class CallAudio:
         self._heard_bytes = 0
         self._loudest = 0
         self._played_bytes = 0
+        self._unheard_bytes = 0
 
     async def start(self) -> str:
         """Open the microphone and the address the client connects to."""
@@ -88,9 +89,10 @@ class CallAudio:
         if self._pump is not None and (self._heard_bytes or self._played_bytes):
             log.info(
                 "Google call: %.0f s of microphone handed to the client (loudest sample "
-                "%d of 32767), %.0f s of its voice played",
+                "%d of 32767), %.0f s of its voice played, %.0f s of greeting not played",
                 self._heard_bytes / (2 * MIC_RATE), self._loudest,
                 self._played_bytes / (2 * self._rate),
+                self._unheard_bytes / (2 * self._rate),
             )
         self.release()
         pump, self._pump = self._pump, None
@@ -173,6 +175,7 @@ class CallAudio:
             # is their rest when the line opens in the middle of them: every
             # call starts the same way, with the listening cue.
             self._unheard = True
+            self._unheard_bytes += len(pcm)
             return
         self._talking = True
         self._played_bytes += len(pcm)

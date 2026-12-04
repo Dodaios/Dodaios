@@ -247,6 +247,16 @@ measured against the real client:
   the client is not speaking. Only then does Dodaios report `LISTENING` and
   play the listening cue. A call reported open earlier lost the person's first
   words.
+  What the client speaks at that point is the answer to the opening message
+  (the greeting, see below). Two rules in `_line_opens` follow from it. Where
+  the person may talk over the voice and the app carries it, nobody hears the
+  greeting and the person can speak over it, so the call opens as soon as its
+  pieces arrive (`_VOICE_FLOWS`) and shows `listening` while the rest is read
+  (`_Screen.unheard`): 9 seconds to connect instead of 12.4, measured in the
+  Dev app with the same settings. And a call that sent an opening waits
+  `_GREETING_START` for a greeting that has not started yet: the voice begins
+  about one second after the voice chat is up, and a call opened at once got
+  the greeting into the open line.
 - **The state is read from the drawn screen.** The client repaints only the
   cells that changed, so a single chunk rarely holds the status row. `_Screen`
   feeds a terminal emulator and reads the row from it; the middle part of the
@@ -295,7 +305,8 @@ measured against the real client:
     speaker applies the volume.
   - One log line per call tells a deaf microphone from words Google did not
     understand: `Google call: 27 s of microphone handed to the client (loudest
-    sample 3286 of 32767), 5 s of its voice played`.
+    sample 3286 of 32767), 5 s of its voice played, 2 s of greeting not
+    played`.
   - A side the client closes is named in the log (`Call audio: the client
     closed its microphone connection`): at the end of a call that is the
     hang-up, in the middle of one it is why the call went quiet.
@@ -321,8 +332,11 @@ measured against the real client:
   tool: with only its name and language it handed "what is two plus two" to
   the thinking model, announced a look-up and took six seconds and more, and
   after such a hand-over it sometimes said its sentence twice. The other names
-  the person's own time (`_clock`): the voice knows the time in UTC only and
-  said "ten o'clock and one minute UTC" at 11:01 in Berlin.
+  the person's time zone (`_clock`): the voice knows the time in UTC only and
+  said "ten o'clock and one minute UTC" at 11:01 in Berlin. Only the zone is
+  named. Told what the person's clock showed when the call began, the voice
+  repeated that time minutes later and rounded it ("exactly twenty to one" at
+  12:45); from the zone it works the time out to the minute.
   The opening is the only way in. A custom agent of the client (`--agent`)
   does not reach the voice (it introduced itself under the client's name), and
   a first message whose answer is cancelled is not part of what the voice

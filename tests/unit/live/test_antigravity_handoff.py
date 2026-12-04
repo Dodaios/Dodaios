@@ -29,6 +29,7 @@ def _short_waits(monkeypatch):
     monkeypatch.setattr(handoff, "_HANG_UP_WAIT", 0.05)
     monkeypatch.setattr(handoff, "_LEAVE_WAIT", 0.05)
     monkeypatch.setattr(handoff, "_DISMISS_WAIT", 0.0)
+    monkeypatch.setattr(handoff, "_GREETING_START", 0.0)
     monkeypatch.setattr(client_record, "_RECORD_WAIT", 0.05)
 
 
@@ -552,6 +553,100 @@ async def test_a_client_that_does_not_take_the_apps_audio_keeps_its_own_controls
     handles[0].mic(True)
     handles[0].volume(0.4)
     assert fake.typed[-2:] == ["\x1b[17;2~", "/voice volume 40\r"]
+    await hang_up(task)
+
+
+async def _greeted_call(fake, states, phases, offered, *, talk_over: bool):
+    """A call with an opening message, up to the moment the voice chat has started."""
+
+    async def phase(state):
+        phases.append(state)
+
+    task = await start(
+        fake, states, harness=_Harness(), audio=offered, controls=lambda _handle: None,
+        phase=phase, call=clean_call_options("", talk_over, 1.0, ""),
+    )
+    publish(fake, "Google AI Pro")
+    await wait_for(lambda: fake.typed[-2:] == ["/voice live", "\r"])
+    await fake.emit(TID, "Started voice chat")
+    return task
+
+
+async def test_a_call_opens_under_the_greeting_nobody_hears(monkeypatch):
+    """The app does not play the answer to the opening, and the person may talk
+    over the voice: waiting for those words to end was three to four seconds of
+    every call's start."""
+    monkeypatch.delenv("ANTIGRAVITY_MIC", raising=False)
+    fake = FakePtyManager()
+    states, phases = [], []
+    offered = _Offered(taken=True)
+    task = await _greeted_call(fake, states, phases, offered, talk_over=True)
+
+    # The voice reads the greeting; its pieces reach the app's speaker side.
+    offered.quiet = 0.1
+    await fake.emit(TID, row("speaking", "00:04"))
+    await wait_for(lambda: states == ["active"])
+    # For the person the call listens: nothing of those words is heard.
+    await wait_for(lambda: phases == ["listening"])
+    await asyncio.sleep(0.3)
+    assert phases == ["listening"]
+
+    # The greeting is over. What the voice says from now on is an answer.
+    await fake.emit(TID, row("listening", "00:07"))
+    await asyncio.sleep(0.25)
+    await fake.emit(TID, row("speaking", "00:10"))
+    await wait_for(lambda: phases[-1] == "speaking")
+    assert phases == ["listening", "speaking"]
+    await hang_up(task)
+
+
+@pytest.mark.parametrize(
+    ("talk_over", "taken", "quiet"),
+    [
+        # The client closes its ear while it speaks: words said then are lost.
+        (False, True, 0.1),
+        # The client plays by itself: the greeting is heard, and so is its end.
+        (True, False, float("inf")),
+        # The row says "speaking", but no piece of the voice has reached the
+        # app: it would play the greeting from its first word.
+        (True, True, float("inf")),
+    ],
+)
+async def test_a_greeting_that_is_heard_or_closes_the_ear_is_over_before_the_call_opens(
+    monkeypatch, talk_over, taken, quiet,
+):
+    monkeypatch.delenv("ANTIGRAVITY_MIC", raising=False)
+    fake = FakePtyManager()
+    states, phases = [], []
+    offered = _Offered(taken=taken)
+    task = await _greeted_call(fake, states, phases, offered, talk_over=talk_over)
+
+    offered.quiet = quiet
+    await fake.emit(TID, row("speaking", "00:04"))
+    await asyncio.sleep(0.4)
+    assert states == []
+    await fake.emit(TID, row("listening", "00:07"))
+    await wait_for(lambda: states == ["active"])
+    await hang_up(task)
+
+
+async def test_a_call_waits_a_moment_for_a_greeting_that_has_not_started(monkeypatch):
+    """The voice starts to read the answer about a second after the voice chat
+    is up. Opened at once, the greeting came into the open line: heard after
+    the listening cue, and with a closed ear on top where talking over is off."""
+    monkeypatch.setattr(handoff, "_GREETING_START", 0.8)
+    monkeypatch.delenv("ANTIGRAVITY_MIC", raising=False)
+    fake = FakePtyManager()
+    states, phases = [], []
+    offered = _Offered(taken=True)
+    task = await _greeted_call(fake, states, phases, offered, talk_over=True)
+
+    # The thinking model answered long ago and the client already listens.
+    await fake.emit(TID, row("listening", "00:04"))
+    await asyncio.sleep(0.4)
+    assert states == []
+    # No greeting came: the call opens after the moment it would have needed.
+    await wait_for(lambda: states == ["active"])
     await hang_up(task)
 
 
