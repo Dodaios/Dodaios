@@ -16,6 +16,7 @@ from tests.fakes.fake_pty_manager import FakePtyManager
 TID = "fake-pty-1"
 HANG_UP = "\x1b[18~"
 LEAVE = "/exit\r"
+DISMISS = "\x1b"
 CALL = "18c6b2e9-9b3a-4c47-b249-4190992a2c74"
 #: Where the state word starts in the status row (after "● Live 00:03 · ").
 STATE_COLUMN = 16
@@ -27,6 +28,7 @@ def _short_waits(monkeypatch):
     # itself; the tests below that need it make it do so.
     monkeypatch.setattr(handoff, "_HANG_UP_WAIT", 0.05)
     monkeypatch.setattr(handoff, "_LEAVE_WAIT", 0.05)
+    monkeypatch.setattr(handoff, "_DISMISS_WAIT", 0.0)
     monkeypatch.setattr(client_record, "_RECORD_WAIT", 0.05)
 
 
@@ -218,7 +220,7 @@ async def test_a_client_that_never_listens_ends_the_call(monkeypatch):
     await fake.emit(TID, row("starting", "00:01"))
     await asyncio.wait_for(task, 4)
     assert states == ["unavailable"]
-    assert fake.typed[-2:] == [HANG_UP, LEAVE]
+    assert fake.typed[-3:] == [HANG_UP, DISMISS, LEAVE]
     assert fake.closed
 
 
@@ -340,7 +342,7 @@ async def test_a_volume_changed_in_the_call_is_put_back_after_the_hang_up(monkey
     await fake.emit(TID, "Stopped voice chat")
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert fake.typed[-3:] == [HANG_UP, "/voice volume 60\r", LEAVE]
+    assert fake.typed[-4:] == [HANG_UP, DISMISS, "/voice volume 60\r", LEAVE]
     assert handles == [handles[0], None]
     assert fake.closed == [TID]
 
@@ -352,7 +354,7 @@ async def test_a_call_that_left_the_volume_alone_types_nothing_after_the_hang_up
     task = await open_line(fake, states, controls=handles.append)
     handles[0].mic(True)
     await hang_up(task)
-    assert fake.typed[-2:] == [HANG_UP, LEAVE]
+    assert fake.typed[-3:] == [HANG_UP, DISMISS, LEAVE]
     assert not any("volume" in text for text in fake.typed)
 
 
@@ -388,7 +390,7 @@ async def test_the_plan_check_starts_no_model_and_no_voice():
     assert states == ["eligible"]
     # Nothing but the client's own command for leaving: a client whose terminal
     # is simply closed leaves the marker of a running process in its folder.
-    assert fake.typed == [LEAVE]
+    assert fake.typed == [DISMISS, LEAVE]
 
 
 class _Harness:
@@ -534,7 +536,7 @@ async def test_the_client_takes_microphone_and_speaker_from_the_app(monkeypatch)
     handles[0].volume(0.0)
     assert len(fake.typed) == typed
     await hang_up(task)
-    assert fake.typed[-2:] == [HANG_UP, LEAVE]
+    assert fake.typed[-3:] == [HANG_UP, DISMISS, LEAVE]
     assert not any("volume" in text for text in fake.typed)
 
 
@@ -682,6 +684,27 @@ async def test_a_conversation_the_client_files_only_when_it_leaves_is_found_then
         [("What time is it?", "Three.")],
     ]
     assert cleaned == [("agy", CALL)]
+
+
+async def test_hanging_up_never_answers_a_question_of_the_client_with_yes(monkeypatch):
+    """The commands after a call end with Enter. In front of a question the
+    client shows instead of its prompt (a tool it wants to run), that Enter
+    would be the answer."""
+    monkeypatch.setattr(handoff, "_VOLUME_SAVE_WAIT", 0.0)
+    monkeypatch.setattr(handoff, "_client_volume", lambda: 60)
+    fake = FakePtyManager()
+    states, handles = [], []
+    task = await open_line(fake, states, controls=handles.append)
+    handles[0].volume(0.3)
+    typed = len(fake.typed)
+    await hang_up(task)
+
+    after = fake.typed[typed:]
+    # Esc first: it dismisses a question, stops work nobody listens to, and
+    # does nothing at an empty prompt.
+    assert after == [HANG_UP, DISMISS, "/voice volume 60\r", LEAVE]
+    first_enter = next(index for index, keys in enumerate(after) if keys.endswith("\r"))
+    assert DISMISS in after[:first_enter]
 
 
 async def test_a_call_the_client_kept_nothing_of_says_so_once(cleaned):

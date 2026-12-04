@@ -403,7 +403,9 @@ client does that.
   the client's trust question made it save one dead folder per call in the
   person's own settings. The client is left with its own `/exit`, typed only
   once it had reached its prompt (anywhere else Enter would answer the
-  question it shows); a client whose terminal is simply closed leaves the
+  question it shows), and after an Esc (`_to_prompt`): a question the client
+  shows at that moment, such as a tool it wants to run, is dismissed and not
+  answered with yes. A client whose terminal is simply closed leaves the
   marker of a running process behind. Then the call's conversation is removed
   with the client's own `conversations clean`, and what that command leaves
   (the working folder with clips of the person's voice, and the record) is

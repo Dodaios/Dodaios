@@ -42,6 +42,10 @@ _HANG_UP_WAIT = 3.0
 #: The client's own command for leaving; it then ends by itself within a moment.
 _LEAVE = "/exit\r"
 _LEAVE_WAIT = 1.5
+#: Esc: the client's key for "not this". A lone Esc needs a moment of its own,
+#: or the client reads it as the start of the keys that follow.
+_DISMISS = "\x1b"
+_DISMISS_WAIT = 0.3
 #: The client's own settings file, at the place its documentation names.
 _CLIENT_SETTINGS = Path(".gemini") / "antigravity-cli" / "settings.json"
 #: The client had a typed volume on disk within 0.2 s (measured).
@@ -509,6 +513,18 @@ async def _leave(manager: PtyManager, tid: str, screen: _Screen) -> None:
         log.info("Google call: the client did not leave by itself in time")
 
 
+async def _to_prompt(manager: PtyManager, tid: str, screen: _Screen) -> None:
+    """Dismiss whatever the client shows instead of its prompt.
+
+    The commands typed after a call end with Enter. In front of a question of
+    the client (a tool it wants to run, a form of its thinking model) that
+    Enter would be its answer: hanging up would say yes. Esc says no, stops
+    work nobody listens to any more, and does nothing at an empty prompt.
+    """
+    if not screen.exited.is_set() and manager.write(tid, _DISMISS):
+        await asyncio.sleep(_DISMISS_WAIT)
+
+
 async def _said_in(workspace: Path, screen: _Screen) -> tuple[str, tuple[Any, ...]]:
     """The call's conversation in the client, and what was said in it."""
     from dodaios.live import client_record
@@ -551,6 +567,8 @@ async def _end(
                 tell()
         finally:
             try:
+                if at_prompt:
+                    await _to_prompt(manager, tid, screen)
                 await _restore_volume(manager, tid, handle)
                 if at_prompt:
                     await _leave(manager, tid, screen)
