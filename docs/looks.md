@@ -37,16 +37,76 @@ pulse-ring/
 | `preview` | yes | relative path to a `.png`, `.jpg`, `.webp` or `.svg` file |
 | `attribution` | no | credit line shown with the look, up to 200 characters |
 | `homepage` | no | an `https://` link |
+| `settings` | no | up to 32 declarative controls (`range`, `color`, `boolean`, `select`) rendered and persisted by Dodaios |
 
 Limits of the whole pack (`dodaios/ui/looks/loader.py`):
 
-- at most 25 MB and 300 files;
+- at most 64 MB unpacked and 300 files (`look.json` at most 32 KB);
 - file kinds: html, js, mjs, css, json, txt, md, png, jpg, jpeg, webp, svg,
   glb, gltf, bin, ktx2, hdr, woff2, wasm;
 - file names use letters, digits, `_`, `.` and `-`, at most five folders deep;
 - no links.
 
+For 3D assets, ship plain `.glb` models (or Draco/Meshopt-compressed `.glb`
+with bundled `.wasm` decoders and `.ktx2`/`.webp` textures). Standard zip
+compression already shrinks `.glb` archives well below the 32 MB download cap.
+
 A pack that breaks a rule is not listed, and the reason is logged.
+
+## Declarative settings (optional)
+
+Because a look runs without pointer input or storage, a look that wants user
+controls (ring speed, glow intensity, colors, presets) declares them in
+`look.json` under `settings`. Dodaios renders the controls in Settings and in a
+popover beside the look, persists the user's choices, offers a one-click reset to
+defaults, and sends the values to the frame:
+
+```json
+"settings": [
+  {
+    "key": "ring1_speed",
+    "type": "range",
+    "label": "Ring 1 speed",
+    "labels": { "de": "Ring 1 Geschwindigkeit" },
+    "group": "Rings",
+    "groups": { "de": "Ringe" },
+    "min": 0,
+    "max": 3,
+    "step": 0.1,
+    "default": 1.0
+  },
+  {
+    "key": "core_color",
+    "type": "color",
+    "label": "Core color",
+    "default": "#38bdf8"
+  },
+  {
+    "key": "pulsate",
+    "type": "boolean",
+    "label": "Pulsate",
+    "default": true
+  },
+  {
+    "key": "preset",
+    "type": "select",
+    "label": "Preset",
+    "options": [
+      { "value": "calm", "label": "Calm", "labels": { "de": "Ruhig" } },
+      { "value": "vivid", "label": "Vivid", "labels": { "de": "Lebhaft" } }
+    ],
+    "default": "calm"
+  }
+]
+```
+
+## Positioning and resizing
+
+Dodaios handles moving and resizing the look outside the sandbox: users can drag
+the floating voice bubble or the voice-stage look to any position and scroll
+with the mouse wheel to resize it, and Dodaios remembers both across sessions.
+The look only needs to fill its viewport (`100%` width and height) and react to
+`resize` events.
 
 ## Where looks live
 
@@ -64,14 +124,19 @@ From the app to the look:
 
 | `type` | Fields | When |
 |--------|--------|------|
-| `look:init` | `format`, `state`, `reducedMotion` | once, after the page has loaded |
+| `look:init` | `format`, `state`, `reducedMotion`, `locale`, `settings` | once, after the page has loaded |
 | `look:state` | `state` | the voice state changed |
 | `look:levels` | `input`, `output` (0–1) | about 30 times a second while a conversation runs |
+| `look:settings` | `settings` | the user changed or reset a declarative look setting |
+| `look:locale` | `locale` | the app's UI language changed |
 
 `state` is one of `idle`, `connecting`, `listening`, `thinking`, `speaking`,
 `paused`, `error`. A look must treat an unknown state like `idle`.
 `reducedMotion` is true when the user asked the system for less motion; a look
 should then keep still apart from the voice level.
+`locale` is the active UI language code (for example `"en"`, `"de"`).
+`settings` is an object mapping each declared setting `key` to its current value
+(empty `{}` when the look declares no settings).
 
 From the look to the app:
 
@@ -99,14 +164,14 @@ top folder). The registry's `index.json` lists it under `looks`:
 | `name` | the look id; the pack's `id` must be the same |
 | `archive_url` | https on `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `raw.githubusercontent.com` or `dodaios.github.io` |
 | `sha256` | the archive's SHA-256, pinned by the registry |
-| `size_bytes` | the archive's size, at most 27 MB |
+| `size_bytes` | the archive's size, at most 32 MB |
 | `preview_url` | optional, same hosts; any other host is dropped |
 | `title`, `description`, `publisher`, `version`, `license`, `attribution`, `source_url` | shown on the entry's page |
 
 Installing (`POST /api/marketplace/community/install/<name>`,
 `dodaios/ui/looks/install.py`) downloads over https from those hosts only,
 checks the SHA-256, refuses links, unsafe names, more than 300 files or more
-than 25 MB unpacked, checks the pack like a built-in one and moves it into
+than 64 MB unpacked, checks the pack like a built-in one and moves it into
 `<DATA_DIR>/looks/<id>` with one rename. A name a built-in look owns is
 refused. Removing it (`DELETE` on the same route) puts the orb back if it was
 the active look. A look entry that breaks a rule is dropped from the feed

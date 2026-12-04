@@ -53,8 +53,9 @@ ALLOWED_HOSTS = frozenset(
     }
 )
 
-#: Slack on top of the pack limit for the zip's own headers.
-MAX_ARCHIVE_BYTES = MAX_PACK_BYTES + 2 * 1024 * 1024
+#: Cap on the downloaded zip archive. Compressed 3D (.glb) packs shrink ~3-4x
+#: inside a zip, so 32 MB on the wire covers packs up to the 64 MB unpacked cap.
+MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 
 _STAGING_PREFIX = ".staging-"
 
