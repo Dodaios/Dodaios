@@ -82,10 +82,11 @@ function isDragPathAllowed(filePath) {
 function chromeSnapshot(win) {
   const isMac = process.platform === "darwin";
   const frameless = Boolean(FRAMELESS);
+  const platformName = process.platform === "win32" ? "windows" : process.platform;
   return {
     ok: true,
     frameless,
-    platform: process.platform,
+    platform: platformName,
     shell: "electron",
     controls: frameless ? (isMac ? "none" : "trailing") : "none",
     maximized: win && !win.isDestroyed() ? win.isMaximized() : false,
@@ -111,6 +112,7 @@ function injectHostTokens(wc, includeBootToken) {
     "window.__JARVIS_EMBEDDED_DESKTOP = true;",
     "window.__DODAIOS_SHELL = 'electron';",
     "window.__DODAIOS_NATIVE_TEXT_MENU = true;",
+    "if (document.documentElement) document.documentElement.dataset.dodaiosShell = 'electron';",
   ];
   if (includeBootToken && SESSION_TOKEN) {
     parts.push(`window.__JARVIS_TOKEN = ${JSON.stringify(SESSION_TOKEN)};`);
