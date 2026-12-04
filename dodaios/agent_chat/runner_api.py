@@ -29,6 +29,7 @@ import logging
 import platform
 import time
 import uuid
+from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,6 +50,7 @@ from dodaios.agent_chat.tools import (
 from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 from dodaios.core.protocols import BrainDelta, BrainMessage, BrainRequest
 from dodaios.core.response_style import CONVERSATIONAL_RESPONSE_STYLE
+from dodaios.core.tool_call_ids import history_tool_call_ids, reserve_tool_call_id
 
 log = logging.getLogger(__name__)
 
@@ -209,6 +211,58 @@ def _separate_reply(payload: dict[str, Any]) -> str:
     return replay(payload)
 
 
+def _stored_tool_call_ids(events: list[dict[str, Any]]) -> set[str]:
+    return {
+        str(call_id)
+        for event in events
+        if event.get("kind") == "tool_call"
+        and (call_id := (event.get("payload") or {}).get("call_id"))
+    }
+
+
+def _paired_history_events(
+    events: list[dict[str, Any]], start: int,
+) -> list[dict[str, Any]]:
+    """Make legacy call ids unique and attach each result to its own turn's call."""
+    seen = _stored_tool_call_ids(events[:start])
+    reserved = seen | _stored_tool_call_ids(events[start:])
+    pending: dict[str, dict[str, deque[str]]] = defaultdict(lambda: defaultdict(deque))
+    out = []
+    for position, event in enumerate(events[start:], start=start):
+        kind = event.get("kind")
+        if kind not in {"tool_call", "tool_result", "turn_finished"}:
+            out.append(event)
+            continue
+        payload = event.get("payload") or {}
+        turn_id = str(payload.get("turn_id") or "")
+        raw_id = str(payload.get("call_id") or "")
+        if kind == "turn_finished":
+            pending.pop(turn_id, None)
+            out.append(event)
+            continue
+        if kind == "tool_call":
+            call_id = raw_id
+            if not call_id or call_id in seen:
+                # The event's position is stable when the replay window moves.
+                base = f"call_replay_{position}"
+                call_id = base
+                suffix = 0
+                while call_id in reserved:
+                    suffix += 1
+                    call_id = f"{base}_{suffix}"
+                reserved.add(call_id)
+            seen.add(raw_id)
+            pending[turn_id][raw_id].append(call_id)
+        else:
+            calls = pending.get(turn_id, {}).get(raw_id)
+            if not calls:
+                # A bounded history may start after the corresponding call.
+                continue
+            call_id = calls.popleft()
+        out.append({**event, "payload": {**payload, "call_id": call_id}})
+    return out
+
+
 def messages_from_events(
     events: list[dict[str, Any]],
     *,
@@ -247,7 +301,8 @@ def messages_from_events(
         pending_blocks = []
 
     internal: dict[str, dict[str, Any]] = {}
-    window = events[-max_events:] if max_events else events
+    start = max(0, len(events) - max_events) if max_events else 0
+    window = _paired_history_events(events, start)
     answered_to = _recall.last_answer_index(window) if recall_ids else -1
     for position, ev in enumerate(window):
         kind = ev.get("kind")
@@ -310,7 +365,7 @@ def messages_from_events(
         elif kind == "tool_call":
             block: dict[str, Any] = {
                 "type": "tool_use",
-                "id": str(payload.get("call_id") or f"call_{uuid.uuid4().hex[:8]}"),
+                "id": payload["call_id"],
                 "name": str(payload.get("name") or ""),
                 "input": payload.get("input") or {},
             }
@@ -324,7 +379,7 @@ def messages_from_events(
             # pass it through — an envelope list would reach the OpenAI family
             # as a JSON-serialised wrapper.
             flush()
-            call_id = str(payload.get("call_id") or "")
+            call_id = payload["call_id"]
             output = str(payload.get("output") or "")
             if payload.get("is_error"):
                 output = f"[error] {output}"
@@ -405,6 +460,7 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
         return
 
     messages = messages_from_events(handle.history)
+    used_call_ids = _stored_tool_call_ids(handle.history) | history_tool_call_ids(messages)
     messages.append(
         BrainMessage(role="user", content=user_text, images=await _plain_images(handle, brain))
     )
@@ -521,7 +577,7 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                 if text:
                     blocks.append({"type": "text", "text": text})
                 for tc in tool_calls:
-                    tc.setdefault("id", f"call_{uuid.uuid4().hex[:8]}")
+                    tc["id"] = reserve_tool_call_id(tc.get("id"), used_call_ids)
                     block = {
                         "type": "tool_use",
                         "id": tc["id"],
