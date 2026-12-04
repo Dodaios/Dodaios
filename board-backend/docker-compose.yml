@@ -23,7 +23,7 @@ services:
       JARVIS_BOARD_REGISTER_RATE_LIMIT_PER_MINUTE: ${JARVIS_BOARD_RATE_LIMIT:-10}
       JARVIS_BOARD_REPLAY_WINDOW_SECONDS: ${JARVIS_BOARD_REPLAY_WINDOW:-300}
     ports:
-      - "${JARVIS_BOARD_HOST_PORT:-8765}:8765"
+      - "127.0.0.1:${JARVIS_BOARD_HOST_PORT:-8765}:8765"
     volumes:
       - db_data:/data
     healthcheck:

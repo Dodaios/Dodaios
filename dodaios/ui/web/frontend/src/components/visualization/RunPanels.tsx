@@ -20,6 +20,19 @@ import { FileText, Github, Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
+
+function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+  } catch {
+    // Reject non-HTTP(S) schemes such as javascript:.
+  }
+  return null;
+}
 import { HoldToAbortButton } from "@/components/HoldToAbortButton";
 import { RerunButton } from "@/components/RerunButton";
 import {
@@ -181,9 +194,9 @@ export function RunActions({
           )}
         </>
       )}
-      {run.github_url && (
+      {safeHttpUrl(run.github_url) && (
         <a
-          href={run.github_url}
+          href={safeHttpUrl(run.github_url)!}
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}

@@ -4315,7 +4315,7 @@ def set_secret(key: str, value: str) -> bool:
         # raises even though _ensure_keyring_backend saw a viable backend. Degrade
         # to the 0600 file store and retry once, so in-app key save never 500s and
         # the credential actually persists (recoverable in-app, AGENTS.md).
-        if _install_file_cred_backend(f"keyring write failed: {exc!r}"):
+        if _install_file_cred_backend(f"keyring write failed: {type(exc).__name__}"):
             try:
                 import keyring
 

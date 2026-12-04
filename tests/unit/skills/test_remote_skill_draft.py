@@ -51,8 +51,14 @@ def skills_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _serve(monkeypatch: pytest.MonkeyPatch, body: str | bytes) -> None:
     """Answer every download of the finder with ``body``, from a mock transport."""
+    from dodaios.core import http_guard
+
     payload = body.encode("utf-8") if isinstance(body, str) else body
     real = httpx.AsyncClient
+
+    async def allow_mock_host(request: httpx.Request, schemes: frozenset[str]) -> None:
+        if request.url.scheme not in schemes or request.url.host != "example.invalid":
+            raise http_guard.BlockedDestination(f"unexpected test request: {request.url}")
 
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=payload)
@@ -61,6 +67,7 @@ def _serve(monkeypatch: pytest.MonkeyPatch, body: str | bytes) -> None:
         kwargs.pop("transport", None)
         return real(*args, transport=httpx.MockTransport(handler), **kwargs)  # type: ignore[arg-type]
 
+    monkeypatch.setattr(http_guard, "_check_public_request", allow_mock_host)
     monkeypatch.setattr(httpx, "AsyncClient", client)
 
 

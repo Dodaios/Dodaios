@@ -711,6 +711,54 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
 _PERMISSION_UPGRADED: Final[str] = "\0permission-upgraded\0"
 
 
+def _path_within_cwd(args: dict[str, Any], cwd: Path) -> bool:
+    """True when an edit tool's target path stays inside ``cwd`` (resolving symlinks)."""
+    raw = args.get("file_path") or args.get("path")
+    if not isinstance(raw, str) or not raw.strip():
+        return False
+    target = Path(raw)
+    if not target.is_absolute():
+        target = cwd / target
+    try:
+        return target.resolve().is_relative_to(cwd.resolve())
+    except (OSError, ValueError):  # unresolvable path fails closed
+        return False
+
+
+def _evaluate_tool_gate(
+    permission_mode: str, name: str, args: dict[str, Any], cwd: Path
+) -> tuple[str, str | None]:
+    """Return ``(decision, message)``: ``block`` | ``run`` | ``ask`` | ``confirm``."""
+    from dodaios.credential_broker import vault_guard
+    from dodaios.safety.action_policy import Severity, tool_call_risk
+    from dodaios.trust.hooks import before_execute
+
+    if permission_mode == "plan" and name not in READ_ONLY_TOOLS:
+        return "block", "Plan mode is read-only; mutating tools cannot run."
+    if vault_guard._blocked_call({"tool_name": name, "tool_input": args}):
+        return "block", vault_guard.REFUSAL
+    policy_finding = tool_call_risk(name, args)
+    if policy_finding is not None and policy_finding.severity is Severity.BLOCK:
+        return "block", f"Blocked by safety policy: {policy_finding.reason}"
+    verdict = before_execute(name, args)
+    if verdict.blocked:
+        return "block", f"Blocked by safety policy ({verdict.block_reason()})."
+    if policy_finding is not None and policy_finding.severity is Severity.CONFIRM:
+        return "confirm", None
+    if name in READ_ONLY_TOOLS and not verdict.needs_person:
+        return "run", None
+    if permission_mode == "auto":
+        return "run", None
+    if (
+        permission_mode == "accept-edits"
+        and name in EDIT_TOOLS
+        and not verdict.needs_person
+        and _path_within_cwd(args, cwd)
+    ):
+        return "run", None
+    return ("confirm" if verdict.needs_person else "ask"), None
+
+
 async def _run_gated_tool(
     handle: TurnHandle,
     permission_mode: str,
@@ -719,23 +767,18 @@ async def _run_gated_tool(
     args: dict[str, Any],
     cwd: Path,
 ) -> tuple[str, bool]:
-    """Ask first when the mode says so; run otherwise.
-
-    The ladder (dodaios/agent_chat/permissions.py): ``ask`` asks for every
-    mutating tool; ``accept-edits`` lets Write/Edit through and asks for
-    RunCommand; ``auto`` asks for nothing; ``plan`` never reaches here (the
-    model has no mutating tools) but is treated like ``ask`` if it did.
-    """
-    if name in READ_ONLY_TOOLS or permission_mode == "auto":
-        return await execute_tool(name, args, cwd=cwd)
-    if permission_mode == "accept-edits" and name in EDIT_TOOLS:
+    """Ask first when the mode says so; run otherwise."""
+    gate, reason = _evaluate_tool_gate(permission_mode, name, args, cwd)
+    if gate == "block":
+        return reason or "Blocked by safety policy.", True
+    if gate == "run":
         return await execute_tool(name, args, cwd=cwd)
     decision = await handle.request_approval(call_id, name, args, summarize_call(name, args))
     if decision == "deny":
         return "Denied by the user.", True
     if decision == "cancel":
         return "Cancelled.", True
-    if decision == "allow_always":
+    if decision == "allow_always" and gate != "confirm":
         return _PERMISSION_UPGRADED, False
     return await execute_tool(name, args, cwd=cwd)
 
