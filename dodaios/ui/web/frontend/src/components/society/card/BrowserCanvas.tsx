@@ -38,11 +38,17 @@ interface BrowserCanvasProps {
    * scrolling view must not catch the wheel on its way past.
    */
   scrollOnHover?: boolean;
+  /** Fill the container without forcing a 16:10 box (used by the IDE browser panel). */
+  fill?: boolean;
   className?: string;
 }
 
-export function BrowserCanvas({ canvas, state, control, live, ariaLabel, cursorLabel, className, repaint, scrollOnHover }: BrowserCanvasProps) {
+export function BrowserCanvas({ canvas, state, control, live, ariaLabel, cursorLabel, className, repaint, scrollOnHover, fill }: BrowserCanvasProps) {
   const lastHoverAt = useRef(0);
+  const lastDragAt = useRef(0);
+  const dragging = useRef(false);
+  const lastDragPoint = useRef<Record<string, unknown> | null>(null);
+  const suppressClick = useRef(false);
   const wheel = useRef({ dx: 0, dy: 0, point: null as Record<string, unknown> | null, timer: 0, sentAt: -Infinity });
   const send = useRef(control);
   send.current = control;
@@ -58,7 +64,18 @@ export function BrowserCanvas({ canvas, state, control, live, ariaLabel, cursorL
   }, []);
   useEffect(() => {
     const pending = wheel.current;
-    return () => window.clearTimeout(pending.timer);
+    const onWindowMouseUp = () => {
+      if (!dragging.current) return;
+      dragging.current = false;
+      const point = lastDragPoint.current;
+      lastDragPoint.current = null;
+      if (point) send.current("pointer_up", { ...point, button: "left" });
+    };
+    window.addEventListener("mouseup", onWindowMouseUp);
+    return () => {
+      window.removeEventListener("mouseup", onWindowMouseUp);
+      window.clearTimeout(pending.timer);
+    };
   }, []);
   // A freshly mounted canvas shows the current page, not a blank until it changes.
   useLayoutEffect(() => { repaint?.(canvas.current); }, [repaint, canvas]);
@@ -67,8 +84,32 @@ export function BrowserCanvas({ canvas, state, control, live, ariaLabel, cursorL
       <canvas ref={canvas} width={1280} height={800} tabIndex={live && state.manual && !state.previewPaused ? 0 : -1}
         aria-label={ariaLabel}
         className={cn("block max-h-full max-w-full object-contain focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring", className)}
-        style={{ aspectRatio: "16/10", width: "100%", height: "100%", objectFit: "contain" }}
+        style={fill
+          ? { width: "100%", height: "100%", objectFit: "contain" }
+          : { aspectRatio: "16/10", width: "100%", height: "100%", objectFit: "contain" }}
+        onMouseDown={(e) => {
+          if (!live || !state.ready || e.button !== 0 || !state.extendedInput || !state.manual || !state.connected) return;
+          e.currentTarget.focus();
+          const point = browserPoint(e.currentTarget, e.clientX, e.clientY);
+          if (!point) return;
+          dragging.current = true;
+          lastDragPoint.current = point;
+          lastDragAt.current = performance.now();
+          control("pointer_down", { ...point, button: "left", ...(e.detail === 2 ? { count: 2 } : {}) });
+        }}
+        onMouseUp={(e) => {
+          if (!dragging.current || e.button !== 0) return;
+          dragging.current = false;
+          suppressClick.current = true;
+          const point = browserPoint(e.currentTarget, e.clientX, e.clientY) ?? lastDragPoint.current;
+          lastDragPoint.current = null;
+          if (point) control("pointer_up", { ...point, button: "left", ...(e.detail === 2 ? { count: 2 } : {}) });
+        }}
         onClick={(e) => {
+          if (suppressClick.current) {
+            suppressClick.current = false;
+            return;
+          }
           if (!live || !state.ready) return;
           e.currentTarget.focus();
           const point = browserPoint(e.currentTarget, e.clientX, e.clientY);
@@ -92,6 +133,16 @@ export function BrowserCanvas({ canvas, state, control, live, ariaLabel, cursorL
         onMouseMove={(e) => {
           if (!live || !state.ready || !state.manual || !state.extendedInput || !state.connected) return;
           const now = performance.now();
+          if (dragging.current) {
+            if (now - lastDragAt.current < 16) return;
+            const point = browserPoint(e.currentTarget, e.clientX, e.clientY);
+            if (point) {
+              lastDragAt.current = now;
+              lastDragPoint.current = point;
+              control("pointer_move", { ...point, button: "left" });
+            }
+            return;
+          }
           if (now - lastHoverAt.current < 33) return;
           const point = browserPoint(e.currentTarget, e.clientX, e.clientY);
           // Older running backends already forward click arguments. This
@@ -123,6 +174,12 @@ export function BrowserCanvas({ canvas, state, control, live, ariaLabel, cursorL
         onKeyDown={(e) => {
           if (!live || !state.ready || (!state.manual && document.activeElement !== e.currentTarget)) return;
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return;
+          if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "c") {
+            e.preventDefault();
+            e.stopPropagation();
+            control("copy");
+            return;
+          }
           e.preventDefault();
           e.stopPropagation();
           if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) control("text", { text: e.key });
