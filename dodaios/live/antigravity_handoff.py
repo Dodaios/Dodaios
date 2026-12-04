@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -699,6 +700,25 @@ async def _end(
         tell()
     # The conversation was this call's own: it does not stay in the person's client.
     await client_record.forget(executable, conversation, _client_env())
+
+
+async def forget_left_behind(executable: str, workspace: Path) -> None:
+    """Remove what a client killed with its app left behind: its conversation, its folder.
+
+    A client held ready for the next call runs while nobody calls; an app that
+    is ended hard takes it along before it could clean up.
+    """
+    from dodaios.live import client_record
+
+    root = workspace.parent
+    if not root.name.startswith("dodaios-google-voice-"):
+        return
+    if not await asyncio.to_thread(workspace.is_dir):
+        return
+    conversation = await client_record.conversation_in(workspace)
+    if conversation:
+        await client_record.forget(executable, conversation, _client_env())
+    await asyncio.to_thread(shutil.rmtree, root, True)
 
 
 async def _restore_volume(manager: PtyManager, tid: str, handle: ClientControls | None) -> None:
