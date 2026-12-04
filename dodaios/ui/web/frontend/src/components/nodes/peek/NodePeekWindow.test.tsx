@@ -136,21 +136,23 @@ describe("the node window", () => {
     installFetchMock();
     mount();
     const windowEl = await openWindow(PLAN, "Business plan v1");
-    expect(windowEl.getAttribute("role")).toBe("dialog");
+    expect(windowEl.getAttribute("role")).toBe("region");
+    expect(windowEl.getAttribute("data-docked")).toBe("true");
     // The page itself, framed the way the Nodes section frames it.
     const frame = await screen.findByTestId("visualization-frame");
     expect(frame.getAttribute("src")).toContain(`/api/outputs/run-1/files/${PLAN_FILE.path}/page`);
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     expect(screen.getByTestId("visualization-title").textContent).toBe("Business plan v1");
-    // The conversation beside it, on the store the click came from. Its
-    // column is there with the window; the conversation itself is drawn
-    // right after the window's first frame, so it never holds the node back.
-    expect(screen.getByTestId("node-peek-chat")).toBeTruthy();
+    // The conversation stands on the left, docked beside the node on the right.
+    const chatEl = screen.getByTestId("node-peek-chat");
+    const stageEl = screen.getByTestId("node-peek-stage");
+    expect(chatEl).toBeTruthy();
+    expect(chatEl.compareDocumentPosition(stageEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect((await screen.findByTestId("chat-stage-stub")).getAttribute("data-surface")).toBe("jarvis");
     expect(screen.getByTestId("node-peek-conversation").getAttribute("data-ready")).toBe("true");
-    // On screen at once: nothing fades or zooms in, nothing is blurred.
+    // Docked without a dimming scrim or blur.
     expect(windowEl.className).not.toContain("animate-");
-    expect(screen.getByTestId("node-peek-scrim").className).not.toContain("blur");
+    expect(screen.queryByTestId("node-peek-scrim")).toBeNull();
     // The section did not change.
     expect(useEventStore.getState().activeSection).toBe("chats");
     expect(useEventStore.getState().visualStage).toBeNull();
@@ -215,12 +217,12 @@ describe("the node window", () => {
     home.remove();
   });
 
-  it("has one close button: on the conversation's header beside the node, on the node's bar without it", async () => {
+  it("has one close button in the top-right corner of the docked node panel", async () => {
     installFetchMock();
     mount();
     await openWindow(PLAN);
-    expect(screen.getByTestId("node-peek-close")).toBeTruthy();
-    expect(screen.queryByTestId("visualization-back")).toBeNull();
+    expect(screen.queryByTestId("node-peek-close")).toBeNull();
+    expect(screen.getByTestId("visualization-back")).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("node-peek-chat-toggle"));
     expect(screen.queryByTestId("node-peek-chat")).toBeNull();
@@ -288,7 +290,7 @@ describe("the node window", () => {
     expect(draft.text).toContain(`run-1/${PLAN_FILE.path}`);
   });
 
-  it("closes on Escape and on a click beside it, but not while a text is typed", async () => {
+  it("closes on Escape and on the close button, but not while a text is typed", async () => {
     installFetchMock();
     mount();
     const windowEl = await openWindow(PLAN);
@@ -301,7 +303,7 @@ describe("the node window", () => {
     expect(useNodePeek.getState().touched[PLAN]).toBeGreaterThan(0);
 
     await openWindow(PLAN);
-    fireEvent.click(screen.getByTestId("node-peek-scrim"));
+    fireEvent.click(screen.getByTestId("visualization-back"));
     expect(screen.queryByTestId("node-peek")).toBeNull();
   });
 
@@ -334,7 +336,7 @@ describe("the node window", () => {
     expect(screen.queryByTestId("node-peek-unsent")).toBeNull();
     expect(screen.getByTestId("node-peek-window")).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId("node-peek-scrim"));
+    fireEvent.click(screen.getByTestId("visualization-back"));
     fireEvent.click(screen.getByTestId("node-peek-unsent-discard"));
     expect(screen.queryByTestId("node-peek")).toBeNull();
     expect(useNodeCommentDraft.getState().pending).toEqual([]);
@@ -379,12 +381,12 @@ describe("the node window", () => {
     expect(screen.queryByTestId("node-peek")).toBeNull();
   });
 
-  it("brings focus back into the window when it lands in the app behind it", async () => {
+  it("lets focus move freely outside the docked panel", async () => {
     installFetchMock();
     mount();
-    const windowEl = await openWindow(PLAN);
-    const behind = screen.getByTestId("behind");
-    act(() => behind.focus());
-    expect(document.activeElement).toBe(windowEl);
+    await openWindow(PLAN);
+    const outside = screen.getByTestId("behind");
+    act(() => outside.focus());
+    expect(document.activeElement).toBe(outside);
   });
 });

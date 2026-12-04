@@ -296,4 +296,37 @@ describe("the arrow's own motion", () => {
     calm.destroy();
     vi.useRealTimers();
   });
+
+  it("pauses auto-follow on scroll without finishing the running playback", () => {
+    vi.useFakeTimers();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const make = () => host.appendChild(document.createElement("div"));
+    const root = document.createElement("div");
+    root.innerHTML = "<p>a</p><p>b</p>";
+    document.body.appendChild(root);
+    const els = [...root.querySelectorAll("p")];
+    for (const el of els) (el as unknown as { animate: unknown }).animate = vi.fn(() => ({ cancel: vi.fn() }));
+    const player = new LivePlayer(host, { cursor: make(), frame: make(), tag: make() }, () => false);
+    player.play(els.map((el) => ({ elements: [el] })));
+    expect(player.playing).toBe(true);
+    expect(player.following).toBe(true);
+    player.pauseFollowing();
+    expect(player.following).toBe(false);
+    expect(player.playing).toBe(true);
+    player.destroy();
+    vi.useRealTimers();
+  });
+
+  it("places the cursor in standby before the first edit arrives", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const make = () => host.appendChild(document.createElement("div"));
+    const player = new LivePlayer(host, { cursor: make(), frame: make(), tag: make() }, () => false);
+    expect(host.dataset.placed).toBe("false");
+    player.standby();
+    expect(host.dataset.placed).toBe("true");
+    expect(host.dataset.phase).toBe("thinking");
+    player.destroy();
+  });
 });
