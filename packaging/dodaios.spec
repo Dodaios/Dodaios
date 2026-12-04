@@ -35,6 +35,7 @@ from pathlib import Path
 
 from PyInstaller.utils.hooks import (
     collect_data_files,
+    collect_dynamic_libs,
     collect_submodules,
     copy_metadata,
 )
@@ -207,6 +208,12 @@ for entry in _package_root.rglob("*"):
         continue
     rel = entry.relative_to(PROJECT_ROOT).parent
     datas.append((str(entry), str(rel)))
+
+# Claude Code executes the session hook as a standalone Python script on disk,
+# so keep it collected even though the sweep above skips ``.py`` modules.
+_claude_hook = PROJECT_ROOT / "dodaios" / "agentic_ide" / "claude_session_hook.py"
+if _claude_hook.is_file():
+    datas.append((str(_claude_hook), "dodaios/agentic_ide"))
 
 # The Conductor jobs engine reads its SQL schema and seed jobs beside its own
 # modules; analysis finds the modules, not these files.
@@ -385,12 +392,21 @@ excludes = [
 
 block_cipher = None
 
+binaries: list[tuple[str, str]] = []
+if sys.platform == "win32":
+    # ConPTY requires winpty-agent.exe + OpenConsole.exe alongside winpty.
+    for _collector in (collect_data_files, collect_dynamic_libs):
+        try:
+            binaries.extend(_collector("winpty"))
+        except Exception as exc:
+            print(f"[dodaios.spec] WARNING: cannot collect winpty artifacts: {exc}")
+
 a = Analysis(
     # Absolute like every other path here: PyInstaller resolves a relative
     # script against this file's folder (packaging/), not the checkout root.
     [str(PROJECT_ROOT / "dodaios" / "__main__.py")],
     pathex=[str(PROJECT_ROOT)],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     # Outranks pyinstaller-hooks-contrib (HOOK_PRIORITY_USER_HOOKS); see the
