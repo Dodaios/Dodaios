@@ -32,6 +32,12 @@ _UNREAD_LINE_GRACE = 8.0
 _BUSY_HOLD = 0.6
 #: How long after the thinking model's answer the voice may still start reading it.
 _GREETING_SETTLE = 1.5
+#: The voice starts to read the answer to the opening about one second after the
+#: voice chat is up (measured). A call that sent an opening waits this long for
+#: it: opened earlier, the greeting came into the open line a moment later.
+_GREETING_START = 1.5
+#: Voice that arrived this recently is still being sent.
+_VOICE_FLOWS = 0.6
 #: The client sends its voice in pieces of a fifth of a second, half a second
 #: ahead of the clock. A status row that still says "speaking" this long after
 #: the last piece is not true any more: nothing is being said.
@@ -209,6 +215,8 @@ class _Screen:
         self.finished = asyncio.Event()
         #: The client's process is gone.
         self.exited = asyncio.Event()
+        #: The line opened while the voice still read a greeting nobody hears.
+        self.unheard = False
         self._tail = ""
         self._display = ScreenBuffer(cols=120, rows=40, scrollback=0)
         self._queries = TerminalQueryResponder()
@@ -351,12 +359,20 @@ async def _await_entitlement(manager: PtyManager, tid: str, screen: _Screen, sta
     return screen.error or ("sign_in" if screen.signed_out else "unavailable")
 
 
-async def _line_opens(screen: _Screen) -> bool:
+async def _line_opens(
+    screen: _Screen, voice: Any | None = None, *, greeted: bool = False, talk_over: bool = False,
+) -> bool:
     """Wait until the client hears the person, not merely until it says "started".
 
-    The answer to the opening message can arrive just as the line opens; the
-    client then reads it aloud and mutes the microphone meanwhile. The call
-    opens after that greeting, or the person's first words are lost under it.
+    A call that sent an opening (``greeted``) gets an answer to it, and the
+    voice reads that answer aloud once the voice chat is up. The client's ear
+    is closed while it speaks, unless the person may talk over the voice
+    (``talk_over``); words said then are lost. So the call opens after that
+    greeting.
+
+    With ``talk_over`` and the app's own speaker (``voice``) nobody hears the
+    greeting and the person can speak over it: the call opens as soon as it is
+    being read, three to four seconds earlier.
     """
     loop = asyncio.get_running_loop()
     started = loop.time()
@@ -371,9 +387,20 @@ async def _line_opens(screen: _Screen) -> bool:
             log.warning("Google call: the client stayed in 'starting' for %.0f s", waited)
             return False
         await asyncio.sleep(0.05)
+    up = loop.time()
     while not screen.finished.is_set():
         waited = loop.time() - started
-        if screen.state != "speaking" and screen.quiet_for() >= _GREETING_SETTLE:
+        reading = screen.state == "speaking"
+        if reading and talk_over and voice is not None and voice.voice_quiet_for() < _VOICE_FLOWS:
+            screen.unheard = True
+            log.info("Google call: the client listens after %.1f s, under a greeting nobody "
+                     "hears", waited)
+            return True
+        # Answered, and the answer has been read or is not going to be.
+        settled = screen.quiet_for() >= _GREETING_SETTLE and (
+            not greeted or loop.time() - up >= _GREETING_START
+        )
+        if not reading and settled:
             log.info("Google call: the client listens after %.1f s", waited)
             return True
         if waited >= _LINE_TIMEOUT:
@@ -383,10 +410,14 @@ async def _line_opens(screen: _Screen) -> bool:
     return False
 
 
-async def _open_call(manager: PtyManager, tid: str, screen: _Screen, opening: str) -> str:
+async def _open_call(
+    manager: PtyManager, tid: str, screen: _Screen, opening: str,
+    voice: Any | None = None, *, talk_over: bool = False,
+) -> str:
     """Send the opening and start voice; "" once the client hears the person.
 
-    Any other answer names why the call did not open.
+    Any other answer names why the call did not open. ``voice`` and
+    ``talk_over`` are passed on to :func:`_line_opens`.
     """
     if opening:
         # Who the assistant is and which language it speaks. The voice only
@@ -411,7 +442,7 @@ async def _open_call(manager: PtyManager, tid: str, screen: _Screen, opening: st
     if not screen.active or screen.error or screen.ended:
         log.info("Google call: refused (%s)", screen.error or "unavailable")
         return screen.error or "unavailable"
-    if not await _line_opens(screen):
+    if not await _line_opens(screen, voice, greeted=bool(opening), talk_over=talk_over):
         return screen.error or "unavailable"
     return ""
 
@@ -431,6 +462,11 @@ async def _follow(
     was_silent = False
     while not screen.finished.is_set():
         now = screen.phase()
+        if screen.unheard:
+            # The greeting nobody hears is still being read: for the person
+            # the call listens. It is over with the first other state.
+            screen.unheard = now == "speaking"
+            now = "listening"
         silent = (
             now == "speaking" and voice is not None
             and voice.voice_quiet_for() > _SILENT_SPEAKING
@@ -700,7 +736,10 @@ async def run_voice_client(
             if harness is not None:
                 await harness.admit(workspace)
                 opening = harness.opening()
-            refusal = await _open_call(manager, tid, screen, opening)
+            refusal = await _open_call(
+                manager, tid, screen, opening, audio,
+                talk_over=bool(call is not None and call.interruptions),
+            )
             if refusal:
                 await report(refusal)
                 return
