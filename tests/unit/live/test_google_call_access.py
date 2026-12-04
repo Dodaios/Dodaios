@@ -1565,3 +1565,48 @@ async def test_the_clients_row_does_not_say_when_the_app_speaks(monkeypatch, no_
 
     assert pl.TurnTakingState.JARVIS_SPEAKING not in pipe.turn_states
     assert pipe.turn_states[:2] == [pl.TurnTakingState.PROCESSING, pl.TurnTakingState.LISTENING]
+
+
+async def test_the_tools_of_a_client_held_ready_close_in_the_task_that_opened_them(monkeypatch):
+    """The tool server's task group must be left in the task that entered it; the
+    call that took the client over closed it from another (RuntimeError)."""
+    from contextlib import asynccontextmanager
+
+    from dodaios.live import antigravity_handoff
+    from dodaios.speech import google_voice_tools
+    from dodaios.speech.google_call_standby import ReadyClient, Terms
+
+    tasks: list[str] = []
+
+    @asynccontextmanager
+    async def fake_open(*_a: Any, **_kw: Any):
+        tasks.append(f"open in {id(asyncio.current_task())}")
+        try:
+            yield SimpleNamespace(bind=lambda *_: None)
+        finally:
+            tasks.append(f"close in {id(asyncio.current_task())}")
+
+    class _Client:
+        alive = True
+
+        def __init__(self, *_a: Any, **_kw: Any) -> None:
+            pass
+
+        async def start(self) -> str:
+            return "eligible"
+
+        async def prepare(self) -> bool:
+            return True
+
+        async def close(self, _record: Any = None) -> None:
+            return None
+
+    monkeypatch.setattr(google_voice_tools.GoogleVoiceTools, "open", fake_open)
+    monkeypatch.setattr(antigravity_handoff, "VoiceClient", _Client)
+    ready = ReadyClient(Terms("de", "chosen", CallOptions()))
+    assert await asyncio.create_task(ready.prepare(config("subscription"), "/usr/bin/agy"))
+    # The call runs in a task of its own and closes the client from there.
+    await asyncio.create_task(ready.close())
+    opened, closed = (entry.split(" in ")[1] for entry in tasks)
+    assert tasks[0].startswith("open") and tasks[1].startswith("close")
+    assert opened == closed

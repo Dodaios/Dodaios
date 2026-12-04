@@ -221,9 +221,14 @@ def _normalized_messages(
                 for e in events
                 if e.kind == "VoiceTranscriptUpdated"
             }
+            # A call whose client writes its record only at the end (the Google
+            # subscription) files its turns at the times they were spoken,
+            # before its captions were shown: the same words, not an older call.
+            shown = {(m.role, " ".join(m.text.split())) for m in live_messages}
             earlier = [
                 turn for turn in turns
                 if int(turn.started_ms) < first_live and str(turn.id) not in captioned
+                and ("user", " ".join(str(turn.user_text or "").split())) not in shown
             ]
             return _turn_messages(earlier, events) + live_messages
         # Older GPT-Live sessions retained every fragment even while the chat
