@@ -11008,7 +11008,11 @@
       "banner_switch": "Context handover: {from} → {to}",
       "banner_fresh": "Fresh context handover → {to}",
       "banner_hint": "Your next message carries this thread's context.",
-      "continue_now": "Continue"
+      "continue_now": "Continue",
+      "chip_label": "Hand over",
+      "chip_title": "Hand this thread's context over to another agent or model",
+      "search_placeholder": "Search agent or model…",
+      "no_connected": "Connect a coding agent first"
     }
   },
   "plan_review": {

@@ -433,6 +433,7 @@ export function ThreadView({ onScreen, column }: {
     onCloudRepo={(repo) => void chatStore.getState().setDraft({ cloudRepo: repo, cloudBranch: "" })}
     cloudBranch={cloudBranch}
     onCloudBranch={(branch) => void chatStore.getState().setDraft({ cloudBranch: branch })}
+    handover={session && !empty ? { session, projectId: project.id, title: session.title || project.name, folder, timeline } : null}
     draft={isDraft} checkout={checkout} onCheckout={setCheckout} base={base} onBase={setBase} locked={running} />;
 
   return <div ref={viewRoot} className="relative flex h-full min-h-0 flex-col" data-testid="thread-view">

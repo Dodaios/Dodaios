@@ -2,15 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowLeftRight, FolderGit2, Loader2, MessagesSquare, RefreshCw } from "lucide-react";
 import type { AgentChatSession } from "@/lib/agentChatApi";
-import { handoverAgentChatSession } from "@/lib/threadSessionsApi";
 import { effortLadder, snapEffort } from "@/lib/effortLadder";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { joinProviderOptions, type ComposerDraft } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
-import { useIdeThreadsStore } from "@/store/ideThreads";
 import { AgentModelPicker, EffortPicker, modelsOf } from "./ThreadPickers";
-import { threadAgents, useThreadChat, useThreadChatStore } from "./threadModel";
+import { executeThreadHandover } from "./threadHandoverAction";
+import { threadAgents, useThreadChat } from "./threadModel";
 
 export type HandoverTargetMode = "in_place" | "new_thread";
 
@@ -115,39 +114,22 @@ export function ContextHandoverDialog({
     setSubmitting(sendNow ? "continue" : "prepare");
     setError("");
     try {
-      const result = await handoverAgentChatSession(session.session_id, {
-        provider: targetProvider,
-        model: targetModel,
-        effort: targetEffort,
-        speed: targetSpeed,
-        mode,
-        worktree: mode === "new_thread" && worktree,
-        title: mode === "new_thread" ? fill(t("ide_threads.handover.new_title"), { thread: title }) : "",
-        prompt: prompt.trim(),
-        send_now: sendNow,
+      await executeThreadHandover({
+        chat,
+        sessionId: session.session_id,
+        projectId,
+        input: {
+          provider: targetProvider,
+          model: targetModel,
+          effort: targetEffort,
+          speed: targetSpeed,
+          mode,
+          worktree: mode === "new_thread" && worktree,
+          title: mode === "new_thread" ? fill(t("ide_threads.handover.new_title"), { thread: title }) : "",
+          prompt: prompt.trim(),
+          send_now: sendNow,
+        },
       });
-      await useThreadChatStore.getState().loadSessions();
-      if (mode === "new_thread" && result.session_id !== session.session_id) {
-        useIdeThreadsStore.getState().openThread(result.session_id, projectId);
-      } else {
-        // Keep the active column in sync even if the WebSocket frame lags slightly.
-        chat.setState((state) => (
-          state.activeSessionId === result.session_id
-            ? {
-                activeSession: { ...state.activeSession, ...result },
-                draft: {
-                  ...state.draft,
-                  provider: result.provider,
-                  model: result.model,
-                  effort: result.effort,
-                  speed: result.speed ?? "",
-                  permissionMode: result.permission_mode,
-                  buildMode: result.build_mode ?? "",
-                },
-              }
-            : state
-        ));
-      }
       onOpenChange(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

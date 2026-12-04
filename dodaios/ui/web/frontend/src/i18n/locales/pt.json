@@ -11008,7 +11008,11 @@
       "banner_switch": "Transferência de contexto: {from} → {to}",
       "banner_fresh": "Nova sessão com contexto → {to}",
       "banner_hint": "A tua próxima mensagem leva o contexto deste tópico.",
-      "continue_now": "Continuar"
+      "continue_now": "Continuar",
+      "chip_label": "Transferir",
+      "chip_title": "Transferir o contexto deste tópico para outro agente ou modelo",
+      "search_placeholder": "Pesquisar agente ou modelo…",
+      "no_connected": "Liga primeiro um agente de código"
     }
   },
   "plan_review": {
