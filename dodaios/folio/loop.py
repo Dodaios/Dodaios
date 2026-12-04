@@ -36,12 +36,14 @@ from . import (
     activity,
     builder,
     capability,
+    capacity,
     checks,
     critic,
     explore,
     goals,
     library,
     record,
+    research,
     review,
     scouts,
     signals,
@@ -64,9 +66,6 @@ TICK_S: Final[float] = 120.0
 FIRST_TICK_S: Final[float] = 90.0
 SYNC_EVERY_S: Final[float] = 600.0
 SCOUT_EVERY_MS: Final[int] = 6 * 3_600_000
-EXPLORE_EVERY_MS: Final[int] = 24 * 3_600_000
-#: "Look for new work now" asks for ideas again only after this long.
-FORCED_EXPLORE_EVERY_MS: Final[int] = 10 * 60_000
 #: Proposals of one project that may wait at once; scouts stop above it.
 MAX_OPEN_PROPOSALS: Final[int] = 8
 #: Runs Folio starts by itself per project and day (what the person seals is not capped).
@@ -94,6 +93,7 @@ class Folio:
         code_profile: Callable[[str], dict[str, Any]] = lambda repo: {},
         chat_threads: Callable[[], list[tuple[str, float, str]]] = lambda: [],
         team_talk: Callable[[str], Awaitable[list[str]]] = signals.team_talk,
+        occupied_seats: Callable[[], set[str]] | None = None,
         publish: Publish | None = None,
     ) -> None:
         self.deps = deps
@@ -102,6 +102,11 @@ class Folio:
         self._library_threads = library_threads
         self._code_profile = code_profile
         self._team_talk = team_talk
+        self._research = research.Research(deps, occupied_seats=occupied_seats)
+        self._research_task: asyncio.Task[None] | None = None
+        self._research_project = ""
+        self._research_wait = ""
+        self._team_checked: dict[str, int] = {}
         #: ``(folder, last moved, title)`` of the coding threads the app knows.
         self._chat_threads = chat_threads
         self._publish = publish
@@ -135,9 +140,11 @@ class Folio:
         self._task = self._loop.create_task(self._run())
 
     async def close(self) -> None:
-        for task in (self._task, *self._runs.values(), *self._side):
+        for task in (self._task, self._research_task, *self._runs.values(), *self._side):
             if task is not None and not task.done():
                 task.cancel()
+        if self._research_task is not None:
+            await asyncio.gather(self._research_task, return_exceptions=True)
         self._task = None
 
     def kick(self) -> None:
@@ -307,6 +314,8 @@ class Folio:
             return self.project_json(project) if project is not None else None
 
         shown = await asyncio.to_thread(write)
+        if choice == "off" and self._research_project == key:
+            self._yield_research()
         if shown is None:
             raise BuildError("no such project")
         self.changed()
@@ -325,6 +334,8 @@ class Folio:
                 self.store.set_meta(META_HOLD_UNTIL, "0")
 
         await asyncio.to_thread(write)
+        if value:
+            self._yield_research()
         self.changed()
         self.kick()
 
@@ -346,9 +357,12 @@ class Folio:
         the first proposed, so the same idea is not written twice.
         """
         async with self._scouting.setdefault(project.key, asyncio.Lock()):
-            return await self._scout(project, force=force)
+            if force and project.enabled:
+                self.store.set_meta(f"research.last.{project.key}", "-1")
+                self.store.set_meta(f"research.empty.{project.key}", "")
+            return await self._scout(project)
 
-    async def _scout(self, project: Project, *, force: bool) -> int:
+    async def _scout(self, project: Project) -> int:
         deps, store = self.deps, self.store
         project = store.project(project.key) or project
         stamp = now_ms()
@@ -383,39 +397,77 @@ class Folio:
             scouts.todos, project.folder, project=project.key, say=deps.say
         )
         added = self._store_found(project, found, room)
-        since_ideas = stamp - project.explored_ms
-        if since_ideas >= (FORCED_EXPLORE_EVERY_MS if force else EXPLORE_EVERY_MS):
-            store.set_project(project.key, explored_ms=stamp)
-            if added < room:
-                added += await self._explore(project, room - added)
         if added:
             self.changed()
         return added
 
-    async def _explore(self, project: Project, room: int) -> int:
-        from .words import lang_of
+    def _yield_research(self) -> None:
+        if self._research_task and not self._research_task.done():
+            self._research_task.cancel()
 
-        deps, store = self.deps, self.store
-        try:
-            brief = await asyncio.to_thread(deps.brief, project.folder, project.repo)
-            known = [p.title for p in store.proposals(project=project.key, limit=60)]
-            lessons = [row["text"] for row in store.lessons(project.key, limit=12)]
-            ideas = await explore.ideas(
-                deps.config(),
-                project=project.key,
-                language=lang_of(deps.config()),
-                brief=brief.render(),
-                threads=self._asked.get(project.key, []),
-                lessons=lessons,
-                known=known,
-                team=await self._team_talk(project.repo.rpartition("/")[2] or project.name),
+    def _schedule_research(self) -> None:
+        if self._research_task and not self._research_task.done():
+            return
+        if self._runs:
+            self._research_wait = "capacity"
+            return
+        stamp = now_ms()
+        eligible = [
+            p
+            for p in self.store.projects()
+            if p.enabled
+            and not p.blocked
+            and int(self.store.meta(f"research.retry.{p.key}", "0")) <= stamp
+        ]
+        if not eligible:
+            self._research_wait = "retry"
+            return
+        project = min(eligible, key=lambda p: int(self.store.meta(f"research.last.{p.key}", "0")))
+        self.store.set_meta(f"research.last.{project.key}", str(stamp))
+        self._research_project = project.key
+        self._research_wait = ""
+        self._research_task = asyncio.create_task(self._research_step(project))
+
+    async def _research_step(self, project: Project) -> None:
+        async def team() -> list[str]:
+            if now_ms() - self._team_checked.get(project.key, 0) < _DAY_MS:
+                return []
+            self._team_checked[project.key] = now_ms()
+            return await self._team_talk(project.repo.rpartition("/")[2] or project.name)
+
+        waiting = self.store.proposals(project=project.key, states=("proposed", "queued"))
+        work = asyncio.create_task(
+            self._research.step(
+                project,
+                self._asked.get(project.key, []),
+                room=MAX_OPEN_PROPOSALS - len(waiting),
+                team=team,
             )
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001  # broad-except: no seat or no answer: the scouts' findings stand
-            logger.info("folio: no ideas for {} ({})", project.name, type(exc).__name__)
-            return 0
-        return self._store_found(project, ideas, room)
+        )
+        try:
+            while not work.done():
+                await asyncio.wait({work}, timeout=1)
+                if self._runs or self.paused():
+                    self._research_wait = "capacity"
+                    return
+            await work
+            self.store.set_meta(f"research.failures.{project.key}", "0")
+        except capacity.ForegroundActive:
+            logger.debug("folio: research yielded its seat to the foreground")
+            self._research_wait = "capacity"
+        except Exception as exc:  # noqa: BLE001  # broad-except: keep the checkpoint and back off
+            failures = min(7, int(self.store.meta(f"research.failures.{project.key}", "0")) + 1)
+            self.store.set_meta(f"research.failures.{project.key}", str(failures))
+            self.store.set_meta(
+                f"research.retry.{project.key}", str(now_ms() + 60_000 * 2**failures)
+            )
+            self._research_wait = "retry"
+            logger.info("folio: research deferred ({})", type(exc).__name__)
+        finally:
+            work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+            self._research_project = ""
+            self.changed()
 
     async def add_proposal(self, project_key: str, title: str, prompt: str) -> dict[str, Any]:
         """An idea the person typed in. It waits for their seal; the critic answers first."""
@@ -509,6 +561,7 @@ class Folio:
         self.store.update_proposal(proposal.id, state="running", run=run.id)
         if why:
             self.store.write(run.id, "choice", why)
+        self._yield_research()
         self._launch(run)
         self.changed()
         return run
@@ -537,7 +590,9 @@ class Folio:
         return [
             Candidate(p, project, cells.get(record.cell_of(p)), place)
             for p in proposals
-            if p.state == "proposed" and not self.needs_seal(p, project, level_now, rested)
+            if p.state == "proposed"
+            and not p.dedupe.startswith("idea:")
+            and not self.needs_seal(p, project, level_now, rested)
         ]
 
     def _next(self) -> Choice | None:
@@ -613,7 +668,9 @@ class Folio:
         project = self.store.project(project_key)
         if project is None or project.gone:
             raise BuildError("no such project")
-        return await self.scout(project, force=True)
+        count = await self.scout(project, force=True)
+        self.kick()
+        return count
 
     # ------------------------------------------------------------ one pass
 
@@ -670,6 +727,7 @@ class Folio:
             return {"note": "a run is working", "key": ""}
         chosen = self._next()
         if chosen is None:
+            self._schedule_research()
             return {"note": "nothing to start", "key": "idle"}
         why = deps.say(f"choice.{chosen.reason}", **chosen.fields)
         run = self._begin(chosen.proposal, chosen.project, why)
@@ -821,6 +879,13 @@ class Folio:
         return {
             "paused": self.paused(),
             "first_visit": not self.confirmed(),
+            "research_wait": self._research_wait,
+            "investigations": [
+                research.for_page(item)
+                for project in projects
+                if project.enabled
+                for item in store.investigations(project.key)
+            ],
             "status": self._status_json(),
             "projects": [self.project_json(p) for p in projects],
             "proposals": [shown(p) for p in proposals],
@@ -906,6 +971,7 @@ def install(
         library_threads=_library_threads,
         code_profile=code_store.profile,
         chat_threads=chat_threads,
+        occupied_seats=lambda: capacity.occupied(chat()) if app_state else set(),
         publish=publish,
     )
     folio.start()

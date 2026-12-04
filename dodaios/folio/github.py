@@ -20,7 +20,7 @@ from typing import Any, Final, Protocol
 from dodaios.agentic_ide.github_link import GitHubError
 
 _PULL_FIELDS: Final[str] = """
-      id number url state isDraft headRefOid
+      id number url state isDraft headRefOid mergeCommit { oid }
       autoMergeRequest { enabledAt }
       commits(last: 1) {
         nodes { commit { statusCheckRollup {
@@ -108,6 +108,8 @@ class Pull:
     checks: str = ""
     failing: tuple[str, ...] = ()
 
+    merge_oid: str = ""
+
     def to_json(self) -> dict[str, Any]:
         return {
             "number": self.number,
@@ -171,6 +173,7 @@ def _pull(node: dict[str, Any]) -> Pull:
         draft=bool(node.get("isDraft")),
         auto_merge=bool(node.get("autoMergeRequest")),
         head_oid=_text(node, "headRefOid"),
+        merge_oid=_text(node.get("mergeCommit") or {}, "oid"),
         checks=checks,
         failing=failing,
     )

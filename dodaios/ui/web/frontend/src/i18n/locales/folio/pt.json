@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "Ideias e desenvolvimento",
     "subtitle": "O que {name} propõe e constrói nos seus projetos de código. Aqui decide o que pode correr e o que é integrado.",
-    "loading": "A carregar o Folio",
+    "loading": "A carregar o Ideias e desenvolvimento",
     "error": {
-      "unavailable": "O Folio ainda não está a funcionar nesta aplicação. Reinicie a aplicação. Se esta mensagem continuar, o registo da aplicação diz porquê.",
-      "load": "Não foi possível carregar o Folio ({detail}). Verifique se a aplicação está a funcionar e tente de novo.",
+      "unavailable": "O Ideias e desenvolvimento ainda não está a funcionar nesta aplicação. Reinicie a aplicação. Se esta mensagem continuar, o registo da aplicação diz porquê.",
+      "load": "Não foi possível carregar o Ideias e desenvolvimento ({detail}). Verifique se a aplicação está a funcionar e tente de novo.",
       "retry": "Tentar de novo"
     },
     "status": {
@@ -289,7 +289,7 @@
       "watching": "A acompanhar os seus projetos",
       "paused": "Em pausa",
       "open_pr": "Abrir no GitHub",
-      "status_title": "O que o Folio fez por último",
+      "status_title": "O que o Ideias e desenvolvimento fez por último",
       "pr": {
         "draft": "rascunho",
         "open": "aberto",
@@ -401,6 +401,23 @@
         "merged": "integradas: {n}"
       },
       "rest": "Em repouso desde {since}: as suas últimas {n} propostas foram recusadas ou descartadas (recusadas: {declined}, descartadas: {discarded}). Até {until} {name} não começa nenhuma das suas propostas sozinho. Mesmo assim, você pode aprová-las."
+    },
+    "research": {
+      "scope": "A delimitar a questão",
+      "title": "Investigações",
+      "inspect": "A verificar o projeto",
+      "sources": "A ler fontes",
+      "compare": "A comparar abordagens",
+      "verify": "A verificar as evidências",
+      "ready": "A aguardar desenvolvimento",
+      "building": "A acompanhar o desenvolvimento",
+      "closed": "Investigação encerrada",
+      "measured": "Impacto medido",
+      "unknown": "Evidência inconclusiva",
+      "references": "Evidências",
+      "unread": "Fontes que não foi possível ler",
+      "capacity": "A investigação aguarda recursos disponíveis.",
+      "retry": "A investigação será retomada mais tarde."
     }
   }
 }
