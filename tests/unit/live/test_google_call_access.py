@@ -21,6 +21,7 @@ from dodaios.live import google_access
 from dodaios.realtime import factory
 from dodaios.speech import google_subscription_call
 from dodaios.speech.google_voice_tools import GoogleVoiceTools, spoken_request, tool_catalog
+from tests.fakes.fake_call_audio import FakeCallClient, FakeCallPipe, tone
 
 
 def config(mode: str = "api_key", primary: str = "gemini-live") -> SimpleNamespace:
@@ -131,9 +132,11 @@ class _FakeBus:
             await handler(event)
 
 
-class _FakePipe:
+class _FakePipe(FakeCallPipe):
     def __init__(self, cfg: Any) -> None:
+        super().__init__()
         self._config = cfg
+        self._brain: Any = None
         self._bus = _FakeBus()
         self._hangup_event = asyncio.Event()
         self._current_voice_session_id = "call-123"
@@ -141,9 +144,9 @@ class _FakePipe:
         self._active_realtime_model = ""
         self._voice_engine_transitioning = True
         self._last_realtime_start_error: dict[str, Any] | None = None
-        self.is_muted = False
         self.is_speaker_muted = False
         self._tts_volume = 1.0
+        self.language = "en"
         self.transitions: list[str] = []
         self.turn_states: list[Any] = []
         self.cues = 0
@@ -151,8 +154,12 @@ class _FakePipe:
     def _start_listening_cue(self) -> None:
         self.cues += 1
 
+    @property
+    def is_muted(self) -> bool:
+        return self._muted
+
     def _output_language(self, *_a: Any) -> str:
-        return "en"
+        return self.language
 
     def get_tts_volume(self) -> float:
         return self._tts_volume
@@ -177,7 +184,8 @@ async def test_run_subscription_call_missing_cli_reports_error_without_fallback(
     assert pipe.transitions == []
 
 
-async def test_run_subscription_call_active_controls_phases_and_hangup(monkeypatch):
+async def test_a_client_with_its_own_devices_is_muted_and_set_by_typing(monkeypatch):
+    """A client that does not take the app's audio is driven as before."""
     from contextlib import asynccontextmanager
 
     from dodaios.speech import pipeline as pl
@@ -198,6 +206,8 @@ async def test_run_subscription_call_active_controls_phases_and_hangup(monkeypat
     vol_calls: list[float] = []
 
     class _FakeControls:
+        own_audio = False
+
         def mic(self, muted: bool) -> None:
             mic_calls.append(muted)
 
@@ -216,12 +226,19 @@ async def test_run_subscription_call_active_controls_phases_and_hangup(monkeypat
         phase: Any = None,
         call: Any = None,
         volume: Any = None,
+        audio: Any = None,
     ) -> None:
         assert harness is not None
         assert call == CallOptions(voice="Cleo", thinking_model="gemini-4-neon-high")
-        # The call starts at the app's volume; nothing needs typing for it.
+        # The app offered its own microphone and speaker, at full scale.
+        assert audio is not None and audio.address
         assert volume == 1.0
+        await asyncio.sleep(0.05)
+        assert pipe.microphone.opened == 1
         controls(_FakeControls())
+        # This client did not take them: the app's microphone is free again.
+        await asyncio.sleep(0.05)
+        assert pipe.microphone.closed == 1
         # Nothing is listening yet: the call stays on "connecting", without a cue.
         assert pipe.transitions == [pl._REALTIME_CONNECTING_STATE]
         assert pipe.cues == 0
@@ -264,24 +281,34 @@ async def test_run_subscription_call_active_controls_phases_and_hangup(monkeypat
 
 
 @pytest.mark.parametrize(
-    ("muted", "app_volume", "while_starting", "started_at", "typed"),
+    ("bridged", "muted", "app_volume", "while_starting", "started_at", "typed"),
     [
-        # Speaker off before the call: the client starts silent, nothing is typed.
-        (True, 1.0, None, 0.0, []),
-        (False, 0.6, None, 0.6, []),
+        # Another microphone server carries the call: the client plays by itself
+        # and starts at the app's volume, so nothing is typed.
+        (True, True, 1.0, None, 0.0, []),
+        (True, False, 0.6, None, 0.6, []),
         # Switched back on while the client was still starting.
-        (True, 0.6, False, 0.0, [0.6]),
-        (False, 1.0, True, 1.0, [0.0]),
+        (True, True, 0.6, False, 0.0, [0.6]),
+        (True, False, 1.0, True, 1.0, [0.0]),
+        # The app offered its own speaker (full scale) and the client plays by
+        # itself after all: the app's volume is typed, and put back afterwards.
+        (False, False, 1.0, None, 1.0, []),
+        (False, False, 0.6, None, 1.0, [0.6]),
+        (False, True, 0.6, None, 1.0, [0.0]),
     ],
 )
-async def test_the_call_starts_at_the_apps_speaker_volume(
-    monkeypatch, muted, app_volume, while_starting, started_at, typed,
+async def test_a_client_that_plays_by_itself_gets_the_apps_speaker_volume(
+    monkeypatch, bridged, muted, app_volume, while_starting, started_at, typed,
 ):
     """The client keeps a typed volume for good: a later call stayed silent."""
     from contextlib import asynccontextmanager
 
     from dodaios.live import antigravity_handoff
 
+    if bridged:
+        monkeypatch.setenv("ANTIGRAVITY_MIC", "127.0.0.1:4713")
+    else:
+        monkeypatch.delenv("ANTIGRAVITY_MIC", raising=False)
     pipe = _FakePipe(config("subscription"))
     pipe.is_speaker_muted = muted
     pipe._tts_volume = app_volume
@@ -290,6 +317,8 @@ async def test_the_call_starts_at_the_apps_speaker_volume(
     volumes: list[float] = []
 
     class _Controls:
+        own_audio = False
+
         def mic(self, muted: bool) -> None:
             return None
 
@@ -302,6 +331,7 @@ async def test_the_call_starts_at_the_apps_speaker_volume(
 
     async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
         started.append(options["volume"])
+        assert (options["audio"] is None) is bridged
         if while_starting is not None:
             pipe.is_speaker_muted = while_starting
         options["controls"](_Controls())
@@ -313,6 +343,267 @@ async def test_the_call_starts_at_the_apps_speaker_volume(
     await google_subscription_call.run_subscription_call(pipe)
     assert started == [started_at]
     assert volumes == typed
+
+
+@pytest.fixture
+def no_bridge(monkeypatch):
+    monkeypatch.delenv("ANTIGRAVITY_MIC", raising=False)
+
+
+def _call_with(monkeypatch, pipe: _FakePipe, client: Any) -> dict[str, Any]:
+    """Run ``client`` in place of the hand-over; returns what the tools were opened with."""
+    from contextlib import asynccontextmanager
+
+    from dodaios.live import antigravity_handoff
+
+    opened: dict[str, Any] = {}
+
+    @asynccontextmanager
+    async def fake_open(_cfg: Any, _call_id: str, language: str, **options: Any):
+        opened.update(language=language, **options)
+        yield object()
+
+    monkeypatch.setattr(google_subscription_call, "client_path", lambda: "/usr/bin/agy")
+    monkeypatch.setattr(google_subscription_call.GoogleVoiceTools, "open", fake_open)
+    monkeypatch.setattr(antigravity_handoff, "run_voice_client", client)
+    return opened
+
+
+class _OwnAudio:
+    """The controls of a client that took the app's microphone and speaker."""
+
+    own_audio = True
+
+    def __init__(self) -> None:
+        self.typed: list[Any] = []
+
+    def mic(self, muted: bool) -> None:
+        self.typed.append(("mic", muted))
+
+    def volume(self, value: float) -> None:
+        self.typed.append(("volume", value))
+
+
+async def test_the_call_is_heard_and_played_by_the_apps_own_devices(monkeypatch, no_bridge):
+    """Left to its own recording, the client reached Google as sound without words."""
+    from dodaios.live import client_audio
+    from dodaios.speech import pipeline as pl
+
+    monkeypatch.setattr(client_audio, "_HELLO_WAIT", 0.05)
+    monkeypatch.setattr(client_audio, "_ANSWER_GAP", 0.1)
+    cfg = config("subscription")
+    # Talking over the answer is on: nothing is held back while the voice plays.
+    cfg.google.live_interruptions = True
+    pipe = _FakePipe(cfg)
+    pipe._tts_volume = 0.6
+    controls = _OwnAudio()
+    wire: list[FakeCallClient] = []
+    started: list[float] = []
+    listening = asyncio.Event()
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        started.append(options["volume"])
+        line = FakeCallClient(options["audio"].address)
+        wire.append(line)
+        await line.open_microphone()
+        await line.open_speaker()
+        await options["audio"].taken.wait()
+        # Said while the client still starts: nobody would answer it.
+        pipe.microphone.say(tone(0.02, 1000))
+        await asyncio.sleep(0.1)
+        options["controls"](controls)
+        await report("active")
+        listening.set()
+        await asyncio.Event().wait()
+
+    _call_with(monkeypatch, pipe, client)
+    task = asyncio.create_task(google_subscription_call.run_subscription_call(pipe))
+    await asyncio.wait_for(listening.wait(), 3)
+    line = wire[0]
+
+    # The app's speaker plays the voice at the app's volume, so the client sends full scale.
+    assert started == [1.0]
+    # The call opened a microphone of its own, as every call without a wake word does.
+    assert pipe.microphone.buffers == [None]
+    pipe.microphone.say(tone(0.02, 2000))
+    assert await line.heard_voice() + await line.heard(320) == tone(0.02, 2000)
+
+    await line.say(b"\x10\x00" * 2400)
+    async with asyncio.timeout(3):
+        while pipe._player.pcm != b"\x10\x00" * 2400:  # noqa: ASYNC110 - a plain list
+            await asyncio.sleep(0.01)
+
+    # Mute, a dictation and the speaker switch act on the app's devices: no key
+    # and no command goes to the client, which would keep a typed volume for good.
+    await pipe._bus.emit(VoiceInputHeld(held=True))
+    pipe.microphone.say(tone(0.02, 3000))
+    await asyncio.sleep(0.1)
+    await pipe._bus.emit(VoiceInputHeld(held=False))
+    pipe._muted = True
+    await pipe._bus.emit(VoiceMuteChanged(muted=True))
+    pipe.microphone.say(tone(0.02, 4000))
+    await asyncio.sleep(0.1)
+    pipe._muted = False
+    await pipe._bus.emit(VoiceMuteChanged(muted=False))
+    await pipe._bus.emit(VoiceSpeakerMuteChanged(muted=True, volume=0.6))
+    pipe.microphone.say(tone(0.02, 5000))
+    # What was said during the dictation and while muted never reached the client.
+    assert await line.heard_voice() == tone(0.01, 5000)
+    assert controls.typed == []
+
+    pipe._hangup_event.set()
+    assert await asyncio.wait_for(task, 3) == pl.HANGUP_HOTKEY
+    # Silence and a closed microphone at once, whatever the client still does.
+    assert pipe.microphone.closed == 1
+    await line.say(b"\x20\x00" * 2400)
+    await asyncio.sleep(0.2)
+    assert pipe._player.pcm == b"\x10\x00" * 2400
+    await line.close()
+
+
+@pytest.mark.parametrize("interruptions", [True, False])
+async def test_the_persons_choice_about_talking_over_reaches_the_microphone(
+    monkeypatch, no_bridge, interruptions,
+):
+    """Without it the microphone is closed while the answer plays (no echo on speakers)."""
+    from dodaios.speech import google_call_audio
+
+    built: list[bool] = []
+
+    class Recorded(google_call_audio.CallAudio):
+        def __init__(self, pipe: Any, *, interruptions: bool) -> None:
+            built.append(interruptions)
+            super().__init__(pipe, interruptions=interruptions)
+
+    monkeypatch.setattr(google_call_audio, "CallAudio", Recorded)
+    cfg = config("subscription")
+    cfg.google.live_interruptions = interruptions
+    pipe = _FakePipe(cfg)
+
+    async def client(_mgr: Any, _exe: str, report: Any, **_options: Any) -> None:
+        await report("ended")
+
+    _call_with(monkeypatch, pipe, client)
+
+    await google_subscription_call.run_subscription_call(pipe)
+
+    assert built == [interruptions]
+
+
+async def test_a_call_whose_microphone_is_lost_ends_with_the_reason(monkeypatch, no_bridge):
+    """Without a microphone the call would go on in silence."""
+    from dodaios.speech import pipeline as pl
+
+    pipe = _FakePipe(config("subscription"))
+    closed: list[str] = []
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        options["controls"](_OwnAudio())
+        await report("active")
+        pipe.microphone.fail(RuntimeError("the microphone permission was taken away"))
+        try:
+            await asyncio.Event().wait()
+        finally:
+            closed.append("client")
+
+    _call_with(monkeypatch, pipe, client)
+
+    reason = await asyncio.wait_for(google_subscription_call.run_subscription_call(pipe), 3)
+
+    assert reason == pl.HANGUP_ERROR
+    assert closed == ["client"]
+    assert pipe._last_realtime_start_error["message"]
+    assert "microphone" in pipe._last_realtime_start_error["message"].lower()
+
+
+async def test_a_call_without_an_address_to_offer_uses_the_clients_devices(
+    monkeypatch, no_bridge,
+):
+    from dodaios.speech import google_call_audio
+
+    async def no_address(_self: Any) -> str:
+        raise OSError("no loopback address")
+
+    monkeypatch.setattr(google_call_audio.CallAudio, "start", no_address)
+    pipe = _FakePipe(config("subscription"))
+    pipe._tts_volume = 0.6
+    seen: dict[str, Any] = {}
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        seen.update(audio=options["audio"], volume=options["volume"])
+        await report("ended")
+
+    _call_with(monkeypatch, pipe, client)
+
+    await google_subscription_call.run_subscription_call(pipe)
+
+    assert seen == {"audio": None, "volume": 0.6}
+
+
+@pytest.mark.parametrize(
+    ("pin", "running", "chat", "default", "language", "basis"),
+    [
+        # A reply language the person chose decides, whatever was spoken before.
+        ("de", "en", "es", "de", "de", "chosen"),
+        # The conversation running in this app.
+        ("auto", "de", "es", "de", "de", "spoken"),
+        # After a restart: the person's own sentences in the chat the call continues.
+        ("auto", "", "de", "en", "de", "spoken"),
+        (None, "", "tr", "en", "tr", "spoken"),
+        # Nothing known: the resolver's default, and the voice follows the person.
+        ("auto", "", "", "en", "en", "default"),
+    ],
+)
+async def test_the_call_opens_in_the_language_the_person_speaks(
+    monkeypatch, no_bridge, pin, running, chat, default, language, basis,
+):
+    """A German speaker was greeted in English after every restart of the app."""
+    from dodaios.agent_chat import app_service
+
+    asked: list[Any] = []
+
+    def spoken(reply_language: Any = None) -> str:
+        asked.append(reply_language)
+        return chat
+
+    monkeypatch.setattr(app_service, "current_voice_language", spoken)
+    cfg = config("subscription")
+    cfg.brain.reply_language = pin
+    pipe = _FakePipe(cfg)
+    pipe.language = default
+    pipe._brain = SimpleNamespace(reply_language=pin, conversation_language=running)
+
+    async def client(_mgr: Any, _exe: str, report: Any, **_options: Any) -> None:
+        await report("ended")
+
+    opened = _call_with(monkeypatch, pipe, client)
+
+    await google_subscription_call.run_subscription_call(pipe)
+
+    assert opened == {"language": language, "basis": basis}
+    # The chat is read only when nothing nearer says which language it is.
+    assert asked == ([] if basis == "chosen" or running else [pin])
+
+
+async def test_a_chat_that_cannot_be_read_does_not_hold_the_call(monkeypatch, no_bridge):
+    from dodaios.agent_chat import app_service
+
+    def broken(_reply_language: Any = None) -> str:
+        raise RuntimeError("the chat store is locked")
+
+    monkeypatch.setattr(app_service, "current_voice_language", broken)
+    cfg = config("subscription")
+    cfg.brain.reply_language = "auto"
+    pipe = _FakePipe(cfg)
+
+    async def client(_mgr: Any, _exe: str, report: Any, **_options: Any) -> None:
+        await report("ended")
+
+    opened = _call_with(monkeypatch, pipe, client)
+
+    await google_subscription_call.run_subscription_call(pipe)
+
+    assert opened == {"language": "en", "basis": "default"}
 
 
 async def test_a_hang_up_ends_the_call_at_once_while_the_client_closes_behind_it(monkeypatch):
@@ -631,6 +922,42 @@ async def test_the_first_message_names_the_assistant_the_language_and_the_person
     plain = GoogleVoiceTools(config("subscription"), "call-2", "en", _FakeBridge())
     assert "rules for calls" not in plain.opening()
     assert "say everything in English" in plain.opening()
+
+
+def test_the_first_message_says_how_sure_the_language_is():
+    """Nobody has spoken when the voice is told which language to use."""
+    cfg = config("subscription")
+    cfg.trigger = SimpleNamespace(wake_word=SimpleNamespace(phrase="Hey Nova"))
+
+    # The person's conversation so far was German: German from the first word
+    # (told only how to greet, the voice answered a German question in English),
+    # and it follows them when they speak another language in the call.
+    spoken = GoogleVoiceTools(cfg, "call-1", "de", _FakeBridge(), basis="spoken").opening()
+    assert "say everything in German, from your first word." in spoken
+    assert "Only when the person clearly speaks another language to you" in spoken
+    assert spoken.endswith(
+        "exactly this sentence and nothing else: "
+        "Hallo, hier ist Nova. Was kann ich für dich tun?"  # i18n-allow
+    )
+
+    # A language the person chose is not up for change.
+    chosen = GoogleVoiceTools(cfg, "call-2", "de", _FakeBridge(), basis="chosen").opening()
+    assert "The person speaks German: say everything in German. " in chosen
+    assert "another language" not in chosen
+
+    # Nothing is known: told "the person speaks English", the voice greeted a
+    # German speaker in English and was held to it.
+    unknown = GoogleVoiceTools(cfg, "call-3", "en", _FakeBridge(), basis="default").opening()
+    assert "It is not known which language the person speaks." in unknown
+    assert "say everything in the language the person speaks to you" in unknown
+    assert "The person speaks English" not in unknown
+
+    # No greeting is written in Turkish: the voice says ours in the person's language.
+    other = GoogleVoiceTools(cfg, "call-4", "tr", _FakeBridge(), basis="spoken").opening()
+    assert "say everything in Turkish, from your first word." in other
+    assert other.endswith(
+        "with only this sentence, said in Turkish: Hi, this is Nova. What can I do for you?"
+    )
 
 
 async def test_realtime_switch_persists_subscription_even_when_sign_in_required(

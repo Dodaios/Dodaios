@@ -44,6 +44,7 @@ _VOLUME_SAVE_WAIT = 0.5
 _STATUS_ROW = re.compile(r"live\s+\d+:\d+\s*·\s*(.+?)\s*·\s*f6\b", re.I)
 _STATES = frozenset({"starting", "listening", "thinking", "speaking", "stopping"})
 _TIER = re.compile(r"(?:google ai )?(?:plus|pro|ultra(?:\s*\(?\d+x\)?)?)", re.I)
+_LOOPBACK = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\]):\d{1,5}")
 _OS_ENV = frozenset(
     """
     path pathext home userprofile username user userdomain logname homedrive homepath
@@ -56,13 +57,25 @@ _OS_ENV = frozenset(
 )
 
 
-def _client_env() -> dict[str, str]:
+def environment_bridge() -> str:
+    """A microphone server the app itself was started with, on this computer only.
+
+    The client then takes its audio from there, as its own documentation
+    describes, and the app keeps its devices out of the call.
+    """
+    mic = os.environ.get("ANTIGRAVITY_MIC", "")
+    return mic if _LOOPBACK.fullmatch(mic) else ""
+
+
+def _client_env(audio: str = "") -> dict[str, str]:
     # Keep desktop audio and the OS login available without inheriting provider
     # keys, Cloud project selectors or alternate model endpoints.
     env = {k: v for k, v in os.environ.items() if k.lower() in _OS_ENV}
     env.update(TERM="xterm-256color", COLORTERM="truecolor")
-    mic = os.environ.get("ANTIGRAVITY_MIC", "")
-    if re.fullmatch(r"(?:127\.0\.0\.1|localhost|\[::1\]):\d{1,5}", mic):
+    # ``audio`` is the app's own microphone and speaker for this call
+    # (``live.client_audio``): the client connects there and opens no device.
+    mic = environment_bridge() or audio
+    if _LOOPBACK.fullmatch(mic):
         env["ANTIGRAVITY_MIC"] = mic
     return env
 
@@ -421,7 +434,9 @@ async def _hang_up(manager: PtyManager, tid: str, screen: _Screen) -> None:
 class ClientControls:
     """Controls for one admitted official-client call, on its owning loop."""
 
-    def __init__(self, manager: PtyManager, tid: str, own_volume: int = 100) -> None:
+    def __init__(
+        self, manager: PtyManager, tid: str, own_volume: int = 100, *, own_audio: bool = False,
+    ) -> None:
         self.manager = manager
         self.tid = tid
         self._muted = False
@@ -429,12 +444,19 @@ class ClientControls:
         self.own_volume = own_volume
         #: Whether this call typed a volume: the client then saved it for good.
         self.volume_typed = False
+        #: The client takes microphone and speaker from the app. Mute and volume
+        #: then work on the app's own devices and nothing is typed for them.
+        self.own_audio = own_audio
 
     def mic(self, muted: bool) -> None:
+        if self.own_audio:
+            return
         if muted != self._muted and self.manager.write(self.tid, "\x1b[17;2~"):
             self._muted = muted
 
     def volume(self, value: float) -> None:
+        if self.own_audio:
+            return
         if self.manager.write(self.tid, f"/voice volume {_percent(value)}\r"):
             self.volume_typed = True
 
@@ -454,8 +476,13 @@ async def _restore_volume(manager: PtyManager, tid: str, handle: ClientControls 
 
 async def _spawn(
     manager: PtyManager, argv: tuple[str, ...], workspace: Path, screen: _Screen,
+    audio: Any | None = None,
 ) -> str:
-    """Start the client in its own terminal and return the terminal's id."""
+    """Start the client in its own terminal and return the terminal's id.
+
+    ``audio`` is the app's microphone and speaker for this call; it learns
+    which process may connect to it.
+    """
     # Shield process creation so even a disconnect during spawn reaps its child.
     launch = asyncio.create_task(
         manager.spawn(
@@ -466,7 +493,7 @@ async def _spawn(
             40,
             screen.output,
             screen.closed,
-            env=_client_env(),
+            env=_client_env(audio.address if audio is not None else ""),
             on_probe=screen.reply,
         )
     )
@@ -476,7 +503,17 @@ async def _spawn(
         session = await launch
         manager.close(session.terminal_id)
         raise
+    if audio is not None:
+        audio.owned_by(int(getattr(session, "pid", 0) or 0))
     return session.terminal_id
+
+
+async def _controls(manager: PtyManager, tid: str, audio: Any | None) -> ClientControls:
+    """The call's controls, by whose devices carry it."""
+    own = audio is not None and await audio.settled()
+    if audio is not None:
+        log.info("Google call: audio through %s", "the app" if own else "the client's own devices")
+    return ClientControls(manager, tid, _client_volume(), own_audio=own)
 
 
 async def run_voice_client(
@@ -490,13 +527,16 @@ async def run_voice_client(
     phase: Callable[[str], Awaitable[None]] | None = None,
     call: Any | None = None,
     volume: float | None = None,
+    audio: Any | None = None,
 ) -> None:
     """Start voice in the very process that proves its personal subscription.
 
     ``call`` carries the person's choices (``core.google_access.CallOptions``)
     and ``volume`` the app's own speaker volume (0 to 1) the call starts at.
-    "active" is reported when the client hears the person, and ``phase`` gets
-    every later change between listening, thinking and speaking.
+    ``audio`` (``live.client_audio.ClientAudio``, already started) offers the
+    client the app's microphone and speaker; the controls say whether it took
+    them. "active" is reported when the client hears the person, and ``phase``
+    gets every later change between listening, thinking and speaking.
     """
     if manager is None:
         manager = PtyManager()
@@ -513,7 +553,7 @@ async def run_voice_client(
         if call is not None and not check_only:
             # An id the account does not list leaves the client on its own default.
             argv += ("--model", call.model)
-        tid = await _spawn(manager, argv, workspace, screen)
+        tid = await _spawn(manager, argv, workspace, screen, audio)
         handle: ClientControls | None = None
         try:
             account = await _await_entitlement(manager, tid, screen, status)
@@ -535,7 +575,7 @@ async def run_voice_client(
                 await report(refusal)
                 return
             if controls is not None:
-                handle = ClientControls(manager, tid, _client_volume())
+                handle = await _controls(manager, tid, audio)
                 controls(handle)
             await report("active")
             await _follow(screen, phase)

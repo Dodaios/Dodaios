@@ -446,3 +446,87 @@ async def test_a_refusal_before_the_line_opens_is_reported_without_opening():
     await fake.emit(TID, "Error: usage limit reached")
     await asyncio.wait_for(task, 4)
     assert states == ["quota_exhausted"]
+
+
+class _Offered:
+    """The app's own microphone and speaker, as the hand-over sees them."""
+
+    address = "127.0.0.1:50123"
+
+    def __init__(self, taken: bool) -> None:
+        self.taken = asyncio.Event()
+        if taken:
+            self.taken.set()
+        self.owner: int | None = None
+
+    def owned_by(self, pid: int) -> None:
+        self.owner = pid
+
+    async def settled(self) -> bool:
+        return self.taken.is_set()
+
+
+async def test_the_client_takes_microphone_and_speaker_from_the_app(monkeypatch):
+    """Its own recording reached Google as sound without words on one Mac."""
+    monkeypatch.delenv("ANTIGRAVITY_MIC", raising=False)
+    monkeypatch.setattr(handoff, "_client_volume", lambda: 60)
+    fake = FakePtyManager()
+    states, handles = [], []
+    offered = _Offered(taken=True)
+    task = await open_line(fake, states, audio=offered, controls=handles.append)
+
+    # The client looks for a microphone server exactly there,
+    assert fake.spawns[0]["env"]["ANTIGRAVITY_MIC"] == "127.0.0.1:50123"
+    # and only its own process may connect to it.
+    assert offered.owner == 4242
+    assert handles[0].own_audio is True
+    # Mute and volume work on the app's devices: no key, and no command the
+    # client would save for the person's own conversations.
+    typed = len(fake.typed)
+    handles[0].mic(True)
+    handles[0].volume(0.0)
+    assert len(fake.typed) == typed
+    await hang_up(task)
+    assert fake.typed[-1] == HANG_UP
+    assert not any("volume" in text for text in fake.typed)
+
+
+async def test_a_client_that_does_not_take_the_apps_audio_keeps_its_own_controls(monkeypatch):
+    monkeypatch.delenv("ANTIGRAVITY_MIC", raising=False)
+    monkeypatch.setattr(handoff, "_VOLUME_SAVE_WAIT", 0.0)
+    fake = FakePtyManager()
+    states, handles = [], []
+    offered = _Offered(taken=False)
+    task = await open_line(fake, states, audio=offered, controls=handles.append)
+
+    assert handles[0].own_audio is False
+    handles[0].mic(True)
+    handles[0].volume(0.4)
+    assert fake.typed[-2:] == ["\x1b[17;2~", "/voice volume 40\r"]
+    await hang_up(task)
+
+
+@pytest.mark.parametrize(
+    ("own", "offered", "expected"),
+    [
+        # A microphone server the app itself was started with stays in charge.
+        ("127.0.0.1:4713", "127.0.0.1:50123", "127.0.0.1:4713"),
+        ("localhost:4713", "", "localhost:4713"),
+        ("", "127.0.0.1:50123", "127.0.0.1:50123"),
+        ("", "", None),
+        # Never another computer: the audio of a call stays on this one.
+        ("192.168.1.20:4713", "", None),
+        ("192.168.1.20:4713", "127.0.0.1:50123", "127.0.0.1:50123"),
+        ("", "example.org:4713", None),
+    ],
+)
+def test_the_client_only_ever_gets_an_audio_address_on_this_computer(
+    monkeypatch, own, offered, expected,
+):
+    if own:
+        monkeypatch.setenv("ANTIGRAVITY_MIC", own)
+    else:
+        monkeypatch.delenv("ANTIGRAVITY_MIC", raising=False)
+
+    assert handoff._client_env(offered).get("ANTIGRAVITY_MIC") == expected
+    assert handoff.environment_bridge() == (own if own and expected == own else "")

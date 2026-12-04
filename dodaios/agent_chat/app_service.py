@@ -71,3 +71,16 @@ def current_voice_history() -> list[Any]:
     app = get_web_app()
     svc = service_from_state(app.state) if app is not None else None
     return svc.voice_chat_history() if svc is not None else []
+
+
+def current_voice_language(reply_language: object = None) -> str:
+    """The language of the conversation a call continues, from the person's own words.
+
+    ``""`` when nothing says so, and without a running app. For a call that
+    speaks before the person did. Blocking (SQLite): call it off the event loop.
+    """
+    from dodaios.core.runtime_refs import get_web_app
+
+    app = get_web_app()
+    svc = service_from_state(app.state) if app is not None else None
+    return svc.voice_chat_language(reply_language) if svc is not None else ""
