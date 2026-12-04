@@ -36,7 +36,7 @@ export default function ModelViewer({ url, name, unavailable, hint }: ModelViewe
     renderer.outputColorSpace = SRGBColorSpace;
     element.appendChild(renderer.domElement);
     const scene = new Scene();
-    const camera = new PerspectiveCamera(40, 1, 0.01, 100);
+    const camera = new PerspectiveCamera(40, 1, 0.2, 100);
     scene.add(new AmbientLight(0xffffff, 1.1));
     const key = new DirectionalLight(0xfff0dc, 2.4);
     key.position.set(2, 3, 4);
