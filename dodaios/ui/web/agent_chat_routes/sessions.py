@@ -252,8 +252,10 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
     )
     computer_id = _r._validate_computer(body.computer_id, body.surface, runner=resolved_runner)
     try:
+        from dodaios.agent_chat.runner_cli.cloud import validate_cloud_repo
         from dodaios.agent_chat.thread_sessions import clean_vendor_session
 
+        cloud_repo = validate_cloud_repo(body.cloud_repo)
         vendor = clean_vendor_session(
             resolved_runner,
             body.vendor_session,
@@ -273,6 +275,8 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
             title=body.title,
             surface=body.surface,
             account_id=body.account_id,
+            cloud_repo=cloud_repo,
+            cloud_branch=(body.cloud_branch or "").strip(),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -67,7 +67,9 @@ CREATE TABLE IF NOT EXISTS agent_chat_sessions (
     speed            TEXT NOT NULL DEFAULT '',
     started_by       TEXT NOT NULL DEFAULT '',
     build_mode       TEXT NOT NULL DEFAULT '',
-    cleared_seq      INTEGER NOT NULL DEFAULT 0
+    cleared_seq      INTEGER NOT NULL DEFAULT 0,
+    cloud_repo       TEXT NOT NULL DEFAULT '',
+    cloud_branch     TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS agent_chat_events (
     session_id  TEXT NOT NULL,
@@ -265,6 +267,12 @@ class AgentChatSession:
     #: (``/clear`` in a coding thread); 0 = never cleared. The events before it
     #: stay stored and no reader gets them (``AgentChatStore.list_events``).
     cleared_seq: int = 0
+    #: GitHub repository slug (``owner/repo``) targeted when running in a
+    #: provider's cloud; empty = infer from the local folder's git remote.
+    cloud_repo: str = ""
+    #: Remote branch name targeted when running in a provider's cloud;
+    #: empty = infer from the repository's default / pushed branch.
+    cloud_branch: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -398,6 +406,14 @@ class AgentChatStore:
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN cleared_seq INTEGER NOT NULL DEFAULT 0"
             )
+        if "cloud_repo" not in have:
+            self._conn.execute(
+                "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_repo TEXT NOT NULL DEFAULT ''"
+            )
+        if "cloud_branch" not in have:
+            self._conn.execute(
+                "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_branch TEXT NOT NULL DEFAULT ''"
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -478,6 +494,8 @@ class AgentChatStore:
         computer_id: str = "",
         speed: str = "",
         build_mode: str = "",
+        cloud_repo: str = "",
+        cloud_branch: str = "",
     ) -> AgentChatSession:
         if surface not in SURFACES:
             raise ValueError(f"surface must be one of {SURFACES}, not {surface!r}")
@@ -491,7 +509,8 @@ class AgentChatStore:
                 "INSERT INTO agent_chat_sessions (session_id, title, provider, model, effort, "
                 "cwd, permission_mode, vendor_session, created_ms, updated_ms, message_count, "
                 "preview, surface, account_id, runtime, computer_id, last_message_ms, speed, "
-                "build_mode) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?)",
+                "build_mode, cloud_repo, cloud_branch) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     sid,
                     title,
@@ -510,6 +529,8 @@ class AgentChatStore:
                     speed,
                     # Only a session that starts in Plan has a mode to return to.
                     build_mode if mode in _PLAN_MODES else "",
+                    cloud_repo,
+                    cloud_branch,
                 ),
             )
             self._conn.commit()
@@ -720,6 +741,8 @@ class AgentChatStore:
             "account_id",
             "runtime",
             "computer_id",
+            "cloud_repo",
+            "cloud_branch",
         }
         updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
         if not updates:
@@ -1720,6 +1743,9 @@ class AgentChatStore:
 
     @staticmethod
     def _row_to_session(row: sqlite3.Row) -> AgentChatSession:
+        keys = set(row.keys())
+        s = lambda col: str(row[col] or "") if col in keys else ""  # noqa: E731
+        i = lambda col: int(row[col] or 0) if col in keys else 0  # noqa: E731
         return AgentChatSession(
             session_id=row["session_id"],
             title=row["title"],
@@ -1734,14 +1760,14 @@ class AgentChatStore:
             message_count=int(row["message_count"]),
             preview=row["preview"],
             surface=str(row["surface"] or DEFAULT_SURFACE),
-            account_id=str(row["account_id"] or "") if "account_id" in row.keys() else "",
-            runtime=str(row["runtime"] or "") if "runtime" in row.keys() else "",
-            computer_id=str(row["computer_id"] or "") if "computer_id" in row.keys() else "",
-            last_message_ms=(
-                int(row["last_message_ms"] or 0) if "last_message_ms" in row.keys() else 0
-            ),
-            speed=str(row["speed"] or "") if "speed" in row.keys() else "",
-            started_by=str(row["started_by"] or "") if "started_by" in row.keys() else "",
-            build_mode=str(row["build_mode"] or "") if "build_mode" in row.keys() else "",
-            cleared_seq=int(row["cleared_seq"] or 0) if "cleared_seq" in row.keys() else 0,
+            account_id=s("account_id"),
+            runtime=s("runtime"),
+            computer_id=s("computer_id"),
+            last_message_ms=i("last_message_ms"),
+            speed=s("speed"),
+            started_by=s("started_by"),
+            build_mode=s("build_mode"),
+            cleared_seq=i("cleared_seq"),
+            cloud_repo=s("cloud_repo"),
+            cloud_branch=s("cloud_branch"),
         )
