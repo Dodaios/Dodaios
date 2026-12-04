@@ -30,6 +30,7 @@ from ..schemas import (
     InboundReactionRequest,
     ReactionAck,
     ReactionRequest,
+    check_federation_request_host,
 )
 
 log = logging.getLogger(__name__)
@@ -158,7 +159,10 @@ async def _forward_reaction(request: Request, target_url: str, raw_body: bytes) 
         # production uses the default.
         forwarder = getattr(request.app.state, "federation_http", None)
         if forwarder is None:
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(
+                timeout=timeout,
+                event_hooks={"request": [check_federation_request_host]},
+            ) as client:
                 resp = await client.post(
                     f"{target_url.rstrip('/')}/api/v1/federation/reactions/inbound",
                     content=raw_body, headers=headers_pass,

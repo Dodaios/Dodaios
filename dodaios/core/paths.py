@@ -291,9 +291,19 @@ def ensure_session_output_dir(slug: str) -> tuple[Path, Path]:
         equals ``canonical``, so callers always receive a usable path and no
         stray ``~/Desktop/Dodaios-Output`` folder is created.
     """
+    import re
     import subprocess
 
     from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    if (
+        not slug
+        or "/" in slug
+        or "\\" in slug
+        or ".." in slug
+        or not re.fullmatch(r"[A-Za-z0-9._-]+", slug)
+    ):
+        raise ValueError(f"Invalid session output slug: {slug!r}")
 
     canonical = user_outputs_dir() / slug
     canonical.mkdir(parents=True, exist_ok=True)

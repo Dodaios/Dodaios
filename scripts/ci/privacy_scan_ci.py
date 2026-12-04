@@ -161,14 +161,12 @@ def main(argv: list[str]) -> int:
         if gate.forbidden_pushed_file(rel, text, forbidden):
             blocked = True
             print(f"PRIVACY-CI BLOCK: forbidden secret file: {rel}", file=sys.stderr)
-        for finding in gate.scan_text_for_secrets(rel, text, compiled, allowlist):
+        hits = gate.scan_text_for_secrets(rel, text, compiled, allowlist)
+        if hits:
             blocked = True
-            # Never echo the secret value into the (potentially public) log;
-            # resolve rule name from static compiled definitions + untainted rel.
-            matched_pattern = finding["pattern"]
-            rule_name = next((name for name, _ in compiled if name == matched_pattern), "rule")
+            # Never echo any value from the scanner into public CI logs.
             print(
-                f"PRIVACY-CI BLOCK: secret ({rule_name}) in {rel}",
+                f"PRIVACY-CI BLOCK: disallowed pattern in {rel} ({len(hits)} hit(s))",
                 file=sys.stderr,
             )
 

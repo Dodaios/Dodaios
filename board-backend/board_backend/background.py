@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 from sqlalchemy import and_, or_
 
 from .models import ActivityItem, Friend, PairToken, PushLog
+from .schemas import check_federation_request_host
 
 log = logging.getLogger(__name__)
 
@@ -50,8 +51,10 @@ class StoriesCleanup:
         self._task.cancel()
         try:
             await self._task
-        except (asyncio.CancelledError, Exception):
-            pass
+        except asyncio.CancelledError:
+            pass  # Expected on shutdown cancellation.
+        except Exception:  # noqa: BLE001 — shutdown cleanup must not fail on task error
+            log.debug("stories-cleanup task exited with error during stop", exc_info=True)
         self._task = None
 
     async def _loop(self) -> None:
@@ -76,7 +79,7 @@ class StoriesCleanup:
         - ``PushLog`` audit entries older than 30 days (data minimization)
         - Expired or already-used ``PairToken`` rows older than 24 hours
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         push_log_cutoff = now - timedelta(days=30)
         token_cutoff = now - timedelta(hours=24)
         with self._sf() as session:
@@ -137,7 +140,10 @@ class FederationPuller:
 
     async def start(self) -> None:
         if self._http is None:
-            self._http = httpx.AsyncClient(timeout=10.0)
+            self._http = httpx.AsyncClient(
+                timeout=10.0,
+                event_hooks={"request": [check_federation_request_host]},
+            )
         self._loop = asyncio.get_running_loop()
         await self._reconcile()
         if self._scheduler is None or self._scheduler.done():
@@ -187,8 +193,10 @@ class FederationPuller:
         for t in list(self._tasks.values()):
             try:
                 await t
-            except (asyncio.CancelledError, Exception):
-                pass
+            except asyncio.CancelledError:
+                pass  # Expected on shutdown cancellation.
+            except Exception:  # noqa: BLE001 — shutdown cleanup must not fail on task error
+                log.debug("federation pull task exited with error during stop", exc_info=True)
         self._tasks.clear()
         self._targets.clear()
         if self._owns_http and self._http is not None:
@@ -217,7 +225,7 @@ class FederationPuller:
                 items = await self._pull_once(friend_url)
                 self._last_results[key] = {
                     "items_count": len(items),
-                    "fetched_at": datetime.now(timezone.utc).isoformat(),
+                    "fetched_at": datetime.now(UTC).isoformat(),
                     "ok": True,
                 }
                 self._update_last_pull(owner_pubkey, friend_pubkey)
@@ -246,7 +254,7 @@ class FederationPuller:
         with self._sf() as session:
             row = session.get(Friend, (owner_pubkey, friend_pubkey))
             if row is not None:
-                row.last_pull_at = datetime.now(timezone.utc)
+                row.last_pull_at = datetime.now(UTC)
                 session.commit()
 
     @property

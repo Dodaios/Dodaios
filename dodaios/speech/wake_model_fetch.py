@@ -186,7 +186,7 @@ def ensure_vosk_model(
         echo(f"downloading wake model '{spec.zip_name}' (one-time, ~40 MB)")
         blob = getter(url)
         digest = hashlib.sha256(blob).hexdigest()
-        if spec.sha256 and digest != spec.sha256:
+        if not spec.sha256 or digest != spec.sha256:
             echo(
                 f"wake model '{spec.zip_name}' hash mismatch "
                 f"(expected {spec.sha256[:12]}..., got {digest[:12]}...); skipping"
@@ -197,8 +197,12 @@ def ensure_vosk_model(
         # Extract to a sibling temp dir, then atomically move into place.
         lang_dir.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=str(lang_dir.parent)) as td:
-            tdir = Path(td)
+            tdir = Path(td).resolve()
             with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+                for info in zf.infolist():
+                    target = (tdir / info.filename).resolve()
+                    if target != tdir and tdir not in target.parents:
+                        raise ValueError(f"Unsafe zip member path: {info.filename!r}")
                 zf.extractall(tdir)
             if not _lang_dir_has_model(tdir):
                 echo(f"wake model '{spec.zip_name}' extracted but not a valid model; skipping")

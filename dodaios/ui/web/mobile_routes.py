@@ -521,7 +521,7 @@ def _ip_disallowed_for_push(addr: ipaddress.IPv4Address | ipaddress.IPv6Address)
 def _validate_push_endpoint(endpoint: str) -> None:
     """Ensure a Web Push subscription endpoint is a public HTTPS URL (no SSRF)."""
     try:
-        parsed = urlsplit(endpoint)
+        parsed = urlsplit(endpoint.strip())
         port = parsed.port
     except ValueError as exc:
         raise HTTPException(422, "A push endpoint must be a valid HTTPS address.") from exc

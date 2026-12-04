@@ -28,6 +28,7 @@ from dodaios.board.sync import (
     _load_or_create_privkey,
     _resolve_admin_token,
 )
+from dodaios.core.http_guard import BlockedDestination, public_only_async
 
 try:
     from board_backend.crypto import AUDIENCE_FIELD, canonical_json, sign, signed_audience
@@ -73,7 +74,7 @@ ALLOWED_POST_PATHS = frozenset({
 
 # PATCH paths have a path parameter — strictly require a 64-char hex pubkey
 # with no extra segments, dot-dots, query strings, or fragments.
-_ALLOWED_PATCH_PATH_RE = re.compile(r"/api/v1/friends/[0-9a-fA-F]{64}")
+_ALLOWED_PATCH_PATH_RE = re.compile(r"/api/v1/friends/[0-9a-f]{64}")
 
 _LOOPBACK_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1"})
 
@@ -241,27 +242,24 @@ async def pair_accept_from_friend(
         "friend_url": own_backend,
         "friend_display_name": display,
     }
-    async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as c:
-        resp = await c.post(f"{target_owner_url}/api/v1/pair/accept", json=body)
+    async with httpx.AsyncClient(
+        timeout=10.0,
+        follow_redirects=False,
+        **public_only_async(schemes=("https",)),
+    ) as c:
+        try:
+            resp = await c.post(f"{target_owner_url}/api/v1/pair/accept", json=body)
+        except BlockedDestination as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="pair url must point at a public https backend",
+            ) from exc
         if resp.status_code != 200:
-            raise HTTPException(status_code=resp.status_code, detail=resp.text)
-        accept_resp = resp.json()
-
-        # Bidirectional: we now register A as our friend too.
-        # That would happen via OUR backend's pair/initiate → A sends an
-        # accept back — too complex. Pragma: we add A directly into our
-        # own backend via an admin-only "manual add" route that we add
-        # here. (Future: A could automatically accept back in a
-        # two-phase handshake.)
-        admin = _resolve_admin_token(kr)
-        if admin:
-            await c.post(
-                f"{own_backend}/api/v1/pair/initiate",
-                json={}, headers={"X-Admin-Token": admin},
+            raise HTTPException(
+                status_code=502 if resp.status_code >= 500 else resp.status_code,
+                detail="friend backend rejected pairing request",
             )
-            # The initiate token is consumed by the friend, who mirrors this
-            # action. For MVP: we return the accept response and the user
-            # initiates the second pair step themselves if needed.
+        accept_resp = resp.json()
         return accept_resp
 
 

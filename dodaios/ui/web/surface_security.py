@@ -189,6 +189,84 @@ def reset_ws_tickets() -> None:
         _WS_TICKETS.clear()
 
 
+_SESSION_RATE_LOCK = threading.Lock()
+_SESSION_FAILURES: dict[str, list[float]] = {}
+_SESSION_FAIL_WINDOW_S = 60.0
+_SESSION_FAIL_MAX = 20
+_SESSION_RATE_MAX_CLIENTS = 1024
+
+_DEFAULT_SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
+    (b"x-frame-options", b"SAMEORIGIN"),
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"content-security-policy", b"frame-ancestors 'self'"),
+)
+
+
+def _client_key(scope: Scope) -> str:
+    client = scope.get("client")
+    if isinstance(client, (tuple, list)) and client:
+        return str(client[0])
+    return "unknown"
+
+
+def _session_rate_limited(client_key: str) -> bool:
+    now = time.monotonic()
+    cutoff = now - _SESSION_FAIL_WINDOW_S
+    with _SESSION_RATE_LOCK:
+        stamps = _SESSION_FAILURES.get(client_key)
+        if not stamps:
+            return False
+        fresh = [t for t in stamps if t >= cutoff]
+        if fresh:
+            _SESSION_FAILURES[client_key] = fresh
+        else:
+            _SESSION_FAILURES.pop(client_key, None)
+        return len(fresh) >= _SESSION_FAIL_MAX
+
+
+def _record_session_failure(client_key: str) -> None:
+    now = time.monotonic()
+    cutoff = now - _SESSION_FAIL_WINDOW_S
+    with _SESSION_RATE_LOCK:
+        if (
+            len(_SESSION_FAILURES) >= _SESSION_RATE_MAX_CLIENTS
+            and client_key not in _SESSION_FAILURES
+        ):
+            _SESSION_FAILURES.clear()
+        stamps = [t for t in _SESSION_FAILURES.get(client_key, []) if t >= cutoff]
+        stamps.append(now)
+        _SESSION_FAILURES[client_key] = stamps
+
+
+def _clear_session_failures(client_key: str) -> None:
+    with _SESSION_RATE_LOCK:
+        _SESSION_FAILURES.pop(client_key, None)
+
+
+def reset_session_rate_limit() -> None:
+    """Test hook: clears recorded failed session-bootstrap attempts."""
+    with _SESSION_RATE_LOCK:
+        _SESSION_FAILURES.clear()
+
+
+def _with_security_headers(scope: Scope, send: Send) -> Send:
+    """Attach default framing and MIME-sniffing headers on HTTP responses if absent."""
+    if scope.get("type") != "http":
+        return send
+
+    async def wrapped(message: dict[str, Any]) -> None:
+        if message.get("type") == "http.response.start":
+            raw_headers = list(message.get("headers") or ())
+            present = {bytes(name).lower() for name, _ in raw_headers}
+            added = [pair for pair in _DEFAULT_SECURITY_HEADERS if pair[0] not in present]
+            if added:
+                message = {**message, "headers": raw_headers + added}
+        await send(message)
+
+    return wrapped
+
+
 def _iter_values(value: str | Iterable[str] | None) -> tuple[str, ...]:
     if value is None:
         return ()
@@ -1076,6 +1154,17 @@ class SurfaceSecurity:
             )
             return
 
+        client_key = _client_key(scope)
+        if _session_rate_limited(client_key):
+            await _reject(
+                scope,
+                send,
+                status_code=429,
+                detail="Too many failed sign-in attempts; retry shortly.",
+                ws_code=4429,
+            )
+            return
+
         payload = await self._read_session_request(receive)
         if payload is None:
             await _reject(
@@ -1112,8 +1201,10 @@ class SurfaceSecurity:
             bootstrap_session = _bootstrap_token_is_valid(session_token)
             valid = bootstrap_session or self._issued_session_token_valid(session_token)
         if not valid:
+            _record_session_failure(client_key)
             await reject_unauthorized(scope, send)
             return
+        _clear_session_failures(client_key)
         if session_token:
             if bootstrap_session and not _consume_bootstrap_token(session_token):
                 # A concurrent exchange already consumed the one-time token.
@@ -1202,6 +1293,8 @@ class SurfaceSecurity:
         if kind not in {"http", "websocket"}:
             await self.app(scope, receive, send)
             return
+
+        send = _with_security_headers(scope, send)
 
         if not self.host_is_trusted(scope):
             await reject_host(scope, send, receive)
@@ -1350,6 +1443,7 @@ __all__ = [
     "reject_origin",
     "reject_unauthorized",
     "reset_browser_login_required",
+    "reset_session_rate_limit",
     "reset_ws_tickets",
     "scope_host_is_trusted",
     "scope_origin_is_trusted",

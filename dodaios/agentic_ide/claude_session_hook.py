@@ -30,13 +30,11 @@ never fails loudly: a hook that errors would print into the agent's pane.
 from __future__ import annotations
 
 import json
-import logging
 import os
+import re
 import sys
 import time
 from pathlib import Path
-
-log = logging.getLogger(__name__)
 
 PANE_ENV = "JARVIS_PANE_ID"
 DIR_ENV = "JARVIS_PANE_SESSIONS_DIR"
@@ -57,16 +55,65 @@ def _chmod_private(path: Path) -> None:
         os.chmod(path, 0o600)
 
 
-def _redact(text: str) -> str:
-    try:
-        from dodaios.core.redact import safe_preview
-    except ImportError:
-        log.debug("claude_session_hook: dodaios not on sys.path; adding repo root for redaction")
-        root = str(Path(__file__).resolve().parents[2])
-        if root not in sys.path:
-            sys.path.insert(0, root)
-        from dodaios.core.redact import safe_preview
-    return safe_preview(text, max_chars=0)
+_MASK_RULES: tuple[tuple[str, re.Pattern[str], bool], ...] = (
+    ("provider", re.compile(r"\bsk-(?:proj-|ant-|or-|live-)?[A-Za-z0-9_-]{20,}\b"), False),
+    (
+        "provider",
+        re.compile(
+            r"\b(?:AIza[0-9A-Za-z_-]{30,}"
+            r"|AQ\.[0-9A-Za-z_-]{30,}"
+            r"|xai-[A-Za-z0-9]{20,}"
+            r"|gsk_[A-Za-z0-9]{20,}"
+            r"|gh[pousr]_[A-Za-z0-9]{30,})\b"
+        ),
+        False,
+    ),
+    ("bot", re.compile(r"(?<!\d)\d{6,12}:[A-Za-z0-9_-]{30,}\b"), False),
+    ("chat", re.compile(r"\b(?:xox[abeoprs]|xapp)-[A-Za-z0-9-]{10,}"), False),
+    (
+        "query",
+        re.compile(
+            r"(?i)([?&](?:api[_-]?key|key|token|access[_-]?token|auth|ticket)=)[^&\s\"']{8,}"
+        ),
+        True,
+    ),
+    ("bearer", re.compile(r"\b[Bb]earer\s+[A-Za-z0-9._\-]{16,}\b"), False),
+    ("basic", re.compile(r"\b[Bb]asic\s+[A-Za-z0-9+/=]{12,}"), False),
+    ("header", re.compile(r"(?im)^\s*authorization\s*[:=]\s*\S{12,}\s*$"), False),
+    (
+        "labelled",
+        re.compile(
+            r"(?i)(\b(?:api[_-]?key|secret(?:[_-]?key)?|password|passwd|pwd"
+            r"|access[_-]?token|auth[_-]?token|client[_-]?secret)\b['\"]?\s*[:=]\s*)"
+            r"['\"]?[^\s'\"]{8,}"
+        ),
+        True,
+    ),
+    (
+        "jwt",
+        re.compile(r"\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\b"),
+        False,
+    ),
+    (
+        "pem",
+        re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"),
+        False,
+    ),
+    ("hex", re.compile(r"\b[0-9a-fA-F]{64,}\b"), False),
+    ("b64", re.compile(r"\b[A-Za-z0-9+/]{64,}={0,2}\b"), False),
+)
+
+
+def _sanitize_prompt(text: str) -> str:
+    """Mask sensitive-shaped substrings using stdlib regexes for fast CLI hook startup."""
+    if not text:
+        return text
+    cleaned = text
+    for tag, pattern, keep_prefix in _MASK_RULES:
+        marker = f"<redacted:{tag}>"
+        replacement = (r"\1" + marker) if keep_prefix else marker
+        cleaned = pattern.sub(replacement, cleaned)
+    return cleaned
 
 
 def record(pane_id: str, directory: Path, payload: dict) -> Path | None:
@@ -111,7 +158,7 @@ def record_prompt(pane_id: str, directory: Path, payload: dict) -> Path | None:
             target.unlink()
     except FileNotFoundError:  # the pane's first prompt: there is no file to start over
         pass
-    clean_prompt = _redact(prompt)[:PROMPT_MAX_CHARS]
+    clean_prompt = _sanitize_prompt(prompt)[:PROMPT_MAX_CHARS]
     line = json.dumps(
         {
             "at": time.time(),

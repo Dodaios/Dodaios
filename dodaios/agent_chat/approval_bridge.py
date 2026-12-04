@@ -213,13 +213,16 @@ class ChatApprovalBridge:
         """The ``approved_by`` label when the stance decides without a card, else None."""
         name = _bare(tool_name)
         call_args = args or {}
+        # Fixed-human tools (admin elevation, plugin install, MCP server mutations)
+        # always require an explicit human confirmation per call, even in bypass.
+        if _requires_fixed_human(tool_name, call_args):
+            return None
         if grant.stance == "always_ask" or grant.force_ask(name, call_args):
             return None
-        # Bypass covers routine work, never human-only machine-control actions
-        # (``requires_human_approval``), money movement, or catastrophic shell
-        # commands (``action_policy.tool_call_risk``).
-        if _requires_human_only(name, call_args):
-            return None
+        # Bypass covers routine work, never fixed-human machine-control actions,
+        # explicit Society require-approval rules, money movement, or catastrophic
+        # shell commands (``action_policy.tool_call_risk``).
+        # The blacklist and the dark web stop a call before any approval.
         if grant.stance == "bypass":
             return None if _always_asks(tool_name, call_args) else "chat-bypass"
         # A hard limit (money, credentials, deleting for good, a new recipient)
@@ -256,7 +259,11 @@ class ChatApprovalBridge:
                 # The person edited the call on the card: the executor runs their
                 # version, after checking it through its own gate again.
                 approval_amendments.put(event.trace_id, args, _changed(before, args))
-            if decision == "allow_always" and self._chat_keeps(grant, event.tool_name):
+            if (
+                decision == "allow_always"
+                and not _requires_fixed_human(event.tool_name, args)
+                and self._chat_keeps(grant, event.tool_name)
+            ):
                 grant.always_allowed.add(_bare(event.tool_name))
             await self._bus.publish(
                 ActionApproved(
@@ -277,22 +284,19 @@ class ChatApprovalBridge:
         )
 
 
-def _requires_human_only(bare_name: str, args: dict[str, Any]) -> bool:
-    """Machine-control actions (admin dispatch, marketplace install, MCP add/enable) always ask."""
+def _requires_fixed_human(tool_name: str, args: dict[str, Any]) -> bool:
+    """True when ``risk_tier`` designates the tool as per-call human-only."""
     from types import SimpleNamespace
 
     from dodaios.safety.risk_tier import requires_human_approval
 
     try:
-        return bool(
-            requires_human_approval(
-                SimpleNamespace(name=bare_name), args, include_hard_limits=False
-            )
-        )
-    except Exception:  # broad-except: fail-closed safety gate; any check error asks the person
+        stub: Any = SimpleNamespace(name=_bare(tool_name))
+        return bool(requires_human_approval(stub, args, include_hard_limits=False))
+    except Exception:  # broad-except: fail closed if safety check raises
         log.warning(
-            "chat approval bridge: human-only approval check failed for %s",
-            bare_name,
+            "chat approval bridge: fixed-human check failed for %s; failing closed",
+            tool_name,
             exc_info=True,
         )
         return True
@@ -304,9 +308,13 @@ def _always_asks(tool_name: str, args: dict[str, Any]) -> bool:
 
     try:
         finding = tool_call_risk(tool_name, args)
-    except Exception:  # noqa: BLE001 — a broken check keeps Bypass as it was
-        log.warning("chat approval bridge: risk check failed for %s", tool_name, exc_info=True)
-        return False
+    except Exception:  # noqa: BLE001 — fail closed so a broken check never silently approves
+        log.warning(
+            "chat approval bridge: risk check failed for %s; failing closed",
+            tool_name,
+            exc_info=True,
+        )
+        return True
     return finding is not None and finding.severity is Severity.CONFIRM
 
 
