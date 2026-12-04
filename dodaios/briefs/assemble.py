@@ -23,7 +23,7 @@ from typing import Final
 
 from dodaios.agentic_ide.task_kind import KIND_IMPLEMENT, KIND_NEUTRAL
 from dodaios.briefs import standing
-from dodaios.briefs.model import Order
+from dodaios.briefs.model import WRITER_SYNTHESIZER, Order
 from dodaios.briefs.profiles import Profile
 
 __all__ = ["MAX_QUOTE_CHARS", "assemble", "quote_of"]
@@ -50,9 +50,12 @@ def _squash(text: str) -> str:
 def quote_of(order: Order) -> str:
     """The person's words as the block appended to a brief, ``""`` when none is added.
 
-    Nothing is added when the words are unknown, too long to belong to one
-    order, or already in the brief.
+    Nothing is added for synthesized briefs (the synthesizer already grounded
+    the brief in the conversation and repository), or when the words are
+    unknown, too long to belong to one order, or already in the brief.
     """
+    if order.writer == WRITER_SYNTHESIZER:
+        return ""
     words = (order.person_words or "").strip()
     if not words or len(words) > MAX_QUOTE_CHARS:
         return ""
@@ -93,9 +96,13 @@ def assemble(
     quote = quote_of(order)
     if quote:
         parts.append(quote)
+    has_synthesized_criteria = (
+        order.writer == WRITER_SYNTHESIZER and bool(order.draft.criteria.strip())
+    )
     if (
         profile.closing
         and kind in (KIND_IMPLEMENT, KIND_NEUTRAL)
+        and not has_synthesized_criteria
         and not _ASKS_TO_VERIFY.search(parts[0][-600:])
     ):
         parts.append(profile.closing)
