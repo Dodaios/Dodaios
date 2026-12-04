@@ -10,6 +10,7 @@ import { useEventStore } from "@/store/events";
 import { fill, useT } from "@/i18n";
 import { ThreadContextRing } from "./ThreadContextRing";
 import { ThreadFolderChip } from "./ThreadFolderChip";
+import { ThreadHandoverChip, type ThreadHandoverTarget } from "./ThreadHandoverChip";
 import { ThreadMachineChip } from "./ThreadMachineChip";
 import { ThreadPlanUsage } from "./ThreadPlanUsage";
 import { ThreadMenuHeading, ThreadMenuItem, ThreadMenuSearch, ThreadPopover } from "./ThreadPopover";
@@ -71,6 +72,7 @@ export function ThreadBranchBar({
   onCloudRepo,
   cloudBranch = "",
   onCloudBranch,
+  handover = null,
 }: {
   /** The thread's folder — the project's for a new thread. */
   folder: string;
@@ -104,6 +106,8 @@ export function ThreadBranchBar({
   /** Remote branch name targeted in cloud mode. */
   cloudBranch?: string;
   onCloudBranch?: (branch: string) => void;
+  /** Started coding thread target for the footer Context Handover chip. */
+  handover?: ThreadHandoverTarget | null;
 }) {
   const t = useT();
   const pushToast = useEventStore((state) => state.pushToast);
@@ -226,6 +230,7 @@ export function ThreadBranchBar({
     </div>
     <ThreadPlanUsage platform={platform} className={BUTTON} />
     {contextSessionId && <ThreadContextRing sessionId={contextSessionId} live={context} running={locked} className={BUTTON} />}
+    {!draft && handover && <ThreadHandoverChip {...handover} locked={locked} repo={repo} className={BUTTON} />}
     {draft && repo && !isCloud && <button type="button" aria-pressed={checkout === "worktree"} data-testid="thread-worktree-toggle"
       className={cn(BUTTON, "shrink-0", checkout === "worktree" && "bg-secondary text-foreground")}
       title={t("ide_threads.worktree_toggle_title")}

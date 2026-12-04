@@ -69,7 +69,15 @@ describe("browserFrameSandbox", () => {
   });
 
   it("never gives a page of the app's own address its origin", () => {
-    for (const url of [`${APP}/`, `${APP}/api/outputs/1/raw`, "HTTP://127.0.0.1:47821/x", "not a url"]) {
+    for (const url of [
+      `${APP}/`,
+      `${APP}/api/outputs/1/raw`,
+      "HTTP://127.0.0.1:47821/x",
+      "http://localhost:47821/",
+      "http://[::1]:47821/",
+      "http://0.0.0.0:47821/",
+      "not a url",
+    ]) {
       const tokens = browserFrameSandbox(url, APP).split(" ");
       expect(tokens).not.toContain("allow-same-origin");
       expect(tokens).toContain("allow-scripts");

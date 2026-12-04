@@ -560,13 +560,18 @@ async def _fetch(
     # same" answer from a CDN edge would be the wrong kind of reassurance.
     headers = {"If-None-Match": etag} if (etag and hit and not force) else {}
     try:
+        from dodaios.core.http_guard import public_only_async
+
+        guard_kwargs = (
+            public_only_async(schemes=("https",)) if transport is None else https_only_async()
+        )
         # The index URL is configuration, but its redirects are not: the
-        # host on the other end picks them, so the chain stays on https.
+        # host on the other end picks them, so the chain stays on public https.
         async with httpx.AsyncClient(
             timeout=_FETCH_TIMEOUT,
             follow_redirects=True,
             transport=transport,
-            **https_only_async(),
+            **guard_kwargs,
         ) as client:
             response = await client.get(url, headers=headers)
             if response.status_code == 304 and hit:
