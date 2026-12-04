@@ -120,6 +120,11 @@ class BootWarmupMixin(_HostBase):
                 )
             main_task = asyncio.create_task(self._state_loop(), name="state")
             main_task.add_done_callback(_log_task_exit)
+            # Calls on the Google subscription find their client ready; it is
+            # started well after this point, never on the way to being ready.
+            from dodaios.speech.google_call_standby import standby
+
+            standby.keep(self)
 
             try:
                 await main_task
@@ -144,6 +149,10 @@ class BootWarmupMixin(_HostBase):
                 # Phase-B confirmation-audio render is fire-and-forget; cancel it
                 # here so it is never orphaned past pipeline shutdown.
                 await self._cancel_warmup_background()
+                try:
+                    await standby.close()
+                except Exception as exc:  # broad-except: shutdown goes on; logged
+                    _pl.log.warning("Closing the Google client held ready failed: %s", exc)
 
     async def _emit_boot_status(self, *, ready: bool, detail: str = "") -> None:
         """Publish a VoiceBootStatus on the bus (guarded — never breaks boot).
