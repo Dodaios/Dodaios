@@ -32,9 +32,20 @@ _UNREAD_LINE_GRACE = 8.0
 _BUSY_HOLD = 0.6
 #: How long after the thinking model's answer the voice may still start reading it.
 _GREETING_SETTLE = 1.5
+#: The client sends its voice in pieces of a fifth of a second, half a second
+#: ahead of the clock. A status row that still says "speaking" this long after
+#: the last piece is not true any more: nothing is being said.
+_SILENT_SPEAKING = 3.0
 #: F7, the client's own key for hanging up: it stops the audio at once.
 _HANG_UP = "\x1b[18~"
 _HANG_UP_WAIT = 3.0
+#: The client's own command for leaving; it then ends by itself within a moment.
+_LEAVE = "/exit\r"
+_LEAVE_WAIT = 1.5
+#: Esc: the client's key for "not this". A lone Esc needs a moment of its own,
+#: or the client reads it as the start of the keys that follow.
+_DISMISS = "\x1b"
+_DISMISS_WAIT = 0.3
 #: The client's own settings file, at the place its documentation names.
 _CLIENT_SETTINGS = Path(".gemini") / "antigravity-cli" / "settings.json"
 #: The client had a typed volume on disk within 0.2 s (measured).
@@ -120,6 +131,10 @@ def _settings(
         "toolPermission": "strict",
         "allowNonWorkspaceAccess": False,
         "statusLine": {"type": "command", "enabled": True, "command": command},
+        # Trusted for this session only. Answering the client's question
+        # instead made it save the folder for good: one dead entry in the
+        # person's own client settings per call.
+        "trustedWorkspaces": [str((root / "conversation").resolve())],
     }
     # Session-only: the person's own choices in the client stay as they are.
     voice: dict[str, Any] = {}
@@ -192,6 +207,8 @@ class _Screen:
         self.heard = ""
         self.ready = asyncio.Event()
         self.finished = asyncio.Event()
+        #: The client's process is gone.
+        self.exited = asyncio.Event()
         self._tail = ""
         self._display = ScreenBuffer(cols=120, rows=40, scrollback=0)
         self._queries = TerminalQueryResponder()
@@ -297,6 +314,7 @@ class _Screen:
         self.ended = True
         self.ready.set()
         self.finished.set()
+        self.exited.set()
 
 
 @asynccontextmanager
@@ -398,11 +416,31 @@ async def _open_call(manager: PtyManager, tid: str, screen: _Screen, opening: st
     return ""
 
 
-async def _follow(screen: _Screen, phase: Callable[[str], Awaitable[None]] | None) -> None:
-    """Pass each change of the call's state on until the call ends."""
+async def _follow(
+    screen: _Screen, phase: Callable[[str], Awaitable[None]] | None, voice: Any | None = None,
+) -> None:
+    """Pass each change of the call's state on until the call ends.
+
+    ``voice`` is the app's own speaker side of the call when it carries the
+    client's voice (``live.client_audio.ClientAudio``): it knows whether
+    anything is being said. In one call the client's row stayed on "speaking"
+    for 100 s after its last answer, and the person waited for an assistant
+    that had long finished (December 2026).
+    """
     last = ""
+    was_silent = False
     while not screen.finished.is_set():
         now = screen.phase()
+        silent = (
+            now == "speaking" and voice is not None
+            and voice.voice_quiet_for() > _SILENT_SPEAKING
+        )
+        if silent:
+            now = "listening"
+            if not was_silent:
+                log.info("Google call: the client says it speaks, but has sent no voice for "
+                         "%.0f s", _SILENT_SPEAKING)
+        was_silent = silent
         if phase is not None and now != last:
             last = now
             log.info("Google call: %s", now)
@@ -459,6 +497,94 @@ class ClientControls:
             return
         if self.manager.write(self.tid, f"/voice volume {_percent(value)}\r"):
             self.volume_typed = True
+
+
+async def _leave(manager: PtyManager, tid: str, screen: _Screen) -> None:
+    """Let the client end by itself before its terminal is closed.
+
+    A client whose terminal is simply closed leaves the marker of a running
+    process behind in its own folder, one per call.
+    """
+    if screen.exited.is_set() or not manager.write(tid, _LEAVE):
+        return
+    try:
+        await asyncio.wait_for(screen.exited.wait(), _LEAVE_WAIT)
+    except TimeoutError:
+        log.info("Google call: the client did not leave by itself in time")
+
+
+async def _to_prompt(manager: PtyManager, tid: str, screen: _Screen) -> None:
+    """Dismiss whatever the client shows instead of its prompt.
+
+    The commands typed after a call end with Enter. In front of a question of
+    the client (a tool it wants to run, a form of its thinking model) that
+    Enter would be its answer: hanging up would say yes. Esc says no, stops
+    work nobody listens to any more, and does nothing at an empty prompt.
+    """
+    if not screen.exited.is_set() and manager.write(tid, _DISMISS):
+        await asyncio.sleep(_DISMISS_WAIT)
+
+
+async def _said_in(workspace: Path, screen: _Screen) -> tuple[str, tuple[Any, ...]]:
+    """The call's conversation in the client, and what was said in it."""
+    from dodaios.live import client_record
+
+    conversation = await client_record.conversation_in(workspace)
+    if not conversation or not screen.active:
+        return conversation, ()
+    return conversation, await client_record.read(conversation)
+
+
+async def _end(
+    manager: PtyManager, tid: str, screen: _Screen, handle: ClientControls | None,
+    workspace: Path, executable: str, record: Callable[[tuple[Any, ...]], None] | None,
+    *, at_prompt: bool,
+) -> None:
+    """Hang up, take the client's record of the call and leave nothing of it behind.
+
+    ``record`` gets what was said (``live.client_record.Turn``) as soon as the
+    client has it, before the slower rest of the goodbye; always exactly once.
+    ``at_prompt`` says the client reached its own prompt: only there is a typed
+    command a command, and not an answer to whatever question it shows instead.
+    """
+    from dodaios.live import client_record
+
+    conversation = ""
+    said: tuple[Any, ...] = ()
+    told = False
+
+    def tell() -> None:
+        nonlocal told
+        if record is not None and not told:
+            told = True
+            record(said)
+
+    try:
+        try:
+            await _hang_up(manager, tid, screen)
+            conversation, said = await _said_in(workspace, screen)
+            if said:
+                tell()
+        finally:
+            try:
+                if at_prompt:
+                    await _to_prompt(manager, tid, screen)
+                await _restore_volume(manager, tid, handle)
+                if at_prompt:
+                    await _leave(manager, tid, screen)
+            finally:
+                manager.close(tid)
+        if not said:
+            # The client files a conversation under its folder with the first
+            # typed message; a call without one is found only once it has left.
+            conversation, said = await _said_in(workspace, screen)
+        if screen.active and not conversation:
+            log.warning("Google call: the client names no conversation for this call's "
+                        "folder; what was said is not kept")
+    finally:
+        tell()
+    # The conversation was this call's own: it does not stay in the person's client.
+    await client_record.forget(executable, conversation, _client_env())
 
 
 async def _restore_volume(manager: PtyManager, tid: str, handle: ClientControls | None) -> None:
@@ -528,6 +654,7 @@ async def run_voice_client(
     call: Any | None = None,
     volume: float | None = None,
     audio: Any | None = None,
+    record: Callable[[tuple[Any, ...]], None] | None = None,
 ) -> None:
     """Start voice in the very process that proves its personal subscription.
 
@@ -537,6 +664,7 @@ async def run_voice_client(
     client the app's microphone and speaker; the controls say whether it took
     them. "active" is reported when the client hears the person, and ``phase``
     gets every later change between listening, thinking and speaking.
+    ``record`` gets what was said once the call is over (``live.client_record``).
     """
     if manager is None:
         manager = PtyManager()
@@ -555,9 +683,11 @@ async def run_voice_client(
             argv += ("--model", call.model)
         tid = await _spawn(manager, argv, workspace, screen, audio)
         handle: ClientControls | None = None
+        at_prompt = False
         try:
             account = await _await_entitlement(manager, tid, screen, status)
-            if account != "eligible" or check_only:
+            at_prompt = account == "eligible"
+            if not at_prompt or check_only:
                 if not check_only:
                     log.info("Google call: not started (%s)", account)
                 await report(account)
@@ -578,7 +708,7 @@ async def run_voice_client(
                 handle = await _controls(manager, tid, audio)
                 controls(handle)
             await report("active")
-            await _follow(screen, phase)
+            await _follow(screen, phase, audio if handle and handle.own_audio else None)
             log.info("Google call: ended by the client (%s)", screen.error or "ended")
             await report(screen.error or "ended")
         finally:
@@ -586,8 +716,5 @@ async def run_voice_client(
                 controls(None)
             if harness is not None:
                 harness.revoke()
-            try:
-                await _hang_up(manager, tid, screen)
-                await _restore_volume(manager, tid, handle)
-            finally:
-                manager.close(tid)
+            await _end(manager, tid, screen, handle, workspace, executable, record,
+                       at_prompt=at_prompt)
