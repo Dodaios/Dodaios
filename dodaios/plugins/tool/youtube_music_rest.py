@@ -45,6 +45,7 @@ from urllib.parse import urlsplit
 from dodaios.core.branding import HTTP_USER_AGENT
 from dodaios.core.protocols import ExecutionContext, ToolResult
 
+from ._media_call import control_os_media_session, read_os_media_now_playing
 from ._playlist_match import is_liked_name, match_playlist
 
 
@@ -313,13 +314,10 @@ class YouTubeMusicRestTool:
     name: str = "youtube_music"
     risk_tier: str = "monitor"
     _BASE_DESCRIPTION: str = (
-        "YouTube Music is the connected music service: use it for any music request that does "
-        "not name another service ('play Radiohead', 'play something I like', 'skip this', "
-        "'what song is this', 'like this song'). Plays in a background player window (or the "
-        "browser, per Settings) like a radio. Actions: now_playing, play, pause, next, "
-        "previous, search, list_playlists, playlist_tracks, liked_songs, like, "
-        "add_to_playlist, create_playlist, open (show the player), hide_player, set_volume. "
-        "Needs the YouTube Music plugin connected."
+        "YouTube Music connector: play songs, artists, albums, playlists or liked songs, "
+        "search YouTube Music, or manage playlists/likes (requires YouTube Music connected). "
+        "Playback controls (now_playing, pause, next, previous, and resume without query) "
+        "also work locally via the OS media session without OAuth."
     )
 
     @property
@@ -816,7 +814,7 @@ class YouTubeMusicRestTool:
 
     # -- public actions ------------------------------------------------------
 
-    async def now_playing(self) -> dict[str, Any]:
+    async def now_playing(self, *, target: str | None = None) -> dict[str, Any]:
         state = await self._player_state()
         if state and state.get("consent"):
             # The player is parked on YouTube's cookie-choice page: nothing plays
@@ -829,25 +827,14 @@ class YouTubeMusicRestTool:
             }
         if state and state.get("has_video"):
             return self._player_now(state)
-        media = self._media_controller()
-        cap = await media.capability()
-        entry = await media.now_playing() if cap.can_read else None
-        if entry is None:
-            out: dict[str, Any] = {"is_playing": False}
-            if cap.can_read:
-                out["message"] = _NO_SESSION_READ
-            else:
-                out["message"] = "This machine cannot read what is playing."
-                if cap.note:
-                    out["note"] = cap.note
-            return out
-        out = entry.as_dict()
-        out["source"] = "youtube_music_app" if entry.is_youtube_music_app else (
-            "browser" if entry.is_browser else "other_player"
+        return await read_os_media_now_playing(
+            self._media_controller(),
+            target=target,
+            no_session_message=_NO_SESSION_READ,
+            include_source=True,
         )
-        return out
 
-    async def _control(self, verb: str) -> dict[str, Any]:
+    async def _control(self, verb: str, *, target: str | None = None) -> dict[str, Any]:
         state = await self._player_state()
         if state and state.get("has_video"):
             player = self._player_client()
@@ -873,77 +860,27 @@ class YouTubeMusicRestTool:
                 via_player["track"] = str(state.get("title") or "")
                 via_player["artist"] = str(state.get("artist") or "")
             return via_player
-        media = self._media_controller()
-        cap = await media.capability()
-        if not cap.can_control:
-            return {"error": "This machine cannot control playback. " + (cap.note or "")}
-        if not cap.can_read:
-            return await self._control_blind(media, verb, cap.note)
-        before = await media.now_playing()
-        if before is None:
-            return {"error": _NO_SESSION_READ}
-        ok = bool(await getattr(media, verb)())
-        if not ok:
-            return {"error": f"The player did not accept '{verb}'."}
-        out: dict[str, Any] = {"ok": True, "action": verb, "verified": True, "app": before.app}
-        if verb in ("next", "previous"):
-            await asyncio.sleep(0.8)
-            after = await media.now_playing()
-            if after is not None:
-                out["now"] = after.as_dict()
-        else:
-            out["track"] = before.title
-            out["artist"] = before.artist
+        out, self._blind_pause_sent = await control_os_media_session(
+            self._media_controller(),
+            verb,
+            target=target,
+            no_session_message=_NO_SESSION_READ,
+            blind_pause_sent=self._blind_pause_sent,
+            next_delay_s=0.8,
+        )
         return out
 
-    async def _control_blind(self, media: Any, verb: str, note: str | None) -> dict[str, Any]:
-        """Steer through media keys on a machine that cannot read its media
-        session (Windows without the ``winrt`` extras).
+    async def pause(self, *, target: str | None = None) -> dict[str, Any]:
+        return await self._control("pause", target=target)
 
-        A media key reaches whatever player the OS considers current and
-        reports nothing back, so the result is an ATTEMPT and says so
-        (``verified: false``): the realtime bridge turns that into a spoken
-        caveat, never a completion. ``play`` is the one verb refused outright
-        unless this tool itself paused something the same way — the key is
-        the play/pause TOGGLE, so with nothing known to be paused it starts a
-        random tab or stops a running one. Live 2026-08-26 19:50: "play some
-        cool music" arrived without a title, this path pressed the toggle,
-        answered ``ok: true, resumed: true``, and the voice said "I've just
-        started some cool music on YouTube Music" over a silent machine.
-        """
-        if verb == "play" and not self._blind_pause_sent:
-            return {
-                "error": (
-                    "Nothing is known to be paused, and this machine cannot see "
-                    "what is playing, so play was not pressed."
-                )
-            }
-        ok = bool(await getattr(media, verb)())
-        if not ok:
-            return {"error": f"The player did not accept '{verb}'."}
-        self._blind_pause_sent = verb == "pause"
-        return {
-            "ok": True,
-            "action": verb,
-            "verified": False,
-            "note": (
-                "Sent as a media key to whichever player is current; this machine "
-                "cannot confirm that anything changed. "
-                + (note or "")
-            ).strip(),
-        }
+    async def resume(self, *, target: str | None = None) -> dict[str, Any]:
+        return await self._control("play", target=target)
 
-    async def pause(self) -> dict[str, Any]:
-        return await self._control("pause")
+    async def next_track(self, *, target: str | None = None) -> dict[str, Any]:
+        return await self._control("next", target=target)
 
-    async def resume(self) -> dict[str, Any]:
-        return await self._control("play")
-
-    async def next_track(self) -> dict[str, Any]:
-        return await self._control("next")
-
-    async def previous_track(self) -> dict[str, Any]:
-        return await self._control("previous")
+    async def previous_track(self, *, target: str | None = None) -> dict[str, Any]:
+        return await self._control("previous", target=target)
 
     async def search(
         self, *, query: str, item_type: str = "song", limit: int = 5
@@ -1230,55 +1167,51 @@ class YouTubeMusicRestTool:
             return "monitor"
         return "ask"
 
-    async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
-        action = (args.get("action") or "now_playing").strip()
+    async def _dispatch_action(
+        self, action: str, args: dict[str, Any]
+    ) -> dict[str, Any]:
         query = (args.get("query") or "").strip()
+        target = query or None
         item_type = (args.get("type") or "song").strip() or "song"
         playlist = (args.get("playlist") or "").strip()
         limit = int(args.get("limit") or 5)
+        local_handlers: dict[str, Callable[[], Awaitable[dict[str, Any]]]] = {
+            "now_playing": lambda: self.now_playing(target=target),
+            "play": lambda: self.play(query=query, item_type=item_type),
+            "pause": lambda: self.pause(target=target),
+            "next": lambda: self.next_track(target=target),
+            "previous": lambda: self.previous_track(target=target),
+            "list_playlists": self.list_playlists,
+            "liked_songs": lambda: self.liked_songs(limit=limit),
+            "like": lambda: self.like(query=query, rating=(args.get("rating") or "like")),
+            "add_to_playlist": lambda: self.add_to_playlist(query=query, playlist=playlist),
+            "create_playlist": lambda: self.create_playlist(name=playlist or query),
+            "open": self.open_home,
+            "hide_player": self.hide_player,
+        }
+        handler = local_handlers.get(action)
+        if handler is not None:
+            return await handler()
+        if action == "search":
+            if not query:
+                return {"error": "search needs a query"}
+            return await self.search(query=query, item_type=item_type, limit=limit)
+        if action == "playlist_tracks":
+            name = playlist or query
+            if not name:
+                return {"error": "playlist_tracks needs a playlist name"}
+            return await self.playlist_tracks(name=name, limit=limit)
+        if action == "set_volume":
+            level = args.get("volume_percent")
+            if level is None:
+                return {"error": "volume_percent missing"}
+            return await self.set_volume(volume_percent=int(level))
+        return {"error": f"unknown action {action!r}"}
+
+    async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
+        action = (args.get("action") or "now_playing").strip()
         try:
-            if action == "now_playing":
-                out = await self.now_playing()
-            elif action == "play":
-                out = await self.play(query=query, item_type=item_type)
-            elif action == "pause":
-                out = await self.pause()
-            elif action == "next":
-                out = await self.next_track()
-            elif action == "previous":
-                out = await self.previous_track()
-            elif action == "search":
-                if not query:
-                    return ToolResult(success=False, output=None, error="search needs a query")
-                out = await self.search(query=query, item_type=item_type, limit=limit)
-            elif action == "list_playlists":
-                out = await self.list_playlists()
-            elif action == "playlist_tracks":
-                name = playlist or query
-                if not name:
-                    return ToolResult(
-                        success=False, output=None, error="playlist_tracks needs a playlist name"
-                    )
-                out = await self.playlist_tracks(name=name, limit=limit)
-            elif action == "liked_songs":
-                out = await self.liked_songs(limit=limit)
-            elif action == "like":
-                out = await self.like(query=query, rating=(args.get("rating") or "like"))
-            elif action == "add_to_playlist":
-                out = await self.add_to_playlist(query=query, playlist=playlist)
-            elif action == "create_playlist":
-                out = await self.create_playlist(name=playlist or query)
-            elif action == "open":
-                out = await self.open_home()
-            elif action == "hide_player":
-                out = await self.hide_player()
-            elif action == "set_volume":
-                level = args.get("volume_percent")
-                if level is None:
-                    return ToolResult(success=False, output=None, error="volume_percent missing")
-                out = await self.set_volume(volume_percent=int(level))
-            else:
-                return ToolResult(success=False, output=None, error=f"unknown action {action!r}")
+            out = await self._dispatch_action(action, args)
         except Exception as exc:  # broad-except: every failure becomes a spoken, actionable error
             log.warning("execute: every failure becomes a spoken, actionable error", exc_info=True)
             return ToolResult(success=False, output=None, error=self._explain(exc))

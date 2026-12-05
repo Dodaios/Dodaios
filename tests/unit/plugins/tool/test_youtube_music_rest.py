@@ -893,3 +893,30 @@ def test_activation_link_must_be_a_google_console_host() -> None:
     assert not _is_google_console_url("https://console.google.com.evil.example/x")
     assert not _is_google_console_url("https://console.x.google.com@evil.example/")
     assert not _is_google_console_url("http://console.cloud.google.com/")
+
+
+async def test_local_media_controls_work_without_oauth_token() -> None:
+    from uuid import uuid4
+
+    from dodaios.core.protocols import ExecutionContext
+
+    ctx = ExecutionContext(
+        trace_id=uuid4(), user_utterance="pause video", config={}, memory_read=None
+    )
+    media = FakeMedia(now=_playing("Python Tutorial", "Channel"))
+    tool = YouTubeMusicRestTool(
+        access_token_provider=lambda: None,
+        media=media,
+        playback_mode=lambda: "browser",
+    )
+    assert "without OAuth" in tool.description
+    now = await tool.execute({"action": "now_playing"}, ctx=ctx)
+    assert now.success and now.output["track"] == "Python Tutorial"
+    paused = await tool.execute({"action": "pause"}, ctx=ctx)
+    assert paused.success and paused.output["action"] == "pause"
+    nxt = await tool.execute({"action": "next"}, ctx=ctx)
+    assert nxt.success and nxt.output["action"] == "next"
+    resumed = await tool.execute({"action": "play"}, ctx=ctx)
+    assert resumed.success and resumed.output["resumed"] is True
+    assert media.calls == ["pause", "next", "play"]
+

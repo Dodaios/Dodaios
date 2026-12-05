@@ -16,9 +16,15 @@ import subprocess
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from dodaios.core.config import load_config
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.platform import detect_platform
 from dodaios.platform.capabilities import detect_capabilities
+from dodaios.platform.chromium_profile import (
+    chrome_profile_launch_args,
+    extract_profile_directory_arg,
+    is_chrome_exe,
+)
 
 log = logging.getLogger(__name__)
 
@@ -203,13 +209,21 @@ def _parse_exe_from_shell_command(command: str) -> str | None:
     return parts[0] if parts else None
 
 
-def _windows_default_browser_exe() -> str | None:
-    r"""Resolve the user's chosen default https-handler down to its ``.exe`` path.
+def _parse_profile_from_shell_command(command: str) -> str | None:
+    """Extract a safe ``--profile-directory`` from a non-hijacked shell command.
 
-    Honors the browser CHOICE (Chrome/Edge/Firefox/…) while ignoring a dead or
-    hijacked ``--user-data-dir`` profile override. Returns an existing exe path or
-    None on any registry/parse miss. Never raises.
+    Returns ``None`` if ``--user-data-dir`` is present (guards against hijacked
+    handlers pointing at a dead isolated profile) or if no valid profile name is
+    found.
     """
+    raw = (command or "").strip()
+    if not raw or "--user-data-dir" in raw.lower():
+        return None
+    return extract_profile_directory_arg(raw)
+
+
+def _windows_default_browser_command() -> str | None:
+    """Read the user's chosen default https-handler shell command from winreg."""
     try:
         import winreg
     except ImportError:  # Registry integration is optional outside Windows.
@@ -227,10 +241,29 @@ def _windows_default_browser_exe() -> str | None:
             command, _ = winreg.QueryValueEx(key, "")  # "" = the (Default) value
     except OSError:  # An absent registry association leaves no executable to open.
         return None
+    return str(command) if command else None
+
+
+def _windows_default_browser_exe() -> str | None:
+    r"""Resolve the user's chosen default https-handler down to its ``.exe`` path.
+
+    Honors the browser CHOICE (Chrome/Edge/Firefox/…) while ignoring a dead or
+    hijacked ``--user-data-dir`` profile override. Returns an existing exe path or
+    None on any registry/parse miss. Never raises.
+    """
+    command = _windows_default_browser_command()
+    if not command:
+        return None
     exe = _parse_exe_from_shell_command(command)
     if exe and exe.lower().endswith(".exe") and Path(exe).exists():
         return exe
     return None
+
+
+def _windows_default_browser_profile() -> str | None:
+    """Return a non-hijacked ``--profile-directory`` from the default https handler."""
+    command = _windows_default_browser_command()
+    return _parse_profile_from_shell_command(command) if command else None
 
 
 def _windows_browser_candidates() -> list[str]:
@@ -268,6 +301,30 @@ def _windows_browser_candidates() -> list[str]:
     return out
 
 
+def configured_chrome_profile() -> str | None:
+    """Read ``[ui] chrome_profile`` without failing on config faults."""
+    try:
+        cfg = load_config()
+        val = getattr(getattr(cfg, "ui", None), "chrome_profile", None)
+        return str(val).strip() or None if val else None
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError) as exc:
+        log.debug("open_path: failed to read ui.chrome_profile config: %s", exc)
+        return None
+
+
+def _chrome_url_argv(exe: str, url: str) -> list[str]:
+    """Build Windows browser argv, injecting the approved Chrome profile if known."""
+    if is_chrome_exe(exe):
+        extra = chrome_profile_launch_args(
+            exe,
+            registry_profile=_windows_default_browser_profile(),
+            config_profile=configured_chrome_profile(),
+        )
+        if extra:
+            return [exe, *extra, url]
+    return [exe, url]
+
+
 def _open_url_windows(url: str) -> bool:
     """Open *url* in a visible browser on Windows. See :func:`open_url`.
 
@@ -282,7 +339,9 @@ def _open_url_windows(url: str) -> bool:
     for exe in _windows_browser_candidates():
         try:
             subprocess.Popen(  # noqa: S603
-                [exe, url], creationflags=NO_WINDOW_CREATIONFLAGS, close_fds=True
+                _chrome_url_argv(exe, url),
+                creationflags=NO_WINDOW_CREATIONFLAGS,
+                close_fds=True,
             )
             # Never log URL credentials, including one-time pairing fragments.
             log.info("open_url: launched %s -> %s", exe, host)

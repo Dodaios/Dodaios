@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
 import subprocess
 from collections.abc import Callable, Sequence
@@ -113,10 +114,29 @@ class NowPlaying:
     duration_s: float | None = None
     is_browser: bool = False
     is_youtube_music_app: bool = False
+    can_play: bool | None = None
+    can_pause: bool | None = None
+    can_toggle: bool | None = None
+    can_next: bool | None = None
+    can_previous: bool | None = None
 
     @property
     def is_playing(self) -> bool:
         return self.status == "playing"
+
+    def controls_dict(self) -> dict[str, bool]:
+        """Playback capability flags reported by the OS session, if known."""
+        out: dict[str, bool] = {}
+        for key, value in (
+            ("play", self.can_play),
+            ("pause", self.can_pause),
+            ("toggle", self.can_toggle),
+            ("next", self.can_next),
+            ("previous", self.can_previous),
+        ):
+            if value is not None:
+                out[key] = value
+        return out
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -132,6 +152,9 @@ class NowPlaying:
             out["position_s"] = round(self.position_s)
         if self.duration_s is not None and self.duration_s > 0:
             out["duration_s"] = round(self.duration_s)
+        controls = self.controls_dict()
+        if controls:
+            out["controls"] = controls
         return out
 
 
@@ -150,17 +173,19 @@ class MediaSessionController(Protocol):
 
     async def capability(self) -> MediaSessionCapability: ...
 
-    async def now_playing(self) -> NowPlaying | None: ...
+    async def list_sessions(self, *, query: str | None = None) -> list[NowPlaying]: ...
 
-    async def play(self) -> bool: ...
+    async def now_playing(self, *, query: str | None = None) -> NowPlaying | None: ...
 
-    async def pause(self) -> bool: ...
+    async def play(self, *, query: str | None = None) -> bool: ...
 
-    async def toggle(self) -> bool: ...
+    async def pause(self, *, query: str | None = None) -> bool: ...
 
-    async def next(self) -> bool: ...
+    async def toggle(self, *, query: str | None = None) -> bool: ...
 
-    async def previous(self) -> bool: ...
+    async def next(self, *, query: str | None = None) -> bool: ...
+
+    async def previous(self, *, query: str | None = None) -> bool: ...
 
 
 # -- shared helpers -----------------------------------------------------------
@@ -187,12 +212,56 @@ def is_ytm_app_identifier(identifier: str) -> bool:
     return any(marker in low for marker in _YTM_PWA_MARKERS)
 
 
-def _rank(entry: NowPlaying, is_current: bool) -> tuple[int, ...]:
-    """Higher sorts first. The YouTube Music app beats a browser tab, a browser
-    beats another player, playing beats paused, and the OS's own "current"
-    session (the one media keys would hit) breaks ties — that is the session
-    the user is most likely talking about."""
+_QUERY_STOP_WORDS: frozenset[str] = frozenset({
+    "a", "an", "and", "at", "auf", "das", "der", "die", "for", "im", "in",
+    "of", "on", "or", "the", "to", "und", "zu",
+})
+
+
+def _norm_query(text: str | None) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", (text or "").lower()))
+
+
+def _query_match_score(entry: NowPlaying, query: str | None) -> tuple[int, int]:
+    """Task/title match score across title, artist, album, and app."""
+    q = _norm_query(query)
+    if not q:
+        return (0, 0)
+    title = _norm_query(entry.title)
+    combined = " ".join(
+        part for part in (
+            title,
+            _norm_query(entry.artist),
+            _norm_query(entry.album),
+            _norm_query(entry.app),
+        ) if part
+    )
+    if not combined:
+        return (0, 0)
+    if title and q in title:
+        return (4, len(q))
+    if q in combined:
+        return (3, len(q))
+    tokens = [tok for tok in q.split() if len(tok) >= 2 and tok not in _QUERY_STOP_WORDS]
+    if not tokens:
+        tokens = q.split()
+    hits = sum(1 for tok in tokens if tok in combined)
+    if not hits:
+        return (0, 0)
+    title_hits = sum(1 for tok in tokens if tok in title)
+    tier = 2 if hits == len(tokens) else 1
+    return (tier, title_hits * 10 + hits)
+
+
+def _rank(
+    entry: NowPlaying, is_current: bool, *, query: str | None = None
+) -> tuple[int, ...]:
+    """Higher sorts first. Task/title query match leads when provided, then the
+    YouTube Music app, browser tab, playing state, and OS current tiebreak."""
+    match_tier, match_detail = _query_match_score(entry, query)
     return (
+        match_tier,
+        match_detail,
         int(entry.is_youtube_music_app),
         int(entry.is_browser),
         int(entry.is_playing),
@@ -200,14 +269,28 @@ def _rank(entry: NowPlaying, is_current: bool) -> tuple[int, ...]:
     )
 
 
-def pick_session(entries: Sequence[tuple[NowPlaying, bool]]) -> NowPlaying | None:
-    """Choose the session a music request most plausibly means.
+def pick_session(
+    entries: Sequence[tuple[NowPlaying, bool]],
+    *,
+    query: str | None = None,
+    require_match: bool = False,
+) -> NowPlaying | None:
+    """Choose the session a media/music request most plausibly means.
 
-    ``entries`` are ``(now_playing, is_current)`` pairs. Deterministic and pure,
-    so the choice is unit-testable without any OS."""
+    ``entries`` are ``(now_playing, is_current)`` pairs. When ``query`` is
+    given, matching title/artist/album/app sessions outrank non-matching ones;
+    with ``require_match=True``, returns ``None`` if nothing matches.
+    """
     if not entries:
         return None
-    best = max(entries, key=lambda pair: _rank(pair[0], pair[1]))
+    candidates = entries
+    if query and query.strip() and require_match:
+        candidates = [
+            pair for pair in entries if _query_match_score(pair[0], query)[0] > 0
+        ]
+        if not candidates:
+            return None
+    best = max(candidates, key=lambda pair: _rank(pair[0], pair[1], query=query))
     return best[0]
 
 
@@ -258,22 +341,25 @@ class NullMediaSession:
     async def capability(self) -> MediaSessionCapability:
         return MediaSessionCapability(False, False, "none", self._note)
 
-    async def now_playing(self) -> NowPlaying | None:
+    async def list_sessions(self, *, query: str | None = None) -> list[NowPlaying]:
+        return []
+
+    async def now_playing(self, *, query: str | None = None) -> NowPlaying | None:
         return None
 
-    async def play(self) -> bool:
+    async def play(self, *, query: str | None = None) -> bool:
         return False
 
-    async def pause(self) -> bool:
+    async def pause(self, *, query: str | None = None) -> bool:
         return False
 
-    async def toggle(self) -> bool:
+    async def toggle(self, *, query: str | None = None) -> bool:
         return False
 
-    async def next(self) -> bool:
+    async def next(self, *, query: str | None = None) -> bool:
         return False
 
-    async def previous(self) -> bool:
+    async def previous(self, *, query: str | None = None) -> bool:
         return False
 
 
@@ -290,6 +376,40 @@ def _load_winrt_manager() -> Any | None:
     except Exception:  # noqa: BLE001 — ImportError, or a broken WinRT runtime
         return None
     return GlobalSystemMediaTransportControlsSessionManager
+
+
+def _read_control_flag(controls: Any, *attrs: str) -> bool | None:
+    """Read an optional boolean capability flag from a WinRT controls object."""
+    if controls is None:
+        return None
+    for attr in attrs:
+        if hasattr(controls, attr):
+            val = getattr(controls, attr)
+            if val is not None:
+                return bool(val)
+    return None
+
+
+def _command_allowed_by_controls(entry: NowPlaying, method: str) -> tuple[bool, str]:
+    """Check whether *entry* advertises support for *method* (or toggle fallback)."""
+    if method == "try_play_async":
+        if entry.can_play is False:
+            if entry.can_toggle is True and entry.status != "playing":
+                return True, "try_toggle_play_pause_async"
+            return False, method
+    elif method == "try_pause_async":
+        if entry.can_pause is False:
+            if entry.can_toggle is True and entry.status == "playing":
+                return True, "try_toggle_play_pause_async"
+            return False, method
+    elif method == "try_toggle_play_pause_async":
+        if entry.can_toggle is False:
+            return False, method
+    elif method == "try_skip_next_async" and entry.can_next is False:
+        return False, method
+    elif method == "try_skip_previous_async" and entry.can_previous is False:
+        return False, method
+    return True, method
 
 
 class WindowsMediaSession:
@@ -380,6 +500,14 @@ class WindowsMediaSession:
             status_val = int(getattr(playback, "playback_status", 0) or 0)
             # WinRT enum: 0 CLOSED, 1 OPENED, 2 CHANGING, 3 STOPPED, 4 PLAYING, 5 PAUSED
             status = _WINRT_STATUS.get(status_val, "unknown")
+            controls = getattr(playback, "controls", None)
+            can_play = _read_control_flag(controls, "is_play_enabled", "IsPlayEnabled")
+            can_pause = _read_control_flag(controls, "is_pause_enabled", "IsPauseEnabled")
+            can_toggle = _read_control_flag(
+                controls, "is_play_pause_toggle_enabled", "IsPlayPauseToggleEnabled"
+            )
+            can_next = _read_control_flag(controls, "is_next_enabled", "IsNextEnabled")
+            can_prev = _read_control_flag(controls, "is_previous_enabled", "IsPreviousEnabled")
             position = duration = None
             try:
                 timeline = session.get_timeline_properties()
@@ -401,53 +529,101 @@ class WindowsMediaSession:
                 duration_s=duration,
                 is_browser=is_browser_identifier(ident),
                 is_youtube_music_app=is_ytm_app_identifier(ident),
+                can_play=can_play,
+                can_pause=can_pause,
+                can_toggle=can_toggle,
+                can_next=can_next,
+                can_previous=can_prev,
             )
         except Exception as exc:  # noqa: BLE001 — one bad session must not hide the others
             log.debug("media_session: session describe failed: %s", exc)
             return None
 
-    async def _target(self) -> Any | None:
+    async def _target_row(
+        self, *, query: str | None = None
+    ) -> tuple[NowPlaying, Any] | None:
         rows = await self._sessions()
         if not rows:
             return None
-        chosen = pick_session([(entry, is_current) for entry, is_current, _ in rows])
+        chosen = pick_session(
+            [(entry, is_current) for entry, is_current, _ in rows],
+            query=query,
+            require_match=bool(query and query.strip()),
+        )
+        if chosen is None:
+            return None
         for entry, _, session in rows:
             if entry is chosen:
-                return session
+                return entry, session
         return None
 
-    async def now_playing(self) -> NowPlaying | None:
-        rows = await self._sessions()
-        return pick_session([(entry, is_current) for entry, is_current, _ in rows])
+    async def _target(self, *, query: str | None = None) -> Any | None:
+        hit = await self._target_row(query=query)
+        return hit[1] if hit is not None else None
 
-    async def _command(self, method: str, key: int) -> bool:
-        session = await self._target()
-        if session is None:
+    async def list_sessions(self, *, query: str | None = None) -> list[NowPlaying]:
+        rows = await self._sessions()
+        if not rows:
+            return []
+        ordered = sorted(
+            rows,
+            key=lambda row: _rank(row[0], row[1], query=query),
+            reverse=True,
+        )
+        if query and query.strip():
+            matched = [row[0] for row in ordered if _query_match_score(row[0], query)[0] > 0]
+            if matched:
+                return matched
+        return [row[0] for row in ordered]
+
+    async def now_playing(self, *, query: str | None = None) -> NowPlaying | None:
+        rows = await self._sessions()
+        return pick_session(
+            [(entry, is_current) for entry, is_current, _ in rows],
+            query=query,
+            require_match=bool(query and query.strip()),
+        )
+
+    async def _command(
+        self, method: str, key: int, *, query: str | None = None
+    ) -> bool:
+        hit = await self._target_row(query=query)
+        if hit is None:
             # No WinRT (or nothing registered): the media key still reaches
-            # whatever the OS considers current, so try that before giving up.
-            if self._resolve_factory() is None:
+            # whatever the OS considers current, so try that ONLY when no
+            # specific task query was requested.
+            if self._resolve_factory() is None and not (query and query.strip()):
                 return self._key_sender(key)
             return False
+        entry, session = hit
+        allowed, dispatch_method = _command_allowed_by_controls(entry, method)
+        if not allowed:
+            log.debug("media_session: %s disabled by session controls", method)
+            return False
         try:
-            return bool(await getattr(session, method)())
+            return bool(await getattr(session, dispatch_method)())
         except Exception as exc:  # noqa: BLE001
-            log.debug("media_session: %s failed: %s", method, exc)
+            log.debug("media_session: %s failed: %s", dispatch_method, exc)
             return False
 
-    async def play(self) -> bool:
-        return await self._command("try_play_async", _VK_MEDIA_PLAY_PAUSE)
+    async def play(self, *, query: str | None = None) -> bool:
+        return await self._command("try_play_async", _VK_MEDIA_PLAY_PAUSE, query=query)
 
-    async def pause(self) -> bool:
-        return await self._command("try_pause_async", _VK_MEDIA_PLAY_PAUSE)
+    async def pause(self, *, query: str | None = None) -> bool:
+        return await self._command("try_pause_async", _VK_MEDIA_PLAY_PAUSE, query=query)
 
-    async def toggle(self) -> bool:
-        return await self._command("try_toggle_play_pause_async", _VK_MEDIA_PLAY_PAUSE)
+    async def toggle(self, *, query: str | None = None) -> bool:
+        return await self._command(
+            "try_toggle_play_pause_async", _VK_MEDIA_PLAY_PAUSE, query=query
+        )
 
-    async def next(self) -> bool:
-        return await self._command("try_skip_next_async", _VK_MEDIA_NEXT_TRACK)
+    async def next(self, *, query: str | None = None) -> bool:
+        return await self._command("try_skip_next_async", _VK_MEDIA_NEXT_TRACK, query=query)
 
-    async def previous(self) -> bool:
-        return await self._command("try_skip_previous_async", _VK_MEDIA_PREV_TRACK)
+    async def previous(self, *, query: str | None = None) -> bool:
+        return await self._command(
+            "try_skip_previous_async", _VK_MEDIA_PREV_TRACK, query=query
+        )
 
 
 def _send_media_key(vk: int) -> bool:
@@ -537,41 +713,60 @@ class LinuxMediaSession:
                 rows.append((entry, player))
         return rows
 
-    async def _target(self) -> str | None:
+    async def _target(self, *, query: str | None = None) -> str | None:
         rows = await self._rows()
         if not rows:
             return None
-        chosen = pick_session([(entry, index == 0) for index, (entry, _) in enumerate(rows)])
+        chosen = pick_session(
+            [(entry, index == 0) for index, (entry, _) in enumerate(rows)],
+            query=query,
+            require_match=bool(query and query.strip()),
+        )
+        if chosen is None:
+            return None
         for entry, player in rows:
             if entry is chosen:
                 return player
         return None
 
-    async def now_playing(self) -> NowPlaying | None:
+    async def list_sessions(self, *, query: str | None = None) -> list[NowPlaying]:
         rows = await self._rows()
-        return pick_session([(entry, index == 0) for index, (entry, _) in enumerate(rows)])
+        ordered = sorted(
+            [(entry, index == 0) for index, (entry, _) in enumerate(rows)],
+            key=lambda pair: _rank(pair[0], pair[1], query=query),
+            reverse=True,
+        )
+        return [entry for entry, _ in ordered]
 
-    async def _command(self, verb: str) -> bool:
-        player = await self._target()
+    async def now_playing(self, *, query: str | None = None) -> NowPlaying | None:
+        rows = await self._rows()
+        return pick_session(
+            [(entry, index == 0) for index, (entry, _) in enumerate(rows)],
+            query=query,
+            require_match=bool(query and query.strip()),
+        )
+
+    async def _command(self, verb: str, *, query: str | None = None) -> bool:
+        player = await self._target(query=query)
         if player is None:
             return False
         rc, _ = await asyncio.to_thread(self._run, ["playerctl", "-p", player, verb])
         return rc == 0
 
-    async def play(self) -> bool:
-        return await self._command("play")
+    async def play(self, *, query: str | None = None) -> bool:
+        return await self._command("play", query=query)
 
-    async def pause(self) -> bool:
-        return await self._command("pause")
+    async def pause(self, *, query: str | None = None) -> bool:
+        return await self._command("pause", query=query)
 
-    async def toggle(self) -> bool:
-        return await self._command("play-pause")
+    async def toggle(self, *, query: str | None = None) -> bool:
+        return await self._command("play-pause", query=query)
 
-    async def next(self) -> bool:
-        return await self._command("next")
+    async def next(self, *, query: str | None = None) -> bool:
+        return await self._command("next", query=query)
 
-    async def previous(self) -> bool:
-        return await self._command("previous")
+    async def previous(self, *, query: str | None = None) -> bool:
+        return await self._command("previous", query=query)
 
 
 # -- macOS (nowplaying-cli) ---------------------------------------------------
@@ -603,7 +798,11 @@ class MacMediaSession:
             "the browser's music session; otherwise control it in YouTube Music.",
         )
 
-    async def now_playing(self) -> NowPlaying | None:
+    async def list_sessions(self, *, query: str | None = None) -> list[NowPlaying]:
+        now = await self.now_playing(query=query)
+        return [now] if now is not None else []
+
+    async def now_playing(self, *, query: str | None = None) -> NowPlaying | None:
         if not self._available():
             return None
         fields = ["title", "artist", "album", "playbackRate", "elapsedTime", "duration"]
@@ -619,7 +818,7 @@ class MacMediaSession:
             return None
         rate_f = _to_float(rate)
         status: PlaybackStatus = "playing" if rate_f and rate_f > 0 else "paused"
-        return NowPlaying(
+        entry = NowPlaying(
             title=title,
             artist=artist,
             album=album,
@@ -629,32 +828,39 @@ class MacMediaSession:
             duration_s=_to_float(duration),
             is_browser=False,
         )
+        if query and query.strip() and _query_match_score(entry, query)[0] == 0:
+            return None
+        return entry
 
-    async def _command(self, verb: str) -> bool:
+    async def _command(self, verb: str, *, query: str | None = None) -> bool:
         if not self._available():
+            return False
+        if query and query.strip() and await self.now_playing(query=query) is None:
             return False
         rc, _ = await asyncio.to_thread(self._run, ["nowplaying-cli", verb])
         return rc == 0
 
-    async def play(self) -> bool:
-        return await self._command("play")
+    async def play(self, *, query: str | None = None) -> bool:
+        return await self._command("play", query=query)
 
-    async def pause(self) -> bool:
-        return await self._command("pause")
+    async def pause(self, *, query: str | None = None) -> bool:
+        return await self._command("pause", query=query)
 
-    async def toggle(self) -> bool:
-        return await self._command("togglePlayPause")
+    async def toggle(self, *, query: str | None = None) -> bool:
+        return await self._command("togglePlayPause", query=query)
 
-    async def next(self) -> bool:
-        return await self._command("next")
+    async def next(self, *, query: str | None = None) -> bool:
+        return await self._command("next", query=query)
 
-    async def previous(self) -> bool:
-        return await self._command("previous")
+    async def previous(self, *, query: str | None = None) -> bool:
+        return await self._command("previous", query=query)
 
 
 def _to_float(raw: str | None) -> float | None:
+    if raw is None or raw == "":
+        return None
     try:
-        return float(raw) if raw not in (None, "") else None  # type: ignore[arg-type]
+        return float(raw)
     except (TypeError, ValueError):  # a CLI printed "null"/garbage: no number, not an error
         return None
 

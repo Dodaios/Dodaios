@@ -519,6 +519,61 @@ _OPEN_BROWSER_SEARCH_RE = re.compile(
 #: ``?q=…`` query string is passed through unchanged — the same contract the
 #: browser+URL fast-path already relies on.
 _SEARCH_URL_PREFIX = "https://www.google.com/search?q="
+_YOUTUBE_HOME_URL = "https://www.youtube.com/"
+_YOUTUBE_SEARCH_URL_PREFIX = "https://www.youtube.com/results?search_query="
+_YOUTUBE_MUSIC_MENTION_RE = re.compile(
+    r"\b(?:youtube\s*music|yt\s*music|ytmusic)\b", re.IGNORECASE
+)
+_YOUTUBE_SITE_RE = r"(?:youtube(?:\.com)?|yt)"
+_YOUTUBE_SEARCH_VERBS = (
+    r"(?:search\s+for|search|look\s+up|such(?:e|st)?(?:\s+nach)?|find(?:e)?)"
+)
+# Browser + YouTube patterns (e.g. "open chrome and go to youtube",
+# "open chrome and search youtube for cats"). Play/watch intents stay on the
+# tool path so the actual watch URL can be resolved and playback verified.
+_OPEN_BROWSER_YOUTUBE_RE = re.compile(
+    r"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:oeffne|starte|open|start|launch)\b[^.!?]*?"
+    r"\b(?P<app>" + "|".join(_BROWSER_TOKENS) + r")\b[^.!?]*?"
+    r"(?:"
+    r"\b" + _GOTO_VERBS + r"\s+" + _YOUTUBE_SITE_RE + r"(?:\s+(?:und|and)\s+"
+    + _YOUTUBE_SEARCH_VERBS + r"\s+(?P<query1>\S.*?))?"
+    r"|\b(?:und|and)\s+" + _YOUTUBE_SEARCH_VERBS + r"\s+"
+    r"(?:(?:on|in|at|auf)\s+" + _YOUTUBE_SITE_RE + r"\s+(?:for|nach)\s+(?P<query2>\S.*?)"
+    r"|" + _YOUTUBE_SITE_RE + r"\s+(?:for|nach)\s+(?P<query3>\S.*?)"
+    r"|(?P<query4>\S.*?)\s+(?:on|in|at|auf)\s+" + _YOUTUBE_SITE_RE + r")"
+    r")\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_OPEN_YOUTUBE_IN_BROWSER_RE = re.compile(
+    r"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:oeffne|starte|open|start|launch)\b\s+"
+    r"(?:the\s+|den\s+|die\s+|das\s+)?"
+    + _YOUTUBE_SITE_RE
+    + r"\s+(?:in|im|on|with|mit)\s+"
+    r"(?:the\s+|den\s+|dem\s+)?"
+    r"(?P<app>" + "|".join(_BROWSER_TOKENS) + r")"
+    r"(?:\s+(?:und|and)\s+" + _YOUTUBE_SEARCH_VERBS + r"\s+(?P<query>\S.*?))?"
+    r"\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_BARE_YT_GOTO_VERBS = r"(?:geh(?:e|st)?\s+(?:auf|zu|nach)|go\s+to|oeffne|open)"
+# Direct YouTube without naming a browser (defaults to Chrome).
+# Deliberately excludes "navigiere zu ..." and play/watch requests so navigation
+# and playback commands take their full verification loops.
+_BARE_YOUTUBE_FAST_RE = re.compile(
+    r"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:"
+    r"(?:(?:oeffne|starte|open|start|launch)\b|" + _BARE_YT_GOTO_VERBS + r")\s+"
+    + _YOUTUBE_SITE_RE
+    + r"(?:\s+(?:und|and)\s+" + _YOUTUBE_SEARCH_VERBS + r"\s+(?P<query1>\S.*?))?"
+    r"|(?:search|suche|such)(?:\s+(?:on|auf))?\s+" + _YOUTUBE_SITE_RE
+    + r"\s+(?:for|nach)\s+(?P<query2>\S.*?)"
+    r"|(?:search\s+for|suche\s+nach|such\s+nach)\s+"
+    r"(?P<query3>\S.*?)\s+(?:on|auf)\s+" + _YOUTUBE_SITE_RE
+    + r")\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_TRAILING_YT_SITE_RE = re.compile(
+    r"\s+(?:on|in|at|auf)\s+" + _YOUTUBE_SITE_RE + r"$", re.IGNORECASE
+)
 
 
 def _site_to_url(site: str) -> str:
@@ -527,6 +582,44 @@ def _site_to_url(site: str) -> str:
 
 def _search_to_url(query: str) -> str:
     return _SEARCH_URL_PREFIX + quote_plus(query.strip())
+
+
+def _youtube_to_url(query: str | None = None) -> str:
+    cleaned = _TRAILING_YT_SITE_RE.sub("", (query or "").strip()).strip(" .!?")
+    if cleaned:
+        return _YOUTUBE_SEARCH_URL_PREFIX + quote_plus(cleaned)
+    return _YOUTUBE_HOME_URL
+
+
+def _match_youtube_fast_path(normalized: str) -> LocalActionPlan | None:
+    """Fast direct Chrome launch for ordinary YouTube requests (never YouTube Music)."""
+    if _YOUTUBE_MUSIC_MENTION_RE.search(normalized):
+        return None
+    for pattern, default_app in (
+        (_OPEN_BROWSER_YOUTUBE_RE, None),
+        (_OPEN_YOUTUBE_IN_BROWSER_RE, None),
+        (_BARE_YOUTUBE_FAST_RE, "chrome"),
+    ):
+        m = pattern.match(normalized)
+        if not m:
+            continue
+        groups = m.groupdict()
+        query = next(
+            (groups[k] for k in ("query", "query1", "query2", "query3", "query4") if groups.get(k)),
+            "",
+        )
+        cleaned = _TRAILING_YT_SITE_RE.sub("", query.strip()).strip(" .!?")
+        if cleaned and _query_has_followup_action(cleaned):
+            return None
+        app = (groups.get("app") or default_app or "chrome").lower()
+        return LocalActionPlan(
+            mode=LocalActionMode.DIRECT,
+            tool_calls=(LocalToolCall(
+                name="open_app",
+                args={"app_name": app, "arguments": _youtube_to_url(cleaned)},
+            ),),
+        )
+    return None
 
 
 # A trailing desktop ACTION smuggled into a browser-search query. The search
@@ -571,6 +664,9 @@ def _match_browser_url_fast_path(normalized: str) -> LocalActionPlan | None:
         return None
     if _OPEN_INSTRUCTIONAL_RE.search(normalized):
         return None
+    yt_plan = _match_youtube_fast_path(normalized)
+    if yt_plan is not None:
+        return yt_plan
     m = _OPEN_BROWSER_GOTO_RE.match(normalized)
     if m:
         return LocalActionPlan(

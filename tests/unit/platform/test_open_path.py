@@ -267,6 +267,7 @@ def test_open_url_windows_launches_browser_exe_directly():
     with patch.object(op, "detect_capabilities", return_value=_caps()), \
          patch.object(op, "detect_platform", return_value="win32"), \
          patch.object(op, "_windows_browser_candidates", return_value=[chrome]), \
+         patch.object(op, "chrome_profile_launch_args", return_value=[]), \
          patch.object(op.subprocess, "Popen") as popen:
         assert op.open_url(url) is True
         argv = popen.call_args.args[0]

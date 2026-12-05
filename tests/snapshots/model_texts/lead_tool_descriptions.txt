@@ -184,6 +184,9 @@ Install one published marketplace entry by its exact name (look it up with marke
 marketplace-remove
 Remove ONE installed marketplace entry by its exact name. The kind is resolved by the app: a plugin is disconnected and leaves the plugin list, a skill is deleted from the skills. An agent is not removed this way; the answer says so. Only what was installed from the marketplace can be removed here. Asks the user to confirm first.
 
+media_control
+Read and control local media playback on this computer (browser tabs, YouTube videos, Spotify, media players) via the OS media session without OAuth or a connected music plugin. Actions: now_playing, list_sessions, play, pause, toggle, next, previous. Pass target to select a specific tab, title, artist, or app.
+
 memory-forget
 Erase something from the user's long-term memory when they ask you to forget it. Pass the id from memory-search, or a description; with a description only a clear single match is erased, otherwise the candidates are returned so you can ask which one.
 
@@ -392,4 +395,4 @@ write_report
 Put a long answer on a REPORT page instead of into the chat: when the full answer is a document (more than about six items, several sections, a comparison or table, a research summary, a plan, a digest of mails or news). Write the complete report in Markdown (## sections, short bullets, tables; no title line). Every section states something checkable: a number with its unit, a date, a name, a decision. The page draws these as blocks: a fenced `metrics` block (one `value | label | detail` per line, two to four figures); a fenced `chart` block (the chat's chart JSON); a quote starting `[!NOTE]`, `[!TIP]`, `[!WARNING]` or `[!CAUTION]` with a bold first line for the one recommendation, risk or open decision; a numbered list with bold titles for real sequences; `Term` then `: value` lines for one thing's attributes; a last section of plain source links. The page opens in the Nodes section with a preview in the chat. Then reply in two or three sentences: the gist and what needs the person; do not repeat the report.
 
 youtube_music
-YouTube Music is the connected music service: use it for any music request that does not name another service ('play Radiohead', 'play something I like', 'skip this', 'what song is this', 'like this song'). Plays in a background player window (or the browser, per Settings) like a radio. Actions: now_playing, play, pause, next, previous, search, list_playlists, playlist_tracks, liked_songs, like, add_to_playlist, create_playlist, open (show the player), hide_player, set_volume. Needs the YouTube Music plugin connected.
+YouTube Music connector: play songs, artists, albums, playlists or liked songs, search YouTube Music, or manage playlists/likes (requires YouTube Music connected). Playback controls (now_playing, pause, next, previous, and resume without query) also work locally via the OS media session without OAuth.
