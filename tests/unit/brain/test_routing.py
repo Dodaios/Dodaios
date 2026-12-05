@@ -1880,6 +1880,12 @@ def test_router_tools_is_pure_dispatcher_set() -> None:
             # must be router-visible directly. risk_tier "monitor". Never a
             # spawn (AP-5/AP-14).
             "youtube_music",
+            # Local OS media session control: OAuth-free inspection and
+            # playback steering (play/pause/toggle/next/previous/list_sessions)
+            # across active browser tabs and desktop players without needing
+            # a music plugin connected. Reads are "safe"; transport controls are
+            # "monitor". Never a spawn (AP-5/AP-14).
+            "media_control",
             # Slack Marketplace plugin (2026-10-05): native REST tool over the
             # Slack Web API — the hosted Slack MCP server admits only
             # Marketplace-listed or internal apps. Reads safe, posting ask.

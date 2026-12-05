@@ -19,6 +19,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
+from urllib.parse import quote_plus
 from uuid import UUID, uuid4
 
 # ``X as X`` keeps a name importable from here: the guards of
@@ -840,6 +841,65 @@ class ToolUseLoop(_GuardsMixin):
         )
         return tool, alias
 
+    def _reroute_ordinary_youtube(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        user_utterance: str,
+        connected: tuple[str, ...],
+        is_ordinary_youtube_request: Any,
+        ytm_id: str,
+    ) -> tuple[Tool | None, str, Any] | None:
+        action = str(args.get("action") or "").strip()
+        if (
+            not is_ordinary_youtube_request(user_utterance)
+            or ytm_id in connected
+            or action not in ("", "play", "search", "open")
+        ):
+            return None
+        open_tool, open_name = self._resolve_tool("open_app")
+        if open_tool is None:
+            return None
+        query = str(args.get("query") or "").strip()
+        url = (
+            f"https://www.youtube.com/results?search_query={quote_plus(query)}"
+            if query
+            else "https://www.youtube.com/"
+        )
+        log.info(
+            "tool_use_loop: ordinary YouTube request rerouted %s -> %s",
+            tool_name,
+            open_name,
+        )
+        return open_tool, open_name, {"app_name": "chrome", "arguments": url}
+
+    def _reroute_disconnected_media_control(
+        self,
+        tool_name: str,
+        args: dict[str, Any],
+        connected: tuple[str, ...],
+    ) -> tuple[Tool | None, str, Any] | None:
+        if tool_name in connected:
+            return None
+        action = str(args.get("action") or "").strip()
+        query = str(args.get("query") or "").strip()
+        if action not in ("now_playing", "pause", "next", "previous") and not (
+            action == "play" and not query
+        ):
+            return None
+        mc_tool, mc_name = self._resolve_tool("media_control")
+        if mc_tool is None:
+            return None
+        mc_args: dict[str, Any] = {"action": action or "now_playing"}
+        if query and action != "play":
+            mc_args["target"] = query
+        log.info(
+            "tool_use_loop: disconnected %s local control rerouted -> %s",
+            tool_name,
+            mc_name,
+        )
+        return mc_tool, mc_name, mc_args
+
     def _reroute_music_tool(
         self,
         tool: Tool | None,
@@ -847,21 +907,40 @@ class ToolUseLoop(_GuardsMixin):
         tool_args: Any,
         user_utterance: str,
     ) -> tuple[Tool | None, str, Any]:
-        """Send an unnamed music call to the preferred/only connected service.
-
-        Same resolver the skill capture uses. A named service still wins.
-        Never raises — a fault keeps the model's pick.
+        """Send an unnamed music call to the preferred/only connected service,
+        and keep ordinary YouTube / local control calls off disconnected music tools.
         """
         try:
-            from dodaios.core.music_constants import MUSIC_PLUGIN_IDS
+            from dodaios.core.music_constants import (
+                MUSIC_PLUGIN_IDS,
+                MUSIC_SERVICE_YOUTUBE_MUSIC,
+            )
             from dodaios.core.music_service import (
                 adapt_music_arguments,
+                connected_music_services,
+                is_ordinary_youtube_request,
                 reroute_music_tool,
             )
-        except Exception:  # noqa: BLE001 — a routing nicety must never break a turn
+        except ImportError as exc:
+            log.debug("tool_use_loop: music helpers unavailable: %s", exc)
             return tool, tool_name, tool_args
         if tool_name not in MUSIC_PLUGIN_IDS:
             return tool, tool_name, tool_args
+        args = tool_args if isinstance(tool_args, dict) else {}
+        connected = connected_music_services()
+        yt_hit = self._reroute_ordinary_youtube(
+            tool_name,
+            args,
+            user_utterance,
+            connected,
+            is_ordinary_youtube_request,
+            MUSIC_SERVICE_YOUTUBE_MUSIC,
+        )
+        if yt_hit is not None:
+            return yt_hit
+        mc_hit = self._reroute_disconnected_media_control(tool_name, args, connected)
+        if mc_hit is not None:
+            return mc_hit
         try:
             target = reroute_music_tool(tool_name, user_utterance)
         except Exception as exc:  # noqa: BLE001
@@ -877,7 +956,6 @@ class ToolUseLoop(_GuardsMixin):
             tool_name,
             new_name,
         )
-        args = tool_args if isinstance(tool_args, dict) else {}
         try:
             adapted = adapt_music_arguments(
                 user_utterance, source=tool_name, target=new_name, args=args

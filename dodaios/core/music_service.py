@@ -31,15 +31,20 @@ from dodaios.core.music_constants import (
     MUSIC_SERVICE_YOUTUBE_MUSIC,
 )
 
-# The brand mentions that name a service outright. Word-boundaried; "youtube"
-# alone counts for YouTube Music because in a MUSIC request that is what the
-# user means (spoken input rarely says the full brand).
+# The brand mentions that name a service outright. Word-boundaried; bare
+# "youtube" / "yt" is ordinary YouTube (video/search in the browser), NOT
+# YouTube Music. Only explicit YouTube Music mentions route here.
 _EXPLICIT: tuple[tuple[str, re.Pattern[str]], ...] = (
     (MUSIC_SERVICE_SPOTIFY, re.compile(r"\bspotify\b", re.IGNORECASE)),
     (
         MUSIC_SERVICE_YOUTUBE_MUSIC,
-        re.compile(r"\b(?:youtube(?:\s*music)?|yt\s*music|ytmusic|yt)\b", re.IGNORECASE),
+        re.compile(r"\b(?:youtube\s*music|yt\s*music|ytmusic)\b", re.IGNORECASE),
     ),
+)
+
+_ORDINARY_YOUTUBE_RE = re.compile(r"\b(?:youtube|yt)\b", re.IGNORECASE)
+_YOUTUBE_MUSIC_BRAND_RE = re.compile(
+    r"\b(?:youtube\s*music|yt\s*music|ytmusic)\b", re.IGNORECASE
 )
 
 _LABELS = {MUSIC_SERVICE_SPOTIFY: "Spotify", MUSIC_SERVICE_YOUTUBE_MUSIC: "YouTube Music"}
@@ -174,6 +179,16 @@ def explicit_music_service(text: str) -> str | None:
     if len(hits) == 1:
         return hits[0]
     return None
+
+
+def is_ordinary_youtube_request(text: str) -> bool:
+    """True when *text* mentions bare YouTube/YT without naming YouTube Music or Spotify."""
+    raw = text or ""
+    if not _ORDINARY_YOUTUBE_RE.search(raw):
+        return False
+    if _YOUTUBE_MUSIC_BRAND_RE.search(raw):
+        return False
+    return explicit_music_service(raw) is None
 
 
 def resolve_music_service(
@@ -345,6 +360,7 @@ __all__ = [
     "description_hint",
     "explicit_music_service",
     "forget_connected_music_services",
+    "is_ordinary_youtube_request",
     "preference_hint",
     "preferred_music_service",
     "reroute_music_tool",

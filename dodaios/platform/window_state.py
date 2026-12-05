@@ -38,6 +38,10 @@ from dataclasses import dataclass
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.win32_dpi import per_monitor_dpi_context
 from dodaios.platform import detect_platform
+from dodaios.platform.chromium_profile import (
+    find_chrome_profile_picker_in,
+    is_chrome_profile_picker_title,
+)
 from dodaios.platform.macos_ax import decode_ax_point, decode_ax_size
 from dodaios.platform.probes import display_present, is_wayland
 
@@ -45,9 +49,7 @@ log = logging.getLogger(__name__)
 
 _MIN_TOKEN_LEN = 3
 
-# Known cases where the app token a user/planner says differs from the window
-# title. Most friendly names ARE a substring of the title (chrome → "Google
-# Chrome", spotify → "Spotify Premium"), so this stays tiny on purpose.
+# Title aliases where user name differs from window title (chrome -> "Google Chrome").
 _TITLE_ALIASES: dict[str, tuple[str, ...]] = {
     "calc": ("calculator",),
 }
@@ -159,20 +161,11 @@ def _configure_window_query_api(user32, ctypes, wintypes) -> None:
 
 
 def _rects_intersect(
-    first: tuple[int, int, int, int], second: tuple[int, int, int, int],
+    first: tuple[int, int, int, int], second: tuple[int, int, int, int]
 ) -> bool:
-    left, top, width, height = first
-    other_left, other_top, other_width, other_height = second
-    return (
-        width > 0
-        and height > 0
-        and other_width > 0
-        and other_height > 0
-        and left < other_left + other_width
-        and other_left < left + width
-        and top < other_top + other_height
-        and other_top < top + height
-    )
+    l1, t1, w1, h1 = first
+    l2, t2, w2, h2 = second
+    return w1 > 0 and h1 > 0 and w2 > 0 and h2 > 0 and l1 < l2 + w2 and l2 < l1 + w1 and t1 < t2 + h2 and t2 < t1 + h1
 
 
 def _virtual_desktop_rect_windows(user32) -> tuple[int, int, int, int] | None:
@@ -976,16 +969,29 @@ def _app_token(app_name: str) -> str:
     return name.strip()
 
 
+def is_chrome_profile_picker_window(win: WindowInfo) -> bool:
+    """True when *win* is Chrome's profile-picker window."""
+    return is_chrome_profile_picker_title(win.title, platform_name=detect_platform())
+
+
+def find_chrome_profile_picker_window(
+    windows: list[WindowInfo] | None = None,
+) -> WindowInfo | None:
+    """Return the open Chrome profile-picker window if visible, else None."""
+    return find_chrome_profile_picker_in(list_windows() if windows is None else windows)
+
+
 def _match_window(app_name: str, windows: list[WindowInfo]) -> WindowInfo | None:
     """Conservative match of an app name against open window titles."""
     token = _app_token(app_name).lower()
     if len(token) < _MIN_TOKEN_LEN:
         return None
-    needles = [token, *_TITLE_ALIASES.get(token, ())]
-    needles = [n for n in needles if len(n) >= _MIN_TOKEN_LEN]
+    needles = [n for n in (token, *_TITLE_ALIASES.get(token, ())) if len(n) >= _MIN_TOKEN_LEN]
+    skip_picker = token in ("chrome", "google chrome")
     for w in windows:
-        title = (w.title or "").lower()
-        if any(n in title for n in needles):
+        if skip_picker and is_chrome_profile_picker_window(w):
+            continue
+        if any(n in (w.title or "").lower() for n in needles):
             return w
     return None
 
@@ -2049,15 +2055,8 @@ def _move_to_primary_linux(win: WindowInfo, primary: dict) -> tuple[bool, str]:
 
 
 __all__ = [
-    "WindowInfo",
-    "list_windows",
-    "get_foreground_title",
-    "focus_window",
-    "raise_window",
-    "is_app_running",
-    "raise_after_launch",
-    "window_is_on_monitor",
+    "WindowInfo", "find_chrome_profile_picker_window", "foreground_window", "focus_window",
+    "get_foreground_title", "is_app_running", "is_chrome_profile_picker_window", "list_windows",
+    "move_window_to_primary", "raise_after_launch", "raise_window", "window_is_on_monitor",
     "window_rect",
-    "foreground_window",
-    "move_window_to_primary",
 ]

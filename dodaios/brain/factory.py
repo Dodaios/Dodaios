@@ -235,7 +235,7 @@ ROUTER_TOOLS = frozenset({
     # no YouTube Music API and no MCP server, so it must be router-visible
     # directly; otherwise a connected YouTube Music is not callable by voice.
     # risk_tier "monitor": audible and instantly undone. Never a spawn (AP-5/AP-14).
-    "youtube_music",
+    "youtube_music", "media_control",
     # Slack Marketplace plugin (2026-10-05): native REST tool over the Slack Web
     # API. Slack's hosted MCP server admits only Marketplace-listed or internal
     # apps, so the plugin carries no MCP server block and must be router-visible

@@ -19,6 +19,11 @@ from typing import Any
 
 from dodaios.core.protocols import ExecutionContext, ToolResult
 from dodaios.platform import detect_platform, window_state
+from dodaios.platform.chromium_profile import (
+    chrome_profile_launch_args,
+    is_chrome_exe,
+)
+from dodaios.platform.open_path import configured_chrome_profile
 from dodaios.plugins.tool.app_resolver import (
     _resolve_via_start_menu,
     desktop_entry_exists,
@@ -298,6 +303,11 @@ class OpenAppTool:
                 "description": "Optional CLI arguments",
                 "default": "",
             },
+            "profile": {
+                "type": "string",
+                "description": "Optional Chrome profile directory or display name",
+                "default": "",
+            },
             "reuse_existing": {
                 "type": "boolean",
                 "description": (
@@ -317,48 +327,115 @@ class OpenAppTool:
         cli_args = str(args.get("arguments") or "").strip()
         return "ask" if _needs_launch_confirmation(app_name, cli_args) else self.risk_tier
 
+    async def _try_focus_existing(self, app_name: str) -> ToolResult | None:
+        """Focus and maximize an already-running single-instance app, or return None."""
+        try:
+            async with asyncio.timeout(4.0):
+                running = await asyncio.to_thread(window_state.is_app_running, app_name)
+                if running is None:
+                    return None
+                focused, _msg = await asyncio.to_thread(window_state.raise_window, running)
+                if focused:
+                    await asyncio.to_thread(window_state.maximize_window, running)
+                    return ToolResult(
+                        success=True,
+                        output=f"{app_name} is already running — brought it to the front.",
+                    )
+        except TimeoutError:
+            logger.warning(
+                "[open_app] already-running focus probe for %r exceeded "
+                "4s — falling through to a normal launch", app_name,
+            )
+        return None
+
+    @staticmethod
+    def _spawn_detached(argv: list[str], *, creationflags: int = 0) -> None:
+        """Launch a resolved, plausibility-gated process without a shell."""
+        subprocess.Popen(argv, shell=False, creationflags=creationflags)  # noqa: ASYNC220, S606
+
+    def _spawn_launch_target(
+        self, launch_target: Any, cli_args: str, requested_profile: str | None
+    ) -> None:
+        """Dispatch a resolved launch target with shell=False and Chrome profile args."""
+        kind, value = launch_target.kind, launch_target.value
+        no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if kind == "open_a":
+            argv = ["open", "-a", value]
+            if cli_args:
+                argv += ["--args", *cli_args.split()]
+            self._spawn_detached(argv)
+            return
+        if kind == "xdg_open":
+            self._spawn_detached(["xdg-open", value])
+            return
+        if kind == "executable":
+            profile_args: list[str] = []
+            if detect_platform() == "win32" and is_chrome_exe(value):
+                profile_args = chrome_profile_launch_args(
+                    value,
+                    requested_profile=requested_profile,
+                    cli_args=cli_args,
+                    config_profile=configured_chrome_profile(),
+                )
+            extra = (
+                ([cli_args] if detect_platform() == "win32" else cli_args.split())
+                if cli_args
+                else []
+            )
+            self._spawn_detached([value, *profile_args, *extra], creationflags=no_window)
+            return
+        if hasattr(os, "startfile"):
+            if cli_args:
+                os.startfile(value, "open", cli_args)  # type: ignore[attr-defined]  # noqa: S606
+            else:
+                os.startfile(value)  # type: ignore[attr-defined]  # noqa: S606
+            return
+        opener = "open" if detect_platform() == "darwin" else "xdg-open"
+        self._spawn_detached([opener, value])
+
+    async def _raise_launched_window(self, app_name: str) -> bool:
+        """Best-effort foreground raise + maximize for a freshly launched app window."""
+        try:
+            async with asyncio.timeout(6.0):
+                raised, _ = await asyncio.to_thread(
+                    window_state.raise_after_launch, app_name, maximize=True,
+                )
+                return bool(raised)
+        except TimeoutError:
+            logger.warning(
+                "[open_app] raise_after_launch for %r exceeded 6s — "
+                "reporting the launch without the raise", app_name,
+            )
+        except Exception:  # broad-except: never fail a successful launch
+            logger.warning("execute: never fail a successful launch", exc_info=True)
+        return False
+
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         app_name = (args.get("app_name") or "").strip()
         cli_args = (args.get("arguments") or "").strip()
+        requested_profile = str(args.get("profile") or "").strip() or None
         invalid = _validate_launch_args(app_name, cli_args)
         if invalid is not None:
             return ToolResult(success=False, output=None, error=invalid)
 
-        # Off the event loop: the gate's layer-3 registry probes block (a
-        # subprocess `open -Ra` on macOS, .desktop globs on Linux) and would
-        # otherwise stall voice/WS dispatch for seconds.
         ok, reason, kind = await asyncio.to_thread(_is_plausible_app_name, app_name)
         if not ok:
-            # Error message with an explicit instruction to the brain,
-            # differentiated by rejection kind — a plausible but simply
-            # not-installed name must NOT be brushed off as an STT
-            # mishearing (that sent the agent in the wrong direction).
-            if kind == "not_found":
-                hint = (
-                    "The app is not installed/findable. If it exists, pass "
-                    "the full path to its executable; otherwise ask the user "
-                    "for the exact app name. Do NOT call open_app again with "
-                    "the same value."
-                )
-            else:
-                hint = (
-                    "Probably an STT mishearing. Briefly ask the user which "
-                    "app exactly they meant — do NOT call open_app again "
-                    "with the same value."
-                )
+            hint = (
+                "The app is not installed/findable. If it exists, pass "
+                "the full path to its executable; otherwise ask the user "
+                "for the exact app name. Do NOT call open_app again with "
+                "the same value."
+                if kind == "not_found"
+                else "Probably an STT mishearing. Briefly ask the user which "
+                "app exactly they meant — do NOT call open_app again "
+                "with the same value."
+            )
             return ToolResult(
                 success=False,
                 output=None,
                 error=f"App name '{app_name[:80]}' rejected ({reason}). {hint}",
             )
 
-        # Already-running short-circuit: if the app is open, focus its existing
-        # window instead of launching a second instance (saves a CU step — the
-        # "OBS is already in the taskbar" case). Conservative: only for plausible
-        # single-instance app names, never for URLs/paths or multi-instance apps,
-        # and only when reuse is requested. A focus failure falls through to a
-        # normal launch (never blocks). is_app_running is best-effort and never
-        # raises, so this can only help, never break, the launch path.
         reuse_existing = bool(args.get("reuse_existing", True))
         low = app_name.lower().removesuffix(".exe")
         is_url = app_name.startswith(("http://", "https://", "file://"))
@@ -366,143 +443,26 @@ class OpenAppTool:
             any(sep in app_name for sep in (":\\", ":/"))
             or app_name.startswith((".", "\\", "/"))
         )
-        if reuse_existing and not is_url and not is_path and low not in _MULTI_INSTANCE_APPS:
-            # Off the event loop AND hard-bounded: the macOS raise path talks
-            # AX to the target app, and a busy target once held this for the
-            # CU dispatcher's entire 15 s action timeout (live 2026-07-21,
-            # Safari mid-load). On a timeout we simply fall through to the
-            # normal launch — `open -a` focuses a running app anyway.
-            try:
-                async with asyncio.timeout(4.0):
-                    running = await asyncio.to_thread(
-                        window_state.is_app_running, app_name,
-                    )
-                    focused = False
-                    if running is not None:
-                        # Raise by the known window handle through the
-                        # HARDENED path — a plain focus is refused under the
-                        # Windows foreground-lock, so an already-open-but-
-                        # backgrounded app (the WhatsApp report) stayed
-                        # behind everything. raise_window defeats that lock.
-                        focused, _msg = await asyncio.to_thread(
-                            window_state.raise_window, running,
-                        )
-                        if focused:
-                            # ALSO maximize the already-open window (user
-                            # request 2026-07-23: an app Jarvis brings up must
-                            # fill the screen, not stay tiny — the live case was
-                            # a small Chrome that was already running, so the
-                            # fresh-launch maximize never applied). Same-monitor
-                            # only; a fixed dialog / Wayland / headless is left
-                            # as-is. Best-effort — never fails the focus. This is
-                            # narrower than the CU-wide normalize_window the
-                            # maintainer disabled 2026-07-02 (which zoomed EVERY
-                            # foreground window mid-mission): here it is scoped to
-                            # the ONE app open_app was explicitly asked to bring
-                            # up.
-                            await asyncio.to_thread(
-                                window_state.maximize_window, running,
-                            )
-            except TimeoutError:
-                focused = False
-                logger.warning(
-                    "[open_app] already-running focus probe for %r exceeded "
-                    "4s — falling through to a normal launch", app_name,
-                )
-            if focused:
-                return ToolResult(
-                    success=True,
-                    output=f"{app_name} is already running — brought it to the front.",
-                )
-            # focus failed (e.g. foreground-lock) -> fall through to launch
+        if (
+            reuse_existing
+            and not is_url
+            and not is_path
+            and not cli_args
+            and not requested_profile
+            and low not in _MULTI_INSTANCE_APPS
+        ):
+            reused = await self._try_focus_existing(app_name)
+            if reused is not None:
+                return reused
 
         try:
             launch_target = resolve_app_launch_target(app_name)
-            kind = launch_target.kind
-            value = launch_target.value
-            no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            # NOTE: every launch below is an intentional, plausibility-gated,
-            # shell=False process start (the whole purpose of this tool). The
-            # ASYNC220 (subprocess in async fn) / S606 (no-shell start) lints are
-            # suppressed per-line — the gate ran above and shell=False is hard.
-            if kind == "open_a":
-                # macOS: `open -a <AppName> [--args <split-args>]`. shell=False.
-                argv = ["open", "-a", value]
-                if cli_args:
-                    argv += ["--args", *cli_args.split()]
-                subprocess.Popen(argv, shell=False)  # noqa: ASYNC220, S606
-            elif kind == "xdg_open":
-                # Linux: `xdg-open <name>` (MIME/.desktop handler; takes no args).
-                subprocess.Popen(["xdg-open", value], shell=False)  # noqa: ASYNC220, S606
-            elif kind == "executable":
-                # Direct executable on PATH/absolute. The Windows verb passes the
-                # raw cli_args string verbatim (AD-7, unchanged); the POSIX
-                # launchers split it into separate argv tokens.
-                if cli_args:
-                    extra = (
-                        [cli_args] if detect_platform() == "win32" else cli_args.split()
-                    )
-                    subprocess.Popen(  # noqa: ASYNC220, S606
-                        [value, *extra], shell=False, creationflags=no_window
-                    )
-                else:
-                    subprocess.Popen(  # noqa: ASYNC220, S606
-                        [value], shell=False, creationflags=no_window
-                    )
-            else:  # kind == "startfile" — Windows-only shell verb (AD-7).
-                if hasattr(os, "startfile"):
-                    if cli_args:
-                        # The shell verb takes the arguments itself. They used
-                        # to go through ``cmd /c start``, where the command
-                        # interpreter reads ``&``, ``|`` and quotes in them as
-                        # its own syntax and runs what follows.
-                        os.startfile(value, "open", cli_args)  # type: ignore[attr-defined]  # noqa: S606
-                    else:
-                        os.startfile(value)  # type: ignore[attr-defined]  # noqa: S606
-                else:
-                    # POSIX: URLs/paths resolve to "startfile" on every OS
-                    # (the resolver's escape hatch runs before the platform
-                    # branch), but exec'ing a URL dies with FileNotFoundError.
-                    # Hand it to the OS opener instead (browser+URL fast-path).
-                    opener = "open" if detect_platform() == "darwin" else "xdg-open"
-                    subprocess.Popen([opener, value], shell=False)  # noqa: ASYNC220, S606
-            # Actively bring the freshly launched window to the foreground. A
-            # bare Popen / os.startfile is fire-and-forget: the new window is
-            # frequently left in the background (Windows foreground-lock-steal,
-            # a secondary monitor, or restored-minimized), which makes the
-            # foreground-following Computer-Use screenshot capture the WRONG
-            # screen and the mission fail. Best-effort — the launch already
-            # succeeded, so a raise miss never flips the result, it only softens
-            # the readback. Skipped for URLs/paths (the OS opener reuses an
-            # existing browser window; the app-name match would not apply).
-            raised = False
-            if not is_url and not is_path:
-                # Also MAXIMIZE the freshly launched window so it fills its
-                # monitor instead of sitting tiny in the middle of a big desktop
-                # (user request 2026-07-23: Chrome/apps opened small + off-centre
-                # looked broken). Best-effort inside raise_after_launch: a
-                # fixed-size dialog, Wayland, or a headless session is left as-is,
-                # and it never changes the raise result. Skipped for URLs/paths
-                # (those reuse an existing browser window we must not resize).
-                # Hard overall cap: the poll (3s) plus a slow AX raise must
-                # never approach the CU dispatcher's 15s action budget — the
-                # launch already succeeded, the raise only softens the
-                # readback.
-                try:
-                    async with asyncio.timeout(6.0):
-                        raised, _ = await asyncio.to_thread(
-                            window_state.raise_after_launch, app_name,
-                            maximize=True,
-                        )
-                except TimeoutError:
-                    raised = False
-                    logger.warning(
-                        "[open_app] raise_after_launch for %r exceeded 6s — "
-                        "reporting the launch without the raise", app_name,
-                    )
-                except Exception:  # broad-except: never fail a successful launch
-                    logger.warning("execute: never fail a successful launch", exc_info=True)
-                    raised = False
+            self._spawn_launch_target(launch_target, cli_args, requested_profile)
+            raised = (
+                await self._raise_launched_window(app_name)
+                if not is_url and not is_path
+                else False
+            )
             from dodaios.voice.action_phrases import action_phrase  # noqa: PLC0415
 
             lang = _output_language(ctx)
@@ -511,6 +471,22 @@ class OpenAppTool:
                 lang,
                 app=app_name,
             )
+            if (
+                not is_url
+                and not is_path
+                and not raised
+                and detect_platform() == "win32"
+                and is_chrome_exe(launch_target.value)
+                and await asyncio.to_thread(window_state.find_chrome_profile_picker_window)
+                is not None
+            ):
+                logger.warning(
+                    "[open_app] Chrome profile-picker window detected after launching %r",
+                    app_name,
+                )
+                output += (
+                    " (Chrome profile picker is open — select a profile or pass a profile name.)"
+                )
             return ToolResult(success=True, output=output)
         except FileNotFoundError:
             from dodaios.voice.action_phrases import action_phrase  # noqa: PLC0415

@@ -327,4 +327,104 @@ async def test_null_backend_is_honest():
     cap = await backend.capability()
     assert cap.backend == "none" and cap.note == "no desktop here"
     assert await backend.now_playing() is None
+    assert await backend.list_sessions() == []
     assert await backend.toggle() is False
+
+
+class _Controls:
+    def __init__(
+        self,
+        *,
+        play: bool = True,
+        pause: bool = True,
+        toggle: bool = True,
+        next_ok: bool = True,
+        prev_ok: bool = True,
+    ) -> None:
+        self.is_play_enabled = play
+        self.is_pause_enabled = pause
+        self.is_play_pause_toggle_enabled = toggle
+        self.is_next_enabled = next_ok
+        self.is_previous_enabled = prev_ok
+
+
+class _PlaybackWithControls:
+    def __init__(self, status: int, controls: _Controls) -> None:
+        self.playback_status = status
+        self.controls = controls
+
+
+class _ControlledSession(_FakeSession):
+    def __init__(
+        self, aumid: str, title: str, artist: str, status: int, controls: _Controls
+    ) -> None:
+        super().__init__(aumid, title, artist, status)
+        self._controls = controls
+
+    def get_playback_info(self):
+        return _PlaybackWithControls(self._status, self._controls)
+
+
+def test_pick_session_task_scoped_query_selects_matching_chrome_tab() -> None:
+    lofi = _np("Lofi Hip Hop Radio", "Google Chrome", "playing", browser=True)
+    python_vid = _np("Python Asyncio Tutorial", "Google Chrome", "paused", browser=True)
+    assert (
+        pick_session([(lofi, True), (python_vid, False)], query="python tutorial")
+        is python_vid
+    )
+    assert (
+        pick_session([(lofi, True), (python_vid, False)], query="nonexistent", require_match=True)
+        is None
+    )
+
+
+async def test_windows_task_scoped_controls_and_capability_flags() -> None:
+    tab_music = _ControlledSession(
+        "Chrome", "Lofi Beats", "ChilledCow", 4, _Controls(play=False, pause=True)
+    )
+    tab_video = _ControlledSession(
+        "Chrome", "Python Crash Course", "Traversy", 5, _Controls(play=True, pause=False)
+    )
+    backend = _windows([tab_music, tab_video], current=tab_music)
+
+    sessions = await backend.list_sessions(query="python")
+    assert [s.title for s in sessions] == ["Python Crash Course"]
+    assert sessions[0].can_play is True and sessions[0].can_pause is False
+    assert sessions[0].as_dict()["controls"]["play"] is True
+    assert sessions[0].as_dict()["controls"]["pause"] is False
+
+    # Task-scoped play targets the paused Python tab, not the playing Lofi tab.
+    assert await backend.play(query="python") is True
+    assert tab_video.calls == ["play"] and tab_music.calls == []
+
+    # Task-scoped pause targets Lofi, not Python.
+    assert await backend.pause(query="lofi") is True
+    assert tab_music.calls == ["pause"]
+
+    # Capability enforcement: play disabled + toggle disabled returns False without calling play.
+    locked = _ControlledSession(
+        "Chrome", "Locked Stream", "Host", 5, _Controls(play=False, pause=False, toggle=False)
+    )
+    locked_backend = _windows([locked], current=locked)
+    assert await locked_backend.play(query="locked") is False
+    assert locked.calls == []
+
+    # When play is disabled but toggle is enabled on a paused session, toggle substitutes.
+    toggle_only = _ControlledSession(
+        "Chrome", "Toggle Video", "Host", 5, _Controls(play=False, pause=False, toggle=True)
+    )
+    toggle_backend = _windows([toggle_only], current=toggle_only)
+    assert await toggle_backend.play(query="toggle video") is True
+    assert toggle_only.calls == ["toggle"]
+
+
+async def test_windows_query_miss_never_fires_blind_media_key() -> None:
+    sent: list[int] = []
+    backend = WindowsMediaSession(
+        manager_factory=None, key_sender=lambda vk: (sent.append(vk), True)[1]
+    )
+    backend._winrt_checked = True
+    backend._winrt_cls = None
+    assert await backend.pause(query="specific video") is False
+    assert sent == []
+
