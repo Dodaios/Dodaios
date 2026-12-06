@@ -1,0 +1,180 @@
+{
+  "brain": {
+    "cli_failure": {
+      "cause": "Komut başarısız oldu: {cause}",
+      "code": "Komut {code} çıkış koduyla başarısız oldu.",
+      "bare": "Komut başarısız oldu."
+    },
+    "nothing_found": "Bu konuda hiçbir şey bulamadım.",
+    "navigation_ack": "{label} açılıyor.",
+    "evidence_unfulfilled": "Şu anda bunu alamadım; araç çağrısı gerçekleşmedi. Tekrar denemem için yalnızca söylesin.",
+    "evidence_domain_labels": {
+      "calendar": "takviminiz",
+      "email": "gelen kutunuz",
+      "tasks": "görevleriniz",
+      "repos": "depolarınız",
+      "deployments": "dağıtımlarınız",
+      "cloud": "bulut faturanız",
+      "activity": "etkinlik geçmişiniz"
+    },
+    "cancel_confirm": "Tamam — çalışan {n} görev durduruldu.",
+    "cancel_none": "Durdurulacak çalışan bir görev yoktu.",
+    "provider_down": [
+      "Üzgünüm, dil modelime şu anda ulaşamıyorum. Bir dakika lütfen.",
+      "Dil modelim şu anda kullanılamıyor. Kısa süre sonra tekrar deneyeceğim.",
+      "Şu anda yanıt veremiyorum; modele bağlantım kesildi. Bir saniye verin."
+    ],
+    "mid_answer_error": "Adımları çalıştırdım, ancak yanıtı oluştururken bir sorun oluştu. Biraz sonra tekrar sorun.",
+    "action_failed": "İşi anladım ancak çalıştıramadım.",
+    "lang_switch_confirm": "Tamam — bundan sonra Türkçe yanıt vereceğim.",
+    "lang_switch_confirm_auto": "Tamam — bundan sonra kullandığınız dili otomatik olarak kullanacağım.",
+    "ack": {
+      "final_markers": "Tamamlandı.",
+      "generic_ack": [
+        "Tamam, bir dakika.",
+        "Bir saniye.",
+        "Üzerinde çalışıyorum, bekleyin.",
+        "Bir saniye, yapıyorum.",
+        "Peki, bekleyin."
+      ]
+    }
+  },
+  "tool_loop": {
+    "anti_silence": "Şu anda bunu yapamam — gerekli araç bulunmuyor.",
+    "meta_debug_ack": "Anladım. Tam olarak neyin farklı olması gerekiyordu?"
+  },
+  "output_filter": {
+    "fallback": "Bir hata oluştu."
+  },
+  "speech": {
+    "brain_unavailable": "Üzgünüm — dil modellerime şu anda ulaşamıyorum. Sağlayıcılarınızda kredi olup olmadığını kontrol edin.",
+    "stt_unavailable": "Üzgünüm, şimdi anlayamadım. Tekrar söyleyebilir misiniz?",
+    "realtime_unavailable": "Ses şu anda başlatılamıyor: hazır gerçek zamanlı ses sağlayıcısı yok. Ses ayarlarından sağlayıcıyı kontrol edin.",
+    "timeout_tool_stall": "Zamanında yanıt alamadım. Beklediğim araç yanıt vermedi.",
+    "timeout_no_answer": "Şu anda bunu öğrenemedim.",
+    "brief": {
+      "today": "Bugün: {items}.",
+      "item_at": "{time} — {text}",
+      "more": "ve {count} tane daha.",
+      "open": "Açık: {items}.",
+      "nothing": "Bildiklerime göre bugün planlanmış bir şey yok."
+    }
+  },
+  "missions": {
+    "announcer": {
+      "failed_prefix": "Görev başarısız oldu.",
+      "reason_label": "Sebep",
+      "cancelled": "Görev iptal edildi.",
+      "timed_out": "Görevin süresi doldu."
+    },
+    "readback": {
+      "empty_summary": "Görev tamamlandı.",
+      "unknown_reason": "bilinmeyen hata",
+      "no_tool_call": "Bunu yapamadım — hiçbir araç çağrısı yapılmadı.",
+      "default_target": "bu işlem"
+    }
+  },
+  "realtime": {
+    "local_output_failure": "Şu anda sesi çalamadım. Hoparlör bağlantısı kesildi.",
+    "output_language_failure": "Şu anda güvenli bir Türkçe yanıt üretemedim.",
+    "handshake_failure": {
+      "timeout": "Ses bağlantısı zamanında kurulamadı, bu yüzden durduruldu.",
+      "unavailable": "Şu anda ses bağlantısı kurulamadı.",
+      "dropped": "Ses bağlantısı kesildi."
+    },
+    "delegate_bridge_texts": [
+      "Hâlâ üzerinde çalışıyorum.",
+      "Bir dakika, neredeyse bitirdim.",
+      "Devam ediyor, bir dakikanızı rica edeceğim.",
+      "Bekleyin, bu biraz zaman alıyor."
+    ]
+  },
+  "voice": {
+    "action": {
+      "phrases": {
+        "cu_done": "Tamamlandı.",
+        "lookup_empty": "Bu konuda bir şey bulamadım.",
+        "cu_done_detail": "Tamamlandı. {detail}",
+        "cu_failed": "Ekranda çalışmadı.",
+        "cu_exit_cancelled": "Ekrandaki işlem iptal edildi.",
+        "open_app_launched": "Başlatıldı: {app}",
+        "open_app_launched_raised": "Başlatıldı ve ön plana getirildi: {app}",
+        "open_app_not_found": "'{app}' uygulaması bulunamadı.",
+        "tool_failed": "{tool} başarısız oldu.",
+        "action_failed_generic": "Şu anda çalışmadı.",
+        "action_timeout": "Çok uzun sürdüğü için durduruldu.",
+        "wiki_saving": "Şimdi wikiyi yazıyorum.",
+        "wiki_saved": "Wikiye kaydedildi.",
+        "wiki_save_failed": "Wikiye kaydetme işlemi başarısız oldu.",
+        "ide_prompt_sent": "{terminal} terminaline gönderildi.",
+        "ide_terminal_not_running": "{terminal} şu anda çalışmıyor ({status}). Hiçbir şey gönderilmedi."
+      }
+    },
+    "tool_confirmation": {
+      "generic_question": "Bunu gerçekten yapmamı istiyor musunuz? Evet veya hayır deyin.",
+      "outcome": {
+        "done": "Tamamlandı.",
+        "vetoed": "Tamam, bırakıyorum.",
+        "timeout": "Yanıt alınamadı, bırakıyorum.",
+        "failed": "Bu işe yaramadı.",
+        "unclear": "Lütfen sadece evet veya hayır deyin.",
+        "unavailable": "Bunun için onayınız gerekiyor, ancak burada kimse onaylayamıyor. Bu yüzden yapmadım."
+      }
+    }
+  },
+  "tools": {
+    "delegate": {
+      "ack": "{name} üzerinde çalışıyor, size haber vereceğim.",
+      "quiet_ack": "{name} üzerinde çalışıyor.",
+      "queued": "{name} için görev kaydedildi; başlangıç henüz doğrulanmadı.",
+      "no_agent": "{target} adında bir ajan bilmiyorum.",
+      "available": "Kullanılabilir ajanlar: {names}.",
+      "no_fit": "Ajanlarınızın hiçbiri bu göreve uygun değil.",
+      "roster": "Ajanlarınız: {names}.",
+      "empty_roster": "Henüz bir takım ajanınız yok."
+    }
+  },
+  "telephony": {
+    "default_greetings": "Merhaba, size nasıl yardımcı olabilirim?",
+    "named_greetings": "Ben {name}. Size nasıl yardımcı olabilirim?"
+  },
+  "cu": {
+    "indicator": {
+      "esc_hints": "İptal etmek için Esc"
+    }
+  },
+  "ui": {
+    "bar": {
+      "mic_mute": "Mikrofonu sessize al",
+      "mic_unmute": "Mikrofon sesini aç",
+      "talk": "{assistant} ile konuş",
+      "hang_up": "Telefonu kapat",
+      "speaker_mute": "Sesi kapat",
+      "speaker_unmute": "Sesi aç",
+      "compose": "Yeni sohbet",
+      "stop_dictation": "Dikteyi durdur",
+      "prompt_pause": "Komut modunu duraklat",
+      "prompt_resume": "Komut modunu sürdür"
+    }
+  },
+  "harness": {
+    "step_progress": "Toplam {total} adımdan {done} tamamlandı."
+  },
+  "notify": {
+    "reminder_title": "Hatırlatma",
+    "needs_you_title": "{agent} size ihtiyaç duyuyor",
+    "needs_you_body": "Yanıt vermek için sohbeti açın.",
+    "approval_title": "{agent} onayınızı bekliyor",
+    "approval_body": "Uygulamada izin verin veya reddedin.",
+    "finished_title": "{agent} tamamlandı",
+    "finished_body": "Sonuç sohbetinde bulunuyor.",
+    "voice": {
+      "reminder": "Hızlı hatırlatma: {title}.",
+      "all_day": "Bugün {title}.",
+      "appointment_range": "{title} {start} saatinde başlıyor ve {end} saatinde bitiyor.",
+      "appointment_at": "{title} {start} saatinde başlıyor.",
+      "appointment": "{title} şimdi başladı.",
+      "and": " ve "
+    }
+  }
+}
