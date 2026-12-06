@@ -143,10 +143,10 @@ def load_claude_cloud_auth(env: dict[str, str] | None = None) -> ClaudeCloudAuth
     )
 
 
-async def fetch_latest_sequence_num(sid: str, auth: ClaudeCloudAuth) -> int | None:
+async def fetch_latest_sequence_num(sid: str, auth: ClaudeCloudAuth | None) -> int | None:
     """Snapshot the newest ``sequence_num`` before sending a follow-up turn."""
     cse = to_cse_id(sid)
-    if not cse:
+    if not cse or auth is None:
         return None
     url = f"{_API_BASE}/{urllib.parse.quote(cse, safe='')}/events?limit=1&sort_order=desc"
     try:

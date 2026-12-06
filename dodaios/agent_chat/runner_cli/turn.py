@@ -45,9 +45,11 @@ _RESUME_LOST_MARKERS: Final[tuple[str, ...]] = (
 )
 
 
-def _resume_was_lost(error: str | None, runner: str = "") -> bool:
+def _resume_was_lost(error: str | None, runner: str = "", *, computer_id: str = "") -> bool:
     from dodaios.agent_chat.runner_acp import supports_runner
 
+    if is_cloud_target(computer_id):
+        return False  # A local recovery must never submit a second cloud task.
     if supports_runner(runner) or runner == "devin-cli":
         # An ACP agent says so explicitly; "model does not exist" from the
         # prompt itself must not buy a second, fresh (and paid) turn.
@@ -728,9 +730,10 @@ async def run_cli_turn(
         if (
             outcome.status == "error"
             and resume
-            and not is_cloud_target(getattr(session, "computer_id", ""))
             and not recovery.had_tool_calls
-            and _resume_was_lost(outcome.error, runner)
+            and _resume_was_lost(
+                outcome.error, runner, computer_id=getattr(session, "computer_id", "")
+            )
             and not handle.cancel.is_set()
         ):
             log.info(

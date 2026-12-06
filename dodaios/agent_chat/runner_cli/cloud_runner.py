@@ -365,7 +365,7 @@ async def _run_claude_cloud_turn(
     start_seq: int | None = 0
     if resume:
         pre_auth = await asyncio.to_thread(load_claude_cloud_auth, env)
-        start_seq = await fetch_latest_sequence_num(resume, pre_auth) if pre_auth else None
+        start_seq = await fetch_latest_sequence_num(resume, pre_auth)
         code, stdout, stderr, cancelled = await _run_subproc(
             argv, cwd=work, env=env, stdin_text=stdin_text, cancel=cancel
         )
