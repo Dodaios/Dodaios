@@ -166,3 +166,37 @@ def test_media_tools_expose_read_only_and_describe_args() -> None:
         "level": "read",
         "task": "Bach",
     }
+
+
+def test_live_tools_reroutes_ordinary_youtube_and_disconnected_control(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from dodaios.live.tools import LiveTools
+
+    monkeypatch.setattr(ms, "connected_music_services", lambda: ())
+    live = LiveTools.__new__(LiveTools)
+    live._recent_user = []
+    live._hangup_confirmation = SimpleNamespace(pending_turn=None)
+    catalog = (
+        SimpleNamespace(name="youtube_music"),
+        SimpleNamespace(name="spotify"),
+        SimpleNamespace(name="open_app"),
+        SimpleNamespace(name="media_control"),
+    )
+
+    live.user_text = "play jazz on youtube"
+    target, planned = live._maybe_reroute_music(
+        "youtube_music", {"action": "play", "query": "jazz"}, catalog
+    )
+    assert target == "open_app"
+    assert planned == {
+        "app_name": "chrome",
+        "arguments": "https://www.youtube.com/results?search_query=jazz",
+    }
+
+    live.user_text = "pause the video"
+    target, planned = live._maybe_reroute_music(
+        "youtube_music", {"action": "pause"}, catalog
+    )
+    assert target == "media_control"
+    assert planned == {"action": "pause"}
