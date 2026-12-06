@@ -185,7 +185,7 @@
     "DisplayVersion",
     0,
     1,
-    "5.7.0"
+    "<runtime version>"
    ],
    [
     "SetValueEx",
@@ -898,7 +898,7 @@
     "DisplayVersion",
     0,
     1,
-    "5.7.0"
+    "<runtime version>"
    ],
    [
     "SetValueEx",
@@ -1262,7 +1262,7 @@
     "DisplayVersion",
     0,
     1,
-    "5.7.0"
+    "<runtime version>"
    ],
    [
     "SetValueEx",
