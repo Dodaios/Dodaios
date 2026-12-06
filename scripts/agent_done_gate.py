@@ -653,6 +653,36 @@ def undecided_issues(ctx: Ctx, pr: dict) -> list[int]:
     return [n for n in named[:_MAX_ISSUE_LOOKUPS] if open_issue(ctx, n)]
 
 
+_PR_LIST_BASE_FIELDS = (
+    "number,state,isDraft,labels,headRefOid,mergeCommit,mergeStateStatus,"
+    "autoMergeRequest,statusCheckRollup,title,isCrossRepository,body"
+)
+_PR_LIST_FIELDS = f"{_PR_LIST_BASE_FIELDS},closingIssuesReferences"
+
+
+def _list_branch_prs(ctx: Ctx, branch: str) -> object:
+    """List PRs for ``branch``, falling back when an older ``gh`` lacks closingIssuesReferences."""
+    base_args = [
+        "pr",
+        "list",
+        "-R",
+        ctx.repo,
+        "--head",
+        branch,
+        "--state",
+        "all",
+        "--limit",
+        "5",
+        "--json",
+    ]
+    try:
+        return ctx.gh_json([*base_args, _PR_LIST_FIELDS])
+    except GateError as exc:
+        if "Unknown JSON field" in str(exc) and "closingIssuesReferences" in str(exc):
+            return ctx.gh_json([*base_args, _PR_LIST_BASE_FIELDS])
+        raise
+
+
 def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
     base = ctx.base
     held = read_hold(ctx, branch)
@@ -682,24 +712,7 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
     where = f" in {worktree}" if worktree else ""
     place = str(worktree) if worktree else "its worktree"
     ahead = int(ctx.git_out("rev-list", "--count", f"origin/{base}..refs/heads/{branch}") or 0)
-    listed = ctx.gh_json(
-        [
-            "pr",
-            "list",
-            "-R",
-            ctx.repo,
-            "--head",
-            branch,
-            "--state",
-            "all",
-            "--limit",
-            "5",
-            "--json",
-            "number,state,isDraft,labels,headRefOid,mergeCommit,mergeStateStatus,"
-            "autoMergeRequest,statusCheckRollup,title,isCrossRepository,"
-            "body,closingIssuesReferences",
-        ]
-    )
+    listed = _list_branch_prs(ctx, branch)
     # A fork's PR can share the branch name; only this repository's own count.
     candidates = listed if isinstance(listed, list) else []
     own = [p for p in candidates if not p.get("isCrossRepository")]
