@@ -1,5 +1,5 @@
 import { ChatCommandPanel, useChatCommands } from "./ChatCommands";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   AudioLines,
@@ -48,25 +48,13 @@ import type { NodeType } from "@/components/nodes/nodeModel";
 import { captureComposerDraftTarget, readComposerDraft, useComposerDraft, writeComposerDraft, type MessageDraft } from "./composerDrafts";
 import { useAppshotClaim } from "@/components/agentchat/useAppshotClaim";
 import { PetMark } from "@/components/pets/PetMark";
-import { useVoiceMode } from "@/hooks/useVoiceMode";
+import { ComposerModelDisplay } from "./ComposerModelDisplay";
 import { useVoiceModeSwitch } from "@/components/home/assistantStatus";
 import { fill, useT } from "@/i18n";
 import { attachFilePasteBridge } from "@/lib/editActions";
 import { cn } from "@/lib/utils";
 import { warmVoiceCall } from "@/lib/voiceApi";
 import "./composerPill.css";
-
-function ComposerModelDisplay({ active, children }: { active: boolean; children: ReactNode }) {
-  return active ? <ConnectedCallModel>{children}</ConnectedCallModel> : children;
-}
-
-function ConnectedCallModel({ children }: { children: ReactNode }) {
-  const { sessionActive, activeSessionModel, activeSessionProvider } = useVoiceMode();
-  const label = activeSessionModel || activeSessionProvider;
-  return sessionActive && label
-    ? <span role="status" title={label} className="max-w-[220px] truncate text-xs">{label}</span>
-    : children;
-}
 
 /**
  * The composer — the front page's one control for talking to Jarvis by
@@ -924,60 +912,56 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                 }}
                 disabled={!connected || busy}
               />
-              {/* Who answers and how hard it thinks read as one phrase:
-                  "Opus 5.5 · High". Each half opens its own menu. */}
-              <div className="composer-chat-brain" data-testid="composer-brain">
-                <ComposerModelDisplay active={voiceMode.active}>
-                  <ComposerBrainPicker
-                    value={brainValue(draft.provider, draft.model)}
-                    groups={brainGroups}
-                    sections={brainSections}
-                    currentSection={draft.provider}
-                    onBrowse={(id) => void loadModels(id)}
-                    onChange={(v) => {
-                      const [nextProvider, nextModel] = splitBrainValue(v);
-                      void setDraft(
-                        nextProvider !== draft.provider ? { provider: nextProvider, model: nextModel } : { model: nextModel },
-                      );
-                    }}
-                    ariaLabel={t("agent_chat.pick_model")}
-                    fallbackLabel={
-                      catalogError
-                        ? t("agent_chat.catalog_unavailable")
-                        : provider
-                          ? draft.model || provider.label
-                          : t("agent_chat.pick_provider")
-                    }
-                    searchPlaceholder={t("agent_chat.search_models")}
-                    triggerPrefix={provider ? providerIcon(provider) : undefined}
-                    disabled={!catalog || (Boolean(locks?.provider) && Boolean(locks?.model))}
-                    title={locks?.model ?? locks?.provider}
-                    chevron={!showEffort}
-                    className="min-w-0 max-w-[220px]"
-                    onLocalModelReady={(model) => {
-                      // The new download is not in the catalog yet: read it again.
-                      void setDraft({ provider: "ollama", model });
-                      void loadCatalog();
-                    }}
-                  />
-                  {showEffort && (
-                    <span className="-ml-1.5 inline-flex shrink-0" title={locks?.effort}>
-                      <Combobox
-                        value={draft.effort}
-                        groups={effortMenuGroups}
-                        onChange={(v) => void setDraft({ effort: v })}
-                        ariaLabel={t("agent_chat.pick_effort")}
-                        fallbackLabel={effortLabel(draft.effort, t)}
-                        disabled={Boolean(locks?.effort)}
-                        testId="composer-effort"
-                        triggerHint={false}
-                        panelMinWidth={220}
-                        className={cn(COMPOSER_CONTROL_CLASS, "pl-1.5 text-muted-foreground")}
-                      />
-                    </span>
-                  )}
-                </ComposerModelDisplay>
-              </div>
+              <ComposerModelDisplay active={voiceMode.active}>
+                <ComposerBrainPicker
+                  value={brainValue(draft.provider, draft.model)}
+                  groups={brainGroups}
+                  sections={brainSections}
+                  currentSection={draft.provider}
+                  onBrowse={(id) => void loadModels(id)}
+                  onChange={(v) => {
+                    const [nextProvider, nextModel] = splitBrainValue(v);
+                    void setDraft(
+                      nextProvider !== draft.provider ? { provider: nextProvider, model: nextModel } : { model: nextModel },
+                    );
+                  }}
+                  ariaLabel={t("agent_chat.pick_model")}
+                  fallbackLabel={
+                    catalogError
+                      ? t("agent_chat.catalog_unavailable")
+                      : provider
+                        ? draft.model || provider.label
+                        : t("agent_chat.pick_provider")
+                  }
+                  searchPlaceholder={t("agent_chat.search_models")}
+                  triggerPrefix={provider ? providerIcon(provider) : undefined}
+                  disabled={!catalog || (Boolean(locks?.provider) && Boolean(locks?.model))}
+                  title={locks?.model ?? locks?.provider}
+                  chevron={!showEffort}
+                  className="min-w-0 max-w-[220px]"
+                  onLocalModelReady={(model) => {
+                    // The new download is not in the catalog yet: read it again.
+                    void setDraft({ provider: "ollama", model });
+                    void loadCatalog();
+                  }}
+                />
+                {showEffort && (
+                  <span className="-ml-1.5 inline-flex shrink-0" title={locks?.effort}>
+                    <Combobox
+                      value={draft.effort}
+                      groups={effortMenuGroups}
+                      onChange={(v) => void setDraft({ effort: v })}
+                      ariaLabel={t("agent_chat.pick_effort")}
+                      fallbackLabel={effortLabel(draft.effort, t)}
+                      disabled={Boolean(locks?.effort)}
+                      testId="composer-effort"
+                      triggerHint={false}
+                      panelMinWidth={220}
+                      className={cn(COMPOSER_CONTROL_CLASS, "pl-1.5 text-muted-foreground")}
+                    />
+                  </span>
+                )}
+              </ComposerModelDisplay>
             </div>
             <div className="composer-chat-trail">
               {/* What the assistant may do: stance glyph, label and chevron. */}
