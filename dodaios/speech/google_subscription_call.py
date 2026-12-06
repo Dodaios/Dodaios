@@ -453,7 +453,9 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
             sounded = asyncio.create_task(pipe._sound_disconnect())
         if ready:
             turns = await _record_of(said, call)
-            # The chat keeps exactly what the client wrote down.
+            if not turns:
+                turns = captions.fallback_turns()
+            # The chat keeps what the client wrote down (or live captions if no record arrived).
             await captions.settle(turns)
             await _file_turns(pipe, call_id, language, turns, used)
         if sounded is not None:

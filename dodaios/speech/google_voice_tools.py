@@ -227,6 +227,8 @@ class GoogleVoiceTools:
         self._request_files: tuple[Path, ...] = ()
         self._manager: Any = None
         self._fulfilled_orders: set[tuple[str, str]] = set()
+        #: In-flight tool executions retained across MCP teardown on hangup.
+        self._inflight: set[asyncio.Task[Any]] = set()
 
     def bind(self, call_id: str, used: list[tuple[int, str]]) -> None:
         """Act for the call ``call_id`` from now on: tools started ready for the next call.
@@ -444,15 +446,72 @@ class GoogleVoiceTools:
                     **({"available_images": images} if images else {})}
         if not self.bridge or not any(d["name"] == name for d in self.declarations):
             return {"success": False, "error": "This tool is unavailable in this call."}
-        prompt, order_key = self._resolve_client_prompt(self._client_briefing(name))
-        with voice_tool_scope(self.call_id):
-            _, result = await self.bridge.execute_client_tool(
-                name, arguments, client_prompt=prompt,
+        from dodaios.core.voice_handoff import (
+            InflightVoiceWork,
+            mark_inflight_delivered,
+            record_post_hangup_result,
+            record_tool_executed,
+            track_inflight_work,
+        )
+
+        client_prompt, order_key = self._resolve_client_prompt(self._client_briefing(name))
+        call_id = self.call_id
+        work_id = f"google:{call_id}:{secrets.token_hex(6)}"
+
+        async def _run_tool() -> dict[str, Any]:
+            with voice_tool_scope(call_id, request=client_prompt):
+                _, tool_result = await self.bridge.execute_client_tool(
+                    name, arguments, client_prompt=client_prompt,
+                )
+            if tool_result.get("success"):
+                self.used.append((time.time_ns(), name))
+                if order_key is not None and self._is_consequential_call(name, arguments):
+                    self._fulfilled_orders.add(order_key)
+            record_tool_executed(
+                call_id,
+                name,
+                summary=client_prompt[:200],
+                succeeded=bool(tool_result.get("success")),
             )
-        if result.get("success"):
-            self.used.append((time.time_ns(), name))
-            if order_key is not None and self._is_consequential_call(name, arguments):
-                self._fulfilled_orders.add(order_key)
+            if not self.admitted:
+                record_post_hangup_result(
+                    call_id,
+                    InflightVoiceWork(
+                        work_id=work_id,
+                        tool=name,
+                        summary=client_prompt[:200],
+                        request_text=client_prompt,
+                        language=self.language,
+                        settled=True,
+                        status="done" if tool_result.get("success") else "failed",
+                        result=tool_result,
+                        requires_followup=True,
+                    ),
+                )
+            return tool_result
+
+        task: asyncio.Task[dict[str, Any]] = asyncio.create_task(
+            _run_tool(), name=f"google-voice-tool-{name[:24]}"
+        )
+        self._inflight.add(task)
+        task.add_done_callback(self._inflight.discard)
+        track_inflight_work(
+            call_id,
+            InflightVoiceWork(
+                work_id=work_id,
+                tool=name,
+                summary=client_prompt[:200],
+                request_text=client_prompt,
+                language=self.language,
+                future=task,
+                requires_followup=True,
+            ),
+        )
+        # Shield the running tool from an MCP HTTP disconnect when the user
+        # hangs up mid-execution so already-started work finishes cleanly.
+        result = await asyncio.shield(task)
+        if self.admitted:
+            mark_inflight_delivered(call_id, work_id)
         return result
 
     def _server(self) -> Any:
