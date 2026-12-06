@@ -1,0 +1,72 @@
+/* Festive Winter composer trim and top-right Santa hat accent.
+   Only paints when the Winter design is active (`:root[data-design="winter"]`),
+   or inside the Winter preview tile (`data-forced="true"`). */
+
+:root[data-design="winter"] [data-winter-composer="true"] {
+  border-color: hsl(209 62% 72% / 0.85);
+  box-shadow:
+    0 1px 0 inset rgb(255 255 255 / 0.92),
+    0 8px 24px -14px rgb(24 104 184 / 0.24);
+}
+
+:root[data-design="winter"] [data-winter-composer="true"]:focus-within {
+  border-color: hsl(210 76% 48% / 0.72);
+  box-shadow:
+    0 1px 0 inset rgb(255 255 255 / 0.95),
+    0 0 0 1px rgb(24 104 184 / 0.16),
+    0 10px 28px -12px rgb(24 104 184 / 0.3);
+}
+
+:root.dark[data-design="winter"] [data-winter-composer="true"] {
+  border-color: hsl(206 68% 48% / 0.5);
+  box-shadow:
+    0 1px 0 inset rgb(214 238 255 / 0.22),
+    0 10px 28px -14px rgb(100 190 255 / 0.32);
+}
+
+:root.dark[data-design="winter"] [data-winter-composer="true"]:focus-within {
+  border-color: hsl(206 90% 68% / 0.65);
+  box-shadow:
+    0 1px 0 inset rgb(222 243 255 / 0.28),
+    0 0 0 1px rgb(124 199 255 / 0.22),
+    0 12px 32px -12px rgb(124 199 255 / 0.4);
+}
+
+.winter-composer-hat {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  z-index: 25;
+  overflow: visible;
+  transform-origin: 48% 68%;
+  filter: drop-shadow(0 4px 6px rgb(8 17 28 / 0.32));
+}
+
+:root:not(.dark) .winter-composer-hat {
+  filter: drop-shadow(0 3px 6px rgb(15 34 54 / 0.16));
+}
+
+.winter-composer-hat--md {
+  top: -22px;
+  right: -15px;
+  width: 66px;
+  height: 58px;
+  transform: rotate(5deg);
+}
+
+.winter-composer-hat--sm {
+  top: -17px;
+  right: -12px;
+  width: 50px;
+  height: 44px;
+  transform: rotate(5deg);
+}
+
+.winter-composer-hat--xs {
+  top: -8px;
+  right: -5px;
+  width: 23px;
+  height: 20px;
+  transform: rotate(5deg);
+  filter: drop-shadow(0 1px 2px rgb(8 17 28 / 0.35));
+}

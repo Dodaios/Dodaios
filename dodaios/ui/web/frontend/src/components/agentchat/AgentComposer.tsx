@@ -54,6 +54,7 @@ import { fill, useT } from "@/i18n";
 import { attachFilePasteBridge } from "@/lib/editActions";
 import { cn } from "@/lib/utils";
 import { warmVoiceCall } from "@/lib/voiceApi";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import "./composerPill.css";
 
 /**
@@ -817,6 +818,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
       ref={cardRef}
       data-testid="agent-composer"
       data-tour="chat-composer"
+      data-winter-composer="true"
       data-dragging={files.dragging ? "true" : undefined}
       data-shape={minimal ? "card" : undefined}
       // The whole card is the drop target, not just the text box: someone
@@ -831,6 +833,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         files.dragging && "border-primary/60",
       )}
     >
+      <WinterComposerHat />
       {files.dragging && (
         <div
           data-testid="composer-drop-overlay"

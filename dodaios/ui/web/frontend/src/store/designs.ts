@@ -60,6 +60,7 @@ export function paintDesign(design: Design | null): void {
   let style = document.getElementById(DESIGN_STYLE_ID) as HTMLStyleElement | null;
   if (!design) {
     root.classList.remove(DESIGN_CLASS);
+    delete root.dataset.design;
     style?.remove();
     writeCache(null, "");
     return;
@@ -72,6 +73,7 @@ export function paintDesign(design: Design | null): void {
   }
   if (style.textContent !== css) style.textContent = css;
   root.classList.add(DESIGN_CLASS);
+  root.dataset.design = design.id;
   writeCache(design, css);
 }
 
