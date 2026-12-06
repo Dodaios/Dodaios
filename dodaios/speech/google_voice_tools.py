@@ -62,7 +62,10 @@ _RULES = (
     "and work. Call them directly through call_mcp_tool with the server name \"dodaios\". "
     "The tools and their arguments are listed below, so do not read their schema files "
     "first. Shell commands and file writes are switched off in this call. Report an action "
-    "only after the tool succeeds.\n"
+    "only after the tool succeeds. On an explicit agent order, dispatch promptly and report "
+    "the creation receipt or the actual refusal. For screenshots the person sent, use "
+    "get_call_context for this call's image IDs in capture order. Pass the selected ID in "
+    "image_refs. A gallery ID cannot be handed off.\n"
 )
 
 
@@ -398,7 +401,11 @@ class GoogleVoiceTools:
         if not self.admitted:
             return {"success": False, "error": "The voice call is not active."}
         if name == _CONTEXT:
-            return {"success": True, "context": self.context, "language": self.language}
+            from dodaios.core.image_references import get_store
+
+            images = get_store().available("live:" + self.call_id)
+            return {"success": True, "context": self.context, "language": self.language,
+                    **({"available_images": images} if images else {})}
         if not self.bridge or not any(d["name"] == name for d in self.declarations):
             return {"success": False, "error": "This tool is unavailable in this call."}
         briefing = self._client_briefing(name)
