@@ -276,6 +276,7 @@ class _TransportRecoveryMixin(_HostBase):
             if answer_sdp:
                 ready["webrtc_answer_sdp"] = answer_sdp
             await self._send_json(ready)
+            await self._publish_ready()
             await self._announce_language()
         except Exception:  # noqa: BLE001, S110 — surface refresh is best-effort
             pass

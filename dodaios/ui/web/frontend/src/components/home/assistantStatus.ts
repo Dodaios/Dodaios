@@ -76,5 +76,5 @@ export function useVoiceModeSwitch() {
     if (active && !busy) void toggleCall();
   }, [active, busy, toggleCall]);
 
-  return { on: live, live, busy, enter, exit, toggle: live ? exit : enter };
+  return { on: live, live, active, busy, enter, exit, toggle: live ? exit : enter };
 }

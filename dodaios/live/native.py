@@ -302,7 +302,6 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             )
             self._active_model = getattr(self._connection, "model", "") or model
             from dodaios.core.events import (
-                RealtimeSessionReady,
                 VoiceSessionStarted,
                 VoiceTurnStarted,
             )
@@ -321,19 +320,11 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                         turn_id=self._archive_turn_id,
                     )
                 )
-                await self._bus.publish(
-                    RealtimeSessionReady(
-                        session_id=self.session_id,
-                        provider=self.active_provider,
-                        model=self._active_model,
-                        language=self._language,
-                        surface=self._surface,
-                    )
-                )
             rate = int(self._provider.input_sample_rate)
             self._resampler = StreamingPcm16Resampler(int(message.get("sample_rate", 48000)), rate)
             if self._shares_desktop_voice:
                 register(self)
+            await self._publish_native_ready()
             self._pump_task = asyncio.create_task(self._pump(), name="native-live-events")
             await self._take_startup_input(message)
             self._watch_input_mute()
@@ -344,7 +335,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                         getattr(getattr(self._config, "ui", None), "sound_effects", True)
                     ),
                     "provider": self.active_provider,
-                    "model": model,
+                    "model": self._active_model,
                     "input_sample_rate": rate,
                     "output_sample_rate": self._provider.output_sample_rate,
                     "language": self._language,
@@ -480,6 +471,20 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     log.debug("Native audio send failed; closing transport", exc_info=True)
                     await self._connection.close()
 
+    async def _publish_native_ready(self) -> None:
+        from dodaios.core.events import RealtimeSessionReady
+
+        if self._bus is not None:
+            await self._bus.publish(
+                RealtimeSessionReady(
+                    session_id=self.session_id,
+                    provider=self.active_provider,
+                    model=self._active_model,
+                    language=self._language,
+                    surface=self._surface,
+                )
+            )
+
     async def _open_replacement(self, history: list[dict]) -> None:
         assert self._native_config is not None
         native_history = tuple(
@@ -494,6 +499,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             + self._sent_memory,
         )
         self._connection = await self._provider.open_session(cfg)
+        self._active_model = getattr(self._connection, "model", "") or cfg.model
         await self._send_json(
             {
                 "type": "audio_ready",
@@ -506,6 +512,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 "reconnected": True,
             }
         )
+
+        await self._publish_native_ready()
 
     async def _request_native_response(self, language: str, text: str, revision: int) -> None:
         # The turn's language is decided once (``turn_language``); a provider
