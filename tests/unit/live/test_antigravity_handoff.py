@@ -964,3 +964,11 @@ def test_wrapped_user_caption_keeps_its_speaker():
                  "  \x1b[34;1mof the question?\x1b[m\r\n"
                  "  First part of the answer.\r\n")
     assert screen.exchange() == ("First part of the question?", "First part of the answer.")
+
+async def test_partial_words_follow_the_listening_status_on_the_same_row():
+    screen = handoff._Screen()
+    screen.active = True
+    frame = row("listening · You: How many", "00:09")
+    screen.reply(frame)
+    await screen.output("", frame)
+    assert (screen.phase(), screen.heard) == ("listening", "How many")

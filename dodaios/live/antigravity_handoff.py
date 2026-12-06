@@ -286,8 +286,9 @@ class _Screen:
         if live is None:
             return
         word = live[1]
-        if word.lower().startswith("you:"):
-            self.state, self.heard = "listening", word[4:].strip()
+        heard = re.match(r"^(?:listening\s*·\s*)?you:\s*(.*)$", word, re.I)
+        if heard:
+            self.state, self.heard = "listening", heard.group(1).strip()
         elif word.lower() in _STATES:
             self.state, self.heard = word.lower(), ""
 
