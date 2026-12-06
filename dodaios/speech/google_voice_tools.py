@@ -423,7 +423,15 @@ class GoogleVoiceTools:
                         "success": False, "error": "Launch unconfirmed. Inspect the work board.",
                     }
                     result = await self._execute(name, arguments, launch[1])
-                    self._launch_results[launch] = result
+                    output = result.get("output")
+                    if (isinstance(output, dict)
+                            and output.get("status") in {"image_selection_required", "needs_revision"}
+                            and not output.get("agents") and not output.get("deliveries")):
+                        # Both are pre-dispatch checks. The corrected selection
+                        # or brief still belongs to this spoken order.
+                        del self._launch_results[launch]
+                    else:
+                        self._launch_results[launch] = result
                     return result
         return await self._execute(name, arguments, spoken_request(briefing))
 

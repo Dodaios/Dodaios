@@ -639,6 +639,8 @@ async def test_desktop_voice_launch_after_status_uses_selected_pixels_once(deliv
         }), encoding="utf-8")
         args = {"action": "create", "prompt": "Fix the pictured bug", "image_refs": [ref],
                 "cli": "Codex", "workspace": "Personal Jarvis"}
+        selection = await voice.invoke(name, {k: v for k, v in args.items() if k != "image_refs"})
+        assert selection["output"]["status"] == "image_selection_required"
         result = await voice.invoke(name, args)
         assert result["success"], result
         receipt, = result["output"]["deliveries"]
