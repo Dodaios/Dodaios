@@ -105,6 +105,34 @@ def _signature(schema: Any) -> str:
     return ", ".join(parts)
 
 
+def _spoken_turns(text: str) -> list[tuple[str, str]]:
+    """Every user turn inside ``<talker_agent_context>``, paired with its timestamp."""
+    talk = _TALK.search(text)
+    if talk is None:
+        return [("", text)] if text else []
+    turns: list[tuple[str, str]] = []
+    stamp = ""
+    said: list[str] = []
+    for line in talk.group(1).splitlines():
+        stripped = line.strip()
+        match = _TALK_LINE.match(stripped)
+        if match is None:
+            continue
+        if match.group(1) == "talker":
+            if said:
+                turns.append((stamp, " ".join(said)))
+                said = []
+            continue
+        if not said:
+            stamp = stripped.partition("]")[0]
+        words = match.group(2).strip().strip('"').rstrip("-").strip()
+        if words:
+            said.append(words)
+    if said:
+        turns.append((stamp, " ".join(said)))
+    return turns
+
+
 def spoken_request(text: str) -> str:
     """The person's own words out of what the client hands its thinking model.
 
@@ -113,22 +141,8 @@ def spoken_request(text: str) -> str:
     said last may count as their request; the briefing's own wording ("agent",
     "task") must never satisfy a check for what they asked.
     """
-    talk = _TALK.search(text)
-    if talk is None:
-        return text
-    said: list[str] = []
-    answered = False
-    for line in talk.group(1).splitlines():
-        match = _TALK_LINE.match(line.strip())
-        if match is None:
-            continue
-        if match.group(1) == "talker":
-            answered = True
-            continue
-        if answered:
-            said, answered = [], False
-        said.append(match.group(2).strip().strip('"').rstrip("-").strip())
-    return " ".join(part for part in said if part)
+    turns = _spoken_turns(text)
+    return turns[-1][1] if turns else ""
 
 
 def _tool_line(item: Any, limit: int) -> str:
@@ -212,6 +226,7 @@ class GoogleVoiceTools:
         self.used: list[tuple[int, str]] = used if used is not None else []
         self._request_files: tuple[Path, ...] = ()
         self._manager: Any = None
+        self._fulfilled_orders: set[tuple[str, str]] = set()
 
     def bind(self, call_id: str, used: list[tuple[int, str]]) -> None:
         """Act for the call ``call_id`` from now on: tools started ready for the next call.
@@ -221,6 +236,7 @@ class GoogleVoiceTools:
         """
         self.call_id = call_id
         self.used = used
+        self._fulfilled_orders.clear()
         if self.bridge is not None:
             self.bridge.approve_for(f"voice:{call_id}")
 
@@ -356,7 +372,7 @@ class GoogleVoiceTools:
             + greeting
         )
 
-    def _client_prompt(self, name: str) -> str:
+    def _client_briefing(self, name: str) -> str:
         data: Any = None
         for path in self._request_files:
             try:
@@ -380,7 +396,42 @@ class GoogleVoiceTools:
                 return ""
         elif wire not in {name, f"mcp_{MCP_TOOLS_SERVER_NAME}_{name}", cli_tool_name(name)}:
             return ""
-        return spoken_request(str(data.get("lastUserInput") or ""))[:16000]
+        return str(data.get("lastUserInput") or "")
+
+    def _client_prompt(self, name: str) -> str:
+        return spoken_request(self._client_briefing(name))[:16000]
+
+    def _resolve_client_prompt(self, briefing: str) -> tuple[str, tuple[str, str] | None]:
+        """Resolve the user words governing this tool call across brief mid-flight asides."""
+        turns = _spoken_turns(briefing)
+        if not turns:
+            return "", None
+        latest_stamp, latest_words = turns[-1]
+        from dodaios.realtime.tools import (
+            is_brief_midflight_interjection,
+            is_explicit_action_order,
+        )
+
+        if is_explicit_action_order(latest_words, language=self.language):
+            return latest_words[:16000], (latest_stamp, latest_words)
+        if is_brief_midflight_interjection(latest_words, language=self.language):
+            for prev_stamp, prev_words in reversed(turns[:-1]):
+                if is_brief_midflight_interjection(prev_words, language=self.language):
+                    continue
+                order_key = (prev_stamp, prev_words)
+                if (
+                    is_explicit_action_order(prev_words, language=self.language)
+                    and order_key not in self._fulfilled_orders
+                ):
+                    return prev_words[:16000], order_key
+                break
+        return latest_words[:16000], None
+
+    def _is_consequential_call(self, name: str, arguments: dict[str, Any]) -> bool:
+        probe = getattr(self.bridge, "is_consequential_call", None)
+        if callable(probe):
+            return bool(probe(name, arguments))
+        return not bool(self.bridge.allows_unprompted_read(name))
 
     async def invoke(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not self.admitted:
@@ -393,12 +444,15 @@ class GoogleVoiceTools:
                     **({"available_images": images} if images else {})}
         if not self.bridge or not any(d["name"] == name for d in self.declarations):
             return {"success": False, "error": "This tool is unavailable in this call."}
+        prompt, order_key = self._resolve_client_prompt(self._client_briefing(name))
         with voice_tool_scope(self.call_id):
             _, result = await self.bridge.execute_client_tool(
-                name, arguments, client_prompt=self._client_prompt(name),
+                name, arguments, client_prompt=prompt,
             )
         if result.get("success"):
             self.used.append((time.time_ns(), name))
+            if order_key is not None and self._is_consequential_call(name, arguments):
+                self._fulfilled_orders.add(order_key)
         return result
 
     def _server(self) -> Any:
