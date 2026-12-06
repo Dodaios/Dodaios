@@ -17,7 +17,12 @@ from dodaios.mobile.devices import MobileDevices
 from dodaios.mobile.webpush import VapidKeys
 from dodaios.ui.web import mobile_routes
 from dodaios.ui.web.missions_auth import issue_token, reset_tokens
-from dodaios.ui.web.surface_security import COOKIE_NAME, SurfaceSecurity
+from dodaios.ui.web.surface_security import (
+    COOKIE_NAME,
+    MOBILE_COOKIE_NAME,
+    MOBILE_COOKIE_PATH,
+    SurfaceSecurity,
+)
 
 pytestmark = pytest.mark.no_auto_web_auth
 
@@ -106,9 +111,12 @@ def harness(tmp_path, monkeypatch):
         secured, base_url="http://127.0.0.1:47821", headers={"origin": "http://127.0.0.1:47821"}
     )
     desktop.cookies.set(COOKIE_NAME, issue_token())
-    # The phone: a LAN peer, no cookie. ``client`` is what uvicorn reports.
+    # The phone: a LAN peer, no cookie initially. ``client`` is what uvicorn reports.
     phone = TestClient(
-        secured, base_url="http://192.168.1.20:47821", client=("192.168.1.55", 5000)
+        secured,
+        base_url="http://192.168.1.20:47821",
+        client=("192.168.1.55", 5000),
+        headers={"origin": "http://192.168.1.20:47821"},
     )
     yield SimpleNamespace(desktop=desktop, phone=phone, svc=svc, store=store, tmp=tmp_path)
     devices_mod.set_devices(None)
@@ -125,7 +133,15 @@ def _pair(harness, name="Phone") -> tuple[str, dict]:
     )
     assert redeemed.status_code == 200, redeemed.text
     body = redeemed.json()
-    return body["token"], body["device"]
+    assert "token" not in body and body["paired"] is True
+    set_cookie = redeemed.headers.get("set-cookie", "")
+    assert f"{MOBILE_COOKIE_NAME}=" in set_cookie
+    assert "HttpOnly" in set_cookie
+    assert "SameSite=Strict" in set_cookie
+    assert f"Path={MOBILE_COOKIE_PATH}" in set_cookie
+    cookie_token = harness.phone.cookies.get(MOBILE_COOKIE_NAME, path=MOBILE_COOKIE_PATH)
+    assert cookie_token and cookie_token.startswith("mdt_")
+    return cookie_token, body["device"]
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -210,9 +226,40 @@ def test_revoke_from_the_desktop_locks_the_phone_out(harness) -> None:
 
 def test_phone_can_unpair_itself(harness) -> None:
     token, _device = _pair(harness)
-    assert harness.phone.post("/api/mobile/app/unpair", headers=_auth(token)).status_code == 200
+    unpair = harness.phone.post("/api/mobile/app/unpair")
+    assert unpair.status_code == 200
+    assert "Max-Age=0" in unpair.headers.get("set-cookie", "")
+    assert harness.phone.get("/api/mobile/app/me").status_code == 401
     assert harness.phone.get("/api/mobile/app/me", headers=_auth(token)).status_code == 401
     assert harness.desktop.get("/api/mobile/devices").json()["devices"] == []
+
+
+def test_mobile_cookie_enforces_csrf_origin_and_upgrades_legacy_bearer(harness) -> None:
+    token, _device = _pair(harness)
+    # Cookie-authenticated reads & mutations work without any Authorization header.
+    assert harness.phone.get("/api/mobile/app/me").status_code == 200
+    assert (
+        harness.phone.post("/api/mobile/app/lead/messages", json={"text": "Via cookie"}).status_code
+        == 200
+    )
+    # Cookie-authenticated unsafe request without a trusted Origin is refused (CSRF defense).
+    no_origin = TestClient(
+        harness.phone.app,
+        base_url="http://192.168.1.20:47821",
+        client=("192.168.1.55", 5000),
+    )
+    no_origin.cookies.set(MOBILE_COOKIE_NAME, token, path=MOBILE_COOKIE_PATH)
+    assert no_origin.post("/api/mobile/app/lead/messages", json={"text": "csrf"}).status_code == 403
+    # Legacy Bearer token still works and receives Set-Cookie upgrade on /api/mobile/app/me.
+    legacy = TestClient(
+        harness.phone.app,
+        base_url="http://192.168.1.20:47821",
+        client=("192.168.1.55", 5000),
+    )
+    upgraded = legacy.get("/api/mobile/app/me", headers=_auth(token))
+    assert upgraded.status_code == 200
+    assert f"{MOBILE_COOKIE_NAME}=" in upgraded.headers.get("set-cookie", "")
+    assert "HttpOnly" in upgraded.headers.get("set-cookie", "")
 
 
 def test_push_subscription_round_trip(harness) -> None:

@@ -1,10 +1,11 @@
 /**
  * The phone's client for `/api/mobile/app/*`.
  *
- * The device token a redeemed pairing code answered with is the only
- * credential; it lives in this browser's storage and rides as a Bearer header.
- * A 401 means the desktop revoked this phone (or the token never existed):
- * the token is dropped and the app returns to its pairing screen.
+ * Redeeming a pairing code sets an HttpOnly, SameSite=Strict cookie scoped to
+ * `/api/mobile/app`; JavaScript never sees or persists the device credential.
+ * Any legacy token left in localStorage from an older build is sent once on
+ * `/api/mobile/app/me` so the server upgrades it to the HttpOnly cookie, then
+ * removed from storage immediately.
  */
 
 export const TOKEN_KEY = "dodaios.mobile.token";
@@ -97,14 +98,17 @@ export class MobileApi {
   }
 
   private async send<T>(path: string, init: RequestInit = {}, raw = false): Promise<T> {
-    const token = this.token;
-    if (!token && !raw) throw new Unpaired();
+    const legacyToken = this.token;
     const headers = new Headers(init.headers ?? {});
-    if (token) headers.set("Authorization", `Bearer ${token}`);
+    if (legacyToken && !raw) headers.set("Authorization", `Bearer ${legacyToken}`);
     if (init.body && !(init.body instanceof ArrayBuffer) && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
-    const response = await this.fetchImpl(path, { ...init, headers });
+    const response = await this.fetchImpl(path, {
+      ...init,
+      headers,
+      credentials: "same-origin",
+    });
     if (response.status === 401) {
       if (!raw) this.forget();
       let detail = "";
@@ -129,19 +133,22 @@ export class MobileApi {
     return (await response.json()) as T;
   }
 
-  /** Spend a pairing code for this phone's token; keeps the token on success. */
+  /** Spend a pairing code; the server sets the HttpOnly device cookie directly. */
   async pair(code: string, name: string): Promise<{ assistant_name: string }> {
-    const body = await this.send<{ token: string; assistant_name: string }>(
+    const body = await this.send<{ assistant_name: string }>(
       "/api/mobile/pair/redeem",
       { method: "POST", body: JSON.stringify({ code, name }) },
       true,
     );
-    this.storage.setItem(TOKEN_KEY, body.token);
+    this.forget();
     return { assistant_name: body.assistant_name };
   }
 
-  me(): Promise<Me> {
-    return this.send<Me>("/api/mobile/app/me");
+  async me(): Promise<Me> {
+    const hadLegacy = Boolean(this.token);
+    const result = await this.send<Me>("/api/mobile/app/me");
+    if (hadLegacy) this.forget();
+    return result;
   }
 
   lead(tail = 160): Promise<Timeline> {
