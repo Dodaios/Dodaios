@@ -113,3 +113,22 @@ async def test_turns_the_record_does_not_have_are_emptied_when_the_call_is_over(
     await captions.settle((SimpleNamespace(user="Hello.", voice="Hi.", started_ns=0),))
     emptied = {c.segment_id: c.text for c in shown if c.segment_id.endswith(("u1", "a1"))}
     assert emptied == {"call-1:u1": "", "call-1:a1": ""}
+
+
+async def test_device_audio_advances_only_the_current_answer():
+    captions, shown = _captions()
+    await captions.show("", "How many?", "Seven plus five is twelve.", timed=True)
+    assert shown[-1].estimated_spoken_chars == 0
+    await captions.advance(0.55)
+    assert shown[-1].estimated_spoken_chars == len("Seven")
+    await captions.advance(5.0)
+    assert shown[-1].estimated_spoken_chars == len("Seven plus five is")
+    await captions.complete()
+    assert shown[-1].estimated_spoken_chars == len("Seven plus five is twelve.")
+    await captions.show("Next", "How many?", "Seven plus five is twelve.", timed=True)
+    count = len(shown)
+    await captions.advance(10)
+    await captions.complete()
+    assert len(shown) == count
+    await captions.show("", "Next question?", "Another answer.", timed=True)
+    assert (shown[-1].segment_id, shown[-1].estimated_spoken_chars) == ("call-1:a1", 0)

@@ -668,7 +668,9 @@ async def test_a_hang_up_ends_the_call_for_the_person_at_once(monkeypatch):
 
     assert await asyncio.wait_for(task, timeout=4.0) == pl.HANGUP_HOTKEY
     assert closed == []
-    assert pipe.published == []
+    from dodaios.core.events import RealtimeSessionReady
+
+    assert [type(event) for event in pipe.published] == [RealtimeSessionReady]
     assert pipe.sounded == 1
     assert all(not handlers for handlers in pipe._bus.handlers.values())
     # The client is kept until it has hung up, then its tools are closed too.
@@ -694,7 +696,7 @@ def _said() -> tuple[Any, ...]:
 async def test_what_was_said_is_filed_before_the_call_is_over(monkeypatch, no_bridge):
     """The chat's recap said that no conversation was recorded, after every call:
     the client keeps the words to itself until its voice chat stops."""
-    from dodaios.core.events import VoiceTranscriptUpdated, VoiceTurnCompleted, VoiceTurnStarted
+    from dodaios.core.events import RealtimeSessionReady, VoiceTranscriptUpdated, VoiceTurnCompleted, VoiceTurnStarted
     from dodaios.speech import pipeline as pl
 
     cfg = config("subscription")
@@ -704,6 +706,7 @@ async def test_what_was_said_is_filed_before_the_call_is_over(monkeypatch, no_br
     listening = asyncio.Event()
 
     async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        options["controls"](SimpleNamespace(own_audio=True, model="Gemini account model"))
         await report("active")
         listening.set()
         try:
@@ -723,6 +726,8 @@ async def test_what_was_said_is_filed_before_the_call_is_over(monkeypatch, no_br
     assert await asyncio.wait_for(task, 2) == pl.HANGUP_HOTKEY
     # Filed before the call returned: turns that come after its end are filed nowhere.
     captions = [event for event in pipe.published if isinstance(event, VoiceTranscriptUpdated)]
+    ready = pipe.published.pop(0)
+    assert isinstance(ready, RealtimeSessionReady) and ready.model == "Gemini account model"
     pipe.published = [event for event in pipe.published if event not in captions]
     kinds = [type(event) for event in pipe.published]
     assert kinds == [VoiceTurnStarted, VoiceTurnCompleted, VoiceTurnStarted, VoiceTurnCompleted]
@@ -739,7 +744,7 @@ async def test_what_was_said_is_filed_before_the_call_is_over(monkeypatch, no_br
     )
     assert pipe.published[0].turn_index == 0 and pipe.published[2].turn_index == 1
     assert (first.user_lang, first.jarvis_lang) == ("de", "de")
-    assert (first.provider, first.model, first.tier) == ("gemini-live", "Gemini Live", "realtime")
+    assert (first.provider, first.model, first.tier) == ("gemini-live", ready.model, "realtime")
     # At the times the client recorded, not at the end of the call.
     assert [event.timestamp_ns for event in pipe.published] == [1_000, 2_000, 3_000, 9_000]
     # The next typed turn can tell a call that did something from one that only talked.
