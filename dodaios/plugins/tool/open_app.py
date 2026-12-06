@@ -366,7 +366,12 @@ class OpenAppTool:
             self._spawn_detached(argv)
             return
         if kind == "xdg_open":
-            self._spawn_detached(["xdg-open", value])
+            target = (
+                cli_args
+                if cli_args.startswith(("http://", "https://", "file://"))
+                else value
+            )
+            self._spawn_detached(["xdg-open", target])
             return
         if kind == "executable":
             profile_args: list[str] = []
@@ -386,9 +391,9 @@ class OpenAppTool:
             return
         if hasattr(os, "startfile"):
             if cli_args:
-                os.startfile(value, "open", cli_args)  # type: ignore[attr-defined]  # noqa: S606
+                os.startfile(value, "open", cli_args)  # noqa: S606
             else:
-                os.startfile(value)  # type: ignore[attr-defined]  # noqa: S606
+                os.startfile(value)  # noqa: S606
             return
         opener = "open" if detect_platform() == "darwin" else "xdg-open"
         self._spawn_detached([opener, value])

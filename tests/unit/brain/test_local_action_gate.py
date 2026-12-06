@@ -6,7 +6,6 @@ from dodaios.brain.local_action_gate import (
     LocalActionMode,
     LocalActionPlan,
     LocalToolCall,
-    _CapabilityRegistryLike,
     _is_information_question,
     _unsupported_response,
     external_integration_terms,

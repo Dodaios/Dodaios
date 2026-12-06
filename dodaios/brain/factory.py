@@ -663,7 +663,7 @@ def _build_contact_store() -> Any:
     never a boot crash (cloud-first €5-VPS doctrine).
     """
     try:
-        from dodaios.contacts.store import ContactStore  # type: ignore[import]
+        from dodaios.contacts.store import ContactStore
     except Exception as exc:  # noqa: BLE001 — Chunk A not merged yet is expected
         log.debug("ContactStore unavailable (Chunk A not merged?): %s", exc)
         return None
@@ -892,6 +892,180 @@ def _register_runtime_manager(manager: Any) -> None:
         log.debug("Runtime supervisor gateway registration failed: %s", exc)
 
 
+def _wire_router_vision(
+    config: Any,
+    bus: Any | None,
+    *,
+    cu_enabled: bool,
+) -> tuple[Any | None, Any | None]:
+    """Build the router VisionContextProvider and/or Computer-Use VisionEngine."""
+    router_tier = getattr(config.brain, "router", None)
+    vision_cfg = getattr(router_tier, "vision", None) if router_tier is not None else None
+    per_turn_vision = _per_turn_vision_active(vision_cfg)
+    if not _needs_vision_engine(per_turn_vision=per_turn_vision, cu_enabled=cu_enabled):
+        return None, None
+    try:
+        from dodaios.vision.engine import VisionEngine
+        from dodaios.vision.screenshot import cu_capture_strategy  # noqa: PLC0415
+
+        _cu_monitor = getattr(
+            getattr(config, "computer_use", None), "monitor", "primary",
+        )
+        engine = VisionEngine(
+            bus=bus, monitor_strategy=cu_capture_strategy(_cu_monitor),
+        )
+        if per_turn_vision and vision_cfg is not None:
+            from dodaios.vision.context_provider import VisionContextProvider
+
+            provider = VisionContextProvider(
+                engine,
+                bus=bus,
+                refresh_interval_s=vision_cfg.refresh_interval_s,
+                max_staleness_s=vision_cfg.max_staleness_s,
+                capture_mode=vision_cfg.capture_mode,
+            )
+            log.info(
+                "VisionContextProvider instantiiert (interval=%ss, mode=%s)",
+                vision_cfg.refresh_interval_s,
+                vision_cfg.capture_mode,
+            )
+            return provider, engine
+        log.info(
+            "Per-turn vision injection OFF — VisionEngine kept for "
+            "Computer-Use on-demand capture only (max-speed mode)."
+        )
+        return None, engine
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Vision engine/provider could not be built: %s", exc)
+        return None, None
+
+
+def _wire_computer_use_context(
+    *,
+    config: Any,
+    cu_cfg: Any,
+    bus: Any | None,
+    manager: Any,
+    executor: Any,
+    tools: dict[str, Any],
+    vision_engine_for_cu: Any,
+) -> None:
+    """Wire the in-process ComputerUseContext, hot-reload hook, and screen indicator."""
+    try:
+        from dodaios.harness.computer_use_context import (
+            ComputerUseContext,
+            set_computer_use_context,
+            subscribe_context_reload,
+        )
+
+        cu_tools: dict[str, Any] = {
+            name: tool
+            for name, tool in tools.items()
+            if name in {"screenshot", "run_shell"}
+        }
+        from dodaios.core.entry_points import entry_points as _eps
+
+        _cu_extra = {
+            "wait-for-ui-state",
+            "read-visible-ui-state",
+            "switch-window",
+            "type-text",
+            "click",
+            "hotkey",
+            "move-mouse",
+            "open-app",
+            "click-element",
+            "scroll",
+            "wait-for-element",
+        }
+        for _ep in _eps(group="jarvis.tool"):
+            if _ep.name not in _cu_extra:
+                continue
+            try:
+                _cls = _ep.load()
+                _inst = _cls()
+                if _inst.name not in cu_tools:
+                    cu_tools[_inst.name] = _inst
+            except Exception as _exc:  # noqa: BLE001
+                log.warning(
+                    "CU tool '%s' failed to load and is DROPPED from the "
+                    "Computer-Use tool set: %s", _ep.name, _exc,
+                )
+        try:
+            from dodaios.plugins.tool.drag import DragTool  # noqa: PLC0415
+
+            cu_tools.setdefault("drag", DragTool())
+        except Exception as _exc:  # noqa: BLE001
+            log.warning(
+                "CU drag tool failed to load and is DROPPED from the "
+                "Computer-Use tool set: %s", _exc,
+            )
+        native_cu = None
+        try:
+            from dodaios.harness.native_computer_use import GeminiNativeCU
+
+            native_cu = GeminiNativeCU.from_config(config)
+            if native_cu is not None:
+                log.info(
+                    "Computer-Use: native Gemini engine ENABLED (model=%s)",
+                    native_cu.model,
+                )
+        except Exception as _exc:  # noqa: BLE001 — never block CU bootstrap
+            log.debug("native CU engine not built: %s", _exc)
+        from dodaios.control import get_kill_switch  # noqa: PLC0415
+
+        cu_kill_switch = get_kill_switch()
+        if bus is not None:
+            cu_kill_switch.bind(bus)
+        set_computer_use_context(ComputerUseContext(
+            vision_engine=vision_engine_for_cu,
+            brain_manager=manager,
+            tool_executor=executor,
+            tools=cu_tools,
+            bus=bus,
+            kill_switch=cu_kill_switch,
+            step_budget=cu_cfg.step_budget,
+            per_step_timeout_s=cu_cfg.per_step_timeout_s,
+            think_timeout_cap_s=getattr(cu_cfg, "think_timeout_cap_s", 10.0),
+            image_max_bytes=getattr(cu_cfg, "image_max_bytes", 300_000),
+            image_max_dimension=getattr(cu_cfg, "image_max_dimension", 2048),
+            settle_scale=getattr(cu_cfg, "settle_scale", 1.0),
+            fast_step_model=getattr(cu_cfg, "fast_step_model", ""),
+            plan_model_override=cu_cfg.plan_model,
+            verify_after_each_step=cu_cfg.verify_after_each_step,
+            strict_verify=getattr(cu_cfg, "strict_verify", True),
+            zoom_before_click=getattr(cu_cfg, "zoom_before_click", False),
+            uia_click_fallback=getattr(cu_cfg, "uia_click_fallback", False),
+            max_replans=cu_cfg.max_replans,
+            announce_progress=getattr(cu_cfg, "announce_progress", False),
+            native_cu=native_cu,
+            monitor=getattr(cu_cfg, "monitor", "primary"),
+            main_monitor=getattr(cu_cfg, "main_monitor", "primary"),
+            coordinate_space=getattr(cu_cfg, "coordinate_space", "auto"),
+            capture_scope=getattr(cu_cfg, "capture_scope", "window"),
+            normalize_window=getattr(cu_cfg, "normalize_window", False),
+        ))
+        subscribe_context_reload(bus)
+        try:
+            from dodaios.cu.indicator.controller import (  # noqa: PLC0415
+                wire_cu_indicator,
+            )
+
+            wire_cu_indicator(bus)
+        except Exception as _ind_exc:  # noqa: BLE001
+            log.warning("CU indicator not wired: %s", _ind_exc)
+        log.info(
+            "ComputerUseContext wired (tools=%s, step_budget=%d, "
+            "verify=%s, max_replans=%d)",
+            sorted(cu_tools.keys()),
+            cu_cfg.step_budget,
+            cu_cfg.verify_after_each_step,
+            cu_cfg.max_replans,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("ComputerUseContext could not be set: %s", exc)
+
+
 def _phase2_full_brain(
     tier: Literal["router"] = "router",
     bus: Any | None = None,
@@ -1007,7 +1181,7 @@ def _phase2_full_brain(
     startup_override = _router_provider_override(config)
 
     # Build the router-tier BrainManager via from_tier_config
-    manager = BrainManager.from_tier_config(
+    manager: Any = BrainManager.from_tier_config(
         tier,
         config=config,
         bus=bus,
@@ -1067,226 +1241,26 @@ def _phase2_full_brain(
     #       token tax, gated on ``[brain.router.vision].enabled`` (OFF by default);
     #   (b) Computer-Use's on-demand capture (``vision_engine_for_cu``), needed
     #       whenever ``[computer_use].enabled`` so "klick auf X" works.
-    # Build the engine when EITHER consumer needs it, but attach the continuously
-    # refreshing ``_vision_provider`` ONLY for (a). Previously both were gated on
-    # the single vision flag, so disabling the per-turn feed also killed
-    # Computer-Use (factory:924 "Vision-Engine fehlt"). They are now independent.
     manager._vision_provider = None
     vision_engine_for_cu: Any | None = None
     if tier == "router":
-        router_tier = getattr(config.brain, "router", None)
-        vision_cfg = getattr(router_tier, "vision", None) if router_tier is not None else None
-        per_turn_vision = _per_turn_vision_active(vision_cfg)
-        if _needs_vision_engine(per_turn_vision=per_turn_vision, cu_enabled=cu_enabled):
-            try:
-                from dodaios.vision.engine import VisionEngine
-
-                # Computer-Use capture strategy (Problem 1, 2026-06-28). The
-                # [computer_use].monitor policy ("primary" default) drives the G8
-                # MOVE-to-primary hook (ctx.monitor), but the screenshot CAPTURE
-                # must FOLLOW the foreground/target window — pinning it to the
-                # primary made CU film an EMPTY primary and "do nothing" whenever
-                # the target app sat on a secondary monitor. Following the window
-                # (consistent with _capture_monitor_geometry, which already does)
-                # means CU works on main when the target is moved there and on the
-                # secondary when a window can't be moved, instead of freezing. The
-                # negative-X absolute-click fix makes secondary clicks land. "all"
-                # still captures the whole virtual desktop.
-                from dodaios.vision.screenshot import cu_capture_strategy  # noqa: PLC0415
-
-                _cu_monitor = getattr(
-                    getattr(config, "computer_use", None), "monitor", "primary",
-                )
-                engine = VisionEngine(
-                    bus=bus, monitor_strategy=cu_capture_strategy(_cu_monitor),
-                )
-                vision_engine_for_cu = engine
-                if per_turn_vision:
-                    from dodaios.vision.context_provider import VisionContextProvider
-
-                    manager._vision_provider = VisionContextProvider(
-                        engine,
-                        bus=bus,
-                        refresh_interval_s=vision_cfg.refresh_interval_s,
-                        max_staleness_s=vision_cfg.max_staleness_s,
-                        capture_mode=vision_cfg.capture_mode,
-                    )
-                    log.info(
-                        "VisionContextProvider instantiiert (interval=%ss, mode=%s)",
-                        vision_cfg.refresh_interval_s,
-                        vision_cfg.capture_mode,
-                    )
-                else:
-                    log.info(
-                        "Per-turn vision injection OFF — VisionEngine kept for "
-                        "Computer-Use on-demand capture only (max-speed mode)."
-                    )
-            except Exception as exc:  # noqa: BLE001
-                log.warning("Vision engine/provider could not be built: %s", exc)
-                manager._vision_provider = None
-                vision_engine_for_cu = None
+        manager._vision_provider, vision_engine_for_cu = _wire_router_vision(
+            config, bus, cu_enabled=cu_enabled,
+        )
 
     # Computer-Use runs the in-process screenshot/click/keyboard loop
     # (dodaios/harness/screenshot_only_loop.py) via the ComputerUseContext
     # wired below. Requires the router tier + a vision engine.
-    if tier == "router" and cu_enabled and vision_engine_for_cu is not None:
-        try:
-            from dodaios.harness.computer_use_context import (
-                ComputerUseContext,
-                set_computer_use_context,
-                subscribe_context_reload,
-            )
-
-            # Computer-Use tool set: Wave 4 — previously ``sub_tools``
-            # (the Sub-Jarvis tier toolbox) was used as the base. After the
-            # Jarvis-Agent-bridge migration we load all computer-use-relevant
-            # tools directly from entry_points.
-            cu_tools: dict[str, Any] = {}
-            cu_tools.update({
-                name: tool
-                for name, tool in tools.items()
-                if name in {"screenshot", "run_shell"}
-            })
-            # Action-registry actions need their corresponding tools in
-            # the cu_tools dict — otherwise the brain plans actions that the
-            # loop cannot execute. These tools are CU-specific and not in
-            # ROUTER_TOOLS, so they are loaded directly from entry_points.
-            from dodaios.core.entry_points import entry_points as _eps
-            _CU_EXTRA = {
-                # Verify / wait helpers already wired in earlier waves.
-                "wait-for-ui-state",
-                "read-visible-ui-state",
-                "switch-window",
-                # Primary action tools — without these every plan from the
-                # CU loop otherwise fails with the historical error below:
-                # "Tool '<name>' nicht im Computer-Use-Tool-Set verdrahtet".  # i18n-allow
-                # The CU loop addresses these by their tool.name attribute,
-                # so they must be present in cu_tools.
-                "type-text",
-                "click",
-                "hotkey",
-                "move-mouse",
-                "open-app",
-                # Multi-step robustness primitives (Set-of-Marks ReAct loop):
-                # click by UIA name (no coordinate guessing), mouse-wheel scroll
-                # to reveal off-screen list items, and poll-until-element for
-                # app-launch/load waits.
-                "click-element",
-                "scroll",
-                "wait-for-element",
-            }
-            for _ep in _eps(group="jarvis.tool"):
-                if _ep.name not in _CU_EXTRA:
-                    continue
-                try:
-                    _cls = _ep.load()
-                    _inst = _cls()
-                    if _inst.name not in cu_tools:
-                        cu_tools[_inst.name] = _inst
-                except Exception as _exc:  # noqa: BLE001
-                    # WARNING, not debug: a CU tool that silently vanishes
-                    # here makes every plan that names it fail at execute
-                    # time with "tool not wired" — invisible at default log
-                    # level for months (2026-07-06 forensic: click/
-                    # click_element/move_mouse were dropped on every host
-                    # without the OS-Level editable install).
-                    log.warning(
-                        "CU tool '%s' failed to load and is DROPPED from the "
-                        "Computer-Use tool set: %s", _ep.name, _exc,
-                    )
-            # The `drag` action has no entry-point plugin (it was historically
-            # handled inline); inject it directly so the CU loop routes drag
-            # through the ToolExecutor for risk-tier / blacklist / audit parity
-            # (audit #13). Best-effort: a load failure leaves the loop's inline
-            # drag fallback in place.
-            try:
-                from dodaios.plugins.tool.drag import DragTool  # noqa: PLC0415
-
-                cu_tools.setdefault("drag", DragTool())
-            except Exception as _exc:  # noqa: BLE001
-                log.warning(
-                    "CU drag tool failed to load and is DROPPED from the "
-                    "Computer-Use tool set: %s", _exc,
-                )
-            # Wave 3: optionally build the native Gemini computer_use engine.
-            # Returns None unless [computer_use].prefer_native is on AND the
-            # active provider is Gemini, so the default (hand-rolled) path is
-            # unchanged. Any build/runtime failure inside the engine degrades
-            # to the hand-rolled loop per-step.
-            native_cu = None
-            try:
-                from dodaios.harness.native_computer_use import GeminiNativeCU
-                native_cu = GeminiNativeCU.from_config(config)
-                if native_cu is not None:
-                    log.info("Computer-Use: native Gemini engine ENABLED (model=%s)",
-                             native_cu.model)
-            except Exception as _exc:  # noqa: BLE001 — never block CU bootstrap
-                log.debug("native CU engine not built: %s", _exc)
-            # Emergency Stop (deep-dive 2026-07-15, C-02): the CU harness
-            # already registers its CancelScope token with ctx.kill_switch —
-            # but nothing ever provided one, so the advertised global stop
-            # (tray "Emergency stop", hotkey, voice kill phrase) never reached
-            # a running mission. Bind the process-wide switch to THIS bus
-            # (idempotent) so every KillRequested cancels active CU tokens.
-            from dodaios.control import get_kill_switch  # noqa: PLC0415
-
-            cu_kill_switch = get_kill_switch()
-            if bus is not None:
-                cu_kill_switch.bind(bus)
-            set_computer_use_context(ComputerUseContext(
-                vision_engine=vision_engine_for_cu,
-                brain_manager=manager,
-                tool_executor=executor,
-                tools=cu_tools,
-                bus=bus,
-                kill_switch=cu_kill_switch,
-                step_budget=cu_cfg.step_budget,
-                per_step_timeout_s=cu_cfg.per_step_timeout_s,
-                think_timeout_cap_s=getattr(cu_cfg, "think_timeout_cap_s", 10.0),
-                image_max_bytes=getattr(cu_cfg, "image_max_bytes", 300_000),
-                image_max_dimension=getattr(cu_cfg, "image_max_dimension", 2048),
-                settle_scale=getattr(cu_cfg, "settle_scale", 1.0),
-                fast_step_model=getattr(cu_cfg, "fast_step_model", ""),
-                plan_model_override=cu_cfg.plan_model,
-                verify_after_each_step=cu_cfg.verify_after_each_step,
-                strict_verify=getattr(cu_cfg, "strict_verify", True),
-                zoom_before_click=getattr(cu_cfg, "zoom_before_click", False),
-                uia_click_fallback=getattr(cu_cfg, "uia_click_fallback", False),
-                max_replans=cu_cfg.max_replans,
-                announce_progress=getattr(cu_cfg, "announce_progress", False),
-                native_cu=native_cu,
-                monitor=getattr(cu_cfg, "monitor", "primary"),
-                main_monitor=getattr(cu_cfg, "main_monitor", "primary"),
-                coordinate_space=getattr(cu_cfg, "coordinate_space", "auto"),
-                capture_scope=getattr(cu_cfg, "capture_scope", "window"),
-                normalize_window=getattr(cu_cfg, "normalize_window", False),
-            ))
-            # Hot-reload: refresh the live context's step_budget / timeout /
-            # replan knobs on ConfigReloaded so a voice-tunable change
-            # ("setze Schrittlimit auf N" -> computer_use.step_budget) applies
-            # to the next mission without an app restart (idempotent per bus).
-            subscribe_context_reload(bus)
-            # Screen indicator (yellow CU border + Esc-to-cancel): a bus
-            # subscription only — the PySide6 sidecar spawns lazily on the
-            # first CUControlStarted (AP-26).
-            try:
-                from dodaios.cu.indicator.controller import (  # noqa: PLC0415
-                    wire_cu_indicator,
-                )
-
-                wire_cu_indicator(bus)
-            except Exception as _ind_exc:  # noqa: BLE001
-                log.warning("CU indicator not wired: %s", _ind_exc)
-            log.info(
-                "ComputerUseContext wired (tools=%s, step_budget=%d, "
-                "verify=%s, max_replans=%d)",
-                sorted(cu_tools.keys()),
-                cu_cfg.step_budget,
-                cu_cfg.verify_after_each_step,
-                cu_cfg.max_replans,
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.warning("ComputerUseContext could not be set: %s", exc)
+    if tier == "router" and cu_enabled and cu_cfg is not None and vision_engine_for_cu is not None:
+        _wire_computer_use_context(
+            config=config,
+            cu_cfg=cu_cfg,
+            bus=bus,
+            manager=manager,
+            executor=executor,
+            tools=tools,
+            vision_engine_for_cu=vision_engine_for_cu,
+        )
     elif tier == "router" and cu_cfg is not None and not cu_enabled:
         log.info("ComputerUseContext disabled ([computer_use].enabled = false)")
     elif tier == "router" and cu_enabled and vision_engine_for_cu is None:
@@ -1450,7 +1424,7 @@ def _legacy_full_brain(bus: Any | None = None) -> Any:
             log.warning("Tool %s not loadable: %s", ep.name, exc)
             module_health.report_failure(f"plugin:tool:{ep.name}", exc)
 
-    manager = BrainManager(
+    manager: Any = BrainManager(
         config=config,
         bus=bus,
         core_memory=core_memory,
@@ -1823,7 +1797,7 @@ def _build_flash_provider(jcfg: Any, ack_cfg: Any) -> Any:
             )
             provider_name = fallback
         ack_cfg.provider = provider_name
-    provider_cls = REGISTRY.get(provider_name)
+    provider_cls: Any = REGISTRY.get(provider_name)
     if provider_cls is None:
         log.warning(
             "Flash-Brain: provider %r not in REGISTRY (have %s); disabled.",
@@ -1896,7 +1870,7 @@ def _build_ack_fallback(ack_cfg: Any, preferences_provider: Any = None) -> Any:
         from dodaios.brain.ack_brain import AckGenerator, CircuitBreaker
         from dodaios.brain.ack_brain.providers import REGISTRY
 
-        provider_cls = REGISTRY.get(fb_name)
+        provider_cls: Any = REGISTRY.get(fb_name)
         if provider_cls is None:
             log.warning(
                 "Flash-Brain: fallback_provider %r not in REGISTRY (have %s) — "
@@ -1957,7 +1931,7 @@ def _build_spawn_fallback(ack_cfg: Any) -> tuple[Any, Any]:
         from dodaios.brain.ack_brain import CircuitBreaker
         from dodaios.brain.ack_brain.providers import REGISTRY
 
-        provider_cls = REGISTRY.get(fb_name)
+        provider_cls: Any = REGISTRY.get(fb_name)
         if provider_cls is None:
             if fb_name not in _REPORTED_MISSING_FALLBACKS:
                 _REPORTED_MISSING_FALLBACKS.add(fb_name)

@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import quote_plus
 
@@ -23,7 +23,7 @@ from dodaios.i18n import catalog as i18n_catalog
 HARNESS_NAME = "screenshot"
 
 
-class LocalActionMode(str, Enum):
+class LocalActionMode(StrEnum):
     DIRECT = "DIRECT"
     COMPUTER_USE = "COMPUTER_USE"
     #: Returned when the utterance looks like an action request but no
@@ -1012,7 +1012,7 @@ def _get_capability_registry() -> _CapabilityRegistryLike | None:
     ``dodaios.core.capabilities`` exists on disk.
     """
     try:
-        from dodaios.core.capabilities import get_registry  # type: ignore[import]
+        from dodaios.core.capabilities import get_registry
 
         return get_registry()
     except (ImportError, AttributeError):

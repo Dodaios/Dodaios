@@ -165,7 +165,7 @@ def _rects_intersect(
 ) -> bool:
     l1, t1, w1, h1 = first
     l2, t2, w2, h2 = second
-    return w1 > 0 and h1 > 0 and w2 > 0 and h2 > 0 and l1 < l2 + w2 and l2 < l1 + w1 and t1 < t2 + h2 and t2 < t1 + h1
+    return max(l1, l2) < min(l1 + w1, l2 + w2) and max(t1, t2) < min(t1 + h1, t2 + h2)
 
 
 def _virtual_desktop_rect_windows(user32) -> tuple[int, int, int, int] | None:

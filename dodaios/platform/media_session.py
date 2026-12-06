@@ -213,8 +213,8 @@ def is_ytm_app_identifier(identifier: str) -> bool:
 
 
 _QUERY_STOP_WORDS: frozenset[str] = frozenset({
-    "a", "an", "and", "at", "auf", "das", "der", "die", "for", "im", "in",
-    "of", "on", "or", "the", "to", "und", "zu",
+    "a", "an", "and", "at", "auf", "das", "der", "die", "for", "im", "in",  # i18n-allow
+    "of", "on", "or", "the", "to", "und", "zu",  # i18n-allow
 })
 
 
@@ -571,9 +571,7 @@ class WindowsMediaSession:
             reverse=True,
         )
         if query and query.strip():
-            matched = [row[0] for row in ordered if _query_match_score(row[0], query)[0] > 0]
-            if matched:
-                return matched
+            return [row[0] for row in ordered if _query_match_score(row[0], query)[0] > 0]
         return [row[0] for row in ordered]
 
     async def now_playing(self, *, query: str | None = None) -> NowPlaying | None:
@@ -736,6 +734,10 @@ class LinuxMediaSession:
             key=lambda pair: _rank(pair[0], pair[1], query=query),
             reverse=True,
         )
+        if query and query.strip():
+            return [
+                entry for entry, _ in ordered if _query_match_score(entry, query)[0] > 0
+            ]
         return [entry for entry, _ in ordered]
 
     async def now_playing(self, *, query: str | None = None) -> NowPlaying | None:
