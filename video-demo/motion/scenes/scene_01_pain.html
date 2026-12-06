@@ -1,0 +1,783 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Scene 01 — Copy-Paste Glue Pain to One Workspace</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      .scene-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background-color: var(--bg);
+      }
+
+      /* Top Eyebrow + Headline */
+      .hero-eyebrow {
+        position: absolute;
+        top: 52px;
+        left: 0;
+        right: 0;
+        text-align: center;
+        font-family: var(--font-mono);
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--muted);
+        z-index: 5;
+      }
+
+      .hero-title {
+        position: absolute;
+        left: 120px;
+        right: 120px;
+        text-align: center;
+        font-family: var(--font-sans);
+        font-size: 60px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        line-height: 1.1;
+        color: var(--fg-strong);
+        z-index: 6;
+        will-change: transform, opacity;
+      }
+
+      .hero-title--unified {
+        top: 76px;
+        font-size: 58px;
+        z-index: 45;
+      }
+
+      .hero-title__underline {
+        width: 420px;
+        height: 4px;
+        margin: 18px auto 0;
+        border-radius: 999px;
+        background: linear-gradient(90deg, transparent, var(--gold), transparent);
+        transform-origin: center;
+      }
+
+      /* Chaotic overlapping dark panes */
+      .chaos-layer {
+        position: absolute;
+        inset: 0;
+        z-index: 20;
+        pointer-events: none;
+      }
+
+      .mock-pane {
+        position: absolute;
+        background: #141414;
+        border: 1px solid #303030;
+        border-radius: 12px;
+        box-shadow:
+          0 28px 70px rgba(0, 0, 0, 0.72),
+          0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+        overflow: hidden;
+        will-change: transform, opacity;
+        transform-origin: center center;
+      }
+
+      .mock-pane--alert {
+        border-color: rgba(223, 58, 58, 0.55);
+      }
+
+      .mock-pane--warn {
+        border-color: rgba(245, 158, 11, 0.45);
+      }
+
+      .pane-bar {
+        height: 40px;
+        padding: 0 16px;
+        background: #1b1b1b;
+        border-bottom: 1px solid #282828;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .pane-dots {
+        display: flex;
+        gap: 7px;
+      }
+
+      .pane-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 999px;
+        background: #353535;
+      }
+
+      .pane-dot--r { background: #5a2b2b; }
+      .pane-dot--y { background: #5a4b25; }
+      .pane-dot--g { background: #264d36; }
+
+      .pane-title {
+        font-family: var(--font-mono);
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--fg-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .pane-badge {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 999px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        white-space: nowrap;
+      }
+
+      .pane-badge--red {
+        background: rgba(223, 58, 58, 0.18);
+        color: #f87171;
+        border: 1px solid rgba(223, 58, 58, 0.45);
+      }
+
+      .pane-badge--amber {
+        background: rgba(245, 158, 11, 0.16);
+        color: #fbbf24;
+        border: 1px solid rgba(245, 158, 11, 0.45);
+      }
+
+      .pane-badge--muted {
+        background: #232323;
+        color: var(--muted);
+        border: 1px solid #333333;
+      }
+
+      .pane-body {
+        padding: 18px 20px;
+        font-family: var(--font-mono);
+        font-size: 15px;
+        line-height: 1.55;
+        color: var(--fg-secondary);
+      }
+
+      .pane-body--sans {
+        font-family: var(--font-sans);
+      }
+
+      .chat-bubble {
+        background: #1f1f1f;
+        border: 1px solid #2d2d2d;
+        border-radius: 10px;
+        padding: 12px 14px;
+        margin-bottom: 10px;
+        font-size: 15px;
+        color: var(--fg);
+      }
+
+      .chat-bubble--user {
+        background: rgba(61, 139, 255, 0.14);
+        border-color: rgba(61, 139, 255, 0.35);
+      }
+
+      .wave-bars {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 46px;
+        margin: 8px 0 12px;
+      }
+
+      .wave-bars span {
+        display: block;
+        width: 6px;
+        border-radius: 4px;
+        background: var(--warning);
+      }
+
+      .slide-mock-grid {
+        display: grid;
+        grid-template-columns: 110px 1fr;
+        gap: 14px;
+        height: 190px;
+      }
+
+      .slide-thumbs {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .slide-thumb {
+        height: 54px;
+        border-radius: 6px;
+        background: #1d1d1d;
+        border: 1px solid #2f2f2f;
+      }
+
+      .slide-thumb--active {
+        border-color: var(--node-slides);
+      }
+
+      .slide-canvas {
+        border-radius: 8px;
+        background: #1a1a1a;
+        border: 1px solid #2e2e2e;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+
+      .term-line {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        margin-bottom: 6px;
+      }
+
+      .t-prompt { color: #7cb3ff; font-weight: 700; }
+      .t-dim { color: #8c8c8c; }
+      .t-red { color: #f87171; }
+      .t-amber { color: #fbbf24; }
+      .t-green { color: #4ade80; }
+
+      /* Unified Dodaios Signal Gold Workspace Frame */
+      .unified-wrap {
+        position: absolute;
+        left: 190px;
+        top: 214px;
+        width: 1540px;
+        height: 786px;
+        z-index: 40;
+        will-change: transform, opacity;
+        transform-origin: center center;
+      }
+
+      .unified-frame {
+        width: 100%;
+        height: 100%;
+        border-radius: 18px;
+        background: #111111;
+        border: 2.5px solid var(--gold);
+        box-shadow:
+          0 32px 96px rgba(0, 0, 0, 0.85),
+          0 0 64px rgba(255, 214, 10, 0.16),
+          0 0 0 1px rgba(255, 240, 122, 0.18) inset;
+        display: grid;
+        grid-template-columns: 270px 1fr;
+        overflow: hidden;
+      }
+
+      .u-sidebar {
+        background: var(--sidebar);
+        border-right: 1px solid var(--border);
+        padding: 26px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .u-brand {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 4px 8px 18px;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 8px;
+      }
+
+      .u-brand-name {
+        font-family: var(--font-pixel);
+        font-size: 26px;
+        font-weight: 700;
+        letter-spacing: 3px;
+        color: var(--gold);
+      }
+
+      .u-nav-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 14px;
+        border-radius: 10px;
+        font-family: var(--font-sans);
+        font-size: 17px;
+        font-weight: 600;
+        color: var(--fg-secondary);
+        background: transparent;
+      }
+
+      .u-nav-item--active {
+        background: rgba(255, 214, 10, 0.11);
+        color: var(--fg-strong);
+        border: 1px solid rgba(255, 214, 10, 0.35);
+      }
+
+      .u-nav-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--border-strong);
+      }
+
+      .u-nav-item--active .u-nav-dot {
+        background: var(--gold);
+        box-shadow: 0 0 10px rgba(255, 214, 10, 0.7);
+      }
+
+      .u-sidebar-foot {
+        margin-top: auto;
+        padding-top: 16px;
+        border-top: 1px solid var(--border);
+        font-family: var(--font-mono);
+        font-size: 13px;
+        color: var(--muted);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .u-main {
+        padding: 28px 34px;
+        display: flex;
+        flex-direction: column;
+        gap: 22px;
+        background:
+          radial-gradient(ellipse 65% 55% at 50% 0%, rgba(255, 214, 10, 0.06), transparent 68%),
+          var(--bg);
+      }
+
+      .u-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .u-topbar-left {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .u-topbar-title {
+        font-size: 22px;
+        font-weight: 700;
+        color: var(--fg-strong);
+        letter-spacing: -0.02em;
+      }
+
+      .u-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        grid-template-rows: repeat(2, 1fr);
+        gap: 20px;
+        flex: 1;
+      }
+
+      .u-panel {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 22px 24px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+
+      .u-panel--gold {
+        border-color: rgba(255, 214, 10, 0.42);
+      }
+
+      .u-panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 12px;
+      }
+
+      .u-panel-label {
+        font-family: var(--font-mono);
+        font-size: 14px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--gold);
+      }
+
+      .u-panel-title {
+        font-size: 23px;
+        font-weight: 700;
+        color: var(--fg-strong);
+        letter-spacing: -0.02em;
+        margin-bottom: 8px;
+      }
+
+      .u-panel-desc {
+        font-size: 16px;
+        line-height: 1.45;
+        color: var(--fg-secondary);
+      }
+
+      .u-chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 14px;
+      }
+
+      .u-chip {
+        font-family: var(--font-mono);
+        font-size: 13px;
+        font-weight: 600;
+        padding: 5px 10px;
+        border-radius: 6px;
+        background: #101010;
+        border: 1px solid var(--border-strong);
+        color: var(--fg);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="scene-stage bg-subtle-grid">
+      <div class="hero-eyebrow" id="eyebrow">EVERYDAY DEVELOPER WORKFLOW</div>
+
+      <h1 class="hero-title" id="pain-title">TOOLS I OPEN JUST TO SHIP ONE PR</h1>
+
+      <div class="hero-title hero-title--unified" id="unified-title" style="opacity: 0">
+        ONE WORKSPACE FOR ALL OF THEM
+        <div class="hero-title__underline" id="unified-underline"></div>
+      </div>
+
+      <!-- Chaotic overlapping panes (7 distinct disconnected tools) -->
+      <div class="chaos-layer" id="chaos-layer">
+        <!-- 1. Generic Chat Window -->
+        <div class="mock-pane" id="pane-0" style="left: 110px; top: 210px; width: 520px; height: 340px;">
+          <div class="pane-bar">
+            <div class="pane-dots"><span class="pane-dot pane-dot--r"></span><span class="pane-dot pane-dot--y"></span><span class="pane-dot pane-dot--g"></span></div>
+            <div class="pane-title">Web Chat Tab — Session #14</div>
+            <span class="pane-badge pane-badge--muted">No Repo Access</span>
+          </div>
+          <div class="pane-body pane-body--sans">
+            <div class="chat-bubble chat-bubble--user">Here is invoice.py pasted again. Can you fix VAT rounding?</div>
+            <div class="chat-bubble">Please also paste money.py and your latest pytest output so I can see the error...</div>
+          </div>
+        </div>
+
+        <!-- 2. Floating Dictation Widget -->
+        <div class="mock-pane mock-pane--warn" id="pane-1" style="left: 1270px; top: 180px; width: 470px; height: 260px;">
+          <div class="pane-bar">
+            <div class="pane-dots"><span class="pane-dot pane-dot--r"></span><span class="pane-dot pane-dot--y"></span><span class="pane-dot pane-dot--g"></span></div>
+            <div class="pane-title">Voice Dictation Utility</div>
+            <span class="pane-badge pane-badge--amber">Clipboard Only</span>
+          </div>
+          <div class="pane-body pane-body--sans">
+            <div class="wave-bars">
+              <span style="height: 16px"></span><span style="height: 36px"></span><span style="height: 24px"></span>
+              <span style="height: 44px"></span><span style="height: 28px"></span><span style="height: 40px"></span>
+              <span style="height: 18px"></span><span style="height: 34px"></span><span style="height: 22px"></span>
+            </div>
+            <div style="font-size: 14px; color: var(--muted); text-align: center;">
+              Transcribed 38 words — switch window and press Ctrl+V
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Detached Slide Deck -->
+        <div class="mock-pane" id="pane-2" style="left: 160px; top: 600px; width: 560px; height: 320px;">
+          <div class="pane-bar">
+            <div class="pane-dots"><span class="pane-dot pane-dot--r"></span><span class="pane-dot pane-dot--y"></span><span class="pane-dot pane-dot--g"></span></div>
+            <div class="pane-title">Release_Deck_v7_FINAL.slides</div>
+            <span class="pane-badge pane-badge--muted">Stale Numbers</span>
+          </div>
+          <div class="pane-body pane-body--sans">
+            <div class="slide-mock-grid">
+              <div class="slide-thumbs">
+                <div class="slide-thumb slide-thumb--active"></div>
+                <div class="slide-thumb"></div>
+                <div class="slide-thumb"></div>
+              </div>
+              <div class="slide-canvas">
+                <div style="font-size: 18px; font-weight: 700; color: var(--fg);">Q4 Release Readiness</div>
+                <div style="font-size: 14px; color: var(--muted);">Screenshot pasted from spreadsheet 2 days ago</div>
+                <div style="height: 48px; border-radius: 6px; background: #242424; border: 1px dashed #404040;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Terminal 1 -->
+        <div class="mock-pane" id="pane-3" style="left: 520px; top: 320px; width: 610px; height: 300px;">
+          <div class="pane-bar">
+            <div class="pane-dots"><span class="pane-dot pane-dot--r"></span><span class="pane-dot pane-dot--y"></span><span class="pane-dot pane-dot--g"></span></div>
+            <div class="pane-title">Terminal 1 — coding-agent (wt/vat-fix)</div>
+            <span class="pane-badge pane-badge--amber">Isolated</span>
+          </div>
+          <div class="pane-body">
+            <div class="term-line"><span class="t-prompt">$</span> agent run "fix rounding in invoice.py"</div>
+            <div class="term-line t-dim">Reading ledger/invoice.py...</div>
+            <div class="term-line t-green">Edited ledger/invoice.py (+12 -4)</div>
+            <div class="term-line t-amber">[warn] Unaware of schema edit in Terminal 2</div>
+          </div>
+        </div>
+
+        <!-- 5. Terminal 2 -->
+        <div class="mock-pane mock-pane--alert" id="pane-4" style="left: 980px; top: 430px; width: 630px; height: 310px;">
+          <div class="pane-bar">
+            <div class="pane-dots"><span class="pane-dot pane-dot--r"></span><span class="pane-dot pane-dot--y"></span><span class="pane-dot pane-dot--g"></span></div>
+            <div class="pane-title">Terminal 2 — coding-agent (wt/api-export)</div>
+            <span class="pane-badge pane-badge--red">Merge Conflict</span>
+          </div>
+          <div class="pane-body">
+            <div class="term-line"><span class="t-prompt">$</span> git rebase main</div>
+            <div class="term-line t-red">CONFLICT (content): Merge conflict in ledger/invoice.py</div>
+            <div class="term-line t-dim">Hint: Copy diff from Terminal 1 into Chat Tab #14</div>
+            <div class="term-line t-amber">blind to other agent terminals</div>
+          </div>
+        </div>
+
+        <!-- 6. Terminal 3 -->
+        <div class="mock-pane" id="pane-5" style="left: 420px; top: 580px; width: 590px; height: 290px;">
+          <div class="pane-bar">
+            <div class="pane-dots"><span class="pane-dot pane-dot--r"></span><span class="pane-dot pane-dot--y"></span><span class="pane-dot pane-dot--g"></span></div>
+            <div class="pane-title">Terminal 3 — docs-agent</div>
+            <span class="pane-badge pane-badge--muted">Context Lost</span>
+          </div>
+          <div class="pane-body">
+            <div class="term-line"><span class="t-prompt">$</span> agent run "update changelog"</div>
+            <div class="term-line t-dim">No previous conversation memory found.</div>
+            <div class="term-line t-amber">Re-explaining repo conventions for the 4th time...</div>
+          </div>
+        </div>
+
+        <!-- 7. Terminal 4 -->
+        <div class="mock-pane mock-pane--alert" id="pane-6" style="left: 840px; top: 245px; width: 610px; height: 300px;">
+          <div class="pane-bar">
+            <div class="pane-dots"><span class="pane-dot pane-dot--r"></span><span class="pane-dot pane-dot--y"></span><span class="pane-dot pane-dot--g"></span></div>
+            <div class="pane-title">Terminal 4 — review-agent</div>
+            <span class="pane-badge pane-badge--red">Unverified</span>
+          </div>
+          <div class="pane-body">
+            <div class="term-line"><span class="t-prompt">$</span> pytest -q</div>
+            <div class="term-line t-green">All tests passing! Ready to merge!</div>
+            <div class="term-line t-red">Wait: which agent deleted tests/test_vat.py?</div>
+            <div class="term-line t-dim">Copy-paste glue: slow, noisy, fragile.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Unified Dodaios Workspace (Snaps in with #FFD60A border) -->
+      <div class="unified-wrap" id="unified-wrap" style="opacity: 0">
+        <div class="unified-frame">
+          <aside class="u-sidebar">
+            <div class="u-brand">
+              <div data-dodaios-logo data-logo-size="40" data-logo-variant="gold-gradient"></div>
+              <div class="u-brand-name">DODAIOS</div>
+            </div>
+            <div class="u-nav-item u-nav-item--active"><span>Lead Assistant</span><span class="u-nav-dot"></span></div>
+            <div class="u-nav-item"><span>Agentic IDE</span><span class="u-nav-dot"></span></div>
+            <div class="u-nav-item"><span>Team Threads</span><span class="u-nav-dot"></span></div>
+            <div class="u-nav-item"><span>Memory Vault</span><span class="u-nav-dot"></span></div>
+            <div class="u-nav-item"><span>Self-Improvement</span><span class="u-nav-dot"></span></div>
+            <div class="u-nav-item"><span>Nodes</span><span class="u-nav-dot"></span></div>
+            <div class="u-nav-item"><span>Trust &amp; Voice</span><span class="u-nav-dot"></span></div>
+            <div class="u-sidebar-foot">
+              <div>dodaios 6.0.1 · Apache-2.0</div>
+              <div style="color: var(--gold);">Local SQLite · Your Models</div>
+            </div>
+          </aside>
+
+          <main class="u-main">
+            <div class="u-topbar">
+              <div class="u-topbar-left">
+                <span class="status-pill status-pill--gold">UNIFIED WORKSPACE</span>
+                <span class="u-topbar-title">Voice, Chat, Coding Agents, Memory &amp; Nodes — One Shared Context</span>
+              </div>
+              <span class="status-pill status-pill--green">LOCAL FIRST</span>
+            </div>
+
+            <div class="u-grid">
+              <div class="u-panel u-panel--gold">
+                <div>
+                  <div class="u-panel-head">
+                    <span class="u-panel-label">01 · ORCHESTRATION</span>
+                    <span class="status-pill status-pill--blue">4 THREADS + TEAMS</span>
+                  </div>
+                  <div class="u-panel-title">Agentic IDE &amp; Verification</div>
+                  <div class="u-panel-desc">Run up to four coding threads side by side across any official CLI or ACP runtime, then verify diffs and CI automatically.</div>
+                </div>
+                <div class="u-chip-row">
+                  <span class="u-chip">10+ Built-in CLIs</span>
+                  <span class="u-chip">ACP JSON-RPC 2.0</span>
+                  <span class="u-chip">Diff Scanner</span>
+                </div>
+              </div>
+
+              <div class="u-panel">
+                <div>
+                  <div class="u-panel-head">
+                    <span class="u-panel-label">02 · SHARED CONTEXT</span>
+                    <span class="status-pill status-pill--gold">VAULT.DB</span>
+                  </div>
+                  <div class="u-panel-title">SQLite Memory &amp; Voice Hub</div>
+                  <div class="u-panel-desc">Voice dictation and text chat read the exact same bi-temporal SQLite vault with FTS5 search and 60-second undo.</div>
+                </div>
+                <div class="u-chip-row">
+                  <span class="u-chip">8 Atomic Kinds</span>
+                  <span class="u-chip">Any Wake Word</span>
+                  <span class="u-chip">Secret Guard</span>
+                </div>
+              </div>
+
+              <div class="u-panel">
+                <div>
+                  <div class="u-panel-head">
+                    <span class="u-panel-label">03 · MEASUREMENT</span>
+                    <span class="status-pill status-pill--green">IMMUTABLE JUDGE</span>
+                  </div>
+                  <div class="u-panel-title">Measured Self-Improvement</div>
+                  <div class="u-panel-desc">Proposals compete on frozen splits behind an immutable judge kernel — with Stop, Take back, and Lock controls.</div>
+                </div>
+                <div class="u-chip-row">
+                  <span class="u-chip">40 / 25 / 15 / 20 Splits</span>
+                  <span class="u-chip">Proof Sheets</span>
+                </div>
+              </div>
+
+              <div class="u-panel">
+                <div>
+                  <div class="u-panel-head">
+                    <span class="u-panel-label">04 · DELIVERABLES</span>
+                    <span class="status-pill status-pill--blue">6 LIVE NODES</span>
+                  </div>
+                  <div class="u-panel-title">Native Offline Nodes</div>
+                  <div class="u-panel-desc">Generate and hand-edit Docs, Slides, Sheets, Analytics, Excalidraw Whiteboards, and Clips with network turned off.</div>
+                </div>
+                <div class="u-chip-row">
+                  <span class="u-chip" style="border-color: var(--node-docs)">Docs</span>
+                  <span class="u-chip" style="border-color: var(--node-slides)">Slides</span>
+                  <span class="u-chip" style="border-color: var(--node-sheets)">Sheets</span>
+                  <span class="u-chip" style="border-color: var(--node-analytics)">Analytics</span>
+                  <span class="u-chip" style="border-color: var(--node-whiteboard)">Whiteboard</span>
+                  <span class="u-chip" style="border-color: var(--node-clips)">Clips</span>
+                </div>
+              </div>
+            </div>
+          </main>
+        </div>
+      </div>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+
+        const eyebrowEl = document.getElementById("eyebrow");
+        const painTitleEl = document.getElementById("pain-title");
+        const unifiedTitleEl = document.getElementById("unified-title");
+        const unifiedUnderlineEl = document.getElementById("unified-underline");
+        const unifiedWrapEl = document.getElementById("unified-wrap");
+
+        const panes = [
+          { el: document.getElementById("pane-0"), rot: -2.4, startFrac: 0.14, sx: -160, sy: -60 },
+          { el: document.getElementById("pane-1"), rot: 3.1,  startFrac: 0.23, sx: 180,  sy: -70 },
+          { el: document.getElementById("pane-2"), rot: -1.9, startFrac: 0.33, sx: -140, sy: 120 },
+          { el: document.getElementById("pane-3"), rot: 1.4,  startFrac: 0.43, sx: 0,    sy: -120 },
+          { el: document.getElementById("pane-4"), rot: -2.7, startFrac: 0.52, sx: 170,  sy: 80 },
+          { el: document.getElementById("pane-5"), rot: 2.3,  startFrac: 0.60, sx: -90,  sy: 140 },
+          { el: document.getElementById("pane-6"), rot: -1.6, startFrac: 0.68, sx: 80,   sy: -110 },
+        ];
+
+        window.registerScene(function (t, duration, cfg) {
+          const dur = Math.max(4.0, duration || 15.0);
+          const collapseAt = cfg.collapseAt != null ? Number(cfg.collapseAt) : dur * 0.78;
+          const collapseDur = 0.38;
+
+          // Pain title enters clean at center then sits behind stacking panes
+          const titleIn = MC.EASE_SMOOTH(MC.remap(t, 0.0, 0.42));
+          const titleCollapse = MC.EASE_SMOOTH(MC.remap(t, collapseAt - 0.06, collapseAt + 0.16));
+          const titleDrift = MC.EASE_SMOOTH(MC.remap(t, dur * 0.12, dur * 0.32));
+          const titleY = MC.lerp(440, 108, titleDrift) + MC.lerp(24, 0, titleIn);
+
+          painTitleEl.style.top = titleY.toFixed(1) + "px";
+          painTitleEl.style.opacity = (titleIn * (1 - titleCollapse)).toFixed(3);
+          painTitleEl.style.transform =
+            "scale(" + MC.lerp(1.0, 0.92, titleCollapse).toFixed(4) + ")";
+
+          eyebrowEl.style.opacity = (titleIn * (1 - titleCollapse)).toFixed(3);
+
+          // Chaotic panes pile on, then snap-collapse into center
+          const collapseP = MC.easeOutExpo(MC.remap(t, collapseAt, collapseAt + collapseDur));
+
+          for (let i = 0; i < panes.length; i++) {
+            const p = panes[i];
+            const enterStart = dur * p.startFrac;
+            const enterP = MC.easeOutBack(MC.remap(t, enterStart, enterStart + 0.32));
+            const enterOp = MC.clamp01(MC.remap(t, enterStart, enterStart + 0.18));
+
+            if (t < enterStart || collapseP >= 0.999) {
+              p.el.style.opacity = "0";
+              continue;
+            }
+
+            // Pull center of each pane toward (960, 560) during collapse
+            const rectLeft = parseFloat(p.el.style.left);
+            const rectTop = parseFloat(p.el.style.top);
+            const rectW = parseFloat(p.el.style.width);
+            const rectH = parseFloat(p.el.style.height);
+            const cx = rectLeft + rectW * 0.5;
+            const cy = rectTop + rectH * 0.5;
+            const pullX = (960 - cx) * collapseP;
+            const pullY = (580 - cy) * collapseP;
+
+            const tx = MC.lerp(p.sx, 0, enterP) + pullX;
+            const ty = MC.lerp(p.sy, 0, enterP) + pullY;
+            const rot = MC.lerp(p.rot * 1.4, p.rot, enterP) * (1 - collapseP);
+            const sc = MC.lerp(0.84, 1.0, enterP) * MC.lerp(1.0, 0.22, collapseP);
+            const op = enterOp * (1 - MC.clamp01(collapseP * 1.25));
+
+            p.el.style.opacity = op.toFixed(3);
+            p.el.style.transform =
+              "translate3d(" +
+              tx.toFixed(2) +
+              "px, " +
+              ty.toFixed(2) +
+              "px, 0) rotate(" +
+              rot.toFixed(2) +
+              "deg) scale(" +
+              sc.toFixed(4) +
+              ")";
+          }
+
+          // Unified #FFD60A Dodaios workspace pops cleanly in on collapse
+          const uniStart = collapseAt + 0.12;
+          const uniP = MC.easeOutBack(MC.remap(t, uniStart, uniStart + 0.36));
+          const uniOp = MC.clamp01(MC.remap(t, uniStart, uniStart + 0.2));
+          const uniTitleP = MC.EASE_SMOOTH(MC.remap(t, uniStart + 0.04, uniStart + 0.36));
+          const underP = MC.EASE_HIGHLIGHT(MC.remap(t, uniStart + 0.18, uniStart + 0.54));
+
+          unifiedWrapEl.style.opacity = uniOp.toFixed(3);
+          unifiedWrapEl.style.transform =
+            "scale(" +
+            MC.lerp(0.88, 1.0, uniP).toFixed(4) +
+            ") translate3d(0, " +
+            MC.lerp(24, 0, uniP).toFixed(2) +
+            "px, 0)";
+
+          unifiedTitleEl.style.opacity = uniTitleP.toFixed(3);
+          unifiedTitleEl.style.transform =
+            "translate3d(0, " + MC.lerp(16, 0, uniTitleP).toFixed(2) + "px, 0)";
+          unifiedUnderlineEl.style.transform = "scaleX(" + underP.toFixed(4) + ")";
+
+          return "s01:" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>

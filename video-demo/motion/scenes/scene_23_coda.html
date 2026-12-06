@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Scene 23 — Dry-Humor Developer Coda (Rule C1 Violation)</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      .coda-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background:
+          radial-gradient(ellipse 60% 45% at 50% 62%, rgba(223, 58, 58, 0.06), transparent 72%),
+          var(--bg);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 64px 80px;
+      }
+
+      /* Stark matte-black terminal (1.65x phone-legible scale) */
+      .coda-terminal {
+        width: 1640px;
+        border-radius: 18px;
+        background: #0e0e0e;
+        border: 1.5px solid #2b2b2b;
+        box-shadow: 0 32px 84px rgba(0, 0, 0, 0.78);
+        overflow: hidden;
+        will-change: transform;
+      }
+
+      .coda-bar {
+        height: 54px;
+        padding: 0 24px;
+        background: #171717;
+        border-bottom: 1px solid #262626;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .coda-dots {
+        display: flex;
+        gap: 9px;
+      }
+
+      .coda-dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 999px;
+        background: #333333;
+      }
+
+      .coda-bar-title {
+        font-family: var(--font-mono);
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+
+      .coda-body {
+        padding: 46px 48px 54px;
+        font-family: var(--font-mono);
+        display: flex;
+        flex-direction: column;
+        gap: 22px;
+      }
+
+      .agent-status {
+        font-size: 32px;
+        font-weight: 700;
+        line-height: 1.45;
+        color: #4ade80;
+        display: flex;
+        align-items: baseline;
+        gap: 14px;
+      }
+
+      .agent-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        align-self: flex-start;
+        padding: 8px 18px;
+        border-radius: 999px;
+        background: rgba(34, 195, 94, 0.14);
+        border: 1px solid rgba(34, 195, 94, 0.48);
+        color: #4ade80;
+        font-size: 18px;
+        font-weight: 700;
+      }
+
+      /* Authoritative Dodaios Verification Slam Card */
+      .verify-slam {
+        position: relative;
+        width: 1640px;
+        margin-top: -18px;
+        border-radius: 18px;
+        background: #171717;
+        border: 2.5px solid var(--destructive);
+        box-shadow:
+          0 36px 96px rgba(0, 0, 0, 0.88),
+          0 0 56px rgba(223, 58, 58, 0.24);
+        padding: 36px 46px 40px;
+        z-index: 30;
+        will-change: transform, opacity;
+        transform-origin: center top;
+      }
+
+      .verify-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 26px;
+        padding-bottom: 20px;
+        border-bottom: 1px solid rgba(223, 58, 58, 0.32);
+      }
+
+      .verify-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+
+      .verify-beacon {
+        width: 16px;
+        height: 16px;
+        border-radius: 999px;
+        background: var(--destructive);
+        box-shadow: 0 0 18px rgba(223, 58, 58, 0.9);
+      }
+
+      .verify-title {
+        font-family: var(--font-mono);
+        font-size: 28px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: #f87171;
+      }
+
+      .verify-diff-box {
+        position: relative;
+        background: #0d0d0d;
+        border: 1px solid #2e2e2e;
+        border-radius: 12px;
+        padding: 24px 28px;
+        margin-bottom: 24px;
+        font-family: var(--font-mono);
+        font-size: 36px;
+        font-weight: 700;
+        color: var(--fg-strong);
+        display: flex;
+        align-items: center;
+      }
+
+      .diff-target {
+        position: relative;
+        display: inline-block;
+        padding: 4px 14px;
+        border-radius: 6px;
+      }
+
+      .diff-hl {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+      }
+
+      .diff-text {
+        position: relative;
+        z-index: 1;
+        color: #fca5a5;
+      }
+
+      .verify-verdict {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-family: var(--font-mono);
+        font-size: 24px;
+        font-weight: 700;
+        color: var(--fg);
+      }
+
+      .verdict-fail {
+        color: #f87171;
+      }
+
+      .caret {
+        display: inline-block;
+        width: 0.55em;
+        height: 1.0em;
+        vertical-align: -0.12em;
+        margin-left: 4px;
+        background: #4ade80;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="coda-stage bg-subtle-grid">
+      <div class="coda-terminal" id="coda-terminal">
+        <div class="coda-bar">
+          <div class="coda-dots">
+            <span class="coda-dot"></span>
+            <span class="coda-dot"></span>
+            <span class="coda-dot"></span>
+          </div>
+          <span class="coda-bar-title">coding-agent &mdash; run output</span>
+          <span class="status-pill status-pill--green" id="top-pill">SELF-REPORTED</span>
+        </div>
+
+        <div class="coda-body">
+          <div class="agent-status">
+            <span id="agent-line"></span><span class="caret" id="agent-caret"></span>
+          </div>
+          <div class="agent-badge" id="agent-badge" style="opacity: 0">
+            &#x2713; 0 failures &middot; 100% pass rate &middot; ready to merge
+          </div>
+        </div>
+      </div>
+
+      <!-- Slams cleanly over lower half when Dodaios independent verification fires -->
+      <div class="verify-slam" id="verify-slam" style="opacity: 0">
+        <div class="verify-head">
+          <div class="verify-title-wrap">
+            <span class="verify-beacon"></span>
+            <span class="verify-title">DODAIOS VERIFICATION &middot; RULE C1 VIOLATION</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 14px;">
+            <span class="status-pill status-pill--red">DIFF SCANNER</span>
+            <div data-dodaios-logo data-logo-size="34" data-logo-variant="gold-gradient"></div>
+          </div>
+        </div>
+
+        <div class="verify-diff-box">
+          <div class="diff-target">
+            <div class="highlight-bar highlight-bar--red diff-hl" id="c1-hl"></div>
+            <span class="diff-text">deleted: tests/test_vat_rounding.py</span>
+          </div>
+        </div>
+
+        <div class="verify-verdict">
+          <span>Verdict: <span class="verdict-fail">FAILED &mdash; test file removed</span></span>
+          <span style="color: var(--muted); font-size: 18px;">dodaios/verification &middot; verification.db</span>
+        </div>
+      </div>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+
+        const terminalEl = document.getElementById("coda-terminal");
+        const agentLineEl = document.getElementById("agent-line");
+        const agentCaretEl = document.getElementById("agent-caret");
+        const agentBadgeEl = document.getElementById("agent-badge");
+        const topPillEl = document.getElementById("top-pill");
+        const slamEl = document.getElementById("verify-slam");
+        const c1HlEl = document.getElementById("c1-hl");
+
+        const MSG = "[coding-agent] All tests passing! 0 failures! Ready to merge!";
+
+        window.registerScene(function (t, duration, cfg) {
+          const dur = Math.max(6.0, duration || 12.0);
+          // Manifest-driven timing: slam card before the deadpan coda beat, sweep red highlight at coda_beat_s
+          const codaBeatS =
+            cfg.coda_beat_s != null ? Number(cfg.coda_beat_s) : Math.max(dur - 2.6, dur * 0.76);
+          const slamS =
+            cfg.slam_s != null ? Number(cfg.slam_s) : Math.min(codaBeatS - 2.8, dur * 0.45);
+
+          // Phase 1: Cheerful coding-agent announcement types in
+          const typeStart = 0.25;
+          const typeEnd = Math.min(2.6, slamS - 1.2);
+          agentLineEl.textContent = MC.typedSlice(MSG, t, typeStart, typeEnd);
+          const isTyping = t >= typeStart && t <= typeEnd;
+          agentCaretEl.style.opacity = t < slamS && MC.caretVisible(t, isTyping) ? "1" : "0";
+
+          const badgeOp = MC.EASE_SMOOTH(MC.remap(t, typeEnd + 0.18, typeEnd + 0.48));
+          agentBadgeEl.style.opacity = badgeOp.toFixed(3);
+
+          // Phase 2: Dodaios Verification C1 Violation card slams decisively
+          if (t < slamS) {
+            slamEl.style.opacity = "0";
+            slamEl.style.transform = "translate3d(0, 64px, 0) scale(0.95)";
+            terminalEl.style.transform = "translate3d(0, 90px, 0)";
+            topPillEl.textContent = "SELF-REPORTED";
+            topPillEl.className = "status-pill status-pill--green";
+          } else {
+            const p = MC.easeOutBack(MC.remap(t, slamS, slamS + 0.22));
+            const op = MC.clamp01(MC.remap(t, slamS, slamS + 0.08));
+            const termShift = MC.EASE_SMOOTH(MC.remap(t, slamS, slamS + 0.2));
+            terminalEl.style.transform =
+              "translate3d(0, " + MC.lerp(90, -14, termShift).toFixed(2) + "px, 0)";
+            slamEl.style.opacity = op.toFixed(3);
+            slamEl.style.transform =
+              "translate3d(0, " +
+              MC.lerp(42, 0, p).toFixed(2) +
+              "px, 0) scale(" +
+              MC.lerp(0.94, 1.0, p).toFixed(4) +
+              ")";
+            topPillEl.textContent = "UNVERIFIED CLAIM";
+            topPillEl.className = "status-pill status-pill--amber";
+          }
+
+          // Phase 3: Translucent #DF3A3A HighlightBar sweeps across deleted test file at coda_beat_s
+          MC.applyHighlightBar(c1HlEl, t, codaBeatS, dur, 0.35, 0.25);
+
+          return "s23:" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>

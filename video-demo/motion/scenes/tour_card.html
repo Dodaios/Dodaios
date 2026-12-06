@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en" class="overlay-transparent">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Dodaios Asymmetric 60/40 TourCard Compositor Frame</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      html,
+      body {
+        background: transparent !important;
+      }
+
+      .tour-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: transparent;
+      }
+
+      /* SVG mask carving a true alpha=0 1180x790 (r=16) rounded viewport out of opaque #0A0A0A */
+      .tour-backdrop-svg {
+        position: absolute;
+        inset: 0;
+        width: 1920px;
+        height: 1080px;
+        z-index: 1;
+        pointer-events: none;
+      }
+
+      .tour-header {
+        position: absolute;
+        top: 46px;
+        left: 260px;
+        right: 260px;
+        text-align: center;
+        z-index: 20;
+      }
+
+      .tour-title {
+        font-family: var(--font-sans);
+        font-size: 44px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1.15;
+        color: var(--fg-strong);
+      }
+
+      /* Top-right status pill pinned cleanly over the video bezel (e.g., BETA / Preview) */
+      .bezel-badge-slot {
+        position: absolute;
+        left: 48px;
+        top: 140px;
+        width: 1180px;
+        height: 790px;
+        pointer-events: none;
+        z-index: 30;
+      }
+
+      .bezel-badge {
+        position: absolute;
+        top: 18px;
+        right: 18px;
+        padding: 8px 16px;
+        border-radius: 999px;
+        font-family: var(--font-mono);
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
+        will-change: transform, opacity;
+      }
+
+      .bezel-badge--beta {
+        background: rgba(24, 18, 8, 0.92);
+        border: 1.5px solid var(--warning);
+        color: #fbbf24;
+      }
+
+      .bezel-badge--preview {
+        background: rgba(16, 22, 34, 0.92);
+        border: 1.5px solid var(--accent);
+        color: #7cb3ff;
+      }
+
+      .bezel-caption {
+        position: absolute;
+        left: 48px;
+        top: 948px;
+        width: 1180px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-family: var(--font-mono);
+        font-size: 15px;
+        color: var(--muted);
+        z-index: 20;
+      }
+
+      .bezel-caption-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 14px;
+        border-radius: 8px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        color: var(--fg-secondary);
+      }
+
+      /* Right 35% bullet rail (x:1272, w:600) matching storyboard §1.4 */
+      .tour-bullets {
+        position: absolute;
+        left: 1272px;
+        top: 148px;
+        width: 600px;
+        height: 782px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 20px;
+        z-index: 20;
+      }
+
+      .tour-bullet {
+        position: relative;
+        flex: 1;
+        background: var(--card);
+        border: 1.5px solid var(--border);
+        border-radius: 16px;
+        padding: 26px 28px;
+        display: flex;
+        align-items: flex-start;
+        gap: 18px;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+        will-change: transform, opacity;
+      }
+
+      .tour-bullet.is-accent {
+        border-color: rgba(255, 214, 10, 0.45);
+      }
+
+      .bullet-num {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        background: rgba(255, 214, 10, 0.13);
+        border: 1px solid rgba(255, 214, 10, 0.48);
+        color: var(--gold);
+        font-family: var(--font-mono);
+        font-size: 16px;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        margin-top: 2px;
+      }
+
+      .bullet-copy {
+        font-family: var(--font-sans);
+        font-size: 24px;
+        line-height: 1.42;
+        color: var(--fg-secondary);
+        letter-spacing: -0.01em;
+      }
+
+      .bullet-lead {
+        color: var(--fg-strong);
+        font-weight: 700;
+      }
+
+      .bullet-inline-hl {
+        position: relative;
+        display: inline-block;
+        padding: 1px 6px;
+        isolation: isolate;
+      }
+
+      .bullet-inline-hl .highlight-bar {
+        display: block;
+        left: -2px;
+        top: -1px;
+        width: calc(100% + 4px);
+        height: calc(100% + 2px);
+        z-index: 0;
+      }
+
+      .bullet-inline-hl .bullet-lead {
+        position: relative;
+        z-index: 1;
+      }
+
+      .bullet-note {
+        display: inline;
+        color: var(--muted);
+        font-style: italic;
+        font-size: 21px;
+      }
+
+      .bullet-code {
+        font-family: var(--font-mono);
+        font-size: 20px;
+        color: var(--gold);
+        background: #101010;
+        padding: 2px 8px;
+        border-radius: 6px;
+        border: 1px solid #2b2b2b;
+      }
+
+      .tour-brand-corner {
+        position: absolute;
+        right: 48px;
+        bottom: 34px;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-family: var(--font-mono);
+        font-size: 14px;
+        color: var(--muted);
+        z-index: 20;
+      }
+    </style>
+  </head>
+  <body class="overlay-transparent">
+    <div class="tour-stage">
+      <!-- Opaque #0A0A0A surround with a true alpha=0 1180x790 rounded-16px cutout -->
+      <svg class="tour-backdrop-svg" viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="tourGlow" cx="78%" cy="46%" r="50%">
+            <stop offset="0%" stop-color="#FFD60A" stop-opacity="0.06" />
+            <stop offset="100%" stop-color="#0A0A0A" stop-opacity="0" />
+          </radialGradient>
+        </defs>
+        <path
+          fill="#0A0A0A"
+          fill-rule="evenodd"
+          d="M 0 0 H 1920 V 1080 H 0 Z M 64 140 H 1212 A 16 16 0 0 1 1228 156 V 914 A 16 16 0 0 1 1212 930 H 64 A 16 16 0 0 1 48 914 V 156 A 16 16 0 0 1 64 140 Z"
+        />
+        <path
+          fill="url(#tourGlow)"
+          fill-rule="evenodd"
+          d="M 0 0 H 1920 V 1080 H 0 Z M 64 140 H 1212 A 16 16 0 0 1 1228 156 V 914 A 16 16 0 0 1 1212 930 H 64 A 16 16 0 0 1 48 914 V 156 A 16 16 0 0 1 64 140 Z"
+        />
+        <rect
+          x="48"
+          y="140"
+          width="1180"
+          height="790"
+          rx="16"
+          ry="16"
+          fill="none"
+          stroke="#323232"
+          stroke-width="2"
+        />
+      </svg>
+
+      <!-- Optional top-left ChapterTag (visible on scene_18 for 2.2s) -->
+      <div class="chapter-tag" id="chapter-tag" style="opacity: 0">
+        <span class="chapter-tag__idx" id="ct-idx">04</span>
+        <span class="chapter-tag__dot"></span>
+        <span id="ct-label">QUICK TOUR</span>
+      </div>
+
+      <!-- Centered 44px Inter SemiBold title (y: 46px) -->
+      <header class="tour-header">
+        <h1 class="tour-title" id="tour-title">Workspace Tiling &amp; Folio</h1>
+      </header>
+
+      <!-- Bezel top-right status badge slot (BETA / Preview) -->
+      <div class="bezel-badge-slot">
+        <div class="bezel-badge bezel-badge--beta" id="bezel-badge" style="opacity: 0">BETA</div>
+      </div>
+
+      <!-- Subtle technical caption strip below left 65% live video viewport -->
+      <div class="bezel-caption">
+        <span class="bezel-caption-pill" id="bezel-route">Live Product Capture &middot; ?view=folio</span>
+        <span id="bezel-step">Quick Tour 1 / 3</span>
+      </div>
+
+      <!-- Right 35% progressive 4-bullet reveal rail -->
+      <section class="tour-bullets" id="tour-bullets"></section>
+
+      <div class="tour-brand-corner">
+        <div data-dodaios-logo data-logo-size="22" data-logo-variant="gold-gradient"></div>
+        <span>DODAIOS 6.0.1</span>
+      </div>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+
+        const CARDS = {
+          scene_18: {
+            title: "Workspace Tiling & Folio",
+            step: "Quick Tour 1 / 3",
+            routePhases: [
+              { untilFrac: 0.4, label: "Live Capture · Side-by-Side Tiling Stage" },
+              { untilFrac: 1.0, label: "Live Capture · ?view=folio (Modes 1–3)" },
+            ],
+            showChapterTag: true,
+            bullets: [
+              {
+                lead: "Tile any views",
+                rest: " side by side with draggable gutters",
+              },
+              {
+                lead: "Turn scouted ideas",
+                rest: ' into draft PRs in Folio <span class="bullet-code">Modes 1–3</span>',
+              },
+              {
+                lead: "Inspect local diffs",
+                rest: " before anything merges unseen",
+              },
+              {
+                lead: "Reach your chat",
+                rest: " via Telegram, your own Slack app, or served web phone app",
+              },
+            ],
+          },
+          scene_19: {
+            title: "Trust, Risk Tiers & Voice Hub",
+            step: "Quick Tour 2 / 3",
+            routePhases: [
+              { untilFrac: 0.6, label: "Live Capture · ?view=trust (Risk Tiers & Vault)" },
+              { untilFrac: 1.0, label: "Live Capture · ?view=dictation (Voice Hub)" },
+            ],
+            showChapterTag: false,
+            highlightHardLimits: true,
+            bullets: [
+              {
+                lead: "Start in Bypass",
+                rest: ' or switch to asking modes (<span class="bullet-code">safe</span> · <span class="bullet-code">monitor</span> · <span class="bullet-code">ask</span> · <span class="bullet-code">block</span>)',
+              },
+              {
+                lead: "Enforce",
+                rest: ' <span class="bullet-inline-hl"><span class="highlight-bar highlight-bar--gold" id="hl-hard-limits"></span><span class="bullet-lead">hard limits</span></span> on money, credentials, permanent deletion &amp; first contact',
+              },
+              {
+                lead: "Choose any wake word",
+                rest: " — never hardcoded to one brand name",
+              },
+              {
+                lead: "Dictate into any app",
+                rest: " locally with zero API key",
+              },
+            ],
+          },
+          scene_20: {
+            title: "Extensions, Control CLI & 3D Factory",
+            step: "Quick Tour 3 / 3",
+            routePhases: [
+              { untilFrac: 0.34, label: "Live Capture · ?view=plugins (48 Catalog Plugins)", badge: "PREVIEW", badgeCls: "bezel-badge--preview" },
+              { untilFrac: 0.6, label: "Live Capture · ?view=marketplace & Control CLI", badge: "PREVIEW", badgeCls: "bezel-badge--preview" },
+              { untilFrac: 1.0, label: "Live Capture · ?view=factory&factoryFixture=1", badge: "FACTORY · BETA", badgeCls: "bezel-badge--beta" },
+            ],
+            showChapterTag: false,
+            bullets: [
+              {
+                lead: "Connect 48 catalog plugins",
+                rest: " (2 live-proven, rest Preview) + any MCP server",
+              },
+              {
+                lead: "Browse & publish",
+                rest: " skills in the open Marketplace",
+              },
+              {
+                lead: "Script every REST route",
+                rest: ' via <span class="bullet-code">dodaios api</span> and <span class="bullet-code">dodaios system status</span>',
+              },
+              {
+                lead: "Watch orders ride a 3D cavern",
+                rest: ' in Factory <span class="bullet-note">(BETA — completely unnecessary, deeply satisfying)</span>',
+              },
+            ],
+          },
+        };
+
+        const titleEl = document.getElementById("tour-title");
+        const chapterTagEl = document.getElementById("chapter-tag");
+        const bezelBadgeEl = document.getElementById("bezel-badge");
+        const bezelRouteEl = document.getElementById("bezel-route");
+        const bezelStepEl = document.getElementById("bezel-step");
+        const bulletsEl = document.getElementById("tour-bullets");
+
+        let _builtCard = "";
+        let _bulletEls = [];
+
+        function buildCard(cardId) {
+          if (_builtCard === cardId) return;
+          _builtCard = cardId;
+          const spec = CARDS[cardId] || CARDS.scene_18;
+          titleEl.textContent = spec.title;
+          bezelStepEl.textContent = spec.step;
+
+          bulletsEl.innerHTML = "";
+          _bulletEls = [];
+          spec.bullets.forEach(function (b, idx) {
+            const card = document.createElement("article");
+            card.className = "tour-bullet";
+            card.innerHTML =
+              '<div class="bullet-num">0' +
+              (idx + 1) +
+              '</div><div class="bullet-copy"><span class="bullet-lead">' +
+              b.lead +
+              "</span>" +
+              b.rest +
+              "</div>";
+            bulletsEl.appendChild(card);
+            _bulletEls.push(card);
+          });
+        }
+
+        window.registerScene(function (t, duration, cfg) {
+          const cardId = (cfg.card || "scene_18").toLowerCase();
+          const dur = Math.max(4.0, duration || 15.0);
+          buildCard(cardId);
+          const spec = CARDS[cardId] || CARDS.scene_18;
+
+          if (spec.showChapterTag) {
+            MC.applyChapterTag(chapterTagEl, t, 0.0, 2.2);
+          } else {
+            chapterTagEl.style.opacity = "0";
+          }
+
+          // Active route phase & optional BETA/Preview badge on video bezel
+          const frac = MC.clamp01(t / dur);
+          let activePhase = spec.routePhases[spec.routePhases.length - 1];
+          for (let i = 0; i < spec.routePhases.length; i++) {
+            if (frac <= spec.routePhases[i].untilFrac) {
+              activePhase = spec.routePhases[i];
+              break;
+            }
+          }
+          bezelRouteEl.textContent = activePhase.label;
+
+          if (activePhase.badge) {
+            bezelBadgeEl.textContent = activePhase.badge;
+            bezelBadgeEl.className = "bezel-badge " + (activePhase.badgeCls || "bezel-badge--beta");
+            bezelBadgeEl.style.opacity = "1";
+          } else {
+            bezelBadgeEl.style.opacity = "0";
+          }
+
+          // Progressive 4-bullet reveals synced across VO duration
+          const reveals = [0.06, 0.27, 0.50, 0.72];
+          let activeBullet = 0;
+          for (let i = 0; i < reveals.length; i++) {
+            if (frac >= reveals[i]) activeBullet = i;
+          }
+
+          for (let i = 0; i < _bulletEls.length; i++) {
+            const startT = dur * reveals[i];
+            const p = MC.EASE_SMOOTH(MC.remap(t, startT, startT + 0.4));
+            _bulletEls[i].style.opacity = p.toFixed(3);
+            _bulletEls[i].style.transform =
+              "translate3d(" + MC.lerp(24, 0, p).toFixed(2) + "px, 0, 0)";
+            _bulletEls[i].classList.toggle("is-accent", i === activeBullet);
+          }
+
+          // Scene 19: subtle #FFD60A HighlightBar sweep across `hard limits`
+          if (spec.highlightHardLimits) {
+            const hlEl = document.getElementById("hl-hard-limits");
+            MC.applyHighlightBar(hlEl, t, dur * 0.38, dur, 0.35, 0.25);
+          }
+
+          return "tour:" + cardId + ":" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>
