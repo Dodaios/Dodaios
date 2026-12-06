@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useT } from "@/i18n";
@@ -106,6 +106,7 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
 } = {}) {
   const t = useT();
   const queryClient = useQueryClient();
+  const saveHintId = useId();
   const restart = useRestartApp();
   const profile = useQuery(liveProfileQuery);
   const [draft, setDraft] = useState<LiveProfileValue | null>(null);
@@ -187,6 +188,19 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
     ? ["", ...selectedModel.efforts.filter(Boolean)]
     : options.data?.efforts ?? ["", reasoningEffort];
   const effortAvailable = !subscription || efforts.includes(reasoningEffort);
+  function saveBlocker() {
+    if (subscription && !supportsSubscription) return "settings_view.wake_word.restart_required";
+    if (subscription && accounts.isError) return "live.subscription_accounts_failed";
+    if (subscription && accounts.isPending) return "live.loading";
+    if (!credentialReady) return subscription ? "live.subscription_sign_in_required" : "live.key_required";
+    if (subscription && options.isError) return "live.options_failed";
+    if (subscription && !options.data) return "live.loading";
+    if (subscription && !models.length) return "live.save_no_models";
+    if (!backendModel.trim() || (subscription && !selectedModel)) return "live.save_choose_model";
+    if (!effortAvailable) return "live.save_choose_effort";
+    return null;
+  }
+  const blocker = saveBlocker();
   const modelOptions = models.map((model) => ({
     value: model.id,
     label: model.label,
@@ -443,7 +457,8 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
       {(showSave || options.isError || error || message ||
         (!subscription && sameCredentials && saved?.configured && !profile.data?.agent_configured)) && (
         <div className="flex flex-wrap items-center justify-end gap-3 px-1">
-          {options.isError ? <p role="alert" className="mr-auto text-xs text-destructive">{t("live.options_failed")}</p> : null}
+          {showSave && blocker && <p id={saveHintId} role="status" className="mr-auto text-xs text-muted-foreground">{t(blocker)}</p>}
+          {options.isError && !(showSave && blocker === "live.options_failed") ? <p role="alert" className="mr-auto text-xs text-destructive">{t("live.options_failed")}</p> : null}
           {error ? <p role="alert" className="mr-auto text-xs text-destructive">{error}</p> : null}
           {message ? <p role="status" className="mr-auto text-xs text-muted-foreground">{message}</p> : null}
           {!subscription && sameCredentials && saved?.configured && !profile.data?.agent_configured && (
@@ -454,8 +469,8 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
           {showSave ? (
             <Button
               size="sm"
-              disabled={saving || !backendModel.trim() || !credentialReady || !effortAvailable ||
-                (subscription && (!options.data || options.isError || !models.some((model) => model.id === backendModel)))}
+              aria-describedby={blocker ? saveHintId : undefined}
+              disabled={saving || Boolean(blocker)}
               onClick={() => void save()}
             >
               {saving && <Loader2 className="animate-spin" />}
