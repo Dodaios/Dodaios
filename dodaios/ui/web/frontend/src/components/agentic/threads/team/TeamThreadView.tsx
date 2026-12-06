@@ -23,6 +23,7 @@ import { TEAM_DRAFT, useIdeThreadsStore } from "@/store/ideThreads";
 import { stepsDone } from "./board";
 import { buildGraph, withShortNames, YOU } from "./teamGraph";
 import { TeamSide, tabKey, type RoomTab } from "./TeamSide";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import type { RoomNames } from "./TeamStory";
 import { TeamThreadDraft } from "./TeamThreadDraft";
 
@@ -245,7 +246,9 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
           {fill(t(`team_threads.reason.${thread.reason || "error"}`), { note: thread.note, rounds: 0 })}
         </p>}
         {!over && <form onSubmit={(event) => { event.preventDefault(); void send(); }}
-          className="flex items-end gap-1 rounded-[20px] border border-border bg-secondary px-2 py-1 focus-within:border-border-strong">
+          data-winter-composer="true"
+          className="relative flex items-end gap-1 rounded-[20px] border border-border bg-secondary px-2 py-1 focus-within:border-border-strong">
+          <WinterComposerHat size="sm" />
           <textarea value={text} rows={1} onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
