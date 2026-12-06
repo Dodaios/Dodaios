@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { EMPTY_TIMELINE, reduceEvent, reduceEvents, type Timeline, type TurnItem } from "@/components/agentchat/reduce";
 import { agentChatSocketUrl, type AgentChatEvent } from "@/lib/agentChatApi";
 import { jitteredDelay, requestConnect } from "@/lib/connectBudget";
+import { mintWsTicket } from "@/lib/ws";
 
 /**
  * Each team member's own conversation, read from its thread's event stream.
@@ -51,13 +52,26 @@ function open(sessionId: string): Stream {
     if (paint === null) paint = setTimeout(publish, PAINT_MS);
   };
 
-  const connect = () => {
+  const MAX_AUTH_RETRIES = 3;
+  let authRetries = 0;
+
+  const connect = (ticket?: string | null) => {
     cancelConnect = null;
     if (closed) return;
     const afterSeq = timeline.lastSeq;
-    const ws = new WebSocket(agentChatSocketUrl(sessionId, afterSeq));
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(agentChatSocketUrl(sessionId, afterSeq, ticket));
+    } catch {
+      attempt += 1;
+      cancelConnect = requestConnect(() => connect(), jitteredDelay(attempt - 1, RECONNECT_MS, RECONNECT_MAX_MS));
+      return;
+    }
     socket = ws;
-    ws.onopen = () => { attempt = 0; };
+    ws.onopen = () => {
+      attempt = 0;
+      authRetries = 0;
+    };
     ws.onmessage = (message) => {
       if (socket !== ws) return;
       let frame: { type?: string; events?: AgentChatEvent[]; event?: AgentChatEvent };
@@ -75,16 +89,27 @@ function open(sessionId: string): Stream {
         schedule();
       }
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (socket !== ws || closed) return;
       socket = null;
+      const code = typeof ev?.code === "number" ? ev.code : 0;
+      if (code === 4403 || code === 4404) return;
+      if (code === 4401) {
+        if (authRetries >= MAX_AUTH_RETRIES) return;
+        authRetries += 1;
+        void mintWsTicket().then((nextTicket) => {
+          if (!nextTicket || closed || socket !== null) return;
+          connect(nextTicket);
+        });
+        return;
+      }
       attempt += 1;
-      cancelConnect = requestConnect(connect, jitteredDelay(attempt - 1, RECONNECT_MS, RECONNECT_MAX_MS));
+      cancelConnect = requestConnect(() => connect(), jitteredDelay(attempt - 1, RECONNECT_MS, RECONNECT_MAX_MS));
     };
     ws.onerror = () => { /* onclose follows and schedules the reconnect */ };
   };
 
-  cancelConnect = requestConnect(connect, 0);
+  cancelConnect = requestConnect(() => connect(), 0);
   stream.stop = () => {
     closed = true;
     cancelConnect?.();

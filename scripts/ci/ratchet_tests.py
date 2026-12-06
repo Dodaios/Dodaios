@@ -111,7 +111,16 @@ def cmd_check(args: argparse.Namespace) -> int:
     if baseline is None:
         print(f"[ratchet] no baseline at {args.baseline} - every failure is new")
         baseline = set()
-    new = sorted(failures - baseline)
+    # Synthetic runner-crash identifiers must never be waived by a baseline.
+    non_waivable = {
+        fid
+        for fid in failures
+        if fid == "pytest::internal"
+        or fid.endswith("::<crash>")
+        or fid.endswith("::<shard deadline>")
+    }
+    waivable_baseline = baseline - non_waivable
+    new = sorted(failures - waivable_baseline)
     known = sorted(set(failures) - set(new))
     flaky = sorted({f for r in reports for f in r.get("flaky_files", [])})
     print(f"[ratchet] {len(failures)} failing ids: {len(new)} new, {len(known)} known (baselined)")

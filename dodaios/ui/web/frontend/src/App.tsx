@@ -25,6 +25,7 @@ import { TopBar } from "@/components/layout/TopBar";
 import { InputIsolationBanner } from "@/components/layout/InputIsolationBanner";
 import { VoiceWarmingBanner } from "@/components/layout/VoiceWarmingBanner";
 import { MainView } from "@/components/layout/MainView";
+import { ViewErrorBoundary } from "@/components/ViewErrorBoundary";
 import { ToastLayer } from "@/components/ToastLayer";
 import { PluginReconnectHost } from "@/components/PluginReconnectHost";
 import { AppshotEditorHost } from "@/components/appshot/AppshotEditorHost";
@@ -311,9 +312,11 @@ export default function App() {
         <EditContextMenu />
         <ZoomIndicator />
         {shortcutsOpen && (
-          <Suspense fallback={null}>
-            <ShortcutOverlay open onOpenChange={setShortcutsOpen} />
-          </Suspense>
+          <ViewErrorBoundary resetKey="shortcuts-solo" viewName="Shortcuts" onRecover={() => setShortcutsOpen(false)}>
+            <Suspense fallback={null}>
+              <ShortcutOverlay open onOpenChange={setShortcutsOpen} />
+            </Suspense>
+          </ViewErrorBoundary>
         )}
       </div>
     );
@@ -404,27 +407,33 @@ export default function App() {
       {/* The switcher chord anywhere; the chunk loads on first use. Main window only:
           a detached solo window IS one section, there is nowhere to switch. */}
       {switcherOpen && (
-        <Suspense fallback={null}>
-          <QuickSwitcher
-            open
-            onOpenChange={(next) => (next ? useQuickSwitcher.getState().show() : useQuickSwitcher.getState().hide())}
-            initialQuery={useQuickSwitcher.getState().initialQuery}
-          />
-        </Suspense>
+        <ViewErrorBoundary resetKey="quick-switcher" viewName="QuickSwitcher" onRecover={() => useQuickSwitcher.getState().hide()}>
+          <Suspense fallback={null}>
+            <QuickSwitcher
+              open
+              onOpenChange={(next) => (next ? useQuickSwitcher.getState().show() : useQuickSwitcher.getState().hide())}
+              initialQuery={useQuickSwitcher.getState().initialQuery}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
       )}
       {/* Every plus in the agent society opens this; the chunk loads on first use. */}
       {createAgentOpen && (
-        <Suspense fallback={null}>
-          <CreateAgentDialog />
-        </Suspense>
+        <ViewErrorBoundary resetKey="create-agent" viewName="CreateAgentDialog" onRecover={() => useCreateAgentDialog.getState().cancel()}>
+          <Suspense fallback={null}>
+            <CreateAgentDialog />
+          </Suspense>
+        </ViewErrorBoundary>
       )}
       {/* Names the level after Ctrl + Plus / Minus, like Chrome's zoom bubble. */}
       <ZoomIndicator />
       {/* `?` anywhere in the app opens this; the chunk loads on first use. */}
       {shortcutsOpen && (
-        <Suspense fallback={null}>
-          <ShortcutOverlay open onOpenChange={setShortcutsOpen} />
-        </Suspense>
+        <ViewErrorBoundary resetKey="shortcuts" viewName="Shortcuts" onRecover={() => setShortcutsOpen(false)}>
+          <Suspense fallback={null}>
+            <ShortcutOverlay open onOpenChange={setShortcutsOpen} />
+          </Suspense>
+        </ViewErrorBoundary>
       )}
     </div>
   );

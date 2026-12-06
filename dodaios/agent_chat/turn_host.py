@@ -246,6 +246,7 @@ class TurnHost:
         self._token = token
         self._spool_dir = spool_dir
         self._turns: dict[str, HostedTurn] = {}
+        self._reap_tasks: set[asyncio.Task[Any]] = set()
         self._client: _Client | None = None
         self._idle_exit_s = idle_exit_s
         self._unwatched_stdin_s = unwatched_stdin_s
@@ -501,7 +502,9 @@ class TurnHost:
             asyncio.create_task(self._pump_stdout(turn), name=f"turn-out-{turn.turn_id[:8]}"),
             asyncio.create_task(self._pump_stderr(turn), name=f"turn-err-{turn.turn_id[:8]}"),
         ]
-        asyncio.create_task(self._reap(turn), name=f"turn-reap-{turn.turn_id[:8]}")
+        reap_task = asyncio.create_task(self._reap(turn), name=f"turn-reap-{turn.turn_id[:8]}")
+        self._reap_tasks.add(reap_task)
+        reap_task.add_done_callback(self._reap_tasks.discard)
         logger.info("Turn host: started turn {} (pid {})", turn.turn_id, proc.pid)
         # ``stdin_after_result``: this host leaves stdin open past the answer.
         return {"id": turn.turn_id, "pid": proc.pid, "stdin_after_result": True}

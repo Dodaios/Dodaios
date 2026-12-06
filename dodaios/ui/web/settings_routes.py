@@ -379,15 +379,15 @@ def get_team_proxy(request: Request) -> dict[str, object]:
     }
 
 
-@router.put("/team-proxy")
+@router.put("/team-proxy", openapi_extra={"x-jarvis-exclude": True, "x-jarvis-dangerous": True})
 def put_team_proxy(body: TeamProxyBody, request: Request) -> dict[str, object]:
+    from dodaios.ui.web.settings_validation import validate_team_proxy_url
+
     url = (body.url or "").strip()
     if body.enabled and not url:
         raise HTTPException(status_code=400, detail="Team mode requires a proxy url.")
-
-    # Best-effort in-memory update so a later cfg read this session agrees. A
-    # provider already holding a cached client keeps its endpoint until rebuilt
-    # (provider switch / restart) — only new provider instances pick this up.
+    validate_team_proxy_url(url)
+    # Best-effort in-memory update; cached provider clients keep their endpoint until rebuilt.
     conf = _resolve_cfg(request)
     if conf is not None and getattr(conf, "team_proxy", None) is not None:
         try:
@@ -3278,7 +3278,7 @@ def get_approval_modes(request: Request) -> dict[str, object]:
     return _permission_modes(_config(request))
 
 
-@router.put("/approval-modes")
+@router.put("/approval-modes", openapi_extra={"x-jarvis-exclude": True})
 def put_approval_modes(body: ApprovalModesBody, request: Request) -> dict[str, object]:
     """Persist and apply live: the risk evaluator and the Society runtime read
     the same in-memory ``safety`` object, so the next call uses the new mode."""
