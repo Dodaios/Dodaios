@@ -11,7 +11,7 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from dodaios.core.events import VoiceInputHeld, VoiceMuteChanged, VoiceSpeakerMuteChanged
+from dodaios.core.events import RealtimeSessionReady, VoiceInputHeld, VoiceMuteChanged, VoiceSpeakerMuteChanged
 from dodaios.core.google_access import PROVIDER, call_options, client_path
 from dodaios.i18n.catalog import t
 from dodaios.speech.google_call_captions import CallCaptions
@@ -208,7 +208,8 @@ async def _file_turns(
         await pipe._publish_event(VoiceTurnCompleted(
             source_layer=layer, session_id=call_id, turn_id=turn_id,
             user_text=turn.user, user_lang=spoken, jarvis_text=turn.voice, jarvis_lang=spoken,
-            tier="realtime", provider=PROVIDER, model="Gemini Live", tool_calls=tools, **ended,
+            tier="realtime", provider=PROVIDER, model=getattr(pipe, "_active_realtime_model", "") or "Gemini Live",
+            tool_calls=tools, **ended,
         ))
 
 
@@ -262,7 +263,13 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
 
     async def words(heard: str, line: str, answer: str) -> None:
         if ready and not pipe._hangup_event.is_set():
-            await captions.show(heard, line, answer)
+            await captions.show(heard, line, answer, timed=desk is not None and desk.carries)
+
+    async def track_playback() -> None:
+        while True:
+            if ready and desk is not None and desk.talking and not pipe._hangup_event.is_set():
+                await captions.advance(desk.played_seconds * options.speed)
+            await asyncio.sleep(0.08)
 
     def record(turns: tuple[Any, ...]) -> None:
         if not said.done():
@@ -282,12 +289,22 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
         if state in ("early", "active"):
             if desk is not None:
                 desk.turn = played
+                desk.completed = captions.complete
                 if state == "active":
                     # The client hears the person: kept words go first.
                     desk.open = True
                 else:
                     desk.keep_words(_cue_seconds())
                     log.info("Google call: open for the person; the client hears in a moment")
+            owner = media.control or (held.client if held is not None and not stale else None)
+            model = getattr(owner, "model", "") or "Gemini Live"
+            if not ready or model != pipe._active_realtime_model:
+                pipe._active_realtime_provider = PROVIDER
+                pipe._active_realtime_model = model
+                await pipe._publish_event(RealtimeSessionReady(
+                    session_id=call_id, provider=PROVIDER, model=model, surface="desktop",
+                    language=language, source_layer="realtime.gemini-live",
+                ))
             if ready:
                 return
             # Until now the call stayed on "connecting": words spoken earlier
@@ -295,8 +312,6 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
             ready = True
             desktop_call_opened(call_id)
             await stop_ringing()
-            pipe._active_realtime_provider = PROVIDER
-            pipe._active_realtime_model = "Gemini Live"
             pipe._voice_engine_transitioning = False
             pipe._last_realtime_start_error = None
             await pipe._transition("LISTENING")
@@ -404,6 +419,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
     call = asyncio.create_task(client(executable))
     stop = asyncio.create_task(pipe._hangup_event.wait())
     lost = asyncio.create_task(_microphone_lost(desk))
+    tracker = asyncio.create_task(track_playback())
     hung_up = False
     try:
         done, _ = await asyncio.wait({call, stop, lost}, return_when=asyncio.FIRST_COMPLETED)
@@ -419,6 +435,8 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
         log.warning("Google subscription call unavailable (%s)", type(exc).__name__)
         await report("unavailable")
     finally:
+        tracker.cancel()
+        await asyncio.gather(tracker, return_exceptions=True)
         desktop_call_closed(call_id)
         for task in (stop, lost, call):
             task.cancel()
