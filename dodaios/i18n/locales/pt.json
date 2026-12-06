@@ -534,6 +534,15 @@
     }
   },
   "clis": {
+    "cloud": {
+      "no_output": "O turno na nuvem terminou sem resposta nem alterações nos ficheiros.",
+      "unavailable": "O Dodaios não conseguiu ler o último turno. Abre a tarefa na nuvem e verifica o seu estado e a conta utilizada.",
+      "busy": "O turno anterior ainda está a decorrer na nuvem. Espera que termine antes de enviares outra mensagem.",
+      "unconfirmed": "O serviço na nuvem não confirmou a entrega. Verifica a tarefa no portal do fornecedor antes de voltares a enviar a mensagem.",
+      "stopped_waiting": "O Dodaios deixou de esperar. A tarefa pode continuar na nuvem.",
+      "check_progress": "O resultado ainda não está disponível. Abre a tarefa na nuvem ou atualiza o seu estado.",
+      "failed": "O turno na nuvem falhou."
+    },
     "capability": {
       "refusal_hints": {
         "installed": " {name} está instalado, mas ainda não está ligado — diz-me e configuramos isso.",

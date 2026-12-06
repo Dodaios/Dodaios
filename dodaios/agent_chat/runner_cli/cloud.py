@@ -6,11 +6,9 @@ mode included with the user's account:
 * ``claude-cli``: ``claude --cloud "<prompt>"`` creates a cloud session on
   ``claude.ai/code`` and ``claude -p --output-format json --cloud <session_id>``
   sends follow-up messages into the same cloud session.
-* ``codex-cli``: ``codex cloud exec --env <env_id>`` submits an async cloud
-  task against a connected GitHub repository; Dodaios resolves the matching
-  environment automatically from the repository (via the Codex Cloud WHAM
-  environments API or recent tasks). Progress, unified diff and local apply
-  run via ``codex cloud status|diff|apply``.
+* ``codex-cli``: the first message creates a task in the repository's cloud
+  environment. Follow-ups use WHAM with the saved task and assistant turn IDs.
+  The CLI can create, inspect and apply tasks, but has no follow-up command.
 * ``devin-cli``: ``devin --cloud -p "<prompt>"`` starts a Devin Cloud session
   and ``devin --cloud -r <session_id> -p "<prompt>"`` sends follow-ups.
 

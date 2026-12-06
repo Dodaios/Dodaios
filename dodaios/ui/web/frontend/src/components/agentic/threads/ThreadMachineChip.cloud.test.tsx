@@ -256,4 +256,21 @@ describe("ThreadCloudBar", () => {
     await act(async () => { fireEvent.click(screen.getByTestId("thread-cloud-apply")); });
     expect(useEventStore.getState().toasts.at(-1)?.message).toContain("claude --teleport session_01ABC");
   });
+
+  it("refreshes the same task after a follow-up and hides the previous result while it runs", async () => {
+    const bar = (running: boolean) => <ThreadCloudBar session={baseSession} cloud={CODEX_CLOUD} running={running} />;
+    const view = render(bar(false));
+    await screen.findByText("ready");
+    view.rerender(bar(true));
+    expect(screen.queryByText("ready")).toBeNull();
+    expect((screen.getByTestId("thread-cloud-apply") as HTMLButtonElement).disabled).toBe(true);
+
+    cloudApi.fetchSessionCloudStatus.mockResolvedValue({
+      task_id: "task_123", status: "failed", can_diff: false, can_apply: false,
+    });
+    view.rerender(bar(false));
+    await screen.findByText("failed");
+    expect(cloudApi.fetchSessionCloudStatus).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("task_123")).toBeTruthy();
+  });
 });

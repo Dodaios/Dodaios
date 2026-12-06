@@ -826,10 +826,10 @@ class AgentChatStore:
             self._conn.execute(
                 "UPDATE agent_chat_sessions SET vendor_session = ?, updated_ms = ? "
                 "WHERE session_id = ? AND provider = ? AND runtime = ? "
-                "AND cwd = ? AND computer_id = ?",
+                "AND cwd = ? AND computer_id = ? AND cloud_repo = ? AND cloud_branch = ?",
                 (
                     vendor, now_ms(), session.session_id, session.provider, session.runtime,
-                    session.cwd, session.computer_id,
+                    session.cwd, session.computer_id, session.cloud_repo, session.cloud_branch,
                 ),
             )
             self._conn.commit()
