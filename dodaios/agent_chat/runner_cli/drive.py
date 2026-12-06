@@ -50,6 +50,7 @@ from dodaios.agent_chat.runner_cli.agy import (
 from dodaios.agent_chat.runner_cli.base import (
     _CLAUDE_CODE_RUNNERS,
     _REMOTE_PLANNING,
+    _TURN_SEATS,
     CLI_BINARIES,
     CliPlan,
     CliUnavailable,
@@ -632,6 +633,7 @@ def _hosted_meta(
         "vendor_session": plan.vendor_session,
         "discover": plan.discover is not None,
         "codex_home": plan.env.get("CODEX_HOME", ""),
+        "seats": dict(_TURN_SEATS.get() or {}),
         "cwd": str(cwd),
         "started_at": started_at,
     }
@@ -674,6 +676,10 @@ async def _spawn_child(
         if tree is not None:
             tree.close()
         _release_plan(plan)
+        if not await asyncio.to_thread(cwd.is_dir):
+            from dodaios.agent_chat.turn_errors import MISSING_WORKDIR
+
+            return _Outcome("error", MISSING_WORKDIR, {}, None, None)
         return _Outcome("error", f"Could not start {runner}: {exc}", {}, None, None)
     return proc
 

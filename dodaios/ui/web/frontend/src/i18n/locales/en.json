@@ -7941,6 +7941,7 @@
       "runtime_updating": "The agent runtime is updating its data. Try again in a moment.",
       "still_starting": "The agent is still starting up. Try again in a moment.",
       "app_restarted": "The app restarted while this turn was running. Send it again.",
+      "missing_workdir": "This thread's working folder no longer exists. Pick an existing folder or start a new thread.",
       "stall": "{runtime} got no reply from the model for {minutes} min, so the turn was stopped. Try again.",
       "stall_local": "{runtime} got no reply from the local model for {minutes} min, so the turn was stopped. The model may be busy, slow, or still loading behind another model. Try again, or pick a smaller model.",
       "internal": "{runtime} hit an internal error and stopped this turn. Try again.",

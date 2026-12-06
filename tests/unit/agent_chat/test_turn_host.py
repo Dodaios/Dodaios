@@ -1845,3 +1845,154 @@ def test_host_mode_service_records_db_owner_file(
         assert data["turn_host_spool"] == str(spool)
     finally:
         svc.store.close()
+
+
+async def test_hosted_codex_turn_fails_over_to_next_seat_on_usage_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reattached/spooled hosted turn that hits a usage limit fails over to the next seat."""
+    from dodaios.agent_chat import runner_cli as rc
+    from dodaios.agent_chat.runner_cli.drive import _Outcome
+    from dodaios.agentic_ide import seat_switch
+
+    store = AgentChatStore(":memory:")
+    try:
+        session = store.create_session(
+            provider="openai-codex",
+            model="gpt-6.2-sol",
+            effort="medium",
+            cwd=str(tmp_path),
+            surface="agent",
+        )
+        events: list[dict[str, Any]] = []
+
+        async def emit(event: dict[str, Any]) -> None:
+            events.append(event)
+
+        async def no_approval(*_args: Any) -> str:
+            return "deny"
+
+        handle = runner_api.TurnHandle(
+            session=session,
+            turn_id="t-hosted-limit",
+            emit=emit,
+            request_approval=no_approval,
+            cancel=asyncio.Event(),
+            history=[{"kind": "user_message", "payload": {"text": "Finish PR"}}],
+        )
+        limit_lines = [
+            json.dumps({"type": "thread.started", "thread_id": "codex-thread-1"}),
+            json.dumps(
+                {
+                    "type": "turn.failed",
+                    "error": {
+                        "codex_error_info": "usage_limit_exceeded",
+                        "message": (
+                            "You've hit your usage limit. Try again at Dec 9th, 2026 9:57 AM."
+                        ),
+                    },
+                }
+            ),
+        ]
+        spool_path = tmp_path / "spool" / "host-limit.json"
+        spool_path.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "id": "host-limit",
+            "pid": 1,
+            "meta": {
+                "session_id": session.session_id,
+                "turn_id": "t-hosted-limit",
+                "runner": "codex-cli",
+                "shape": "codex",
+                "keep_stdin": False,
+                "control": False,
+                "vendor_session": "codex-thread-1",
+                "discover": False,
+                "codex_home": "",
+                "seats": {"codex": "seat-a"},
+                "cwd": str(tmp_path),
+                "started_at": time.time() - 5,
+            },
+            "alive": False,
+            "code": 1,
+            "acked": 0,
+            "stdout": limit_lines,
+            "stderr": [],
+            "truncated": False,
+            "spool_path": str(spool_path),
+        }
+        spool_path.write_text(json.dumps(record), encoding="utf-8")
+        proc = turn_host_client.spooled_cli(record)
+
+        failover_calls: list[tuple[str, str, str]] = []
+
+        async def fake_fail_over(platform: str, account_id: str, *, error: str = "") -> str:
+            failover_calls.append((platform, account_id, error))
+            return "seat-b"
+
+        retried: list[tuple[str, str | None]] = []
+
+        async def fake_run_once(
+            _h: Any, prompt: str, _runner: str, conversation: str | None, **_kw: Any
+        ) -> _Outcome:
+            retried.append((prompt, conversation))
+            return _Outcome("done", None, {"output_tokens": 12}, None, conversation)
+
+        monkeypatch.setattr(seat_switch, "fail_over", fake_fail_over)
+        monkeypatch.setattr(seat_switch, "_label", lambda sid: sid)
+        monkeypatch.setattr(rc, "_run_cli_once", fake_run_once)
+
+        vendor = await resume_hosted_cli_turn(handle, proc)
+        assert vendor == "codex-thread-1"
+        assert failover_calls and failover_calls[0][:2] == ("codex", "seat-a")
+        assert retried == [("Finish PR", "codex-thread-1")]
+        assert any(
+            ev["kind"] == "notice" and ev["payload"].get("kind") == "seat_switched"
+            for ev in events
+        )
+        finished = [ev for ev in events if ev["kind"] == "turn_finished"][-1]
+        assert finished["payload"]["status"] == "done"
+        assert finished["payload"]["error"] is None
+    finally:
+        store.close()
+
+
+async def test_spawn_child_reports_missing_workdir_instead_of_raw_os_error(tmp_path: Path) -> None:
+    """A deleted worktree returns MISSING_WORKDIR instead of WinError 267 / ENOENT."""
+    from dodaios.agent_chat.runner_cli.base import CliPlan
+    from dodaios.agent_chat.runner_cli.drive import _spawn_child
+    from dodaios.agent_chat.turn_errors import MISSING_WORKDIR
+
+    missing = tmp_path / "removed-worktree"
+    plan = CliPlan(
+        argv=[sys.executable, "-c", "pass"],
+        env={},
+        stdin_text=None,
+        shape="codex",
+        vendor_session=None,
+    )
+    outcome = await _spawn_child(plan, missing, None, "codex-cli")
+    assert not isinstance(outcome, asyncio.subprocess.Process)
+    assert outcome.status == "error"
+    assert outcome.error == MISSING_WORKDIR
+
+
+def test_codex_turn_completed_clears_stale_retryable_error() -> None:
+    """A transient error seen earlier in a Codex run must not poison a completed turn."""
+    from dodaios.agent_chat.runner_cli.codex import _CodexState, translate_codex_line
+
+    st = _CodexState(turn_id="t-1")
+    translate_codex_line(
+        {
+            "type": "error",
+            "codex_error_info": "usage_limit_exceeded",
+            "message": "You've hit your usage limit. Try again at Dec 9th, 2026 9:57 AM.",
+        },
+        st,
+    )
+    assert st.last_error is not None and st.limit.usage_limit is True
+    translate_codex_line({"type": "turn.completed", "usage": {"output_tokens": 5}}, st)
+    assert st.status == "done"
+    assert st.error is None
+    assert st.last_error is None
+    assert st.limit.hit is False
