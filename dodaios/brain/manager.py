@@ -29,13 +29,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import (
-    AsyncIterator,
-    Awaitable,
-    Callable,
-    Iterable,
-    Sequence,
-)
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -51,21 +45,11 @@ from dodaios.brain.local_context import LOCAL_CONTEXT_MARKER
 # the API-Keys badge can never disagree on "out of credits / over budget" (AP-22).
 from dodaios.brain.provider_test import BILLING_LIMIT_MARKERS
 from dodaios.brain.spawn_gate import effort_warrants_delegation  # noqa: F401  (re-exported)
-from dodaios.brain.tool_shortlist import (
-    plan_surface,
-    tool_tokens,
-)
+from dodaios.brain.tool_shortlist import plan_surface, tool_tokens
 from dodaios.brain.turn_override import TurnOverride
 from dodaios.core.bus import EventBus
-from dodaios.core.config import (
-    BrainTierConfig,
-    JarvisConfig,
-)
-from dodaios.core.events import (
-    AnnouncementRequested,
-    BrainProviderSwitched,
-    VisionInjected,
-)
+from dodaios.core.config import BrainTierConfig, JarvisConfig
+from dodaios.core.events import AnnouncementRequested, BrainProviderSwitched, VisionInjected
 from dodaios.core.protocols import (
     Brain,
     BrainMessage,
@@ -92,9 +76,7 @@ from dodaios.i18n.locales import (
 from dodaios.memory import CoreMemory, PersonStore, RecallStore, Soul, UserProfile
 from dodaios.memory.curator import Curator
 from dodaios.safety.tool_executor import ToolExecutor
-from dodaios.voice.action_phrases import (
-    action_phrase,
-)
+from dodaios.voice.action_phrases import action_phrase
 from dodaios.voice.contextual_readback import render_readback
 
 from . import proactivity as _proactivity
@@ -3505,7 +3487,7 @@ class BrainManager(
             tool_context=tool_context,
             loop_control=loop_control,
             deferred_tools=deferred,
-            internal_tools=self._local_action_tools,
+            internal_tools=getattr(self, "_local_action_tools", None) or {},
             **kwargs,
         )
 
