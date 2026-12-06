@@ -65,6 +65,9 @@
               style.textContent = design.css;
               document.head.appendChild(style);
               root.classList.add("dodaios-design");
+              if (design.design && typeof design.design.id === "string" && design.design.id) {
+                root.dataset.design = design.design.id;
+              }
             }
           } catch (e) {
             /* storage blocked or an unreadable copy — the standard colours */
