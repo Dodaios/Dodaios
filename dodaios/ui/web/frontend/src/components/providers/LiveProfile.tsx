@@ -88,6 +88,11 @@ export async function saveLiveProfile(profile: LiveProfileValue): Promise<void> 
 }
 
 const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+const DEFAULT_API_LIVE_MODELS = [
+  { id: "gpt-live-1", label: "GPT-Live 1" },
+  { id: "gpt-live-1.1", label: "GPT-Live 1.1" },
+];
+const DEFAULT_SUBSCRIPTION_LIVE_MODEL = "GPT-Live 1 (ChatGPT subscription)";
 
 /**
  * GPT-Live's own settings: how it is paid for (the ChatGPT subscription or an
@@ -138,6 +143,7 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
     queryFn: ({ signal }) =>
       read<{
         models: { id: string; label: string; efforts?: string[]; default_effort?: string }[];
+        live_models?: { id: string; label: string }[];
         voices: string[];
         efforts: string[];
       }>(subscription
@@ -181,6 +187,26 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
   const voice = subscription ? value.subscription_voice ?? "cove" : value.voice;
   const backendModel = subscription ? value.subscription_backend_model ?? "" : value.backend_model;
   const reasoningEffort = subscription ? value.subscription_reasoning_effort ?? "medium" : value.reasoning_effort;
+  const liveModels = subscription
+    ? options.data?.live_models ?? []
+    : options.data?.live_models?.length
+      ? options.data.live_models
+      : DEFAULT_API_LIVE_MODELS;
+  const liveModel = value.model || liveModels[0]?.id || "gpt-live-1";
+  const liveModelOptions = liveModels.map((entry) => ({
+    value: entry.id,
+    label: entry.label,
+    hint: entry.label === entry.id ? undefined : entry.id,
+  }));
+  if (
+    !subscription &&
+    liveModel &&
+    !liveModelOptions.some((entry) => entry.value === liveModel)
+  ) {
+    liveModelOptions.unshift({ value: liveModel, label: liveModel, hint: undefined });
+  }
+  const subscriptionLiveModelLabel =
+    liveModels[0]?.label || DEFAULT_SUBSCRIPTION_LIVE_MODEL;
   const models = options.data?.models ?? [];
   const selectedModel = models.find((model) => model.id === backendModel);
   const efforts = subscription && selectedModel?.efforts
@@ -361,6 +387,35 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
             />
           }
         />
+        {subscription ? (
+          <SettingsRow
+            title={t("live.live_model")}
+            description={t("live.subscription_live_model_hint")}
+            control={
+              <span
+                className="text-sm text-muted-foreground"
+                data-testid="live-subscription-model"
+              >
+                {subscriptionLiveModelLabel}
+              </span>
+            }
+          />
+        ) : (
+          <SettingsRow
+            title={t("live.live_model")}
+            control={
+              <BrandedSelect
+                className="w-60"
+                testId="live-voice-model"
+                value={liveModel}
+                disabled={saving}
+                onValueChange={(selected) => choose({ model: selected })}
+                ariaLabel={t("live.live_model")}
+                options={liveModelOptions}
+              />
+            }
+          />
+        )}
       </SettingsSection>
 
       <SettingsSection title={t("live.thinking_heading")}>

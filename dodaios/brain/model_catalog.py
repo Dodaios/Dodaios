@@ -395,7 +395,6 @@ TTS_CATALOG: dict[str, tuple[str, list[ModelInfo]]] = {
 # they target dedicated translation/transcription sessions, not the general
 # duplex voice-agent protocol implemented by this adapter.
 REALTIME_MODELS: dict[str, list[ModelInfo]] = {
-    # codex-subscription-realtime: removed 2026-08-10 (now openai-live-subscription).
     # local-realtime: the served model is whatever its operator loaded, so the
     # only honest curated entry is "ask the server". The adapter resolves it
     # through /v1/models at connect time (same as the local brain card), and a
@@ -404,7 +403,10 @@ REALTIME_MODELS: dict[str, list[ModelInfo]] = {
     # local-voice: the language model is picked on the card itself (installed
     # Ollama models first), stored in [voice_engine].llm_model.
     "local-voice": _curated([("auto", "Chosen on the Local voice card")]),
-    "openai-live": _curated([("gpt-live-1", "GPT-Live 1")]),
+    "openai-live": _curated([("gpt-live-1", "GPT-Live 1"), ("gpt-live-1.1", "GPT-Live 1.1")]),
+    "openai-live-subscription": _curated(
+        [("gpt-live-1-codex", "GPT-Live 1 (ChatGPT subscription)")]
+    ),
     "openai-realtime": _curated(
         [
             ("gpt-realtime", "GPT Realtime (default)"),
@@ -430,12 +432,7 @@ REALTIME_MODELS: dict[str, list[ModelInfo]] = {
     # Only the verified adapter default is listed; a per-card pin still
     # overrides it.
     "vertex-live": _curated(
-        [
-            (
-                "gemini-live-2.5-flash-native-audio",
-                "Gemini 2.5 Flash Native Audio (default)",
-            ),
-        ]
+        [("gemini-live-2.5-flash-native-audio", "Gemini 2.5 Flash Native Audio (default)")]
     ),
     # xAI Voice Agent: latest tracks grok-voice-3.0 (2026-11-24); pin to hold it.
     "grok-realtime": _curated(
