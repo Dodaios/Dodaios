@@ -821,7 +821,7 @@ export function ThreadComposer({
     {tray}
     <QueuedMessages sessionId={activeSessionId} entries={queue} paused={paused} running={running} steers={steers}
       onPausedChange={setPaused} onProblem={setProblem} onGiveBack={giveBackHere} />
-    <div className="relative">
+    <div className="relative rounded-3xl">
       <WinterComposerHat />
       <div ref={cardRef} data-thread-mention-drop="" data-winter-composer="true"
         onDragEnter={(event) => (carriesThread(event) ? mentionDragHandlers.onDragEnter(event) : files.dragHandlers.onDragEnter(event))}

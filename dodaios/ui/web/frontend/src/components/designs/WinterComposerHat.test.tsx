@@ -44,12 +44,15 @@ describe("WinterComposerHat", () => {
     expect(hat.getAttribute("aria-hidden")).toBe("true");
     expect(hat.getAttribute("data-size")).toBe("md");
     expect(hat.querySelector("svg")).not.toBeNull();
+    const ice = screen.getByTestId("winter-composer-ice");
+    expect(ice.getAttribute("aria-hidden")).toBe("true");
 
     act(() => {
       useDesignsStore.setState({ active: "standard", current: null });
     });
     rerender(<WinterComposerHat size="xs" force />);
     expect(screen.getByTestId("winter-composer-hat").getAttribute("data-size")).toBe("xs");
+    expect(screen.queryByTestId("winter-composer-ice")).toBeNull();
   });
 
   it("assigns distinct SVG gradient ids across multiple simultaneous instances", () => {
@@ -61,9 +64,11 @@ describe("WinterComposerHat", () => {
       </div>,
     );
     const hats = screen.getAllByTestId("winter-composer-hat");
+    const ices = screen.getAllByTestId("winter-composer-ice");
     expect(hats).toHaveLength(2);
-    const idsA = [...hats[0].querySelectorAll("[id]")].map((el) => el.id);
-    const idsB = [...hats[1].querySelectorAll("[id]")].map((el) => el.id);
+    expect(ices).toHaveLength(2);
+    const idsA = [...hats[0].querySelectorAll("[id]"), ...ices[0].querySelectorAll("[id]")].map((el) => el.id);
+    const idsB = [...hats[1].querySelectorAll("[id]"), ...ices[1].querySelectorAll("[id]")].map((el) => el.id);
     expect(idsA.length).toBeGreaterThan(0);
     expect(idsA.some((id) => idsB.includes(id))).toBe(false);
   });

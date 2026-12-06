@@ -1,36 +1,183 @@
-/* Festive Winter composer trim and top-right Santa hat accent.
+/* Frozen Winter composer ice rim and corner-hugging frosted Santa hat.
    Only paints when the Winter design is active (`:root[data-design="winter"]`),
-   or inside the Winter preview tile (`data-forced="true"`). */
+   or inside the Winter preview tile (`force`). */
 
 :root[data-design="winter"] [data-winter-composer="true"] {
-  border-color: hsl(209 62% 72% / 0.85);
+  border-color: hsl(204 78% 64% / 0.92);
   box-shadow:
-    0 1px 0 inset rgb(255 255 255 / 0.92),
-    0 8px 24px -14px rgb(24 104 184 / 0.24);
+    0 1.5px 0 inset rgb(255 255 255 / 0.96),
+    0 -1px 0 inset rgb(135 202 248 / 0.45),
+    0 0 0 1px rgb(104 185 245 / 0.36),
+    0 10px 28px -12px rgb(34 128 214 / 0.32);
 }
 
 :root[data-design="winter"] [data-winter-composer="true"]:focus-within {
-  border-color: hsl(210 76% 48% / 0.72);
+  border-color: hsl(205 86% 52% / 0.95);
   box-shadow:
-    0 1px 0 inset rgb(255 255 255 / 0.95),
-    0 0 0 1px rgb(24 104 184 / 0.16),
-    0 10px 28px -12px rgb(24 104 184 / 0.3);
+    0 1.5px 0 inset rgb(255 255 255 / 0.98),
+    0 -1px 0 inset rgb(118 194 248 / 0.55),
+    0 0 0 2px rgb(68 164 242 / 0.28),
+    0 12px 32px -10px rgb(28 122 212 / 0.38);
 }
 
 :root.dark[data-design="winter"] [data-winter-composer="true"] {
-  border-color: hsl(206 68% 48% / 0.5);
+  border-color: hsl(202 88% 72% / 0.68);
   box-shadow:
-    0 1px 0 inset rgb(214 238 255 / 0.22),
-    0 10px 28px -14px rgb(100 190 255 / 0.32);
+    0 1.5px 0 inset rgb(232 248 255 / 0.42),
+    0 -1px 0 inset rgb(120 202 255 / 0.24),
+    0 0 0 1px rgb(156 220 255 / 0.26),
+    0 0 18px -4px rgb(118 202 255 / 0.34),
+    0 12px 30px -12px rgb(80 182 255 / 0.42);
 }
 
 :root.dark[data-design="winter"] [data-winter-composer="true"]:focus-within {
-  border-color: hsl(206 90% 68% / 0.65);
+  border-color: hsl(202 96% 78% / 0.85);
   box-shadow:
-    0 1px 0 inset rgb(222 243 255 / 0.28),
-    0 0 0 1px rgb(124 199 255 / 0.22),
-    0 12px 32px -12px rgb(124 199 255 / 0.4);
+    0 1.5px 0 inset rgb(240 251 255 / 0.52),
+    0 -1px 0 inset rgb(138 212 255 / 0.32),
+    0 0 0 2px rgb(142 214 255 / 0.32),
+    0 0 24px -4px rgb(128 210 255 / 0.46),
+    0 14px 34px -10px rgb(92 192 255 / 0.48);
 }
+
+/* --- Frozen ice perimeter overlay (`WinterComposerIce`) ----------------- */
+
+.winter-composer-ice {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  user-select: none;
+  z-index: 20;
+  overflow: visible;
+}
+
+.winter-composer-ice-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+/* Crystalline faceted glacier-ice sheath around the full composer perimeter */
+.winter-composer-ice-ring {
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  padding: 2.5px;
+  background: linear-gradient(
+    125deg,
+    rgb(255 255 255 / 0.94) 0%,
+    rgb(154 218 255 / 0.86) 14%,
+    rgb(232 248 255 / 0.95) 28%,
+    rgb(92 182 246 / 0.72) 45%,
+    rgb(255 255 255 / 0.95) 60%,
+    rgb(138 210 255 / 0.85) 76%,
+    rgb(245 252 255 / 0.96) 90%,
+    rgb(112 194 250 / 0.88) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0.92;
+  filter: drop-shadow(0 0 5px rgb(120 204 255 / 0.45));
+}
+
+:root:not(.dark) .winter-composer-ice-ring {
+  background: linear-gradient(
+    125deg,
+    rgb(255 255 255 / 0.98) 0%,
+    rgb(102 182 242 / 0.92) 16%,
+    rgb(214 239 255 / 0.96) 32%,
+    rgb(66 154 228 / 0.84) 50%,
+    rgb(245 252 255 / 0.98) 66%,
+    rgb(94 176 238 / 0.9) 82%,
+    rgb(236 248 255 / 0.96) 100%
+  );
+  filter: drop-shadow(0 1px 4px rgb(46 130 208 / 0.34));
+}
+
+.winter-ice-top-crust {
+  position: absolute;
+  top: -5px;
+  left: 20px;
+  right: 42px;
+  width: calc(100% - 62px);
+  height: 11px;
+  filter: drop-shadow(0 2px 3px rgb(28 96 168 / 0.25));
+}
+
+.winter-ice-top-left {
+  position: absolute;
+  top: -4px;
+  left: -2px;
+  width: 78px;
+  height: 23px;
+  filter: drop-shadow(0 2px 3px rgb(24 90 162 / 0.26));
+}
+
+.winter-ice-top-mid {
+  position: absolute;
+  top: -4px;
+  left: 40%;
+  width: 66px;
+  height: 16px;
+  filter: drop-shadow(0 2px 3px rgb(24 90 162 / 0.22));
+}
+
+.winter-ice-bottom-left {
+  position: absolute;
+  bottom: -14px;
+  left: 26px;
+  width: 98px;
+  height: 18px;
+  filter: drop-shadow(0 2px 4px rgb(16 74 140 / 0.3));
+}
+
+.winter-ice-bottom-right {
+  position: absolute;
+  bottom: -13px;
+  right: 30px;
+  width: 90px;
+  height: 18px;
+  filter: drop-shadow(0 2px 4px rgb(16 74 140 / 0.3));
+}
+
+.winter-composer-ice--sm .winter-ice-top-crust {
+  right: 32px;
+  width: calc(100% - 48px);
+  height: 9px;
+}
+
+.winter-composer-ice--sm .winter-ice-top-left {
+  width: 58px;
+  height: 18px;
+}
+
+.winter-composer-ice--sm .winter-ice-top-mid {
+  display: none;
+}
+
+.winter-composer-ice--sm .winter-ice-bottom-left {
+  bottom: -11px;
+  left: 18px;
+  width: 72px;
+  height: 14px;
+}
+
+.winter-composer-ice--sm .winter-ice-bottom-right {
+  bottom: -11px;
+  right: 20px;
+  width: 66px;
+  height: 14px;
+}
+
+/* --- Corner-hugging frozen Santa hat (`WinterComposerHat`) -------------- */
 
 .winter-composer-hat {
   position: absolute;
@@ -38,35 +185,31 @@
   user-select: none;
   z-index: 25;
   overflow: visible;
-  transform-origin: 48% 68%;
-  filter: drop-shadow(0 4px 6px rgb(8 17 28 / 0.32));
+  filter: drop-shadow(0 4px 7px rgb(12 34 62 / 0.36));
 }
 
 :root:not(.dark) .winter-composer-hat {
-  filter: drop-shadow(0 3px 6px rgb(15 34 54 / 0.16));
+  filter: drop-shadow(0 3px 6px rgb(28 74 128 / 0.22));
 }
 
 .winter-composer-hat--md {
-  top: -22px;
-  right: -15px;
-  width: 66px;
-  height: 58px;
-  transform: rotate(5deg);
+  top: -25px;
+  right: -16px;
+  width: 78px;
+  height: 72px;
 }
 
 .winter-composer-hat--sm {
-  top: -17px;
+  top: -19px;
   right: -12px;
-  width: 50px;
-  height: 44px;
-  transform: rotate(5deg);
+  width: 60px;
+  height: 56px;
 }
 
 .winter-composer-hat--xs {
   top: -8px;
   right: -5px;
-  width: 23px;
-  height: 20px;
-  transform: rotate(5deg);
+  width: 24px;
+  height: 22px;
   filter: drop-shadow(0 1px 2px rgb(8 17 28 / 0.35));
 }

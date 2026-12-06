@@ -229,7 +229,7 @@ export function SideChatTab() {
 
       <div className="shrink-0 px-3 pb-3 pt-1">
         {(error || attachError) && <p role="alert" data-testid="side-chat-error" className="mb-2 px-1 text-xs text-destructive">{error || attachError}</p>}
-        <div className="relative">
+        <div className="relative rounded-3xl">
           <WinterComposerHat size="sm" />
           <div data-winter-composer="true" className="overflow-hidden rounded-3xl border border-border bg-card shadow-[0_8px_24px_-12px_rgb(var(--scrim-rgb)/0.5)] transition-colors focus-within:border-border-strong">
           {(hasFiles || files.analyzing > 0) && <div className="px-3 pt-3">

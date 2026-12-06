@@ -13,8 +13,8 @@ Dodaios picks the colours, saves the design and switches it on.
   click to switch, with rename and delete;
 - the designs Dodaios ships as examples (Deep Sea, Ember, Forest, Night Sky,
   Dusk, Paper, Winter); **Winter** is active by default until the person picks
-  another design or switches back to **Standard**, and adds a festive Santa hat
-  and frost rim around prompt input composers;
+  another design or switches back to **Standard**, and frames prompt input
+  composers with a frozen ice border and corner-fitted frost-glazed Santa hat;
 - **Back to standard** in the header, which switches designs off. The designs
   stay in the list.
 
