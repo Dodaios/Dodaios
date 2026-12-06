@@ -1691,3 +1691,26 @@ async def test_a_client_left_behind_by_a_hard_end_is_removed_at_the_next_start(
     # Only the app's own call folders are ever removed.
     assert other.exists()
     assert google_call_standby._noted() == {}
+
+
+async def test_desktop_call_appshots_reach_only_its_tool_calls():
+    from dodaios.appshot import delivery
+    from dodaios.core.image_references import get_store, scope_for
+    from dodaios.core.voice_tool_context import voice_tool_scope
+
+    tools = GoogleVoiceTools(config("subscription"), "shot-call", "en", _FakeBridge())
+    tools.admitted = True
+    delivery.desktop_call_opened(tools.call_id)
+    try:
+        for image in (b"first", b"second"):
+            assert await delivery.deliver_to_live(image, "image/png", "selected area")
+        context = await tools.invoke("get_call_context", {})
+        first, second = context["available_images"]
+        assert first["id"] != second["id"]
+        with voice_tool_scope(tools.call_id):
+            scope = scope_for({}, "new-tool-trace")
+            assert get_store().resolve(scope, [second["id"]])[0].data == b"second"
+        assert not get_store().available("live:another-call")
+    finally:
+        delivery.desktop_call_closed(tools.call_id)
+    assert not get_store().available(scope)
