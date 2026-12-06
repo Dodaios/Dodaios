@@ -922,7 +922,7 @@ class LiveTools:
             target, planned = plan_music_reroute(
                 name, arguments, self.user_text, available=available
             )
-        except Exception as exc:  # noqa: BLE001 — broad-except: routing nicety must not break calls
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
             log.debug("live music tool reroute skipped: %s", exc)
             return name, arguments
         if target == name or target not in available:
