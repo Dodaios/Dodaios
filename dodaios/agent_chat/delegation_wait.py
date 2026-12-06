@@ -57,6 +57,9 @@ CONTINUE_TURN = (
 #: How the continuation after a Connect card opens (``connect_resume.py``): the
 #: request waited for the person's sign-in, not for an agent's report.
 CONNECTED_LEAD = "Continue the original user task: the service it needed is connected now. "
+#: How a continuation from an ended voice call opens (``voice_continuation.py``):
+#: the person gave a task or started work in voice mode and then hung up.
+VOICE_CONTINUATION_LEAD = "Continue the user's task from the voice call that just ended. "
 
 
 def is_continuation_prompt(prompt: str) -> bool:
@@ -67,7 +70,7 @@ def is_continuation_prompt(prompt: str) -> bool:
     words for deterministic routes (which pane is addressed, what to cancel)
     must not read this text as their words.
     """
-    return prompt.startswith((_CONTINUATION_LEAD, CONNECTED_LEAD))
+    return prompt.startswith((_CONTINUATION_LEAD, CONNECTED_LEAD, VOICE_CONTINUATION_LEAD))
 
 
 #: Added when a coding agent waits for an answer: its question goes to the one

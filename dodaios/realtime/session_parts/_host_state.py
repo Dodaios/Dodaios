@@ -1058,9 +1058,6 @@ class RealtimeHostState:
     def _build_postmortem(self, reason: str) -> Any:
         raise NotImplementedError
 
-    def _abandon_spoken_workspace_briefs(self, reason: str) -> None:
-        raise NotImplementedError
-
     async def end(self, *, reason: str = ...) -> None:
         raise NotImplementedError
 
