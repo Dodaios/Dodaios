@@ -43,7 +43,7 @@ def build() -> tuple[AppCommand, ...]:
                 "foreground and accent as #rrggbb; optional overrides: sidebar, card, "
                 "popover, surface, border, muted, primary, user_bubble, bubble_out, "
                 "bubble_in, success, warning, destructive. `background` is animated: style "
-                "glow, waves, stars, gradient or none; colors 1 to 5 #rrggbb; speed slow, "
+                "glow, waves, stars, snow, gradient or none; colors 1 to 5 #rrggbb; speed slow, "
                 "medium or fast; strength 0 to 1. The person can switch designs in "
                 "Settings > Designs."
             ),
