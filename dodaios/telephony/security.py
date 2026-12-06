@@ -22,11 +22,26 @@ hard-fail or allow in a test/dev context).
 from __future__ import annotations
 
 import hmac
+import re
 import secrets
 from collections.abc import Iterable, Mapping
+from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urlsplit, urlunsplit
 
 #: Characters a person may type around the digits of a phone number.
 _NUMBER_PUNCTUATION = frozenset("+ -()./")
+_INVALID_PCT_ESCAPE_RE = re.compile(r"%(?![0-9a-fA-F]{2})")
+_PCT_ESCAPE_RE = re.compile(r"%[0-9a-fA-F]{2}")
+
+# Deterministic query-encoding profiles Twilio or reverse proxies/tunnels may
+# produce for the same parsed query pairs. Delimiters (&, =, +, #, %) are never
+# included in `safe` so pair boundaries and `+` vs `%2B` remain unambiguous.
+_QUERY_SAFE_PROFILES: tuple[str, ...] = (
+    "",
+    "!'()*",
+    "!'()*,",
+    "!'()*,/:;?@$",
+    " !'()*,/:;?@$",
+)
 
 
 def normalize_caller(number: str | None) -> str:
@@ -67,6 +82,86 @@ def constant_time_equals(a: str, b: str) -> bool:
     return hmac.compare_digest(a or "", b or "")
 
 
+def _normalize_pct_hex(query: str, *, upper: bool) -> str:
+    """Normalize valid ``%XX`` escape sequences in ``query`` to upper or lower hex."""
+    return _PCT_ESCAPE_RE.sub(
+        lambda m: m.group(0).upper() if upper else m.group(0).lower(),
+        query,
+    )
+
+
+def _query_encoding_candidates(raw_query: str) -> list[str]:
+    """Return bounded, semantically identical encodings of ``raw_query``.
+
+    Every generated candidate (other than ``raw_query`` itself) is verified to
+    decode under ``parse_qsl(..., keep_blank_values=True, errors="strict")``
+    to the exact same ordered ``(key, value)`` list as ``raw_query`` so no
+    parameter smuggling, reordering, or ``+``/``%2B`` confusion is possible.
+    """
+    if not raw_query:
+        return []
+
+    candidates: list[str] = [raw_query]
+    if _INVALID_PCT_ESCAPE_RE.search(raw_query):
+        return candidates
+
+    try:
+        pairs = parse_qsl(raw_query, keep_blank_values=True, errors="strict")
+    except UnicodeDecodeError:
+        # Invalid UTF-8 in raw query: only validate the exact incoming URL.
+        return candidates
+
+    if not pairs:
+        return candidates
+
+    raw_variants = [
+        raw_query,
+        _normalize_pct_hex(raw_query, upper=True),
+        _normalize_pct_hex(raw_query, upper=False),
+        raw_query.replace("+", "%20"),
+        re.sub(r"%20", "+", raw_query, flags=re.IGNORECASE),
+    ]
+    for variant in raw_variants:
+        candidates.append(variant)
+        candidates.append(_normalize_pct_hex(variant, upper=True))
+        candidates.append(_normalize_pct_hex(variant, upper=False))
+
+    for quote_via in (quote_plus, quote):
+        for safe in _QUERY_SAFE_PROFILES:
+            encoded = urlencode(pairs, doseq=False, safe=safe, quote_via=quote_via)
+            candidates.append(encoded)
+            candidates.append(_normalize_pct_hex(encoded, upper=False))
+            if "~" in encoded:
+                tilde_encoded = encoded.replace("~", "%7E")
+                candidates.append(tilde_encoded)
+                candidates.append(_normalize_pct_hex(tilde_encoded, upper=False))
+
+    verified: list[str] = [raw_query]
+    seen = {raw_query}
+    for candidate in candidates[1:]:
+        if candidate in seen or _INVALID_PCT_ESCAPE_RE.search(candidate):
+            continue
+        try:
+            if parse_qsl(candidate, keep_blank_values=True, errors="strict") == pairs:
+                seen.add(candidate)
+                verified.append(candidate)
+        except UnicodeDecodeError:
+            # Skip any candidate that does not round-trip strictly as UTF-8.
+            continue
+    return verified
+
+
+def _webhook_url_candidates(url: str) -> list[str]:
+    """Return ``url`` plus equivalent query-encoding variants, preserving scheme/host/path."""
+    parts = urlsplit(url)
+    if not parts.query:
+        return [url]
+    return [
+        urlunsplit((parts.scheme, parts.netloc, parts.path, query_variant, parts.fragment))
+        for query_variant in _query_encoding_candidates(parts.query)
+    ]
+
+
 def validate_twilio_signature(
     *,
     auth_token: str | None,
@@ -98,8 +193,12 @@ def validate_twilio_signature(
     except ImportError:
         return False
     validator = RequestValidator(auth_token)
+    param_dict = dict(params)
     try:
-        return bool(validator.validate(url, dict(params), signature))
+        return any(
+            validator.validate(candidate_url, param_dict, signature)
+            for candidate_url in _webhook_url_candidates(url)
+        )
     except Exception:  # noqa: BLE001 - never let a malformed input raise
         return False
 
