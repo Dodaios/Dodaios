@@ -8204,6 +8204,27 @@
     "video": "Vídeo de YouTube",
     "discussion": "Debate en Hacker News"
   },
+  "action_links": {
+    "open": "Abrir",
+    "open_aria": "Abrir {title}",
+    "title_github_workflow_run": "Ejecución de flujo #{ref}",
+    "title_github_pr": "Pull request #{ref}",
+    "title_github_pr_new": "Crear pull request",
+    "title_github_release": "Lanzamiento {ref}",
+    "title_github_issue": "Incidencia #{ref}",
+    "title_gitlab_mr": "Merge request !{ref}",
+    "title_gitlab_pipeline": "Pipeline #{ref}",
+    "subtitle_github_workflow_run": "Ejecución de GitHub Actions",
+    "subtitle_github_workflow": "Flujo de GitHub Actions",
+    "subtitle_github_pr": "Pull request de GitHub",
+    "subtitle_github_pr_new": "Nuevo pull request de GitHub",
+    "subtitle_github_release": "Lanzamiento de GitHub",
+    "subtitle_github_issue": "Incidencia de GitHub",
+    "subtitle_gitlab_mr": "Merge request de GitLab",
+    "subtitle_gitlab_pipeline": "Pipeline de GitLab",
+    "subtitle_deployment": "Vista previa del despliegue",
+    "subtitle_document": "Enlace externo"
+  },
   "chat_media": {
     "unavailable": "No se puede cargar o reproducir este archivo. Puedes abrirlo directamente.",
     "expand": "Ampliar {file}",

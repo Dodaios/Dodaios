@@ -1,10 +1,11 @@
 import { createContext, memo, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, Bot, Check, Loader2, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, MessageCircleQuestion, PanelRight, Pencil, Search, ShieldAlert, Square, SquareTerminal, Volume2, VolumeX, Wrench, X } from "lucide-react";
+import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, PanelRight, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
 import { ChatMarkdown, MediaPreview } from "@/components/agentchat/ChatMarkdown";
 import { isRemoteMedia, MediaViewerContent } from "@/components/agentchat/MediaPreview";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChatFileIcon, ChatPathOpener } from "@/components/agentchat/chatPaths";
+import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, STEER_PREFIX, waitsOnCard, type NoticeItem, type SetupStep, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
@@ -16,7 +17,6 @@ import { plural, readableOutput, tr, traceDuration, type Call } from "@/componen
 import { fill, useI18nStore, useT } from "@/i18n";
 import { localeForUiLanguage } from "@/components/runs/format";
 import { ApprovalActionCard, type ApprovalDecide } from "@/components/agentchat/actionCard/ApprovalActionCard";
-import { isReadingAloud, stopReadAloud, toggleReadAloud, useReadAloud } from "@/lib/readAloud";
 import { dismissAside } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
 import { callPurpose, callWords, groupPurpose } from "./commandPurpose";
@@ -39,7 +39,7 @@ import { sentCommandSpan } from "@/components/agentchat/typeahead";
 import { PlanCard, PlanList, planParts, planText } from "./ThreadPlan";
 import { compactionInfo, isCompaction } from "@/components/agentchat/compaction";
 import "./threadCompaction.css";
-import { CopyButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
+import { CopyButton, ReadAloudButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
 
 /**
  * A thread's conversation: the person's messages on the right, the agent's
@@ -537,28 +537,6 @@ function Elapsed({ since }: { since: number }) {
   return <span ref={ref} className="tabular-nums">{traceDuration(Math.max(0, Date.now() - since))}</span>;
 }
 
-/**
- * Reads the answer aloud with the person's own voice; while it reads, the
- * same button stops it. Leaving the conversation stops it too.
- */
-function ReadAloudButton({ id, text }: { id: string; text: string }) {
-  const t = useT();
-  const { phase, error } = useReadAloud(id);
-  const active = phase === "loading" || phase === "playing";
-  useEffect(() => () => { if (isReadingAloud(id)) stopReadAloud(); }, [id]);
-  const label = phase === "error" ? fill(t("thread_turn.read_aloud_failed"), { error })
-    : active ? t("thread_turn.stop_reading") : t("thread_turn.read_aloud");
-  return <button type="button" aria-label={label} title={label} aria-pressed={active} data-testid="thread-read-aloud" data-phase={phase ?? "idle"}
-    onClick={() => { void toggleReadAloud(id, text); }}
-    className={cn("rounded p-1 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-      phase === "error" ? "text-destructive" : active ? "text-foreground" : "text-muted-foreground")}>
-    {phase === "loading" ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      : phase === "playing" ? <Square className="h-3 w-3 fill-current" />
-        : phase === "error" ? <VolumeX className="h-3.5 w-3.5" />
-          : <Volume2 className="h-3.5 w-3.5" />}
-  </button>;
-}
-
 function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString(localeForUiLanguage(useI18nStore.getState().ui), { hour: "2-digit", minute: "2-digit" });
 }
@@ -1039,6 +1017,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
       <ChatThought turn={turn} answering={textRows.length > 0} />
       {textRows.map(renderRow)}
       {!running && <>
+        <ActionLinkCards turn={turn} />
         {turn.status === "error" && turn.error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{turnErrorText(turn.error, t)}</p>}
         <div className="flex items-center gap-1.5 pt-1 text-xs text-muted-foreground" data-testid="thread-turn-closing">
           {ending && <span>{ending}</span>}
@@ -1075,6 +1054,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {renderRows(shown.slice(0, extraAt))}
     {!folded && extraNodes}
     {renderRows(shown.slice(extraAt))}
+    {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
     {running
       ? waitingOn.length > 0
         ? <BackgroundWait tasks={waitingOn} since={turn.startedMs} />

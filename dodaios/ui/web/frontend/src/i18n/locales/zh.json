@@ -8204,6 +8204,27 @@
     "video": "YouTube 视频",
     "discussion": "Hacker News 讨论"
   },
+  "action_links": {
+    "open": "打开",
+    "open_aria": "打开 {title}",
+    "title_github_workflow_run": "工作流运行 #{ref}",
+    "title_github_pr": "拉取请求 #{ref}",
+    "title_github_pr_new": "创建拉取请求",
+    "title_github_release": "发布 {ref}",
+    "title_github_issue": "议题 #{ref}",
+    "title_gitlab_mr": "合并请求 !{ref}",
+    "title_gitlab_pipeline": "流水线 #{ref}",
+    "subtitle_github_workflow_run": "GitHub Actions 工作流运行",
+    "subtitle_github_workflow": "GitHub Actions 工作流",
+    "subtitle_github_pr": "GitHub 拉取请求",
+    "subtitle_github_pr_new": "新建 GitHub 拉取请求",
+    "subtitle_github_release": "GitHub 发布",
+    "subtitle_github_issue": "GitHub 议题",
+    "subtitle_gitlab_mr": "GitLab 合并请求",
+    "subtitle_gitlab_pipeline": "GitLab 流水线",
+    "subtitle_deployment": "部署预览",
+    "subtitle_document": "外部链接"
+  },
   "chat_media": {
     "unavailable": "无法加载或播放此媒体。你仍然可以打开文件。",
     "expand": "放大 {file}",
