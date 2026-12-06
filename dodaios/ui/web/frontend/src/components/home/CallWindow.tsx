@@ -51,6 +51,7 @@ export function formatCallElapsed(seconds: number): string {
 }
 
 export interface FocusedTurnItem {
+  estimatedSpokenChars?: number;
   id: string;
   text: string;
   live: boolean;
@@ -123,6 +124,8 @@ export function selectFocusedTurn({
         id: entry.id,
         text: entry.text,
         live: false,
+        ...(entry.who === "assistant" && entry.estimatedSpokenChars !== undefined
+          ? { estimatedSpokenChars: entry.estimatedSpokenChars } : {}),
         playbackEligible: active && speaker === "assistant" && idx === group.length - 1,
       })),
     };
@@ -147,7 +150,7 @@ function FocusedTranscriptLine({
   item: FocusedTurnItem;
 }) {
   const isUser = speaker === "user";
-  const spoken = useSpokenCursor(item.text, !isUser && item.playbackEligible, item.id);
+  const spoken = useSpokenCursor(item.text, !isUser && item.playbackEligible, item.id) ?? item.estimatedSpokenChars ?? null;
   const reading = !isUser && spoken !== null;
 
   return (
@@ -159,7 +162,7 @@ function FocusedTranscriptLine({
         reading ? "text-foreground" : item.live ? "text-foreground/85" : "text-foreground",
       )}
     >
-      <span className="sr-only">{who}: </span>
+      <span className="mr-2 font-medium text-muted-foreground">{who}:</span>
       {reading ? (
         <>
           <span className="text-foreground" data-testid="spoken-part">

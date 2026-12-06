@@ -956,3 +956,11 @@ async def test_a_client_taken_over_while_its_opening_is_answered_starts_like_a_f
     assert "early" not in states
     await hang_up(task)
     preparing.cancel()
+
+
+def test_wrapped_user_caption_keeps_its_speaker():
+    screen = handoff._Screen()
+    screen.reply("\x1b[34;1m> First part\x1b[m\r\n"
+                 "  \x1b[34;1mof the question?\x1b[m\r\n"
+                 "  First part of the answer.\r\n")
+    assert screen.exchange() == ("First part of the question?", "First part of the answer.")

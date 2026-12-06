@@ -314,4 +314,15 @@ describe("CallWindow (docked voice call card)", () => {
       ["a2", true],
     ]);
   });
+  it("shows the native call speaker and advances an estimated word boundary in place", () => {
+    useEventStore.setState({ voiceState: "speaking", transcription: "", assistantName: "Dodaios" });
+    const caption = { id: "live:call:a0", ts: 1, who: "assistant" as const, text: "Seven plus five", estimatedSpokenChars: 0 };
+    useHomeStore.setState({ transcript: [caption], liveReply: "", callProblem: null });
+    render(<CallWindow />);
+      expect(screen.getByTestId("call-speaker-name").textContent).toBe("Dodaios");
+      expect(screen.getByTestId("unspoken-part").textContent).toBe(caption.text);
+      act(() => useHomeStore.setState({ transcript: [{ ...caption, estimatedSpokenChars: 5 }] }));
+      expect(screen.getByTestId("spoken-part").textContent).toBe("Seven");
+      expect(screen.getByTestId("unspoken-part").textContent).toBe(" plus five");
+  });
 });
