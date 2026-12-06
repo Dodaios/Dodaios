@@ -1,13 +1,13 @@
 <!doctype html>
 <!-- Social preview card (GitHub repo settings), 1280x640.
-     Follows docs/BRAND.md: pure neutral cool-black surfaces (#0A0A0A -> #0F0F0F -> #171717),
-     hairline #262626 borders, single #3D8BFF accent for links, Inter + JetBrains Mono,
-     and the primary vector hooded-figure logo (dodaios-logo-on-dark.svg). -->
+     Minimalist dark card following docs/BRAND.md: pure #0A0A0A canvas,
+     primary white vector hooded-figure logo (dodaios-logo-on-dark.svg),
+     Inter wordmark and one line of text. No boxes, chips, glows or clutter. -->
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap');
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap');
 
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 1280px; height: 640px; overflow: hidden; }
@@ -18,208 +18,56 @@
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Liberation Sans', sans-serif;
     -webkit-font-smoothing: antialiased;
     text-rendering: geometricPrecision;
-    position: relative;
-  }
-
-  /* Subtle hairline engineering grid on canvas — pure neutral, zero color cast */
-  .grid {
-    position: absolute;
-    inset: 0;
-    background-image:
-      linear-gradient(to right, rgba(255, 255, 255, 0.024) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(255, 255, 255, 0.024) 1px, transparent 1px);
-    background-size: 64px 64px;
-    mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.3) 55%, transparent 100%);
-    -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.3) 55%, transparent 100%);
-  }
-
-  .layout {
-    position: relative;
-    z-index: 1;
-    width: 1280px;
-    height: 640px;
     display: flex;
     align-items: center;
+    justify-content: center;
   }
 
-  .left {
-    width: 556px;
-    height: 640px;
-    padding: 60px 28px 56px 56px;
+  .card {
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
-    flex-shrink: 0;
-  }
-
-  .brand-row {
-    display: flex;
     align-items: center;
-    gap: 13px;
+    text-align: center;
+    gap: 28px;
+    padding: 0 80px;
   }
 
   .logo {
-    width: 38px;
-    height: 38px;
+    width: 112px;
+    height: 112px;
     display: block;
-    flex-shrink: 0;
   }
 
-  .brand-name {
-    font-size: 24px;
-    font-weight: 600;
-    letter-spacing: -0.025em;
-    color: #FAFAFA;
-  }
-
-  .license-badge {
-    margin-left: 4px;
-    padding: 4px 8px;
-    border-radius: 4px;
-    background: #171717;
-    border: 1px solid #262626;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.06em;
-    color: #ABABAB;
-  }
-
-  .copy {
+  .text {
     display: flex;
     flex-direction: column;
-    gap: 20px;
-  }
-
-  .headline {
-    font-size: 44px;
-    font-weight: 600;
-    line-height: 1.1;
-    letter-spacing: -0.03em;
-    color: #FAFAFA;
-  }
-
-  .sub {
-    font-size: 17px;
-    font-weight: 400;
-    line-height: 1.55;
-    color: #ABABAB;
-    max-width: 458px;
-  }
-
-  .footer {
-    border-top: 1px solid #262626;
-    padding-top: 20px;
-    display: flex;
-    flex-direction: column;
+    align-items: center;
     gap: 14px;
   }
 
-  .specs {
-    display: flex;
-    flex-wrap: nowrap;
-    gap: 8px;
+  .wordmark {
+    font-size: 64px;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: -0.035em;
+    color: #FAFAFA;
   }
 
-  .chip {
-    padding: 5px 9px;
-    border-radius: 4px;
-    background: #171717;
-    border: 1px solid #262626;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.04em;
-    color: #C2C2C2;
-    white-space: nowrap;
-  }
-
-  .url-row {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 12.5px;
-    font-weight: 500;
-    color: #8A8A8A;
-  }
-
-  .url-row .domain {
-    color: #3D8BFF;
-  }
-
-  .status-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #22C35E;
-    display: inline-block;
-    flex-shrink: 0;
-  }
-
-  .right {
-    flex: 1;
-    padding: 0 46px 0 8px;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-  }
-
-  .window-frame {
-    width: 672px;
-    height: 448px;
-    border-radius: 12px;
-    background: #0F0F0F;
-    border: 1px solid #262626;
-    overflow: hidden;
-    flex-shrink: 0;
-  }
-
-  .shot {
-    width: 672px;
-    height: 448px;
-    display: block;
-    object-fit: cover;
-    object-position: left top;
+  .tagline {
+    font-size: 26px;
+    font-weight: 400;
+    line-height: 1.35;
+    letter-spacing: -0.015em;
+    color: #ABABAB;
   }
 </style>
 </head>
 <body>
-  <div class="grid"></div>
-  <div class="layout">
-    <div class="left">
-      <div class="brand-row">
-        <img class="logo" src="dodaios-logo-on-dark.svg" alt="Dodaios" />
-        <span class="brand-name">Dodaios</span>
-        <span class="license-badge">APACHE 2.0</span>
-      </div>
-
-      <div class="copy">
-        <h1 class="headline">Stop being the copy-paste glue between your AI tools.</h1>
-        <p class="sub">Local, open-source desktop assistant directing 10 coding agents and 11 model families — with voice, verified diffs, and measured self-improvement.</p>
-      </div>
-
-      <div class="footer">
-        <div class="specs">
-          <span class="chip">10 CODING AGENTS</span>
-          <span class="chip">LOCAL VOICE</span>
-          <span class="chip">VERIFIED DIFFS</span>
-        </div>
-        <div class="url-row">
-          <span class="status-dot"></span>
-          <span class="domain">dodaios.ai</span>
-          <span>·</span>
-          <span>WIN / MAC / LINUX</span>
-          <span>·</span>
-          <span>LOCAL-FIRST</span>
-        </div>
-      </div>
-    </div>
-
-    <div class="right">
-      <div class="window-frame">
-        <img class="shot" src="../readme/agentic-ide.png" alt="Dodaios Agentic IDE" />
-      </div>
+  <div class="card">
+    <img class="logo" src="dodaios-logo-on-dark.svg" alt="Dodaios" />
+    <div class="text">
+      <h1 class="wordmark">Dodaios</h1>
+      <p class="tagline">Stop being the copy-paste glue between your AI tools.</p>
     </div>
   </div>
 </body>
