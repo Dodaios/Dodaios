@@ -48,6 +48,7 @@ import type { NodeType } from "@/components/nodes/nodeModel";
 import { captureComposerDraftTarget, readComposerDraft, useComposerDraft, writeComposerDraft, type MessageDraft } from "./composerDrafts";
 import { useAppshotClaim } from "@/components/agentchat/useAppshotClaim";
 import { PetMark } from "@/components/pets/PetMark";
+import { ComposerModelDisplay } from "./ComposerModelDisplay";
 import { useVoiceModeSwitch } from "@/components/home/assistantStatus";
 import { fill, useT } from "@/i18n";
 import { attachFilePasteBridge } from "@/lib/editActions";
@@ -911,9 +912,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                 }}
                 disabled={!connected || busy}
               />
-              {/* Who answers and how hard it thinks read as one phrase:
-                  "Opus 5.5 · High". Each half opens its own menu. */}
-              <div className="composer-chat-brain" data-testid="composer-brain">
+              <ComposerModelDisplay active={voiceMode.active}>
                 <ComposerBrainPicker
                   value={brainValue(draft.provider, draft.model)}
                   groups={brainGroups}
@@ -962,7 +961,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                     />
                   </span>
                 )}
-              </div>
+              </ComposerModelDisplay>
             </div>
             <div className="composer-chat-trail">
               {/* What the assistant may do: stance glyph, label and chevron. */}
