@@ -113,6 +113,39 @@ class CallCaptions:
                 await self._emit(segment, "user" if segment.rsplit(":", 1)[1][0] == "u"
                                  else "assistant", "", start_ms, revision + 1)
 
+    def fallback_turns(self) -> tuple[Any, ...]:
+        """Reconstruct spoken turns seen on screen when the client gave no record."""
+        from types import SimpleNamespace
+
+        by_turn: dict[int, dict[str, Any]] = {}
+        for segment, (_revision, text, start_ms) in self._shown.items():
+            clean = str(text or "").strip()
+            if not clean:
+                continue
+            tag = segment.rsplit(":", 1)[1]
+            role = tag[0]
+            if not tag[1:].isdigit():
+                continue
+            index = int(tag[1:])
+            row = by_turn.setdefault(
+                index,
+                {"user": "", "voice": "", "started_ns": self._began_ns + start_ms * 1_000_000},
+            )
+            if role == "u":
+                row["user"] = clean
+            elif role == "a":
+                row["voice"] = clean
+        return tuple(
+            SimpleNamespace(
+                user=row["user"],
+                voice=row["voice"],
+                started_ns=row["started_ns"],
+                ended_ns=0,
+            )
+            for _idx, row in sorted(by_turn.items())
+            if row["user"] or row["voice"]
+        )
+
     def _ms(self, at_ns: int) -> int | None:
         return max(0, (at_ns - self._began_ns) // 1_000_000) if at_ns else None
 

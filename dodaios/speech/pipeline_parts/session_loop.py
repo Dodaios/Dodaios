@@ -195,26 +195,9 @@ class SessionLoopMixin(_HostBase):
                 self._active_realtime_provider = ""
                 self._active_realtime_model = ""
                 self._voice_engine_transitioning = False
-                # PTT is one-shot per hold — disarm before the next session so a
-                # stale flag can never reroute a later wake-word session into
-                # the raw-recording path.
-                # Hanging up ends a coding-agent brief that is still being
-                # written, the same way it does on the realtime engine (see
-                # ``RealtimeVoiceSession._abandon_spoken_workspace_briefs``):
-                # composing takes 10-30 s, and a pane typed into after the user
-                # stopped waiting is work they no longer asked for. Idempotent —
-                # a realtime call that already dropped its briefs leaves none
-                # here. Skipped on an engine reconnect: that session re-arms and
-                # the order the user gave is still live.
-                if not reopen_after_engine_change:
-                    try:
-                        from dodaios.agentic_ide.fanout import cancel_spoken_deliveries
-
-                        cancel_spoken_deliveries(
-                            reason=f"the call ended ({hangup_reason or 'unknown'})"
-                        )
-                    except Exception:  # noqa: BLE001 — teardown must never crash
-                        _pl.log.debug("Workspace brief teardown failed", exc_info=True)
+                # Spoken workspace briefs still being composed when the user
+                # hangs up are intentionally left running so they finish and
+                # hand off to the Dodaios chat via ParkedWorkBoard.
                 # Whatever was spoken after the last utterance (the goodbye, a
                 # late announcement) is settled BEFORE the session closes, or
                 # the recorder has no open session to file it under.
