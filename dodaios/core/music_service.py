@@ -438,7 +438,7 @@ def plan_music_reroute(
             adapted = adapt_music_arguments(
                 user_utterance, source=tool_name, target=target, args=args_dict
             )
-        except Exception as exc:  # noqa: BLE001
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
             log.debug("music arg adapt skipped: %s", exc)
             adapted = args_dict
         return target, dict(adapted)
