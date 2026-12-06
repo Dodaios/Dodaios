@@ -861,18 +861,19 @@ export function Combobox({
                       )}
                       <span className="flex min-w-0 items-center gap-2">
                         {option.icon}
-                        <span className="min-w-0 truncate">{option.label}</span>
-                        {option.badge && (
-                          <span className="shrink-0 rounded-md border border-border-strong px-1.5 text-micro font-medium leading-5 text-muted-foreground">
-                            {option.badge}
-                          </span>
-                        )}
-                        <span className="flex-1" />
-                        {option.hint && (
-                          <span className="shrink-0 truncate text-sm font-normal text-muted-foreground">
-                            {option.hint}
-                          </span>
-                        )}
+                        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="min-w-0 break-words">{option.label}</span>
+                          {option.badge && (
+                            <span className="shrink-0 rounded-md border border-border-strong px-1.5 text-micro font-medium leading-5 text-muted-foreground">
+                              {option.badge}
+                            </span>
+                          )}
+                          {option.hint && (
+                            <span className="ml-auto max-w-full truncate text-sm font-normal text-muted-foreground">
+                              {option.hint}
+                            </span>
+                          )}
+                        </span>
                         {movable && (
                           <span title={reorderLabel} className="-mr-1 inline-flex shrink-0 cursor-grab">
                             <GripVertical
