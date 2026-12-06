@@ -570,7 +570,7 @@
   "dangerous": false,
   "worker_allowed": false,
   "ui_section": "designs",
-  "description_sha256": "2d2aeae8742de78ba06395586b995ef6a62b53755c1890533e3ab21972e49844",
+  "description_sha256": "eef22fc94b243827d84af270d859a4cb69f227e2ef3ababe6a181b8236a6a823",
   "params_sha256": "6e3233b7a196daabc7a38d22ae3278f15d1133188adf2cab4cc3bbd4c72905d6",
   "voice_aliases": {
    "de": "555189fb73280b637bae8da41067a40c6b3ee2bb3487975d89042402dcb6bcf3",

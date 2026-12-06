@@ -12499,6 +12499,10 @@
       "paper": {
         "name": "Papel",
         "description": "Papel crema cálido con tinta marrón, sin animación."
+      },
+      "winter": {
+        "name": "Invierno",
+        "description": "Azul ártico helado y nieve fresca con copos que caen despacio."
       }
     }
   },
