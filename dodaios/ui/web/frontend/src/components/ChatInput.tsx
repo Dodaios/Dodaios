@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
 import { DictationButton } from "@/components/agentchat/DictationButton";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 
 // Safety net: if the brain doesn't respond within 60s (no reply, no error event),
 // we revert the indicator. A backend hang must not leave the UI stuck in the
@@ -100,16 +101,18 @@ export function ChatInput() {
   return (
     <div
       data-testid="chat-composer"
+      data-winter-composer="true"
       className={cn(
         // The composer is an object: card fill, the strong rim, one radius.
         // `dark:border-transparent` used to erase that rim in the theme the
         // app opens in, which left the box with no outline and no focus state
         // at all on near-black. The ring is the focus device everywhere else
         // in the system, so it is the focus device here.
-        "flex flex-col gap-row rounded-lg border border-border-strong bg-card p-3",
+        "relative flex flex-col gap-row rounded-lg border border-border-strong bg-card p-3",
         "transition-[box-shadow] focus-within:ring-2 focus-within:ring-border-strong",
       )}
     >
+      <WinterComposerHat />
       <textarea
         // Marks the composer as the app's fallback dictation sink. The
         // delivery path needs to know whether it is on screen at all before
