@@ -65,6 +65,7 @@ class ReferencedImage:
 def scope_for(config: dict | None = None, trace_id: object = "") -> str:
     """Trusted conversation identity, never a model-supplied argument."""
     from dodaios.core.protocols import current_chat_turn
+    from dodaios.core.voice_tool_context import voice_tool_session
 
     turn = current_chat_turn.get()
     if turn is not None:
@@ -72,6 +73,8 @@ def scope_for(config: dict | None = None, trace_id: object = "") -> str:
     config = config or {}
     if config.get("live_session_id"):
         return "live:" + str(config["live_session_id"])
+    if call_id := voice_tool_session.get():
+        return "live:" + call_id
     if config.get("approval_ref", "").startswith("agent-chat:"):
         return "chat:" + config["approval_ref"].removeprefix("agent-chat:")
     return str(
