@@ -27,10 +27,12 @@ are missing.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
 from typing import Any, cast
+from urllib.parse import parse_qsl
 
 import anyio
 from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
@@ -55,6 +57,7 @@ from dodaios.telephony.security import (
     normalize_caller,
     public_url_for,
     public_wss_url,
+    signature_algorithm_from_header,
     validate_twilio_signature,
 )
 from dodaios.telephony.status import CallRecord, TelephonyManager
@@ -672,6 +675,37 @@ async def post_outbound(request: Request, body: OutboundCall) -> JSONResponse:
 # ---------------------------------------------------------------------------
 
 
+async def _parse_voice_payload(request: Request) -> tuple[dict[str, str], Any, list[str], str]:
+    """Parse Twilio's POST payload while preserving multi-value or JSON body semantics."""
+    content_type = (request.headers.get("content-type", "") or "").split(";", 1)[0].strip().lower()
+    if "bodySHA256" in request.query_params and content_type == "application/json":
+        raw_text = (await request.body()).decode("utf-8", errors="replace")
+        params: dict[str, str] = {}
+        try:
+            loaded = json.loads(raw_text) if raw_text else {}
+            if isinstance(loaded, dict):
+                params = {str(k): str(v) for k, v in loaded.items()}
+        except ValueError:
+            params = {}
+        return params, raw_text, sorted(params.keys()), content_type
+
+    pairs: list[tuple[str, str]]
+    if content_type == "application/x-www-form-urlencoded":
+        raw_body = await request.body()
+        pairs = (
+            parse_qsl(raw_body.decode("utf-8", errors="replace"), keep_blank_values=True)
+            if raw_body
+            else []
+        )
+    else:
+        form = await request.form()
+        items = form.multi_items() if hasattr(form, "multi_items") else form.items()
+        pairs = [(str(k), str(v)) for k, v in items]
+
+    params = {k: v for k, v in pairs}
+    return params, pairs, sorted({k for k, _ in pairs}), content_type
+
+
 @router.post("/voice")
 async def post_voice(request: Request) -> Response:
     """Twilio Voice webhook: validate signature, return <Connect><Stream> TwiML."""
@@ -684,21 +718,23 @@ async def post_voice(request: Request) -> Response:
             media_type="text/xml",
         )
 
-    public_base_url = getattr(twilio, "public_base_url", "") or ""
+    public_base_url = (getattr(twilio, "public_base_url", "") or "").strip()
     if not public_base_url:
         return Response(
             content=build_reject_twiml("Telephony is not configured."),
             media_type="text/xml",
         )
 
-    form = await request.form()
-    params = {k: str(v) for k, v in form.items()}
+    params, signature_params, param_keys, content_type = await _parse_voice_payload(request)
 
     # Signature validation against the PUBLIC url (AD-T9). Skipped only when an
     # explicit test override flag is set on app.state (integration tests).
     skip_check = bool(getattr(request.app.state, "telephony_skip_signature", False))
     if not skip_check:
-        signature = request.headers.get("X-Twilio-Signature", "")
+        token = _auth_token()
+        signature = (request.headers.get("X-Twilio-Signature", "") or "").strip()
+        sig_settings = request.headers.get("X-Twilio-Webhooks-Signature-Settings", "") or ""
+        algorithm = signature_algorithm_from_header(sig_settings)
         public_voice_url = public_url_for(public_base_url, "/api/telephony/voice")
         # Outbound calls (Chunk C) reach this webhook with an ``?opening=…`` query
         # string; Twilio signs over the full URL incl. query. Inbound requests
@@ -706,13 +742,31 @@ async def post_voice(request: Request) -> Response:
         if request.url.query:
             public_voice_url = f"{public_voice_url}?{request.url.query}"
         valid = validate_twilio_signature(
-            auth_token=_auth_token(),
+            auth_token=token,
             signature=signature,
             url=public_voice_url,
-            params=params,
+            params=signature_params,
+            algorithm=algorithm,
         )
         if not valid:
-            log.warning("telephony: rejected /voice with invalid signature")
+            log.warning(
+                "telephony: rejected /voice with invalid signature "
+                "(public_voice_url=%r, query=%r, sig_present=%s, sig_len=%d, "
+                "sig_settings_present=%s, algorithm=%r, content_type=%r, "
+                "param_keys=%s, auth_token_set=%s, host=%r, xf_host=%r, xf_proto=%r)",
+                public_voice_url,
+                request.url.query,
+                bool(signature),
+                len(signature),
+                bool(sig_settings),
+                algorithm or "HMAC_SHA1",
+                content_type,
+                param_keys,
+                bool(token),
+                request.headers.get("host", ""),
+                request.headers.get("x-forwarded-host", ""),
+                request.headers.get("x-forwarded-proto", ""),
+            )
             return Response(content=build_reject_twiml(), media_type="text/xml", status_code=403)
 
     call_sid = params.get("CallSid", "")

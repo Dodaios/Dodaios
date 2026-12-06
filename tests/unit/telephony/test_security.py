@@ -11,6 +11,7 @@ from dodaios.telephony.security import (
     generate_call_secret,
     public_url_for,
     public_wss_url,
+    signature_algorithm_from_header,
     validate_twilio_signature,
 )
 
@@ -149,4 +150,70 @@ def test_validate_signature_preserves_security_invariants_with_query():
         signature=sig_bad,
         url=f"{base}?opening=bad%ZZ",
         params=params,
+    )
+
+
+def test_validate_signature_normalises_host_case_and_whitespace():
+    token = "abcdef1234567890"
+    params = {"CallSid": "CA1", "From": "+4930"}
+    sig = RequestValidator(token).compute_signature(
+        "https://jarvis.example.com/api/telephony/voice",
+        params,
+    )
+    assert validate_twilio_signature(
+        auth_token=token,
+        signature=f"  {sig}  ",
+        url="  https://Jarvis.Example.COM/api/telephony/voice  ",
+        params=params,
+    )
+
+
+def test_validate_signature_preserves_multi_valued_form_params():
+    class _MultiDict(dict):
+        def __init__(self, items):
+            super().__init__()
+            self._items = items
+            self._lists = {}
+            for k, v in items:
+                self._lists.setdefault(k, []).append(v)
+                self[k] = v
+
+        def getlist(self, k):
+            return self._lists[k]
+
+    token = "abcdef1234567890"
+    url = "https://jarvis.example.com/api/telephony/voice"
+    pairs = [("CallSid", "CA1"), ("Tag", "alpha"), ("Tag", "beta")]
+    sig = RequestValidator(token).compute_signature(url, _MultiDict(pairs))
+
+    assert validate_twilio_signature(auth_token=token, signature=sig, url=url, params=pairs)
+    # Tampering one of the repeated values must fail.
+    assert not validate_twilio_signature(
+        auth_token=token,
+        signature=sig,
+        url=url,
+        params=[("CallSid", "CA1"), ("Tag", "alpha"), ("Tag", "gamma")],
+    )
+
+
+def test_validate_signature_supports_algorithm_header_and_json_body_sha256():
+    import hashlib
+
+    token = "abcdef1234567890"
+    assert signature_algorithm_from_header(None) is None
+    assert (
+        signature_algorithm_from_header("key=webhooks_sharedkey_1,algorithm=HMAC_SHA256")
+        == "HMAC_SHA256"
+    )
+
+    body = '{"CallSid":"CA1"}'
+    body_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    url = f"https://jarvis.example.com/api/telephony/voice?bodySHA256={body_hash}"
+    sig = RequestValidator(token).compute_signature(url, {}, algorithm="HMAC_SHA256")
+    assert validate_twilio_signature(
+        auth_token=token,
+        signature=sig,
+        url=url,
+        params=body,
+        algorithm="HMAC_SHA256",
     )
