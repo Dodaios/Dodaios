@@ -11005,6 +11005,8 @@
     },
     "hint_context_handover": "context handover",
     "hint_turn_running": "working",
+    "cloud_managed_model": "{{cloud}} default",
+    "hint_cloud_managed_model": "Managed by {{cloud}} — switch to Local to pick a model",
     "handover": {
       "menu_item": "Hand over context…",
       "dialog_title": "Hand over context",
