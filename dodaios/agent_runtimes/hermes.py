@@ -522,10 +522,17 @@ class HermesRuntime:
             # process environment (see _stop_profile_gateway).
             "gateway": {"standalone": True},
         }
-        if turn.effort in _HERMES_EFFORTS:
+        hermes_effort = (
+            "max"
+            if turn.effort == "ultra"
+            else "xhigh"
+            if turn.effort == "ultracode"
+            else turn.effort
+        )
+        if hermes_effort in _HERMES_EFFORTS:
             # Hermes' ACP sessions resolve this per model (agent.reasoning_effort;
             # "none" disables reasoning). No level = the model's own default.
-            config["agent"]["reasoning_effort"] = turn.effort
+            config["agent"]["reasoning_effort"] = hermes_effort
         config_version = versions.pin(NAME).config_version
         if config_version is not None:
             # Without it Hermes reads the file as pre-version-12 and refuses to

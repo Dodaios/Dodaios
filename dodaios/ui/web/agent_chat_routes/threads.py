@@ -450,6 +450,17 @@ def _session_updated_payload(session: Any, fields: dict[str, Any]) -> dict[str, 
     return changed
 
 
+def _reset_acp_vendor_on_model_change(
+    runner: str, current: Any, fields: dict[str, Any]
+) -> None:
+    """Clear vendor_session when an ACP runtime's model changes mid-thread."""
+    if "model" in fields and fields["model"] != current.model:
+        from dodaios.agent_chat.runner_acp import supports_runner as supports_acp_runner
+
+        if supports_acp_runner(runner):
+            fields["vendor_session"] = ""
+
+
 @router.patch("/sessions/{session_id}")
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
@@ -489,6 +500,7 @@ async def patch_session(
         account_id=effective_account,
         runtime=str(getattr(current, "runtime", "") or ""),
     )
+    _reset_acp_vendor_on_model_change(runner, current, fields)
     _apply_computer_patch(svc, session_id, current, body.computer_id, runner, fields)
     ladder = ladder_key(current.surface, runner)
     if body.permission_mode is not None:

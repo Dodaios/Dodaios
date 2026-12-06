@@ -84,6 +84,8 @@ class CloudCapability:
     portal_url: str = ""
     supports_apply: bool = False
     supports_diff: bool = False
+    supports_model: bool = True
+    supports_effort: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -110,7 +112,12 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         portal_url="https://claude.ai/code",
         supports_apply=True,
         supports_diff=False,
+        supports_model=True,
+        supports_effort=True,
     ),
+    # Neither ``codex cloud exec`` nor the WHAM ``/backend-api/wham/tasks`` API
+    # accepts per-task model or reasoning-effort selection; Codex Cloud always
+    # runs the server-configured default model (reported in ``model_version``).
     "codex-cli": CloudCapability(
         label="Codex Cloud",
         mode="task",
@@ -119,6 +126,8 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         portal_url="https://chatgpt.com/codex",
         supports_apply=True,
         supports_diff=True,
+        supports_model=False,
+        supports_effort=False,
     ),
     "devin-cli": CloudCapability(
         label="Devin Cloud",
@@ -128,6 +137,8 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         portal_url="https://app.devin.ai",
         supports_apply=False,
         supports_diff=False,
+        supports_model=True,
+        supports_effort=False,
     ),
 }
 
