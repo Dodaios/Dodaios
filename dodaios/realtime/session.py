@@ -3917,47 +3917,35 @@ class RealtimeVoiceSession(
             close_clean=not (self._close_timed_out or self._failed.is_set()),
         )
 
-    def _abandon_spoken_workspace_briefs(self, reason: str) -> None:
-        """Drop every coding-agent brief still being written for this call.
+    def _retain_unfinished_delegates(
+        self,
+        turn_id: str,
+        state: _DelegateTurnState | None,
+        unfinished: tuple[asyncio.Task[None], ...],
+    ) -> None:
+        request = str(getattr(state, "user_text", "") or "")
+        state_lang = str(getattr(state, "language", "") or self._language)
+        from dodaios.core.voice_handoff import InflightVoiceWork, track_inflight_work
 
-        The one exception to the retention rule below, and the maintainer's
-        decision of 2026-08-13: hanging up ends the ORDER for a workspace pane,
-        not just the conversation. Live that day — hangup at 11:19:43, the brief
-        landed in T5 at 11:20:03 — the user had stopped waiting twenty seconds
-        before a pane they were watching started working on something they no
-        longer expected, and a second announcement about it was spoken into an
-        idle room.
-
-        Safe precisely for THIS kind of work and no other: the PTY write is the
-        last step of a fan-out, so an abandoned brief leaves no text in the
-        input box, no receipt and no half-run agent — unlike a mail that was
-        already sent or a mission that already spawned, which is why everything
-        else is still transferred to process scope instead.
-
-        Nothing is spoken about it: ``_run_delegate`` re-raises the
-        cancellation, so the turn publishes no result at all. The abandoned
-        panes are named in the log by the fan-out itself.
-        """
-        try:
-            from dodaios.agentic_ide.fanout import cancel_spoken_deliveries
-
-            stopped = cancel_spoken_deliveries(
-                reason=f"the call ended ({reason or 'unknown'})"
-            )
-        except Exception:  # noqa: BLE001 - optional surface, never break teardown
-            log.debug(
-                "realtime[%s] could not abandon workspace briefs",
+        for idx, task in enumerate(unfinished):
+            self._retain_detached_delegate_task(turn_id, task)
+            track_inflight_work(
                 self.session_id,
-                exc_info=True,
+                InflightVoiceWork(
+                    work_id=f"rt:{self.session_id}:{turn_id}:{idx}",
+                    tool="realtime_delegate",
+                    request_text=request,
+                    language=state_lang,
+                    future=task,
+                    requires_followup=False,
+                ),
             )
-            return
-        if stopped:
-            log.info(
-                "realtime[%s] hangup abandoned %d coding-agent brief(s) that "
-                "were still being written",
-                self.session_id,
-                stopped,
-            )
+        log.info(
+            "realtime[%s] session ended while a delegated action was "
+            "still running; retaining it for exactly-once delivery: %s",
+            self.session_id,
+            safe_preview(request, max_chars=200) or "<unknown request>",
+        )
 
     async def end(self, *, reason: str = "") -> None:
         if self._ended:
@@ -3981,7 +3969,6 @@ class RealtimeVoiceSession(
         if self._end_call_timer is not None and not self._end_call_timer.done():
             self._end_call_timer.cancel()
         self._end_call_timer = None
-        self._abandon_spoken_workspace_briefs(reason)
         if self._delegate_tasks:
             await asyncio.wait(
                 tuple(self._delegate_tasks),
@@ -3997,21 +3984,7 @@ class RealtimeVoiceSession(
             unfinished = tuple(task for task in tasks if not task.done())
             if not unfinished:
                 continue
-            # A socket lifetime is not an action lifetime.  Once dispatch has
-            # started, cancelling it on hangup can leave an external side
-            # effect complete while erasing its only result (and a retry can
-            # then execute that effect twice). Transfer ownership to process
-            # scope; the task publishes one completion announcement when it
-            # finishes and never re-dispatches the action.
-            for task in unfinished:
-                self._retain_detached_delegate_task(turn_id, task)
-            request = str(getattr(state, "user_text", "") or "")
-            log.info(
-                "realtime[%s] session ended while a delegated action was "
-                "still running; retaining it for exactly-once delivery: %s",
-                self.session_id,
-                safe_preview(request, max_chars=200) or "<unknown request>",
-            )
+            self._retain_unfinished_delegates(turn_id, state, unfinished)
         self._delegate_tasks.clear()
         self._delegate_tasks_by_turn.clear()
         if (

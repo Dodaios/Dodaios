@@ -658,6 +658,10 @@ class ChatThreads:
         register_delegated_work(
             DelegatedWork(key=key, name=name, probe=jobs.probe_for(job_id) or probe)
         )
+        if tracked is not None and tracked.voice_call_id and tracked.request_id:
+            from dodaios.core.voice_handoff import link_request_id
+
+            link_request_id(tracked.voice_call_id, tracked.request_id, key)
         return job_id
 
     @staticmethod
