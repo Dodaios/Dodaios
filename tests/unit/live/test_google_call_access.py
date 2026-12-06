@@ -1709,7 +1709,8 @@ async def test_desktop_agent_start_with_status_aside_and_replayed_create(tmp_pat
     status = '[11:00:02] user: "Did you start the agent yet?"'
     note.write_text(_hook_note(tool, _briefing(*lines, status)), encoding="utf-8")
     first = await tools.invoke(tool, args)
-    assert first["success"]
+    assert not first["success"]  # The fake returns no creation or delivery receipt.
+    assert first["message"]
     assert await tools.invoke(tool, args) == first
     assert bridge.executed == [(tool, args, order)]
     note.write_text(_hook_note(tool, _briefing(*lines, '[11:00:02] user: "Cancel that."',

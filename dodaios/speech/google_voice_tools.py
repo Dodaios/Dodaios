@@ -410,7 +410,7 @@ class GoogleVoiceTools:
             return {"success": False, "error": "This tool is unavailable in this call."}
         briefing = self._client_briefing(name)
         if name == "workspace-orchestrate" and arguments.get("action") == "create":
-            from dodaios.speech.google_call_launch import launch_from_turns
+            from dodaios.live.client_launch import launch_from_turns
 
             launch = launch_from_turns(_spoken_turns(briefing))
             if launch:
@@ -432,6 +432,12 @@ class GoogleVoiceTools:
             _, result = await self.bridge.execute_client_tool(
                 name, arguments, client_prompt=words[:16000],
             )
+        if name == "workspace-orchestrate" and arguments.get("action") == "create":
+            from dodaios.live.launch_order import LaunchOrder
+
+            reply = LaunchOrder("", words, receipt=result).required_reply(self.language)
+            if reply:
+                result = {**result, "success": False, "message": reply}
         if result.get("success"):
             self.used.append((time.time_ns(), name))
         return result

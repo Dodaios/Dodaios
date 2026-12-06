@@ -87,5 +87,6 @@ def test_recognizes_a_disfluent_second_part_of_an_explicit_order():
 
 
 def test_polite_order_with_a_spoken_model_name():
-    assert requests_launch("Ich möchte bitte kurz, dass du einen Meadow Neon Agent startest.")  # i18n-allow
+    order = "Ich möchte bitte kurz, dass du einen Meadow Neon Agent startest."  # i18n-allow
+    assert requests_launch(order)
     assert not requests_launch("Erklär mir, wie du einen Meadow Neon Agent startest.")  # i18n-allow

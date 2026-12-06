@@ -14,7 +14,7 @@ from dodaios.agentic_ide.dispatch_intent import is_coding_agent_inspection
 _PREFACE = (
     r"^[¿¡]?(?:(?:please|actually|instead|now|hey|okay|ok|bitte|jetzt|por favor)[,\s]+)*"
     r"(?:(?:(?:can|could|would|will) you|i(?:'d| would) like you to|i want you to|"
-    r"(?:kannst|könntest|würdest) du|ich möchte(?: bitte)?(?: kurz)?,? dass du|"  # i18n-allow: spoken requests
+    r"(?:kannst|könntest|würdest) du|ich möchte(?: bitte)?(?: kurz)?,? dass du|"  # i18n-allow
     r"puedes|podrías|podes|poderias|poderia)[,\s]+)?"
     r"(?:(?:please|bitte|mal|por favor|mir)[,\s]+)*"
 )
