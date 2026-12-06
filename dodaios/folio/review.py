@@ -58,6 +58,16 @@ async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -
     """The run reached its end: ``merged`` or ``closed``."""
     store = deps.store
     proposal = store.proposal(run.proposal)
+    if (
+        state == "merged"
+        and proposal
+        and proposal.dedupe.startswith("investigation:")
+        and run.data.get("host") == "local"
+    ):
+        folder = str(run.data.get("folder") or "")
+        base = str(run.data.get("base") or "")
+        landed = await asyncio.to_thread(gitcmd.out, ["rev-parse", f"refs/heads/{base}"], folder)
+        store.save_run(run, merged_revision=landed)
     store.save_run(run, state=state, stage="done", corrected=corrected)
     if state == "merged":
         store.promote_checks(run.id)

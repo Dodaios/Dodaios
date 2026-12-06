@@ -5,7 +5,22 @@
     "subscription": "Beim normalen Dodaios-Anruf übernimmt der offizielle Google-Client die Sprache und nutzt deine freigegebenen Dodaios-Werkzeuge.",
     "entitlement": "Dein persönliches Google-Abo wird vor dem Öffnen des Mikrofons geprüft. Zusatzcredits sind ausgeschaltet.",
     "load_error": "Der gespeicherte Zugang konnte nicht geladen werden. Öffne diese Seite erneut, sobald das Backend bereit ist.",
-    "save_error": "Der Gemini-Live-Zugang konnte nicht gespeichert werden."
+    "save_error": "Der Gemini-Live-Zugang konnte nicht gespeichert werden.",
+    "options_load_error": "Die Anruf-Optionen konnten nicht geladen werden.",
+    "options_save_error": "Die Anruf-Optionen konnten nicht gespeichert werden.",
+    "voice_default": "Standard von Google",
+    "interruptions": "Unterbrechen",
+    "interruptions_hint": "Sprich in die Antwort hinein, um sie zu unterbrechen. Nutze Kopfhörer, sonst hört der Assistent sich selbst.",
+    "speed": "Sprechtempo",
+    "speed_normal": "Normal",
+    "live_model": "Live-Modell",
+    "live_model_fixed": "Von Google festgelegt",
+    "live_model_hint": "Bei Anrufen über dein Abo wählt der Google-Client das Sprachmodell. Mit einem API-Schlüssel wählst du es selbst.",
+    "thinking_fastest": "Schnellstes (empfohlen)",
+    "thinking_hint": "Antworten, die ein Werkzeug brauchen, kommen von diesem Modell. Ein schnelleres hält die Pause kurz.",
+    "instructions_none": "Keine",
+    "instructions_label": "Deine Regeln für Anrufe über das Abo",
+    "models_failed": "Die Modellliste konnte nicht vom Google-Client geladen werden. Deine gespeicherte Auswahl gilt weiter."
   },
   "antigravity_voice": {
     "title": "Google-Konto",
@@ -367,7 +382,7 @@
     "pets": "Meine Pets",
     "self_build": "Für dich gebaut",
     "self_improvement": "Selbstverbesserung",
-    "folio": "Folio",
+    "folio": "Ideen & Umsetzung",
     "factory": "Fabrik",
     "notifications": "Benachrichtigungen",
     "phone": "Telefon"
@@ -401,6 +416,7 @@
     "character_empty": "SOUL.md beschreibt noch keinen Charakter.",
     "character_missing": "SOUL.md wurde noch nicht angelegt. Sie entsteht beim ersten Start.",
     "memory_title": "Gedächtnis",
+    "open_memory_vault": "Komplettes Memory öffnen",
     "tab_memory": "Gemerkt",
     "tab_user": "Über dich",
     "tab_self": "Über sich",
@@ -3699,7 +3715,12 @@
       "orb": "Sprach-Orb (Standard)",
       "by": "von {author}",
       "saved": "Look gewechselt.",
-      "failed": "Dieser Look ist nicht gestartet, deshalb ist der Sprach-Orb zu sehen."
+      "failed": "Dieser Look ist nicht gestartet, deshalb ist der Sprach-Orb zu sehen.",
+      "customize": "Look anpassen",
+      "reset_defaults": "Standard wiederherstellen",
+      "reset_size": "Größe zurücksetzen",
+      "reset_placement": "Position und Größe zurücksetzen",
+      "drag_resize_hint": "Ziehen zum Verschieben, Mausrad für Größe"
     },
     "node_live": {
       "title": "Nodes beim Entstehen",
@@ -7970,6 +7991,15 @@
       "more_hidden_one": "{count} weiterer",
       "more_hidden_other": "{count} weitere",
       "took": "Dauerte {duration}"
+    },
+    "context_handover": {
+      "switched": "Kontext übergeben · {from} → {to}",
+      "fresh": "Frische Kontext-Übergabe · {to}",
+      "resume_lost": "Vorherige Sitzung nicht mehr verfügbar · Kontext übergeben an {to}",
+      "turn_one": "1 Runde",
+      "turns_many": "{count} Runden",
+      "turns_partial": "{included} von {total} Runden",
+      "tokens": "~{tokens} Token"
     }
   },
   "work_trace": {
@@ -8366,6 +8396,26 @@
       "unreachable_hint": "Prüfe die Adresse oder ob der Server läuft.",
       "searched": "Die Suche nach „{query}“ ist in deinem Browser geöffnet.",
       "search_again": "Nochmal öffnen",
+      "new_tab": "Neuer Tab",
+      "close_tab": "Tab schließen",
+      "stop": "Laden abbrechen",
+      "find": "Auf Seite suchen",
+      "find_placeholder": "Auf Seite suchen…",
+      "find_prev": "Vorheriger Treffer",
+      "find_next": "Nächster Treffer",
+      "devtools": "Entwicklertools",
+      "zoom_reset": "Zoom zurücksetzen",
+      "untitled_tab": "Neuer Tab",
+      "upgrade": {
+        "available_title": "Nativer Chromium-Browser verfügbar",
+        "available_hint": "Volle Monitorauflösung, Textmarkierung, Tabs und ohne Stream-Verzögerung.",
+        "enable": "Aktivieren",
+        "installing": "Nativer Chromium-Browser wird installiert…",
+        "ready_title": "Nativer Chromium-Browser bereit",
+        "ready_hint": "Starte Dodaios neu, um zum nativen Chromium-Fenster zu wechseln.",
+        "restart_now": "Neu starten & wechseln",
+        "dismiss": "Ausblenden"
+      },
       "native": {
         "opening": "{browser} wird geöffnet…",
         "opening_hint": "Hier öffnet sich dein eigener Browser, angemeldet mit dem gewählten Profil.",
@@ -10664,6 +10714,14 @@
       "restore": "Seitenleiste einblenden",
       "close": "Thread schließen (kommt ins Archiv)"
     },
+    "export": {
+      "markdown": "Als Markdown exportieren",
+      "failed": "{thread} konnte nicht exportiert werden. Es wurde nichts gespeichert; versuch es noch einmal.",
+      "you": "Du",
+      "agent": "Agent",
+      "attached": "Angehängt: {files}",
+      "file_fallback": "unterhaltung"
+    },
     "agent_link": {
       "open": "{thread} ({agent}) in der Agentic IDE öffnen",
       "agent": "Coding-Agent"
@@ -10784,6 +10842,10 @@
     "cloud_copy_teleport": "Teleport kopieren",
     "cloud_teleport_copied": "Teleport-Befehl kopiert",
     "cloud_open_web": "Öffnen",
+    "cloud_repo_select": "GitHub-Repository wählen",
+    "cloud_repo_search": "GitHub-Repositories durchsuchen",
+    "cloud_repos_heading": "GitHub-Repositories",
+    "cloud_branch_heading": "Branch",
     "machine_computers": "Computer",
     "machine_offline": "nicht erreichbar",
     "connect_computer": "Computer verbinden",
@@ -10892,6 +10954,18 @@
     "drop_mention": "Hier loslassen, um diesen Agent in deiner Nachricht zu nennen",
     "drop_replace": "Loslassen, um diesen Thread zu ersetzen",
     "close_column": "{target} schließen",
+    "overview": {
+      "label": "Übersicht",
+      "aria": "Übersicht dieses Threads",
+      "show": "Übersicht anzeigen",
+      "hide": "Übersicht ausblenden",
+      "open_tab": "{tab} in der Seitenleiste öffnen",
+      "edited_files": "Bearbeitete Dateien",
+      "show_todos": "Aufgabenliste anzeigen",
+      "background_tasks": "Hintergrundaufgaben",
+      "links": "Links",
+      "open_agent": "Unterhaltung dieses Agenten öffnen"
+    },
     "plan_usage": {
       "heading": "Abo-Verbrauch",
       "session": "Sitzung",
@@ -10928,6 +11002,36 @@
       "show_in_grid": "Im Grid anzeigen",
       "close": "Zurück zum Chat (der Agent läuft weiter)",
       "gone": "Dieser Terminal-Agent wurde geschlossen."
+    },
+    "hint_context_handover": "Kontext-Übergabe",
+    "hint_turn_running": "arbeitet",
+    "cloud_managed_model": "{{cloud}} Standard",
+    "hint_cloud_managed_model": "Von {{cloud}} verwaltet — wechsle auf Lokal, um ein Modell zu wählen",
+    "handover": {
+      "menu_item": "Kontext übergeben…",
+      "dialog_title": "Kontext übergeben",
+      "dialog_description": "Übergib den Gesprächsverlauf dieses Threads an einen anderen Coding-Agenten, ein anderes Modell oder eine frische Sitzung.",
+      "target_label": "Ziel-Agent & Modell",
+      "where_label": "Wo fortfahren",
+      "mode_in_place": "Dieser Thread",
+      "mode_in_place_hint": "Diesen Thread wechseln und Kontext mit der nächsten Nachricht übergeben.",
+      "mode_new_thread": "Neuer Thread",
+      "mode_new_thread_hint": "Diesen Thread behalten und einen neuen mit dessen Kontext öffnen.",
+      "new_worktree": "In neuem Git-Worktree starten",
+      "new_title": "{thread} (Übergabe)",
+      "prompt_label": "Nächste Anweisung (optional)",
+      "prompt_placeholder": "Sag dem neuen Agenten, womit er weitermachen soll, oder lass das Feld leer…",
+      "action_prepare": "Vorbereiten",
+      "action_continue": "Übergeben & weiter",
+      "action_send": "Übergeben & senden",
+      "banner_switch": "Kontext-Übergabe: {from} → {to}",
+      "banner_fresh": "Frische Kontext-Übergabe → {to}",
+      "banner_hint": "Deine nächste Nachricht übernimmt den Kontext dieses Threads.",
+      "continue_now": "Weiter",
+      "chip_label": "Übergeben",
+      "chip_title": "Kontext dieses Threads an einen anderen Agenten oder ein anderes Modell übergeben",
+      "search_placeholder": "Agent oder Modell suchen…",
+      "no_connected": "Verbinde zuerst einen Coding-Agenten"
     }
   },
   "plan_review": {
@@ -11664,6 +11768,7 @@
     "quiet_hint": "Keine Benachrichtigungen zwischen diesen Zeiten.",
     "quiet_from": "Von",
     "quiet_to": "Bis",
+    "channels_title": "Freigaben im Chat",
     "telegram_title": "Freigaben in Telegram",
     "telegram_hint": "Eine wartende Freigabe erreicht auch deinen Telegram-Chat, mit den Knöpfen Erlauben und Ablehnen.",
     "telegram_not_connected": "Verbinde Telegram unter Plugins, um das zu nutzen.",
@@ -11899,7 +12004,7 @@
     "connect_detail": "Verbinde {service}, damit es weitergeht.",
     "connect_action": "Verbinden",
     "reconnect_title": "{who} ist getrennt",
-    "reconnect_detail": "Die Anmeldung ist abgelaufen. Verbinde neu, um {who} wieder zu nutzen.",
+    "reconnect_detail": "Melde dich erneut an, um {who} wieder zu nutzen.",
     "reconnect_action": "Neu verbinden",
     "plugin_error_title": "{who} meldet ein Problem",
     "plugin_error_detail": "Öffne die Plugins, um zu sehen, was bei {who} los ist.",
@@ -11958,7 +12063,8 @@
       "kept_current": "aktuell gehalten",
       "paused": "pausiert",
       "building": "Wird erstellt …",
-      "failed": "Fehlgeschlagen"
+      "failed": "Fehlgeschlagen",
+      "unfinished": "Unfertig"
     },
     "new": {
       "request": "Erstelle mir einen neuen Node vom Typ {0}: {1}",
@@ -12303,6 +12409,9 @@
     },
     "live": {
       "working": "{author} arbeitet…",
+      "starting": "{author} startet…",
+      "step_progress": "{done}/{total}",
+      "step_next": "{done}/{total} · {next}",
       "card_building": "{name} baut daran…",
       "jump": "Zeigen, wo {agent} gerade arbeitet"
     }

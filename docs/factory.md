@@ -6,23 +6,32 @@ current order is one workpiece on one production line. The person arrives by
 works tram, gets off at a line, follows the piece from machine to machine up
 three levels, and opens the real result at the test bench at the top.
 
-Open it from **Settings → Tools → Factory**, with the quick switcher, or by
-voice ("open the factory"). The Agents board stays as it is.
+The section is marked as a beta: its head carries a BETA badge, and each time
+the section opens a notice says that the controls, the physics and the
+visuals are still being built. The notice closes with one click.
+
+Open it with the Factory button on the rail, from **Settings → Tools →
+Factory**, with the quick switcher, or by voice ("open the factory"). The
+Agents board stays as it is.
 
 ## The walk
 
 | Key | What it does |
 |-----|--------------|
 | Click, then mouse | Look around. Where the shell does not capture the pointer, hold a mouse button and drag. The arrow keys turn the view too. |
-| W A S D, Shift | Walk, run. |
+| W A S D, Shift | Walk, run. Aboard the tram a walking key asks to get off: at once at a stop, else at the next one. |
+| Space | Jump. |
 | V | Switch between first person and third person. |
-| E | The action in front of you: get off the tram, board it, call it, talk to an agent, open the result at the bench. |
+| E | The action in front of you: get off the tram (between stops: at the next stop), board it, call it, talk to an agent, open the result at the bench. |
 | R | Aboard the tram at a stop: ride on. |
 | F | At a casting stand: run the recorded order again from the first machine. |
 | Tab or H | Take out the handheld. Esc puts it away. |
 
-A person can stand only on decks, stairs, the lift and the tram. A step that
-would leave them is turned into a slide along the edge, so nobody falls into
+A person can stand only on decks, stairs, the lift and the tram. A walking
+step that would leave them is turned into a slide along the edge, and a seam
+of up to 0.55 m between two platforms is walked across. A jump can leave the
+footing: the person lands on any deck, stair or lift under them, and one who
+drops 7 m below where they last stood is put back there. So nobody stays in
 the shaft.
 
 The tram waits at a stop while the person is aboard. Each stop serves one
@@ -196,7 +205,7 @@ person's place (`data/memory.ts`); no order restarts.
 | three.js directly, one imperative scene and loop | It is already in the app. A walkable world needs movement, footing and every machine's stroke in one clock; a React scene graph adds cost per part and no gain. |
 | Machines built in code from a small kit of parts (`world/parts.ts`, `world/batch.ts`) | No binary assets, no licences, nothing to load. Every joint, hook and lug reads its measure from `line/geometry.ts`, so contact is exact by construction. All parts of one material are welded into one mesh. |
 | Surfaces painted at start-up from noise (`world/textures.ts`) | One palette across every machine, a few kilobytes of code. |
-| Footing as decks and ramps, no collision meshes (`world/walk.ts`) | A person cannot fall, a railing needs no collider, and the rule is a pure function with tests. |
+| Footing as decks and ramps, no collision meshes (`world/walk.ts`) | A walking step cannot leave the footing, a railing needs no collider, and the rule is a pure function with tests. A jump that misses every deck ends where the person last stood (`world/player.ts`). |
 | A pure choreography between facts and motion (`line/choreo.ts`) | The line between real and staged is one small module that tests can hold. |
 | The order contract in the backend, per thread, incremental | The frontend stays light, every coding agent's tool vocabulary is read in one place, and the rule "only what the log proves" has tests against recorded logs. |
 | Operators are the agents' marks, not humanoid figures | Recognition and the link to the session matter most; the marks already exist and are already checked against their sources. |

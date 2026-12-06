@@ -16,7 +16,6 @@ import { usePaneReviewsStore } from "@/store/paneReviews";
 import { paneTitleFrom, recapsFor, usePaneRecapPoll, usePaneRecapsStore } from "@/store/paneRecaps";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { GitHubIcon } from "../GitHubIcon";
-import { PULL_REQUEST_TONE } from "../pullRequestTone";
 import { gitHubTargetId, peekGitHubReading, threadGitHubTarget, useGitHubReadings, type GitHubTarget } from "../useSessionGitHub";
 import { PULL_REQUEST_LOOK, type ThreadPullRequest } from "../threads/ThreadPullRequests";
 import { isInside, projectIdFor, shortAge, threadOrderMs, threadStatus, threadTitle, threadWorktree, useThreadChatStore } from "../threads/threadModel";
@@ -26,6 +25,7 @@ import { useAgentSearch } from "./useAgentSearch";
 import { dotKindFor, folderAgents, stateKeyFor } from "./agentStatus";
 import {
   BOARD_COLUMNS,
+  BOARD_TONE_TEXT as TONE_TEXT,
   boardFit,
   boardVerdict,
   gitHubSettled,
@@ -35,7 +35,6 @@ import {
   type BoardColumn,
   type BoardFit,
   type BoardItem,
-  type BoardTone,
   type BoardVerdict,
 } from "./agentBoard";
 import type { SimAgent } from "./sim/simLayout";
@@ -138,16 +137,6 @@ function useBoardView(): [BoardView, (view: BoardView) => void] {
   return [view, choose];
 }
 
-/** The status tokens, and the board's own colour for Waiting (light and dark). */
-const TONE_TEXT: Record<BoardTone, string> = {
-  building: "text-accent",
-  waiting: "text-[#bf3989] dark:text-[#f778ba]",
-  needs: "text-warning",
-  ready: "text-success",
-  danger: "text-destructive",
-  merged: PULL_REQUEST_TONE.merged,
-  quiet: "text-muted-foreground",
-};
 const COLUMN_DOT: Record<BoardColumn, string> = {
   building: "bg-accent",
   waiting: "bg-[#bf3989] dark:bg-[#f778ba]",

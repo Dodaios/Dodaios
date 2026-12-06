@@ -121,6 +121,20 @@ def _current(spec: Any, path: str) -> tuple[bool, Any]:
     return True, node
 
 
+def _only_lost_line_breaks(before: Any, after: Any) -> bool:
+    """Whether ``after`` is ``before`` with its line breaks gone and nothing else changed.
+
+    A page hands a field's text back as it is drawn. A page written before the
+    field kept its line breaks (or an engine that drops them) returns a whole
+    document as one line when the reader only clicked into it and out again.
+    Saving that would destroy the document's structure, and the person changed
+    nothing, so it is no edit.
+    """
+    if not isinstance(before, str) or not isinstance(after, str):
+        return False
+    return "\n" in before and "\n" not in after and before.split() == after.split()
+
+
 def apply_field(store: NodeStore, node: Node, path: str, value: Any, kind: str = "text") -> Node:
     """Save one value the reader typed into ``node``; returns the node as written.
 
@@ -142,6 +156,8 @@ def apply_field(store: NodeStore, node: Node, path: str, value: Any, kind: str =
         raise NodeError(f"{path!r} holds more than one value; edit its parts.")
     after = _value(value, kind)
     if after == before or (after in ("", None) and before in ("", None)):
+        return node
+    if _only_lost_line_breaks(before, after):
         return node
     return store.update(node.id, changes=[{"op": "set", "path": path, "value": after}])
 

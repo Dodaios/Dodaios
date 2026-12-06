@@ -1,32 +1,39 @@
 """Provider cloud execution contract for coding-agent runners.
 
-Some subscription-backed coding CLIs offer a native cloud or remote execution
+Some subscription-backed coding CLIs offer a native headless cloud execution
 mode included with the user's account:
 
-* ``agy-cli``: ``agy --remote-agent --output-format stream-json`` streams turns
-  live from the user's default remote project (or ``--project <id>``) and
-  resumes conversations natively via ``--conversation``.
-* ``claude-cli``: ``claude -p --output-format json --cloud [session_id]``
-  creates or sends follow-up messages to an async cloud session and returns
-  ``{ok, session_id, url}`` (``--output-format stream-json`` is not supported
-  with ``--cloud``).
-* ``codex-cli``: ``codex cloud exec --env <env_id>`` submits an async cloud
-  task; progress, unified diff and local apply run via ``codex cloud
-  status|diff|apply``.
+* ``claude-cli``: ``claude --cloud "<prompt>"`` creates a cloud session on
+  ``claude.ai/code`` and ``claude -p --output-format json --cloud <session_id>``
+  sends follow-up messages into the same cloud session.
+* ``codex-cli``: the first message creates a task in the repository's cloud
+  environment. Follow-ups use WHAM with the saved task and assistant turn IDs.
+  The CLI can create, inspect and apply tasks, but has no follow-up command.
+* ``devin-cli``: ``devin --cloud -p "<prompt>"`` starts a Devin Cloud session
+  and ``devin --cloud -r <session_id> -p "<prompt>"`` sends follow-ups.
 
-All other CLI runners (``opencode-cli``, ``kimi-cli``, ``grok-cli``,
-``glm-cli``, ``devin-cli``, ``cursor-cli``, ``dsh-cli``, ``custom-cli``) and
-ACP runtimes currently have no subscription cloud chat mode in their CLI and
-report ``None`` here. Routes and UI views gate exclusively on
-:func:`cloud_capability` instead of hardcoding runner names.
+Genuine CLI limits documented here (these runners report ``None``):
+
+* ``agy-cli``: ``agy --remote-agent`` does not support headless print /
+  ``stream-json`` mode yet (as of v1.5.22).
+* ``opencode-cli``, ``kimi-cli``, ``grok-cli``, ``glm-cli``, ``cursor-cli``,
+  ``dsh-cli``, ``custom-cli`` and ACP runtimes (``hermes-cli``,
+  ``openclaw-cli``) have no headless subscription cloud execution flag.
+
+Routes and UI views gate exclusively on :func:`cloud_capability` instead of
+hardcoding runner names.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import subprocess
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -40,7 +47,7 @@ log = logging.getLogger("dodaios.agent_chat.runner_cli.cloud")
 CLOUD_TARGET: Final[str] = "cloud"
 
 #: Prefix for a cloud target carrying an explicit environment or project id
-#: (for example ``cloud:env_abc123`` for Codex Cloud).
+#: (kept for backward compatibility with older stored sessions).
 CLOUD_PREFIX: Final[str] = "cloud:"
 
 #: Maximum length of a cloud environment or project identifier.
@@ -49,8 +56,19 @@ _MAX_ENV_LEN: Final[int] = 160
 #: Allowed characters in a cloud environment or project identifier.
 _ENV_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._:/@-]{1,160}$")
 
-#: Subprocess timeout for read-only cloud metadata queries (``list``).
-_DISCOVERY_TIMEOUT_S: Final[float] = 15.0
+#: Allowed ``owner/repo`` pattern for GitHub repositories in cloud mode.
+_REPO_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$"
+)
+
+#: Subprocess and HTTP timeout for read-only cloud metadata queries.
+_DISCOVERY_TIMEOUT_S: Final[float] = 12.0
+
+_WHAM_BASE: Final[str] = "https://chatgpt.com/backend-api/wham"
+_CAAS_ENVS_URL: Final[str] = (
+    "https://chatgpt.com/api/codex-cloud/v1/environment-configs"
+    "?scope=user&limit=100&omitDraft=true"
+)
 
 CloudMode = Literal["stream", "session", "task"]
 
@@ -66,40 +84,61 @@ class CloudCapability:
     portal_url: str = ""
     supports_apply: bool = False
     supports_diff: bool = False
+    supports_model: bool = True
+    supports_effort: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class CodexEnvResolution:
+    """Outcome of automatically matching a Codex Cloud environment to a repo."""
+
+    env_id: str = ""
+    label: str = ""
+    environments: tuple[dict[str, str], ...] = ()
+    caas_only: bool = False
+
+
 #: Shared capability table across every coding-agent runner. Runners absent
-#: from this map have no CLI cloud chat execution mode.
+#: from this map have no working headless CLI cloud execution mode.
 RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
-    "agy-cli": CloudCapability(
-        label="Antigravity Cloud",
-        mode="stream",
-        requires_env=False,
-        supports_env=True,
-        portal_url="",
-        supports_apply=False,
-        supports_diff=False,
-    ),
     "claude-cli": CloudCapability(
         label="Claude Cloud",
         mode="session",
         requires_env=False,
-        supports_env=True,
+        supports_env=False,
         portal_url="https://claude.ai/code",
         supports_apply=True,
         supports_diff=False,
+        supports_model=True,
+        supports_effort=True,
     ),
+    # Neither ``codex cloud exec`` nor the WHAM ``/backend-api/wham/tasks`` API
+    # accepts per-task model or reasoning-effort selection; Codex Cloud always
+    # runs the server-configured default model (reported in ``model_version``).
     "codex-cli": CloudCapability(
         label="Codex Cloud",
         mode="task",
-        requires_env=True,
-        supports_env=True,
+        requires_env=False,
+        supports_env=False,
         portal_url="https://chatgpt.com/codex",
         supports_apply=True,
         supports_diff=True,
+        supports_model=False,
+        supports_effort=False,
+    ),
+    "devin-cli": CloudCapability(
+        label="Devin Cloud",
+        mode="session",
+        requires_env=False,
+        supports_env=False,
+        portal_url="https://app.devin.ai",
+        supports_apply=False,
+        supports_diff=False,
+        supports_model=True,
+        supports_effort=False,
     ),
 }
 
@@ -126,6 +165,25 @@ def make_cloud_target(env: str = "") -> str:
     if len(cleaned) > _MAX_ENV_LEN or not _ENV_PATTERN.match(cleaned):
         raise ValueError("Invalid cloud environment identifier")
     return f"{CLOUD_PREFIX}{cleaned}"
+
+
+def validate_cloud_repo(value: str | None) -> str:
+    """Validate an optional ``owner/repo`` GitHub slug for cloud execution."""
+    cleaned = (value or "").strip()
+    if not cleaned:
+        return ""
+    if not _REPO_PATTERN.match(cleaned):
+        raise ValueError(f"Invalid GitHub repository: {cleaned!r}")
+    return cleaned
+
+
+def validate_cloud_target(value: str, surface: str, runner: str = "") -> str:
+    """Validate a ``cloud[:env]`` target for ``surface`` and ``runner``."""
+    if surface != "agent":
+        raise ValueError("Only coding threads can run in provider cloud")
+    if runner and not supports_cloud(runner):
+        raise ValueError("This coding agent does not support provider cloud")
+    return make_cloud_target(cloud_env_from_target(value))
 
 
 def cloud_capability(runner: str) -> CloudCapability | None:
@@ -155,6 +213,8 @@ def cloud_session_url(runner: str, vendor_session: str | None) -> str:
         return f"https://claude.ai/code/{sid}"
     if runner == "codex-cli":
         return f"https://chatgpt.com/codex/tasks/{sid}"
+    if runner == "devin-cli":
+        return f"https://app.devin.ai/sessions/{sid}"
     return ""
 
 
@@ -188,8 +248,215 @@ def _parse_codex_environments(payload: Any) -> list[dict[str, str]]:
     return list(seen.values())
 
 
+def _codex_auth_tokens(env: dict[str, str]) -> tuple[str, str]:
+    """Read ``(access_token, account_id)`` from ``$CODEX_HOME/auth.json``."""
+    codex_home = env.get("CODEX_HOME") or os.environ.get("CODEX_HOME") or ""
+    auth_path = (
+        Path(codex_home) / "auth.json" if codex_home else Path.home() / ".codex" / "auth.json"
+    )
+    try:
+        raw = auth_path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except (OSError, ValueError) as exc:
+        log.debug("codex auth.json not readable at %s: %s", auth_path, exc)
+        return "", ""
+    if not isinstance(data, dict):
+        return "", ""
+    tokens = data.get("tokens")
+    if isinstance(tokens, dict):
+        access = str(tokens.get("access_token") or "").strip()
+        account_id = str(tokens.get("account_id") or "").strip()
+        if access:
+            return access, account_id
+    access = str(data.get("access_token") or "").strip()
+    account_id = str(data.get("account_id") or "").strip()
+    return access, account_id
+
+
+def _chatgpt_get_json(url: str, access_token: str, account_id: str) -> Any | None:
+    """Issue a read-only GET to ChatGPT Codex endpoints using Codex OAuth tokens."""
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Accept": "application/json",
+        "User-Agent": "dodaios/codex-cloud",
+    }
+    if account_id:
+        headers["ChatGPT-Account-Id"] = account_id
+    req = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310 — hardcoded https://chatgpt.com URL
+    try:
+        with urllib.request.urlopen(req, timeout=_DISCOVERY_TIMEOUT_S) as resp:  # noqa: S310
+            body = resp.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        log.debug("codex cloud HTTP GET %s failed: %s", url, exc)
+        return None
+    try:
+        return json.loads(body)
+    except ValueError:
+        log.debug("codex cloud HTTP GET %s returned non-JSON", url)
+        return None
+
+
+def _chatgpt_post_json(
+    url: str, access_token: str, account_id: str, payload: dict[str, Any]
+) -> Any | None:
+    """Issue a JSON POST to ChatGPT Codex endpoints using Codex OAuth tokens."""
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "User-Agent": "dodaios/codex-cloud",
+    }
+    if account_id:
+        headers["ChatGPT-Account-Id"] = account_id
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")  # noqa: S310 — hardcoded https://chatgpt.com URL
+    try:
+        with urllib.request.urlopen(req, timeout=_DISCOVERY_TIMEOUT_S) as resp:  # noqa: S310
+            body = resp.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        log.debug("codex cloud HTTP POST %s failed: %s", url, exc)
+        return None
+    try:
+        return json.loads(body)
+    except ValueError:
+        log.debug("codex cloud HTTP POST %s returned non-JSON", url)
+        return None
+
+
+def _github_numeric_repo_id(repo: str) -> int | None:
+    """Resolve the numeric GitHub repository ID for ``owner/repo``."""
+    clean = (repo or "").strip()
+    if "/" not in clean or not _REPO_PATTERN.match(clean):
+        return None
+    owner, name = clean.split("/", 1)
+    url = (
+        f"https://api.github.com/repos/"
+        f"{urllib.parse.quote(owner, safe='')}/{urllib.parse.quote(name, safe='')}"
+    )
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "dodaios/codex-cloud",
+    }
+    try:
+        from dodaios.agentic_ide import github_link
+
+        cred = github_link.credential()
+        if cred and cred.token:
+            headers["Authorization"] = f"Bearer {cred.token}"
+    except (ImportError, OSError) as exc:
+        log.debug("github credential lookup skipped for %s: %s", clean, exc)
+    req = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310 — hardcoded https://api.github.com URL
+    try:
+        with urllib.request.urlopen(req, timeout=_DISCOVERY_TIMEOUT_S) as resp:  # noqa: S310
+            body = resp.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        log.debug("github repo id lookup failed for %s: %s", clean, exc)
+        return None
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        log.debug("github repo id lookup returned non-JSON for %s", clean)
+        return None
+    repo_id = parsed.get("id") if isinstance(parsed, dict) else None
+    return int(repo_id) if isinstance(repo_id, int) and repo_id > 0 else None
+
+
+def provision_codex_wham_environment(
+    repo: str, access_token: str, account_id: str
+) -> dict[str, str] | None:
+    """Create a CLI-compatible Codex Cloud WHAM environment for ``owner/repo``.
+
+    Works around the upstream ``openai/codex#50182`` split where accounts with
+    new Settings -> Codex Cloud (CaaS) environments have an empty legacy WHAM
+    catalog that ``codex cloud exec`` requires.
+    """
+    if not access_token or not repo or "/" not in repo:
+        return None
+    repo_id = _github_numeric_repo_id(repo)
+    if repo_id is None:
+        return None
+    created = _chatgpt_post_json(
+        f"{_WHAM_BASE}/environments",
+        access_token,
+        account_id,
+        {
+            "machine_id": "wham-public/wham-universal",
+            "label": repo,
+            "repos": [f"github-{repo_id}"],
+        },
+    )
+    if not isinstance(created, dict):
+        return None
+    env_id = str(created.get("id") or created.get("environment_id") or "").strip()
+    if not env_id:
+        return None
+    label = str(created.get("label") or repo).strip()
+    log.info("provisioned Codex Cloud WHAM environment %s for %s", env_id, repo)
+    return {"id": env_id, "label": label, "detail": repo}
+
+
+def _extract_repo_hints(row: dict[str, Any]) -> list[str]:
+    """Extract repository slug hints from one WHAM environment object."""
+    hints: list[str] = []
+    for key in ("repo_hints", "repos", "repositories"):
+        val = row.get(key)
+        if not isinstance(val, list):
+            continue
+        for item in val:
+            if isinstance(item, str) and item.strip():
+                hints.append(item.strip())
+            elif isinstance(item, dict):
+                slug = str(
+                    item.get("full_name") or item.get("name") or item.get("repo") or ""
+                ).strip()
+                if slug:
+                    hints.append(slug)
+    return hints
+
+
+def _parse_wham_environments(payload: Any) -> list[dict[str, str]]:
+    """Normalize WHAM ``/environments`` list or dict into ``{id, label, detail, pinned}``."""
+    rows: list[Any]
+    if isinstance(payload, list):
+        rows = payload
+    elif isinstance(payload, dict):
+        inner = payload.get("environments") or payload.get("items") or payload.get("data") or []
+        rows = inner if isinstance(inner, list) else []
+    else:
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        env_id = str(row.get("id") or row.get("environment_id") or "").strip()
+        if not env_id or env_id in seen:
+            continue
+        seen.add(env_id)
+        label = str(row.get("label") or row.get("name") or env_id).strip()
+        detail = ", ".join(_extract_repo_hints(row))
+        entry: dict[str, str] = {"id": env_id, "label": label, "detail": detail}
+        if row.get("is_pinned"):
+            entry["pinned"] = "1"
+        out.append(entry)
+    return out
+
+
+def _env_matches_repo(entry: dict[str, str], repo: str) -> bool:
+    """Whether a discovered environment entry refers to ``owner/repo``."""
+    target = repo.strip().lower()
+    if not target:
+        return False
+    short = target.split("/")[-1]
+    label = (entry.get("label") or "").strip().lower()
+    detail = (entry.get("detail") or "").strip().lower()
+    if target in label or target in detail:
+        return True
+    return label == short
+
+
 def _codex_cloud_environments(cwd: Path | None) -> list[dict[str, str]]:
-    """Ask ``codex cloud list --json`` for known environment ids (best-effort)."""
+    """Ask ``codex cloud list --json`` for known environment ids (best-effort fallback)."""
     from dodaios.agent_chat import runner_cli as _rc
 
     try:
@@ -220,14 +487,118 @@ def _codex_cloud_environments(cwd: Path | None) -> list[dict[str, str]]:
     return _parse_codex_environments(payload)
 
 
-def list_cloud_environments(runner: str, cwd: Path | None = None) -> dict[str, Any]:
-    """Return cloud capability + discovered environment suggestions for ``runner``."""
+def _has_caas_environments(access: str, account_id: str) -> bool:
+    """Return True when the newer Codex Cloud CaaS endpoint reports environments."""
+    if not access:
+        return False
+    caas_payload = _chatgpt_get_json(_CAAS_ENVS_URL, access, account_id)
+    if isinstance(caas_payload, dict):
+        items = caas_payload.get("items") or caas_payload.get("data") or []
+        return isinstance(items, list) and len(items) > 0
+    return isinstance(caas_payload, list) and len(caas_payload) > 0
+
+
+def _pick_pinned_first(envs: list[dict[str, str]]) -> dict[str, str]:
+    ordered = sorted(envs, key=lambda e: 0 if e.get("pinned") else 1)
+    return ordered[0]
+
+
+def resolve_codex_environment(
+    repo: str = "",
+    cwd: Path | None = None,
+    *,
+    auto_provision: bool = False,
+) -> CodexEnvResolution:
+    """Auto-discover Codex Cloud environments and match one to ``repo`` (``owner/repo``)."""
+    from dodaios.agent_chat import runner_cli as _rc
+
+    clean_repo = (repo or "").strip()
+    env = _rc._account_env("codex")
+    access, account_id = _codex_auth_tokens(env)
+
+    by_repo_envs, all_envs = _fetch_wham_catalogs(clean_repo, access, account_id)
+    if by_repo_envs:
+        picked = _pick_pinned_first(by_repo_envs)
+        return CodexEnvResolution(
+            env_id=picked["id"], label=picked["label"], environments=tuple(by_repo_envs)
+        )
+
+    if not all_envs:
+        all_envs = _codex_cloud_environments(cwd)
+
+    matched_res = _match_existing_wham(all_envs, clean_repo)
+    if matched_res is not None:
+        return matched_res
+
+    if auto_provision and clean_repo and access:
+        created = provision_codex_wham_environment(clean_repo, access, account_id)
+        if created is not None:
+            return CodexEnvResolution(
+                env_id=created["id"],
+                label=created["label"],
+                environments=(created, *all_envs),
+            )
+
+    if all_envs:
+        return CodexEnvResolution(environments=tuple(all_envs))
+    return CodexEnvResolution(caas_only=_has_caas_environments(access, account_id))
+
+
+def _fetch_wham_catalogs(
+    clean_repo: str, access: str, account_id: str
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    if not access:
+        return [], []
+    by_repo_envs: list[dict[str, str]] = []
+    if clean_repo and "/" in clean_repo:
+        owner, name = clean_repo.split("/", 1)
+        url = (
+            f"{_WHAM_BASE}/environments/by-repo/github/"
+            f"{urllib.parse.quote(owner, safe='')}/{urllib.parse.quote(name, safe='')}"
+        )
+        by_repo_envs = _parse_wham_environments(_chatgpt_get_json(url, access, account_id))
+    if by_repo_envs:
+        return by_repo_envs, []
+    all_envs = _parse_wham_environments(
+        _chatgpt_get_json(f"{_WHAM_BASE}/environments", access, account_id)
+    )
+    return [], all_envs
+
+
+def _match_existing_wham(
+    all_envs: list[dict[str, str]], clean_repo: str
+) -> CodexEnvResolution | None:
+    if not all_envs:
+        return None
+    if clean_repo:
+        matched = [e for e in all_envs if _env_matches_repo(e, clean_repo)]
+        if matched:
+            picked = _pick_pinned_first(matched)
+            return CodexEnvResolution(
+                env_id=picked["id"], label=picked["label"], environments=tuple(all_envs)
+            )
+        return None
+    if len(all_envs) == 1:
+        return CodexEnvResolution(
+            env_id=all_envs[0]["id"], label=all_envs[0]["label"], environments=tuple(all_envs)
+        )
+    return None
+
+
+def list_cloud_environments(
+    runner: str,
+    cwd: Path | None = None,
+    *,
+    repo: str = "",
+) -> dict[str, Any]:
+    """Return cloud capability + discovered environment metadata for ``runner``."""
     cap = cloud_capability(runner)
     if cap is None:
         return {"capability": None, "environments": [], "portal_url": ""}
     envs: list[dict[str, str]] = []
     if runner == "codex-cli":
-        envs = _codex_cloud_environments(cwd)
+        res = resolve_codex_environment(repo=repo, cwd=cwd)
+        envs = list(res.environments)
     return {
         "capability": cap.to_dict(),
         "environments": envs,

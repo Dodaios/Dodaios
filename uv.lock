@@ -1086,7 +1086,7 @@ wheels = [
 
 [[package]]
 name = "dodaios"
-version = "5.7.0"
+version = "6.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "aiofiles" },
@@ -1336,8 +1336,8 @@ requires-dist = [
     { name = "onnxruntime", marker = "sys_platform != 'darwin'", specifier = ">=1.17" },
     { name = "onnxruntime", marker = "python_full_version < '3.14' and platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = ">=1.17,<1.24" },
     { name = "openai", specifier = ">=1.30" },
-    { name = "opentelemetry-api", specifier = ">=1.45.1" },
-    { name = "opentelemetry-sdk", specifier = ">=1.28" },
+    { name = "opentelemetry-api", specifier = ">=1.45.1,<1.46" },
+    { name = "opentelemetry-sdk", specifier = ">=1.28,<1.46" },
     { name = "openwakeword", marker = "(python_full_version < '3.14' and platform_machine == 'arm64' and sys_platform == 'darwin') or (sys_platform != 'darwin' and sys_platform != 'linux')", specifier = ">=0.6" },
     { name = "openwakeword", marker = "python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = ">=0.6" },
     { name = "packaging", specifier = ">=24.0" },

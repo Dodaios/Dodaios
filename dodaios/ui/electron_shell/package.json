@@ -1,0 +1,19 @@
+{
+  "name": "dodaios-electron-shell",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Thin Electron desktop shell for Dodaios with native Chromium WebContentsView in-app browser",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test:unit": "node --test test/*.test.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "45.6.1"
+  },
+  "allowScripts": [
+    "electron"
+  ]
+}

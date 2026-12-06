@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "Ideen & Umsetzung",
     "subtitle": "Was {name} in deinen Coding-Projekten vorschlägt und baut. Hier entscheidest du, was laufen darf und was zusammengeführt wird.",
-    "loading": "Folio wird geladen",
+    "loading": "Ideen & Umsetzung wird geladen",
     "error": {
-      "unavailable": "Folio läuft in dieser App noch nicht. Starte die App neu. Bleibt diese Meldung, steht der Grund im App-Protokoll.",
-      "load": "Folio konnte nicht geladen werden ({detail}). Prüfe, ob die App läuft, und versuche es dann erneut.",
+      "unavailable": "Ideen & Umsetzung läuft in dieser App noch nicht. Starte die App neu. Bleibt diese Meldung, steht der Grund im App-Protokoll.",
+      "load": "Ideen & Umsetzung konnte nicht geladen werden ({detail}). Prüfe, ob die App läuft, und versuche es dann erneut.",
       "retry": "Erneut versuchen"
     },
     "status": {
@@ -289,7 +289,7 @@
       "watching": "Beobachtet deine Projekte",
       "paused": "Pausiert",
       "open_pr": "Auf GitHub öffnen",
-      "status_title": "Was Folio zuletzt getan hat",
+      "status_title": "Was Ideen & Umsetzung zuletzt getan hat",
       "pr": {
         "draft": "Entwurf",
         "open": "offen",
@@ -401,6 +401,23 @@
         "merged": "zusammengeführt: {n}"
       },
       "rest": "Ruht seit {since}: Ihre letzten {n} Vorschläge wurden abgelehnt oder verworfen (abgelehnt: {declined}, verworfen: {discarded}). Bis {until} beginnt {name} keinen ihrer Vorschläge von selbst. Du kannst sie trotzdem freigeben."
+    },
+    "research": {
+      "scope": "Fragestellung eingrenzen",
+      "title": "Untersuchungen",
+      "inspect": "Projektstand prüfen",
+      "sources": "Quellen lesen",
+      "compare": "Ansätze vergleichen",
+      "verify": "Belege gegenprüfen",
+      "ready": "Wartet auf einen Bauplatz",
+      "building": "Umsetzung verfolgen",
+      "closed": "Untersuchung abgeschlossen",
+      "measured": "Wirkung gemessen",
+      "unknown": "Belege reichen noch nicht aus",
+      "references": "Belege",
+      "unread": "Nicht lesbare Quellen",
+      "capacity": "Die Recherche wartet auf freie Kapazität.",
+      "retry": "Die Recherche versucht es später erneut."
     }
   }
 }

@@ -1,0 +1,527 @@
+"use strict";
+
+const {
+  BaseWindow,
+  BrowserWindow,
+  Menu,
+  WebContentsView,
+  app,
+  ipcMain,
+  nativeImage,
+  shell,
+} = require("electron");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
+const { createControlServer } = require("./control_server");
+const { isAllowedWebUrl } = require("./user_agent");
+
+function envStr(name, fallback = "") {
+  const value = process.env[name];
+  return typeof value === "string" && value.trim() ? value.trim() : fallback;
+}
+
+const APP_URL = envStr("DODAIOS_APP_URL", "http://127.0.0.1:8765");
+const WINDOW_TITLE = envStr("DODAIOS_WINDOW_TITLE", "Dodaios");
+const THEME_BG = envStr("DODAIOS_THEME_BG", "#0f1115");
+const SESSION_TOKEN = envStr("DODAIOS_SESSION_TOKEN", "");
+const BROKER_TOKEN = envStr("DODAIOS_BROKER_TOKEN", "");
+const CONTROL_TOKEN =
+  envStr("DODAIOS_SHELL_CONTROL_TOKEN", "") || crypto.randomBytes(24).toString("hex");
+const USER_DATA_DIR = envStr("DODAIOS_ELECTRON_USER_DATA", "");
+const ICON_PATH = envStr("DODAIOS_ICON_PATH", "");
+const FRAMELESS = envStr("DODAIOS_FRAMELESS", "1") !== "0";
+const CDP_PORT = Number(envStr("DODAIOS_ELECTRON_CDP_PORT", "0")) || 0;
+const ALLOW_REMOTE_DEBUG = envStr("DODAIOS_ALLOW_CDP", "1") !== "0";
+const ALLOWED_DRAG_ROOTS = envStr("DODAIOS_ALLOWED_DRAG_DIRS", "")
+  .split(path.delimiter)
+  .filter(Boolean)
+  .map((dir) => path.resolve(dir));
+
+if (USER_DATA_DIR) {
+  app.setPath("userData", USER_DATA_DIR);
+}
+
+// Enable local-only CDP when permitted so Browser-Use / Playwright can attach
+// directly to native agent WebContentsView targets with zero screenshot lag.
+if (ALLOW_REMOTE_DEBUG && CDP_PORT > 0 && CDP_PORT < 65536) {
+  app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+  app.commandLine.appendSwitch("remote-debugging-port", String(CDP_PORT));
+}
+
+// Keep Chromium's accessibility tree warm for dictation & screen readers.
+app.commandLine.appendSwitch("force-renderer-accessibility");
+
+// On headless/CI Linux (Xvfb without GPU sandbox), honor explicit env opt-in.
+if (process.platform === "linux" && envStr("DODAIOS_ELECTRON_NO_SANDBOX", "0") === "1") {
+  app.commandLine.appendSwitch("no-sandbox");
+  app.commandLine.appendSwitch("disable-gpu-sandbox");
+}
+
+function sameAppOrigin(urlStr) {
+  try {
+    const a = new URL(urlStr);
+    const b = new URL(APP_URL);
+    return a.origin === b.origin;
+  } catch {
+    return false;
+  }
+}
+
+function isDragPathAllowed(filePath) {
+  if (typeof filePath !== "string" || !filePath) return false;
+  const resolved = path.resolve(filePath);
+  if (!fs.existsSync(resolved)) return false;
+  if (ALLOWED_DRAG_ROOTS.length === 0) return true;
+  return ALLOWED_DRAG_ROOTS.some(
+    (root) => resolved === root || resolved.startsWith(root + path.sep),
+  );
+}
+
+function chromeSnapshot(win) {
+  const isMac = process.platform === "darwin";
+  const frameless = Boolean(FRAMELESS);
+  const platformName = process.platform === "win32" ? "windows" : process.platform;
+  return {
+    ok: true,
+    frameless,
+    platform: platformName,
+    shell: "electron",
+    controls: frameless ? (isMac ? "none" : "trailing") : "none",
+    maximized: win && !win.isDestroyed() ? win.isMaximized() : false,
+  };
+}
+
+let mainWindow = null;
+let mainView = null;
+let surfaceManager = null;
+let controlServer = null;
+let bootTokenInjected = false;
+const detachedWindows = new Map();
+
+function emitProtocolLine(payload) {
+  process.stdout.write(`${JSON.stringify(payload)}\n`);
+}
+
+function injectHostTokens(wc, includeBootToken) {
+  if (!wc || wc.isDestroyed()) return;
+  const currentUrl = wc.getURL();
+  if (!sameAppOrigin(currentUrl)) return;
+  const parts = [
+    "window.__JARVIS_EMBEDDED_DESKTOP = true;",
+    "window.__DODAIOS_SHELL = 'electron';",
+    "window.__DODAIOS_NATIVE_TEXT_MENU = true;",
+    "if (document.documentElement) document.documentElement.dataset.dodaiosShell = 'electron';",
+  ];
+  if (includeBootToken && SESSION_TOKEN) {
+    parts.push(`window.__JARVIS_TOKEN = ${JSON.stringify(SESSION_TOKEN)};`);
+  }
+  if (BROKER_TOKEN) {
+    parts.push(
+      `Object.defineProperty(window, '__JARVIS_REALTIME_BROKER_TOKEN', {` +
+        `value: ${JSON.stringify(BROKER_TOKEN)}, configurable: true, writable: false` +
+        `});`,
+    );
+  }
+  parts.push("window.dispatchEvent(new Event('jarvis-token-ready'));");
+  wc.executeJavaScript(parts.join("\n")).catch(() => {
+    // Page may navigate away mid-load; the next did-finish-load retries cleanly.
+  });
+}
+
+function layoutMainView() {
+  if (!mainWindow || mainWindow.isDestroyed() || !mainView) return;
+  const [width, height] = mainWindow.getContentSize();
+  mainView.setBounds({ x: 0, y: 0, width, height });
+  if (surfaceManager) {
+    surfaceManager.syncAllBounds();
+  }
+}
+
+function attachHostTextContextMenu(wc, ownerWindow) {
+  wc.on("context-menu", (_event, params) => {
+    if (!params.isEditable && !params.selectionText) return;
+    const template = [];
+    if (params.misspelledWord && Array.isArray(params.dictionarySuggestions)) {
+      for (const word of params.dictionarySuggestions.slice(0, 5)) {
+        template.push({ label: word, click: () => wc.replaceMisspelling(word) });
+      }
+      if (template.length > 0) template.push({ type: "separator" });
+    }
+    if (params.isEditable) {
+      template.push(
+        { label: "Cut", role: "cut", enabled: Boolean(params.editFlags && params.editFlags.canCut) },
+        { label: "Copy", role: "copy", enabled: Boolean(params.editFlags && params.editFlags.canCopy) },
+        { label: "Paste", role: "paste", enabled: Boolean(params.editFlags && params.editFlags.canPaste) },
+        { label: "Select All", role: "selectAll" },
+      );
+    } else {
+      template.push({ label: "Copy", role: "copy" }, { label: "Select All", role: "selectAll" });
+    }
+    Menu.buildFromTemplate(template).popup({ window: ownerWindow });
+  });
+}
+
+function createMainWindow() {
+  const isMac = process.platform === "darwin";
+  const winOpts = {
+    width: 1360,
+    height: 880,
+    minWidth: 800,
+    minHeight: 540,
+    title: WINDOW_TITLE,
+    backgroundColor: THEME_BG,
+    frame: isMac ? true : !FRAMELESS,
+    autoHideMenuBar: true,
+    show: true,
+  };
+  if (isMac && FRAMELESS) {
+    winOpts.titleBarStyle = "hiddenInset";
+  }
+  if (ICON_PATH && fs.existsSync(ICON_PATH)) {
+    winOpts.icon = ICON_PATH;
+  }
+
+  mainWindow = new BaseWindow(winOpts);
+  mainView = new WebContentsView({
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true,
+    },
+  });
+  mainWindow.contentView.addChildView(mainView);
+  layoutMainView();
+
+  const wc = mainView.webContents;
+  attachHostTextContextMenu(wc, mainWindow);
+
+  // Never allow the host app frame to navigate to untrusted external URLs;
+  // open external http(s) links in the OS browser instead.
+  wc.setWindowOpenHandler(({ url }) => {
+    if (isAllowedWebUrl(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+  wc.on("will-navigate", (event, targetUrl) => {
+    if (!sameAppOrigin(targetUrl)) {
+      event.preventDefault();
+      if (isAllowedWebUrl(targetUrl)) {
+        void shell.openExternal(targetUrl);
+      }
+    }
+  });
+  wc.on("did-finish-load", () => {
+    const first = !bootTokenInjected;
+    bootTokenInjected = true;
+    injectHostTokens(wc, first);
+  });
+
+  surfaceManager = new BrowserSurfaceManager(mainWindow, mainView, {
+    cdpPort: ALLOW_REMOTE_DEBUG ? CDP_PORT : 0,
+    onStateChange: (snapshot) => {
+      if (mainView && !mainView.webContents.isDestroyed()) {
+        mainView.webContents.send("dodaios:browser:state", snapshot);
+      }
+    },
+    onShortcut: (payload) => {
+      if (mainView && !mainView.webContents.isDestroyed()) {
+        mainView.webContents.focus();
+        mainView.webContents.send("dodaios:browser:shortcut", payload);
+      }
+    },
+  });
+
+  mainWindow.on("resize", layoutMainView);
+  mainWindow.on("maximize", layoutMainView);
+  mainWindow.on("unmaximize", layoutMainView);
+  mainWindow.on("enter-full-screen", layoutMainView);
+  mainWindow.on("leave-full-screen", layoutMainView);
+  mainWindow.on("closed", () => {
+    if (surfaceManager) {
+      surfaceManager.destroyAll();
+    }
+    mainWindow = null;
+    mainView = null;
+  });
+
+  wc.loadURL(APP_URL).catch((err) => {
+    emitProtocolLine({ kind: "error", error: String(err && err.message ? err.message : err) });
+  });
+}
+
+function targetWindowForView(view) {
+  if (view && detachedWindows.has(view)) {
+    const win = detachedWindows.get(view);
+    if (win && !win.isDestroyed()) return win;
+  }
+  return mainWindow;
+}
+
+function targetWebContentsForView(view) {
+  if (view && detachedWindows.has(view)) {
+    const win = detachedWindows.get(view);
+    if (win && !win.isDestroyed()) return win.webContents;
+  }
+  return mainView && !mainView.webContents.isDestroyed() ? mainView.webContents : null;
+}
+
+function runWindowCommand(action, view = null) {
+  const win = targetWindowForView(view);
+  if (!win || win.isDestroyed()) {
+    return { ok: false, reason: "no_window" };
+  }
+  if (action === "minimize") {
+    win.minimize();
+    return { ok: true, maximized: false };
+  }
+  if (action === "maximize") {
+    if (win.isMaximized()) {
+      win.unmaximize();
+    } else {
+      win.maximize();
+    }
+    return { ok: true, maximized: win.isMaximized() };
+  }
+  if (action === "close") {
+    win.close();
+    return { ok: true };
+  }
+  return { ok: false, reason: "unknown_action" };
+}
+
+function setWindowZoom(factor, view = null) {
+  const wc = targetWebContentsForView(view);
+  if (!wc) return { ok: false, reason: "no_window" };
+  const clamped = clampZoom(factor);
+  wc.setZoomFactor(clamped);
+  if (!view && surfaceManager) {
+    surfaceManager.syncAllBounds();
+  }
+  return { ok: true, zoom: clamped };
+}
+
+function openDetachedWindow(view, title, urlPath) {
+  if (!view || typeof view !== "string") {
+    return { ok: false, reason: "unknown_view" };
+  }
+  const existing = detachedWindows.get(view);
+  const fullUrl = new URL(urlPath || `/?view=${encodeURIComponent(view)}&solo=1`, APP_URL).href;
+  if (existing && !existing.isDestroyed()) {
+    if (urlPath) {
+      existing.loadURL(fullUrl).catch(() => {});
+    }
+    if (existing.isMinimized()) existing.restore();
+    existing.show();
+    existing.focus();
+    return { ok: true, already_open: true, view };
+  }
+  const child = new BrowserWindow({
+    width: 1120,
+    height: 760,
+    title: title || `${WINDOW_TITLE} — ${view}`,
+    backgroundColor: THEME_BG,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  detachedWindows.set(view, child);
+  child.webContents.on("did-finish-load", () => injectHostTokens(child.webContents, false));
+  child.on("closed", () => detachedWindows.delete(view));
+  child.loadURL(fullUrl).catch(() => {});
+  return { ok: true, view };
+}
+
+function registerIpc() {
+  ipcMain.on("dodaios:desktop:start-drag", (event, filePath) => {
+    if (!isDragPathAllowed(filePath)) return;
+    const icon = ICON_PATH && fs.existsSync(ICON_PATH)
+      ? nativeImage.createFromPath(ICON_PATH).resize({ width: 24, height: 24 })
+      : nativeImage.createEmpty();
+    event.sender.startDrag({ file: path.resolve(filePath), icon });
+  });
+  ipcMain.handle("dodaios:desktop:window-command", (_e, { action, view }) =>
+    runWindowCommand(action, view),
+  );
+  ipcMain.handle("dodaios:desktop:set-zoom", (_e, { factor, view }) =>
+    setWindowZoom(factor, view),
+  );
+  ipcMain.handle("dodaios:desktop:open-external", async (_e, { url }) => {
+    if (!isAllowedWebUrl(url)) return { ok: false, reason: "bad_url" };
+    await shell.openExternal(url);
+    return { ok: true };
+  });
+
+  ipcMain.handle("dodaios:browser:ensure", (_e, { surfaceId, partition, url }) =>
+    surfaceManager ? surfaceManager.ensureSurface(surfaceId, { partition, url }) : null,
+  );
+  ipcMain.handle("dodaios:browser:set-bounds", (_e, { surfaceId, bounds, visible, occluded }) =>
+    surfaceManager
+      ? surfaceManager.setBounds(surfaceId, bounds, { visible, occluded })
+      : { ok: false },
+  );
+  ipcMain.handle("dodaios:browser:set-visible", (_e, { surfaceId, visible }) =>
+    surfaceManager ? surfaceManager.setVisible(surfaceId, visible) : { ok: false },
+  );
+  ipcMain.handle("dodaios:browser:set-occluded", (_e, { surfaceId, occluded }) =>
+    surfaceManager ? surfaceManager.setOccluded(surfaceId, occluded) : { ok: false },
+  );
+  ipcMain.handle("dodaios:browser:navigate", (_e, { surfaceId, url }) =>
+    surfaceManager ? surfaceManager.navigate(surfaceId, url) : { ok: false },
+  );
+  ipcMain.handle("dodaios:browser:new-tab", (_e, { surfaceId, url }) =>
+    surfaceManager ? surfaceManager.newTab(surfaceId, url) : { ok: false },
+  );
+  ipcMain.handle("dodaios:browser:switch-tab", (_e, { surfaceId, tabId }) =>
+    surfaceManager ? surfaceManager.switchTab(surfaceId, tabId) : { ok: false },
+  );
+  ipcMain.handle("dodaios:browser:close-tab", (_e, { surfaceId, tabId }) =>
+    surfaceManager ? surfaceManager.closeTab(surfaceId, tabId) : { ok: false },
+  );
+  ipcMain.handle("dodaios:browser:action", (_e, { surfaceId, op, args }) =>
+    surfaceManager ? surfaceManager.action(surfaceId, op, args) : { ok: false },
+  );
+  ipcMain.handle("dodaios:browser:capture-snapshot", (_e, { surfaceId }) =>
+    surfaceManager ? surfaceManager.captureSnapshot(surfaceId) : { ok: false, dataUrl: "" },
+  );
+  ipcMain.handle("dodaios:browser:get-state", (_e, { surfaceId }) =>
+    surfaceManager ? surfaceManager.getSurfaceSnapshot(surfaceId) : null,
+  );
+  ipcMain.handle("dodaios:browser:get-cdp-target", (_e, { surfaceId }) =>
+    surfaceManager ? surfaceManager.getCdpTargetInfo(surfaceId) : { ok: false },
+  );
+  ipcMain.handle("dodaios:browser:destroy", (_e, { surfaceId }) => {
+    if (surfaceManager) surfaceManager.destroySurface(surfaceId);
+    return { ok: true };
+  });
+}
+
+async function startControlServer() {
+  controlServer = createControlServer({
+    token: CONTROL_TOKEN,
+    handlers: {
+      "GET /health": () => ({
+        ok: true,
+        shell: "electron",
+        pid: process.pid,
+        cdpUrl: ALLOW_REMOTE_DEBUG && CDP_PORT > 0 ? `http://127.0.0.1:${CDP_PORT}` : "",
+      }),
+      "GET /window/chrome": () => chromeSnapshot(mainWindow),
+      "POST /window/focus": () => {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+          return { ok: false, focused: false, reason: "no_window" };
+        }
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        return { ok: true, focused: true };
+      },
+      "POST /window/command": (body) => runWindowCommand(body.action, body.view || null),
+      "POST /window/zoom": (body) => setWindowZoom(body.factor, body.view || null),
+      "POST /window/fullscreen": (body) => {
+        if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, reason: "no_window" };
+        mainWindow.setFullScreen(Boolean(body.enabled));
+        return { ok: true, fullscreen: mainWindow.isFullScreen() };
+      },
+      "POST /window/detach": (body) => openDetachedWindow(body.view, body.title, body.url_path),
+      "GET /window/detached": () => ({
+        ok: true,
+        views: Array.from(detachedWindows.keys()),
+      }),
+      "POST /window/reattach": (body) => {
+        const win = detachedWindows.get(body.view);
+        if (win && !win.isDestroyed()) win.close();
+        return { ok: true, view: body.view };
+      },
+      "POST /window/reload": () => {
+        if (mainView && !mainView.webContents.isDestroyed()) {
+          mainView.webContents.reloadIgnoringCache();
+        }
+        for (const win of detachedWindows.values()) {
+          if (!win.isDestroyed()) win.webContents.reloadIgnoringCache();
+        }
+        return { ok: true };
+      },
+      "GET /browser/surfaces": () => ({
+        ok: true,
+        surfaces: surfaceManager ? surfaceManager.listSurfaces() : [],
+      }),
+      "POST /browser/ensure-surface": async (body) => {
+        if (!surfaceManager) return { ok: false, reason: "no_window" };
+        const state = surfaceManager.ensureSurface(body.surface_id, {
+          partition: body.partition,
+          url: body.url,
+        });
+        const cdp = await surfaceManager.getCdpTargetInfo(body.surface_id);
+        return { ok: true, state, cdp };
+      },
+      "POST /browser/navigate": (body) =>
+        surfaceManager
+          ? surfaceManager.navigate(body.surface_id, body.url)
+          : { ok: false, reason: "no_window" },
+      "POST /browser/action": (body) =>
+        surfaceManager
+          ? surfaceManager.action(body.surface_id, body.op, body.args || {})
+          : { ok: false, reason: "no_window" },
+      "POST /browser/bounds": (body) =>
+        surfaceManager
+          ? surfaceManager.setBounds(body.surface_id, body.bounds, {
+              visible: body.visible,
+              occluded: body.occluded,
+            })
+          : { ok: false, reason: "no_window" },
+      "POST /browser/new-tab": (body) =>
+        surfaceManager
+          ? surfaceManager.newTab(body.surface_id, body.url || "")
+          : { ok: false, reason: "no_window" },
+      "POST /browser/switch-tab": (body) =>
+        surfaceManager
+          ? surfaceManager.switchTab(body.surface_id, body.tab_id)
+          : { ok: false, reason: "no_window" },
+      "POST /browser/close-tab": (body) =>
+        surfaceManager
+          ? surfaceManager.closeTab(body.surface_id, body.tab_id)
+          : { ok: false, reason: "no_window" },
+      "POST /browser/snapshot": (body) =>
+        surfaceManager
+          ? surfaceManager.captureSnapshot(body.surface_id)
+          : { ok: false, dataUrl: "" },
+      "POST /browser/cdp-target": (body) =>
+        surfaceManager
+          ? surfaceManager.getCdpTargetInfo(body.surface_id)
+          : { ok: false, reason: "no_window" },
+      "POST /shell/shutdown": () => {
+        setImmediate(() => app.quit());
+        return { ok: true };
+      },
+    },
+  });
+  return controlServer.listen();
+}
+
+app.whenReady().then(async () => {
+  registerIpc();
+  createMainWindow();
+  const listening = await startControlServer();
+  emitProtocolLine({
+    kind: "ready",
+    pid: process.pid,
+    control_url: listening.url,
+    cdp_url: ALLOW_REMOTE_DEBUG && CDP_PORT > 0 ? `http://127.0.0.1:${CDP_PORT}` : "",
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (controlServer) {
+    void controlServer.close();
+  }
+  app.quit();
+});

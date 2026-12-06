@@ -98,6 +98,15 @@ class _ClaudeState:
     idle: bool = False
     #: The task list the last ``background_wait`` event named.
     wait_sent: tuple[str, ...] = ()
+    #: Which open tasks run beside the agent (task id -> shell | agent | task).
+    #: A command or sub-agent the agent waits for in its own message is open,
+    #: not beside it.
+    task_kinds: dict[str, str] = field(default_factory=dict)
+    #: What every open task is (task id -> shell | agent | task), also the
+    #: ones the agent waits for: one of them may be sent to the background later.
+    task_types: dict[str, str] = field(default_factory=dict)
+    #: The list the last ``background_tasks`` event named, as (id, text, kind, agent).
+    tasks_sent: tuple[tuple[str, str, str, str], ...] = ()
     #: Grok Build: its stream has no task lines, so open background work is
     #: read from tool results instead (``_grok_track_tasks``).
     grok: bool = False
@@ -337,6 +346,28 @@ def _claude_subagent_line(
     return out
 
 
+def _claude_task_type(obj: dict[str, Any]) -> str:
+    """What a started task is: a shell, an agent, or another kind of task."""
+    task_type = str(obj.get("task_type") or "")
+    if obj.get("subagent_type") or "agent" in task_type:
+        return "agent"
+    return "shell" if "bash" in task_type or "shell" in task_type else "task"
+
+
+def _claude_runs_beside(obj: dict[str, Any], kind: str) -> bool:
+    """Whether a started task runs beside the agent, not in its own message.
+
+    Claude Code makes a task of every command that runs for more than a
+    moment and of every sub-agent, also the ones the agent waits for, and
+    says which it is (``is_backgrounded``). A line without the flag: a
+    sub-agent is waited for, anything else runs beside the agent.
+    """
+    flag = obj.get("is_backgrounded")
+    if isinstance(flag, bool):
+        return flag
+    return kind != "agent"
+
+
 def _claude_track_task(obj: dict[str, Any], st: _ClaudeState) -> None:
     """Keep the set of tasks the CLI still runs, shells and agents alike."""
     subtype = str(obj.get("subtype") or "")
@@ -346,12 +377,23 @@ def _claude_track_task(obj: dict[str, Any], st: _ClaudeState) -> None:
     if subtype == "task_started":
         what = str(obj.get("description") or "").strip().splitlines()
         st.open_tasks[task_id] = what[0][:120] if what else str(obj.get("task_type") or "task")
+        kind = st.task_types[task_id] = _claude_task_type(obj)
+        if _claude_runs_beside(obj, kind):
+            st.task_kinds[task_id] = kind
         return
     if subtype == "task_updated":
-        patch = obj.get("patch") if isinstance(obj.get("patch"), dict) else {}
+        raw_patch = obj.get("patch")
+        patch: dict[str, Any] = raw_patch if isinstance(raw_patch, dict) else {}
+        backgrounded = patch.get("is_backgrounded")
+        if backgrounded is True and task_id in st.open_tasks:
+            st.task_kinds.setdefault(task_id, st.task_types.get(task_id, "task"))
+        elif backgrounded is False:
+            st.task_kinds.pop(task_id, None)
         if str(patch.get("status") or "").lower() not in _TASK_ENDED_STATUSES:
             return
     if subtype in {"task_updated", "task_notification"}:
+        st.task_kinds.pop(task_id, None)
+        st.task_types.pop(task_id, None)
         if st.open_tasks.pop(task_id, None) is not None and st.saw_result:
             # Claude Code wakes the agent with the task's outcome: the
             # result already sent is no longer the turn's last word.
@@ -371,6 +413,9 @@ _GROK_TASK_STARTED: Final = (
     ),
     re.compile(r"Monitor started \(task ([\w-]+)"),
 )
+
+#: What each ``_GROK_TASK_STARTED`` pattern starts, in the same order.
+_GROK_TASK_KINDS: Final = ("shell", "agent", "task")
 
 #: A task's end as Grok reports it: the reminder it appends to a later tool
 #: result, and the status block of ``get_command_or_subagent_output``.
@@ -406,6 +451,7 @@ def _grok_finish_agent(
 ) -> list[dict[str, Any]]:
     """Close a tracked Grok sub-agent once when its task id reports a terminal state."""
     st.open_tasks.pop(task_id, None)
+    st.task_kinds.pop(task_id, None)
     agent_id = st.agent_tasks.get(task_id)
     if not agent_id or agent_id in st.grok_ended_agents:
         return []
@@ -487,6 +533,7 @@ def _grok_track_tasks(
                 what = described.group(1).strip() if described else ""
             what = what or st.call_notes.get(call_id, "")
             st.open_tasks[task_id] = (what.splitlines() or ["background task"])[0][:120]
+            st.task_kinds[task_id] = _GROK_TASK_KINDS[_GROK_TASK_STARTED.index(pattern)]
     out.extend(_grok_json_task_output(text, st))
     for pattern in _GROK_TASK_ENDED:
         for match in pattern.finditer(plain):
@@ -535,11 +582,40 @@ def _claude_wait_events(st: _ClaudeState) -> list[dict[str, Any]]:
     what it waits for. An empty list: it no longer waits (it works again,
     or nothing is left open).
     """
-    tasks = tuple(st.open_tasks.values()) if st.idle else ()
+    out = _background_task_events(st)
+    tasks = (
+        tuple(text for task_id, text in st.open_tasks.items() if task_id in st.task_kinds)
+        if st.idle else ()
+    )
     if tasks == st.wait_sent:
-        return []
+        return out
     st.wait_sent = tasks
-    return [make_event("background_wait", {"turn_id": st.turn_id, "tasks": list(tasks)})]
+    out.append(make_event("background_wait", {"turn_id": st.turn_id, "tasks": list(tasks)}))
+    return out
+
+
+def _background_task_events(st: _ClaudeState) -> list[dict[str, Any]]:
+    """``background_tasks`` whenever the work running beside the agent changes.
+
+    Unlike ``background_wait`` this is said while the agent still writes: a
+    test run it started in the background is running from its first second,
+    not only once the agent has nothing else to do. An empty list: nothing is
+    left running beside it.
+    """
+    tasks = tuple(
+        (task_id, text, st.task_kinds[task_id], st.agent_tasks.get(task_id, ""))
+        for task_id, text in st.open_tasks.items()
+        if task_id in st.task_kinds
+    )
+    if tasks == st.tasks_sent:
+        return []
+    st.tasks_sent = tasks
+    listed = [
+        # ``agent_id``: the spawning call of a background agent, which opens its conversation.
+        {"id": task_id, "text": text, "kind": kind, **({"agent_id": agent} if agent else {})}
+        for task_id, text, kind, agent in tasks
+    ]
+    return [make_event("background_tasks", {"turn_id": st.turn_id, "tasks": listed})]
 
 
 def _claude_task_events(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str, Any]]:
@@ -1010,6 +1086,7 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
             # Grok prints its result only once all its background work ended
             # (headless mode waits for it): nothing it started is still open.
             st.open_tasks.clear()
+            st.task_kinds.clear()
         out.extend(_claude_wait_events(st))
         st.result_text = str(obj.get("result") or "")
         if obj.get("is_error"):

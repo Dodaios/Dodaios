@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from dodaios.agentic_ide.task_kind import (
     KIND_IMPLEMENT,
@@ -33,12 +33,18 @@ from dodaios.agentic_ide.task_kind import (
     classify,
 )
 from dodaios.briefs import done, lenses, terms
-from dodaios.briefs.model import SEVERITY_NOTE, SEVERITY_REVISE, Finding, Order
+from dodaios.briefs.model import (
+    SEVERITY_NOTE,
+    SEVERITY_REVISE,
+    WRITER_SYNTHESIZER,
+    Finding,
+    Order,
+)
 from dodaios.briefs.profiles import Profile
 from dodaios.briefs.repo_facts import RepoFacts, nearest, path_exists
 from dodaios.rsi import domains
 
-__all__ = ["check", "kind_of"]
+__all__ = ["check", "check_synthesized", "kind_of"]
 
 #: A brief longer than this is more context than most jobs need.
 _LONG_BRIEF_CHARS: Final[int] = 4_500
@@ -274,6 +280,120 @@ def _step_script(brief: str) -> str:
     return ""
 
 
+def _check_pointer_and_paths(
+    brief: str,
+    *,
+    facts: RepoFacts | None,
+    follow_up: bool,
+    add: Any,
+) -> None:
+    """Shared structural guardrails: unresolved conversation pointers and missing paths."""
+    pointer = None if follow_up else _POINTER.search(brief)
+    if pointer is None and not follow_up and not _OWN_LIST.search(brief):
+        pointer = _ORDINAL_POINTER.search(brief)
+    if pointer is not None:
+        add(
+            "conversation_pointer",
+            "The agent cannot see this conversation: replace the reference with the thing "
+            "it stands for.",
+            _sentence_around(brief, pointer.start(), pointer.end()),
+        )
+
+    if facts is not None and facts.known:
+        for token, close in _missing_paths(brief, facts)[:4]:
+            hint = f" Nearest real path: {', '.join(close)}." if close else ""
+            add(
+                "path_not_found",
+                f"'{token}' does not exist in {facts.folder}.{hint} Name the real path, or "
+                "say that the file is to be created.",
+                token,
+            )
+
+
+def _check_scope_guards(
+    order: Order,
+    brief: str,
+    *,
+    kind: str,
+    person: str,
+    theirs: str,
+    add: Any,
+) -> None:
+    """Shared scope guardrails: unasked git brakes and edit/read-only inversions."""
+    brake = _GIT_BRAKE.search(brief)
+    if brake is not None and not _PERSON_LIMIT.search(theirs):
+        add(
+            "git_brake",
+            "This holds the agent back from shipping, and neither the person's words nor "
+            "their brief wishes ask for it. Leave it out, or quote where they asked for it.",
+            _sentence_around(brief, brake.start(), brake.end()),
+            note=not person,
+        )
+
+    read_only = _READ_ONLY.search(brief)
+    if (
+        read_only is not None
+        and person
+        and classify(person) == KIND_IMPLEMENT
+        and not _PERSON_LIMIT.search(theirs)
+    ):
+        add(
+            "read_only_added",
+            "The person asked for a change, and the brief limits the agent to reading. "
+            "'Check' and 'look into' include the fix unless they asked for analysis only.",
+            _sentence_around(brief, read_only.start(), read_only.end()),
+        )
+
+    if (
+        person
+        and kind in (KIND_INVESTIGATE, KIND_REVIEW, KIND_QUESTION)
+        and _PERSON_LIMIT.search(theirs)
+        and read_only is None
+        and (ordered := _ORDERS_A_CHANGE.search(order.draft.task))
+    ):
+        add(
+            "change_not_asked",
+            "The person asked for an analysis and no change; the brief orders one. Ask for "
+            "the cause or the findings, and say that nothing is to be changed.",
+            _sentence_around(order.draft.task, ordered.start(), ordered.end()),
+        )
+
+
+def check_synthesized(
+    order: Order,
+    *,
+    facts: RepoFacts | None = None,
+) -> list[Finding]:
+    """Lean safety guardrails for briefs produced by ``dodaios.briefs.synthesizer``.
+
+    Quality comes from reading the real repository during synthesis rather than
+    from regex style policing. Only structural hazards are checked here:
+    missing paths, unresolved conversation pointers, unasked git brakes, and
+    accidental read-only/edit inversions.
+    """
+    brief = order.draft.text()
+    kind = kind_of(order)
+    person = " ".join((order.person_words or "").split())
+    theirs = f"{person} {order.wishes or ''}"
+    findings: list[Finding] = []
+
+    def add(code: str, message: str, evidence: str = "", *, note: bool = False) -> None:
+        findings.append(
+            Finding(
+                code=code,
+                severity=SEVERITY_NOTE if note else SEVERITY_REVISE,
+                message=message,
+                evidence=" ".join(evidence.split())[:260],
+            )
+        )
+
+    _check_pointer_and_paths(
+        brief, facts=facts, follow_up=not order.recipient.first_order, add=add
+    )
+    _check_scope_guards(order, brief, kind=kind, person=person, theirs=theirs, add=add)
+    return findings
+
+
 def check(
     order: Order,
     *,
@@ -288,6 +408,8 @@ def check(
     model families that will receive the brief, and ``standing`` says the
     recipient has the standing rules, so the brief need not repeat them.
     """
+    if order.writer == WRITER_SYNTHESIZER:
+        return check_synthesized(order, facts=facts)
     brief = order.draft.text()
     kind = kind_of(order)
     person = " ".join((order.person_words or "").split())
@@ -316,26 +438,9 @@ def check(
             "added verbatim.",
         )
 
-    pointer = None if follow_up else _POINTER.search(brief)
-    if pointer is None and not follow_up and not _OWN_LIST.search(brief):
-        pointer = _ORDINAL_POINTER.search(brief)
-    if pointer is not None:
-        add(
-            "conversation_pointer",
-            "The agent cannot see this conversation: replace the reference with the thing "
-            "it stands for.",
-            _sentence_around(brief, pointer.start(), pointer.end()),
-        )
+    _check_pointer_and_paths(brief, facts=facts, follow_up=follow_up, add=add)
 
     if facts is not None and facts.known:
-        for token, close in _missing_paths(brief, facts)[:4]:
-            hint = f" Nearest real path: {', '.join(close)}." if close else ""
-            add(
-                "path_not_found",
-                f"'{token}' does not exist in {facts.folder}.{hint} Name the real path, or "
-                "say that the file is to be created.",
-                token,
-            )
         # Where to start is said in the task, not by the script a check command names.
         body = f"{order.draft.task}\n{order.draft.context}"
         inline_done = "" if order.draft.criteria.strip() else done.done_part(body)
@@ -422,43 +527,7 @@ def check(
             reasoning.group(0),
         )
 
-    brake = _GIT_BRAKE.search(brief)
-    if brake is not None and not _PERSON_LIMIT.search(theirs):
-        add(
-            "git_brake",
-            "This holds the agent back from shipping, and neither the person's words nor "
-            "their brief wishes ask for it. Leave it out, or quote where they asked for it.",
-            _sentence_around(brief, brake.start(), brake.end()),
-            note=not person,
-        )
-
-    read_only = _READ_ONLY.search(brief)
-    if (
-        read_only is not None
-        and person
-        and classify(person) == KIND_IMPLEMENT
-        and not _PERSON_LIMIT.search(theirs)
-    ):
-        add(
-            "read_only_added",
-            "The person asked for a change, and the brief limits the agent to reading. "
-            "'Check' and 'look into' include the fix unless they asked for analysis only.",
-            _sentence_around(brief, read_only.start(), read_only.end()),
-        )
-
-    if (
-        person
-        and kind in (KIND_INVESTIGATE, KIND_REVIEW, KIND_QUESTION)
-        and _PERSON_LIMIT.search(theirs)
-        and read_only is None
-        and (ordered := _ORDERS_A_CHANGE.search(order.draft.task))
-    ):
-        add(
-            "change_not_asked",
-            "The person asked for an analysis and no change; the brief orders one. Ask for "
-            "the cause or the findings, and say that nothing is to be changed.",
-            _sentence_around(order.draft.task, ordered.start(), ordered.end()),
-        )
+    _check_scope_guards(order, brief, kind=kind, person=person, theirs=theirs, add=add)
 
     if any(profile.no_plan_requests for profile in profiles):
         plan = _PLAN_REQUEST.search(brief)

@@ -180,4 +180,19 @@ describe("AppSettingsGroup", () => {
       });
     });
   });
+
+  it("omits look picker, background-server switches, and tour replay in favor of defaults", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => SUPPORTED_ON }),
+    );
+    render(<AppSettingsGroup />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("switch", { name: "Launch app at login" })).toBeTruthy();
+    });
+    expect(screen.queryByTestId("look-picker")).toBeNull();
+    expect(screen.queryByTestId("settings-replay-tour")).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Independent agent server" })).toBeNull();
+  });
 });

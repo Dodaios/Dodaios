@@ -45,7 +45,7 @@ function ModelChip({ model }: { model: string }) {
 }
 
 /** A clock that writes its own text once a second, so nothing around it re-renders to tick. */
-function LiveClock({ since }: { since: number }) {
+export function LiveClock({ since }: { since: number }) {
   const ref = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
     const tick = () => { if (ref.current) ref.current.textContent = traceDuration(Math.max(0, Date.now() - since)); };

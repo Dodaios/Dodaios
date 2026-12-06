@@ -3,8 +3,8 @@
 A coding CLI is built for a terminal, where nothing can be drawn: it explains
 a flow in words, saves a chart and names the file. A thread of the Agentic IDE
 draws what an answer shows, as a figure in the conversation, for every coding
-agent (Claude Code, Codex, Antigravity, Grok Build, OpenCode, Kimi, Cursor and
-the external runtimes). No vendor has to support it: the agent writes ordinary
+agent (Claude Code, Codex, Antigravity, Grok Build, OpenCode, Kimi, Cursor,
+DeepSeek Harness, Devin and the external runtimes). No vendor has to support it: the agent writes ordinary
 Markdown, and the thread draws it.
 
 ## What is drawn
@@ -70,8 +70,8 @@ opens beside the conversation on a click.
 `VISUALS_GUIDE` in `dodaios/agent_chat/thread_visuals.py` says what the thread
 draws, when a picture is worth it, the colour names, that scripts wait for a
 click and where to save a file. Claude Code (and GLM) read it in their system
-prompt; every other CLI gets it in front of the message, next to the question
-block (`ASK_PROTOCOL`). Only coding threads are told: the assistant's own
+prompt; every other CLI gets it in front of the message, next to the progress
+note (`PROGRESS_GUIDE`) and the question block (`ASK_PROTOCOL`). Only coding threads are told: the assistant's own
 conversation and plain chats keep their prompts.
 
 ## Code

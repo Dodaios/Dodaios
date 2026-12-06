@@ -396,3 +396,14 @@ def test_the_command_stops_at_a_fork_pull_request_and_runs_nothing_of_it(
     calls.clear()
     assert dp.main(["7", "--run-untrusted-code"]) == 0
     assert calls == [("npm", {"share": False}), ("build", {"remember": False}), ("launch", {})]
+
+
+def test_ensure_electron_runtime_skips_when_pywebview_or_old_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DODAIOS_DESKTOP_SHELL", "pywebview")
+    assert "skipped" in dp.ensure_electron_runtime(tmp_path, tmp_path / "data", "python")
+
+    monkeypatch.delenv("DODAIOS_DESKTOP_SHELL", raising=False)
+    assert "skipped" in dp.ensure_electron_runtime(tmp_path, tmp_path / "data", "python")
+

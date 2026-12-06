@@ -2,7 +2,7 @@
  * Where the voice orb sits: the active look (`docs/looks.md`) if one is
  * picked and working, otherwise the orb itself (`children`).
  */
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { LookFrame } from "@/components/looks/LookFrame";
 import { useActiveLook, useLooksStore } from "@/store/looks";
 import type { VoiceState } from "@/store/events";
@@ -10,11 +10,13 @@ import type { VoiceState } from "@/store/events";
 export function LookSlot({
   state,
   className,
+  style,
   children,
 }: {
   state: VoiceState;
   /** Size and position of the frame; match the orb it replaces. */
   className?: string;
+  style?: CSSProperties;
   children: ReactNode;
 }) {
   const look = useActiveLook();
@@ -27,6 +29,7 @@ export function LookSlot({
       state={state}
       onFail={() => markFailed(look.id)}
       className={className}
+      style={style}
     />
   );
 }

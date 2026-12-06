@@ -537,6 +537,10 @@ class RealtimeToolBridge:
         self._vetoed_tool = ""
         self._last_user_text = ""
 
+    def approve_for(self, approval_ref: str) -> None:
+        """Send approval cards to ``approval_ref``: a call took these tools over."""
+        self._interactive_approval_ref = approval_ref
+
     @classmethod
     def from_supervisor_gateway(
         cls,

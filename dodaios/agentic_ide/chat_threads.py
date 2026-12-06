@@ -258,11 +258,12 @@ class ChatThreads:
         title: str = "",
         model: str = "",
         effort: str = "",
+        speed: str = "",
     ) -> dict[str, Any]:
         """Open one empty thread in ``folder``; its row for the creation receipt.
 
         ``model`` is the resolved catalog id, and ``effort`` is the requested
-        level. An empty pick uses the CLI's own default. Nothing runs
+        level. Speed is the catalog tier ID. An empty pick uses the CLI's default. Nothing runs
         yet: the task follows as a :meth:`send`, so the caller can record the
         new thread before a slow start can outlive the request.
         """
@@ -275,6 +276,7 @@ class ChatThreads:
             provider=row.id,
             model=model,
             effort=effort.strip() or None,
+            speed=speed,
             cwd=folder,
             # The app's default access mode, the one a grid pane opens in too
             # (for Claude Code and Codex that is the mode that never asks).
@@ -294,6 +296,7 @@ class ChatThreads:
             "mode": VIEW_CHAT,
             **({"model": session.model} if session.model else {}),
             **({"effort": session.effort} if session.effort else {}),
+            **({"speed": session.speed} if session.speed else {}),
         }
 
     async def announce(self, reply_session_id: str, session_id: str) -> None:

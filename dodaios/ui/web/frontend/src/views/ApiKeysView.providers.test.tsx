@@ -96,7 +96,12 @@ const LIVE = {
 
 let calls: { url: string; method: string; body: unknown }[] = [];
 let prefs: { disabled: string[]; api_only: string[]; hidden_models: Record<string, string[]> };
-let routeOverrides: { providers?: unknown; families?: unknown; agents?: unknown };
+let routeOverrides: {
+  providers?: unknown;
+  families?: unknown;
+  agents?: unknown;
+  geminiAccess?: () => { ok: boolean; status: number; body: unknown };
+};
 
 beforeEach(() => {
   calls = [];
@@ -126,6 +131,10 @@ beforeEach(() => {
       const url = String(input);
       const method = (init?.method ?? "GET").toUpperCase();
       calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (url.startsWith("/api/voice/gemini/access") && routeOverrides.geminiAccess) {
+        const res = routeOverrides.geminiAccess();
+        return { ok: res.ok, status: res.status, json: async () => res.body, text: async () => "" } as Response;
+      }
       const match = Object.keys(routes)
         .sort((a, b) => b.length - a.length)
         .find((prefix) => url.startsWith(prefix));
@@ -187,6 +196,43 @@ describe("ApiKeysView — Live calls", () => {
     fireEvent.click(await screen.findByRole("option", { name: "GPT-Live" }));
     expect(within(voice).queryByTestId("gemini-live-access")).toBeNull();
     expect(within(voice).queryByText("Talk with Antigravity")).toBeNull();
+  });
+
+  it("keeps Gemini Live API-key mode working when /api/voice/gemini/access returns 404 on an older backend", async () => {
+    routeOverrides.geminiAccess = () => ({ ok: false, status: 404, body: { detail: "Not Found" } });
+    routeOverrides.providers = { providers: PROVIDERS.map((p) => (p.id === "gemini-live" ? { ...p, active: false } : p)) };
+    renderPage();
+    const voice = await screen.findByTestId("apikeys-voice");
+    fireEvent.click(await within(voice).findByTestId("live-model-picker"));
+    fireEvent.click(await screen.findByRole("option", { name: "Gemini Live" }));
+    const chooser = await within(voice).findByTestId("gemini-live-access");
+    const saveBtn = await within(voice).findByRole("button", { name: "Save and use Gemini Live" });
+    await waitFor(() => expect((saveBtn as HTMLButtonElement).disabled).toBe(false));
+    expect(within(voice).queryByRole("alert")).toBeNull();
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      const switchCall = calls.find((c) => c.url === "/api/realtime/switch");
+      expect(switchCall?.body).toEqual({ provider: "gemini-live", persist: true, accept_experimental: false });
+    });
+    // Switching to Subscription on an older backend asks for a restart instead of allowing an unsupported save.
+    fireEvent.click(within(chooser).getByRole("radio", { name: "Subscription" }));
+    expect(within(voice).getByText("Restart required to take effect.")).toBeTruthy();
+    expect((within(voice).getByRole("button", { name: "Save and use Gemini Live" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("offers an inline retry button when /api/voice/gemini/access fails with a server error", async () => {
+    let fail = true;
+    routeOverrides.geminiAccess = () => (fail
+      ? { ok: false, status: 503, body: { detail: "Unavailable" } }
+      : { ok: true, status: 200, body: { mode: "api_key", installed: true } });
+    renderPage();
+    const voice = await screen.findByTestId("apikeys-voice");
+    const alert = await within(voice).findByRole("alert");
+    expect(alert.textContent).toContain("The saved access could not be loaded");
+    fail = false;
+    fireEvent.click(within(alert).getByRole("button", { name: /retry/i }));
+    await waitFor(() => expect(within(voice).queryByRole("alert")).toBeNull());
+    expect(within(voice).getByText("Saved & active")).toBeTruthy();
   });
 
   it("opens on live calls with the GPT-Live pane and one OpenAI key row", async () => {

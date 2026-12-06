@@ -7,6 +7,8 @@ import { useEventStore } from "@/store/events";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { startCodingChat, startTeamChat } from "./startCodingChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
+import { useIdeSidePanelStore } from "@/store/ideSidePanel";
+import { THREAD_OVERVIEW_HIDDEN_KEY, useThreadOverviewStore } from "@/store/threadOverview";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadSubagentsStore } from "@/store/threadSubagents";
 
@@ -572,6 +574,101 @@ describe("ThreadView", () => {
     expect(dock.textContent).toContain("1 sub-agent");
     expect(dock.textContent).toContain("1 working");
     expect(useThreadSubagentsStore.getState().rows.map((r) => r.title)).toEqual(["DeepDive Auditor"]);
+  });
+
+  describe("overview", () => {
+    /** The open thread s1 with one finished turn; `width` is what its column measures. */
+    function openThread(width: number, column?: { projectId: string; sessionId: string }) {
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(900);
+      useIdeSidePanelStore.setState({ open: false });
+      useThreadOverviewStore.setState({ hidden: false });
+      useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
+      api.fetchAgentChatSessions.mockResolvedValue([sessionRow()]);
+      useIdeThreadsStore.setState({ projectOf: { s1: "p1" } });
+      useThreadChatStore.setState({ sessions: [sessionRow()] });
+      render(<ThreadView onScreen column={column as never} />);
+      const store = useThreadChatStore.getState();
+      act(() => {
+        store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "fix the login test" } });
+        store.ingest({ seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1", provider: "claude-api", model: "", effort: "high", runner: "claude-cli" } });
+        store.ingest({ seq: 3, ts_ms: 1100, kind: "tool_call", payload: { turn_id: "t1", call_id: "c1", name: "Edit", input: { file_path: "/repo/src/login.ts", old_string: "a", new_string: "b" } } });
+        store.ingest({ seq: 4, ts_ms: 1200, kind: "tool_result", payload: { turn_id: "t1", call_id: "c1", output: "ok", is_error: false, duration_ms: 100 } });
+        store.ingest({ seq: 5, ts_ms: 1500, kind: "assistant_text", payload: { turn_id: "t1", message_id: "m1", text: "The test passes now." } });
+        store.ingest({ seq: 6, ts_ms: 4000, kind: "turn_finished", payload: { turn_id: "t1", status: "done", duration_ms: 3000, usage: null, error: null } });
+      });
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      useIdeSidePanelStore.setState({ open: false });
+      useThreadOverviewStore.setState({ hidden: false });
+    });
+
+    it("stands beside the conversation while no side panel is open, with what the thread's agent edited", async () => {
+      openThread(1600);
+      const card = await screen.findByTestId("thread-overview");
+      expect(card.getAttribute("data-floating")).toBeNull();
+      expect(within(card).getByTestId("thread-overview-file").textContent).toContain("login.ts");
+      expect(screen.getByTestId("thread-header-overview").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("gives way as soon as a side panel opens, and comes back when it closes", async () => {
+      openThread(1600);
+      await screen.findByTestId("thread-overview");
+      act(() => useIdeSidePanelStore.getState().openTab("files"));
+      expect(screen.queryByTestId("thread-overview")).toBeNull();
+      expect(screen.queryByTestId("thread-header-overview")).toBeNull();
+      act(() => useIdeSidePanelStore.getState().setOpen(false));
+      expect(screen.getByTestId("thread-overview")).toBeTruthy();
+    });
+
+    it("opens the side panel from an entry and so makes room for it", async () => {
+      openThread(1600);
+      fireEvent.click(within(await screen.findByTestId("thread-overview")).getByTestId("thread-overview-git"));
+      expect(useIdeSidePanelStore.getState()).toMatchObject({ open: true, active: "git" });
+      expect(screen.queryByTestId("thread-overview")).toBeNull();
+    });
+
+    it("folds away for every thread from the title bar, and the choice is kept", async () => {
+      openThread(1600);
+      await screen.findByTestId("thread-overview");
+      fireEvent.click(screen.getByTestId("thread-header-overview"));
+      expect(screen.queryByTestId("thread-overview")).toBeNull();
+      expect(localStorage.getItem(THREAD_OVERVIEW_HIDDEN_KEY)).toBe("1");
+      expect(screen.getByTestId("thread-header-overview").getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(screen.getByTestId("thread-header-overview"));
+      expect(screen.getByTestId("thread-overview")).toBeTruthy();
+      expect(localStorage.getItem(THREAD_OVERVIEW_HIDDEN_KEY)).toBe("0");
+    });
+
+    it("moves the conversation and the box over only in a column too narrow to keep them centred", async () => {
+      openThread(1000);
+      await screen.findByTestId("thread-overview");
+      expect((screen.getByTestId("thread-timeline") as HTMLElement).style.paddingRight).toBe("312px");
+    });
+
+    it("opens over the conversation from the title bar where the column is too narrow, and closes on a press elsewhere", async () => {
+      openThread(700);
+      await screen.findByTestId("thread-header-overview");
+      expect(screen.queryByTestId("thread-overview")).toBeNull();
+      fireEvent.click(screen.getByTestId("thread-header-overview"));
+      expect(screen.getByTestId("thread-overview").getAttribute("data-floating")).toBe("true");
+      // Lying over the conversation, it moves nothing.
+      expect(["", "0px"]).toContain((screen.getByTestId("thread-timeline") as HTMLElement).style.paddingRight);
+      fireEvent.pointerDown(screen.getByTestId("thread-composer-input"));
+      expect(screen.queryByTestId("thread-overview")).toBeNull();
+      // The choice to keep the card beside a wide column is not touched by a look in a narrow one.
+      expect(localStorage.getItem(THREAD_OVERVIEW_HIDDEN_KEY)).toBeNull();
+    });
+
+    it("stays out of a thread that has nothing yet", async () => {
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1600);
+      render(<ThreadView onScreen />);
+      await waitFor(() => expect(useThreadChatStore.getState().draft.provider).toBe("claude-api"));
+      expect(screen.queryByTestId("thread-overview")).toBeNull();
+      expect(screen.queryByTestId("thread-header-overview")).toBeNull();
+    });
   });
 });
 

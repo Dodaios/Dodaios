@@ -60,8 +60,8 @@ describe("folio strings", () => {
       }
     });
 
-    it(`${lang}: the main dictionary names the section "Folio"`, () => {
-      expect((main.nav as Tree).folio).toBe("Folio");
+    it(`${lang}: the main dictionary names the section consistently`, () => {
+      expect((main.nav as Tree).folio).toBe((chunk.folio as Tree).title);
     });
   }
 

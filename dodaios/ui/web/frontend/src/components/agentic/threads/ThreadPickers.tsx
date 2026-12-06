@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Pause, Zap } from "lucide-react";
-import { brainValue, splitBrainValue } from "@/components/agentchat/AgentComposer";
+import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/AgentComposer";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
@@ -42,7 +42,7 @@ export function agentName(provider: Pick<ProviderOption, "agent" | "label">): st
  * A row's own mark: a coding agent's, or the provider's logo for a seat that
  * is an API behind a key. Never a letter in a box.
  */
-function ProviderMark({ provider }: { provider: ProviderOption }) {
+export function ProviderMark({ provider }: { provider: ProviderOption }) {
   return provider.agent
     ? <AgentMark agent={provider.agent} label={provider.label} logoUrl={provider.logoUrl} variant="plain" size="sm" />
     : <ProviderLogo providerId={provider.id} label={provider.label} size="sm" />;
@@ -78,32 +78,52 @@ export function AgentModelPicker({
   liveModels,
   draft,
   lockedProvider,
+  lockedHint,
+  handoverFrom = null,
   subagentModel = "",
   onPick,
   onOpen,
+  testId = "thread-model-picker",
 }: {
   providers: ProviderOption[];
   liveModels: Record<string, CuratedModel[]>;
   draft: ComposerDraft;
-  /** A thread that has started keeps its coding agent; only the model can change. */
+  /** Non-null while switching to another provider is disabled (e.g. a turn is actively running). */
   lockedProvider: string | null;
+  /** Optional hint shown on locked providers; defaults to `ide_threads.hint_new_thread`. */
+  lockedHint?: string;
+  /** Current provider of an already-started idle thread: other connected providers show a context-handover hint. */
+  handoverFrom?: string | null;
   /** The model of the sub-agent open on screen; it stands in for the pick, which cannot change it. */
   subagentModel?: string;
   onPick: (provider: string, model: string) => void;
   /** The list was opened: the moment to ask the CLIs for newer models. */
   onOpen?: () => void;
+  testId?: string;
 }) {
   const t = useT();
   const olderLabel = t("agent_chat.older_models");
-  const newThreadHint = t("ide_threads.hint_new_thread");
+  const effectiveLockedHint = lockedHint ?? t("ide_threads.hint_new_thread");
+  const handoverHint = t("ide_threads.hint_context_handover");
   const notInstalledHint = t("agent_chat.provider_not_installed");
   const connectFirstHint = t("ide_threads.hint_connect_first");
   const saved = useSavedHiddenModels((state) => state.hidden);
+  const onCloud = isCloudTarget(draft.computerId);
   const providers = useMemo(() => listed.filter((provider) => isOffered(provider, draft.provider)), [listed, draft.provider]);
   const groups = useMemo<ComboboxGroup[]>(() => providers.map((provider) => {
     const locked = lockedProvider !== null && provider.id !== lockedProvider;
-    const disabled = !provider.connected || locked;
-    const hint = locked ? newThreadHint : !provider.connected ? (provider.cli_installed === false ? notInstalledHint : connectFirstHint) : undefined;
+    const cloudModelLocked = onCloud && provider.id === draft.provider && provider.cloud?.supports_model === false;
+    const handover = !locked && handoverFrom !== null && provider.id !== handoverFrom && provider.connected;
+    const disabled = !provider.connected || locked || cloudModelLocked;
+    const hint = locked
+      ? effectiveLockedHint
+      : cloudModelLocked && provider.cloud
+        ? t("ide_threads.hint_cloud_managed_model").replace("{{cloud}}", provider.cloud.label)
+        : !provider.connected
+          ? (provider.cli_installed === false ? notInstalledHint : connectFirstHint)
+          : handover
+            ? handoverHint
+            : undefined;
     const icon = <ProviderMark provider={provider} />;
     // Whose model a row is, on a quiet second line under its name.
     const owner = (note?: string) => <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -116,7 +136,8 @@ export function AgentModelPicker({
     const toOption = (model: CuratedModel): ComboboxOption => ({
       value: brainValue(provider.id, model.id),
       label: model.label || model.id,
-      triggerLabel: `${agentName(provider)} · ${model.label || model.id}`,
+      // The agent's mark sits beside the trigger, so it names only the model.
+      triggerLabel: shortModelLabel(model.label || model.id, agentName(provider)),
       description: owner(model.note),
       hint,
       searchText: `${model.id} ${agentName(provider)}`,
@@ -134,7 +155,7 @@ export function AgentModelPicker({
         : [{ value: brainValue(provider.id, ""), label: agentName(provider), description: owner(), hint, disabled, searchText: agentName(provider) }],
       more: ranked.older.length ? { label: olderLabel, options: ranked.older.map(toOption) } : undefined,
     };
-  }), [providers, liveModels, lockedProvider, draft.provider, draft.model, saved, olderLabel, newThreadHint, notInstalledHint, connectFirstHint]);
+  }), [providers, liveModels, lockedProvider, handoverFrom, draft.provider, draft.model, onCloud, saved, olderLabel, effectiveLockedHint, handoverHint, notInstalledHint, connectFirstHint, t]);
   // The rail on the panel's left: one mark per coding agent, plus favourites.
   const sections = useMemo<BrainSection[]>(() => providers.map((provider) => ({
     id: provider.id,
@@ -157,18 +178,27 @@ export function AgentModelPicker({
       <span className="truncate">{subagentModel}</span>
     </span>;
   }
+  const cloudManagedModel = onCloud && picked?.cloud?.supports_model === false;
+  const cloudLabel = cloudManagedModel && picked?.cloud
+    ? t("ide_threads.cloud_managed_model").replace("{{cloud}}", picked.cloud.label)
+    : "";
+  const cloudTitle = cloudManagedModel && picked?.cloud
+    ? t("ide_threads.hint_cloud_managed_model").replace("{{cloud}}", picked.cloud.label)
+    : "";
   // A model off the list keeps a readable name. A thread whose agent has not
   // said yet which model it runs shows the agent: one is chosen already.
   const runnerLabel = picked ? agentName(picked) : draft.provider;
   const modelLabel = modelName(draft.model, picked ? modelsOf(picked, liveModels) : []);
+  // The mark beside the trigger names a known agent; only an unknown one keeps its name in words.
+  const fullLabel = modelLabel ? [runnerLabel, modelLabel].filter(Boolean).join(" · ") : "";
   const fallbackLabel = modelLabel
-    ? [runnerLabel, modelLabel].filter(Boolean).join(" · ")
-    : lockedProvider !== null && runnerLabel ? runnerLabel
+    ? (picked ? shortModelLabel(modelLabel, runnerLabel) : fullLabel)
+    : (lockedProvider !== null || handoverFrom !== null) && runnerLabel ? runnerLabel
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
-  return <ComposerBrainPicker agentRail testId="thread-model-picker" ariaLabel={t("ide_threads.agent_model_aria")}
-    value={brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider} onOpen={onOpen}
+  return <ComposerBrainPicker agentRail testId={testId} ariaLabel={t("ide_threads.agent_model_aria")}
+    value={cloudManagedModel ? "" : brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider} onOpen={onOpen}
     onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
-    fallbackLabel={fallbackLabel} title={fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
+    fallbackLabel={cloudLabel || fallbackLabel} title={cloudTitle || fullLabel || fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
     triggerPrefix={picked ? <ProviderMark provider={picked} /> : undefined} />;
 }
 
@@ -213,7 +243,8 @@ export function EffortPicker({ provider, draft, liveModels, onPick, onPickSpeed,
     [provider, liveModels, draft.model, onPickSpeed],
   );
   const hasEffort = !(levels.length === 0 || (levels.length === 1 && levels[0] === ""));
-  if (!hasEffort && speeds.length === 0) return null;
+  const cloudEffortUnsupported = isCloudTarget(draft.computerId) && provider?.cloud?.supports_effort === false;
+  if (cloudEffortUnsupported || (!hasEffort && speeds.length === 0)) return null;
   // A stored tier this model does not offer runs at the standard speed.
   const speedIndex = speeds.findIndex((tier) => tier.id === draft.speed);
   const speed = speedIndex >= 0 ? speeds[speedIndex].id : "";

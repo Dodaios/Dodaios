@@ -165,6 +165,7 @@ describe("ThreadBranchBar", () => {
     expect(screen.getByTestId("thread-folder").tagName).toBe("SPAN");
     expect(screen.queryByTestId("thread-worktree-toggle")).toBeNull();
     expect((screen.getByTestId("thread-machine") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId("thread-handover-chip")).toBeNull();
   });
 });
 

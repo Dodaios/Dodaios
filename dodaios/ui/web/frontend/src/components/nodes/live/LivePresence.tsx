@@ -31,6 +31,8 @@ export interface LivePresenceProps {
   building: boolean;
   /** A muted per-agent ink, only when several agents work at once (HSL channels). */
   tint?: string | null;
+  /** Outline build progress from the backend (`done/total`). */
+  progress?: { done: number; total: number } | null;
   /** The pieces, once drawn, for the player. */
   onReady: (elements: PresenceElements | null) => void;
   /** The edge chip was pressed: bring the agent's work into view and follow it again. */
@@ -40,7 +42,7 @@ export interface LivePresenceProps {
 }
 
 export const LivePresence = forwardRef<HTMLDivElement, LivePresenceProps>(function LivePresence(
-  { name, status, visible, building, tint, onReady, onJump, jumpLabel },
+  { name, status, visible, building, tint, progress, onReady, onJump, jumpLabel },
   layer,
 ) {
   const cursor = useRef<HTMLDivElement>(null);
@@ -49,6 +51,7 @@ export const LivePresence = forwardRef<HTMLDivElement, LivePresenceProps>(functi
   const art = useRef<HTMLDivElement>(null);
   const arrow = useRef<HTMLDivElement>(null);
   const ring = useRef<HTMLDivElement>(null);
+  const caretBar = useRef<HTMLDivElement>(null);
   const edge = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (cursor.current && frame.current && tag.current) {
@@ -59,12 +62,15 @@ export const LivePresence = forwardRef<HTMLDivElement, LivePresenceProps>(functi
         art: art.current ?? undefined,
         arrow: arrow.current ?? undefined,
         ring: ring.current ?? undefined,
+        caretBar: caretBar.current ?? undefined,
         edge: edge.current ?? undefined,
       });
     }
     return () => onReady(null);
   }, [onReady]);
   const style = tint ? ({ "--presence-ink": tint, "--agent-glow": tint } as CSSProperties) : undefined;
+  const determinate = Boolean(progress && progress.total > 0);
+  const ratio = determinate && progress ? Math.min(1, Math.max(0.08, progress.done / progress.total)) : 0;
   return (
     <div
       ref={layer}
@@ -78,7 +84,20 @@ export const LivePresence = forwardRef<HTMLDivElement, LivePresenceProps>(functi
       data-offscreen=""
       style={style}
     >
+      {building && (
+        <div
+          className="live-presence-progress"
+          data-testid="live-presence-progress"
+          data-mode={determinate ? "determinate" : "indeterminate"}
+        >
+          <div
+            className="live-presence-progress-fill"
+            style={determinate ? { transform: `scaleX(${ratio.toFixed(3)})` } : undefined}
+          />
+        </div>
+      )}
       <div ref={frame} className="live-presence-frame" data-shown="false" data-testid="live-presence-frame" />
+      <div ref={caretBar} className="live-presence-caret" data-shown="false" data-testid="live-presence-caret" />
       <div ref={cursor} className="live-presence-cursor" data-testid="live-presence-cursor">
         <div ref={ring} className="live-presence-ring" />
         <div ref={art} className="live-presence-art">

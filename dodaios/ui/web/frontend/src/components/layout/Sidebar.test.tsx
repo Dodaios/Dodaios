@@ -721,21 +721,16 @@ describe("the sidebar's rail holds the pages reached most and what needs the per
 
   test("every listed destination remains reachable", () => {
     renderSidebar();
-    const hubLinks = new Set<string>(
-      HUB_GROUPS.flatMap((group) => group.entries).flatMap((entry) => (entry.kind === "link" ? [entry.id] : [])),
-    );
-    for (const item of [...LISTED_NAV_GROUPS.flat(), ...NAV_FOOTER_ITEMS]) {
-      // Hub tabs are one profile-button click away; the hub selects them itself.
-      if ((SETTINGS_HUB_IDS as readonly string[]).includes(item.id)) continue;
-      // The conversation is the assistant's row; coding threads and terminals are the list under it.
-      if (item.id === "chats" || item.id === "agentic-ide") continue;
-      // Every other page is a link inside the Settings hub.
-      else expect(hubLinks.has(item.id), item.id).toBe(true);
-    }
-    // And every hub id is still a valid section id — an id the hub lists
+    // Every hub id is still a valid section id — an id the hub lists
     // that stops resolving strands deep links, the deck and voice commands.
+    for (const item of [...LISTED_NAV_GROUPS.flat(), ...NAV_FOOTER_ITEMS]) {
+      expect(isSectionId(item.id), item.id).toBe(true);
+    }
     for (const id of SETTINGS_HUB_IDS) {
       expect(isSectionId(id)).toBe(true);
     }
+    // Settings stays focused on settings, keeping only Memory under Assistant.
+    const hubLinks = HUB_GROUPS.flatMap((group) => group.entries).flatMap((entry) => (entry.kind === "link" ? [entry.id] : []));
+    expect(hubLinks).toEqual(["memory"]);
   });
 });

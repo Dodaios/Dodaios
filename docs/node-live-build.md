@@ -1,9 +1,11 @@
 # Node live build
 
-When an agent creates or edits a node, the person watches it being built
-beside the conversation. The node window opens by itself, the type's skeleton
-shows while its editor loads, and every edit plays in with the agent's
-presence: a cursor, a name tag, and a frame around what is being written.
+When an agent creates or edits a node, the person watches it being built in a
+docked split-panel beside the conversation (no dimming scrim). The node panel
+slides in on the right while the conversation stays on the left, the type's
+skeleton shows while its editor loads, and every edit plays in with the agent's
+presence: a cursor, a caret bar while typing, a name tag, a top progress
+hairline, and a frame around what is being written.
 
 This page is the contract for the shared core and for each type's own reveal.
 
@@ -47,7 +49,11 @@ This page is the contract for the shared core and for each type's own reveal.
 | `author_name` | The name on the tag: the assistant's name, a named agent's name, or the coding agent's name. |
 | `author_id` | Tells authors apart: `lead`, `agent:<id>`, `thread:<session id>`, `person`. |
 | `session_id` | The chat session the call came from, or `""`. |
-| `step` | The agent's current step when known, else `""`. Reserved: the backend sends `""` today. |
+| `step` | The agent's current step when known, else `""`. |
+| `progress_done` | How many outline parts (sections, slides, sheets) currently hold content (`0` for person saves or non-outlined types). |
+| `progress_total` | Total outline parts in the spec (`0` when unmeasured). |
+| `remaining_gaps` | Number of outline parts still empty. |
+| `next_gap` | Clean title/name of the first remaining empty part from the spec itself, or `""`. |
 
 A write that no tool named is the person's: a rename, Undo in the library, an
 editor's save. A person's write never starts a playback or shows presence.
@@ -158,14 +164,13 @@ them. They are the ones a colleague's cursor has in a shared document:
   target does not overlap it (the next slide, a part of the editor far away),
   the frame does not glide across the editor. It lands on the new target and
   fades in.
-- Nothing is drawn until the cursor rests on something written
-  (`data-placed`). Before that, the chat card's "being built" line is the
-  only sign.
-- **Scrolling.** A scroll moves the frame and the cursor rigidly, in the same
-  frame as the content: the player follows the work's scroller offsets each
-  frame. A target that only moved (a board pan, a resized window, an inner
-  area that scrolled) takes the frame along at once. Only the presence's own
-  growth and moves are eased.
+- While an agent starts building before its first edit lands, the cursor rests
+  softly near the center of the node area (`standby`).
+- **Scrolling.** A scroll listener updates the frame and the cursor synchronously
+  on every `scroll` event (`syncVisuals`), snapping rigidly to the content's
+  measured bounding box and clipping cleanly below sticky headers (`thead`) and
+  above sticky footers (`tfoot`). Only the frame's growth onto a newly revealed
+  unit is eased.
 - **Out of view.** When the work lies outside the visible area (the person
   scrolled away), the cursor is not drawn at the edge. A chip with the
   agent's name sits in the middle of that edge and points toward the work.
@@ -176,12 +181,12 @@ The cursor works where the work is (`live/writing.ts`):
 
 | Type | What the hand does |
 |------|--------------------|
-| docs | A paragraph, a heading, a list item and a quote are written word group by word group at the caret. A table row is typed cell by cell. |
-| sheets | The header and each row are typed cell by cell from the left (`cellsWriting`, `CELL_MS` each). |
-| slides | Text is written at its caret. A picture shows a skeleton first. |
+| docs | A paragraph, a heading, a list item, a quote and a code block are written word group by word group at the caret (both on updates and on initial mid-build open). A table row is typed cell by cell. |
+| sheets | The header and each row are typed cell by cell from the left (`cellsWriting`, `CELL_MS` each) with a crisp left-to-right sweep, followed by a synchronized highlight on any changed totals. |
+| slides | Slide text fields and free text elements are written word group by word group at the caret inside the slide's shadow root (`::highlight(live-unwritten)`), falling back to a wipe when Highlights are unavailable. Pictures, charts and tables show a skeleton first (`skeletonReveal`). |
 | motion (Clips) | A new clip is pulled out to its length: the cursor drags its right edge while it grows (`gesture`, `PULL_MS`). |
 | whiteboard | Each piece is drawn: a shape grows from its corner as the cursor drags to the opposite one, and an arrow is pulled along its points. A text is typed letter by letter, and a label appears once its box is drawn. |
-| data | A figure counts up and a chart draws, with the cursor at the end of the card. |
+| data | Managed via `UnitMotion` inside `LivePlayer`: text cards write at the caret, metric cards count up with the cursor beside the live figure (`metricMotion`), chart cards draw with the cursor sweeping across the plot (`chartMotion`), and tables type cell by cell. |
 
 Arrow and tag look the same in both themes, so they read on any page. The
 frame and the skeletons come from tokens in `src/index.css`:
@@ -206,7 +211,8 @@ frame). A single agent always glows in the signal colour. Use no other hue.
 |------|-------|---------|
 | `fadeMs` | 220 | One unit fades from `fromOpacity` (0.3) to full. |
 | `staggerMs` | 90 | From one unit's start to the next. |
-| `maxBatchMs` | 3000 | A batch never plays longer. Long batches are compressed. |
+| `maxBatchMs` | 3000 | A plain fade batch never plays longer. Long batches are compressed. |
+| `maxMotionBatchMs` | 6500 | Budget for crafted motion batches (`UnitMotion`: typing, drawing, cells, counting). |
 | `maxUnits` | 60 | More units are revealed in groups. |
 | `settleWaitMs` | 160 | The wait before a retry, and before opening mid-build. |
 | `captureMs` | 700 | DOM changes this long after the batch started still join it (only with `lateJoin`). |
@@ -230,9 +236,14 @@ build with no agent write for `IDLE_SETTLE_MS` (90 s) ends anyway.
 
 ## Interruption and the person
 
-- Typing, a click into the content, the wheel or a touch in the body finishes
-  the playback at once. The view then stops following the writing until the
-  person presses the edge chip or the build ends.
+- While an agent is actively building (`building === true`), the editor body and
+  formatting toolbar stay read-only (`data-live-building="true"`, blocking
+  typing, input mutations, and clicks on editable controls) so the person cannot
+  accidentally collide with incoming agent updates. Once the turn ends,
+  clicking or typing finishes any remaining reveal at once.
+- Scrolling (`wheel`, `touchstart`, and scroll keys) stays completely free
+  throughout the build and pauses auto-follow (`pauseFollowing`) without
+  cancelling the running playback animation (press the edge chip to jump back).
 - The view follows the writing (`scrollIntoView`, nearest) only until then.
 - With `prefers-reduced-motion`, the batch shows at once. Only the presence
   moves.
@@ -251,6 +262,9 @@ The `node` tool's guide for docs, slides, sheets and data ends with
 with its title and a skeleton spec, then fills it with several `update` calls
 with `changes`, in reading order. Each call is one batch. The playback only
 smooths each step.
+
+Every write's answer names the places that are still empty, so a skeleton is
+not left as it is (`docs/nodes.md`, "Unfinished nodes").
 
 A sheet's skeleton names each column's type and unit. The grid infers an
 untyped column's type from its cells, so an empty column counts as text: it

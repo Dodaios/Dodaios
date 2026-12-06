@@ -1,38 +1,56 @@
 import { describe, expect, it } from "vitest";
 
-import { NAV_GROUPS, SETTINGS_HUB_IDS } from "@/components/layout/navGroups";
+import { SETTINGS_HUB_IDS } from "@/components/layout/navGroups";
 import { HUB_GROUPS, HUB_PAGES, PAGE_ENTRIES, entryKey, pageForTarget, resolveHubTab } from "@/views/settings/hubNav";
 
 /**
- * The tabs the hub lists. Two former entries are gone on purpose
- * (2026-11-13): "settings" (the whole General page repeated the three slices
- * beside it) and "socials" (a list of links, not a setting).
+ * The tabs the hub lists in its simplified sidebar: only the essential
+ * user-facing settings stay visible; everything else falls back to system
+ * defaults while keeping deep links intact.
  */
 const LISTED_TABS = [
-  "shortcuts", "appshots", "pets", "designs", "profile",
-  "agent-instructions", "computers", "apikeys", "costs", "feedback",
-  "notifications", "trust", "phone",
+  "profile",
+  "notifications",
+  "costs",
+  "shortcuts",
+  "apikeys",
+  "computers",
+  "agent-instructions",
+  "pets",
+  "trust",
 ];
 
-/** Hub ids that answer a deep link but have no entry of their own. */
-const UNLISTED_IDS = ["socials"];
+/** Hub ids that still answer deep links or voice commands without crowding the sidebar. */
+const UNLISTED_IDS = [
+  "socials",
+  "appshots",
+  "designs",
+  "phone",
+  "feedback",
+];
 
-/** The General page's groups (SettingsView SECTIONS). */
+/** The General page's rendered groups (SettingsView SECTIONS). */
 const GENERAL_SECTIONS = [
-  "languages", "app", "voice", "wake-word", "system-prompt", "agent-briefs", "approvals", "node-live",
-  "self-build", "music", "overlay-taskbar",
+  "languages",
+  "app",
+  "voice",
+  "wake-word",
 ];
 
 const entries = HUB_GROUPS.flatMap((group) => group.entries);
 
-describe("the Settings hub's six groups", () => {
-  it("are You, Voice, Connections, Assistant, Tools, Advanced — in that order", () => {
-    expect(HUB_GROUPS.map((group) => group.id)).toEqual(["you", "voice", "connections", "agents", "tools", "advanced"]);
+describe("the Settings hub's three groups", () => {
+  it("are You, Voice, Assistant — in that order", () => {
+    expect(HUB_GROUPS.map((group) => group.id)).toEqual(["you", "voice", "agents"]);
   });
 
-  it("list every tab exactly once, and the whole General page not at all", () => {
+  it("list only the essential tabs, no whole General page, and Memory right under Nova", () => {
     const tabs = entries.flatMap((entry) => (entry.kind === "tab" ? [entry.id] : []));
+    const links = entries.flatMap((entry) => (entry.kind === "link" ? [entry.id] : []));
     expect([...tabs].sort()).toEqual([...LISTED_TABS].sort());
+    expect(links).toEqual(["memory"]);
+    const agents = HUB_GROUPS.find((group) => group.id === "agents")!.entries.map(entryKey);
+    expect(agents.indexOf("memory")).toBe(agents.indexOf("agent-instructions") + 1);
   });
 
   it("give every entry a unique key", () => {
@@ -40,28 +58,25 @@ describe("the Settings hub's six groups", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("put every General group in exactly one page, so no setting is listed twice", () => {
+  it("put every rendered General group in exactly one page, so no setting is listed twice", () => {
     const named = Object.values(HUB_PAGES).flat();
     expect([...named].sort()).toEqual([...GENERAL_SECTIONS].sort());
     expect(new Set(named).size).toBe(named.length);
     expect(Object.keys(PAGE_ENTRIES).sort()).toEqual(Object.keys(HUB_PAGES).sort());
   });
-
-  it("link only to sections outside the hub that the sidebar knows", () => {
-    const sidebarIds = NAV_GROUPS.flat().flatMap((item) => [item.id, ...(item.matchIds ?? [])]);
-    for (const entry of entries) {
-      if (entry.kind !== "link") continue;
-      expect(SETTINGS_HUB_IDS).not.toContain(entry.id);
-      expect(sidebarIds).toContain(entry.id);
-    }
-  });
 });
 
 describe("resolveHubTab keeps every deep link working", () => {
-  it.each(SETTINGS_HUB_IDS.filter((id) => !UNLISTED_IDS.includes(id)).map((id) => [id]))("%s resolves to a tab", (id) => {
+  it.each(SETTINGS_HUB_IDS.filter((id) => !UNLISTED_IDS.includes(id)).map((id) => [id]))("%s resolves to a listed entry", (id) => {
     const { content, highlight } = resolveHubTab(id, null);
     expect(content).toBeTruthy();
     expect(entries.map(entryKey)).toContain(highlight);
+  });
+
+  it.each(UNLISTED_IDS.map((id) => [id]))("%s still resolves for deep links without a sidebar entry", (id) => {
+    const { content, page } = resolveHubTab(id, null);
+    expect(content).toBe(id);
+    expect(page).toBeNull();
   });
 
   it("lands the merged-in ids where their content lives", () => {
@@ -80,7 +95,7 @@ describe("resolveHubTab keeps every deep link working", () => {
   });
 
   it("ignores a picked slice once another tab is active", () => {
-    expect(resolveHubTab("costs", "voice")).toMatchObject({ content: "costs", page: null });
+    expect(resolveHubTab("trust", "voice")).toMatchObject({ content: "trust", page: null });
   });
 
   it("falls back to the first slice for an unknown id", () => {
@@ -93,22 +108,17 @@ describe("pageForTarget finds the slice that shows a search hit", () => {
   it.each([
     ["languages", "language"],
     ["app", "language"],
-    ["more", "language"],
-    ["music", "language"],
-    ["overlay-taskbar", "language"],
     ["voice", "voice"],
     ["volume", "voice"],
     ["audio-devices", "voice"],
     ["wake-word", "voice"],
-    ["system-prompt", "behavior"],
-    ["agent-briefs", "behavior"],
-    ["approvals", "behavior"],
-    ["self-build", "behavior"],
   ])("%s is on the %s page", (target, page) => {
     expect(pageForTarget(target)).toBe(page);
   });
 
   it("opens the first slice for a group that no longer exists", () => {
     expect(pageForTarget("realtime-voice")).toBe("language");
+    expect(pageForTarget("self-build")).toBe("language");
+    expect(pageForTarget("overlay-taskbar")).toBe("language");
   });
 });
