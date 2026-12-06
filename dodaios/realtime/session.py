@@ -3024,13 +3024,12 @@ class RealtimeVoiceSession(
             self._active_requires_public_fact_grounding = bool(
                 getattr(provider, "requires_public_fact_grounding", False)
             )
-            # The id the socket was REALLY opened with: the card's pin, else
-            # what the provider connected (its default). An empty string here
+            # Prefer the model the provider accepted, including a resolved alias. An empty string here
             # made every Live turn unpriceable and the deck's API card list the
             # provider name in the model column (2026-08-18).
             self._active_model = (
-                model
-                or str(getattr(session, "model", "") or "")
+                str(getattr(session, "model", "") or "")
+                or model
                 or str(getattr(provider, "default_model", "") or "")
             )
             # Captured at accept so every per-turn instruction rebuild keeps
