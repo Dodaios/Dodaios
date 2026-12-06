@@ -172,6 +172,48 @@ async def attachment_file(cwd: str, reference: str) -> Any:
     )
 
 
+@router.get(
+    "/local-media",
+    summary="Stream a picture, video or sound a chat link names on this computer",
+    openapi_extra={"x-jarvis-readonly": True},
+)
+async def local_media_file(request: Request, path: str, cwd: str = "") -> Any:
+    """Serve the bytes of a media file a chat message links to.
+
+    ``path`` is the link target as the chat wrote it — an absolute path, a
+    ``~/`` one, a ``file:`` URI or a relative name resolved inside ``cwd``
+    (the chat's folder) — resolved by the same rules as ``/open-path``. Only
+    a picture, video or sound is served, never SVG (it can carry script), and
+    only to the app's own window: a request another site started, or one that
+    did not come from this machine, gets a 404.
+    """
+    from fastapi.responses import FileResponse
+
+    from dodaios.agent_chat.media import MEDIA_TYPES
+    from dodaios.platform.open_path import ChatOpenRejected, prepare_chat_open
+    from dodaios.ui.web.surface_security import foreign_site_initiated, is_loopback_request
+
+    if not is_loopback_request(request.scope) or foreign_site_initiated(request.scope):
+        raise HTTPException(status_code=404, detail="local media unavailable")
+    try:
+        target = await asyncio.to_thread(prepare_chat_open, path, cwd or None)
+    except ChatOpenRejected as exc:
+        raise HTTPException(status_code=404, detail="local media unavailable") from exc
+    mime = MEDIA_TYPES.get(target.suffix.lower(), "") if target.is_file() else ""
+    if not mime or mime == "image/svg+xml":
+        raise HTTPException(status_code=404, detail="local media unavailable")
+    return FileResponse(
+        target,
+        media_type=mime,
+        content_disposition_type="inline",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 # ------------------------------------------------------------------ folders
 
 

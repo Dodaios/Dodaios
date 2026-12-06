@@ -9,6 +9,7 @@ import { rejoinTeamMember, TEAM_THREADS_KEY, teamThreadKey, type TeamMember, typ
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { ThreadFolder, ThreadTurn } from "../ThreadTimeline";
+import { ChatLinkCwd } from "@/components/agentchat/chatPaths";
 import { useMemberTimeline } from "./memberStreams";
 import { useMemberStatus } from "./memberLive";
 import { PlanPanel } from "./PlanPanel";
@@ -261,6 +262,7 @@ function MemberChat({ member, thread, names, folder, onOpenFull }: {
       </button>
     </div>
     <ThreadFolder.Provider value={folder}>
+      <ChatLinkCwd.Provider value={folder}>
       <div className="relative min-h-0 flex-1">
         <div ref={scroller} className="h-full overflow-y-auto scrollbar-jarvis" data-testid="team-chat-scroll"
           onScroll={(event) => {
@@ -281,6 +283,7 @@ function MemberChat({ member, thread, names, folder, onOpenFull }: {
           <ArrowDown className="h-4 w-4" />
         </button>}
       </div>
+      </ChatLinkCwd.Provider>
     </ThreadFolder.Provider>
   </div>;
 }

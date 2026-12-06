@@ -100,3 +100,50 @@ def test_a_full_path_wins_over_another_file_with_the_same_name(tmp_path: Path, m
         "dodaios.platform.open_path._user_file_roots", lambda: [downloads]
     )
     assert prepare_chat_open(str(exact)) == exact.resolve()
+
+
+def test_a_relative_link_resolves_inside_the_chat_folder(tmp_path: Path) -> None:
+    """`out/clip.mp4` and a bare `shot.png` mean the chat's own folder first."""
+    folder = tmp_path / "project"
+    clip = folder / "out" / "clip.mp4"
+    clip.parent.mkdir(parents=True)
+    clip.write_bytes(b"video")
+    shot = folder / "shot.png"
+    shot.write_bytes(b"png")
+    assert prepare_chat_open("out/clip.mp4", cwd=str(folder)) == clip.resolve()
+    assert prepare_chat_open("shot.png", cwd=str(folder)) == shot.resolve()
+    # A folder the answer names opens too.
+    assert prepare_chat_open("out", cwd=str(folder)) == clip.parent.resolve()
+
+
+def test_a_relative_link_falls_back_to_the_user_folders(tmp_path: Path, monkeypatch) -> None:
+    """Not in the chat's folder: the Downloads/Desktop/Documents lookup still runs."""
+    folder = tmp_path / "project"
+    folder.mkdir()
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    notes = downloads / "notes.md"
+    notes.write_text("hello", encoding="utf-8")
+    monkeypatch.setattr(
+        "dodaios.platform.open_path._user_file_roots", lambda: [downloads]
+    )
+    assert prepare_chat_open("notes.md", cwd=str(folder)) == notes.resolve()
+
+
+def test_a_relative_link_cannot_climb_out_of_the_chat_folder(tmp_path: Path) -> None:
+    folder = tmp_path / "project"
+    folder.mkdir()
+    outside = tmp_path / "secret.png"
+    outside.write_bytes(b"png")
+    with pytest.raises(ChatOpenRejected) as caught:
+        prepare_chat_open("../secret.png", cwd=str(folder))
+    assert caught.value.reason == "not-a-local-path"
+
+
+def test_an_absolute_link_ignores_the_chat_folder(tmp_path: Path) -> None:
+    folder = tmp_path / "project"
+    folder.mkdir()
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"video")
+    (folder / "clip.mp4").write_bytes(b"other")
+    assert prepare_chat_open(str(clip), cwd=str(folder)) == clip.resolve()

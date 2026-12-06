@@ -11,6 +11,13 @@ import { createContext, type ComponentType } from "react";
 export const ChatPathOpener = createContext<((path: string, line?: number) => void) | null>(null);
 
 /**
+ * The folder a chat's file links are relative to: a thread's project folder,
+ * the chat's working directory. "" when the chat has none — a relative link
+ * then resolves the way `/open-path` always did (Downloads, Desktop, Documents).
+ */
+export const ChatLinkCwd = createContext("");
+
+/**
  * The coloured file-type glyph a thread draws in front of a file an answer
  * names. The thread hands it in, so the glyph sheet loads with the IDE and not
  * with every chat that shows Markdown; without it a plain file mark stands in.
