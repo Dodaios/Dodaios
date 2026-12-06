@@ -91,6 +91,7 @@ class VoiceTranscriptUpdated(Event):
     end_ms: int = 0
     revision: int = 1
     attachments: tuple[dict[str, Any], ...] = ()
+    estimated_spoken_chars: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
