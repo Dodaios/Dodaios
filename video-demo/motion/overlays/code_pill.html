@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en" class="overlay-transparent">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Dodaios Overlay — CodePill Callout</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      html,
+      body {
+        background: transparent !important;
+      }
+
+      .pill-anchor {
+        position: absolute;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        align-items: center;
+        z-index: 50;
+      }
+
+      .pill-anchor--center {
+        transform: translateX(-50%);
+        justify-content: center;
+      }
+
+      .pill-anchor--right {
+        transform: translateX(-100%);
+        justify-content: flex-end;
+      }
+    </style>
+  </head>
+  <body class="overlay-transparent">
+    <div class="stage-transparent">
+      <div class="pill-anchor" id="pill-anchor"></div>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+        const anchorEl = document.getElementById("pill-anchor");
+
+        let _key = "";
+        let _pillEls = [];
+
+        function normalizePills(cfg) {
+          if (Array.isArray(cfg.pills) && cfg.pills.length > 0) {
+            return cfg.pills;
+          }
+          if (typeof cfg.pills === "string" && cfg.pills.trim().startsWith("[")) {
+            try {
+              const parsed = JSON.parse(cfg.pills);
+              if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+            } catch (_err) {
+              // Fall back to single pill
+            }
+          }
+          return [
+            {
+              text: cfg.text || "JSON spec -> normalize() -> Offline Sandboxed HTML",
+              variant: cfg.variant || "gold",
+              dot: cfg.dot != null ? cfg.dot : "#FFD60A",
+            },
+          ];
+        }
+
+        function ensureBuilt(pills, cfg) {
+          const key = JSON.stringify({ pills: pills, x: cfg.x, y: cfg.y, align: cfg.align });
+          if (_key === key) return;
+          _key = key;
+
+          const align = (cfg.align || "center").toLowerCase();
+          const x = cfg.x != null ? Number(cfg.x) : align === "center" ? 960 : 60;
+          const y = cfg.y != null ? Number(cfg.y) : 968;
+
+          anchorEl.className = "pill-anchor";
+          if (align === "center") anchorEl.classList.add("pill-anchor--center");
+          else if (align === "right") anchorEl.classList.add("pill-anchor--right");
+          anchorEl.style.left = x + "px";
+          anchorEl.style.top = y + "px";
+          anchorEl.innerHTML = "";
+
+          _pillEls = pills.map(function (p) {
+            const el = document.createElement("div");
+            const v = String(p.variant || "blue").toLowerCase();
+            let cls = "code-pill";
+            if (v === "gold") cls += " code-pill--gold";
+            else if (v === "red") cls += " code-pill--red";
+            else if (v === "amber") cls += " code-pill--amber";
+            else if (v === "green") cls += " code-pill--green";
+            else if (v === "muted") cls += " code-pill--muted";
+            el.className = cls;
+
+            if (p.dot) {
+              const dot = document.createElement("span");
+              dot.className = "code-pill__dot";
+              dot.style.background = String(p.dot);
+              el.appendChild(dot);
+            }
+            const txt = document.createElement("span");
+            txt.textContent = String(p.text || "");
+            el.appendChild(txt);
+            el.style.opacity = "0";
+            anchorEl.appendChild(el);
+            return el;
+          });
+        }
+
+        window.registerScene(function (t, duration, cfg) {
+          const conf = cfg || {};
+          const pills = normalizePills(conf);
+          ensureBuilt(pills, conf);
+
+          const startT = conf.startT != null ? Number(conf.startT) : 0.0;
+          const stagger = conf.stagger != null ? Number(conf.stagger) : 0.12;
+          const endT = conf.endT != null ? Number(conf.endT) : Math.max(2.0, (duration || 4.0) - 0.25);
+
+          for (let i = 0; i < _pillEls.length; i++) {
+            const st = startT + i * stagger;
+            const inP = MC.easeOutBack(MC.remap(t, st, st + 0.18));
+            const inOp = MC.clamp01(MC.remap(t, st, st + 0.12));
+            const outP = MC.EASE_SMOOTH(MC.remap(t, endT, endT + 0.22));
+            const op = inOp * (1 - outP);
+            const sc = MC.lerp(0.86, 1.0, inP) * MC.lerp(1.0, 0.96, outP);
+            const dy = MC.lerp(10, 0, inP) + MC.lerp(0, 6, outP);
+
+            _pillEls[i].style.opacity = op.toFixed(3);
+            _pillEls[i].style.transform =
+              "scale(" + sc.toFixed(4) + ") translate3d(0, " + dy.toFixed(2) + "px, 0)";
+          }
+
+          return "ov-cp:" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>

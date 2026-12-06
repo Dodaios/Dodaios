@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Scene 20 — Factory BETA Isometric Schematic &amp; Control CLI Fallback</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      .factory-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background:
+          radial-gradient(ellipse 60% 50% at 36% 48%, rgba(245, 158, 11, 0.08), transparent 68%),
+          var(--bg);
+        padding: 46px 56px;
+        display: flex;
+        flex-direction: column;
+        gap: 28px;
+      }
+
+      .fac-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .fac-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+      }
+
+      .fac-title {
+        font-size: 38px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--fg-strong);
+      }
+
+      .fac-route {
+        font-family: var(--font-mono);
+        font-size: 16px;
+        color: var(--muted);
+        padding: 8px 16px;
+        border-radius: 10px;
+        background: var(--card);
+        border: 1px solid var(--border-strong);
+      }
+
+      .fac-grid {
+        flex: 1;
+        display: grid;
+        grid-template-columns: 1.32fr 0.88fr;
+        gap: 28px;
+        min-height: 0;
+      }
+
+      .fac-card {
+        background: var(--card);
+        border: 1.5px solid var(--border);
+        border-radius: 18px;
+        padding: 26px 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        overflow: hidden;
+      }
+
+      .fac-card--schematic {
+        border-color: rgba(245, 158, 11, 0.42);
+        background:
+          radial-gradient(ellipse 70% 55% at 50% 45%, rgba(255, 214, 10, 0.06), transparent 70%),
+          #121212;
+      }
+
+      .fac-card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .fac-card-label {
+        font-family: var(--font-mono);
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--gold);
+      }
+
+      .fac-svg-wrap {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .order-strip {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 14px;
+      }
+
+      .order-pill {
+        background: #171717;
+        border: 1px solid var(--border-strong);
+        border-radius: 12px;
+        padding: 14px 16px;
+        font-family: var(--font-mono);
+        font-size: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .order-code {
+        color: var(--gold);
+        font-weight: 700;
+      }
+
+      .order-meta {
+        color: var(--fg-secondary);
+        font-size: 13px;
+      }
+
+      /* Right terminal: dodaios --json brain status */
+      .cli-terminal {
+        flex: 1;
+        background: #0b0b0b;
+        border: 1px solid #2a2a2a;
+        border-radius: 14px;
+        padding: 22px 24px;
+        font-family: var(--font-mono);
+        font-size: 17.5px;
+        line-height: 1.56;
+        color: var(--fg);
+        overflow: hidden;
+      }
+
+      .cli-cmd {
+        color: var(--fg-strong);
+        font-weight: 700;
+        margin-bottom: 16px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid #242424;
+      }
+
+      .j-key { color: #7cb3ff; }
+      .j-str { color: #fde68a; }
+      .j-num { color: #4ade80; }
+      .j-bool { color: #c084fc; }
+      .j-dim { color: #888888; }
+    </style>
+  </head>
+  <body>
+    <div class="factory-stage bg-subtle-grid">
+      <header class="fac-header">
+        <div class="fac-title-wrap">
+          <div data-dodaios-logo data-logo-size="42" data-logo-variant="gold-gradient"></div>
+          <h1 class="fac-title">Factory · 6-Machine Order Line</h1>
+          <span class="status-pill status-pill--beta">BETA</span>
+        </div>
+        <div class="fac-route">?view=factory&amp;factoryFixture=1</div>
+      </header>
+
+      <div class="fac-grid">
+        <!-- Left: 3-level, 6-machine isometric schematic -->
+        <section class="fac-card fac-card--schematic">
+          <div class="fac-card-head">
+            <span class="fac-card-label">3-LEVEL CAVERN ARCHITECTURE &middot; EVIDENCE-DRIVEN CARRIER</span>
+            <span class="status-pill status-pill--gold">6 MACHINES</span>
+          </div>
+
+          <div class="fac-svg-wrap">
+            <svg viewBox="0 0 980 540" width="100%" height="100%" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <!-- Level guide lines -->
+              <line x1="24" y1="138" x2="956" y2="138" stroke="#222222" stroke-dasharray="6 8" />
+              <line x1="24" y1="306" x2="956" y2="306" stroke="#222222" stroke-dasharray="6 8" />
+              <line x1="24" y1="482" x2="956" y2="482" stroke="#222222" stroke-dasharray="6 8" />
+              <text x="28" y="128" fill="#777777" font-family="JetBrains Mono" font-size="13" font-weight="600">LEVEL 3 · DELIVERY BENCH</text>
+              <text x="28" y="296" fill="#777777" font-family="JetBrains Mono" font-size="13" font-weight="600">LEVEL 2 · INSPECTION &amp; GRIPPER</text>
+              <text x="28" y="504" fill="#777777" font-family="JetBrains Mono" font-size="13" font-weight="600">LEVEL 1 · CASTER &amp; PRESS</text>
+
+              <!-- Main conveyor track path connecting all 6 stations (stops cleanly at Bench port) -->
+              <path
+                id="track-path"
+                d="M 240 400 L 430 400 L 430 225 L 700 225 L 845 225 L 845 64 L 672 64"
+                stroke="#303030"
+                stroke-width="6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <path
+                id="track-active"
+                d="M 240 400 L 430 400 L 430 225 L 700 225 L 845 225 L 845 64 L 672 64"
+                stroke="#FFD60A"
+                stroke-width="3.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-dasharray="1450"
+                stroke-dashoffset="1450"
+              />
+
+              <!-- Station 1: Caster -->
+              <g id="st-0">
+                <rect x="60" y="346" width="180" height="106" rx="14" fill="#171717" stroke="#3D8BFF" stroke-width="2" />
+                <text x="80" y="378" fill="#3D8BFF" font-family="JetBrains Mono" font-size="13" font-weight="700">01 · CASTER</text>
+                <text x="80" y="405" fill="#FAFAFA" font-family="Inter Variable" font-size="18" font-weight="700">Pour Order</text>
+                <text x="80" y="430" fill="#ABABAB" font-family="JetBrains Mono" font-size="13">new thread turn</text>
+              </g>
+
+              <!-- Station 2: Press -->
+              <g id="st-1">
+                <rect x="340" y="346" width="180" height="106" rx="14" fill="#171717" stroke="#FFD60A" stroke-width="2" />
+                <text x="360" y="378" fill="#FFD60A" font-family="JetBrains Mono" font-size="13" font-weight="700">02 · PRESS</text>
+                <text x="360" y="405" fill="#FAFAFA" font-family="Inter Variable" font-size="18" font-weight="700">Stamp Diff</text>
+                <text x="360" y="430" fill="#ABABAB" font-family="JetBrains Mono" font-size="13">revision recorded</text>
+              </g>
+
+              <!-- Station 3: Inspection -->
+              <g id="st-2">
+                <rect x="340" y="170" width="210" height="106" rx="14" fill="#171717" stroke="#22C35E" stroke-width="2" />
+                <text x="360" y="202" fill="#22C35E" font-family="JetBrains Mono" font-size="13" font-weight="700">03 · INSPECTION</text>
+                <text x="360" y="229" fill="#FAFAFA" font-family="Inter Variable" font-size="18" font-weight="700">Pytest &amp; Rules</text>
+                <text x="360" y="254" fill="#ABABAB" font-family="JetBrains Mono" font-size="13">14 passed · retry loop</text>
+              </g>
+
+              <!-- Station 4: Gripper -->
+              <g id="st-3">
+                <rect x="604" y="170" width="180" height="106" rx="14" fill="#171717" stroke="#3D8BFF" stroke-width="2" />
+                <text x="624" y="202" fill="#3D8BFF" font-family="JetBrains Mono" font-size="13" font-weight="700">04 · GRIPPER</text>
+                <text x="624" y="229" fill="#FAFAFA" font-family="Inter Variable" font-size="18" font-weight="700">Pick Workpiece</text>
+                <text x="624" y="254" fill="#ABABAB" font-family="JetBrains Mono" font-size="13">check verified</text>
+              </g>
+
+              <!-- Station 5: Lift -->
+              <g id="st-4">
+                <rect x="760" y="12" width="170" height="106" rx="14" fill="#171717" stroke="#F59E0B" stroke-width="2" />
+                <text x="780" y="44" fill="#F59E0B" font-family="JetBrains Mono" font-size="13" font-weight="700">05 · LIFT</text>
+                <text x="780" y="71" fill="#FAFAFA" font-family="Inter Variable" font-size="18" font-weight="700">Cavern Hoist</text>
+                <text x="780" y="96" fill="#ABABAB" font-family="JetBrains Mono" font-size="13">cradle -&gt; top</text>
+              </g>
+
+              <!-- Station 6: Bench -->
+              <g id="st-5">
+                <rect x="440" y="12" width="230" height="106" rx="14" fill="#171717" stroke="#FFD60A" stroke-width="2.5" />
+                <text x="460" y="44" fill="#FFD60A" font-family="JetBrains Mono" font-size="13" font-weight="700">06 · BENCH</text>
+                <text x="460" y="71" fill="#FAFAFA" font-family="Inter Variable" font-size="18" font-weight="700">Order Delivered</text>
+                <text x="460" y="96" fill="#4ADE80" font-family="JetBrains Mono" font-size="13">artifacts + diff ready</text>
+              </g>
+
+              <!-- Animated glowing carrier sled docking cleanly at station ports -->
+              <g id="carrier-sled">
+                <circle cx="240" cy="400" r="14" fill="#FFD60A" fill-opacity="0.28" />
+                <circle cx="240" cy="400" r="7.5" fill="#FFD60A" stroke="#0A0A0A" stroke-width="2" />
+              </g>
+            </svg>
+          </div>
+
+          <div class="order-strip">
+            <div class="order-pill">
+              <span class="order-code">#a1c9e2 &middot; CLI Runner A</span>
+              <span class="order-meta">Rate limiter &middot; 14 passed &middot; Bench</span>
+            </div>
+            <div class="order-pill">
+              <span class="order-code">#7f30bd &middot; ACP Runtime</span>
+              <span class="order-meta">Date parser &middot; Retry -&gt; 11 passed</span>
+            </div>
+            <div class="order-pill">
+              <span class="order-code">#c44a07 &middot; Custom CLI</span>
+              <span class="order-meta">Release banner &middot; Question gate</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right: dodaios --json brain status CLI readout -->
+        <section class="fac-card">
+          <div class="fac-card-head">
+            <span class="fac-card-label">CONTROL CLI &middot; EVERY REST ROUTE</span>
+            <span class="status-pill status-pill--blue">JSON API</span>
+          </div>
+
+          <div class="cli-terminal">
+            <div class="cli-cmd">
+              <span style="color: var(--gold);">&#x276F;</span> dodaios --json brain status
+            </div>
+            <pre id="cli-json" style="margin: 0; white-space: pre-wrap;"><span class="j-dim">{</span>
+  <span class="j-key">"ok"</span>: <span class="j-bool">true</span>,
+  <span class="j-key">"version"</span>: <span class="j-str">"6.0.1"</span>,
+  <span class="j-key">"active_provider"</span>: <span class="j-str">"local-ollama"</span>,
+  <span class="j-key">"provider_families"</span>: <span class="j-num">11</span>,
+  <span class="j-key">"coding_runners"</span>: <span class="j-dim">{</span>
+    <span class="j-key">"builtin_clis"</span>: <span class="j-num">10</span>,
+    <span class="j-key">"custom_cli"</span>: <span class="j-bool">true</span>,
+    <span class="j-key">"acp_json_rpc_2"</span>: <span class="j-bool">true</span>
+  <span class="j-dim">}</span>,
+  <span class="j-key">"extensions"</span>: <span class="j-dim">{</span>
+    <span class="j-key">"catalog_plugins"</span>: <span class="j-num">48</span>,
+    <span class="j-key">"live_proven"</span>: <span class="j-num">2</span>,
+    <span class="j-key">"preview_badged"</span>: <span class="j-num">46</span>,
+    <span class="j-key">"mcp_servers"</span>: <span class="j-str">"enabled"</span>
+  <span class="j-dim">}</span>,
+  <span class="j-key">"factory_mode"</span>: <span class="j-str">"beta-fixture"</span>,
+  <span class="j-key">"rest_routes_scriptable"</span>: <span class="j-bool">true</span>
+<span class="j-dim">}</span></pre>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+        const trackActive = document.getElementById("track-active");
+        const sled = document.getElementById("carrier-sled");
+        const cliJson = document.getElementById("cli-json");
+
+        // Piecewise polyline points matching #track-path
+        const pts = [
+          [240, 400],
+          [430, 400],
+          [430, 225],
+          [700, 225],
+          [845, 225],
+          [845, 64],
+          [672, 64],
+        ];
+        const segLens = [];
+        let totalLen = 0;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const d = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+          segLens.push(d);
+          totalLen += d;
+        }
+
+        function sampleTrack(frac) {
+          let dist = MC.clamp01(frac) * totalLen;
+          for (let i = 0; i < segLens.length; i++) {
+            if (dist <= segLens[i] || i === segLens.length - 1) {
+              const f = segLens[i] > 0 ? dist / segLens[i] : 0;
+              return [
+                MC.lerp(pts[i][0], pts[i + 1][0], f),
+                MC.lerp(pts[i][1], pts[i + 1][1], f),
+              ];
+            }
+            dist -= segLens[i];
+          }
+          return pts[pts.length - 1];
+        }
+
+        window.registerScene(function (t, duration) {
+          const dur = Math.max(3.0, duration || 6.0);
+          const p = MC.EASE_SMOOTH(MC.remap(t, 0.15, dur * 0.88));
+          const pos = sampleTrack(p);
+          const circles = sled.querySelectorAll("circle");
+          circles.forEach(function (c) {
+            c.setAttribute("cx", pos[0].toFixed(1));
+            c.setAttribute("cy", pos[1].toFixed(1));
+          });
+
+          const dashOffset = (1 - p) * totalLen;
+          trackActive.setAttribute("stroke-dasharray", totalLen.toFixed(1));
+          trackActive.setAttribute("stroke-dashoffset", dashOffset.toFixed(1));
+
+          cliJson.style.opacity = MC.EASE_SMOOTH(MC.remap(t, 0.2, 0.75)).toFixed(3);
+          return "s20fac:" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>

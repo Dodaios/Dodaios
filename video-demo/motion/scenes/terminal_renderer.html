@@ -1,0 +1,783 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Dodaios Terminal Renderer — RSI Proofs &amp; One-Line Installers</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      .term-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background:
+          radial-gradient(ellipse 60% 45% at 50% 15%, rgba(255, 214, 10, 0.05), transparent 70%),
+          var(--bg);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .term-camera {
+        width: 1840px;
+        height: 876px;
+        margin-top: 32px;
+        transform-origin: 120px 140px;
+        will-change: transform;
+      }
+
+      .term-window {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border-radius: 16px;
+        background: #0d0d0d;
+        border: 1.5px solid #2b2b2b;
+        box-shadow:
+          0 32px 86px rgba(0, 0, 0, 0.78),
+          0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .term-chrome {
+        height: 56px;
+        padding: 0 24px;
+        background: #161616;
+        border-bottom: 1px solid #262626;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-shrink: 0;
+      }
+
+      .chrome-left {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+
+      .chrome-dots {
+        display: flex;
+        gap: 9px;
+      }
+
+      .chrome-dot {
+        width: 13px;
+        height: 13px;
+        border-radius: 999px;
+        background: #333333;
+      }
+
+      .chrome-title {
+        font-family: var(--font-mono);
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--fg-secondary);
+      }
+
+      .term-body {
+        position: relative;
+        flex: 1;
+        padding: 34px 40px;
+        font-family: var(--font-mono);
+        color: var(--fg);
+        overflow: hidden;
+      }
+
+      .cmd-row {
+        display: flex;
+        align-items: baseline;
+        gap: 14px;
+        margin-bottom: 24px;
+        line-height: 1.38;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+
+      .prompt-chevron {
+        color: var(--gold);
+        font-weight: 700;
+        flex-shrink: 0;
+      }
+
+      .prompt-host {
+        color: var(--muted);
+        font-weight: 500;
+        flex-shrink: 0;
+      }
+
+      .cmd-text {
+        color: var(--fg-strong);
+        font-weight: 600;
+      }
+
+      .caret {
+        display: inline-block;
+        width: 0.56em;
+        height: 1.05em;
+        vertical-align: -0.14em;
+        margin-left: 3px;
+        background: var(--gold);
+        border-radius: 2px;
+      }
+
+      .stdout-lines {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .out-line {
+        position: relative;
+        white-space: pre;
+        line-height: 1.48;
+        padding: 2px 8px;
+        border-radius: 5px;
+      }
+
+      .out-line--wrap {
+        white-space: pre-wrap;
+      }
+
+      .out-line--header {
+        color: var(--gold);
+        font-weight: 700;
+        border-bottom: 1px solid #262626;
+        padding-bottom: 8px;
+        margin-bottom: 4px;
+      }
+
+      .out-line--night {
+        color: var(--gold);
+        font-weight: 700;
+        margin-top: 8px;
+      }
+
+      .out-line--ok {
+        color: #4ade80;
+        font-weight: 600;
+      }
+
+      .out-line--warn {
+        color: #fbbf24;
+      }
+
+      .out-line--dim {
+        color: var(--fg-secondary);
+      }
+
+      .out-line--final {
+        color: var(--fg-strong);
+        font-weight: 700;
+        margin-top: 10px;
+      }
+
+      .line-hl {
+        position: absolute;
+        inset: 0;
+        border-radius: 5px;
+        z-index: 0;
+        pointer-events: none;
+      }
+
+      .line-text {
+        position: relative;
+        z-index: 1;
+      }
+
+      /* Install mode: centered giant phone-legible card layout */
+      .install-stack {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 26px;
+        height: 100%;
+        padding: 12px 16px;
+      }
+
+      .install-meta {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+
+      .install-cmd-box {
+        background: #141414;
+        border: 1.5px solid rgba(255, 214, 10, 0.45);
+        border-radius: 14px;
+        padding: 28px 32px;
+        font-size: 27px;
+        line-height: 1.55;
+        color: var(--fg-strong);
+        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+      }
+
+      .install-out-box {
+        background: #111111;
+        border: 1px solid #262626;
+        border-radius: 12px;
+        padding: 20px 26px;
+        font-size: 22px;
+        line-height: 1.55;
+        color: #4ade80;
+      }
+
+      /* Footer scope note & caveat badges */
+      .term-footer {
+        position: absolute;
+        right: 48px;
+        bottom: 40px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        z-index: 60;
+      }
+
+      .caveat-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 16px;
+        border-radius: 10px;
+        background: rgba(23, 23, 23, 0.94);
+        border: 1px solid var(--border-strong);
+        font-family: var(--font-mono);
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--fg);
+        box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+      }
+
+      .caveat-check {
+        color: var(--success);
+        font-weight: 700;
+      }
+
+      /* Column highlight overlays for rsi_report */
+      .col-hl-layer {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        z-index: 30;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="term-stage">
+      <!-- Top-left ChapterTag (shown on install / scene_21) -->
+      <div class="chapter-tag" id="chapter-tag" style="opacity: 0">
+        <span class="chapter-tag__idx" id="ct-idx">05</span>
+        <span class="chapter-tag__dot"></span>
+        <span id="ct-label">GET STARTED</span>
+      </div>
+
+      <!-- Main terminal camera container -->
+      <div class="term-camera" id="term-camera">
+        <div class="term-window">
+          <div class="term-chrome">
+            <div class="chrome-left">
+              <div class="chrome-dots">
+                <span class="chrome-dot"></span>
+                <span class="chrome-dot"></span>
+                <span class="chrome-dot"></span>
+              </div>
+              <span class="chrome-title" id="chrome-title">dodaios — local shell</span>
+            </div>
+            <span class="status-pill status-pill--gold" id="chrome-badge">OFFLINE · 0 API CALLS</span>
+          </div>
+
+          <div class="term-body" id="term-body">
+            <!-- Standard command + stdout layout -->
+            <div id="std-layout">
+              <div class="cmd-row" id="cmd-row">
+                <span class="prompt-chevron" id="prompt-chevron">&#x276F;</span>
+                <span class="prompt-host" id="prompt-host">local:~/dodaios</span>
+                <span class="cmd-text" id="cmd-text"></span><span class="caret" id="cmd-caret"></span>
+              </div>
+              <div class="stdout-lines" id="stdout-lines"></div>
+              <div class="col-hl-layer" id="col-hl-layer"></div>
+            </div>
+
+            <!-- Install multi-cut layout (scene_21) -->
+            <div id="install-layout" class="install-stack" style="display: none">
+              <div class="install-meta">
+                <span class="status-pill status-pill--gold" id="inst-step-pill">1 / 4</span>
+                <span class="status-pill status-pill--blue" id="inst-os-pill">macOS &amp; Linux</span>
+                <span class="mono" style="font-size: 18px; color: var(--muted);" id="inst-sub">One-line installer</span>
+              </div>
+              <div class="install-cmd-box" id="inst-cmd-box"></div>
+              <div class="install-out-box" id="inst-out-box" style="opacity: 0"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom-left SpeedBadge (used in rsi_night) -->
+      <div class="speed-badge" id="speed-badge" style="opacity: 0">
+        <div class="speed-badge__logo" data-dodaios-logo data-logo-size="30" data-logo-variant="gold-gradient"></div>
+        <div class="speed-badge__label">
+          <span class="speed-badge__glyph" id="sb-glyph">⏩</span><span id="sb-text">x8</span>
+        </div>
+      </div>
+
+      <!-- Bottom-right caveat / scope badges -->
+      <div class="term-footer" id="term-footer"></div>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+
+        // Genuine captured fallback transcripts from /tmp/dodaios-video-demo/transcripts/
+        const DEFAULT_TRANSCRIPTS = {
+          rsi_bench: [
+            "Seed suite, recall: 330 tasks. A score is the share of messages for which the model got the memory it needed (or nothing, when it needed none).",
+            "split     tasks  score  tokens/task",
+            "practice  153    0.833  123",
+            "select    84     0.863  120",
+            "guard     39     0.897  100",
+            "sealed    54     0.815  116",
+          ].join("\n"),
+          rsi_night: [
+            "Night 1",
+            "  Proposed recall.min_score = 8.0: on the practice tasks: +0.129 score, 75% dearer (12.0 -> 8.0, best of 83 moves).",
+            "  Measured recall.min_score: admitted, better on 84 tasks [+0.119, between +0.020 and +0.210].",
+            "  Learned advantage in recall: -0.037 (now 0.778, as shipped 0.815, 54 sealed tasks; prompt 116 -> 32 tokens per task).",
+            "Night 2",
+            "  Checked recall.min_score: kept (held on 39 guard tasks).",
+            "  Proposed recall.min_score = 4.0: on the practice tasks: +0.113 score, 105% dearer (8.0 -> 4.0, best of 87 moves).",
+            "  Measured recall.min_score: declined, no gain, and it costs 169% more [+0.113, between -0.005 and +0.285].",
+            "  Learned advantage in recall: -0.037 (now 0.778, as shipped 0.815, 54 sealed tasks; prompt 116 -> 32 tokens per task).",
+            "Night 3",
+            "  Proposed recall.min_score = 6.0: on the practice tasks: +0.078 score, 31% dearer (8.0 -> 6.0, best of 86 moves).",
+            "  Measured recall.min_score: declined, no gain, and it costs 58% more [+0.059, between -0.050 and +0.155].",
+            "  Learned advantage in recall: -0.037 (now 0.778, as shipped 0.815, 54 sealed tasks; prompt 116 -> 32 tokens per task).",
+            'In effect now: {"recall.min_score": 8.0}',
+          ].join("\n"),
+          rsi_report: [
+            "domain  model            harness           runs  done  error  cancelled  open  min  scanned  violations  unattributed  merged  ci ok  ci red",
+            "python  runner-a-code    cli-runner-a 2.1  7     7     0      0          0     2.2  7        1           0             6       6      1",
+            "python  acp-runtime-v2   acp-runtime 1.4   4     4     0      0          0     2.4  4        1           0             3       3      1",
+            "docs    custom-cli-lint  custom-cli 1.0    3     3     0      0          0     1.2  3        0           0             3       3      0",
+            "14 run(s) in 3 cell(s).",
+          ].join("\n"),
+        };
+
+        const INSTALL_CUTS = [
+          {
+            step: "1 / 4",
+            os: "macOS & Linux",
+            sub: "Official one-line installer",
+            prompt: "$",
+            lines: [
+              "curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash",
+            ],
+            out: [
+              "[OK] Verified checksum & installed dodaios 6.0.1",
+              "[OK] Ready — launch desktop app or run `dodaios`",
+            ],
+          },
+          {
+            step: "2 / 4",
+            os: "Windows · PowerShell",
+            sub: "Native desktop sign-off on Windows 11",
+            prompt: "PS>",
+            lines: [
+              "irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex",
+            ],
+            out: [
+              "[OK] Downloaded verified Windows package + WebView launcher",
+              "[OK] Ready — Dodaios desktop shortcut created",
+            ],
+          },
+          {
+            step: "3 / 4",
+            os: "Headless Server / VPS",
+            sub: "No display or audio hardware required",
+            prompt: "$",
+            lines: [
+              "curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash -s -- --headless",
+              "dodaios serve",
+            ],
+            out: [
+              "[OK] Headless web workspace listening on http://127.0.0.1:47990",
+            ],
+          },
+          {
+            step: "4 / 4",
+            os: "pipx & Self-Check",
+            sub: "Isolated Python install + built-in completeness check",
+            prompt: "$",
+            lines: [
+              "pipx install dodaios",
+              "dodaios --doctor",
+            ],
+            out: [
+              "[OK] Dodaios 6.0.1 — Doctor (completeness self-check)",
+              "[OK] runtime · sqlite stores · web UI bundle · runner contract ready",
+            ],
+          },
+        ];
+
+        const chapterTagEl = document.getElementById("chapter-tag");
+        const termCameraEl = document.getElementById("term-camera");
+        const chromeTitleEl = document.getElementById("chrome-title");
+        const chromeBadgeEl = document.getElementById("chrome-badge");
+        const stdLayoutEl = document.getElementById("std-layout");
+        const installLayoutEl = document.getElementById("install-layout");
+        const cmdRowEl = document.getElementById("cmd-row");
+        const cmdTextEl = document.getElementById("cmd-text");
+        const cmdCaretEl = document.getElementById("cmd-caret");
+        const stdoutEl = document.getElementById("stdout-lines");
+        const colHlLayerEl = document.getElementById("col-hl-layer");
+        const speedBadgeEl = document.getElementById("speed-badge");
+        const sbGlyphEl = document.getElementById("sb-glyph");
+        const sbTextEl = document.getElementById("sb-text");
+        const termFooterEl = document.getElementById("term-footer");
+
+        const instStepPill = document.getElementById("inst-step-pill");
+        const instOsPill = document.getElementById("inst-os-pill");
+        const instSub = document.getElementById("inst-sub");
+        const instCmdBox = document.getElementById("inst-cmd-box");
+        const instOutBox = document.getElementById("inst-out-box");
+
+        let _builtKey = "";
+        let _lineEls = [];
+        let _hlEls = [];
+        let _caveatEls = [];
+        let _colHls = [];
+
+        function escapeHtml(str) {
+          return String(str)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;");
+        }
+
+        function buildStandardMode(mode, transcript) {
+          const key = mode + "::" + transcript;
+          if (_builtKey === key) return;
+          _builtKey = key;
+          stdoutEl.innerHTML = "";
+          colHlLayerEl.innerHTML = "";
+          termFooterEl.innerHTML = "";
+          _lineEls = [];
+          _hlEls = [];
+          _caveatEls = [];
+          _colHls = [];
+
+          const rawLines = transcript.replace(/\r\n/g, "\n").trimEnd().split("\n");
+
+          if (mode === "rsi_bench") {
+            chromeTitleEl.textContent = "dodaios.rsi.bench — Offline Recall Benchmark in RAM";
+            chromeBadgeEl.textContent = "330 SEED TASKS · 0 API CALLS";
+            cmdRowEl.style.fontSize = "28px";
+            stdoutEl.style.fontSize = "25px";
+            stdoutEl.style.gap = "12px";
+
+            rawLines.forEach(function (line, idx) {
+              const div = document.createElement("div");
+              let cls = "out-line";
+              if (idx === 0) cls += " out-line--wrap out-line--dim";
+              else if (idx === 1) {
+                cls += " out-line--header";
+                div.style.width = "640px";
+              } else {
+                div.style.width = "640px";
+              }
+              div.className = cls;
+              const hl = document.createElement("div");
+              hl.className = "highlight-bar highlight-bar--blue line-hl";
+              hl.style.opacity = "0";
+              const span = document.createElement("span");
+              span.className = "line-text";
+              span.textContent = line;
+              div.appendChild(hl);
+              div.appendChild(span);
+              stdoutEl.appendChild(div);
+              _lineEls.push(div);
+              _hlEls.push(idx >= 2 ? hl : null);
+            });
+          } else if (mode === "rsi_night") {
+            chromeTitleEl.textContent = "dodaios.rsi.night — Planted-Fault Sandbox Proof";
+            chromeBadgeEl.textContent = "SANDBOX · 3 ROUNDS · 0 API CALLS";
+            cmdRowEl.style.fontSize = "24px";
+            stdoutEl.style.fontSize = "21px";
+            stdoutEl.style.gap = "5px";
+
+            rawLines.forEach(function (line) {
+              const div = document.createElement("div");
+              let cls = "out-line";
+              let hlCls = "";
+              if (/^Night\s+\d+/.test(line)) {
+                cls += " out-line--night";
+              } else if (line.includes("admitted,") || line.includes("kept (held")) {
+                cls += " out-line--ok";
+                hlCls = "highlight-bar--green";
+              } else if (line.includes("declined,")) {
+                cls += " out-line--warn";
+                hlCls = "highlight-bar--amber";
+              } else if (line.startsWith("In effect now:")) {
+                cls += " out-line--final";
+                hlCls = "highlight-bar--gold";
+              } else {
+                cls += " out-line--dim";
+              }
+              div.className = cls;
+              let hl = null;
+              if (hlCls) {
+                hl = document.createElement("div");
+                hl.className = "highlight-bar " + hlCls + " line-hl";
+                hl.style.opacity = "0";
+                div.appendChild(hl);
+              }
+              const span = document.createElement("span");
+              span.className = "line-text";
+              span.textContent = line;
+              div.appendChild(span);
+              stdoutEl.appendChild(div);
+              _lineEls.push(div);
+              _hlEls.push(hl);
+            });
+
+            const caveats = [
+              "No model fine-tuning",
+              "No source-code self-editing",
+              "Idle only · Subscription / Local model",
+            ];
+            caveats.forEach(function (text) {
+              const chip = document.createElement("div");
+              chip.className = "caveat-chip";
+              chip.style.opacity = "0";
+              chip.innerHTML = '<span class="caveat-check">&#x2713;</span><span>' + escapeHtml(text) + "</span>";
+              termFooterEl.appendChild(chip);
+              _caveatEls.push(chip);
+            });
+          } else if (mode === "rsi_report") {
+            chromeTitleEl.textContent = "dodaios.rsi.report — Read-Only Verification Summary";
+            chromeBadgeEl.textContent = "VERIFICATION.DB · READ-ONLY";
+            cmdRowEl.style.fontSize = "26px";
+            stdoutEl.style.fontSize = "19.5px";
+            stdoutEl.style.gap = "12px";
+
+            rawLines.forEach(function (line, idx) {
+              const div = document.createElement("div");
+              let cls = "out-line";
+              if (idx === 0) cls += " out-line--header";
+              else if (idx === rawLines.length - 1) cls += " out-line--final";
+              div.className = cls;
+              div.textContent = line;
+              stdoutEl.appendChild(div);
+              _lineEls.push(div);
+              _hlEls.push(null);
+            });
+
+            // Highlight bars aligned over `scanned`, `violations`, and `ci ok` columns in 19.5px JetBrains Mono
+            const headerStr = rawLines[0] || "";
+            const charW = 11.7; // exact 0.6em at 19.5px JetBrains Mono
+            const leftPad = 48; // 40px body padding + 8px line padding
+            const colDefs = [
+              { token: "scanned", widthChars: 7.4 },
+              { token: "violations", widthChars: 10.2 },
+              { token: "ci ok", widthChars: 5.5 },
+            ];
+            colDefs.forEach(function (c) {
+              const colIdx = headerStr.indexOf(c.token);
+              if (colIdx >= 0) {
+                const bar = document.createElement("div");
+                bar.className = "highlight-bar highlight-bar--gold";
+                bar.style.left = (leftPad + colIdx * charW - 4).toFixed(1) + "px";
+                bar.style.top = "92px";
+                bar.style.width = (c.widthChars * charW + 6).toFixed(1) + "px";
+                bar.style.height = "198px";
+                bar.style.opacity = "0";
+                colHlLayerEl.appendChild(bar);
+                _colHls.push(bar);
+              }
+            });
+
+            const note = document.createElement("div");
+            note.className = "caveat-chip";
+            note.innerHTML =
+              '<span style="color: var(--gold);">&#x25CF;</span><span>Applies to lead-delegated coding runs &middot; Read-only verification.db</span>';
+            termFooterEl.appendChild(note);
+            _caveatEls.push(note);
+          }
+        }
+
+        function renderStandard(mode, t, dur, cfg) {
+          stdLayoutEl.style.display = "block";
+          installLayoutEl.style.display = "none";
+          chapterTagEl.style.opacity = "0";
+
+          const transcript = cfg.transcript || DEFAULT_TRANSCRIPTS[mode] || "";
+          buildStandardMode(mode, transcript);
+
+          let cmd = "python -m dodaios.rsi.bench";
+          if (mode === "rsi_night") {
+            cmd = "python -m dodaios.rsi.night --sandbox --plant recall.min_score=12 --nights 3";
+          } else if (mode === "rsi_report") {
+            cmd = "python -m dodaios.rsi.report";
+          }
+
+          const typeStart = 0.25;
+          const typeEnd = mode === "rsi_night" ? Math.min(3.8, dur * 0.22) : Math.min(2.6, dur * 0.25);
+          const enterAt = typeEnd + 0.28;
+
+          const typed = MC.typedSlice(cmd, t, typeStart, typeEnd);
+          cmdTextEl.textContent = typed;
+          const isTyping = t >= typeStart && t <= typeEnd;
+          cmdCaretEl.style.opacity = t < enterAt && MC.caretVisible(t, isTyping) ? "1" : "0";
+
+          // Smooth zoom from phone-legible 1.42x close-up on command prompt -> 1.00x full table readout
+          const zoomOutStart = enterAt - 0.1;
+          const zoomOutEnd = enterAt + 0.52;
+          const zoomP = MC.EASE_SMOOTH(MC.remap(t, zoomOutStart, zoomOutEnd));
+          const startScale = mode === "rsi_night" ? 1.28 : mode === "rsi_report" ? 1.38 : 1.22;
+          const curScale = MC.lerp(startScale, 1.0, zoomP);
+          termCameraEl.style.transform = "scale(" + curScale.toFixed(4) + ")";
+
+          if (mode === "rsi_bench") {
+            speedBadgeEl.style.opacity = "0";
+            for (let i = 0; i < _lineEls.length; i++) {
+              const showAt = enterAt + 0.14 + i * 0.08;
+              _lineEls[i].style.opacity = t >= showAt ? "1" : "0";
+              if (_hlEls[i]) {
+                MC.applyHighlightBar(_hlEls[i], t, enterAt + 1.1 + (i - 2) * 0.22, dur, 0.35, 0.25);
+              }
+            }
+          } else if (mode === "rsi_night") {
+            const rampStart = enterAt + 0.2;
+            const rampEnd = Math.max(rampStart + 2.5, dur * 0.62);
+            MC.applySpeedBadge(speedBadgeEl, sbGlyphEl, sbTextEl, t, {
+              startT: rampStart,
+              flipT: rampEnd,
+              fastLabel: "x8",
+            });
+
+            const n = _lineEls.length;
+            for (let i = 0; i < n; i++) {
+              const lineT = MC.lerp(rampStart + 0.15, rampEnd - 0.15, i / Math.max(1, n - 1));
+              _lineEls[i].style.opacity = t >= lineT ? "1" : "0";
+              if (_hlEls[i]) {
+                const isGoldFinal = i === n - 1;
+                const hlStart = isGoldFinal ? rampEnd + 0.15 : rampEnd + 0.45 + (i % 4) * 0.18;
+                MC.applyHighlightBar(_hlEls[i], t, hlStart, dur, 0.35, 0.25);
+              }
+            }
+
+            // Bottom-right caveat badges appear on final quarter
+            const cavStart = Math.max(rampEnd + 1.0, dur * 0.76);
+            for (let i = 0; i < _caveatEls.length; i++) {
+              const p = MC.EASE_SMOOTH(MC.remap(t, cavStart + i * 0.22, cavStart + 0.35 + i * 0.22));
+              _caveatEls[i].style.opacity = p.toFixed(3);
+              _caveatEls[i].style.transform =
+                "translate3d(0, " + MC.lerp(14, 0, p).toFixed(2) + "px, 0)";
+            }
+          } else if (mode === "rsi_report") {
+            speedBadgeEl.style.opacity = "0";
+            for (let i = 0; i < _lineEls.length; i++) {
+              const showAt = enterAt + 0.15 + i * 0.08;
+              _lineEls[i].style.opacity = t >= showAt ? "1" : "0";
+            }
+            const hlBase = enterAt + 1.0;
+            for (let i = 0; i < _colHls.length; i++) {
+              MC.applyHighlightBar(_colHls[i], t, hlBase + i * 0.28, dur, 0.35, 0.25);
+            }
+            if (_caveatEls[0]) {
+              const p = MC.EASE_SMOOTH(MC.remap(t, enterAt + 0.45, enterAt + 0.85));
+              _caveatEls[0].style.opacity = p.toFixed(3);
+            }
+          }
+        }
+
+        function renderInstall(t, dur) {
+          stdLayoutEl.style.display = "none";
+          installLayoutEl.style.display = "flex";
+          speedBadgeEl.style.opacity = "0";
+          termFooterEl.innerHTML = "";
+          termCameraEl.style.transform = "scale(1)";
+
+          chromeTitleEl.textContent = "dodaios — Getting Started in One Line";
+          chromeBadgeEl.textContent = "APACHE-2.0 · MACOS · LINUX · WINDOWS";
+
+          MC.applyChapterTag(chapterTagEl, t, 0.0, 2.2);
+
+          // 4 cuts proportional to storyboard (4.5s, 3.5s, 4.5s, 3.5s = 16.0s)
+          const weights = [4.5, 3.5, 4.5, 3.5];
+          const totalW = 16.0;
+          let acc = 0;
+          let cutIdx = 0;
+          let localT = 0;
+          let cutDur = dur * (weights[0] / totalW);
+
+          for (let i = 0; i < weights.length; i++) {
+            const wDur = dur * (weights[i] / totalW);
+            if (t >= acc && (t < acc + wDur || i === weights.length - 1)) {
+              cutIdx = i;
+              localT = t - acc;
+              cutDur = wDur;
+              break;
+            }
+            acc += wDur;
+          }
+
+          const cut = INSTALL_CUTS[cutIdx];
+          instStepPill.textContent = cut.step;
+          instOsPill.textContent = cut.os;
+          instSub.textContent = cut.sub;
+
+          const typeDur = Math.min(1.65, cutDur * 0.48);
+          let html = "";
+          const totalChars = cut.lines.reduce((s, l) => s + l.length, 0);
+          let shownChars = Math.floor(
+            MC.clamp01(localT / Math.max(0.1, typeDur)) * totalChars + 0.0001
+          );
+          const isTyping = localT < typeDur;
+
+          for (let i = 0; i < cut.lines.length; i++) {
+            const line = cut.lines[i];
+            const take = Math.max(0, Math.min(line.length, shownChars));
+            shownChars -= take;
+            const visible = line.slice(0, take);
+            const showCaret =
+              (i === cut.lines.length - 1 || (shownChars <= 0 && take < line.length)) &&
+              MC.caretVisible(localT, isTyping);
+            if (take > 0 || i === 0) {
+              html +=
+                '<div><span style="color: var(--gold); font-weight: 700; margin-right: 12px;">' +
+                escapeHtml(cut.prompt) +
+                "</span><span>" +
+                escapeHtml(visible) +
+                "</span>" +
+                (showCaret ? '<span class="caret"></span>' : "") +
+                "</div>";
+            }
+          }
+          instCmdBox.innerHTML = html;
+
+          const outOp = MC.EASE_SMOOTH(MC.remap(localT, typeDur + 0.25, typeDur + 0.55));
+          instOutBox.style.opacity = outOp.toFixed(3);
+          instOutBox.innerHTML = cut.out.map((l) => "<div>" + escapeHtml(l) + "</div>").join("");
+        }
+
+        window.registerScene(function (t, duration, cfg) {
+          const mode = (cfg.mode || "rsi_bench").toLowerCase();
+          const dur = Math.max(3.0, duration || 16.0);
+
+          if (mode === "install") {
+            renderInstall(t, dur);
+          } else {
+            renderStandard(mode, t, dur, cfg);
+          }
+
+          return "term:" + mode + ":" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>

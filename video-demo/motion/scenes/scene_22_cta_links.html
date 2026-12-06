@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Scene 22 — Apache-2.0 Open Source, OS Parity &amp; CTA Links</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      .cta-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background:
+          radial-gradient(ellipse 65% 50% at 50% 42%, rgba(255, 214, 10, 0.06), transparent 72%),
+          var(--bg);
+      }
+
+      .cta-phase {
+        position: absolute;
+        inset: 0;
+        padding: 64px 72px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        will-change: transform, opacity;
+      }
+
+      /* Phase 1: 3 Open-Source & Parity Cards */
+      .cta-head {
+        text-align: center;
+        margin-bottom: 54px;
+      }
+
+      .cta-eyebrow {
+        font-family: var(--font-mono);
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--gold);
+        margin-bottom: 12px;
+      }
+
+      .cta-title {
+        font-size: 56px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        color: var(--fg-strong);
+      }
+
+      .cards-3 {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 30px;
+      }
+
+      .cta-card {
+        background: var(--card);
+        border: 1.5px solid var(--border);
+        border-radius: 18px;
+        padding: 36px 34px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        min-height: 440px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      }
+
+      .cta-card--gold {
+        border-color: rgba(255, 214, 10, 0.52);
+        box-shadow:
+          0 24px 64px rgba(0, 0, 0, 0.6),
+          0 0 40px rgba(255, 214, 10, 0.1);
+      }
+
+      .cta-card-title-wrap {
+        position: relative;
+        display: inline-block;
+        margin: 22px 0 16px;
+      }
+
+      .cta-card-title {
+        position: relative;
+        z-index: 1;
+        font-size: 34px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--fg-strong);
+      }
+
+      .cta-card-hl {
+        position: absolute;
+        inset: -4px -10px;
+        z-index: 0;
+      }
+
+      .cta-card-body {
+        font-size: 21px;
+        line-height: 1.52;
+        color: var(--fg-secondary);
+      }
+
+      .os-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 26px;
+        padding-top: 20px;
+        border-top: 1px solid var(--border);
+      }
+
+      .os-chip {
+        font-family: var(--font-mono);
+        font-size: 14px;
+        font-weight: 700;
+        padding: 7px 13px;
+        border-radius: 8px;
+        background: #101010;
+        border: 1px solid var(--border-strong);
+        color: var(--fg);
+      }
+
+      .os-chip--gold {
+        border-color: rgba(255, 214, 10, 0.5);
+        color: var(--gold);
+      }
+
+      /* Phase 2: Split "Name your assistant" + Links */
+      .split-2 {
+        display: grid;
+        grid-template-columns: 1fr 1.08fr;
+        gap: 40px;
+        align-items: stretch;
+        height: 700px;
+      }
+
+      .split-panel {
+        background: var(--card);
+        border: 1.5px solid var(--border-strong);
+        border-radius: 22px;
+        padding: 46px 48px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        box-shadow: 0 28px 72px rgba(0, 0, 0, 0.62);
+      }
+
+      .split-panel--links {
+        border-color: rgba(255, 214, 10, 0.62);
+        background:
+          radial-gradient(ellipse 75% 60% at 50% 0%, rgba(255, 214, 10, 0.11), transparent 65%),
+          var(--card);
+      }
+
+      .name-input-box {
+        background: #0d0d0d;
+        border: 2px solid var(--accent);
+        border-radius: 14px;
+        padding: 24px 28px;
+        font-family: var(--font-sans);
+        font-size: 34px;
+        font-weight: 600;
+        color: var(--fg-strong);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        box-shadow: 0 0 28px rgba(61, 139, 255, 0.16);
+      }
+
+      .input-caret {
+        display: inline-block;
+        width: 3px;
+        height: 36px;
+        background: var(--gold);
+        margin-left: 4px;
+        vertical-align: -5px;
+      }
+
+      .link-card {
+        background: #0f0f0f;
+        border: 1.5px solid #2e2e2e;
+        border-radius: 14px;
+        padding: 24px 28px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .link-card--gold {
+        border-color: rgba(255, 214, 10, 0.55);
+      }
+
+      .link-label {
+        font-family: var(--font-mono);
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+        margin-bottom: 6px;
+      }
+
+      .link-url {
+        font-family: var(--font-mono);
+        font-size: 30px;
+        font-weight: 700;
+        color: var(--fg-strong);
+      }
+
+      .link-url--gold {
+        color: var(--gold);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="cta-stage bg-subtle-grid">
+      <!-- PHASE 1: APACHE-2.0, OS PARITY, YOUR MODELS -->
+      <section class="cta-phase" id="phase-cards">
+        <div class="cta-head">
+          <div class="cta-eyebrow">OPEN SOURCE &middot; ZERO LOCK-IN</div>
+          <h1 class="cta-title">Own Your Workspace. Keep Your Plans.</h1>
+        </div>
+
+        <div class="cards-3">
+          <article class="cta-card cta-card--gold" id="card-0">
+            <div>
+              <div><span class="status-pill status-pill--gold">LICENSE &amp; BUILDS</span></div>
+              <div class="cta-card-title-wrap">
+                <div class="highlight-bar highlight-bar--gold cta-card-hl" id="hl-apache"></div>
+                <h2 class="cta-card-title">Apache-2.0 Open Source</h2>
+              </div>
+              <p class="cta-card-body">
+                No Dodaios account. No paid tier. No token markup. Prebuilt signed desktop installers with published SHA-256 checksums.
+              </p>
+            </div>
+            <div class="os-chips">
+              <span class="os-chip os-chip--gold">.exe</span>
+              <span class="os-chip os-chip--gold">.dmg</span>
+              <span class="os-chip os-chip--gold">.AppImage</span>
+              <span class="os-chip">SHA-256</span>
+            </div>
+          </article>
+
+          <article class="cta-card" id="card-1">
+            <div>
+              <div><span class="status-pill status-pill--blue">CROSS-PLATFORM</span></div>
+              <div class="cta-card-title-wrap">
+                <h2 class="cta-card-title">Platform Parity</h2>
+              </div>
+              <p class="cta-card-body">
+                Live desktop sign-off on Windows 11, plus test-covered desktop and headless server builds on macOS and Linux.
+              </p>
+            </div>
+            <div class="os-chips">
+              <span class="os-chip os-chip--gold">Windows 11</span>
+              <span class="os-chip">macOS</span>
+              <span class="os-chip">Linux</span>
+              <span class="os-chip">dodaios serve</span>
+            </div>
+          </article>
+
+          <article class="cta-card" id="card-2">
+            <div>
+              <div><span class="status-pill status-pill--green">OPEN CONTRACT</span></div>
+              <div class="cta-card-title-wrap">
+                <h2 class="cta-card-title">Your Models &middot; Your Machine</h2>
+              </div>
+              <p class="cta-card-body">
+                Bring the subscriptions, API keys, or local Ollama models you already use across 10 built-in CLIs, custom CLIs, and ACP runtimes.
+              </p>
+            </div>
+            <div class="os-chips">
+              <span class="os-chip">10+ CLIs</span>
+              <span class="os-chip">ACP JSON-RPC 2.0</span>
+              <span class="os-chip">11 Providers</span>
+              <span class="os-chip">Ollama</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- PHASE 2: NAME YOUR ASSISTANT + REPO & SITE LINKS -->
+      <section class="cta-phase" id="phase-links" style="opacity: 0">
+        <div class="split-2">
+          <div class="split-panel">
+            <div>
+              <span class="status-pill status-pill--blue">FIRST-RUN SETUP</span>
+              <h2 style="font-size: 42px; font-weight: 700; letter-spacing: -0.02em; color: var(--fg-strong); margin: 22px 0 14px;">
+                Name your assistant
+              </h2>
+              <p style="font-size: 21px; line-height: 1.5; color: var(--fg-secondary);">
+                Pick any name and any wake word. Connect the coding plans, API keys, or local models you already pay for — and stop being the copy-paste glue.
+              </p>
+            </div>
+
+            <div class="name-input-box">
+              <div><span id="typed-name"></span><span class="input-caret" id="name-caret"></span></div>
+              <span class="status-pill status-pill--gold">ANY WAKE WORD</span>
+            </div>
+
+            <div class="os-chips" style="margin-top: 0;">
+              <span class="os-chip">Local SQLite Files</span>
+              <span class="os-chip">OS Keyring Secrets</span>
+              <span class="os-chip">Apache-2.0</span>
+            </div>
+          </div>
+
+          <div class="split-panel split-panel--links">
+            <div style="display: flex; align-items: center; gap: 20px;">
+              <div data-dodaios-logo data-logo-size="76" data-logo-variant="gold-gradient"></div>
+              <div>
+                <div class="gold-wordmark" style="font-size: 56px; line-height: 1;">DODAIOS</div>
+                <div class="mono" style="font-size: 16px; color: var(--fg-secondary); margin-top: 6px;">
+                  Open-Source Local AI Workspace &middot; v6.0.1
+                </div>
+              </div>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 20px;">
+              <div class="link-card link-card--gold">
+                <div>
+                  <div class="link-label">Website &amp; Installers</div>
+                  <div class="link-url link-url--gold">dodaios.ai</div>
+                </div>
+                <span class="status-pill status-pill--gold">DOCS &amp; RELEASES</span>
+              </div>
+
+              <div class="link-card">
+                <div>
+                  <div class="link-label">Source Code (Apache-2.0)</div>
+                  <div class="link-url">github.com/Dodaios/Dodaios</div>
+                </div>
+                <span class="status-pill status-pill--blue">OPEN SOURCE</span>
+              </div>
+            </div>
+
+            <div class="mono" style="font-size: 16px; color: var(--muted); display: flex; justify-content: space-between;">
+              <span>Windows 11 &middot; macOS &middot; Linux &middot; Headless</span>
+              <span style="color: var(--gold);">No account &middot; No markup</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+        const phaseCards = document.getElementById("phase-cards");
+        const phaseLinks = document.getElementById("phase-links");
+        const cards = [0, 1, 2].map((i) => document.getElementById("card-" + i));
+        const hlApache = document.getElementById("hl-apache");
+        const typedNameEl = document.getElementById("typed-name");
+        const nameCaretEl = document.getElementById("name-caret");
+
+        window.registerScene(function (t, duration, cfg) {
+          const dur = Math.max(4.0, duration || 15.0);
+          const splitAt = cfg.splitAt != null ? Number(cfg.splitAt) : dur * 0.48;
+
+          if (t < splitAt) {
+            phaseCards.style.opacity = "1";
+            phaseLinks.style.opacity = "0";
+            for (let i = 0; i < cards.length; i++) {
+              const p = MC.EASE_SMOOTH(MC.remap(t, 0.1 + i * 0.25, 0.52 + i * 0.25));
+              cards[i].style.opacity = p.toFixed(3);
+              cards[i].style.transform =
+                "translate3d(0, " + MC.lerp(24, 0, p).toFixed(2) + "px, 0)";
+            }
+            MC.applyHighlightBar(hlApache, t, 0.85, splitAt, 0.35, 0.25);
+          } else {
+            // Instant crisp hard cut (0ms) matching storyboard §2 scene_22
+            phaseCards.style.opacity = "0";
+            const inP = MC.EASE_SMOOTH(MC.remap(t, splitAt, splitAt + 0.32));
+            phaseLinks.style.opacity = "1";
+            phaseLinks.style.transform =
+              "translate3d(0, " + MC.lerp(14, 0, inP).toFixed(2) + "px, 0)";
+
+            const sampleName = "Nova";
+            const localT = t - splitAt;
+            typedNameEl.textContent = MC.typedSlice(sampleName, localT, 0.45, 1.35);
+            nameCaretEl.style.opacity = MC.caretVisible(localT, localT >= 0.45 && localT <= 1.35)
+              ? "1"
+              : "0";
+          }
+
+          return "s22:" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>
