@@ -492,6 +492,32 @@ class SocietyRuntime:
             kind="society_message", message_type=str(env.msg_type).lower(),
         )
 
+    @staticmethod
+    def _resolve_lead_result_chat(svc: Any, request: SocietyEnvelope) -> str:
+        session_id = str(
+            request.payload.get("reply_session_id")
+            or request.payload.get("after_call_chat")
+            or ""
+        )
+        if session_id:
+            return session_id
+        from dodaios.agent_chat.lead import lead_session
+
+        lead = lead_session(svc)
+        return lead.session_id if lead is not None else ""
+
+    @staticmethod
+    def _voice_announcement_taken_by_chat(request: SocietyEnvelope, target_chat_id: str) -> bool:
+        voice_call_id = str(request.payload.get("voice_call_id") or "")
+        if not voice_call_id or not target_chat_id:
+            return False
+        from dodaios.core.call_reports import call_destination
+        from dodaios.core.voice_handoff import is_carried_by_chat
+
+        return not call_destination(voice_call_id) and is_carried_by_chat(
+            target_chat_id, request.event_id
+        )
+
     async def _deliver_lead_result(
         self, target: AgentRecord, request: SocietyEnvelope, *, status: str,
         summary: str, kind: str, message_type: str = "",
@@ -509,19 +535,15 @@ class SocietyRuntime:
             language=str(request.payload.get("lang") or ""),
         )
         svc = self._get_chat()
-        post = getattr(svc, "post_notice", None)
-        if post is not None:
+        post = getattr(svc, "post_notice", None) if svc is not None else None
+        target_chat_id = ""
+        if svc is not None and post is not None:
             try:
-                session_id = str(request.payload.get("reply_session_id") or "")
-                if not session_id:
-                    from dodaios.agent_chat.lead import lead_session
-
-                    lead = lead_session(svc)
-                    session_id = lead.session_id if lead is not None else ""
+                target_chat_id = self._resolve_lead_result_chat(svc, request)
                 # Never redirect a result from a deleted chat into an unrelated one.
-                session = svc.store.get_session(session_id) if session_id else None
+                session = svc.store.get_session(target_chat_id) if target_chat_id else None
                 if session is not None and session.surface == "jarvis":
-                    await post(session_id, {
+                    await post(target_chat_id, {
                         "kind": kind, "agent_id": target.agent_id,
                         "agent_name": self.display_name(target),
                         "msg_type": message_type, "status": status, "text": summary[:1000],
@@ -536,6 +558,8 @@ class SocietyRuntime:
             return
         surface = request.payload.get("reply_surface")
         if surface == "voice" or (surface is None and request.trace_id.startswith("voice:")):
+            if self._voice_announcement_taken_by_chat(request, target_chat_id):
+                return
             if self._publish_event is not None:
                 try:
                     value = self._publish_event(event)

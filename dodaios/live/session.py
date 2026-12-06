@@ -370,6 +370,9 @@ class LiveVoiceSession:
         self._report_state = ""
         self._report_response_id = ""
         if delivered:
+            from dodaios.core.voice_handoff import mark_inflight_delivered
+
+            mark_inflight_delivered(self.session_id, task.task_id)
             if task.status == "needs_approval" and isinstance(self._tools, LiveTools):
                 # The question was told just now; a yes said from here on counts.
                 self._tools.approval_presented(str((task.result or {}).get("approval_id") or ""))
@@ -445,33 +448,14 @@ class LiveVoiceSession:
         task.work.add_done_callback(self._background_work.discard)
 
     def _on_task_finished(self, task: BackgroundTask) -> None:
-        """Queue a background task's receipt for the next pause."""
-        if self._closing or task.status == "cancelled":
-            return
-        self._task_reports.append(task)
-        if len(self._task_reports) > 16:
-            dropped = self._task_reports.pop(0)
-            log.warning(
-                "Live task report queue full; the receipt of %s stays in the ledger",
-                dropped.task_id,
-            )
-        self._notify_pause()
+        from dodaios.live import chat_handoff
+
+        chat_handoff.on_task_finished(self, task, log)
 
     def _task_report_current(self, task: BackgroundTask) -> bool:
-        """Whether a finished task may still be told on this connection.
+        from dodaios.live import chat_handoff
 
-        An action's outcome is owed even when the user has said more since; a
-        late screen or lookup result only answers the request it was made for.
-        """
-        tools = self._tools
-        return bool(
-            self.is_active
-            and not self._recovering
-            and tools is not None
-            and task.epoch == self._wire_epoch
-            and not (task.cancel_token is not None and task.cancel_token.is_cancelled())
-            and not (task.obsolete_on_new_request and task.revision != tools.revision)
-        )
+        return chat_handoff.task_report_current(self, task)
 
     def _offer_task_report(self) -> bool:
         """Start telling the oldest finished task; True while one is being told."""
@@ -1636,6 +1620,7 @@ class LiveVoiceSession:
         try:
             image_inputs = []
             for item in calls:
+                arguments: dict[str, Any] = {}
                 try:
                     arguments = json.loads(item["arguments"])
                     if not isinstance(arguments, dict):
@@ -1644,8 +1629,14 @@ class LiveVoiceSession:
                         f"{self._wire_epoch}:{item['call_id']}", item["name"], arguments, revision
                     )
                 except (ValueError, TypeError):  # The tool receives an invalid-arguments result.
+                    arguments = {}
                     result = {"success": False, "error": "Invalid function arguments."}
                 if self._closing:
+                    from dodaios.live.chat_handoff import handoff_tool_result_to_chat
+
+                    handoff_tool_result_to_chat(
+                        self, item["call_id"], item["name"], arguments, result
+                    )
                     return
                 image_inputs.extend(take_images(result))
                 await self._connection.send(
@@ -2127,6 +2118,10 @@ class LiveVoiceSession:
 
         unregister(self.session_id, owner=self)
         self._closing = True
+        from dodaios.live.chat_handoff import flush_undelivered_tasks_to_chat
+
+        flush_undelivered_tasks_to_chat(self)
+        self._task_reports.clear()
         self._notify_ended()
         opening = self._opening_task
         if opening is not None and opening is not asyncio.current_task():

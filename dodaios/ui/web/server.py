@@ -244,10 +244,13 @@ class WebServer(
         if session is None or session.surface != "jarvis":
             return
         if getattr(event, "voice_delivery_id", ""):
-            from dodaios.agent_chat.call_report_message import post_call_report
+            from dodaios.core.voice_handoff import is_carried_by_chat
 
-            await post_call_report(service, event)
-            return
+            if not is_carried_by_chat(event.session_id, getattr(event, "request_id", "")):
+                from dodaios.agent_chat.call_report_message import post_call_report
+
+                await post_call_report(service, event)
+                return
         await service.post_notice(event.session_id, {
             "kind": "coding_result", "agent_name": event.agent_name,
             "assignment_id": event.request_id, "status": event.status,
