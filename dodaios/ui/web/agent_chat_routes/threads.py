@@ -414,6 +414,7 @@ def _apply_cloud_fields_patch(
         clean_branch = body.cloud_branch.strip()
         if clean_branch != current.cloud_branch:
             fields["cloud_branch"] = clean_branch
+            fields["vendor_session"] = ""
 
 
 def _apply_provider_patch(

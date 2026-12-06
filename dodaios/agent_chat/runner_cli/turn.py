@@ -25,6 +25,7 @@ from dodaios.agent_chat.runner_cli.base import (
     log,
 )
 from dodaios.agent_chat.runner_cli.claude import bridge_stance
+from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
 from dodaios.agent_chat.runner_cli.drive import _SHAPES, _TURN_TIMEOUT_S, _Outcome
 from dodaios.agent_chat.runner_cli.kimi import _kimi_session_after
 from dodaios.agent_chat.tool_context import register_turn, unregister_turn
@@ -613,7 +614,7 @@ async def run_cli_turn(
 ) -> str | None:
     """Run one CLI turn. Returns the vendor session id to persist (or None).
 
-    A resume the CLI no longer knows is retried once as a fresh conversation
+    A local resume the CLI no longer knows is retried once as a fresh conversation
     (the person keeps typing; only the CLI-side memory is gone, the timeline
     here is intact).
 
@@ -727,6 +728,7 @@ async def run_cli_turn(
         if (
             outcome.status == "error"
             and resume
+            and not is_cloud_target(getattr(session, "computer_id", ""))
             and not recovery.had_tool_calls
             and _resume_was_lost(outcome.error, runner)
             and not handle.cancel.is_set()
