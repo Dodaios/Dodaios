@@ -461,7 +461,16 @@ async def test_claude_cloud_turn_create_vs_followup_and_ansi_stripping(
     assert (status2, err2, sid2) == ("done", None, "session_01XYZ")
     assert len(pipe_calls) == 1
     assert pipe_calls[0][0] == [
-        "claude", "-p", "--output-format", "json", "--cloud", "session_01XYZ"
+        "claude",
+        "--model",
+        "claude-sonnet-4-6",
+        "--effort",
+        "high",
+        "-p",
+        "--output-format",
+        "json",
+        "--cloud",
+        "session_01XYZ",
     ]
     assert pipe_calls[0][1] == "Also add tests"
 
@@ -1098,4 +1107,98 @@ async def test_codex_cloud_wham_returns_real_assistant_answer_for_qa(
     assert any("Cloning Dodaios/Dodaios" in d for d in deltas)
     texts = [ev["payload"]["text"] for ev in handle.events if ev["kind"] == "assistant_text"]
     assert texts == ["I am running in a Codex Cloud Linux VM on Dodaios/Dodaios."]
+
+
+def test_cloud_capabilities_publish_model_and_effort_support() -> None:
+    """Every cloud runner declares honest model/effort support for the composer."""
+    claude_cap = cloud_mod.RUNNER_CLOUD["claude-cli"]
+    codex_cap = cloud_mod.RUNNER_CLOUD["codex-cli"]
+    devin_cap = cloud_mod.RUNNER_CLOUD["devin-cli"]
+    assert (claude_cap.supports_model, claude_cap.supports_effort) == (True, True)
+    assert (codex_cap.supports_model, codex_cap.supports_effort) == (False, False)
+    assert (devin_cap.supports_model, devin_cap.supports_effort) == (True, False)
+
+
+def test_claude_cloud_resume_preserves_model_and_effort() -> None:
+    """Follow-up turns in Claude Cloud forward updated model and effort flags."""
+    argv, stdin_text, err = cloud_runner._build_claude_cloud_argv(
+        prefix=["claude"],
+        prompt="Follow up",
+        model="claude-opus-5-5",
+        effort="high",
+        resume="session_01ABC",
+        cloud_env="",
+    )
+    assert err is None
+    assert stdin_text == "Follow up"
+    assert argv == [
+        "claude",
+        "--model",
+        "claude-opus-5-5",
+        "--effort",
+        "high",
+        "-p",
+        "--output-format",
+        "json",
+        "--cloud",
+        "session_01ABC",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_devin_cloud_passes_devin_model_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Devin Cloud forwards the selected model via DEVIN_MODEL on turn 1 and follow-up."""
+    captured_envs: list[dict[str, str]] = []
+
+    async def fake_subproc(
+        argv: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str],
+        stdin_text: str | None = None,
+        cancel: Any = None,
+        timeout_s: float = 0.0,
+    ) -> tuple[int, str, str, bool]:
+        del argv, cwd, stdin_text, cancel, timeout_s
+        captured_envs.append(dict(env))
+        return 0, "https://app.devin.ai/sessions/devin-abc123", "", False
+
+    monkeypatch.setattr(cloud_runner, "_run_subproc", fake_subproc)
+    monkeypatch.setattr(cloud_runner._rc, "devin_argv_prefix", lambda: ["devin"])
+    monkeypatch.setattr(cloud_runner._rc, "_account_env", lambda _p: {})
+    monkeypatch.setattr(cloud_runner._rc, "_registry_env", lambda _p, base: dict(base))
+
+    handle = _FakeHandle("turn-devin-model")
+    status, err, sid = await cloud_runner.run_async_cloud_turn(
+        handle,
+        runner="devin-cli",
+        prompt="Check build",
+        cwd=tmp_path,
+        model="devin-model-x",
+        effort="",
+        resume=None,
+        cloud_env="",
+    )
+    assert (status, err, sid) == ("done", None, "devin-abc123")
+    assert captured_envs[-1]["DEVIN_MODEL"] == "devin-model-x"
+
+
+def test_parse_wham_task_details_captures_model_version() -> None:
+    """WHAM task snapshots preserve the server-reported assistant model_version."""
+    details = codex_cloud_wham.parse_wham_task_details(
+        "task_1",
+        {
+            "task": {"title": "Model check"},
+            "current_assistant_turn": {
+                "id": "a1",
+                "turn_status": "completed",
+                "model_version": "gpt-5.6-sol",
+                "output_items": [{"type": "message", "content": [{"text": "OK"}]}],
+            },
+        },
+    )
+    assert details.model_version == "gpt-5.6-sol"
+
 

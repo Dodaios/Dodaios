@@ -815,3 +815,15 @@ def test_the_route_carries_the_subscription_models_listed_levels(gateway_up):
     assert gateway_up.declared_efforts(grant, "unknown") is None
     gateway_up._METADATA[("openai-codex", "acct", "bare")] = (0.0, SimpleNamespace(id="bare"))
     assert gateway_up.declared_efforts(grant, "bare") is None
+
+
+def test_hermes_config_snaps_ultra_and_ultracode_efforts(tmp_path):
+    """Hermes maps ultra -> max and ultracode -> xhigh instead of dropping effort."""
+    from dodaios.agent_runtimes.hermes import HermesRuntime
+
+    rt = HermesRuntime()
+    cfg_ultra = rt.config_for(_turn(tmp_path, effort="ultra"))
+    cfg_ultracode = rt.config_for(_turn(tmp_path, effort="ultracode"))
+    assert cfg_ultra["agent"]["reasoning_effort"] == "max"
+    assert cfg_ultracode["agent"]["reasoning_effort"] == "xhigh"
+
