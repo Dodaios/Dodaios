@@ -742,6 +742,15 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 deadline_s=_TOOL_DEADLINE_S,
             )
             if self._closing:
+                from dodaios.live.chat_handoff import handoff_tool_result_to_chat
+
+                handoff_tool_result_to_chat(
+                    self,
+                    str(event.call_id or uuid4()),
+                    event.tool_name,
+                    event.tool_args or {},
+                    result,
+                )
                 return
             result = await self._send_tool_images(result)
             self._native_turn_complete = False
@@ -878,6 +887,9 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         self._stop_watching_input_mute()
         self._clear_media_levels()
         self._closing = True
+        from dodaios.live.chat_handoff import flush_undelivered_tasks_to_chat
+
+        flush_undelivered_tasks_to_chat(self)
         self._task_reports.clear()
         await self._publish_phase("idle")
         self._hangup_reason = reason
