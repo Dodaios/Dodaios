@@ -601,3 +601,54 @@ def test_refresh_offers_only_recent_pictures_inside_the_chat_folder(tmp_path, im
     assert len(refs) == 1
     [image] = image_store[0].resolve("chat:s", refs)
     assert image.data == png()
+
+
+async def test_desktop_voice_launch_after_status_uses_selected_pixels_once(delivery, tmp_path):
+    import json
+
+    from dodaios.appshot import delivery as appshots
+    from dodaios.speech.google_voice_tools import GoogleVoiceTools
+
+    tool, registry, _ = delivery
+    name = "workspace-orchestrate"
+
+    class Bridge:
+        declarations = ({"name": name},)
+
+        async def execute_client_tool(self, name, args, *, client_prompt):
+            ctx = ExecutionContext(uuid4(), client_prompt, {}, None)
+            result = await tool.execute(args, ctx)
+            return name, {"success": result.success, "output": result.output}
+
+    voice = GoogleVoiceTools(None, "call-A", "en", Bridge())
+    voice.admitted = True
+    note = tmp_path / "request.json"
+    voice._request_files = (note,)
+    appshots.desktop_call_opened(voice.call_id)
+    try:
+        for color in ("blue", "red"):
+            assert await appshots.deliver_to_live(png(color), "image/png", "selected area")
+        context = await voice.invoke("get_call_context", {})
+        ref = context["available_images"][1]["id"]
+        note.write_text(json.dumps({
+            "toolCall": {"name": name},
+            "lastUserInput": "<talker_agent_context>\n"
+            '[11:00:00] user: "Start a coding agent to fix the pictured bug."\n'
+            '[11:00:01] talker: "Checking."\n'
+            '[11:00:02] user: "Did you start the agent yet?"\n</talker_agent_context>',
+        }), encoding="utf-8")
+        args = {"action": "create", "prompt": "Fix the pictured bug", "image_refs": [ref],
+                "cli": "Codex", "workspace": "Personal Jarvis"}
+        selection = await voice.invoke(name, {k: v for k, v in args.items() if k != "image_refs"})
+        assert selection["output"]["status"] == "image_selection_required"
+        result = await voice.invoke(name, args)
+        assert result["success"], result
+        receipt, = result["output"]["deliveries"]
+        assert receipt["status"] == "accepted"
+        image, = receipt["images"]
+        assert Path(image["path"]).read_bytes() == png("red")
+        writes = len(registry._pty.writes)
+        assert await voice.invoke(name, args) == result
+        assert len(registry._pty.writes) == writes
+    finally:
+        appshots.desktop_call_closed(voice.call_id)

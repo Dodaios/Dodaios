@@ -62,7 +62,10 @@ _RULES = (
     "and work. Call them directly through call_mcp_tool with the server name \"dodaios\". "
     "The tools and their arguments are listed below, so do not read their schema files "
     "first. Shell commands and file writes are switched off in this call. Report an action "
-    "only after the tool succeeds.\n"
+    "only after the tool succeeds. On an explicit agent order, dispatch promptly and report "
+    "the creation receipt or the actual refusal. For screenshots the person sent, use "
+    "get_call_context for this call's image IDs in capture order. Pass the selected ID in "
+    "image_refs. A gallery ID cannot be handed off.\n"
 )
 
 
@@ -110,22 +113,34 @@ def spoken_request(text: str) -> str:
     said last may count as their request; the briefing's own wording ("agent",
     "task") must never satisfy a check for what they asked.
     """
+    turns = _spoken_turns(text)
+    return turns[-1][1] if turns else ""
+
+
+def _spoken_turns(text: str) -> list[tuple[str, str]]:
     talk = _TALK.search(text)
     if talk is None:
-        return text
+        return [("", text)]
+    turns: list[tuple[str, str]] = []
+    stamp = ""
     said: list[str] = []
-    answered = False
     for line in talk.group(1).splitlines():
         match = _TALK_LINE.match(line.strip())
         if match is None:
             continue
         if match.group(1) == "talker":
-            answered = True
+            if said:
+                turns.append((stamp, " ".join(said)))
+                said = []
             continue
-        if answered:
-            said, answered = [], False
-        said.append(match.group(2).strip().strip('"').rstrip("-").strip())
-    return " ".join(part for part in said if part)
+        if not said:
+            stamp = line.strip().partition("]")[0]
+        words = match.group(2).strip().strip('"').rstrip("-").strip()
+        if words:
+            said.append(words)
+    if said:
+        turns.append((stamp, " ".join(said)))
+    return turns
 
 
 def _tool_line(item: Any, limit: int) -> str:
@@ -209,6 +224,8 @@ class GoogleVoiceTools:
         self.used: list[tuple[int, str]] = used if used is not None else []
         self._request_files: tuple[Path, ...] = ()
         self._manager: Any = None
+        self._launch_lock = asyncio.Lock()
+        self._launch_results: dict[tuple[str, str], dict[str, Any]] = {}
 
     def bind(self, call_id: str, used: list[tuple[int, str]]) -> None:
         """Act for the call ``call_id`` from now on: tools started ready for the next call.
@@ -217,6 +234,7 @@ class GoogleVoiceTools:
         ``used``.
         """
         self.call_id = call_id
+        self._launch_results.clear()
         self.used = used
         if self.bridge is not None:
             self.bridge.approve_for(f"voice:{call_id}")
@@ -353,7 +371,7 @@ class GoogleVoiceTools:
             + greeting
         )
 
-    def _client_prompt(self, name: str) -> str:
+    def _client_briefing(self, name: str) -> str:
         data: Any = None
         for path in self._request_files:
             try:
@@ -377,19 +395,57 @@ class GoogleVoiceTools:
                 return ""
         elif wire not in {name, f"mcp_{MCP_TOOLS_SERVER_NAME}_{name}", cli_tool_name(name)}:
             return ""
-        return spoken_request(str(data.get("lastUserInput") or ""))[:16000]
+        return str(data.get("lastUserInput") or "")
 
     async def invoke(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not self.admitted:
             return {"success": False, "error": "The voice call is not active."}
         if name == _CONTEXT:
-            return {"success": True, "context": self.context, "language": self.language}
+            from dodaios.core.image_references import get_store
+
+            images = get_store().available("live:" + self.call_id)
+            return {"success": True, "context": self.context, "language": self.language,
+                    **({"available_images": images} if images else {})}
         if not self.bridge or not any(d["name"] == name for d in self.declarations):
             return {"success": False, "error": "This tool is unavailable in this call."}
+        briefing = self._client_briefing(name)
+        if name == "workspace-orchestrate" and arguments.get("action") == "create":
+            from dodaios.live.client_launch import launch_from_turns
+
+            launch = launch_from_turns(_spoken_turns(briefing))
+            if launch:
+                async with self._launch_lock:
+                    if launch in self._launch_results:
+                        return self._launch_results[launch]
+                    # If the transport disappears after dispatch the outcome is
+                    # unknown. Replaying a status question cannot create twice.
+                    self._launch_results[launch] = {
+                        "success": False, "error": "Launch unconfirmed. Inspect the work board.",
+                    }
+                    result = await self._execute(name, arguments, launch[1])
+                    output = result.get("output")
+                    if (isinstance(output, dict)
+                            and output.get("status") in {"image_selection_required", "needs_revision"}
+                            and not output.get("agents") and not output.get("deliveries")):
+                        # Both are pre-dispatch checks. The corrected selection
+                        # or brief still belongs to this spoken order.
+                        del self._launch_results[launch]
+                    else:
+                        self._launch_results[launch] = result
+                    return result
+        return await self._execute(name, arguments, spoken_request(briefing))
+
+    async def _execute(self, name: str, arguments: dict[str, Any], words: str) -> dict[str, Any]:
         with voice_tool_scope(self.call_id):
             _, result = await self.bridge.execute_client_tool(
-                name, arguments, client_prompt=self._client_prompt(name),
+                name, arguments, client_prompt=words[:16000],
             )
+        if name == "workspace-orchestrate" and arguments.get("action") == "create":
+            from dodaios.live.launch_order import LaunchOrder
+
+            reply = LaunchOrder("", words, receipt=result).required_reply(self.language)
+            if reply:
+                result = {**result, "success": False, "message": reply}
         if result.get("success"):
             self.used.append((time.time_ns(), name))
         return result
