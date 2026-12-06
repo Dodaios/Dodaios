@@ -395,14 +395,15 @@ runner names:
 
 | Runner | Mode | Environment / project ID | CLI execution (`cloud_runner.py` / `drive.py`) |
 |---|---|---|---|
-| `agy-cli` | `stream` | Optional (`--project <id>`) | `agy --remote-agent --output-format stream-json`, resumed via `--conversation` |
 | `claude-cli` | `session` | Optional | `claude -p --output-format json --cloud [session_id]`, with `--environment <id>` on a new session when one is picked (`stream-json` is unsupported with `--cloud`); supports local apply/teleport and portal links |
-| `codex-cli` | `task` | Required (`--env <env_id>`) | Discovers environments via `codex cloud list --json --limit 20`, submits via `codex cloud exec --env <env_id>` (with `--branch <branch>` when the folder is on one), inspects/applies via `codex cloud status\|diff\|apply` |
+| `codex-cli` | `task` | Resolved from the repository on creation | WHAM creates the task. A follow-up carries the stored task ID and the preceding assistant turn ID. The CLI fallback supports initial submission, status, diff and apply. |
+| `devin-cli` | `session` | Provider default | The first cloud prompt opens a session. Follow-ups pass its ID with `-r`. |
 
 All other CLI runners and ACP runtimes report `cloud_capability() -> None` and
 omit cloud targets from the picker. A thread moves to another computer or
 to the cloud only while no turn runs (409 otherwise), and it starts a new
-conversation there.
+conversation there. Selecting a different cloud repository or branch also
+starts a new conversation. Reopening the same thread keeps its cloud task.
 
 For async cloud threads (`mode` `"session"` or `"task"`), `ThreadCloudBar.tsx`
 renders a compact action bar above the composer to open the session in the

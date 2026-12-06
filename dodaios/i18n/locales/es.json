@@ -534,6 +534,15 @@
     }
   },
   "clis": {
+    "cloud": {
+      "no_output": "El turno en la nube terminó sin respuesta ni cambios en los archivos.",
+      "unavailable": "Dodaios no pudo leer el último turno. Abre la tarea en la nube y comprueba su estado y la cuenta utilizada.",
+      "busy": "El turno anterior sigue en curso en la nube. Espera a que termine antes de enviar otro mensaje.",
+      "unconfirmed": "El servicio en la nube no confirmó la entrega. Comprueba la tarea en el portal del proveedor antes de volver a enviar el mensaje.",
+      "stopped_waiting": "Dodaios dejó de esperar. La tarea puede continuar en la nube.",
+      "check_progress": "El resultado aún no está disponible. Abre la tarea en la nube o actualiza su estado.",
+      "failed": "El turno en la nube falló."
+    },
     "capability": {
       "refusal_hints": {
         "installed": " {name} está instalado, pero aún no está conectado — dímelo y lo configuramos.",
