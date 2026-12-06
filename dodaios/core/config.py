@@ -1496,9 +1496,7 @@ class UIConfig(BaseModel):
     # ENV variable carrying the process-scoped UI bootstrap token (exchanged for an HttpOnly cookie
     # by AuthGate).
     auth_token_env: str = "JARVIS_UI_TOKEN"  # noqa: S105 — env var NAME, not a secret
-    # Browser lock: True asks for the Control Key even on loopback. A headerless L4 tunnel on the
-    # same machine looks local, so whoever forwards the port must turn this ON
-    # (surface_security.open_access_granted).
+    # Browser lock: True requires Control Key on loopback (for port-forwarded hosts).
     require_browser_login: bool = False
     # Overlay style: "jarvis_bar" (default), "voice_orb" or "none"; old pet styles load as the bar.
     orb_style: str = "jarvis_bar"
@@ -1521,6 +1519,8 @@ class UIConfig(BaseModel):
     # Remembered "open with" choice for Outputs artifacts ("default", "browser" or an editor key);
     # empty = ask.
     preferred_opener: str = ""
+    # Approved Chrome --profile-directory or display name; empty uses Local State.
+    chrome_profile: str = ""
 
     @field_validator("orb_style", mode="before")
     @classmethod

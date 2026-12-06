@@ -860,25 +860,28 @@ class LiveTools:
         if name == "call_tool":
             canonical = str(args.get("name", ""))
             try:
-                args = json.loads(args.get("arguments_json") or "{}")
+                parsed: Any = json.loads(args.get("arguments_json") or "{}")
             except ValueError:  # bad JSON is answered by the object check just below
-                args = None
-            if not isinstance(args, dict):
+                parsed = None
+            if not isinstance(parsed, dict):
                 return {
                     "success": False,
                     "executed": False,
                     "retryable": True,
                     "error": "arguments_json must be a JSON object. Correct it and call again.",
                 }
+            args = parsed
             canonical = self._names.get(canonical, canonical)
-        descriptor = next((d for d in self.catalog() if d.name == canonical), None)
+        catalog = self.catalog()
+        canonical, args = self._maybe_reroute_music(canonical, args, catalog)
+        descriptor = next((d for d in catalog if d.name == canonical), None)
         if descriptor is None:
             return {
                 "success": False,
                 "executed": False,
                 "error": "Tool is no longer available. Discover the current catalog.",
             }
-        import jsonschema  # type: ignore[import-untyped]
+        import jsonschema
 
         args = _numbers_from_text(args, descriptor.input_schema)
         try:
@@ -898,6 +901,34 @@ class LiveTools:
                 ),
             }
         return await self._execute_catalog_tool(canonical, args, revision, call_id, operation_token)
+
+    def _maybe_reroute_music(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        catalog: tuple[Any, ...],
+    ) -> tuple[str, dict[str, Any]]:
+        """Apply unified music / YouTube / media_control rerouting in Live calls."""
+        try:
+            from dodaios.core.music_constants import MUSIC_PLUGIN_IDS
+            from dodaios.core.music_service import plan_music_reroute
+        except ImportError as exc:
+            log.debug("live music helpers unavailable: %s", exc)
+            return name, arguments
+        if name not in MUSIC_PLUGIN_IDS:
+            return name, arguments
+        available = {d.name for d in catalog}
+        try:
+            target, planned = plan_music_reroute(
+                name, arguments, self.user_text, available=available
+            )
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
+            log.debug("live music tool reroute skipped: %s", exc)
+            return name, arguments
+        if target == name or target not in available:
+            return name, arguments
+        log.info("live music tool rerouted %s -> %s", name, target)
+        return target, planned
 
     async def _execute_catalog_tool(
         self, canonical: str, args: dict, revision: int, call_id: str, operation_token: CancelToken,

@@ -128,7 +128,10 @@ def test_place_call_carries_opening_in_url_querystring(fake_twilio):
 
     place_call(to="+4915112345678", opening="Hallo Welt & Co", **_VALID)
     url = fake_twilio.instances[0].calls.created[0]["url"]
-    query = parse_qs(urlsplit(url).query)
+    raw_query = urlsplit(url).query
+    assert "%20" in raw_query
+    assert "+" not in raw_query
+    query = parse_qs(raw_query)
     assert query.get("opening") == ["Hallo Welt & Co"]
 
 

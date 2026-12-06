@@ -29,16 +29,10 @@ import json
 import logging
 import re
 import time
-from collections.abc import (
-    AsyncIterator,
-    Awaitable,
-    Callable,
-    Iterable,
-    Sequence,
-)
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID, uuid4
 
 # Real turn outcomes feed the passive health record behind the status dots.
@@ -51,21 +45,11 @@ from dodaios.brain.local_context import LOCAL_CONTEXT_MARKER
 # the API-Keys badge can never disagree on "out of credits / over budget" (AP-22).
 from dodaios.brain.provider_test import BILLING_LIMIT_MARKERS
 from dodaios.brain.spawn_gate import effort_warrants_delegation  # noqa: F401  (re-exported)
-from dodaios.brain.tool_shortlist import (
-    plan_surface,
-    tool_tokens,
-)
+from dodaios.brain.tool_shortlist import plan_surface, tool_tokens
 from dodaios.brain.turn_override import TurnOverride
 from dodaios.core.bus import EventBus
-from dodaios.core.config import (
-    BrainTierConfig,
-    JarvisConfig,
-)
-from dodaios.core.events import (
-    AnnouncementRequested,
-    BrainProviderSwitched,
-    VisionInjected,
-)
+from dodaios.core.config import BrainTierConfig, JarvisConfig
+from dodaios.core.events import AnnouncementRequested, BrainProviderSwitched, VisionInjected
 from dodaios.core.protocols import (
     Brain,
     BrainMessage,
@@ -92,20 +76,18 @@ from dodaios.i18n.locales import (
 from dodaios.memory import CoreMemory, PersonStore, RecallStore, Soul, UserProfile
 from dodaios.memory.curator import Curator
 from dodaios.safety.tool_executor import ToolExecutor
-from dodaios.voice.action_phrases import (
-    action_phrase,
-)
+from dodaios.voice.action_phrases import action_phrase
 from dodaios.voice.contextual_readback import render_readback
 
 from . import proactivity as _proactivity
 from .dispatcher import BrainDispatcher
 from .evidence_gate import live_surface_covers
 from .intent_router import RoutingDecision, classify
-from .local_action_gate import match_local_action  # noqa: F401  (patched here, read via _m)
 from .local_action_gate import (
     _looks_like_desktop_control,
     external_integration_terms,
     is_open_app_intent,
+    match_local_action,  # noqa: F401  (patched here, read via _m)
     requires_external_integration,
 )
 from .local_action_gate import _normalize as _gate_normalize
@@ -717,7 +699,7 @@ _DOC_NOUN_RE: re.Pattern[str] = re.compile(
 _NAMED_FILE_RE: re.Pattern[str] = re.compile(
     r"\.(md|txt|html?|json|csv|pdf|docx?|xlsx?|pptx?|ya?ml|toml)\b"
     r"|\bfile\s+named\b|\bnamed\s+\S+\.\w+"
-    r"|\bdatei\s+namens\b|\bin\s+eine\s+datei\b|\bin\s+die\s+datei\b"  # i18n-allow: DE file phrasing
+    r"|\bdatei\s+namens\b|\bin\s+eine\s+datei\b|\bin\s+die\s+datei\b"  # i18n-allow: DE phrasing
     r"|\binto\s+a\s+file\b",
     re.IGNORECASE,
 )
@@ -1215,7 +1197,7 @@ def _conversational_turn_suppresses_read_mandate(user_text: str) -> bool:
 # A spawn / sub-agent / worker token in DE/EN/ES (declined forms included). Used
 # by both the decline guard below and nowhere else — kept local on purpose.
 _SPAWN_TOKEN = (
-    r"(?:sub-?agent\w*|subagent\w*|subagente\w*|worker\w*|trabajador\w*|"
+    r"(?:sub-?agent\w*|subagent\w*|subagente\w*|worker\w*|trabajador\w*|"  # noqa: S105
     r"spawn\w*|delegier\w*|delegate\w*|delega\w*)"
 )
 
@@ -1999,7 +1981,7 @@ def _render_recovered_tool_output(output: Any) -> str:
         # raw bodies, URLs, tokens, and headers. The normal ToolUseLoop gives
         # structured results back to the model for synthesis; this branch is a
         # defense-in-depth fallback when a provider leaked the call as text.
-        parts: list[str] = []
+        field_parts: list[str] = []
         for key in (
             "sender", "from", "subject", "title", "date", "time", "status",
             "summary", "description",
@@ -2008,13 +1990,13 @@ def _render_recovered_tool_output(output: Any) -> str:
             if isinstance(val, str) and val.strip():
                 rendered = _safe_recovered_text(val)
                 if rendered:
-                    parts.append(rendered)
+                    field_parts.append(rendered)
             elif isinstance(val, (list, tuple)):
                 rendered = _render_recovered_tool_output(val)
                 if rendered:
-                    parts.append(rendered)
-        if parts:
-            return _safe_recovered_text(" — ".join(parts))
+                    field_parts.append(rendered)
+        if field_parts:
+            return _safe_recovered_text(" — ".join(field_parts))
         normalized_keys = {
             re.sub(r"[^a-z0-9]", "", str(key).lower()) for key in output
         }
@@ -2364,7 +2346,7 @@ def _takes_pending_appshot(source_layer: str | None) -> bool:
 
 def _current_turn_language(owner: object) -> str:
     """This turn's language: the context's own, else the last one set."""
-    return TURN_LANGUAGE.get() or getattr(owner, "_turn_detected_lang", "")
+    return str(TURN_LANGUAGE.get() or getattr(owner, "_turn_detected_lang", "") or "")
 
 
 def _turn_phrase_language(owner: object, user_text: str) -> str:
@@ -2454,7 +2436,15 @@ from dodaios.brain.manager_parts.tool_surface import _ToolSurfaceMixin  # noqa: 
 from dodaios.brain.manager_parts.turn_loop import _TurnLoopMixin  # noqa: E402
 
 
-class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixin, _LocalActionMixin, _TurnLoopMixin, _PromptMixin):
+class BrainManager(
+    _SkillsMixin,
+    _ToolSurfaceMixin,
+    _AgenticIdeMixin,
+    _SpawnMixin,
+    _LocalActionMixin,
+    _TurnLoopMixin,
+    _PromptMixin,
+):
     """Top-level orchestrator with intent router and smart fallback."""
 
     def __init__(
@@ -3012,7 +3002,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
     def _tool_model_source(self) -> str:
         """Identify whether the selection came from canonical or legacy config."""
         try:
-            fields_set = getattr(self._config.brain, "model_fields_set", set())
+            fields_set: set[str] = getattr(self._config.brain, "model_fields_set", set())
             if "tool_model" in fields_set:
                 return "tool_model"
             if "computer_use" in fields_set:
@@ -3497,6 +3487,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             tool_context=tool_context,
             loop_control=loop_control,
             deferred_tools=deferred,
+            internal_tools=getattr(self, "_local_action_tools", None) or {},
             **kwargs,
         )
 
@@ -3824,8 +3815,8 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             try:
                 if _cfg_mod.get_secret_any(specs):
                     return True
-            except Exception:  # noqa: BLE001 — an unreadable keyring counts as "no key"
-                pass
+            except Exception as exc:  # noqa: BLE001 — an unreadable keyring counts as "no key"
+                log.debug("keyless provider secret check skipped: %s", exc)
         return _keyless_provider_is_rescued_by_oauth(active)
 
     def apply_provider_model(self, provider: str, model: str) -> bool:
@@ -3938,7 +3929,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         lang = self._reply_language
         # Best-effort in-memory cfg agreement (a frozen model is not an error).
         try:
-            self._config.brain.reply_language = lang  # type: ignore[attr-defined]
+            self._config.brain.reply_language = lang
         except Exception as exc:  # noqa: BLE001
             log.debug("in-memory cfg.brain.reply_language update skipped: %s", exc)
         # Persist as boot default — best-effort: a read-only / locked jarvis.toml
@@ -4254,7 +4245,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         No LLM call is made here — pure regex + registry lookup (AP-11).
         """
         try:
-            from dodaios.core.capabilities import get_registry  # type: ignore[import]
+            from dodaios.core.capabilities import get_registry
         except Exception:  # noqa: BLE001 — module not yet deployed
             return None
 
@@ -4331,7 +4322,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         # session 18:31): the paired-capability sync had not reached this
         # process' CapabilityRegistry, so a CONNECTED Google Calendar plugin
         # turn — freshly matched to plugin-google_calendar — still got the
-        # deterministic "Ich habe aktuell keinen Kalenderzugriff" refusal  # i18n-allow: quoted live refusal under discussion
+        # deterministic "Ich habe aktuell keinen Kalenderzugriff" refusal  # i18n-allow
         # plus a CLI-setup detour. With the skill match as evidence the turn
         # proceeds; a genuinely dead plugin still fails honestly through its
         # tool's own "not connected" result.
@@ -4478,7 +4469,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
     # Direct-trigger handoff (AD-S4): the speech pipeline / chat hook notes a
     # trigger match here instead of macro-running it; generate() consumes it
     # on the next call and injects the skill instructions into the turn.
-    _pending_forced_skill: tuple[str, str, str] | None = None
+    _pending_forced_skill: tuple[str, str, str] | None = None  # type: ignore[assignment]
     _skill_turn_content_fallback: str = ""
     _skill_turn_source_fallback: str = "match"
     _skill_injected_inline_fallback: bool = False
@@ -4762,8 +4753,8 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             reg = get_registry()
             if getattr(reg, "all", lambda: ())() and reg.has_action_intent(t):
                 return True
-        except Exception:  # noqa: BLE001 — registry must never block routing
-            pass
+        except Exception as exc:  # noqa: BLE001 — registry must never block routing
+            log.debug("capability registry intent check skipped: %s", exc)
         return False
 
     def _override_chain(
@@ -5330,8 +5321,8 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             # aggregator path (no await possible). Queue is unbounded.
             try:
                 queue.put_nowait(chunk)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                log.debug("stream consumer queue drop: %s", exc)
 
         async def _producer() -> None:
             try:
@@ -5361,7 +5352,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         try:
             while True:
                 chunk = await queue.get()
-                if chunk is sentinel:
+                if chunk is None:
                     break
                 accumulated += chunk
                 # A provider sometimes streams a tool_use block as TEXT instead
@@ -5430,8 +5421,8 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
                 task.cancel()
                 try:
                     await task
-                except (asyncio.CancelledError, Exception):  # noqa: BLE001
-                    pass
+                except (asyncio.CancelledError, Exception) as exc:  # noqa: BLE001
+                    log.debug("stream producer cleanup: %s", exc)
 
     # ------------------------------------------------------------------
     # Summarize — for Jarvis-Agent-Announcements (Phase 5, Wave-4 rebrand)
@@ -5456,7 +5447,10 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             messages=(
                 BrainMessage(
                     role="user",
-                    content=f"Fasse in 1-2 Saetzen zusammen, klar und praezise fuer Sprachausgabe: {text}",
+                    content=(
+                        "Fasse in 1-2 Saetzen zusammen, klar und praezise "
+                        f"fuer Sprachausgabe: {text}"
+                    ),
                 ),
             ),
             system=system_prompt,
@@ -5505,7 +5499,10 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         prev = self._history[-2]
         if last.role != "assistant" or prev.role != "user":
             return False
-        if (prev.content or "").strip() != (expected_user_text or "").strip():
+        if (
+            not isinstance(prev.content, str)
+            or prev.content.strip() != (expected_user_text or "").strip()
+        ):
             return False
         del self._history[-2:]
         return True
@@ -5857,7 +5854,9 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
 
                 cfg = await _asyncio.to_thread(load_config)
                 level = _proactivity.apply_level(getattr(cfg.brain, "proactivity", None))
-                self._config.brain.proactivity = level
+                self._config.brain.proactivity = cast(
+                    Literal["off", "balanced", "high"], level
+                )
             except Exception:  # noqa: BLE001 — survive without a live switch
                 log.warning("initiative hot-reload failed", exc_info=True)
 
