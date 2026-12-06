@@ -12,7 +12,9 @@ Dodaios picks the colours, saves the design and switches it on.
 - **Standard** (the app's own look) and the person's own designs, each one
   click to switch, with rename and delete;
 - the designs Dodaios ships as examples (Deep Sea, Ember, Forest, Night Sky,
-  Dusk, Paper, Winter);
+  Dusk, Paper, Winter); **Winter** is active by default until the person picks
+  another design or switches back to **Standard**, and frames prompt input
+  composers with a frozen ice border and corner-fitted frost-glazed Santa hat;
 - **Back to standard** in the header, which switches designs off. The designs
   stay in the list.
 

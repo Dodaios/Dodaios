@@ -22,6 +22,7 @@ import { QueuedMessages } from "./QueuedMessages";
 import { MAGIC_WORD_RUNNERS, hasMagicWord } from "@/lib/magicWords";
 import { isClearCommand } from "@/lib/threadClear";
 import { composerPlaceholder } from "./composerPlaceholder";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import { THREAD_DRAG_MIME, rememberSeat, rememberedSeat, threadAgents, threadTitle, useDraggedThread, useThreadChat, useThreadChatStore } from "./threadModel";
 import {
   caretRectInMirror, insertMention, linksToMentions, mentionLabel, mentionSpans, mentionsToLinks, offsetInMirror, outsideMentions,
@@ -820,18 +821,20 @@ export function ThreadComposer({
     {tray}
     <QueuedMessages sessionId={activeSessionId} entries={queue} paused={paused} running={running} steers={steers}
       onPausedChange={setPaused} onProblem={setProblem} onGiveBack={giveBackHere} />
-    <div ref={cardRef} data-thread-mention-drop=""
-      onDragEnter={(event) => (carriesThread(event) ? mentionDragHandlers.onDragEnter(event) : files.dragHandlers.onDragEnter(event))}
-      onDragOver={(event) => (carriesThread(event) ? mentionDragHandlers.onDragOver(event) : files.dragHandlers.onDragOver(event))}
-      onDragLeave={(event) => { mentionDragHandlers.onDragLeave(event); files.dragHandlers.onDragLeave(event); }}
-      onDrop={(event) => (carriesThread(event) ? mentionDragHandlers.onDrop(event) : files.dragHandlers.onDrop(event))}
-      className={cn(
-        "selection-text-only relative z-10 overflow-hidden rounded-3xl border border-border bg-card shadow-[0_8px_24px_-12px_rgb(var(--scrim-rgb)/0.5)] transition-[border-color,box-shadow,background-color] focus-within:border-border-strong",
-        files.dragging && "border-accent ring-2 ring-accent/40",
-        // While a thread is dragged anywhere, the card shows it takes it; over the card, more so.
-        carrying && "border-accent ring-2 ring-accent/25",
-        carrying && mentionDrag && "bg-accent/[0.05] ring-accent/50",
-      )}>
+    <div className="relative rounded-3xl">
+      <WinterComposerHat />
+      <div ref={cardRef} data-thread-mention-drop="" data-winter-composer="true"
+        onDragEnter={(event) => (carriesThread(event) ? mentionDragHandlers.onDragEnter(event) : files.dragHandlers.onDragEnter(event))}
+        onDragOver={(event) => (carriesThread(event) ? mentionDragHandlers.onDragOver(event) : files.dragHandlers.onDragOver(event))}
+        onDragLeave={(event) => { mentionDragHandlers.onDragLeave(event); files.dragHandlers.onDragLeave(event); }}
+        onDrop={(event) => (carriesThread(event) ? mentionDragHandlers.onDrop(event) : files.dragHandlers.onDrop(event))}
+        className={cn(
+          "selection-text-only relative z-10 overflow-hidden rounded-3xl border border-border bg-card shadow-[0_8px_24px_-12px_rgb(var(--scrim-rgb)/0.5)] transition-[border-color,box-shadow,background-color] focus-within:border-border-strong",
+          files.dragging && "border-accent ring-2 ring-accent/40",
+          // While a thread is dragged anywhere, the card shows it takes it; over the card, more so.
+          carrying && "border-accent ring-2 ring-accent/25",
+          carrying && mentionDrag && "bg-accent/[0.05] ring-accent/50",
+        )}>
       <ApprovalPanel timeline={timeline} />
       {/* Keyed by thread: a half-typed answer or an old error never carries over to another thread's card. */}
       <QuestionPanel key={`q:${threadKey}`} timeline={timeline} />
@@ -903,6 +906,7 @@ export function ThreadComposer({
               {starting || busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
             </button>}
         </div>
+      </div>
       </div>
     </div>
     {strip}

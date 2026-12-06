@@ -41,6 +41,7 @@ class FakeWorld:
         self.issues: dict[int, dict] = {}
         self.ff_works = True
         self.is_repo = True
+        self.reject_closing_issues_field = False
         self.commands: list[list[str]] = []
         self.timeouts: list[tuple[list[str], float | None]] = []
 
@@ -106,6 +107,14 @@ class FakeWorld:
 
     def gh(self, cmd: list[str], args: list[str]) -> subprocess.CompletedProcess:
         if args[:2] == ["pr", "list"] and "--head" in args:
+            if (
+                self.reject_closing_issues_field
+                and "--json" in args
+                and "closingIssuesReferences" in args[args.index("--json") + 1]
+            ):
+                return subprocess.CompletedProcess(
+                    cmd, 1, "", 'Unknown JSON field: "closingIssuesReferences"'
+                )
             return self.ok(cmd, self.prs.get(args[args.index("--head") + 1], []))
         if args[:2] == ["pr", "list"] and "--label" in args:
             return self.ok(cmd, self.freeze_prs)
@@ -868,3 +877,27 @@ def test_a_merged_pull_request_whose_fixed_issue_closed_is_done(world: FakeWorld
     verdict = run_gate(world, ["claude/x"])
     assert verdict.verdict == "DONE"
     assert verdict.checks["D6"] is True
+
+
+def test_older_gh_without_closing_issues_field_falls_back_to_body_parsing(
+    world: FakeWorld,
+) -> None:
+    world.reject_closing_issues_field = True
+    world.branch("claude/x")
+    world.pr("claude/x", state="MERGED", mergeCommit={"oid": MERGE_SHA}, body="Fixes #41")
+    world.main_runs = [main_run(MERGE_SHA, "success")]
+    world.issues[41] = _issue("closed")
+    verdict = run_gate(world, ["claude/x"])
+    assert verdict.verdict == "DONE"
+    assert verdict.checks["D6"] is True
+
+
+def test_older_gh_fallback_still_flags_open_fixed_issue_from_body(world: FakeWorld) -> None:
+    world.reject_closing_issues_field = True
+    world.branch("claude/x")
+    world.pr("claude/x", state="MERGED", mergeCommit={"oid": MERGE_SHA}, body="Fixes #41")
+    world.main_runs = [main_run(MERGE_SHA, "success")]
+    world.issues[41] = _issue("open")
+    verdict = run_gate(world, ["claude/x"])
+    assert verdict.verdict == "FIX"
+    assert verdict.checks["D6"] is False
