@@ -153,7 +153,7 @@ ROUTER_TOOLS = frozenset({
     # without a tool_registry that would re-expose run-skill recursively.
     # Available to BOTH Router-Tier (here) and in Wave 4: bypasses the
     # Jarvis-Agent worker because the worker itself has no skill layer.
-    "run-skill",
+    "run-skill", "list-skills",
     # Skill authoring by voice/chat (2026-08-18): the brain writes a NEW skill
     # from the user's description — one bounded brain call through the
     # SkillCreatorService ladder, committed as ``state: draft`` (AP-15, the

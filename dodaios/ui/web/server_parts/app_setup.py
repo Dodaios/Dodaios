@@ -103,6 +103,7 @@ class AppSetupMixin(_HostBase):
         from ..deck_routes import router as deck_router
         from ..designs_routes import router as designs_router
         from ..desktop_routes import router as desktop_router
+        from ..devin_routes import router as devin_router
         from ..diagnostics_routes import router as diagnostics_router
         from ..dictation_routes import router as dictation_router
         from ..dictionary_routes import router as dictionary_router
@@ -114,7 +115,6 @@ class AppSetupMixin(_HostBase):
         from ..feedback_routes import router as feedback_router
         from ..friends_routes import router as friends_router
         from ..frontier_routes import router as frontier_router
-        from ..devin_routes import router as devin_router
         from ..grok_build_routes import router as grok_build_router
         from ..ide_browser_routes import router as ide_browser_router
         from ..ide_skills_routes import router as ide_skills_router
@@ -163,7 +163,7 @@ class AppSetupMixin(_HostBase):
         from ..sessions_routes import router as sessions_router
         from ..settings_routes import router as settings_router
         from ..setup_report_routes import router as setup_report_router
-        from ..skills_routes import router as skills_router
+        from ..skills_cli_routes import mount_skills_routers
         from ..slack_channel_routes import router as slack_channel_router
         from ..socials_routes import router as socials_router
         from ..society_browser_routes import router as society_browser_router
@@ -261,7 +261,7 @@ class AppSetupMixin(_HostBase):
         app.include_router(self_mod_router)
         app.include_router(routine_hooks_router)
         app.include_router(tasks_router)
-        app.include_router(skills_router)
+        mount_skills_routers(app)
         app.include_router(docs_router)
         app.include_router(cli_router)
         # Spend & Tokens — a read model over sessions/missions/agent-chat.
