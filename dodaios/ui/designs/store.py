@@ -56,7 +56,7 @@ COLOR_KEYS: tuple[str, ...] = (
 REQUIRED_KEYS: tuple[str, ...] = ("background", "foreground", "accent")
 
 #: Animated backgrounds the app can draw.
-BACKGROUND_STYLES: tuple[str, ...] = ("none", "glow", "waves", "stars", "gradient")
+BACKGROUND_STYLES: tuple[str, ...] = ("none", "glow", "waves", "stars", "snow", "gradient")
 SPEEDS: tuple[str, ...] = ("slow", "medium", "fast")
 
 MAX_NAME = 40
