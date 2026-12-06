@@ -14,7 +14,7 @@ from dodaios.agentic_ide.dispatch_intent import is_coding_agent_inspection
 _PREFACE = (
     r"^[¿¡]?(?:(?:please|actually|instead|now|hey|okay|ok|bitte|jetzt|por favor)[,\s]+)*"
     r"(?:(?:(?:can|could|would|will) you|i(?:'d| would) like you to|i want you to|"
-    r"(?:kannst|könntest|würdest) du|ich möchte,? dass du|"  # i18n-allow: spoken requests
+    r"(?:kannst|könntest|würdest) du|ich möchte(?: bitte)?(?: kurz)?,? dass du|"  # i18n-allow: spoken requests
     r"puedes|podrías|podes|poderias|poderia)[,\s]+)?"
     r"(?:(?:please|bitte|mal|por favor|mir)[,\s]+)*"
 )
@@ -37,14 +37,14 @@ _AFTER_AGENT = re.compile(
     r"^(?:$|[,.!?:;…]|(?:to|for|that|who|on|with|and|please|"
     r"für|der|die|das|mit|los|zum|para|que|por)\b)", re.IGNORECASE,  # i18n-allow
 )
-_FINAL_VERB = re.compile(r"(?:losschick\w*|los schick\w*|start\w*|erstell\w*)\b", re.IGNORECASE)
+_FINAL_VERBS = ("losschick", "los schick", "start", "erstell")
 _OPENING = re.compile(_PREFACE, re.IGNORECASE)
 _PREPARATION = re.compile(
     r"(?:open|bring up|pull up|navigate|go|switch|select|look|describe (?!how\b)|"
     r"öffne|geh|wechsle|abre|vai|muda)\b", re.IGNORECASE,  # i18n-allow
 )
 _CONJUNCTION = re.compile(
-    r"\s+(?:and(?: then)?|und(?: dann)?|y(?: luego)?|e(?: depois)?)\s+",
+    r" (?:and(?: then)?|und(?: dann)?|y(?: luego)?|e(?: depois)?) ",
     re.IGNORECASE,
 )
 _CONDITIONAL = re.compile(
@@ -93,7 +93,7 @@ def _spoken_runner(modifier: str, words: str, action: str, tail: str) -> bool:
     # with a task still reaches reasoning, which resolves the selection.
     if action != "spawn" or not re.match(r"(?:a|an|one|another)\b", words, re.I):
         return False
-    if not re.match(r"[\s,–—-]*(?:to|that|who|which)\s", tail, re.I):
+    if not re.match(r"(?:to|that|who|which)\s", tail.lstrip(" ,–—-"), re.I):
         return False
     if re.search(r"\b(?:of|about|for|with|that|the|without|than|or|not|from)\b", modifier, re.I):
         return False
@@ -110,13 +110,18 @@ def _launch_clause(clause: str) -> bool:
     if not subject:
         return False
     tail = target[subject.end():].lstrip()
-    if not action and not _FINAL_VERB.match(tail):
+    if not action and not tail.casefold().startswith(_FINAL_VERBS):
         return False
     if action and not _AFTER_AGENT.match(tail):
         return False
     if action and action[0].strip().lower() == "put" and not tail.lower().startswith("on "):
         return False
     modifier = " ".join(_MODIFIERS.sub(" ", subject["modifiers"]).split())
+    if (not action and clause.casefold().startswith("einen ")
+            and tail.casefold().rstrip(".!") in {"startest", "starten", "starten sollst"}
+            and 1 <= len(modifier.split()) <= 3
+            and all(part[0].isupper() for part in modifier.split())):
+        return True
     if not modifier:
         return True
     return _spoken_runner(modifier, target, action[0].strip().lower() if action else "", tail)
