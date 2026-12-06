@@ -52,9 +52,11 @@ class BrainDispatcher:
         tool_context: dict[str, Any] | None = None,
         loop_control: LoopControl | None = None,
         deferred_tools: Iterable[str] = (),
+        internal_tools: dict[str, Tool] | None = None,
     ) -> None:
         self._brain = brain
-        self._tools = tools or {}
+        self._tools: dict[str, Tool] = dict(tools or {})
+        self._internal_tools: dict[str, Tool] = dict(internal_tools or {}) or {}
         # Names in ``tools`` that stay callable but are not shown to the
         # model (dodaios/brain/tool_shortlist.py).
         self._deferred_tools = frozenset(deferred_tools)
@@ -101,6 +103,7 @@ class BrainDispatcher:
             tool_context=self._tool_context,
             loop_control=self._loop_control,
             deferred_tools=self._deferred_tools,
+            internal_tools=self._internal_tools,
         )
 
     def set_tools(self, tools: dict[str, Tool]) -> None:
@@ -188,6 +191,7 @@ class BrainDispatcher:
                 tool_context=self._tool_context,
                 loop_control=self._loop_control,
                 deferred_tools=self._deferred_tools,
+                internal_tools=self._internal_tools,
             )
             return await loop.run(
                 messages,

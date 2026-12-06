@@ -23,6 +23,8 @@ import re
 import threading
 import time
 from collections.abc import Iterable
+from typing import Any
+from urllib.parse import quote_plus
 
 from dodaios.core.music_constants import (
     MUSIC_PLUGIN_IDS,
@@ -353,6 +355,101 @@ def _apply_taste(
     return args
 
 
+def _youtube_browser_reroute(
+    args_dict: dict[str, Any],
+    user_utterance: str,
+    connected: tuple[str, ...],
+    avail: set[str],
+) -> tuple[str, dict[str, Any]] | None:
+    action = str(args_dict.get("action") or "").strip()
+    if (
+        not is_ordinary_youtube_request(user_utterance)
+        or MUSIC_SERVICE_YOUTUBE_MUSIC in connected
+        or action not in ("", "play", "search", "open")
+        or "open_app" not in avail
+    ):
+        return None
+    query = str(args_dict.get("query") or "").strip()
+    url = (
+        f"https://www.youtube.com/results?search_query={quote_plus(query)}"
+        if query
+        else "https://www.youtube.com/"
+    )
+    return "open_app", {"app_name": "chrome", "arguments": url}
+
+
+def _disconnected_media_reroute(
+    args_dict: dict[str, Any],
+    target: str,
+    connected: tuple[str, ...],
+    avail: set[str],
+) -> tuple[str, dict[str, Any]] | None:
+    if target in connected or "media_control" not in avail:
+        return None
+    action = str(args_dict.get("action") or "").strip()
+    query = str(args_dict.get("query") or "").strip()
+    item_type = str(args_dict.get("type") or "").strip().lower()
+    playlist = str(args_dict.get("playlist") or "").strip()
+    is_local_control = action in ("now_playing", "pause", "next", "previous") or (
+        action == "play"
+        and not query
+        and item_type not in ("liked", "playlist")
+        and not playlist
+    )
+    if not is_local_control:
+        return None
+    mc_args: dict[str, Any] = {"action": action or "now_playing"}
+    if query and action != "play":
+        mc_args["target"] = query
+    return "media_control", mc_args
+
+
+def plan_music_reroute(
+    tool_name: str,
+    args: dict[str, Any] | None,
+    user_utterance: str,
+    *,
+    available: Iterable[str],
+) -> tuple[str, dict[str, Any]]:
+    """Plan the canonical target tool and arguments for a music-tool call.
+
+    Order of precedence:
+    1. Ordinary YouTube requests (when YouTube Music is not connected) -> ``open_app``
+       to Chrome at youtube.com / search URL.
+    2. Connected/preferred music connector swap (``spotify <-> youtube_music``)
+       with argument adaptation.
+    3. Local playback controls when the target music connector is still
+       disconnected -> OAuth-free ``media_control`` (preserving ``type="liked"``
+       and explicit playlists for the connector).
+    """
+    args_dict: dict[str, Any] = dict(args or {})
+    if tool_name not in MUSIC_PLUGIN_IDS:
+        return tool_name, args_dict
+    avail = set(available)
+    connected = connected_music_services()
+
+    yt_hit = _youtube_browser_reroute(args_dict, user_utterance, connected, avail)
+    if yt_hit is not None:
+        return yt_hit
+
+    target = reroute_music_tool(tool_name, user_utterance)
+    if target != tool_name and target in avail:
+        try:
+            adapted = adapt_music_arguments(
+                user_utterance, source=tool_name, target=target, args=args_dict
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.debug("music arg adapt skipped: %s", exc)
+            adapted = args_dict
+        return target, dict(adapted)
+
+    mc_hit = _disconnected_media_reroute(args_dict, target, connected, avail)
+    if mc_hit is not None:
+        return mc_hit
+
+    return tool_name, args_dict
+
+
 __all__ = [
     "adapt_music_arguments",
     "compose_tool_description",
@@ -361,6 +458,7 @@ __all__ = [
     "explicit_music_service",
     "forget_connected_music_services",
     "is_ordinary_youtube_request",
+    "plan_music_reroute",
     "preference_hint",
     "preferred_music_service",
     "reroute_music_tool",

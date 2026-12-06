@@ -81,6 +81,15 @@ class MediaControlTool:
             return "monitor"
         return "ask"
 
+    def read_only_for_args(self, args: dict[str, Any]) -> bool:
+        return self.risk_tier_for_args(args) == "safe"
+
+    def describe_args(self, args: dict[str, Any]) -> dict[str, str]:
+        return {
+            "level": "read" if self.read_only_for_args(args) else "write",
+            "task": str(args.get("target") or ""),
+        }
+
     async def list_sessions(self, *, target: str | None = None) -> dict[str, Any]:
         media = self._media_controller()
         cap = await media.capability()
