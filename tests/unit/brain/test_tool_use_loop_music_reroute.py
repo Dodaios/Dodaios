@@ -85,3 +85,84 @@ def test_explicit_youtube_music_stays_on_youtube_music(monkeypatch) -> None:
     assert name == "youtube_music"
     assert tool is loop._tools["youtube_music"]
     assert args == {"action": "play", "query": "Radiohead"}
+
+
+def test_ordinary_youtube_resolves_open_app_from_internal_tools(monkeypatch) -> None:
+    monkeypatch.setattr(ms, "connected_music_services", lambda: ())
+    visible_tools = {
+        "youtube_music": _StubTool("youtube_music"),
+        "spotify": _StubTool("spotify"),
+        "media_control": _StubTool("media_control"),
+    }
+    internal_tools = {"open_app": _StubTool("open_app")}
+    loop = ToolUseLoop(
+        brain=_FakeBrain(),
+        executor=_FakeExecutor(),
+        tools=visible_tools,
+        internal_tools=internal_tools,
+    )
+    tool, name, args = loop._reroute_music_tool(
+        visible_tools["youtube_music"],
+        "youtube_music",
+        {"action": "play", "query": "lofi beats"},
+        "open lofi beats on youtube",
+    )
+    assert name == "open_app"
+    assert tool is internal_tools["open_app"]
+    assert args == {
+        "app_name": "chrome",
+        "arguments": "https://www.youtube.com/results?search_query=lofi+beats",
+    }
+
+
+def test_spotify_connected_wins_over_disconnected_media_control(monkeypatch) -> None:
+    monkeypatch.setattr(ms, "connected_music_services", lambda: ("spotify",))
+    monkeypatch.setattr(ms, "preferred_music_service", lambda: "auto")
+    loop = _loop()
+    tool, name, args = loop._reroute_music_tool(
+        loop._tools["youtube_music"],
+        "youtube_music",
+        {"action": "pause"},
+        "pause the music",
+    )
+    assert name == "spotify"
+    assert tool is loop._tools["spotify"]
+    assert args == {"action": "pause"}
+
+
+def test_liked_songs_not_stripped_to_media_control_play(monkeypatch) -> None:
+    monkeypatch.setattr(ms, "connected_music_services", lambda: ())
+    loop = _loop()
+    tool, name, args = loop._reroute_music_tool(
+        loop._tools["youtube_music"],
+        "youtube_music",
+        {"action": "play", "type": "liked"},
+        "play my liked songs",
+    )
+    assert name == "youtube_music"
+    assert tool is loop._tools["youtube_music"]
+    assert args == {"action": "play", "type": "liked"}
+
+
+def test_media_tools_expose_read_only_and_describe_args() -> None:
+    from dodaios.core.tool_read_only import allows_read
+    from dodaios.plugins.tool.media_control import MediaControlTool
+    from dodaios.plugins.tool.youtube_music_rest import YouTubeMusicRestTool
+
+    mc = MediaControlTool()
+    assert allows_read(mc, {"action": "now_playing"}) is True
+    assert allows_read(mc, {"action": "list_sessions"}) is True
+    assert allows_read(mc, {"action": "pause"}) is False
+    assert mc.describe_args({"action": "now_playing", "target": "Spotify"}) == {
+        "level": "read",
+        "task": "Spotify",
+    }
+
+    ytm = YouTubeMusicRestTool()
+    assert allows_read(ytm, {"action": "now_playing"}) is True
+    assert allows_read(ytm, {"action": "search", "query": "Bach"}) is True
+    assert allows_read(ytm, {"action": "play", "query": "Bach"}) is False
+    assert ytm.describe_args({"action": "search", "query": "Bach"}) == {
+        "level": "read",
+        "task": "Bach",
+    }

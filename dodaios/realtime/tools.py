@@ -1028,25 +1028,21 @@ class RealtimeToolBridge:
     def _maybe_reroute_music(
         self, name: str, arguments: dict[str, Any]
     ) -> tuple[str, dict[str, Any]]:
-        """Send an unnamed music call to the preferred/only connected service.
-
-        Hybrid live models hold both music tools and pick by description
-        (2026-08-19: preference YouTube Music, Spotify not connected, the
-        model still called ``spotify``). Descriptions are a hint; this is
-        the correctness boundary. A named service still wins. Never raises.
+        """Send an unnamed music call to the preferred/only connected service,
+        and keep ordinary YouTube / local control calls off disconnected music tools.
         """
         try:
             from dodaios.core.music_constants import MUSIC_PLUGIN_IDS
-            from dodaios.core.music_service import (
-                adapt_music_arguments,
-                reroute_music_tool,
-            )
+            from dodaios.core.music_service import plan_music_reroute
         except Exception:  # noqa: BLE001 — a routing nicety must never break a turn
             return name, arguments
         if name not in MUSIC_PLUGIN_IDS:
             return name, arguments
+        args = arguments if isinstance(arguments, dict) else {}
         try:
-            target = reroute_music_tool(name, self._last_user_text)
+            target, planned = plan_music_reroute(
+                name, args, self._last_user_text, available=self._descriptors
+            )
         except Exception as exc:  # noqa: BLE001
             log.debug("realtime music tool reroute skipped: %s", exc)
             return name, arguments
@@ -1057,15 +1053,7 @@ class RealtimeToolBridge:
             name,
             target,
         )
-        args = arguments if isinstance(arguments, dict) else {}
-        try:
-            adapted = adapt_music_arguments(
-                self._last_user_text, source=name, target=target, args=args
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.debug("realtime music arg adapt skipped: %s", exc)
-            adapted = args
-        return target, adapted
+        return target, planned
 
     def _validate_arguments(
         self,

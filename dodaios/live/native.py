@@ -9,7 +9,7 @@ import logging
 import time
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import uuid4
 
 from dodaios.brain.identity import name_directive
@@ -78,6 +78,7 @@ _DIRECT_TOOL_PREFERENCE = (
     "gmail",
     "youtube_music",
     "spotify",
+    "media_control",
     "home_assistant",
     "reminders",
     "product_help",
@@ -892,7 +893,10 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             if self._jobs or self._background_work:
                 from dodaios.live.runtime import retain_work
 
-                retain_work((*self._jobs, *self._background_work), self._ledger)
+                retain_work(
+                    cast("tuple[asyncio.Task[Any], ...]", (*self._jobs, *self._background_work)),
+                    self._ledger,
+                )
             else:
                 await asyncio.to_thread(self._ledger.close)
         self._closed.set()

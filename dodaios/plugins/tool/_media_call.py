@@ -84,6 +84,13 @@ async def control_blind_media(
     ok = bool(await getattr(media, verb)())
     if not ok:
         return {"error": f"The player did not accept '{verb}'."}, blind_pause_sent
+    next_blind_pause = blind_pause_sent
+    if verb == "pause":
+        next_blind_pause = True
+    elif verb == "play":
+        next_blind_pause = False
+    elif verb == "toggle":
+        next_blind_pause = not blind_pause_sent
     return (
         {
             "ok": True,
@@ -95,7 +102,7 @@ async def control_blind_media(
                 + (note or "")
             ).strip(),
         },
-        verb == "pause",
+        next_blind_pause,
     )
 
 

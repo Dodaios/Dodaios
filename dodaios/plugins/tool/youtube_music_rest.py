@@ -814,9 +814,22 @@ class YouTubeMusicRestTool:
 
     # -- public actions ------------------------------------------------------
 
+    @staticmethod
+    def _target_matches_background_player(
+        target: str | None, state: dict[str, Any]
+    ) -> bool:
+        if not target or not target.strip():
+            return True
+        low = target.strip().lower()
+        if low in _PLAYER_APP or "youtube" in low:
+            return True
+        title = str(state.get("title") or "").lower()
+        artist = str(state.get("artist") or "").lower()
+        return (bool(title) and low in title) or (bool(artist) and low in artist)
+
     async def now_playing(self, *, target: str | None = None) -> dict[str, Any]:
         state = await self._player_state()
-        if state and state.get("consent"):
+        if state and state.get("consent") and self._target_matches_background_player(target, state):
             # The player is parked on YouTube's cookie-choice page: nothing plays
             # there, and its title is not a song.
             return {
@@ -825,7 +838,11 @@ class YouTubeMusicRestTool:
                 "needs_attention": "consent",
                 "message": _CONSENT_NOTE,
             }
-        if state and state.get("has_video"):
+        if (
+            state
+            and state.get("has_video")
+            and self._target_matches_background_player(target, state)
+        ):
             return self._player_now(state)
         return await read_os_media_now_playing(
             self._media_controller(),
@@ -836,7 +853,11 @@ class YouTubeMusicRestTool:
 
     async def _control(self, verb: str, *, target: str | None = None) -> dict[str, Any]:
         state = await self._player_state()
-        if state and state.get("has_video"):
+        if (
+            state
+            and state.get("has_video")
+            and self._target_matches_background_player(target, state)
+        ):
             player = self._player_client()
             try:
                 ok = bool(await asyncio.to_thread(getattr(player, verb)))
@@ -1166,6 +1187,15 @@ class YouTubeMusicRestTool:
         ):
             return "monitor"
         return "ask"
+
+    def read_only_for_args(self, args: dict[str, Any]) -> bool:
+        return self.risk_tier_for_args(args) == "safe"
+
+    def describe_args(self, args: dict[str, Any]) -> dict[str, str]:
+        return {
+            "level": "read" if self.read_only_for_args(args) else "write",
+            "task": str(args.get("query") or args.get("playlist") or ""),
+        }
 
     async def _dispatch_action(
         self, action: str, args: dict[str, Any]
