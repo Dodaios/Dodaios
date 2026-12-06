@@ -300,13 +300,24 @@ async def _maybe_run_async_cloud_turn(
         return True, cloud_env, None
     from dodaios.agent_chat.runner_cli.cloud_runner import run_async_cloud_turn
 
+    cloud_effort = effort
+    if runner == "claude-cli" and handle.session.model:
+        from dodaios.agent_chat.catalog import claude_model_efforts
+
+        session_provider = str(getattr(handle.session, "provider", "") or "claude-api")
+        session_effort = str(getattr(handle.session, "effort", effort) or effort)
+        cloud_effort = effort_for_model(
+            session_provider,
+            session_effort,
+            claude_model_efforts(handle.session.model),
+        )
     status, err, sid = await run_async_cloud_turn(
         handle,
         runner=runner,
         prompt=prompt,
         cwd=cwd,
         model=handle.session.model,
-        effort=effort,
+        effort=cloud_effort,
         resume=resume,
         cloud_env=cloud_env,
         cloud_repo=str(getattr(handle.session, "cloud_repo", "") or ""),

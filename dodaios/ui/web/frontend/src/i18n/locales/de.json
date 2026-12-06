@@ -11005,6 +11005,8 @@
     },
     "hint_context_handover": "Kontext-Übergabe",
     "hint_turn_running": "arbeitet",
+    "cloud_managed_model": "{{cloud}} Standard",
+    "hint_cloud_managed_model": "Von {{cloud}} verwaltet — wechsle auf Lokal, um ein Modell zu wählen",
     "handover": {
       "menu_item": "Kontext übergeben…",
       "dialog_title": "Kontext übergeben",

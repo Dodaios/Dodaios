@@ -306,7 +306,7 @@ async def plan_runtime_turn(
 
     try:
         if route.api_key:
-            failure = gateway.watch_failure(route.api_key, effort=session.effort or "")
+            failure = gateway.watch_failure(route.api_key, effort=turn.effort)
         else:
             # The Claude CLI route: no model call passes through Dodaios'
             # gateway, so no gateway failure can end this turn.
