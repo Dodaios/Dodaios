@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 from dodaios.core.agent_brief import AGENT_BRIEF_RULE
-from dodaios.core.protocols import ExecutionContext, ToolResult, WorkspaceOrchestrationGateway
+from dodaios.core.protocols import (
+    ExecutionContext,
+    RiskTier,
+    ToolResult,
+    WorkspaceOrchestrationGateway,
+)
 from dodaios.core.workspace_view import VIEW_CHAT, VIEW_GRID
 
 
@@ -51,7 +56,7 @@ class WorkspaceOrchestrationTool:
     # Handing a task to the user's own coding agent is Jarvis's job, not an
     # outward act: it runs without a spoken "shall I send it?" and is logged
     # (live 2026-10-01: the user asked three times and was still asked back).
-    risk_tier = "monitor"
+    risk_tier: RiskTier = "monitor"
     is_action_tool = True
     description = (
         "When the user says 'agent' alone, they mean an IDE chat thread or terminal pane. "

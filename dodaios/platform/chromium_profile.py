@@ -45,8 +45,8 @@ _PICKER_EXACT_TITLES: frozenset[str] = frozenset({
     "choose a profile",
     "select a profile",
     "pick a profile",
-    "profil auswählen",
-    "profil auswaehlen",
+    "profil auswählen",  # i18n-allow: DE Chrome profile-picker title
+    "profil auswaehlen",  # i18n-allow: DE Chrome profile-picker title
 })
 
 _PICKER_SUBSTRINGS: tuple[str, ...] = (
