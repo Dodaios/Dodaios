@@ -437,7 +437,12 @@ async def test_open_reports_the_model_the_socket_really_opened_with():
         "provider-default-live",
     )
     # A pinned model on the card still wins over the provider's default.
-    assert await _open(DefaultModelProvider([]), "pinned-live") == ("pinned-live", "pinned-live")
+    assert await _open(ProviderOnlyDefault([]), "pinned-live") == ("pinned-live", "pinned-live")
+    # When the session resolves the pin, report its accepted model to both consumers.
+    assert await _open(DefaultModelProvider([]), "pinned-live") == (
+        "gemini-live-9.9-flash-native-audio",
+        "gemini-live-9.9-flash-native-audio",
+    )
 
 
 @pytest.mark.asyncio
