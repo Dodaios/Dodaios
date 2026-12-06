@@ -30,7 +30,7 @@ always supplied by the caller via ``get_secret``, never hard-coded).
 from __future__ import annotations
 
 import re
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from .provisioning import TelephonyProvisionError, sdk_failure
 from .security import public_url_for
@@ -130,7 +130,7 @@ def place_call(
 
     url = public_url_for(public_base_url, _VOICE_WEBHOOK_PATH)
     if opening:
-        url = f"{url}?{urlencode({'opening': opening})}"
+        url = f"{url}?{urlencode({'opening': opening}, quote_via=quote, safe='')}"
 
     try:
         call = client.calls.create(to=to, from_=from_number, url=url)
