@@ -168,7 +168,8 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   const savedHidden = useSavedHiddenModels((s) => s.hidden);
   const health = useAgentChat((s) => s.health);
   const draft = useAgentChat((s) => s.draft);
-  const timeline = useAgentChat((s) => s.timeline);
+  const running = useAgentChat((s) => runningTurn(s.timeline) !== null);
+  const sideRunning = useAgentChat((s) => s.timeline.items.some((item) => Boolean(sideThreadOf(item)?.running)));
   const busy = useAgentChat((s) => s.busy);
   const lastError = useAgentChat((s) => s.lastError);
   // The picks this chat cannot take, with the sentence that says why (a pane's
@@ -284,10 +285,8 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     nodes: surface === "jarvis",
   }, fieldRef, setNodeType);
 
-  const running = runningTurn(timeline) !== null;
   // An answer being written beside the main thread is work too: Stop is the
   // one control for all of it.
-  const sideRunning = useMemo(() => timeline.items.some((item) => sideThreadOf(item)?.running), [timeline.items]);
   const live = running || busy || sideRunning;
   const canQueue = surface === "jarvis" || surface === "society";
 

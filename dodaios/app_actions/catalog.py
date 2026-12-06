@@ -27,8 +27,11 @@ _METHODS: Final[tuple[str, ...]] = ("get", "post", "put", "patch", "delete")
 #: (docs/self-improvement.md): only the person locks.
 _EXCLUDED: Final[re.Pattern[str]] = re.compile(
     r"(secret|api-?keys?|/keys?(/|$)|install-key|host-key|use-key|token|password|"
-    r"credential|oauth|/auth(/|$)|login|pairing|/callback|/hooks/|openapi|/ws$|"
+    r"credential|oauth|/auth(/|$)|login|pairing|/pair(/|$)|/callback|/hooks/|"
+    r"/webhook-connection(/|$)|/outside-files$|/open-path$|/open-with$|/open-external$|"
+    r"/base-url$|openapi|/ws$|"
     r"^/api/control/|^/api/self-mod|^/api/app-actions|^/api/brain/switch$|"
+    r"^/api/config$|^/api/downloads/|^/api/settings/(approval-modes|team-proxy)$|"
     r"^/api/mission-billing|/capacity-decision$|"
     r"^/api/self-build/(settings|pause)$|^/api/self-improvement/locks)",
     re.IGNORECASE,
@@ -50,7 +53,7 @@ _SECRET_FIELD: Final[re.Pattern[str]] = re.compile(
 #: or session asks first, like a deletion (an approval route was able to
 #: grant "allow always", a session PATCH could set bypassPermissions).
 _PERMISSION_FIELD: Final[re.Pattern[str]] = re.compile(
-    r"^(?:permission_mode|approval_mode|grant_mode|grants|ceiling|decision)$",
+    r"^(?:permission_mode|approval_mode|app_mode|agent_mode|grant_mode|grants|ceiling|decision)$",
     re.IGNORECASE,
 )
 

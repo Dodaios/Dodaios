@@ -703,13 +703,19 @@ def add_remote(folder: str | Path, name: str, url: str) -> None:
     root = repository_root(folder)
     value = (name or "").strip()
     address = (url or "").strip()
-    if not re.match(r"^[A-Za-z0-9._-]{1,100}$", value):
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$", value):
         raise GitError(
-            "The remote needs a name of letters, digits, dots or dashes.", code="invalid"
+            "The remote needs a name starting with a letter or digit.", code="invalid"
         )
-    if not address or address.startswith("-"):
-        raise GitError("The remote needs a URL.", code="invalid")
-    _ok(["remote", "add", value, address], root, what="add the remote")
+    if (
+        not address
+        or address.startswith("-")
+        or any(ord(ch) < 32 for ch in address)
+        or "::" in address
+        or address.lower().startswith(("ext:", "fd:"))
+    ):
+        raise GitError("The remote needs a valid URL.", code="invalid")
+    _ok(["remote", "add", "--", value, address], root, what="add the remote")
 
 
 def remove_remote(folder: str | Path, name: str) -> None:

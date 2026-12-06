@@ -358,7 +358,7 @@ class TestExecutorArgvBuilders:
         ex._run_subprocess = rec  # type: ignore[assignment]
         await ex.execute(SystemctlOp(action="restart", unit="nginx.service"))
         argv, _ = rec.calls[0]
-        assert argv == ("systemctl", "restart", "nginx.service")
+        assert argv == ("systemctl", "restart", "--", "nginx.service")
         _no_shell_meta(argv)
 
     @pytest.mark.asyncio
@@ -419,3 +419,29 @@ class TestExecutorArgvBuilders:
         resp = await ex.execute(AptInstallOp(package="nonexistent"))
         assert resp.success is False
         assert resp.error_code == "apt_install_failed"
+
+    @pytest.mark.asyncio
+    async def test_systemctl_rejects_leading_dash_unit(self) -> None:
+        with pytest.raises(ValidationError):
+            SystemctlOp(action="restart", unit="--root=/tmp")
+
+    @pytest.mark.asyncio
+    async def test_write_protected_path_refuses_symlink(self, tmp_path: Path) -> None:
+        import base64
+
+        from dodaios.admin.schema import WriteProtectedPathOp
+
+        real_target = tmp_path / "real.txt"
+        link = tmp_path / "dangling.txt"
+        link.symlink_to(real_target)
+        ex = AdminExecutor()
+        resp = await ex.execute(
+            WriteProtectedPathOp(
+                path=str(link),
+                content_b64=base64.b64encode(b"secret").decode("ascii"),
+                overwrite=False,
+            )
+        )
+        assert resp.success is False
+        assert resp.error_code == "symlink_refused"
+        assert not real_target.exists()

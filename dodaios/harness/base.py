@@ -114,6 +114,7 @@ class SubprocessHarness:
                 stderr=asyncio.subprocess.PIPE,
                 cwd=cwd,
                 env=env,
+                limit=16 * 1024 * 1024,
                 creationflags=NO_WINDOW_CREATIONFLAGS,
             )
         except FileNotFoundError as exc:

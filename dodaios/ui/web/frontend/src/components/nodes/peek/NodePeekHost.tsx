@@ -17,6 +17,7 @@ import { Suspense, lazy, useEffect } from "react";
 import { FileText, Loader2, X } from "lucide-react";
 
 import { LazyNodeSkeleton, LazyNodeTypeIcon } from "@/components/nodes/live/lazyParts";
+import { ViewErrorBoundary } from "@/components/ViewErrorBoundary";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
@@ -62,9 +63,11 @@ export function NodePeekHost() {
   }, []);
   if (peek === null) return null;
   return (
-    <Suspense fallback={<NodePeekFrame peek={peek} />}>
-      <NodePeekWindow peek={peek} />
-    </Suspense>
+    <ViewErrorBoundary resetKey={`${peek.path}:${peek.seq}`} viewName="NodePeek" onRecover={() => useNodePeek.getState().close()}>
+      <Suspense fallback={<NodePeekFrame peek={peek} />}>
+        <NodePeekWindow peek={peek} />
+      </Suspense>
+    </ViewErrorBoundary>
   );
 }
 

@@ -3247,6 +3247,7 @@ class CodexAppServerClient:
                         os.close(descriptor)
             raise
         try:
+            kwargs.setdefault("limit", 16 * 1024 * 1024)
             try:
                 process = await asyncio.create_subprocess_exec(
                     *command,
@@ -3256,10 +3257,7 @@ class CodexAppServerClient:
             except PermissionError:
                 if sys.platform != "win32":
                     raise
-                log.warning(
-                    "Codex app-server breakaway was denied; retrying with no-window "
-                    "process flags"
-                )
+                log.warning("Codex app-server breakaway denied; retrying with no-window flags")
                 process = await asyncio.create_subprocess_exec(
                     *command,
                     creationflags=_windows_creationflags(allow_breakaway=False),

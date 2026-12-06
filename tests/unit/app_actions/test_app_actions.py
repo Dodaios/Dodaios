@@ -361,3 +361,38 @@ def test_a_file_upload_is_not_offered_as_an_action() -> None:
 
     paths = {e.path for e in build_catalog(application.openapi()).values()}
     assert "/api/skills/upload" not in paths
+
+
+def test_sensitive_routes_are_excluded_from_app_actions_catalog() -> None:
+    application = FastAPI()
+
+    @application.put("/api/settings/approval-modes")
+    async def put_approval_modes() -> dict[str, Any]:
+        return {}
+
+    @application.put("/api/settings/team-proxy")
+    async def put_team_proxy() -> dict[str, Any]:
+        return {}
+
+    @application.get("/api/tasks/{task_id}/webhook-connection")
+    async def get_webhook(task_id: str) -> dict[str, Any]:
+        return {}
+
+    @application.post("/api/mobile/pair/code")
+    async def mobile_pair() -> dict[str, Any]:
+        return {}
+
+    @application.post("/api/agentic-ide/workspaces/{workspace_id}/outside-files")
+    async def outside_files(workspace_id: str) -> dict[str, Any]:
+        return {}
+
+    @application.post("/api/outputs/{slug}/files/{path:path}/open-with")
+    async def open_with(slug: str, path: str) -> dict[str, Any]:
+        return {}
+
+    @application.get("/api/config")
+    async def get_config() -> dict[str, Any]:
+        return {}
+
+    paths = {e.path for e in build_catalog(application.openapi()).values()}
+    assert paths == set()
