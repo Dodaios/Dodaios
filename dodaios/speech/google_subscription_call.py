@@ -247,6 +247,8 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
     reason = pl.HANGUP_ERROR
     desk: Any = None
     ringing: asyncio.Task[None] | None = None
+    from dodaios.appshot.delivery import desktop_call_closed, desktop_call_opened
+
     call_id = pipe._current_voice_session_id or str(uuid4())
     #: What was said, as the client wrote it down when its voice chat stopped.
     said: asyncio.Future[tuple[Any, ...]] = asyncio.get_running_loop().create_future()
@@ -291,6 +293,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
             # Until now the call stayed on "connecting": words spoken earlier
             # went nowhere. From here on they reach the client.
             ready = True
+            desktop_call_opened(call_id)
             await stop_ringing()
             pipe._active_realtime_provider = PROVIDER
             pipe._active_realtime_model = "Gemini Live"
@@ -416,6 +419,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
         log.warning("Google subscription call unavailable (%s)", type(exc).__name__)
         await report("unavailable")
     finally:
+        desktop_call_closed(call_id)
         for task in (stop, lost, call):
             task.cancel()
         await stop_ringing()
