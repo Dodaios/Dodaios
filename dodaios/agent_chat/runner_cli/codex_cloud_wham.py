@@ -26,7 +26,6 @@ from dodaios.agent_chat.runner_cli.cloud import (
     _chatgpt_get_json,
     _chatgpt_post_json,
     _codex_auth_tokens,
-    cloud_session_url,
 )
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -50,29 +49,47 @@ class CodexTaskDetails:
     worklog_steps: tuple[str, ...]
     diff: str
     error: str
+    turn_id: str = ""
+    user_turn_id: str = ""
+    previous_assistant_id: str = ""
+
+    def matches_followup(self, parent_id: str, submitted_id: str) -> bool:
+        """A ready task can still point at the answer before the follow-up."""
+        if not self.turn_id or self.turn_id == parent_id:
+            return False
+        if submitted_id:
+            return submitted_id in (self.turn_id, self.user_turn_id)
+        return self.previous_assistant_id == parent_id
 
 
-def create_wham_task(
-    env_id: str,
+@dataclass(frozen=True)
+class WhamTurnReceipt:
+    """IDs acknowledged by the provider for a single submission."""
+
+    task_id: str
+    turn_id: str
+    error: str = ""
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def submit_wham_turn(
     prompt: str,
-    branch: str,
+    target: dict[str, Any],
     *,
-    env: dict[str, str] | None = None,
-) -> tuple[str, str, str | None]:
-    """Create a Codex Cloud task via ``POST /backend-api/wham/tasks``.
+    env: dict[str, str],
+) -> WhamTurnReceipt | None:
+    """Submit one new task or follow-up. Only missing auth permits a CLI fallback.
 
-    Returns ``(task_id, url, error)``. Returns ``("", "", None)`` when no
-    WHAM auth tokens are available so the caller can fall back to the CLI.
+    After a POST, a lost or malformed receipt cannot rule out remote acceptance.
     """
     access, account_id = _codex_auth_tokens(env)
     if not access:
-        return "", "", None
+        return None
     payload = {
-        "new_task": {
-            "environment_id": env_id,
-            "branch": branch or "main",
-            "run_environment_in_qa_mode": False,
-        },
+        **target,
         "input_items": [
             {
                 "type": "message",
@@ -83,17 +100,15 @@ def create_wham_task(
     }
     resp = _chatgpt_post_json(f"{_WHAM_BASE}/tasks", access, account_id, payload)
     if not isinstance(resp, dict):
-        return "", "", None
-    task = resp.get("task")
-    tid = ""
-    if isinstance(task, dict):
-        tid = str(task.get("id") or "").strip()
-    if not tid:
-        tid = str(resp.get("id") or resp.get("task_id") or "").strip()
-    if not tid:
-        err = str(resp.get("detail") or resp.get("error") or "").strip()
-        return "", "", err or None
-    return tid, cloud_session_url("codex-cli", tid), None
+        return WhamTurnReceipt("", "")
+    tid = _as_dict(resp.get("task")).get("id") or resp.get("id") or resp.get("task_id")
+    turn = _as_dict(resp.get("turn")) or _as_dict(resp.get("user_turn"))
+    turn_id = turn.get("id") or resp.get("turn_id")
+    return WhamTurnReceipt(
+        str(tid or "").strip(),
+        str(turn_id or "").strip(),
+        str(resp.get("detail") or resp.get("error") or "").strip(),
+    )
 
 
 def _extract_content_texts(parts: Any) -> list[str]:
@@ -179,16 +194,18 @@ def _extract_status(data: dict[str, Any]) -> tuple[str, str]:
     asst = data.get("current_assistant_turn")
     asst = asst if isinstance(asst, dict) else {}
 
-    turn_status = str(latest.get("turn_status") or asst.get("turn_status") or "").lower()
+    turn_status = str(asst.get("turn_status") or latest.get("turn_status") or "").lower()
     disp_state = str(display.get("state") or "").lower()
 
-    if disp_state == "applied":
-        return "applied", turn_status
-    if turn_status == "completed" or disp_state == "ready":
-        return "ready", turn_status
-    if turn_status in ("failed", "cancelled", "canceled") or disp_state == "error":
+    if turn_status in ("failed", "cancelled", "canceled"):
         return "failed", turn_status
-    return "pending", turn_status
+    if turn_status and turn_status != "completed":
+        return "pending", turn_status
+    if disp_state in ("applied", "ready"):
+        return disp_state, turn_status
+    if disp_state == "error":
+        return "failed", turn_status
+    return ("ready" if turn_status == "completed" else "pending"), turn_status
 
 
 def _extract_error(data: dict[str, Any]) -> str:
@@ -205,17 +222,24 @@ def _extract_error(data: dict[str, Any]) -> str:
     return ""
 
 
-def parse_wham_task_details(task_id: str, data: dict[str, Any]) -> CodexTaskDetails:
+def parse_wham_task_details(
+    task_id: str, data: dict[str, Any], *, current_turn_only: bool = False
+) -> CodexTaskDetails:
     """Parse a raw ``GET /backend-api/wham/tasks/{id}`` JSON payload."""
     state, turn_status = _extract_status(data)
     task = data.get("task") if isinstance(data.get("task"), dict) else {}
     title = str(task.get("title") or "").strip()
-    turns = [
-        t
-        for t in (data.get("current_diff_task_turn"), data.get("current_assistant_turn"))
-        if isinstance(t, dict)
-    ]
-    asst_msgs, worklog_steps = _extract_turn_texts(turns)
+    assistant = _as_dict(data.get("current_assistant_turn"))
+    user = _as_dict(data.get("current_user_turn"))
+    diff_turn = _as_dict(data.get("current_diff_task_turn"))
+    turn_id = str(assistant.get("id") or "")
+    user_id = str(assistant.get("previous_turn_id") or "")
+    previous = user.get("previous_turn_id") if user.get("id") == user_id else ""
+    # The last turn with a patch can predate today's question. Keep that patch
+    # for the task's diff/apply actions, and its transcript out of this reply.
+    turns = [diff_turn, assistant]
+    current = turns if not assistant or assistant.get("id") == diff_turn.get("id") else [assistant]
+    asst_msgs, worklog_steps = _extract_turn_texts(current)
     return CodexTaskDetails(
         task_id=task_id,
         state=state,
@@ -223,16 +247,19 @@ def parse_wham_task_details(task_id: str, data: dict[str, Any]) -> CodexTaskDeta
         title=title,
         assistant_messages=tuple(asst_msgs),
         worklog_steps=tuple(worklog_steps),
-        diff=_extract_diff(turns),
+        diff=_extract_diff(current if current_turn_only else turns),
         error=_extract_error(data),
+        turn_id=turn_id,
+        user_turn_id=user_id,
+        previous_assistant_id=str(previous or ""),
     )
 
 
 def get_wham_task_details(
-    task_id: str, *, env: dict[str, str] | None = None
+    task_id: str, *, env: dict[str, str] | None = None, current_turn_only: bool = False
 ) -> CodexTaskDetails | None:
     """Fetch and parse ``GET /backend-api/wham/tasks/{task_id}``."""
-    access, account_id = _codex_auth_tokens(env)
+    access, account_id = _codex_auth_tokens(env or {})
     clean_id = (task_id or "").strip()
     if not access or not clean_id:
         return None
@@ -240,7 +267,7 @@ def get_wham_task_details(
     data = _chatgpt_get_json(url, access, account_id)
     if not isinstance(data, dict):
         return None
-    return parse_wham_task_details(clean_id, data)
+    return parse_wham_task_details(clean_id, data, current_turn_only=current_turn_only)
 
 
 async def _sleep_cancel(delay: float, cancel: asyncio.Event | None) -> bool:
@@ -263,6 +290,8 @@ async def poll_wham_task(
     *,
     env: dict[str, str],
     cancel: asyncio.Event | None,
+    parent_id: str = "",
+    submitted_id: str = "",
 ) -> tuple[CodexTaskDetails | None, bool]:
     """Poll WHAM task details while emitting setup steps and live worklog progress."""
     deadline = asyncio.get_running_loop().time() + _POLL_LIMIT_S
@@ -272,7 +301,7 @@ async def poll_wham_task(
     last_details: CodexTaskDetails | None = None
 
     async def _emit_step(step: str, **extra: str) -> None:
-        if step not in emitted_steps:
+        if not parent_id and step not in emitted_steps:
             emitted_steps.add(step)
             await handle.emit(
                 make_event("setup_step", {"turn_id": handle.turn_id, "step": step, **extra})
@@ -282,8 +311,12 @@ async def poll_wham_task(
     while asyncio.get_running_loop().time() < deadline:
         if cancel is not None and cancel.is_set():
             return last_details, True
-        details = await asyncio.to_thread(get_wham_task_details, task_id, env=env)
-        if details is not None:
+        details = await asyncio.to_thread(
+            get_wham_task_details, task_id, env=env, current_turn_only=True
+        )
+        if details is not None and (
+            not parent_id or details.matches_followup(parent_id, submitted_id)
+        ):
             last_details = details
             if details.turn_status == "in_progress":
                 await _emit_step("start", cli="Codex")

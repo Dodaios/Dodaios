@@ -143,26 +143,26 @@ def load_claude_cloud_auth(env: dict[str, str] | None = None) -> ClaudeCloudAuth
     )
 
 
-async def fetch_latest_sequence_num(sid: str, auth: ClaudeCloudAuth) -> int:
+async def fetch_latest_sequence_num(sid: str, auth: ClaudeCloudAuth | None) -> int | None:
     """Snapshot the newest ``sequence_num`` before sending a follow-up turn."""
     cse = to_cse_id(sid)
-    if not cse:
-        return 0
+    if not cse or auth is None:
+        return None
     url = f"{_API_BASE}/{urllib.parse.quote(cse, safe='')}/events?limit=1&sort_order=desc"
     try:
         async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT_S) as client:
             resp = await client.get(url, headers=auth.headers())
             if resp.status_code != 200:
                 log.debug("claude cloud high-water HTTP %s for %s", resp.status_code, cse)
-                return 0
+                return None
             data = resp.json()
     except (httpx.HTTPError, ValueError) as exc:
         log.debug("claude cloud high-water fetch failed for %s: %s", cse, exc)
-        return 0
+        return None
     items = data.get("data") if isinstance(data, dict) else None
     if isinstance(items, list) and items and isinstance(items[0], dict):
-        return _parse_seq(items[0].get("sequence_num"))
-    return 0
+        return _parse_seq(items[0].get("sequence_num")) or None
+    return 0 if items == [] else None
 
 
 async def send_claude_cloud_interrupt(sid: str, auth: ClaudeCloudAuth) -> None:
@@ -258,6 +258,7 @@ class _CloudStreamSession:
         env: dict[str, str],
         start_seq: int,
         session_url: str,
+        new_session: bool,
     ) -> None:
         self.handle = handle
         self.sid = sid
@@ -267,6 +268,7 @@ class _CloudStreamSession:
         self.start_seq = start_seq
         self.last_seq = start_seq
         self.session_url = session_url
+        self.new_session = new_session
         self.seen_seqs: set[int] = set()
         self.emitted_steps: set[str] = set()
         self.notified_action = False
@@ -275,7 +277,7 @@ class _CloudStreamSession:
         self.st = _ClaudeState(turn_id=handle.turn_id, vendor_session=sid)
 
     async def emit_setup(self, step: str, **extra: str) -> None:
-        if step in self.emitted_steps or self.st.saw_result:
+        if not self.new_session or step in self.emitted_steps or self.st.saw_result:
             return
         self.emitted_steps.add(step)
         payload: dict[str, Any] = {"turn_id": self.handle.turn_id, "step": step, **extra}
@@ -513,9 +515,10 @@ async def stream_claude_cloud_turn(
     start_seq: int,
     session_url: str,
     cancel: asyncio.Event | None,
+    new_session: bool,
 ) -> ClaudeStreamOutcome:
     """Observe a Claude Cloud session until the current turn finishes."""
-    ctx = _CloudStreamSession(handle, sid, auth, env, start_seq, session_url)
+    ctx = _CloudStreamSession(handle, sid, auth, env, start_seq, session_url, new_session)
     await ctx.emit_setup("connect", where="Claude Cloud")
     deadline = asyncio.get_running_loop().time() + _TURN_LIMIT_S
     timeout = httpx.Timeout(connect=15.0, read=_SSE_READ_TIMEOUT_S, write=15.0, pool=15.0)

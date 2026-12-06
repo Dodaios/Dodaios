@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,7 +15,7 @@ from fastapi import HTTPException
 
 from dodaios.agent_chat.runner_cli import agy as agy_mod
 from dodaios.agent_chat.runner_cli import cloud as cloud_mod
-from dodaios.agent_chat.runner_cli import cloud_runner
+from dodaios.agent_chat.runner_cli import cloud_runner, codex_cloud_wham
 from dodaios.agent_chat.runner_cli import drive as drive_mod
 from dodaios.agent_chat.runner_cli.plans import CLI_RUNNERS
 from dodaios.agent_chat.store import AgentChatStore
@@ -39,6 +40,222 @@ class _FakeHandle:
 
     def on_conversation(self, sid: str) -> None:
         self.conversations.append(sid)
+
+
+@pytest.fixture(autouse=True)
+def _offline_cloud(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda _env: ("", ""))
+    monkeypatch.setattr(cloud_runner, "load_claude_cloud_auth", lambda _env: None)
+
+
+@pytest.mark.parametrize("with_turn_receipt", [False, True])
+async def test_two_cloud_prompts_continue_one_stored_task(monkeypatch, tmp_path, with_turn_receipt):
+    task = "task_example"
+    posts = []
+    reads = []
+    old_user = {"id": "u1", "previous_turn_id": None}
+    old_answer = {
+        "id": "a1",
+        "previous_turn_id": "u1",
+        "turn_status": "completed",
+        "output_items": [
+            {"type": "message", "content": [{"text": "first answer"}]},
+            {"type": "output_diff", "diff": "+old diff"},
+        ],
+    }
+    new_user = {"id": "u2", "previous_turn_id": "a1"}
+    new_answer = {
+        "id": "a2",
+        "previous_turn_id": "u2",
+        "turn_status": "completed",
+        "output_items": [{"type": "message", "content": [{"text": "second answer"}]}],
+    }
+    old = {"current_user_turn": old_user, "current_assistant_turn": old_answer}
+
+    def post(url, _token, _account, payload):
+        assert url.endswith("/wham/tasks")
+        posts.append(payload)
+        if len(posts) == 1:
+            reads.append(old)
+            return {"task": {"id": task}}
+        assert payload["follow_up"] == {
+            "task_id": task,
+            "turn_id": "a1",
+            "run_environment_in_qa_mode": False,
+        }
+        reads.extend(
+            [
+                old,
+                {"current_user_turn": new_user, "current_assistant_turn": old_answer},
+                {
+                    "current_user_turn": new_user,
+                    "current_assistant_turn": new_answer,
+                    "current_diff_task_turn": old_answer,
+                },
+            ]
+        )
+        receipt = {"task": {"id": task}}
+        if with_turn_receipt:
+            reads.insert(
+                -1,
+                {
+                    "current_user_turn": new_user,
+                    "current_assistant_turn": {
+                        **old_answer,
+                        "id": "another-reply",
+                        "previous_turn_id": "u2",
+                    },
+                },
+            )
+            receipt.update(turn=new_answer, user_turn=new_user)
+        return receipt
+
+    def get(url, _token, _account):
+        assert url.endswith(f"/wham/tasks/{task}")
+        return {"task": {"id": task}, **reads.pop(0)}
+
+    async def immediate(_delay, _cancel):
+        return False
+
+    monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda _env: ("token", "account"))
+    monkeypatch.setattr(codex_cloud_wham, "_chatgpt_post_json", post)
+    monkeypatch.setattr(codex_cloud_wham, "_chatgpt_get_json", get)
+    monkeypatch.setattr(codex_cloud_wham, "_sleep_cancel", immediate)
+    monkeypatch.setattr(cloud_runner._rc, "_account_env", lambda _: {})
+    monkeypatch.setattr(
+        cloud_runner, "_run_subproc", lambda *a, **kw: pytest.fail("unexpected CLI")
+    )
+    path = tmp_path / "chat.db"
+    store = AgentChatStore(path)
+    session = store.create_session(
+        provider="openai-codex",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        computer_id="cloud:env_test",
+        cloud_repo="example/repo",
+        cloud_branch="main",
+    )
+    try:
+        for i, prompt in enumerate(("First question", "Follow-up question"), 1):
+            handle = _FakeHandle(f"turn-{i}", session)
+            handle.on_conversation = partial(store.keep_vendor_session, session)
+            _, _, outcome = await drive_mod._maybe_run_async_cloud_turn(
+                handle,
+                runner="codex-cli",
+                prompt=prompt,
+                cwd=tmp_path,
+                effort="",
+                resume=session.vendor_session or None,
+                computer_id=session.computer_id,
+            )
+            assert outcome is not None and (outcome.status, outcome.vendor_session) == (
+                "done",
+                task,
+            )
+            assert posts[-1]["input_items"][0]["content"] == [
+                {"content_type": "text", "text": prompt}
+            ]
+            if i == 1:
+                assert posts[0]["new_task"]["environment_id"] == "env_test"
+                assert any(e["kind"] == "setup_step" for e in handle.events)
+                store.close()
+                store = AgentChatStore(path)
+                session = store.get_session(session.session_id)
+                assert session.vendor_session == task
+                reads.append(old)
+                monkeypatch.setattr(
+                    cloud_runner,
+                    "_resolve_codex_env_or_error",
+                    lambda *a: pytest.fail("follow-up provisioned an environment"),
+                )
+            else:
+                assert [
+                    e["payload"]["text"] for e in handle.events if e["kind"] == "assistant_text"
+                ] == ["second answer"]
+                assert all(e["kind"] != "setup_step" for e in handle.events)
+        assert len(posts) == 2 and not reads
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("case", ["missing", "busy", "unconfirmed", "wrong_task", "cancelled"])
+async def test_cloud_followup_never_creates_a_replacement(case, tmp_path, monkeypatch):
+    task = "task_saved"
+    handle = _FakeHandle()
+    handle.output_language = "de"
+    posts = []
+
+    def get(*_args):
+        if case == "missing":
+            return None
+        if case == "cancelled":
+            handle.cancel.set()
+        return {
+            "task": {"id": task},
+            "current_assistant_turn": {
+                "id": "previous",
+                "turn_status": "in_progress" if case == "busy" else "completed",
+            },
+        }
+
+    def post(_url, _access, _account, payload):
+        posts.append(payload)
+        assert payload["follow_up"]["task_id"] == task
+        return {"task": {"id": "unexpected"}} if case == "wrong_task" else None
+
+    monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda _env: ("token", "account"))
+    monkeypatch.setattr(codex_cloud_wham, "_chatgpt_get_json", get)
+    monkeypatch.setattr(codex_cloud_wham, "_chatgpt_post_json", post)
+    monkeypatch.setattr(cloud_runner._rc, "_account_env", lambda _: {})
+    monkeypatch.setattr(
+        cloud_runner, "_run_subproc", lambda *a, **kw: pytest.fail("unexpected CLI")
+    )
+    status, error, sid = await cloud_runner.run_async_cloud_turn(
+        handle,
+        runner="codex-cli",
+        prompt="Next",
+        cwd=tmp_path,
+        model="",
+        effort="",
+        resume=task,
+        cloud_env="",
+    )
+    assert sid == task
+    assert (status, bool(error)) == (
+        ("cancelled", False) if case == "cancelled" else ("error", True)
+    )
+    assert len(posts) == int(case in ("unconfirmed", "wrong_task"))
+    assert handle.events == [] and handle.conversations == []
+
+
+async def test_unconfirmed_first_cloud_post_never_repeats_creation_via_cli(tmp_path, monkeypatch):
+    posts = []
+
+    def lost_reply(_url, _access, _account, payload):
+        posts.append(payload)
+        return None
+
+    monkeypatch.setattr(codex_cloud_wham, "_codex_auth_tokens", lambda _env: ("token", "account"))
+    monkeypatch.setattr(codex_cloud_wham, "_chatgpt_post_json", lost_reply)
+    monkeypatch.setattr(cloud_runner._rc, "_account_env", lambda _: {})
+    monkeypatch.setattr(
+        cloud_runner, "_run_subproc", lambda *a, **kw: pytest.fail("duplicate submission")
+    )
+    status, error, sid = await cloud_runner.run_async_cloud_turn(
+        _FakeHandle(),
+        runner="codex-cli",
+        prompt="Hello",
+        cwd=tmp_path,
+        model="",
+        effort="",
+        resume=None,
+        cloud_env="env_test",
+        cloud_repo="example/repo",
+        cloud_branch="main",
+    )
+    assert status == "error" and error and sid is None
+    assert len(posts) == 1 and "new_task" in posts[0]
 
 
 def test_cloud_capability_contract_covers_every_runner_honestly() -> None:
@@ -482,6 +699,40 @@ def test_store_persists_cloud_repo_and_branch(tmp_path: Path) -> None:
         store.close()
 
 
+@pytest.mark.parametrize("target", [{"cloud_branch": "dev"}, {"cloud_repo": "example/other"}])
+def test_cloud_target_change_releases_task_and_ignores_late_completion(tmp_path, target):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from dodaios.agent_chat.service import AgentChatService
+    from dodaios.ui.web.agent_chat_routes import router
+
+    store = AgentChatStore(tmp_path / "chat.db")
+    try:
+        service = AgentChatService(store, default_cwd=lambda *_: str(tmp_path))
+        app = FastAPI()
+        app.include_router(router)
+        app.state.agent_chat = service
+        session = service.create_session(
+            provider="openai-codex",
+            surface="agent",
+            computer_id="cloud",
+            cloud_repo="example/repo",
+            cloud_branch="main",
+        )
+        store.keep_vendor_session(session, "task_before")
+        url = f"/api/agent-chat/sessions/{session.session_id}"
+        with TestClient(app) as client:
+            same = client.patch(url, json={"cloud_branch": "main", "cloud_repo": "example/repo"})
+            assert same.status_code == 200 and same.json()["vendor_session"] == "task_before"
+            moved = client.patch(url, json=target)
+            assert moved.status_code == 200 and not moved.json()["vendor_session"]
+        store.keep_vendor_session(session, "task_before")
+        assert not store.get_session(session.session_id).vendor_session
+    finally:
+        store.close()
+
+
 def test_codex_auto_provisions_wham_environment_when_missing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -598,9 +849,10 @@ async def test_cloud_pty_handles_dsr_and_early_exits_attached_tui(
     )
 
 
+@pytest.mark.parametrize("followup", [False, True])
 @pytest.mark.asyncio
 async def test_claude_cloud_streams_setup_and_real_assistant_reply(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, followup: bool
 ) -> None:
     """Claude Cloud streams setup steps and real assistant answers via /v1/code/sessions/*."""
     from dodaios.agent_chat.runner_cli import claude_cloud_stream, cloud_runner
@@ -689,7 +941,8 @@ async def test_claude_cloud_streams_setup_and_real_assistant_reply(
 
         def stream(self, method: str, url: str, headers: dict[str, str]):
             assert method == "GET"
-            assert "/v1/code/sessions/cse_01abc/events/stream?from_sequence_num=0" in url
+            cursor = 2 if followup else 0
+            assert f"/v1/code/sessions/cse_01abc/events/stream?from_sequence_num={cursor}" in url
             assert headers["Authorization"] == "Bearer test-oauth-bearer"
             assert headers["x-organization-uuid"] == "org_1"
             return _FakeResp()
@@ -700,9 +953,19 @@ async def test_claude_cloud_streams_setup_and_real_assistant_reply(
     monkeypatch.setattr(cloud_runner, "load_claude_cloud_auth", lambda _env=None: auth)
 
     async def _fake_pty(*args: Any, **kwargs: Any):
+        assert not followup
         return 0, "https://claude.ai/code/session_01abc\n", "", False
 
+    async def latest(*args):
+        return 2
+
+    async def resume_session(argv, **kwargs):
+        assert followup and argv[-2:] == ["--cloud", "session_01abc"]
+        return 0, json.dumps({"session_id": "session_01abc"}), "", False
+
     monkeypatch.setattr(cloud_runner, "run_pty_for_url", _fake_pty)
+    monkeypatch.setattr(cloud_runner, "fetch_latest_sequence_num", latest)
+    monkeypatch.setattr(cloud_runner, "_run_subproc", resume_session)
 
     status, err, sid = await cloud_runner.run_async_cloud_turn(
         handle,
@@ -711,15 +974,13 @@ async def test_claude_cloud_streams_setup_and_real_assistant_reply(
         cwd=tmp_path,
         model="",
         effort="",
-        resume=None,
+        resume="session_01abc" if followup else None,
         cloud_env="",
         cloud_repo="Dodaios/Dodaios",
     )
     assert (status, err, sid) == ("done", None, "session_01abc")
     steps = [ev["payload"]["step"] for ev in handle.events if ev["kind"] == "setup_step"]
-    assert "connect" in steps
-    assert "fetch" in steps
-    assert "start" in steps
+    assert steps == ([] if followup else ["connect", "fetch", "start"])
     texts = [ev["payload"]["text"] for ev in handle.events if ev["kind"] == "assistant_text"]
     assert any("Claude Cloud working on Dodaios/Dodaios" in t for t in texts)
     assert not any("Started a **Claude Cloud** session" in t for t in texts)
@@ -791,12 +1052,8 @@ async def test_codex_cloud_wham_returns_real_assistant_answer_for_qa(
     )
     monkeypatch.setattr(
         cloud_runner,
-        "create_wham_task",
-        lambda env_id, prompt, branch, env=None: (
-            "task_qa_1",
-            "https://chatgpt.com/codex/tasks/task_qa_1",
-            None,
-        ),
+        "submit_wham_turn",
+        lambda prompt, target, env: codex_cloud_wham.WhamTurnReceipt("task_qa_1", ""),
     )
     polls = [
         codex_cloud_wham.CodexTaskDetails(
@@ -814,7 +1071,7 @@ async def test_codex_cloud_wham_returns_real_assistant_answer_for_qa(
     monkeypatch.setattr(
         codex_cloud_wham,
         "get_wham_task_details",
-        lambda tid, env=None: polls.pop(0) if len(polls) > 1 else polls[0],
+        lambda tid, **kwargs: polls.pop(0) if len(polls) > 1 else polls[0],
     )
 
     async def _fast_sleep(_delay: float, _cancel: Any) -> bool:

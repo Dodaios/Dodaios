@@ -25,6 +25,7 @@ from dodaios.agent_chat.runner_cli.base import (
     log,
 )
 from dodaios.agent_chat.runner_cli.claude import bridge_stance
+from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
 from dodaios.agent_chat.runner_cli.drive import _SHAPES, _TURN_TIMEOUT_S, _Outcome
 from dodaios.agent_chat.runner_cli.kimi import _kimi_session_after
 from dodaios.agent_chat.tool_context import register_turn, unregister_turn
@@ -44,9 +45,11 @@ _RESUME_LOST_MARKERS: Final[tuple[str, ...]] = (
 )
 
 
-def _resume_was_lost(error: str | None, runner: str = "") -> bool:
+def _resume_was_lost(error: str | None, runner: str = "", *, computer_id: str = "") -> bool:
     from dodaios.agent_chat.runner_acp import supports_runner
 
+    if is_cloud_target(computer_id):
+        return False  # A local recovery must never submit a second cloud task.
     if supports_runner(runner) or runner == "devin-cli":
         # An ACP agent says so explicitly; "model does not exist" from the
         # prompt itself must not buy a second, fresh (and paid) turn.
@@ -613,7 +616,7 @@ async def run_cli_turn(
 ) -> str | None:
     """Run one CLI turn. Returns the vendor session id to persist (or None).
 
-    A resume the CLI no longer knows is retried once as a fresh conversation
+    A local resume the CLI no longer knows is retried once as a fresh conversation
     (the person keeps typing; only the CLI-side memory is gone, the timeline
     here is intact).
 
@@ -728,7 +731,9 @@ async def run_cli_turn(
             outcome.status == "error"
             and resume
             and not recovery.had_tool_calls
-            and _resume_was_lost(outcome.error, runner)
+            and _resume_was_lost(
+                outcome.error, runner, computer_id=getattr(session, "computer_id", "")
+            )
             and not handle.cancel.is_set()
         ):
             log.info(
