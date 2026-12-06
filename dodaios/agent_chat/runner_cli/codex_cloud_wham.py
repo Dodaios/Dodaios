@@ -52,6 +52,7 @@ class CodexTaskDetails:
     turn_id: str = ""
     user_turn_id: str = ""
     previous_assistant_id: str = ""
+    model_version: str = ""
 
     def matches_followup(self, parent_id: str, submitted_id: str) -> bool:
         """A ready task can still point at the answer before the follow-up."""
@@ -252,6 +253,7 @@ def parse_wham_task_details(
         turn_id=turn_id,
         user_turn_id=user_id,
         previous_assistant_id=str(previous or ""),
+        model_version=str(assistant.get("model_version") or "").strip(),
     )
 
 

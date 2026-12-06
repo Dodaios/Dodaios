@@ -11005,6 +11005,8 @@
     },
     "hint_context_handover": "上下文交接",
     "hint_turn_running": "运行中",
+    "cloud_managed_model": "{{cloud}} 默认",
+    "hint_cloud_managed_model": "由 {{cloud}} 托管 — 切换到本地即可选择模型",
     "handover": {
       "menu_item": "交接上下文…",
       "dialog_title": "交接上下文",

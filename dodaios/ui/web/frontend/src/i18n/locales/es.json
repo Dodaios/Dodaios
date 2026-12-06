@@ -11005,6 +11005,8 @@
     },
     "hint_context_handover": "transferir contexto",
     "hint_turn_running": "trabajando",
+    "cloud_managed_model": "{{cloud}} predeterminado",
+    "hint_cloud_managed_model": "Gestionado por {{cloud}} — cambia a Local para elegir un modelo",
     "handover": {
       "menu_item": "Transferir contexto…",
       "dialog_title": "Transferir contexto",
