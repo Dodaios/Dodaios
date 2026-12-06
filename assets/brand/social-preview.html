@@ -1,78 +1,226 @@
 <!doctype html>
 <!-- Social preview card (GitHub repo settings), 1280x640.
-     Rasterize: pwsh assets/brand/render.ps1 -In social-preview.html -Out social-preview.png -W 1280 -H 640 -Scale 2
-     (then downscale the 2x shot to exactly 1280x640, the size GitHub expects) -->
+     Follows docs/BRAND.md: pure neutral cool-black surfaces (#0A0A0A -> #0F0F0F -> #171717),
+     hairline #262626 borders, single #3D8BFF accent for links, Inter + JetBrains Mono,
+     and the primary vector hooded-figure logo (dodaios-logo-on-dark.svg). -->
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@500&display=swap');
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap');
+
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 1280px; height: 640px; overflow: hidden; }
+
   body {
     background: #0A0A0A;
+    color: #FAFAFA;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Liberation Sans', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+    position: relative;
+  }
+
+  /* Subtle hairline engineering grid on canvas — pure neutral, zero color cast */
+  .grid {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.024) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.024) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.3) 55%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.3) 55%, transparent 100%);
+  }
+
+  .layout {
+    position: relative;
+    z-index: 1;
+    width: 1280px;
+    height: 640px;
     display: flex;
     align-items: center;
-    justify-content: center;
   }
-  /* one soft accent glow from above — the brand's single accent, never a fill */
-  .glow {
-    position: absolute; inset: 0;
-    background:
-      radial-gradient(ellipse 90% 55% at 50% -8%, rgba(255, 214, 10, 0.10), transparent 62%),
-      radial-gradient(ellipse 120% 40% at 50% 112%, rgba(255, 214, 10, 0.04), transparent 60%);
-  }
-  .card {
-    position: relative;
+
+  .left {
+    width: 556px;
+    height: 640px;
+    padding: 60px 28px 56px 56px;
     display: flex;
     flex-direction: column;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .brand-row {
+    display: flex;
     align-items: center;
-    gap: 26px;
+    gap: 13px;
   }
-  .mascot-wrap { position: relative; width: 128px; height: 128px; }
-  .mascot-wrap .ring {
-    position: absolute; border-radius: 50%;
-    border: 1px solid rgba(255, 214, 10, 0.32);
+
+  .logo {
+    width: 38px;
+    height: 38px;
+    display: block;
+    flex-shrink: 0;
   }
-  .ring.r1 { inset: -14px; }
-  .ring.r2 { inset: -30px; border-color: rgba(255, 214, 10, 0.16); }
-  .mascot {
-    width: 128px; height: 128px; object-fit: contain;
-    filter: sepia(1) saturate(8) hue-rotate(354deg) drop-shadow(0 0 26px rgba(255, 214, 10, 0.30));
+
+  .brand-name {
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    color: #FAFAFA;
   }
-  .wordmark {
-    width: 760px; display: block;
-    /* the banner raster carries its own near-black stage — feather its edges
-       so it melts into the matte-black card instead of reading as a box */
-    -webkit-mask-image: radial-gradient(ellipse 72% 74% at 50% 50%, #000 52%, transparent 88%);
-    mask-image: radial-gradient(ellipse 72% 74% at 50% 50%, #000 52%, transparent 88%);
-  }
-  .tagline {
-    font-family: 'Inter', sans-serif;
-    font-size: 27px; font-weight: 600;
-    color: #FAFAFA; letter-spacing: -0.01em;
-    text-align: center;
-  }
-  .tagline .accent { color: #FFD60A; }
-  .meta {
+
+  .license-badge {
+    margin-left: 4px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    background: #171717;
+    border: 1px solid #262626;
     font-family: 'JetBrains Mono', monospace;
-    font-size: 16px; font-weight: 500;
-    letter-spacing: 0.22em;
-    color: #A1A1A1;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    color: #ABABAB;
+  }
+
+  .copy {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .headline {
+    font-size: 44px;
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    color: #FAFAFA;
+  }
+
+  .sub {
+    font-size: 17px;
+    font-weight: 400;
+    line-height: 1.55;
+    color: #ABABAB;
+    max-width: 458px;
+  }
+
+  .footer {
+    border-top: 1px solid #262626;
+    padding-top: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .specs {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .chip {
+    padding: 5px 9px;
+    border-radius: 4px;
+    background: #171717;
+    border: 1px solid #262626;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: #C2C2C2;
+    white-space: nowrap;
+  }
+
+  .url-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: #8A8A8A;
+  }
+
+  .url-row .domain {
+    color: #3D8BFF;
+  }
+
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #22C35E;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+
+  .right {
+    flex: 1;
+    padding: 0 46px 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+  }
+
+  .window-frame {
+    width: 672px;
+    height: 448px;
+    border-radius: 12px;
+    background: #0F0F0F;
+    border: 1px solid #262626;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .shot {
+    width: 672px;
+    height: 448px;
+    display: block;
+    object-fit: cover;
+    object-position: left top;
   }
 </style>
 </head>
 <body>
-  <div class="glow"></div>
-  <div class="card">
-    <div class="mascot-wrap">
-      <div class="ring r1"></div>
-      <div class="ring r2"></div>
-      <img class="mascot" src="../icons/dodaios-gigi-256.png" alt="" />
+  <div class="grid"></div>
+  <div class="layout">
+    <div class="left">
+      <div class="brand-row">
+        <img class="logo" src="dodaios-logo-on-dark.svg" alt="Dodaios" />
+        <span class="brand-name">Dodaios</span>
+        <span class="license-badge">APACHE 2.0</span>
+      </div>
+
+      <div class="copy">
+        <h1 class="headline">Stop being the copy-paste glue between your AI tools.</h1>
+        <p class="sub">Local, open-source desktop assistant directing 10 coding agents and 11 model families — with voice, verified diffs, and measured self-improvement.</p>
+      </div>
+
+      <div class="footer">
+        <div class="specs">
+          <span class="chip">10 CODING AGENTS</span>
+          <span class="chip">LOCAL VOICE</span>
+          <span class="chip">VERIFIED DIFFS</span>
+        </div>
+        <div class="url-row">
+          <span class="status-dot"></span>
+          <span class="domain">dodaios.ai</span>
+          <span>·</span>
+          <span>WIN / MAC / LINUX</span>
+          <span>·</span>
+          <span>LOCAL-FIRST</span>
+        </div>
+      </div>
     </div>
-    <img class="wordmark" src="banner.png" alt="Dodaios" />
-    <div class="tagline">Stop being the <span class="accent">copy-paste glue</span> between your AI tools.</div>
-    <div class="meta">10 CODING AGENTS · LOCAL VOICE · VERIFIED DIFFS · APACHE 2.0</div>
+
+    <div class="right">
+      <div class="window-frame">
+        <img class="shot" src="../readme/agentic-ide.png" alt="Dodaios Agentic IDE" />
+      </div>
+    </div>
   </div>
 </body>
 </html>
