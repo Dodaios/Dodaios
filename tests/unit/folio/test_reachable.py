@@ -42,6 +42,7 @@ def test_doc_headings_skip_code_blocks_and_files_that_are_not_about_use(tmp_path
             "docs/guide.md": "## Share a board\n\n```sh\n# not a heading\n```\n\n# Guide\n",
             "docs/deep.md": "#### Too deep\n### Export as PDF ##\n",
             "CHANGELOG.md": "# 1.0\n",
+            "docs/adr/0001-queue.md": "# Use a queue\n",
         },
     )
     found = reachable.doc_headings(tree)
@@ -55,8 +56,18 @@ def test_readme_commands_come_from_shell_blocks_and_prompts(tmp_path: Path) -> N
         "```python\nprint('no command')\n```\n\n```\n$ tool status\nsome output\n```\n"
         "tool outside a block\n"
     )
-    tree = tree_of(tmp_path, {"README.md": readme, "docs/other.md": "```sh\nhidden\n```\n"})
-    assert texts(reachable.readme_commands(tree)) == ["tool init", "tool sync --all", "tool status"]
+    tree = tree_of(
+        tmp_path,
+        {
+            "README.md": readme,
+            "docs/other.md": "```sh\nhidden\n```\n",
+            # a translation repeats the commands; each is listed once, at the first README
+            "docs/README.fr.md": "```sh\ntool init\ntool traduire\n```\n",
+        },
+    )
+    found = reachable.readme_commands(tree)
+    assert [(s.path, s.text) for s in found][-1] == ("docs/README.fr.md", "tool traduire")
+    assert texts(found)[:-1] == ["tool init", "tool sync --all", "tool status"]
 
 
 def test_manifests_declare_commands_and_a_broken_one_declares_none(tmp_path: Path) -> None:

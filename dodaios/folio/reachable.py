@@ -158,6 +158,8 @@ _NOT_ABOUT_USE = re.compile(
     r"agents|authors|maintainers|notice)\b",
     re.IGNORECASE,
 )
+#: Folders of records about how the product is built, not about what it does.
+_DECISION_DIRS: Final[frozenset[str]] = frozenset({"adr", "adrs", "decisions", "rfcs"})
 _FENCE = re.compile(r"^\s*(```|~~~)")
 
 
@@ -169,7 +171,8 @@ def doc_headings(tree: Tree) -> list[Surface]:
     fenced: dict[str, bool] = {}
     found: list[tuple[int, int, str, int, Surface]] = []
     for path, number, line in rows:
-        if _NOT_ABOUT_USE.match(path.rsplit("/", 1)[-1]):
+        *folders, name = path.split("/")
+        if _NOT_ABOUT_USE.match(name) or _DECISION_DIRS & {f.lower() for f in folders}:
             continue
         if _FENCE.match(line):
             fenced[path] = not fenced.get(path, False)
@@ -195,6 +198,7 @@ _PROMPT = re.compile(r"^(\$|>|PS>|%)\s+")
 def readme_commands(tree: Tree) -> list[Surface]:
     """The commands a README shows in its shell blocks, or after a prompt in an unnamed block."""
     found: list[Surface] = []
+    shown: set[str] = set()  # a translated README repeats the commands of the first
     texts = tree.texts(tree.named(_README))
     for path in sorted(texts, key=lambda p: (p.count("/"), p)):
         block = ""  # "" outside a block, else "shell", "prompt" (unnamed) or "other"
@@ -210,7 +214,8 @@ def readme_commands(tree: Tree) -> list[Surface]:
                 continue
             if prompted:
                 command = command[prompted.end() :]
-            if command and not command.startswith("#"):
+            if command and not command.startswith("#") and _clip(command) not in shown:
+                shown.add(_clip(command))
                 found.append(Surface("command", path, _clip(command)))
     return found
 

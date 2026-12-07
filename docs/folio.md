@@ -365,7 +365,8 @@ It is built in steps, so no call reads a whole repository:
 1. **Plain Python collects the surfaces a user can reach** (`reachable.py`),
    from the committed tree at one revision (`git ls-tree`, `git grep`), never
    from the working tree. The collectors are small and generic: Markdown
-   headings down to the third level; the shell blocks of a README; the scripts
+   headings down to the third level (not changelogs, licences or decision
+   records); the shell blocks of a README; the scripts
    of `package.json` and `pyproject.toml`, `make` and `just` targets;
    sub-commands and routes found by one simple pattern per language (Python,
    JavaScript and TypeScript, Go, Ruby, Java and Kotlin, PHP, Rust, C#); the
