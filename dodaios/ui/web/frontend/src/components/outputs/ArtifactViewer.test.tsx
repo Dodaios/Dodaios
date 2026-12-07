@@ -18,6 +18,7 @@ vi.mock("@/lib/openExternal", () => ({
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

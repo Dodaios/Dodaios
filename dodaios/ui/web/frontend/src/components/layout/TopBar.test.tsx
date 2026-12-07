@@ -31,7 +31,12 @@ beforeEach(() => {
   // The shut side panel's toggle counts waiting agents; no poll leaves the test.
   useWorkspacePanesStore.setState({ panes: [], load: async () => {} });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  delete (window as unknown as { pywebview?: unknown }).pywebview;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("TopBar caption buttons", () => {
   it("offers the layout menu without theme or restart controls", () => {
@@ -164,12 +169,14 @@ describe("TopBar caption on every section", () => {
       }),
     );
 
-    render(<TopBar />);
+    try {
+      render(<TopBar />);
 
-    const minimize = await screen.findByTestId("window-minimize");
-    expect(minimize.compareDocumentPosition(screen.getByTestId("window-close")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    delete (window as unknown as { pywebview?: unknown }).pywebview;
+      const minimize = await screen.findByTestId("window-minimize");
+      expect(minimize.compareDocumentPosition(screen.getByTestId("window-close")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    } finally {
+      delete (window as unknown as { pywebview?: unknown }).pywebview;
+    }
   });
 });
 

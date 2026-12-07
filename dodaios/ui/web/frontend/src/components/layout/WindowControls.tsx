@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Copy, Minus, Square, X } from "lucide-react";
 
-import { hasEmbeddedDesktopBridge } from "@/components/voice/BrowserRealtimeControl";
+import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";

@@ -61,6 +61,7 @@ async function openDropdown() {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

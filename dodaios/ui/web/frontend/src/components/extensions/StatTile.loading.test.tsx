@@ -1,7 +1,11 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { StatTile } from "./primitives";
+
+afterEach(() => {
+  cleanup();
+});
 
 /**
  * A tile that is still waiting must not show the number its caller invented.

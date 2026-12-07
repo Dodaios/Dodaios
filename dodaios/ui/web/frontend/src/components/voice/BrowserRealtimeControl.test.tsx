@@ -1,19 +1,16 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useEventStore } from "@/store/events";
-import {
-  browserVoiceCallLive,
-  startBrowserVoiceCall,
-  stopBrowserVoiceCall,
-} from "@/lib/browserVoiceCall";
-import {
-  setBrowserVoiceInputOwnership,
-  setVoiceInputLevel,
-  voiceInputLevelRef,
-} from "@/lib/voiceInputLevel";
-
-import { BrowserRealtimeControl, localStartFailureKey, waveformPhase } from "./BrowserRealtimeControl";
+let useEventStore: typeof import("@/store/events").useEventStore;
+let browserVoiceCallLive: typeof import("@/lib/browserVoiceCall").browserVoiceCallLive;
+let startBrowserVoiceCall: typeof import("@/lib/browserVoiceCall").startBrowserVoiceCall;
+let stopBrowserVoiceCall: typeof import("@/lib/browserVoiceCall").stopBrowserVoiceCall;
+let setBrowserVoiceInputOwnership: typeof import("@/lib/voiceInputLevel").setBrowserVoiceInputOwnership;
+let setVoiceInputLevel: typeof import("@/lib/voiceInputLevel").setVoiceInputLevel;
+let voiceInputLevelRef: typeof import("@/lib/voiceInputLevel").voiceInputLevelRef;
+let BrowserRealtimeControl: typeof import("./BrowserRealtimeControl").BrowserRealtimeControl;
+let localStartFailureKey: typeof import("./BrowserRealtimeControl").localStartFailureKey;
+let waveformPhase: typeof import("./BrowserRealtimeControl").waveformPhase;
 
 const fakes = vi.hoisted(() => ({
   prepareAudio: vi.fn(() => vi.fn()),
@@ -71,6 +68,37 @@ vi.mock("@/lib/realtimeAudio", () => ({
     disconnect = fakes.disconnect;
   },
 }));
+
+beforeAll(async () => {
+  vi.resetModules();
+  ({ useEventStore } = await import("@/store/events"));
+  ({
+    browserVoiceCallLive,
+    startBrowserVoiceCall,
+    stopBrowserVoiceCall,
+  } = await import("@/lib/browserVoiceCall"));
+  ({
+    setBrowserVoiceInputOwnership,
+    setVoiceInputLevel,
+    voiceInputLevelRef,
+  } = await import("@/lib/voiceInputLevel"));
+  ({
+    BrowserRealtimeControl,
+    localStartFailureKey,
+    waveformPhase,
+  } = await import("./BrowserRealtimeControl"));
+});
+
+afterEach(() => {
+  cleanup();
+  delete (window as unknown as { pywebview?: unknown }).pywebview;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+afterAll(() => {
+  vi.resetModules();
+});
 
 describe("localStartFailureKey", () => {
   it.each([

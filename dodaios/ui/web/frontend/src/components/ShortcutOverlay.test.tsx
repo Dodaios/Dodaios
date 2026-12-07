@@ -3,8 +3,8 @@
  * with. That is the difference between a useful list and a misleading one, so
  * the rebind case is the test that matters most here.
  */
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 import { ShortcutOverlay } from "./ShortcutOverlay";
 
 const keybindsState = {
@@ -32,6 +32,10 @@ vi.mock("@/i18n", () => ({
   // Render the key itself so assertions read against a stable string.
   useT: () => (key: string) => key,
 }));
+
+afterEach(() => {
+  cleanup();
+});
 
 beforeEach(() => {
   keybindsState.config = {

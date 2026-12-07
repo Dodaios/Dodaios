@@ -37,14 +37,14 @@ export function SectionNavButtons() {
   const t = useT();
   const solo = useEventStore((s) => s.solo);
   const { canGoBack, canGoForward, goBack, goForward } = useSectionHistory();
+  const coversSidebar = useSectionCoversSidebar();
+  const folded = useNavSidebarStore((state) => state.collapsed || state.narrow);
 
   if (solo) return null;
 
   const backLabel = t("topbar.nav_back");
   const forwardLabel = t("topbar.nav_forward");
   const homeLabel = t("topbar.nav_home");
-  const coversSidebar = useSectionCoversSidebar();
-  const folded = useNavSidebarStore((state) => state.collapsed || state.narrow);
   const sidebarLabel = t(folded ? "topbar.sidebar_show" : "topbar.sidebar_hide");
 
   return (

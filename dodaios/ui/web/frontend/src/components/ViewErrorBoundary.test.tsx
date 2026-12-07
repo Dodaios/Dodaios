@@ -8,7 +8,7 @@
  * existed. These tests pin the two halves of telling those apart: what the
  * user is shown, and what the button does.
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ViewErrorBoundary } from "./ViewErrorBoundary";
@@ -42,6 +42,7 @@ function renderCrash(message: string) {
 }
 
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
   reloadWhenServable.mockClear();
 });
