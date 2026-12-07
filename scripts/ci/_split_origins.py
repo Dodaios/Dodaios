@@ -79,6 +79,11 @@ ORIGINS: dict[str, str] = {
     # as both.
     "dodaios/channels/ws_schema.py": "dodaios/ui/web/schema.py",
     "dodaios/ui/web/schema.py": "dodaios/channels/ws_schema.py",
+    # A plugin's stored auth state moved out of the marketplace routes into the
+    # marketplace package; the routes import it from there. A change to either half can
+    # break the callers of the other, so each is judged as both.
+    "dodaios/marketplace/plugin_status.py": "dodaios/ui/web/marketplace_routes.py",
+    "dodaios/ui/web/marketplace_routes.py": "dodaios/marketplace/plugin_status.py",
     # The plugin token store and its locks moved into core; the old modules re-export
     # them. A change to either half can break the callers of the other, so each is
     # judged as both.
