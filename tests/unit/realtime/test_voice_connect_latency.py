@@ -374,12 +374,12 @@ async def test_provider_warm_transport_primes_sdk_tls_and_dns_without_opening_se
     from dodaios.plugins.realtime import _live_transport as lt
     from dodaios.plugins.realtime import gemini_live, openai_realtime
 
-    dns_hosts: list[str] = []
+    dns_targets: list[tuple[str, int]] = []
     shared_google_warms = 0
     shared_openai_warms = 0
 
     def fake_getaddrinfo(host, port, *_a, **_kw):
-        dns_hosts.append(f"{host}:{port}")
+        dns_targets.append((str(host), int(port)))
         return []
 
     def fake_google_warm():
@@ -396,7 +396,6 @@ async def test_provider_warm_transport_primes_sdk_tls_and_dns_without_opening_se
 
     # Gemini Live warm primes SDK types + TLS + DNS.
     await gemini_live.GeminiLiveProvider.warm_transport()
-    assert "generativelanguage.googleapis.com:443" in dns_hosts
 
     # Vertex Live warm primes SDK types + TLS + DNS even when ADC login is not ready (express mode).
     monkeypatch.setattr(
@@ -405,11 +404,14 @@ async def test_provider_warm_transport_primes_sdk_tls_and_dns_without_opening_se
         staticmethod(lambda _cfg=None: False),
     )
     await gemini_live.VertexLiveProvider.warm_transport()
-    assert "aiplatform.googleapis.com:443" in dns_hosts
 
     # OpenAI Realtime warm primes AsyncOpenAI + TLS + DNS.
     await openai_realtime.OpenAIRealtimeProvider.warm_transport()
-    assert "api.openai.com:443" in dns_hosts
+    assert dns_targets == [
+        ("generativelanguage.googleapis.com", 443),
+        ("aiplatform.googleapis.com", 443),
+        ("api.openai.com", 443),
+    ]
     assert shared_google_warms == 2
     assert shared_openai_warms == 1
 
