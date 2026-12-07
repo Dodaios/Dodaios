@@ -32,7 +32,7 @@ from loguru import logger
 
 from dodaios.self_build.code import gitcmd
 
-from . import builder
+from . import builder, established
 from .context import BuildError, Deps
 from .store import Run, now_ms
 
@@ -86,6 +86,7 @@ async def settle(deps: Deps, run: Run, state: str, *, corrected: bool = False) -
         store.update_proposal(run.proposal, state="closed")
         if proposal is not None:
             store.add_lesson(run.project, f"{proposal.title}: closed without a merge", run=run.id)
+            established.record(store, run, proposal, end="closed")
         builder._note(deps, run, "review", deps.say("journal.closed"))
     await builder.cleanup(deps, run, force=state != "merged", remote=state != "merged")
 
@@ -309,6 +310,7 @@ async def reject(deps: Deps, run: Run) -> None:
     if proposal is not None:
         lesson = f"{proposal.title}: the person rejected the result"
         store.add_lesson(run.project, lesson, run=run.id)
+        established.record(store, run, proposal, end="rejected")
     builder._note(deps, run, "review", deps.say("journal.rejected"))
     await builder.cleanup(deps, run, force=True, remote=True)
 
