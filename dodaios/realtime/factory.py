@@ -199,19 +199,24 @@ def _identified_provider_candidates(
     return candidates
 
 
-def _provider_candidates(cfg: Any, *, defer_external_login_probe: bool = False) -> list[Any]:
+def _provider_candidates(
+    cfg: Any,
+    *,
+    defer_external_login_probe: bool = False,
+    limit: int | None = None,
+) -> list[Any]:
     """Credential-ready provider instances in effective fallback order."""
     return [
         provider
         for _provider_id, provider in _identified_provider_candidates(
-            cfg, defer_external_login_probe=defer_external_login_probe
+            cfg, defer_external_login_probe=defer_external_login_probe, limit=limit
         )
     ]
 
 
 def _resolve_realtime_provider(cfg: Any) -> Any:
     """Compatibility helper returning the first credential-ready provider."""
-    candidates = _provider_candidates(cfg)
+    candidates = _provider_candidates(cfg, limit=1)
     return candidates[0] if candidates else None
 
 
@@ -274,18 +279,40 @@ def realtime_handshake_budget_s(cfg: Any) -> float:
     from dodaios.realtime.session import _PROVIDER_HANDSHAKE_TOTAL_TIMEOUT_S
 
     declared = [float(_PROVIDER_HANDSHAKE_TOTAL_TIMEOUT_S)]
-    instances: dict[str, Any] = {}
-    try:
-        instances = dict(_identified_provider_candidates(cfg, defer_external_login_probe=True))
-    except Exception as exc:  # noqa: BLE001  # broad-except: class-level reads still work
-        log.warning("Realtime handshake-budget candidate build failed: %s", exc)
-    for provider_id in _configured_provider_ids(cfg):
+    provider_ids = _configured_provider_ids(cfg)
+    explicit_ids = set(_explicit_provider_ids(cfg))
+    loaded: list[tuple[str, Any]] = []
+    property_candidates = False
+    for provider_id in provider_ids:
         try:
-            source = instances.get(provider_id)
-            if source is None:
-                source = load(_GROUP, provider_id, protocol=RealtimeProvider)
-                if not bool(getattr(source, "supports_realtime", False)):
-                    continue
+            provider_cls = load(_GROUP, provider_id, protocol=RealtimeProvider)
+            if not bool(getattr(provider_cls, "supports_realtime", False)):
+                continue
+            loaded.append((provider_id, provider_cls))
+            raw_budget = getattr(provider_cls, "handshake_budget_s", 0.0)
+            if isinstance(raw_budget, property):
+                # Only providers that _identified_provider_candidates could
+                # actually instantiate (explicitly selected or keyed) need an
+                # instance lookup. Avoids keyring fan-out for unselected local
+                # plugins when a cloud live provider is active.
+                has_keys = bool(getattr(provider_cls, "credential_candidates", ()) or ())
+                if has_keys or provider_id in explicit_ids:
+                    property_candidates = True
+        except Exception as exc:  # noqa: BLE001  # broad-except: one broken plugin is skipped
+            log.warning("Realtime handshake-budget probe failed for %s: %s", provider_id, exc)
+
+    instances: dict[str, Any] = {}
+    if property_candidates:
+        try:
+            instances = dict(
+                _identified_provider_candidates(cfg, defer_external_login_probe=True)
+            )
+        except Exception as exc:  # noqa: BLE001  # broad-except: class-level reads still work
+            log.warning("Realtime handshake-budget candidate build failed: %s", exc)
+
+    for provider_id, provider_cls in loaded:
+        try:
+            source = instances.get(provider_id, provider_cls)
             budget = getattr(source, "handshake_budget_s", 0.0)
             if isinstance(budget, property):
                 # A class-level read of a per-instance declaration. The plugin
@@ -592,9 +619,14 @@ def build_realtime_session(
     session instructions.
     """
     try:
-        providers = _provider_candidates(cfg, defer_external_login_probe=True)
         if surface == PHONE_SURFACE:
+            providers = _provider_candidates(cfg, defer_external_login_probe=True)
             providers = [provider for provider in providers if serves_phone(provider)]
+        else:
+            # Live sessions (subscription, native, continuous) only ever open
+            # providers[0]. Stopping at limit=1 avoids loading fallback plugins
+            # and running extra OS keyring probes on the call-connect path.
+            providers = _provider_candidates(cfg, defer_external_login_probe=True, limit=1)
         if not providers:
             log.info(
                 "Realtime voice has no credential-ready provider for the %s surface.", surface
@@ -634,6 +666,9 @@ def build_realtime_session(
                 providers=providers, config=live_config, bus=bus, brain=brain, surface=surface,
                 call_brief=call_brief,
             )
+        if surface != PHONE_SURFACE:
+            providers = _provider_candidates(cfg, defer_external_login_probe=True) or providers
+            primary_provider = providers[0]
         _warn_on_same_family_delegate_chain(
             cfg,
             str(getattr(primary_provider, "name", "") or ""),

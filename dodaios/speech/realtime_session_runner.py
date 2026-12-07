@@ -199,6 +199,9 @@ class RealtimeSessionRunner:
 
         pipe = self.pipe
         config = pipe._config
+        cached_browser_audio = getattr(pipe, "_session_browser_audio", None)
+        if cached_browser_audio is False:
+            return False, None
 
         def _browser_handover_budget_s() -> float | None:
             """The hand-over budget when the browser owns this call, else ``None``.
@@ -206,7 +209,7 @@ class RealtimeSessionRunner:
             Both answers can read credentials (an unpinned engine is resolved
             from the keys), so they run off the voice loop together.
             """
-            if not pipe._realtime_browser_audio(config):
+            if cached_browser_audio is None and not pipe._realtime_browser_audio(config):
                 return None
             return realtime_handshake_budget_s(config)
 
@@ -227,6 +230,8 @@ class RealtimeSessionRunner:
                     if self.outgoing and pipe._earcons_enabled() and not pipe.is_speaker_muted
                     else 0.0
                 ),
+                cfg=config,
+                brain=getattr(pipe, "_brain", None),
             )
             if outcome.get("cause") == "timeout":
                 # No window took the call. The window that would show an error

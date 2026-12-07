@@ -30,6 +30,8 @@ from dodaios.realtime.audio import StreamingPcm16Resampler
 from dodaios.realtime.protocol import PHONE_SURFACE
 
 log = logging.getLogger(__name__)
+_REAL_LIVE_LEDGER = LiveLedger
+_REAL_IDENTITY = _identity
 _STARTUP_CLOSE_SEND_TIMEOUT_S = 2.0
 _STARTUP_CLOSE_TIMEOUT_S = 5.0
 
@@ -773,7 +775,8 @@ class LiveVoiceSession:
         self._adopt_desktop_session()
         started_at = time.monotonic()
         from dodaios.core.runtime_refs import get_speech_pipeline
-        from dodaios.live.config import build_session_config
+        from dodaios.live import prestage
+        from dodaios.live.config import build_session_config, validate_live_config
 
         anchor = (
             getattr(get_speech_pipeline(), "_voice_start_monotonic", None)
@@ -784,26 +787,15 @@ class LiveVoiceSession:
         profile = getattr(self._config, "live", LiveConfig())
         self._active_model = profile.model
         # Validate before acquiring devices, a durable store or a billed connection.
-        build_session_config(profile, language=self._language, tools=[])
+        validate_live_config(profile)
         gateway = get_supervisor_tool_gateway()
         if gateway is None:
             starting = "Dodaios tools are still starting. Try voice again shortly."
             raise VoiceStartError(starting, user_message=starting, code="starting")
-        root = user_data_dir()
-
-        async def _open_ledger() -> LiveLedger:
-            await asyncio.to_thread(root.mkdir, parents=True, exist_ok=True)
-            return await asyncio.to_thread(LiveLedger, root / "live.sqlite3")
-
-        async def _take_permit() -> None:
-            from dodaios.live.recovery import connection_permit
-
-            await connection_permit()
-
-        # The durable store and the shared connection budget are independent:
-        # opening them concurrently keeps the permit's quarter-second budget
-        # off the wake path instead of stacked after a cold-disk sqlite open.
-        self._ledger, _ = await asyncio.gather(_open_ledger(), _take_permit())
+        self._ledger, identity_text, self._initial_seed = await prestage.prepare_live_session(
+            self, user_data_dir(), LiveLedger, _REAL_LIVE_LEDGER,
+            _identity, _REAL_IDENTITY, LiveVoiceSession,
+        )
         assert self._ledger is not None
         self._startup_timing.mark("local_setup_ready")
         setup_ms = (time.monotonic() - started_at) * 1000.0
@@ -818,7 +810,7 @@ class LiveVoiceSession:
         self._tools.ask_hangup = self._ask_voice_hangup
         config = build_session_config(
             profile, language=self._conversation_language,
-            tools=self._tools.declarations(defer_catalog=True), identity=_identity(self._config),
+            tools=self._tools.declarations(defer_catalog=True), identity=identity_text,
         )
         self._base_session_config = config
         offer = str(message.get("webrtc_offer_sdp", ""))
@@ -832,11 +824,6 @@ class LiveVoiceSession:
             self._watch_input_mute()
             await self._send_json({"type": "input_mute", "muted": self._input_muted})
             await self._publish_phase("connecting")
-            # The seed reads the lead's whole endless conversation out of
-            # SQLite. On the voice loop — which also serves the web routes —
-            # that read froze the app window for ~10 s at every call start
-            # (live 2026-11-10). Off the loop it costs nothing visible.
-            self._initial_seed = await asyncio.to_thread(self._take_initial_context)
             if self._initial_seed:
                 config["input"] = self._start_input(self._initial_seed, [])
 
@@ -897,11 +884,6 @@ class LiveVoiceSession:
             from dodaios.live.runtime import register
 
             self._claim_voice_slot(register)
-            # The started session is the Realtime tab's evidence; its status
-            # dot never opens a (billed) session of its own.
-            health_ledger.record_success(
-                self.active_provider, health_ledger.MODALITY_REALTIME, model=profile.model
-            )
             if self._bus is not None:
                 if not self._parent_owned:
                     await self._bus.publish(
@@ -920,9 +902,10 @@ class LiveVoiceSession:
             if self._closing:
                 return
             # Release usable audio before status fan-out and persistence. A
-            # slow observer must not hold the microphone behind a ready control
-            # channel. Session/turn events still precede input, and the browser
-            # separately waits for ICE/DTLS before releasing its local buffer.
+            # slow observer or disk write must not hold the microphone behind a
+            # ready control channel. Session/turn events still precede input,
+            # and the browser separately waits for ICE/DTLS before releasing
+            # its local buffer.
             self._startup_timing.mark("audio_ready")
             await self._send_json(
                 {
@@ -945,6 +928,15 @@ class LiveVoiceSession:
             )
             if self._closing:
                 return
+            # The started session is the Realtime tab's evidence; its status
+            # dot never opens a (billed) session of its own. Persisted after
+            # audio_ready so disk I/O never delays stopping ringback.
+            await asyncio.to_thread(
+                health_ledger.record_success,
+                self.active_provider,
+                health_ledger.MODALITY_REALTIME,
+                model=profile.model,
+            )
             if self._bus is not None:
                 await self._bus.publish(
                     RealtimeSessionReady(
