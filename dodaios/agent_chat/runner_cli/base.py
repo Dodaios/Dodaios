@@ -598,7 +598,9 @@ def _with_identity(
 
 
 #: The seats whose prompt travels on argv: they take the identity's compact cut.
-_COMPACT_IDENTITY_RUNNERS: Final[frozenset[str]] = frozenset({"grok-cli", "cursor-cli", "dsh-cli"})
+_COMPACT_IDENTITY_RUNNERS: Final[frozenset[str]] = frozenset(
+    {"grok-cli", "cursor-cli", "dsh-cli", "kimi-cli", "opencode-cli"}
+)
 
 
 def _identity_message(

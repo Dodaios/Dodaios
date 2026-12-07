@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import uuid
 from collections.abc import Callable
@@ -44,6 +45,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
+from dodaios.core.mcp_names import TOOLS_SERVER_NAMES
 from dodaios.core.response_style import CHART_GUIDANCE, CONVERSATIONAL_TURN_REMINDER, LINK_GUIDANCE
 
 log = logging.getLogger(__name__)
@@ -709,6 +711,177 @@ def install_grok_jarvis_mcp(cwd: Path, session_id: str | None = None) -> Path | 
         return None
 
 
+_LEGACY_SERVER_NAMES: Final[tuple[str, ...]] = TOOLS_SERVER_NAMES[1:]
+
+
+def _local_mcp_endpoint_and_headers(
+    session_id: str | None = None,
+) -> tuple[str, dict[str, str]] | None:
+    """Return ``(url, headers)`` for the local Dodaios MCP server, or ``None``."""
+    url = endpoint()
+    key = control_key()
+    if not url or not key:
+        return None
+    headers: dict[str, str] = {"Authorization": f"Bearer {key}"}
+    if session_id:
+        headers[HEADER_NAME] = session_id
+        if span := _turn_span(session_id):
+            headers[SPAN_HEADER_NAME] = span
+    return url, headers
+
+
+def opencode_mcp_config(session_id: str | None = None) -> dict[str, Any] | None:
+    """The ``OPENCODE_CONFIG_CONTENT`` MCP block for this app's tool server."""
+    try:
+        resolved = _local_mcp_endpoint_and_headers(session_id)
+    except (OSError, ValueError, TypeError, RuntimeError):
+        log.warning("agent chat: could not build the Dodaios opencode MCP config", exc_info=True)
+        return None
+    if resolved is None:
+        return None
+    url, headers = resolved
+    return {
+        "mcp": {
+            _SERVER_NAME: {
+                "type": "remote",
+                "url": url,
+                "headers": headers,
+                "enabled": True,
+                "oauth": False,
+                "timeout": 600000,
+            }
+        },
+        # Jarvis' executor owns approval for this server; opencode names tools
+        # ``<server>_<tool>`` and resumed sessions may still reference earlier names.
+        "permission": {f"{name}_*": "allow" for name in TOOLS_SERVER_NAMES},
+    }
+
+
+def apply_opencode_mcp_env(
+    env: dict[str, str], session_id: str | None = None
+) -> dict[str, str]:
+    """Merge the local Dodaios MCP server into ``OPENCODE_CONFIG_CONTENT``."""
+    config = opencode_mcp_config(session_id)
+    if config is None:
+        return env
+    merged: dict[str, Any] = {}
+    existing = env.get("OPENCODE_CONFIG_CONTENT")
+    if existing:
+        try:
+            parsed = json.loads(existing)
+            if isinstance(parsed, dict):
+                merged = dict(parsed)
+        except ValueError:
+            log.debug("agent chat: ignoring non-JSON OPENCODE_CONFIG_CONTENT when merging MCP")
+    for section in ("mcp", "permission"):
+        current = merged.get(section)
+        merged[section] = {**(current if isinstance(current, dict) else {}), **config[section]}
+    env["OPENCODE_CONFIG_CONTENT"] = json.dumps(merged, ensure_ascii=False)
+    return env
+
+
+def kimi_mcp_config(session_id: str | None = None) -> dict[str, Any] | None:
+    """The ``mcpServers`` JSON payload for ``kimi --mcp-config-file``."""
+    try:
+        resolved = _local_mcp_endpoint_and_headers(session_id)
+    except (OSError, ValueError, TypeError, RuntimeError):
+        log.warning("agent chat: could not build the Dodaios kimi MCP config", exc_info=True)
+        return None
+    if resolved is None:
+        return None
+    url, headers = resolved
+    return {"mcpServers": {_SERVER_NAME: {"url": url, "headers": headers}}}
+
+
+def write_kimi_mcp_config(session_id: str | None = None) -> Path | None:
+    """Write a private per-turn Kimi MCP config file; caller removes it after the turn."""
+    payload = kimi_mcp_config(session_id)
+    if payload is None:
+        return None
+    try:
+        from dodaios.core.private_tmp import private_temp_folder
+
+        folder = private_temp_folder("dodaios-kimi-mcp")
+        path = folder / f"mcp-{uuid.uuid4().hex}.json"
+        text = json.dumps(payload, ensure_ascii=False)
+        if os.name == "nt":
+            path.write_text(text, encoding="utf-8")
+        else:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        return path
+    except (OSError, ValueError, TypeError, RuntimeError):
+        log.warning("agent chat: could not write the Dodaios kimi MCP config", exc_info=True)
+        return None
+
+
+def _is_own_local_cursor_mount(entry: Any) -> bool:
+    """Whether a ``.cursor/mcp.json`` server row is an earlier local Dodaios mount."""
+    if not isinstance(entry, dict):
+        return False
+    url = entry.get("url")
+    headers = entry.get("headers")
+    return (
+        isinstance(url, str)
+        and (url.rstrip("/").endswith(_MCP_PATH.rstrip("/")) or url.endswith("/mcp"))
+        and ("127.0.0.1" in url or "localhost" in url)
+        and isinstance(headers, dict)
+        and str(headers.get("Authorization") or "").startswith("Bearer ")
+    )
+
+
+def _restore_cursor_mcp_file(
+    config_path: Path, previous_bytes: bytes | None, expected_bytes: bytes
+) -> None:
+    """Restore ``.cursor/mcp.json`` after a turn unless someone else edited it."""
+    try:
+        if not config_path.is_file() or config_path.read_bytes() != expected_bytes:
+            return
+        if previous_bytes is None:
+            config_path.unlink(missing_ok=True)
+        else:
+            config_path.write_bytes(previous_bytes)
+    except OSError:
+        log.warning("agent chat: could not restore .cursor/mcp.json after turn", exc_info=True)
+
+
+def install_cursor_jarvis_mcp(
+    cwd: Path, session_id: str | None = None
+) -> tuple[Path, Callable[[], None]] | None:
+    """Mount Dodaios' MCP server in ``<cwd>/.cursor/mcp.json`` and return a cleanup callback."""
+    try:
+        resolved = _local_mcp_endpoint_and_headers(session_id)
+    except (OSError, ValueError, TypeError, RuntimeError):
+        log.warning("agent chat: could not build the Dodaios cursor MCP config", exc_info=True)
+        return None
+    if resolved is None:
+        return None
+    url, headers = resolved
+    config_path = Path(cwd) / ".cursor" / "mcp.json"
+    try:
+        previous_bytes = config_path.read_bytes() if config_path.is_file() else None
+        parsed = json.loads(previous_bytes.decode("utf-8")) if previous_bytes is not None else {}
+        if not isinstance(parsed, dict):
+            log.warning("agent chat: .cursor/mcp.json is not a JSON object; skipping MCP mount")
+            return None
+        servers = parsed.setdefault("mcpServers", {})
+        if not isinstance(servers, dict):
+            log.warning("agent chat: .cursor/mcp.json mcpServers is invalid; skipping MCP mount")
+            return None
+        for stale in _LEGACY_SERVER_NAMES:
+            if _is_own_local_cursor_mount(servers.get(stale)):
+                del servers[stale]
+        servers[_SERVER_NAME] = {"url": url, "headers": headers}
+        written_bytes = json.dumps(parsed, ensure_ascii=False).encode("utf-8")
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_bytes(written_bytes)
+    except (OSError, ValueError, TypeError):
+        log.warning("agent chat: could not install the Dodaios cursor MCP config", exc_info=True)
+        return None
+    return config_path, lambda: _restore_cursor_mcp_file(config_path, previous_bytes, written_bytes)
+
+
 def apply_env(env: dict[str, str]) -> dict[str, str]:
     """Put the control key into a child environment, if there is one to give."""
     key = control_key()
@@ -1175,6 +1348,7 @@ __all__ = [
     "since_last_turn_block",
     "agy_mcp_server_entry",
     "apply_env",
+    "apply_opencode_mcp_env",
     "build_identity",
     "codex_config_args",
     "compact_identity",
@@ -1184,10 +1358,14 @@ __all__ = [
     "identity_prompt",
     "grok_mcp_server_entry",
     "install_agy_jarvis_plugin",
+    "install_cursor_jarvis_mcp",
     "install_grok_jarvis_mcp",
+    "kimi_mcp_config",
     "mcp_config_json",
+    "opencode_mcp_config",
     "remove_identity_file",
     "render_transcript",
     "tool_count",
     "write_identity_file",
+    "write_kimi_mcp_config",
 ]

@@ -85,6 +85,7 @@ class _SendState:
     control_text: str = ""
     # The message as the turn receives it: written by the preparation phases.
     kit: SurfaceKit = field(init=False)
+    prompt_text: str = ""
     prompt: str = ""
     attached: list[Any] = field(default_factory=list)
     images: tuple[str, ...] = ()
@@ -529,7 +530,8 @@ class SendMixin(_HostBase):
             raise ValueError("empty message")
         # What the turn receives; ``text`` stays what the person typed so the
         # timeline shows their sentence rather than a page of extracted PDF.
-        st.prompt = _s.chat_attachments.compose(st.text, st.attached)
+        st.prompt_text = st.text
+        st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
 
     async def _send_expand_requests(self, st: _SendState) -> None:
         """Node chips, dragged-in threads and decided proposals become part of the prompt."""
@@ -540,7 +542,8 @@ class SendMixin(_HostBase):
 
             node_request = expand_node_request(st.text)
             if node_request is not None:
-                st.prompt = _s.chat_attachments.compose(node_request, st.attached)
+                st.prompt_text = node_request
+                st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
                 if st.display_text is None:
                     st.display_text = st.text
         if st.session.surface == "agent" and st.direct_user and not st.control_owned:
@@ -556,7 +559,8 @@ class SendMixin(_HostBase):
                 is_running=self.is_running,
             )
             if mentioned is not None:
-                st.prompt = _s.chat_attachments.compose(mentioned, st.attached)
+                st.prompt_text = mentioned
+                st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
                 if st.display_text is None:
                     st.display_text = st.text
         if st.session.surface == "society" and not st.text.startswith("/"):
@@ -568,7 +572,8 @@ class SendMixin(_HostBase):
 
             decided = decision_context(self.store.list_events(st.session_id, tail=200))
             if decided:
-                st.prompt = decided + "\n\n" + st.prompt
+                st.prompt_text = decided + "\n\n" + st.prompt_text if st.prompt_text else decided
+                st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
                 if st.display_text is None:
                     st.display_text = st.text
 
@@ -594,7 +599,7 @@ class SendMixin(_HostBase):
                 native_pictures = bool(st.images)
         if native_pictures:
             st.attached = _s._seen_directly(st.session.cwd, st.attached, st.images)
-            st.prompt = _s.chat_attachments.compose(st.text, st.attached)
+            st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
         if st.attached and st.kit.plain:
             from dodaios.agent_chat import plain_chat
 
@@ -991,6 +996,7 @@ class SendMixin(_HostBase):
                 _sid, _tid, writer
             ),
             on_conversation=lambda vendor: self._keep_conversation(session, vendor),
+            history_start=st.history_start,
         )
 
     # ------------------------------------------------- send: the turn task
@@ -1276,6 +1282,7 @@ class SendMixin(_HostBase):
             identity=as_jarvis,
             bridge=self._bridge_for(st.bus) if as_jarvis else None,
             always_allowed=self.always_allowed(st.session_id),
+            recall_text=st.text,
         )
         if vendor and vendor != st.session.vendor_session:
             self.store.keep_vendor_session(st.session, vendor)
