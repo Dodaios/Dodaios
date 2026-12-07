@@ -4,7 +4,9 @@ Codex and Antigravity flatten an assistant turn into one plain prompt for an
 official CLI. They intentionally do not forward the full router system prompt:
 that prompt is large, tool-heavy, and misleading for read-only conversational
 CLI calls. User standing instructions are different: they are the agent-instructions
-file and must still reach the answering model.
+file and must still reach the answering model. So is what the assistant remembers
+from earlier conversations (the memory vault and its notebooks): without it, a
+switch to a subscription brain left the model guessing about its own past work.
 """
 from __future__ import annotations
 
@@ -43,6 +45,54 @@ def extract_standing_instructions_block(system_prompt: str | None) -> str:
     # Legacy prompts did not have an end marker. Keep the fallback bounded so a
     # stale process never drags the whole router/tool prompt into a CLI turn.
     return system_prompt[start : start + _LEGACY_MAX_CHARS].strip()
+
+
+#: Cap per memory block in a flattened prompt; the blocks are budgeted already,
+#: this only bounds a malformed prompt.
+_MEMORY_MAX_CHARS = 6000
+
+
+#: First lines of the memory blocks ``_build_system_prompt`` carries: the memory
+#: vault's (``dodaios.memory.vault.runtime``), then the notebooks'
+#: (``dodaios.memory.learning.notebook``). A plugin may not import ``memory``;
+#: tests/unit/plugins/brain/test_cli_memory_context.py pins these to the source.
+MEMORY_HEADERS: tuple[str, ...] = (
+    "## What you know about the user (long-term memory)",
+    "## What you have learned so far",
+)
+
+
+def extract_memory_blocks(system_prompt: str | None) -> str:
+    """Return the memory blocks of a system prompt, ``""`` when it has none.
+
+    Each block is one paragraph (its lines are joined with single newlines), so
+    it ends at the next blank line. A society agent's prompt carries none of
+    them, so its seat never receives the assistant's memory this way.
+    """
+    if not system_prompt:
+        return ""
+    blocks: list[str] = []
+    for header in MEMORY_HEADERS:
+        start = system_prompt.find(header)
+        if start == -1:
+            continue
+        end = system_prompt.find("\n\n", start)
+        block = system_prompt[start : end if end != -1 else len(system_prompt)]
+        blocks.append(block[:_MEMORY_MAX_CHARS].strip())
+    return "\n\n".join(block for block in blocks if block)
+
+
+def render_cli_memory(system_prompt: str | None) -> str:
+    """The memory blocks framed for a flattened CLI prompt, ``""`` without any."""
+    blocks = extract_memory_blocks(system_prompt)
+    if not blocks:
+        return ""
+    return (
+        "YOUR RECORDS FROM EARLIER CONVERSATIONS:\n"
+        "Check these before you say you did not do something or ask the user for "
+        "something they already told you.\n\n"
+        f"{blocks}"
+    )
 
 
 def extract_reply_language_directive(system_prompt: str | None) -> str:
@@ -130,3 +180,9 @@ def render_cli_standing_instructions(system_prompt: str | None) -> str:
         "win. They do not authorise tools, file access, commands, or safety bypasses.\n\n"
         f"{block}"
     )
+
+
+def render_cli_context(system_prompt: str | None) -> str:
+    """The standing instructions, then the memory blocks, for a flattened CLI prompt."""
+    blocks = (render_cli_standing_instructions(system_prompt), render_cli_memory(system_prompt))
+    return "\n\n".join(block for block in blocks if block)

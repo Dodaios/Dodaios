@@ -9,6 +9,22 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Continue in-flight and spawned tasks in Dodaios chat when a voice call hangs up (#2311)
+- Make Winter the default design and add a Santa hat composer accent (#2307)
+- Add the Winter built-in design with a falling snow backdrop (#2303)
+- Keep the chat composer in sync with the connected voice model (#2302)
+
+### Fixed
+
+- Preserve active orders across mid-flight questions and honor voice bypass (#2308)
+- Google account calls keep captions, playback and the reported model in sync and recognize interim speech (#2305)
+- Desktop voice appshots stay available for agent handoffs (#2304)
+- Honor model and effort across cloud runners, ACP runtimes and the composer (#2299)
+- Cloud threads continue on their existing provider task instead of starting a new one (#2298)
+- Fall back in agent_done_gate when gh lacks closingIssuesReferences (#2309)
+
 ---
 
 ## [6.0.1] — 2026-12-04
