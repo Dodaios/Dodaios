@@ -117,5 +117,28 @@ def test_memory_headers_match_the_memory_modules() -> None:
     from dodaios.memory.vault import runtime
     from dodaios.plugins.brain.cli_prompt_context import MEMORY_HEADERS
 
-    sources = (runtime._HEADER, notebook._HEADER)
+    sources = (runtime._HEADER, runtime._TURN_HEADER, notebook._HEADER)
     assert MEMORY_HEADERS == tuple(h.split("\n", 1)[0] for h in sources)
+
+
+@pytest.mark.parametrize("module", ["codex", "antigravity", "opencode"])
+def test_per_turn_recall_reaches_the_flattened_prompt(module: str) -> None:
+    from dodaios.memory.vault import runtime
+
+    recalled = f"{runtime._TURN_HEADER}\n- Prefers morning flights from Munich."
+    system = f"{_manager()._build_system_prompt()}\n\n{recalled}"
+    cli = importlib.import_module(f"dodaios.plugins.brain.{module}")
+    flat = cli._build_cli_prompt(_request(system))
+    assert "Prefers morning flights from Munich." in flat
+    assert "YOUR RECORDS FROM EARLIER CONVERSATIONS" in flat
+
+
+def test_per_turn_recall_reaches_the_claude_cli_prompt() -> None:
+    from dodaios.memory.vault import runtime
+    from dodaios.plugins.brain.claude_cli import ClaudeCliBrain
+
+    recalled = f"{runtime._TURN_HEADER}\n- Prefers morning flights from Munich."
+    system = f"{_manager()._build_system_prompt()}\n\n{recalled}"
+    _argv, payload = ClaudeCliBrain().build_invocation(_request(system))
+    assert "Prefers morning flights from Munich." in payload
+    assert "YOUR RECORDS FROM EARLIER CONVERSATIONS" in payload

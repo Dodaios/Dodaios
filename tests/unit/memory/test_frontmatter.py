@@ -56,6 +56,16 @@ class TestParseAndWrite:
         # The body must be preserved so we don't lose data
         assert "# Body retained" in body
 
+    def test_malformed_yaml_logs_warning(self, caplog) -> None:
+        import logging
+
+        text = "---\nkey: : invalid: yaml: [\n---\n\n# Body retained"
+        with caplog.at_level(logging.WARNING, logger="dodaios.memory.frontmatter"):
+            meta, body = parse_frontmatter(text)
+        assert meta == {}
+        assert "# Body retained" in body
+        assert any(r.levelno == logging.WARNING for r in caplog.records)
+
     def test_missing_closing_delim_falls_back_to_no_frontmatter(self) -> None:
         """No second `---` → don't parse frontmatter, body == original."""
         text = "---\nkey: value\n\nNo close delim\n"
