@@ -391,3 +391,44 @@ async def test_a_refusal_does_not_claim_a_prompt_larger_than_the_window(served) 
     assert err.value.refused is True
     assert "refused this request as too large" in msg
     assert "--max-model-len 16384" in msg
+
+
+async def test_lazy_resolve_model_refreshes_vision_tools_and_context_window(
+    monkeypatch: pytest.MonkeyPatch, fake_models: Any
+) -> None:
+    """Regression guard for #6.16: when no model is configured at __init__,
+    _resolve_model() must refresh supports_vision, supports_tools, and
+    context_window for the discovered model."""
+    import dodaios.brain.local_context as lc
+    import dodaios.brain.model_catalog as mc
+
+    _with_base_url("http://localhost:8000", monkeypatch)
+    fake_models.payload = {"data": [{"id": "Qwen/Qwen3-VL-8B"}]}
+    monkeypatch.setattr(
+        mc,
+        "model_capabilities",
+        lambda provider, model: (
+            {"vision": True, "tools": False}
+            if (provider, model) == ("local-openai", "Qwen/Qwen3-VL-8B")
+            else {"vision": None, "tools": None}
+        ),
+    )
+    monkeypatch.setattr(
+        mc,
+        "model_context_length",
+        lambda provider, model: (
+            65_536 if (provider, model) == ("local-openai", "Qwen/Qwen3-VL-8B") else None
+        ),
+    )
+    monkeypatch.setattr(lc, "known_window_for_model", lambda provider, model: None)
+
+    brain = LocalOpenAIBrain()
+    assert brain.supports_vision is False
+    assert brain.supports_tools is True
+    assert brain.context_window == 32_768
+
+    assert await brain._resolve_model() == "Qwen/Qwen3-VL-8B"
+    assert brain.supports_vision is True
+    assert brain.supports_tools is False
+    assert brain.can_call_tools() is False
+    assert brain.context_window == 65_536
