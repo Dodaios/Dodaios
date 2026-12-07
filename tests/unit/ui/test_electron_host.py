@@ -135,8 +135,8 @@ def test_try_run_electron_shell_returns_none_when_pywebview_selected(
 def test_schedule_restart_recognizes_electron_host(monkeypatch: pytest.MonkeyPatch) -> None:
     import threading
 
+    from dodaios.desktop_shell import relauncher
     from dodaios.ui import desktop_app as da
-    from dodaios.ui import relauncher
 
     spawned: list[list[str]] = []
     quit_called = threading.Event()
