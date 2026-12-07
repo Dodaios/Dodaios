@@ -992,10 +992,12 @@ Before all of this a round copies the memory and builds new tasks from the
 person's own memory and messages (see above), and erases tasks about memories
 that are gone.
 
-Nothing is announced: no notice, no sound, no voice. The backend looks two
-minutes after it starts and then every ten minutes whether a round is due: the
-person must have been away for 15 minutes, and there is at most one round in 20
-hours, at any time of day. One exception: a round whose replays were stopped
+Nothing is announced: no notice, no sound, no voice. The backend looks once a
+minute whether a round is due: the person must have been away for 15 minutes,
+and there is at most one round in 20 hours, at any time of day. A look reads a
+few small values; only when a round is due does it ask how long the person has been
+away. With ten minutes between looks, as before 2026-12-07, a pause had to last
+25 minutes to be sure of a round. One exception: a round whose replays were stopped
 because they kept failing comes back after two hours, at most three times in a
 row (`night.RETRY_S`, `night.MAX_RETRIES`). Such a round measured nothing, and
 its cause may be gone by then (a CLI that was updating, a network that was
