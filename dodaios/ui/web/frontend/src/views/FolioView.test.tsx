@@ -736,25 +736,55 @@ describe("the goals it set itself and what it knows about its work", () => {
     await screen.findByTestId("folio-project");
     const section = within(openRow("record")).getByTestId("folio-record");
     expect(within(section).getByRole("heading", { name: "What it knows about its work" })).toBeTruthy();
-    const cells = within(section).getAllByTestId("folio-cell");
-    expect(cells).toHaveLength(2);
-    expect(cells[0].textContent).toContain("Fix");
-    expect(cells[0].textContent).toContain("level 1 work");
-    expect(cells[0].textContent).toContain("found while reading the code");
-    expect(within(cells[0]).getByTestId("folio-cell-counts").textContent).toBe(
+    // The record is a map: a square per kind of work and level, two of them with runs.
+    const squares = within(section).getAllByTestId("folio-map-cell");
+    expect(squares).toHaveLength(24);
+    const filled = squares.filter((square) => square.dataset.state !== "unknown");
+    expect(filled.map((square) => `${square.dataset.kind}:${square.dataset.level}:${square.dataset.state}`)).toEqual([
+      "fix:1:learning",
+      "prototype:3:too_few",
+    ]);
+    // The first square with a run is selected, and says its counts in sentences.
+    const first = within(section).getByTestId("folio-cell");
+    expect(first.textContent).toContain("Fix");
+    expect(first.textContent).toContain("level 1 work");
+    expect(first.textContent).toContain("found while reading the code");
+    expect(within(first).getByTestId("folio-cell-counts").textContent).toBe(
       "8 runs: 5 merged unchanged, 2 merged after you changed it, 1 declined by the agent",
     );
-    expect(within(cells[0]).getByTestId("folio-cell-progress").textContent).toBe(
+    expect(within(first).getByTestId("folio-cell-progress").textContent).toBe(
       "Getting better: 3 of the last 4 runs merged unchanged, 2 of the 4 before.",
     );
-    expect(cells[0].textContent).toContain("follow-up orders per run, median: 1");
+    expect(first.textContent).toContain("follow-up orders per run, median: 1");
+    expect(within(first).getByTestId("folio-cell-state").textContent).toBe("Learning");
     // With too few runs the page says so, with the number of runs, and claims nothing.
-    expect(within(cells[1]).getByTestId("folio-cell-counts").textContent).toBe("1 run: 1 failed");
-    const few = within(cells[1]).getByTestId("folio-cell-progress");
+    expect(within(filled[1]).getByTestId("folio-map-state").textContent).toBe("Too few: 1 of 8");
+    fireEvent.click(filled[1]);
+    const second = within(section).getByTestId("folio-cell");
+    expect(within(second).getByTestId("folio-cell-counts").textContent).toBe("1 run: 1 failed");
+    const few = within(second).getByTestId("folio-cell-progress");
     expect(few.dataset.verdict).toBe("too_few");
     expect(few.textContent).toBe("Too few runs to say whether it is getting better: 1 of the 8 needed.");
-    expect(within(section).queryByTestId("folio-cell-mastered")).toBeNull();
     expect(section.textContent).not.toContain("%");
+  });
+
+  it("a mark on the map opens its run in the reading pane", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    const section = within(openRow("record")).getByTestId("folio-record");
+    const marks = within(section).getAllByTestId("folio-map-mark");
+    // Five marks for the fix square, one for the prototype; the page holds two of those runs.
+    expect(marks).toHaveLength(6);
+    expect(marks.filter((mark) => mark.tagName === "BUTTON").map((mark) => mark.dataset.run)).toEqual(["r-dates", "r-cache"]);
+    fireEvent.click(marks.find((mark) => mark.dataset.run === "r-cache")!);
+    const entry = within(screen.getByTestId("folio-pane")).getByTestId("folio-chronicle-entry");
+    expect(entry.dataset.outcome).toBe("failed");
+    expect(entry.textContent).toContain("Cache the rendered preview");
+    expect(screen.getAllByTestId("folio-row").find((row) => row.dataset.key === "past:run:r-cache")!.getAttribute("aria-current")).toBe("true");
+    // The same run by name, below the map.
+    const lines = within(openRow("record")).getAllByTestId("folio-cell-run");
+    fireEvent.click(within(lines[0]).getByRole("button", { name: /Sort notes by the day they were written/ }));
+    expect(within(screen.getByTestId("folio-pane")).getByTestId("folio-chronicle-entry").dataset.outcome).toBe("merged");
   });
 
   it("says that a source rests, since when and why, with the counts", async () => {
@@ -791,8 +821,13 @@ describe("the goals it set itself and what it knows about its work", () => {
     Object.assign(state.record[0].cells[0], { mastered: true });
     renderView();
     await screen.findByTestId("folio-project");
-    const cell = within(openRow("record")).getAllByTestId("folio-cell")[0];
-    expect(within(cell).getByTestId("folio-cell-mastered").textContent).toBe("mastered");
+    const record = openRow("record");
+    const square = within(record).getAllByTestId("folio-map-cell")[0];
+    expect(square.dataset.state).toBe("mastered");
+    expect(within(square).getByTestId("folio-map-state").textContent).toBe("Mastered");
+    const said = within(within(record).getByTestId("folio-cell")).getByTestId("folio-cell-state");
+    expect(said.textContent).toBe("Mastered");
+    expect(said.getAttribute("title")).toContain("Nova starts other kinds of work first.");
   });
 
   it("a project without a settled run says that there is nothing to count yet", async () => {
@@ -803,6 +838,10 @@ describe("the goals it set itself and what it knows about its work", () => {
     const record = openRow("record");
     expect(within(record).getByTestId("folio-record-empty").textContent).toContain("No run has come to an end here yet");
     expect(within(record).getByTestId("folio-sources-empty")).toBeTruthy();
+    // The map is there all the same, every square still unknown.
+    const squares = within(record).getAllByTestId("folio-map-cell");
+    expect(squares).toHaveLength(24);
+    expect(new Set(squares.map((square) => square.dataset.state))).toEqual(new Set(["unknown"]));
   });
 });
 
@@ -1033,7 +1072,13 @@ describe("every word on the page is a word", () => {
     expect(rawKeys()).toEqual([]);
     expect(within(goals).getByTestId("folio-goals").textContent).not.toMatch(/\{\w+\}/);
     const record = openRow("record");
-    expect(within(record).getAllByTestId("folio-cell")).toHaveLength(4);
+    const squares = within(record).getAllByTestId("folio-map-cell").filter((square) => square.dataset.state !== "unknown");
+    expect(squares.map((square) => square.dataset.state)).toEqual(["mastered", "learning", "learning", "learning"]);
+    for (const square of squares) {
+      fireEvent.click(square);
+      expect(rawKeys()).toEqual([]);
+    }
+    fireEvent.click(squares[0]);
     expect(within(record).getAllByTestId("folio-rest")).toHaveLength(5);
     expect(within(record).getAllByTestId("folio-cell-counts")[0].textContent).toBe(
       "15 runs: 3 merged unchanged, 3 merged after you changed it, 3 closed or rejected, 3 failed, 3 declined by the agent",

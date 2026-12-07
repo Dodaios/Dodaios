@@ -474,8 +474,43 @@
         "same": "没有变化：最近 {of} 次运行中有 {recent} 次未经改动就被合并，再往前的 {of} 次中有 {before} 次。"
       },
       "nudges": "每次运行的督促次数，中位数：{value}",
-      "mastered": "已掌握",
       "mastered_title": "最近五次运行中至少有四次未经改动就被合并。{name} 会先开始其他类型的工作。",
+      "map": {
+        "label": "能力图：按级别排列的工作类型",
+        "about": "每种工作类型的每个级别占一格。格里的记号是它最近的五次运行，最早的在前；点一个记号就打开那次运行。",
+        "kind": "工作类型",
+        "level": "第 {level} 级",
+        "state": {
+          "unknown": "还没有运行",
+          "too_few": "运行太少",
+          "learning": "学习中",
+          "mastered": "已掌握",
+          "losing": "在退步",
+          "resting": "暂停中"
+        },
+        "few": "太少：{needed} 次中的 {settled} 次",
+        "mark": {
+          "clean": "未经改动就被合并",
+          "corrected": "在你改动后合并",
+          "closed": "被关闭或拒绝",
+          "failed": "失败",
+          "declined": "被代理谢绝"
+        },
+        "open_run": "{total} 次中的第 {n} 次运行，{what}：打开",
+        "name": "{what}，第 {level} 级：{detail}",
+        "said": "{what}。{counted}。{detail}",
+        "said_source": "{source}：{what}。{counted}。{detail}",
+        "legend_states": "一格表示什么",
+        "legend_marks": "一次运行如何结束",
+        "detail": "用句子说明所选的格",
+        "unknown": "这种工作在这个级别还没有运行结束。",
+        "last_one": "它最近的一次运行",
+        "last": "它最近的 {n} 次运行，最新的在前",
+        "standing": {
+          "losing": "在退步：最近几次运行的结果不如之前。",
+          "resting": "暂停中：{name} 暂时不会自己开始这种工作。"
+        }
+      },
       "sources": "提议的来源",
       "sources_empty": "这里还没有写下任何提议。",
       "source": {

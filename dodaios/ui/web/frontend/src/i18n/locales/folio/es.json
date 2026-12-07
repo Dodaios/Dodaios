@@ -474,8 +474,43 @@
         "same": "Sin cambio: {recent} de las últimas {of} ejecuciones fusionadas sin cambios, {before} de las {of} anteriores."
       },
       "nudges": "encargos de seguimiento por ejecución, mediana: {value}",
-      "mastered": "dominado",
       "mastered_title": "Al menos cuatro de sus últimas cinco ejecuciones se fusionaron sin cambios. {name} empieza antes otros tipos de trabajo.",
+      "map": {
+        "label": "El mapa de competencias: tipos de trabajo por nivel",
+        "about": "Una casilla por tipo de trabajo y nivel. Las marcas de una casilla son sus últimas cinco ejecuciones, la más antigua primero; una marca abre su ejecución.",
+        "kind": "Tipo de trabajo",
+        "level": "Nivel {level}",
+        "state": {
+          "unknown": "Aún sin ejecuciones",
+          "too_few": "Muy pocas ejecuciones",
+          "learning": "Aprendiendo",
+          "mastered": "Dominado",
+          "losing": "Pierde terreno",
+          "resting": "En pausa"
+        },
+        "few": "Muy pocas: {settled} de {needed}",
+        "mark": {
+          "clean": "Fusionada sin cambios",
+          "corrected": "Fusionada después de que la cambiaras",
+          "closed": "Cerrada o rechazada",
+          "failed": "Fallida",
+          "declined": "Declinada por el agente"
+        },
+        "open_run": "Ejecución {n} de {total}, {what}: abrirla",
+        "name": "{what}, nivel {level}: {detail}",
+        "said": "{what}. {counted}. {detail}",
+        "said_source": "{source}: {what}. {counted}. {detail}",
+        "legend_states": "Qué dice una casilla",
+        "legend_marks": "Cómo terminó una ejecución",
+        "detail": "La casilla elegida, en frases",
+        "unknown": "Todavía no ha terminado ninguna ejecución de este tipo de trabajo en este nivel.",
+        "last_one": "Su última ejecución",
+        "last": "Sus últimas {n} ejecuciones, la más reciente primero",
+        "standing": {
+          "losing": "Pierde terreno: sus ejecuciones recientes salieron peor que las anteriores.",
+          "resting": "En pausa: por ahora {name} no empieza este trabajo por su cuenta."
+        }
+      },
       "sources": "De dónde vienen las propuestas",
       "sources_empty": "Aquí todavía no se ha escrito ninguna propuesta.",
       "source": {

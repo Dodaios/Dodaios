@@ -474,8 +474,43 @@
         "same": "Sem mudança: {recent} das últimas {of} execuções integradas sem alterações, {before} das {of} anteriores."
       },
       "nudges": "ordens de seguimento por execução, mediana: {value}",
-      "mastered": "dominado",
       "mastered_title": "Pelo menos quatro das suas últimas cinco execuções foram integradas sem alterações. {name} começa primeiro outros tipos de trabalho.",
+      "map": {
+        "label": "O mapa de competências: tipos de trabalho por nível",
+        "about": "Um quadrado por tipo de trabalho e nível. As marcas de um quadrado são as suas últimas cinco execuções, a mais antiga primeiro; uma marca abre a sua execução.",
+        "kind": "Tipo de trabalho",
+        "level": "Nível {level}",
+        "state": {
+          "unknown": "Ainda sem execuções",
+          "too_few": "Execuções a menos",
+          "learning": "A aprender",
+          "mastered": "Dominado",
+          "losing": "A perder terreno",
+          "resting": "Em pausa"
+        },
+        "few": "A menos: {settled} de {needed}",
+        "mark": {
+          "clean": "Integrada sem alterações",
+          "corrected": "Integrada depois de a alterar",
+          "closed": "Fechada ou rejeitada",
+          "failed": "Falhada",
+          "declined": "Recusada pelo agente"
+        },
+        "open_run": "Execução {n} de {total}, {what}: abrir",
+        "name": "{what}, nível {level}: {detail}",
+        "said": "{what}. {counted}. {detail}",
+        "said_source": "{source}: {what}. {counted}. {detail}",
+        "legend_states": "O que diz um quadrado",
+        "legend_marks": "Como terminou uma execução",
+        "detail": "O quadrado escolhido, em frases",
+        "unknown": "Ainda não terminou nenhuma execução deste tipo de trabalho neste nível.",
+        "last_one": "A sua última execução",
+        "last": "As suas últimas {n} execuções, a mais recente primeiro",
+        "standing": {
+          "losing": "A perder terreno: as execuções recentes correram pior do que as anteriores.",
+          "resting": "Em pausa: por agora {name} não começa este trabalho por si."
+        }
+      },
       "sources": "De onde vêm as propostas",
       "sources_empty": "Ainda não foi escrita aqui nenhuma proposta.",
       "source": {

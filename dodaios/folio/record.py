@@ -6,7 +6,9 @@ is estimated.
 * A **cell** is one kind of work in one project: the ``(source, kind, level)``
   of a proposal. Per cell the record counts how its runs ended (merged as
   built, merged after the person changed it, closed or rejected, failed,
-  declined) and the median number of follow-up orders they needed.
+  declined) and the median number of follow-up orders they needed. Its last
+  :data:`LAST_RUNS` settled runs are also named one by one (id and outcome),
+  so the page can draw each as a mark that opens its run.
 * **Learning progress** of a cell compares how many of its last
   :data:`PROGRESS_SPAN` settled runs merged as built with the
   :data:`PROGRESS_SPAN` before. With fewer runs than both spans the answer is
@@ -52,6 +54,9 @@ REST_MS: Final[int] = 14 * 86_400_000
 PROGRESS_SPAN: Final[int] = 4
 MASTERED_SPAN: Final[int] = 5
 MASTERED_CLEAN: Final[int] = 4
+#: How many of a cell's last settled runs the page gets one by one, to draw each
+#: as a mark that opens its run: five, the span "mastered" is read from.
+LAST_RUNS: Final[int] = MASTERED_SPAN
 #: How much of a project's history one reading takes in.
 RUNS_READ: Final[int] = 400
 PROPOSALS_READ: Final[int] = 800
@@ -92,6 +97,8 @@ class Cell:
     outcomes: tuple[str, ...] = ()
     #: The follow-up orders each of those runs needed, in the same order.
     nudges: tuple[int, ...] = ()
+    #: The ids of those runs, in the same order.
+    runs: tuple[str, ...] = ()
 
     @property
     def settled(self) -> int:
@@ -138,7 +145,15 @@ class Cell:
             "nudges": median(list(self.nudges)),
             "mastered": self.mastered,
             "progress": self.progress(),
+            "last": self.last(),
         }
+
+    def last(self) -> list[dict[str, str]]:
+        """Its last :data:`LAST_RUNS` settled runs, the newest first: id and outcome."""
+        return [
+            {"id": run, "outcome": ended}
+            for run, ended in zip(self.runs[:LAST_RUNS], self.outcomes, strict=False)
+        ]
 
 
 def cells(runs: list[Run], proposals: dict[str, Proposal]) -> dict[CellKey, Cell]:
@@ -155,6 +170,7 @@ def cells(runs: list[Run], proposals: dict[str, Proposal]) -> dict[CellKey, Cell
             level=key[2],
             outcomes=tuple(outcome(run) for run in found),
             nudges=tuple(nudges_of(run) for run in found),
+            runs=tuple(run.id for run in found),
         )
         for key, found in ended.items()
     }

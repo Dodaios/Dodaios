@@ -304,6 +304,10 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
     paneRef.current?.scrollTo?.({ top: 0 });
   };
 
+  // The settled runs the page holds: a mark on the competence map opens one of them.
+  const pastRuns = new Map(page.settled.map((run) => [run.id, page.titles.get(run.proposal) || run.branch]));
+  const openRun = (id: string) => pick(`past:run:${id}`);
+
   const showList = !narrow || !open;
   const showPane = !narrow || open;
 
@@ -352,7 +356,7 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
                 }}
               />
             ) : current ? (
-              <Detail item={current} project={project} actions={actions} locale={locale} titles={page.titles} learned={learned} seat={data.status.seat} />
+              <Detail item={current} project={project} actions={actions} locale={locale} titles={page.titles} learned={learned} seat={data.status.seat} pastRuns={pastRuns} onOpenRun={openRun} />
             ) : (
               <p className="px-8 py-6 text-reading text-muted-foreground">{t("folio.inbox.select")}</p>
             )}
@@ -371,6 +375,8 @@ function Detail({
   titles,
   learned,
   seat,
+  pastRuns,
+  onOpenRun,
 }: {
   item: InboxItem;
   project: FolioProject;
@@ -380,6 +386,9 @@ function Detail({
   learned: Learned;
   /** The coding agent Folio would start now, as the status names it. */
   seat: string;
+  /** The settled runs the list holds, by id, with the title of their work. */
+  pastRuns: ReadonlyMap<string, string>;
+  onOpenRun: (id: string) => void;
 }) {
   switch (item.type) {
     case "research":
@@ -395,7 +404,7 @@ function Detail({
     case "goals":
       return <GoalsDetail goals={learned.goals} locale={locale} />;
     case "record":
-      return <KnowledgeDetail record={learned.record} locale={locale} />;
+      return <KnowledgeDetail record={learned.record} locale={locale} runs={pastRuns} onOpenRun={onOpenRun} />;
     case "learned":
       return <LearnedDetail checks={learned.checks} lessons={learned.lessons} locale={locale} />;
   }

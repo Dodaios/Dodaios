@@ -474,8 +474,43 @@
         "same": "Keine Veränderung: {recent} der letzten {of} Läufe unverändert zusammengeführt, {before} der {of} davor."
       },
       "nudges": "Folgeaufträge pro Lauf, Median: {value}",
-      "mastered": "beherrscht",
       "mastered_title": "Mindestens vier der letzten fünf Läufe wurden unverändert zusammengeführt. {name} beginnt zuerst andere Arten von Arbeit.",
+      "map": {
+        "label": "Die Kompetenzkarte: Arten von Arbeit nach Stufe",
+        "about": "Ein Feld je Art von Arbeit und Stufe. Die Marken in einem Feld sind seine letzten fünf Läufe, der älteste zuerst; eine Marke öffnet ihren Lauf.",
+        "kind": "Art der Arbeit",
+        "level": "Stufe {level}",
+        "state": {
+          "unknown": "Noch kein Lauf",
+          "too_few": "Zu wenige Läufe",
+          "learning": "Lernt",
+          "mastered": "Beherrscht",
+          "losing": "Lässt nach",
+          "resting": "Ruht"
+        },
+        "few": "Zu wenige: {settled} von {needed}",
+        "mark": {
+          "clean": "Unverändert zusammengeführt",
+          "corrected": "Nach deiner Änderung zusammengeführt",
+          "closed": "Geschlossen oder abgelehnt",
+          "failed": "Gescheitert",
+          "declined": "Vom Agenten abgelehnt"
+        },
+        "open_run": "Lauf {n} von {total}, {what}: öffnen",
+        "name": "{what}, Stufe {level}: {detail}",
+        "said": "{what}. {counted}. {detail}",
+        "said_source": "{source}: {what}. {counted}. {detail}",
+        "legend_states": "Was ein Feld sagt",
+        "legend_marks": "Wie ein Lauf endete",
+        "detail": "Das gewählte Feld in Sätzen",
+        "unknown": "Bei dieser Art von Arbeit ist auf dieser Stufe noch kein Lauf zu Ende gegangen.",
+        "last_one": "Der letzte Lauf",
+        "last": "Die letzten {n} Läufe, der neueste zuerst",
+        "standing": {
+          "losing": "Lässt nach: Die jüngsten Läufe gingen schlechter aus als die davor.",
+          "resting": "Ruht: {name} beginnt diese Arbeit vorerst nicht von sich aus."
+        }
+      },
       "sources": "Woher die Vorschläge kommen",
       "sources_empty": "Hier wurde noch kein Vorschlag geschrieben.",
       "source": {

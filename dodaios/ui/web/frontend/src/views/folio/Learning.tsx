@@ -4,21 +4,19 @@
  *
  * The goals it set itself: each one a sentence that can be counted, the numbers
  * it started from, how far it is ("2 of 5 runs so far"), and the result once
- * the runs are in. And what it knows about its work: per kind of work how its
- * runs ended, whether it is getting better there, and which sources of
- * proposals are rested. Every number is a count, "x of n"; no percentage is
+ * the runs are in. And what it knows about its work: the competence map (a
+ * square per kind of work and level, `CompetenceMap.tsx`), and below it which
+ * sources of proposals are rested. Every number is a count, "x of n"; no percentage is
  * ever shown, and with too few runs the page says so.
  *
  * Entries are separated by space and a hairline, never boxed.
  */
 import { fill, useT } from "@/i18n";
 import { Badge } from "@/components/ui/badge";
-import type { FolioCell, FolioGoal, FolioRecord, FolioSourceRecord } from "@/lib/folioApi";
+import type { FolioGoal, FolioRecord, FolioSourceRecord } from "@/lib/folioApi";
+import { CompetenceMap, type OpenableRuns } from "./CompetenceMap";
 import { Block, DetailHead, PANE, joinFacts } from "./parts";
 import { inkDay, word, type Translate } from "./words";
-
-/** The ways a settled run is counted, in the order they are read out. */
-const OUTCOMES = ["clean", "corrected", "closed", "failed", "declined"] as const;
 
 /** A list of entries: each one a few lines, a hairline between them. */
 const LIST = "flex flex-col divide-y divide-border";
@@ -106,49 +104,6 @@ export function GoalsDetail({ goals, locale }: { goals: FolioGoal[]; locale: str
   );
 }
 
-/** "3 runs: 2 merged unchanged, 1 declined". */
-function cellCounts(t: Translate, cell: FolioCell): string {
-  const runs = cell.settled === 1 ? t("folio.record.run_one") : fill(t("folio.record.runs"), { n: cell.settled });
-  const parts = OUTCOMES.filter((name) => cell[name] > 0).map((name) => fill(t(`folio.record.outcome.${name}`), { n: cell[name] }));
-  return `${runs}: ${parts.join(", ")}`;
-}
-
-/** The learning progress in counts, or that there are too few runs to say. */
-function progressLine(t: Translate, cell: FolioCell): string {
-  const { verdict, settled, needed, recent, before } = cell.progress;
-  if (verdict === "too_few" || !recent || !before) {
-    return fill(t("folio.record.progress.too_few"), { settled, needed });
-  }
-  return fill(t(`folio.record.progress.${verdict}`), { recent: recent.clean, before: before.clean, of: recent.of });
-}
-
-function CellEntry({ cell, locale }: { cell: FolioCell; locale: string }) {
-  const t = useT();
-  return (
-    <li className={ENTRY} data-testid="folio-cell" data-kind={cell.kind} data-level={cell.level} data-source={cell.source}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <h4 className="text-body font-semibold text-foreground">
-          {joinFacts([word(t, "kind", cell.kind), fill(t("folio.proposal.level"), { level: cell.level }), word(t, "source", cell.source)])}
-        </h4>
-        {cell.mastered && (
-          <Badge variant="success" data-testid="folio-cell-mastered" title={t("folio.record.mastered_title")}>
-            {t("folio.record.mastered")}
-          </Badge>
-        )}
-      </div>
-      <p className="text-reading text-foreground" data-testid="folio-cell-counts">
-        {cellCounts(t, cell)}
-      </p>
-      <p className="text-meta text-muted-foreground">
-        <span data-testid="folio-cell-progress" data-verdict={cell.progress.verdict}>
-          {progressLine(t, cell)}
-        </span>{" "}
-        · {fill(t("folio.record.nudges"), { value: plain(cell.nudges, locale) })}
-      </p>
-    </li>
-  );
-}
-
 function SourceEntry({ source, locale }: { source: FolioSourceRecord; locale: string }) {
   const t = useT();
   const { rest } = source;
@@ -178,7 +133,18 @@ function SourceEntry({ source, locale }: { source: FolioSourceRecord; locale: st
   );
 }
 
-export function KnowledgeDetail({ record, locale }: { record: FolioRecord | undefined; locale: string }) {
+export function KnowledgeDetail({
+  record,
+  locale,
+  runs,
+  onOpenRun,
+}: {
+  record: FolioRecord | undefined;
+  locale: string;
+  /** The settled runs the page holds, by id, with the title of their work: a mark on the map opens one. */
+  runs?: OpenableRuns;
+  onOpenRun?: (id: string) => void;
+}) {
   const t = useT();
   const cells = record?.cells ?? [];
   const sources = record?.sources ?? [];
@@ -186,17 +152,14 @@ export function KnowledgeDetail({ record, locale }: { record: FolioRecord | unde
     <article className={PANE} data-testid="folio-record">
       <DetailHead title={t("folio.record.title")} />
       <Block title={t("folio.record.cells")}>
-        {cells.length === 0 ? (
-          <p className="text-muted-foreground" data-testid="folio-record-empty">
-            {t("folio.record.empty")}
-          </p>
-        ) : (
-          <ul className={LIST}>
-            {cells.map((cell) => (
-              <CellEntry key={`${cell.source}:${cell.kind}:${cell.level}`} cell={cell} locale={locale} />
-            ))}
-          </ul>
-        )}
+        <div className="flex flex-col gap-3">
+          {cells.length === 0 && (
+            <p className="text-muted-foreground" data-testid="folio-record-empty">
+              {t("folio.record.empty")}
+            </p>
+          )}
+          <CompetenceMap cells={cells} locale={locale} runs={runs} onOpenRun={onOpenRun} />
+        </div>
       </Block>
       <Block title={t("folio.record.sources")}>
         {sources.length === 0 ? (

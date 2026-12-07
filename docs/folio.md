@@ -327,7 +327,24 @@ unchanged (and it has 5).
 Per **source** of proposals (issue, scout, idea, team talk, the person) the
 record counts what was started, declined by the agent, discarded by the
 person and merged. `GET /api/folio` carries all of it as `record`, per
-project that is switched on.
+project that is switched on. Each cell also names its last 5 settled runs,
+the newest first, as `last` (`id`, `outcome`).
+
+**The competence map.** The page draws the cells as a grid
+(`views/folio/CompetenceMap.tsx`): a row per kind of work, a column per level
+1 to 4. A square shows one of six states, each with its own shape and word as
+well as a colour: no run yet, too few runs for a verdict (with "x of n"),
+learning, mastered, losing ground, resting. Inside it the last 5 runs are five
+marks, the oldest first; a mark opens its run in the reading pane when the
+page holds that run. Two sources that share a kind and a level share a square
+and keep one line each; the page adds nothing up. The selected square says its
+counts in sentences below the map. The arrow keys move through the grid, and
+in a narrow pane the map scrolls inside its own frame.
+
+"Losing ground" and "resting" are shown only when the backend reports them
+for a cell, as `standing: "losing"` or `standing: "resting"`. `record.py` does
+not send `standing` yet, so today those two states never appear; the page
+works neither out by itself.
 
 ### A source rests
 

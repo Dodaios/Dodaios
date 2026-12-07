@@ -474,8 +474,43 @@
         "same": "No change: {recent} of the last {of} runs merged unchanged, {before} of the {of} before."
       },
       "nudges": "follow-up orders per run, median: {value}",
-      "mastered": "mastered",
       "mastered_title": "At least four of its last five runs were merged unchanged. {name} starts other kinds of work first.",
+      "map": {
+        "label": "The competence map: kinds of work by level",
+        "about": "One square per kind of work and level. The marks in a square are its last five runs, the oldest first; a mark opens its run.",
+        "kind": "Kind of work",
+        "level": "Level {level}",
+        "state": {
+          "unknown": "No run yet",
+          "too_few": "Too few runs",
+          "learning": "Learning",
+          "mastered": "Mastered",
+          "losing": "Losing ground",
+          "resting": "Resting"
+        },
+        "few": "Too few: {settled} of {needed}",
+        "mark": {
+          "clean": "Merged unchanged",
+          "corrected": "Merged after you changed it",
+          "closed": "Closed or rejected",
+          "failed": "Failed",
+          "declined": "Declined by the agent"
+        },
+        "open_run": "Run {n} of {total}, {what}: open it",
+        "name": "{what}, level {level}: {detail}",
+        "said": "{what}. {counted}. {detail}",
+        "said_source": "{source}: {what}. {counted}. {detail}",
+        "legend_states": "What a square says",
+        "legend_marks": "How a run ended",
+        "detail": "The selected square in sentences",
+        "unknown": "No run of this kind of work at this level has come to an end yet.",
+        "last_one": "Its last run",
+        "last": "Its last {n} runs, the newest first",
+        "standing": {
+          "losing": "Losing ground: its recent runs went worse than the ones before.",
+          "resting": "Resting: {name} starts none of this work by itself for now."
+        }
+      },
       "sources": "Where the proposals come from",
       "sources_empty": "No proposal has been written here yet.",
       "source": {
