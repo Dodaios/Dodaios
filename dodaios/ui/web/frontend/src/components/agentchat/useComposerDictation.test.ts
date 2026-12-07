@@ -1,26 +1,37 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useI18nStore } from "@/i18n";
-import {
-  DICTATION_TRANSCRIBING_LIMIT_MS,
-  useEventStore,
-  type DictationOutcome,
-} from "@/store/events";
-
-import { useComposerDictation } from "./useComposerDictation";
+import type { DictationOutcome } from "@/store/events";
 
 /** Stands in for the socket, so the commands a composer sends can be read. */
-const wsSend = vi.hoisted(() => vi.fn());
-vi.mock("@/hooks/useWebSocket", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/useWebSocket")>()),
-  getWSClient: () => ({ send: wsSend }),
-}));
-
+const wsSend = vi.fn();
 /** Stands in for the clipboard, so a copied text can be read. */
-const copied = vi.hoisted(() => vi.fn(async (_text: string) => true));
-vi.mock("@/lib/clipboard", () => ({ robustCopy: copied }));
+const copied = vi.fn(async (_text: string) => true);
+
+let useI18nStore: typeof import("@/i18n").useI18nStore;
+let DICTATION_TRANSCRIBING_LIMIT_MS: typeof import("@/store/events").DICTATION_TRANSCRIBING_LIMIT_MS;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useComposerDictation: typeof import("./useComposerDictation").useComposerDictation;
+
+beforeAll(async () => {
+  vi.doUnmock("@/components/agentchat/useComposerDictation");
+  vi.resetModules();
+  vi.doMock("@/hooks/useWebSocket", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/useWebSocket")>("@/hooks/useWebSocket");
+    return { ...actual, getWSClient: () => ({ send: wsSend }) };
+  });
+  vi.doMock("@/lib/clipboard", () => ({ robustCopy: copied }));
+  ({ useI18nStore } = await import("@/i18n"));
+  ({ DICTATION_TRANSCRIBING_LIMIT_MS, useEventStore } = await import("@/store/events"));
+  ({ useComposerDictation } = await import("./useComposerDictation"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.doUnmock("@/lib/clipboard");
+  vi.resetModules();
+});
 
 /** A composer's box: text plus the setter the hook gets. */
 function makeBox(initial = "") {

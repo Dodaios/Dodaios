@@ -1,18 +1,41 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/hooks/useTheme", () => ({ useThemeValue: () => "light" }));
 // The window's chunk is fetched ahead of the click; here only the asking counts.
-const preloadNodePeek = vi.hoisted(() => vi.fn());
-vi.mock("@/components/nodes/peek/peekFrame", () => ({ preloadNodePeek }));
+const preloadNodePeek = vi.fn();
 
-import { useAgentChatStore } from "@/store/agentChat";
-import { useNodePeek } from "@/store/nodePeek";
-import { parseNodeChange } from "@/components/nodes/live/liveChanges";
-import { useNodeLive } from "@/components/nodes/live/liveStore";
-import { PageCard, PageLink, pageCardData, pageNoticeModes, splitPageRef } from "./PageCard";
-import { EMPTY_TIMELINE, type NoticeItem, type TimelineItem } from "./reduce";
+import type { NoticeItem, TimelineItem } from "./reduce";
+
+let useAgentChatStore: typeof import("@/store/agentChat").useAgentChatStore;
+let useNodePeek: typeof import("@/store/nodePeek").useNodePeek;
+let parseNodeChange: typeof import("@/components/nodes/live/liveChanges").parseNodeChange;
+let useNodeLive: typeof import("@/components/nodes/live/liveStore").useNodeLive;
+let PageCard: typeof import("./PageCard").PageCard;
+let PageLink: typeof import("./PageCard").PageLink;
+let pageCardData: typeof import("./PageCard").pageCardData;
+let pageNoticeModes: typeof import("./PageCard").pageNoticeModes;
+let splitPageRef: typeof import("./PageCard").splitPageRef;
+let EMPTY_TIMELINE: typeof import("./reduce").EMPTY_TIMELINE;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  vi.doMock("@/hooks/useTheme", () => ({ useThemeValue: () => "light" }));
+  vi.doMock("@/components/nodes/peek/peekFrame", () => ({ preloadNodePeek }));
+  ({ useAgentChatStore } = await import("@/store/agentChat"));
+  ({ useNodePeek } = await import("@/store/nodePeek"));
+  ({ parseNodeChange } = await import("@/components/nodes/live/liveChanges"));
+  ({ useNodeLive } = await import("@/components/nodes/live/liveStore"));
+  ({ PageCard, PageLink, pageCardData, pageNoticeModes, splitPageRef } = await import("./PageCard"));
+  ({ EMPTY_TIMELINE } = await import("./reduce"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/hooks/useTheme");
+  vi.doUnmock("@/components/nodes/peek/peekFrame");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();

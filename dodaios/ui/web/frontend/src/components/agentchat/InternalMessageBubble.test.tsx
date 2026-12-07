@@ -1,15 +1,31 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import en from "@/i18n/locales/en.json";
 import de from "@/i18n/locales/de.json";
 import es from "@/i18n/locales/es.json";
 import pt from "@/i18n/locales/pt.json";
-import { InternalMessageBubble, internalNeedsFold, internalPreview } from "./InternalMessageBubble";
-import { EMPTY_TIMELINE, reduceEvent, reduceEvents } from "./reduce";
 import type { AgentChatEvent } from "@/lib/agentChatApi";
 
-const locale = vi.hoisted(() => ({ strings: {} as Record<string, string> }));
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => locale.strings[key.split(".")[1]] ?? key }));
+const locale = { strings: {} as Record<string, string> };
+
+let InternalMessageBubble: typeof import("./InternalMessageBubble").InternalMessageBubble;
+let internalNeedsFold: typeof import("./InternalMessageBubble").internalNeedsFold;
+let internalPreview: typeof import("./InternalMessageBubble").internalPreview;
+let EMPTY_TIMELINE: typeof import("./reduce").EMPTY_TIMELINE;
+let reduceEvent: typeof import("./reduce").reduceEvent;
+let reduceEvents: typeof import("./reduce").reduceEvents;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => locale.strings[key.split(".")[1]] ?? key }));
+  ({ InternalMessageBubble, internalNeedsFold, internalPreview } = await import("./InternalMessageBubble"));
+  ({ EMPTY_TIMELINE, reduceEvent, reduceEvents } = await import("./reduce"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const incoming: AgentChatEvent = {
   seq: 1, ts_ms: 1000, kind: "agent_message",

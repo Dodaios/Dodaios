@@ -2,6 +2,8 @@ import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
+afterEach(cleanup);
+
 import { ComposerChipField, type ComposerChipFieldHandle } from "./ComposerChipField";
 import type { ToolChoice } from "./toolChoices";
 

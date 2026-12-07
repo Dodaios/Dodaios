@@ -1,11 +1,24 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { SocietyEnvelope } from "@/lib/societyApi";
-import { collectOutgoing } from "@/components/agentchat/useOutgoingMessages";
-import { AgentConversationsBar } from "./AgentConversations";
-import { useRoutineNavigation } from "./routineNavigation";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+let collectOutgoing: typeof import("@/components/agentchat/useOutgoingMessages").collectOutgoing;
+let AgentConversationsBar: typeof import("./AgentConversations").AgentConversationsBar;
+let useRoutineNavigation: typeof import("./routineNavigation").useRoutineNavigation;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  ({ collectOutgoing } = await import("@/components/agentchat/useOutgoingMessages"));
+  ({ AgentConversationsBar } = await import("./AgentConversations"));
+  ({ useRoutineNavigation } = await import("./routineNavigation"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
+
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); useRoutineNavigation.getState().close(); });
 
 function sent(seq: number, fromSession?: string): SocietyEnvelope {

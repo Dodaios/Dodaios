@@ -1,37 +1,52 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AgentRuntimesResponse } from "@/lib/agentRuntimesApi";
 import type { ProviderOption } from "@/store/agentChat";
-import { CreateAgentDialogHost } from "./CreateAgentDialog";
-import { isCreateCancelled, useCreateAgentDialog } from "./createAgentStore";
 import { MODEL_ACCESS_KEY } from "@/lib/modelAccess";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
-vi.mock("../companion/CompanionEditor", () => ({
-  CompanionEditor: ({ value }: { value: { shape: string } }) => <div data-testid="companion-editor">{value.shape}</div>,
-}));
-const { createAgent, ensureRuntime, runtimes, menu } = vi.hoisted(() => ({
-  createAgent: vi.fn(),
-  ensureRuntime: vi.fn(),
-  runtimes: { value: null as unknown },
-  menu: { options: [] as unknown[], live: {} as Record<string, unknown[]> },
-}));
-vi.mock("../data", async () => {
-  class AgentNameTaken extends Error {}
-  class RuntimeProviderUnsupported extends Error {}
-  return { AgentNameTaken, RuntimeProviderUnsupported, useCreateSocietyAgent: () => createAgent };
+const createAgent = vi.fn();
+const ensureRuntime = vi.fn();
+const runtimes = { value: null as unknown };
+const menu = { options: [] as unknown[], live: {} as Record<string, unknown[]> };
+
+let CreateAgentDialogHost: typeof import("./CreateAgentDialog").CreateAgentDialogHost;
+let isCreateCancelled: typeof import("./createAgentStore").isCreateCancelled;
+let useCreateAgentDialog: typeof import("./createAgentStore").useCreateAgentDialog;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  vi.doMock("../companion/CompanionEditor", () => ({
+    CompanionEditor: ({ value }: { value: { shape: string } }) => <div data-testid="companion-editor">{value.shape}</div>,
+  }));
+  vi.doMock("../data", async () => {
+    class AgentNameTaken extends Error {}
+    class RuntimeProviderUnsupported extends Error {}
+    return { AgentNameTaken, RuntimeProviderUnsupported, useCreateSocietyAgent: () => createAgent };
+  });
+  vi.doMock("../chat/useModelMenuData", () => ({
+    useModelMenuData: () => ({
+      options: menu.options, providers: [], live: menu.live,
+      loading: false, refreshing: false, failed: false, refresh: () => Promise.resolve(),
+    }),
+  }));
+  vi.doMock("@/lib/agentRuntimesApi", () => ({
+    fetchAgentRuntimes: () => Promise.resolve(runtimes.value),
+    ensureAgentRuntime: ensureRuntime,
+  }));
+  ({ CreateAgentDialogHost } = await import("./CreateAgentDialog"));
+  ({ isCreateCancelled, useCreateAgentDialog } = await import("./createAgentStore"));
 });
-vi.mock("../chat/useModelMenuData", () => ({
-  useModelMenuData: () => ({
-    options: menu.options, providers: [], live: menu.live,
-    loading: false, refreshing: false, failed: false, refresh: () => Promise.resolve(),
-  }),
-}));
-vi.mock("@/lib/agentRuntimesApi", () => ({
-  fetchAgentRuntimes: () => Promise.resolve(runtimes.value),
-  ensureAgentRuntime: ensureRuntime,
-}));
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("../companion/CompanionEditor");
+  vi.doUnmock("../data");
+  vi.doUnmock("../chat/useModelMenuData");
+  vi.doUnmock("@/lib/agentRuntimesApi");
+  vi.resetModules();
+});
 
 const READY: AgentRuntimesResponse = {
   runtimes: [

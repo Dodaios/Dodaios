@@ -3,21 +3,45 @@
  * what was not touched, comments stay with the words they are about, and what
  * the person did is exactly what the card's answer carries.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { getSchema, type Editor } from "@tiptap/core";
 import { Node as ProseNode } from "@tiptap/pm/model";
 
 import { docExtensions } from "@/components/nodes/editors/docs/extensions";
 import { DocMarkdown } from "@/components/nodes/editors/docs/markdown/document";
-import PlanReviewDialog from "./PlanReviewDialog";
-import { PlanDraftMarks, PlanReviewButton } from "./PlanReviewButton";
-import { findQuote, inReadingOrder, planText, quoteBetween, rangesOf } from "./planComments";
-import { EMPTY_DRAFT, PLAN_DRAFTS_KEY, loadPlanDrafts, planAnswer, planDraftOf, reviewOf, usePlanDrafts } from "./planDraft";
 
-vi.mock("@/i18n", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/i18n")>();
-  return { ...actual, useT: () => (key: string) => key, useUiLanguage: () => "en" };
+let PlanReviewDialog: typeof import("./PlanReviewDialog").default;
+let PlanDraftMarks: typeof import("./PlanReviewButton").PlanDraftMarks;
+let PlanReviewButton: typeof import("./PlanReviewButton").PlanReviewButton;
+let findQuote: typeof import("./planComments").findQuote;
+let inReadingOrder: typeof import("./planComments").inReadingOrder;
+let planText: typeof import("./planComments").planText;
+let quoteBetween: typeof import("./planComments").quoteBetween;
+let rangesOf: typeof import("./planComments").rangesOf;
+let EMPTY_DRAFT: typeof import("./planDraft").EMPTY_DRAFT;
+let PLAN_DRAFTS_KEY: typeof import("./planDraft").PLAN_DRAFTS_KEY;
+let loadPlanDrafts: typeof import("./planDraft").loadPlanDrafts;
+let planAnswer: typeof import("./planDraft").planAnswer;
+let planDraftOf: typeof import("./planDraft").planDraftOf;
+let reviewOf: typeof import("./planDraft").reviewOf;
+let usePlanDrafts: typeof import("./planDraft").usePlanDrafts;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", async () => {
+    const actual = await vi.importActual<typeof import("@/i18n")>("@/i18n");
+    return { ...actual, useT: () => (key: string) => key, useUiLanguage: () => "en" };
+  });
+  PlanReviewDialog = (await import("./PlanReviewDialog")).default;
+  ({ PlanDraftMarks, PlanReviewButton } = await import("./PlanReviewButton"));
+  ({ findQuote, inReadingOrder, planText, quoteBetween, rangesOf } = await import("./planComments"));
+  ({ EMPTY_DRAFT, PLAN_DRAFTS_KEY, loadPlanDrafts, planAnswer, planDraftOf, reviewOf, usePlanDrafts } = await import("./planDraft"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
 });
 
 // jsdom lays nothing out; ProseMirror asks for rectangles when it scrolls the caret into view.

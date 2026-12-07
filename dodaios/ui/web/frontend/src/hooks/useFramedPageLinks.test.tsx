@@ -1,11 +1,24 @@
 import { cleanup, render } from "@testing-library/react";
 import { useRef } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 const openExternalUrl = vi.fn();
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: (url: string) => openExternalUrl(url) }));
 
-import { FRAMED_LINK_MESSAGE, clickBacked, framedLinkTarget, useFramedPageLinks } from "./useFramedPageLinks";
+let FRAMED_LINK_MESSAGE: typeof import("./useFramedPageLinks").FRAMED_LINK_MESSAGE;
+let clickBacked: typeof import("./useFramedPageLinks").clickBacked;
+let framedLinkTarget: typeof import("./useFramedPageLinks").framedLinkTarget;
+let useFramedPageLinks: typeof import("./useFramedPageLinks").useFramedPageLinks;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/openExternal", () => ({ openExternalUrl: (url: string) => openExternalUrl(url) }));
+  ({ FRAMED_LINK_MESSAGE, clickBacked, framedLinkTarget, useFramedPageLinks } = await import("./useFramedPageLinks"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 function Framed() {
   const frame = useRef<HTMLIFrameElement>(null);

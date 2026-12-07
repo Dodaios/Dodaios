@@ -1,12 +1,27 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
-import { MeetingChat } from "./MeetingChat";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { SocietyAgent } from "../data";
 
-// Every agent wears a pet; these tests count their own requests, so the pets answer stays out of fetch.
-vi.mock("@/hooks/usePets", async (original) => ({ ...(await original<typeof import("@/hooks/usePets")>()), usePetById: () => null }));
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+let MeetingChat: typeof import("./MeetingChat").MeetingChat;
+
+beforeAll(async () => {
+  vi.resetModules();
+  // Every agent wears a pet; these tests count their own requests, so the pets answer stays out of fetch.
+  vi.doMock("@/hooks/usePets", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/usePets")>("@/hooks/usePets");
+    return { ...actual, usePetById: () => null };
+  });
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  ({ MeetingChat } = await import("./MeetingChat"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/usePets");
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
+
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const group = { group_id: "team", name: "Team", members: ["jarvis", "scout"], created_ms: 1, updated_ms: 1 };

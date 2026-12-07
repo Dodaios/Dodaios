@@ -1,10 +1,21 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { NoticeItem } from "@/components/agentchat/reduce";
-import { TeamReportNotice } from "./TeamReportNotice";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/components/agentchat/ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => <p>{text}</p> }));
+let TeamReportNotice: typeof import("./TeamReportNotice").TeamReportNotice;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  vi.doMock("@/components/agentchat/ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => <p>{text}</p> }));
+  ({ TeamReportNotice } = await import("./TeamReportNotice"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/components/agentchat/ChatMarkdown");
+  vi.resetModules();
+});
 
 afterEach(cleanup);
 

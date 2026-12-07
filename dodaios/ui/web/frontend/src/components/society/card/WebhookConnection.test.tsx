@@ -1,6 +1,17 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vitest";
-import { WebhookConnection } from "./WebhookConnection";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+
+let WebhookConnection: typeof import("./WebhookConnection").WebhookConnection;
+
+beforeAll(async () => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+  ({ WebhookConnection } = await import("./WebhookConnection"));
+});
+
+afterAll(() => {
+  vi.resetModules();
+});
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 

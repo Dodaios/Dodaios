@@ -1,10 +1,24 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { MemoryChanges, MemoryMarkdown, readableMemory } from "./MemoryDocument";
-import { MemoryUpdateNotice } from "./MemoryUpdateNotice";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { NoticeItem } from "@/components/agentchat/reduce";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+let MemoryChanges: typeof import("./MemoryDocument").MemoryChanges;
+let MemoryMarkdown: typeof import("./MemoryDocument").MemoryMarkdown;
+let readableMemory: typeof import("./MemoryDocument").readableMemory;
+let MemoryUpdateNotice: typeof import("./MemoryUpdateNotice").MemoryUpdateNotice;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  ({ MemoryChanges, MemoryMarkdown, readableMemory } = await import("./MemoryDocument"));
+  ({ MemoryUpdateNotice } = await import("./MemoryUpdateNotice"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
+
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const page = (text: string, revision: number) => `---\ntype: society\ntitle: Memory\n---\n\n<!-- memory-entry: {"id":"entry-1","revision":${revision}} -->\n${text}\n`;
 

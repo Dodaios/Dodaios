@@ -1,8 +1,18 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vitest";
-import { RuntimeBadge } from "./RuntimeBadge";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => (key === "society.runtime.runs_on" ? "Runs on {0}" : key) }));
+let RuntimeBadge: typeof import("./RuntimeBadge").RuntimeBadge;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => (key === "society.runtime.runs_on" ? "Runs on {0}" : key) }));
+  ({ RuntimeBadge } = await import("./RuntimeBadge"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 afterEach(cleanup);
 

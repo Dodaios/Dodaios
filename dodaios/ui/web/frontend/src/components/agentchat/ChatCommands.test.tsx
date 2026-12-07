@@ -1,16 +1,38 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { useRef, useState } from "react";
-import { CHAT_COMMAND_NAMES, isStopWord, parseChatCommand, type ChatControlState } from "@/lib/chatControlApi";
-import { createAgentChatStore } from "@/store/agentChat";
-import { EMPTY_TIMELINE, reduceEvent } from "./reduce";
-import { AgentChatStoreProvider } from "./AgentChatStoreContext";
-import { ChatCommandPanel, useChatCommands } from "./ChatCommands";
-import { useTranscriptViewStore } from "../society/chat/useTranscriptView";
+import type { ChatControlState } from "@/lib/chatControlApi";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
-vi.mock("../society/card/AgentRoutinesList", () => ({ AgentRoutinesList: ({ agentId }: { agentId: string }) => <div>Routines: {agentId}</div> }));
-const store = createAgentChatStore("society");
+let CHAT_COMMAND_NAMES: typeof import("@/lib/chatControlApi").CHAT_COMMAND_NAMES;
+let isStopWord: typeof import("@/lib/chatControlApi").isStopWord;
+let parseChatCommand: typeof import("@/lib/chatControlApi").parseChatCommand;
+let createAgentChatStore: typeof import("@/store/agentChat").createAgentChatStore;
+let EMPTY_TIMELINE: typeof import("./reduce").EMPTY_TIMELINE;
+let reduceEvent: typeof import("./reduce").reduceEvent;
+let AgentChatStoreProvider: typeof import("./AgentChatStoreContext").AgentChatStoreProvider;
+let ChatCommandPanel: typeof import("./ChatCommands").ChatCommandPanel;
+let useChatCommands: typeof import("./ChatCommands").useChatCommands;
+let useTranscriptViewStore: typeof import("../society/chat/useTranscriptView").useTranscriptViewStore;
+let store: ReturnType<typeof import("@/store/agentChat").createAgentChatStore>;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  vi.doMock("../society/card/AgentRoutinesList", () => ({ AgentRoutinesList: ({ agentId }: { agentId: string }) => <div>Routines: {agentId}</div> }));
+  ({ CHAT_COMMAND_NAMES, isStopWord, parseChatCommand } = await import("@/lib/chatControlApi"));
+  ({ createAgentChatStore } = await import("@/store/agentChat"));
+  ({ EMPTY_TIMELINE, reduceEvent } = await import("./reduce"));
+  ({ AgentChatStoreProvider } = await import("./AgentChatStoreContext"));
+  ({ ChatCommandPanel, useChatCommands } = await import("./ChatCommands"));
+  ({ useTranscriptViewStore } = await import("../society/chat/useTranscriptView"));
+  store = createAgentChatStore("society");
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("../society/card/AgentRoutinesList");
+  vi.resetModules();
+});
 const state: ChatControlState = { session_id: "society:test", mode: "build", permission_mode: "ask",
   previous_permission: "ask", output_language: "en", last_request: "Check tickets", last_status: "done", plan: "", goal: null, revision: 1 };
 const model = vi.fn();

@@ -1,5 +1,7 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+afterEach(cleanup);
 
 import { ComposerBrainPicker } from "@/components/agentchat/ComposerBrainPicker";
 import { matchPreviews } from "@/components/agentchat/useChatAttachments";
@@ -179,9 +181,9 @@ describe("matchPreviews", () => {
 
   beforeEach(() => {
     let n = 0;
-    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => `blob:${++n}` }));
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:${++n}`);
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => vi.restoreAllMocks());
 
   it("pairs by name, and a lone image on both sides by being alone", () => {
     const shot = new File(["x"], "shot.png", { type: "image/png" });

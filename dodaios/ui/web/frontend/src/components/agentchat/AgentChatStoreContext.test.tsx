@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   AgentChatStoreProvider,
@@ -20,6 +20,7 @@ function Probe() {
 }
 
 describe("the agent-chat store context", () => {
+  afterEach(cleanup);
   it("reads the front page's store without a provider", () => {
     useAgentChatStore.setState({ activeSessionId: "front-1" });
     useAgentSessionStore.setState({ activeSessionId: "ide-1" });

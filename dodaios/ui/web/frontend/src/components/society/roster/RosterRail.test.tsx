@@ -1,15 +1,32 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { SocietyAgent } from "@/components/society/data";
-import { useRetireStore } from "@/components/society/world/retireStore";
-import { useEventStore } from "@/store/events";
-import { RosterRail, type RosterRailProps } from "./RosterRail";
+import type { RosterRailProps } from "./RosterRail";
 
-// Every agent wears a pet; these tests count their own requests, so the pets answer stays out of fetch.
-vi.mock("@/hooks/usePets", async (original) => ({ ...(await original<typeof import("@/hooks/usePets")>()), usePetById: () => null }));
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useUiLanguage: () => "en" }));
+let useRetireStore: typeof import("@/components/society/world/retireStore").useRetireStore;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let RosterRail: typeof import("./RosterRail").RosterRail;
+
+beforeAll(async () => {
+  vi.resetModules();
+  // Every agent wears a pet; these tests count their own requests, so the pets answer stays out of fetch.
+  vi.doMock("@/hooks/usePets", async () => {
+    const actual = await vi.importActual<typeof import("@/hooks/usePets")>("@/hooks/usePets");
+    return { ...actual, usePetById: () => null };
+  });
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useUiLanguage: () => "en" }));
+  ({ useRetireStore } = await import("@/components/society/world/retireStore"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ RosterRail } = await import("./RosterRail"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/usePets");
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 afterEach(() => {
   useRetireStore.getState().cutShort();

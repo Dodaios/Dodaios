@@ -1,22 +1,35 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
-import { AgentRoutineDetail, routineRuns } from "./AgentRoutineDetail";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { LiveRoutine } from "../cardData";
 import type { TaskDetail, TaskStep } from "@/lib/tasksApi";
 import en from "@/i18n/locales/society/en.json";
-import { RoutineChatHost } from "../chat/RoutineChatHost";
-import { useRoutineNavigation } from "../chat/routineNavigation";
 
-// Transcript rendering is covered separately; this suite exercises lazy lifecycle.
-vi.mock("@/components/agentchat/AgentTimeline", () => ({ AgentTimeline: () => null }));
+let AgentRoutineDetail: typeof import("./AgentRoutineDetail").AgentRoutineDetail;
+let routineRuns: typeof import("./AgentRoutineDetail").routineRuns;
+let RoutineChatHost: typeof import("../chat/RoutineChatHost").RoutineChatHost;
+let useRoutineNavigation: typeof import("../chat/routineNavigation").useRoutineNavigation;
 
-vi.mock("@/i18n", () => ({
-  useLocaleChunk: () => {},
-  useUiLanguage: () => "en",
-  useI18nStore: { getState: () => ({ ui: "en" }) },
-  useT: () => (key: string) => key.split(".").reduce<unknown>((value, part) => (value as Record<string, unknown>)?.[part], en) ?? key,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  // Transcript rendering is covered separately; this suite exercises lazy lifecycle.
+  vi.doMock("@/components/agentchat/AgentTimeline", () => ({ AgentTimeline: () => null }));
+  vi.doMock("@/i18n", () => ({
+    useLocaleChunk: () => {},
+    useUiLanguage: () => "en",
+    useI18nStore: { getState: () => ({ ui: "en" }) },
+    useT: () => (key: string) => key.split(".").reduce<unknown>((value, part) => (value as Record<string, unknown>)?.[part], en) ?? key,
+  }));
+  ({ AgentRoutineDetail, routineRuns } = await import("./AgentRoutineDetail"));
+  ({ RoutineChatHost } = await import("../chat/RoutineChatHost"));
+  ({ useRoutineNavigation } = await import("../chat/routineNavigation"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/components/agentchat/AgentTimeline");
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 afterEach(() => { cleanup(); useRoutineNavigation.getState().close(); vi.unstubAllGlobals(); });
 

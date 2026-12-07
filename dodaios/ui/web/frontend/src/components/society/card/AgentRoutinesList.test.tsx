@@ -4,12 +4,23 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { AgentRoutinesList } from "@/components/society/card/AgentRoutinesList";
-import { notifyRoutineChanged } from "@/components/society/cardData";
+let AgentRoutinesList: typeof import("@/components/society/card/AgentRoutinesList").AgentRoutinesList;
+let notifyRoutineChanged: typeof import("@/components/society/cardData").notifyRoutineChanged;
 
-vi.mock("./AgentRoutineDetail", () => ({ AgentRoutineDetail: () => <div data-testid="routine-opened" /> }));
+beforeAll(async () => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+  vi.doMock("./AgentRoutineDetail", () => ({ AgentRoutineDetail: () => <div data-testid="routine-opened" /> }));
+  ({ AgentRoutinesList } = await import("@/components/society/card/AgentRoutinesList"));
+  ({ notifyRoutineChanged } = await import("@/components/society/cardData"));
+});
+
+afterAll(() => {
+  vi.doUnmock("./AgentRoutineDetail");
+  vi.resetModules();
+});
 
 function mount(agentId = "mailbox") {
   const client = new QueryClient({

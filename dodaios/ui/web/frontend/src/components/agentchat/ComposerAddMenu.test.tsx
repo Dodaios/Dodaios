@@ -1,18 +1,32 @@
 import { useRef, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { ComposerAddMenu } from "./ComposerAddMenu";
-import { ToolChoiceChips } from "./ToolChoiceChips";
-import { readToolChoices, type ToolChoice } from "./toolChoices";
-import { sendAgentChatMessage } from "@/lib/agentChatApi";
+import type { ToolChoice } from "./toolChoices";
 import gmailLogo from "@/assets/brands/gmail.svg?url";
 
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => key,
-  useLocaleChunk: () => true,
-  isLocaleChunkLoaded: () => false,
-  translate: (key: string) => key,
-}));
+let ComposerAddMenu: typeof import("./ComposerAddMenu").ComposerAddMenu;
+let ToolChoiceChips: typeof import("./ToolChoiceChips").ToolChoiceChips;
+let readToolChoices: typeof import("./toolChoices").readToolChoices;
+let sendAgentChatMessage: typeof import("@/lib/agentChatApi").sendAgentChatMessage;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => key,
+    useLocaleChunk: () => true,
+    isLocaleChunkLoaded: () => false,
+    translate: (key: string) => key,
+  }));
+  ({ ComposerAddMenu } = await import("./ComposerAddMenu"));
+  ({ ToolChoiceChips } = await import("./ToolChoiceChips"));
+  ({ readToolChoices } = await import("./toolChoices"));
+  ({ sendAgentChatMessage } = await import("@/lib/agentChatApi"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const gmail: ToolChoice = {
   id: "plugin:gmail",

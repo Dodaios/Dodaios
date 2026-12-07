@@ -1,17 +1,31 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-import * as api from "@/lib/appshotApi";
-import { useEventStore } from "@/store/events";
-import { useAppshotClaim } from "./useAppshotClaim";
+import type * as apiTypes from "@/lib/appshotApi";
 
-const language = vi.hoisted(() => ({ locale: "en", name: "Assistant" }));
-vi.mock("@/i18n", () => ({ useT: () => {
-  const { locale, name } = language;
-  return (key: string) => `${locale}:${name}:${key}`;
-} }));
+const language = { locale: "en", name: "Assistant" };
 
-const shot: api.AppshotMeta = { id: "shot", width: 10, height: 10, label: "Screen", app_name: "Editor",
+let api: typeof apiTypes;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useAppshotClaim: typeof import("./useAppshotClaim").useAppshotClaim;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => {
+    const { locale, name } = language;
+    return (key: string) => `${locale}:${name}:${key}`;
+  } }));
+  api = await import("@/lib/appshotApi");
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useAppshotClaim } = await import("./useAppshotClaim"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
+
+const shot: apiTypes.AppshotMeta = { id: "shot", width: 10, height: 10, label: "Screen", app_name: "Editor",
   trigger: "shortcut", taken_at: 1, delivered_to: "message" };
 const file = new File(["image"], "shot.png", { type: "image/png" });
 const toast = vi.fn();
@@ -28,7 +42,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it("callback, locale and name rerenders do not re-fetch but delivery uses their latest values", async () => {
-  const pending = deferred<{ appshot: api.AppshotMeta | null }>();
+  const pending = deferred<{ appshot: apiTypes.AppshotMeta | null }>();
   const read = vi.spyOn(api, "fetchPendingAppshot").mockReturnValue(pending.promise);
   const claim = vi.spyOn(api, "claimPendingAppshot").mockResolvedValue(file);
   const first = vi.fn(); const latest = vi.fn();
@@ -47,7 +61,7 @@ it("callback, locale and name rerenders do not re-fetch but delivery uses their 
 });
 
 it("a chat switch during a pending GET re-reads serially and claims once for the active recipient", async () => {
-  const pending = deferred<{ appshot: api.AppshotMeta | null }>();
+  const pending = deferred<{ appshot: apiTypes.AppshotMeta | null }>();
   const read = vi.spyOn(api, "fetchPendingAppshot").mockReturnValueOnce(pending.promise)
     .mockResolvedValue({ appshot: shot });
   const claim = vi.spyOn(api, "claimPendingAppshot").mockResolvedValue(file);
@@ -65,7 +79,7 @@ it("a chat switch during a pending GET re-reads serially and claims once for the
 });
 
 it("does not consume a pending picture after this recipient is disabled", async () => {
-  const pending = deferred<{ appshot: api.AppshotMeta | null }>();
+  const pending = deferred<{ appshot: apiTypes.AppshotMeta | null }>();
   vi.spyOn(api, "fetchPendingAppshot").mockReturnValue(pending.promise);
   const claim = vi.spyOn(api, "claimPendingAppshot").mockResolvedValue(file);
   const attach = vi.fn();
@@ -77,7 +91,7 @@ it("does not consume a pending picture after this recipient is disabled", async 
 });
 
 it("leaves an unclaimed image on the backend if the composer unmounts during discovery", async () => {
-  const pending = deferred<{ appshot: api.AppshotMeta | null }>();
+  const pending = deferred<{ appshot: apiTypes.AppshotMeta | null }>();
   vi.spyOn(api, "fetchPendingAppshot").mockReturnValue(pending.promise);
   const claim = vi.spyOn(api, "claimPendingAppshot").mockResolvedValue(file);
   const view = renderHook(() => useAppshotClaim(vi.fn(), true, "chat-a"));

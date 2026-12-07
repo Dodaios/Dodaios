@@ -1,5 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+afterEach(cleanup);
+beforeAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
+afterAll(() => {
+  vi.resetModules();
+});
 
 import { AgentComposer } from "@/components/agentchat/AgentComposer";
 import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";

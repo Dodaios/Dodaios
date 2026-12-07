@@ -1,16 +1,25 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import en from "@/i18n/locales/society/en.json";
 
-vi.mock("@/i18n", () => ({
-  useLocaleChunk: () => true,
-  useUiLanguage: () => "en",
-  useI18nStore: { getState: () => ({ ui: "en" }) },
-  useT: () => (key: string) => key.split(".").reduce<unknown>((value, part) => (value as Record<string, unknown>)?.[part], en) as string ?? key,
-}));
+let TriggerBuilder: typeof import("../TriggerBuilder").TriggerBuilder;
 
-import { TriggerBuilder } from "../TriggerBuilder";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useLocaleChunk: () => true,
+    useUiLanguage: () => "en",
+    useI18nStore: { getState: () => ({ ui: "en" }) },
+    useT: () => (key: string) => key.split(".").reduce<unknown>((value, part) => (value as Record<string, unknown>)?.[part], en) as string ?? key,
+  }));
+  ({ TriggerBuilder } = await import("../TriggerBuilder"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 afterEach(cleanup);
 

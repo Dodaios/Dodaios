@@ -1,7 +1,20 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import { ChatMarkdown } from "./ChatMarkdown";
-import { parseToolResult } from "./ToolResultCard";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+let ChatMarkdown: typeof import("./ChatMarkdown").ChatMarkdown;
+let parseToolResult: typeof import("./ToolResultCard").parseToolResult;
+
+beforeAll(async () => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/components/agentchat/ChatMarkdown");
+  vi.resetModules();
+  ({ ChatMarkdown } = await import("./ChatMarkdown"));
+  ({ parseToolResult } = await import("./ToolResultCard"));
+});
+
+afterAll(() => {
+  vi.resetModules();
+});
 
 afterEach(cleanup);
 

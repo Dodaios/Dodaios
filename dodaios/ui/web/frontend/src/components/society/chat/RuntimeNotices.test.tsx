@@ -1,13 +1,24 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
 import type { NoticeItem } from "@/components/agentchat/reduce";
-import { NoticeLine } from "./AgentChatPanel";
 
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => (key === "society.chat.seat_switched_line" ? "{0} -> {1}" : key),
-  fill: (text: string) => text,
-}));
+let NoticeLine: typeof import("./AgentChatPanel").NoticeLine;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => (key === "society.chat.seat_switched_line" ? "{0} -> {1}" : key),
+    fill: (text: string) => text,
+  }));
+  ({ NoticeLine } = await import("./AgentChatPanel"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
+
 afterEach(cleanup);
 
 function notice(kind: string, data: Record<string, unknown>, text = "English from the runtime"): NoticeItem {

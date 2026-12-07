@@ -1,11 +1,29 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatMarkdown, mediaKind, normalizeMediaMarkup, safeMediaUrl } from "./ChatMarkdown";
-import { isRemoteMedia, PictureDisplayContext } from "./MediaPreview";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 // The diagram library needs a real layout engine; what it is asked to draw is checked here.
-const renderMermaid = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/mermaidRender", () => ({ renderMermaid }));
+const renderMermaid = vi.fn();
+
+let ChatMarkdown: typeof import("./ChatMarkdown").ChatMarkdown;
+let mediaKind: typeof import("./ChatMarkdown").mediaKind;
+let normalizeMediaMarkup: typeof import("./ChatMarkdown").normalizeMediaMarkup;
+let safeMediaUrl: typeof import("./ChatMarkdown").safeMediaUrl;
+let isRemoteMedia: typeof import("./MediaPreview").isRemoteMedia;
+let PictureDisplayContext: typeof import("./MediaPreview").PictureDisplayContext;
+
+beforeAll(async () => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/components/agentchat/ChatMarkdown");
+  vi.resetModules();
+  vi.doMock("@/lib/mermaidRender", () => ({ renderMermaid }));
+  ({ ChatMarkdown, mediaKind, normalizeMediaMarkup, safeMediaUrl } = await import("./ChatMarkdown"));
+  ({ isRemoteMedia, PictureDisplayContext } = await import("./MediaPreview"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/mermaidRender");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();

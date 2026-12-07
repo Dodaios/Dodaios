@@ -5,27 +5,45 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ReactNode } from "react";
 import en from "@/i18n/locales/society/en.json";
 import type { TaskStep } from "@/lib/tasksApi";
+import type { LiveRoutine } from "../../cardData";
+import type { RoutineRunRow } from "./routinesApi";
 
 const seed = vi.fn(async (_agent: unknown, _text: string) => {});
-vi.mock("./editThroughChat", () => ({ seedAgentComposer: (agent: unknown, text: string) => seed(agent, text) }));
-vi.mock("@/components/agentchat/AgentTimeline", () => ({ AgentTimeline: () => null }));
-vi.mock("@/i18n", () => ({
-  useLocaleChunk: () => true,
-  useUiLanguage: () => "en",
-  useI18nStore: { getState: () => ({ ui: "en" }) },
-  useT: () => (key: string) => key.split(".").reduce<unknown>((value, part) => (value as Record<string, unknown>)?.[part], en) as string ?? key,
-}));
 
-import { AgentRoutinesList } from "../AgentRoutinesList";
-import { AgentRoutineDetail } from "../AgentRoutineDetail";
-import { WebhookConnection } from "../WebhookConnection";
-import { mergeRunDetails, routineRuns } from "./runs";
-import { resetSeenThrottle, type RoutineRunRow } from "./routinesApi";
-import type { LiveRoutine } from "../../cardData";
+let AgentRoutinesList: typeof import("../AgentRoutinesList").AgentRoutinesList;
+let AgentRoutineDetail: typeof import("../AgentRoutineDetail").AgentRoutineDetail;
+let WebhookConnection: typeof import("../WebhookConnection").WebhookConnection;
+let mergeRunDetails: typeof import("./runs").mergeRunDetails;
+let routineRuns: typeof import("./runs").routineRuns;
+let resetSeenThrottle: typeof import("./routinesApi").resetSeenThrottle;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("./editThroughChat", () => ({ seedAgentComposer: (agent: unknown, text: string) => seed(agent, text) }));
+  vi.doMock("@/components/agentchat/AgentTimeline", () => ({ AgentTimeline: () => null }));
+  vi.doMock("@/i18n", () => ({
+    useLocaleChunk: () => true,
+    useUiLanguage: () => "en",
+    useI18nStore: { getState: () => ({ ui: "en" }) },
+    useT: () => (key: string) => key.split(".").reduce<unknown>((value, part) => (value as Record<string, unknown>)?.[part], en) as string ?? key,
+  }));
+  ({ AgentRoutinesList } = await import("../AgentRoutinesList"));
+  ({ AgentRoutineDetail } = await import("../AgentRoutineDetail"));
+  ({ WebhookConnection } = await import("../WebhookConnection"));
+  ({ mergeRunDetails, routineRuns } = await import("./runs"));
+  ({ resetSeenThrottle } = await import("./routinesApi"));
+});
+
+afterAll(() => {
+  vi.doUnmock("./editThroughChat");
+  vi.doUnmock("@/components/agentchat/AgentTimeline");
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body }) as Response;
 

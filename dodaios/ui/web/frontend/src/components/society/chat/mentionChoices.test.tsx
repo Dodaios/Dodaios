@@ -1,12 +1,85 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useAgentChatStore } from "@/store/agentChat";
-import { composerDraftsFor } from "@/components/agentchat/composerDrafts";
-import { Composer, UserBubble } from "./AgentChatPanel";
-import { mentionChoice, pinnedMessageChoices, withoutChoiceTokens } from "./mentionChoices";
-import { buildMentionCatalog, mentionsInText } from "./mentionItems";
-import { choiceLookup, choiceToken } from "@/components/agentchat/composerChips";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { SocietyAgent } from "../data";
+
+let useAgentChatStore: typeof import("@/store/agentChat").useAgentChatStore;
+let composerDraftsFor: typeof import("@/components/agentchat/composerDrafts").composerDraftsFor;
+let Composer: typeof import("./AgentChatPanel").Composer;
+let UserBubble: typeof import("./AgentChatPanel").UserBubble;
+let mentionChoice: typeof import("./mentionChoices").mentionChoice;
+let pinnedMessageChoices: typeof import("./mentionChoices").pinnedMessageChoices;
+let withoutChoiceTokens: typeof import("./mentionChoices").withoutChoiceTokens;
+let buildMentionCatalog: typeof import("./mentionItems").buildMentionCatalog;
+let mentionsInText: typeof import("./mentionItems").mentionsInText;
+let choiceLookup: typeof import("@/components/agentchat/composerChips").choiceLookup;
+let choiceToken: typeof import("@/components/agentchat/composerChips").choiceToken;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", async () => {
+    const { default: en } = await import("@/i18n/locales/en.json");
+    return { useT: () => (key: string) => key === "society.chat.delegate_line" ? en.society.chat.delegate_line : key };
+  });
+  // Model controls have their own suite; this exercises selection and pin delivery.
+  vi.doMock("./AgentModelPicker", () => ({ AgentModelPicker: () => null }));
+  vi.doMock("../data", async () => {
+    const actual = await vi.importActual<typeof import("../data")>("../data");
+    return {
+      ...actual,
+      useSocietyCapabilities: () => ({
+        isLoading: false,
+        data: [
+          {
+            id: "plugin:gmail",
+            kind: "plugin",
+            label: "gmail",
+            one_liner: "Read email",
+            connected: true,
+            tool_name: "gmail",
+            risk_tier: "ask",
+          },
+        ],
+      }),
+    };
+  });
+  vi.doMock("@/components/agentchat/useComposerDictation", () => ({
+    useComposerDictation: () => ({ dictating: false, stop() {}, toggle() {} }),
+  }));
+  vi.doMock("@/components/agentchat/DictationButton", () => ({ DictationButton: () => null }));
+  vi.doMock("@/components/agentchat/useChatAttachments", async () => {
+    const actual = await vi.importActual<typeof import("@/components/agentchat/useChatAttachments")>("@/components/agentchat/useChatAttachments");
+    return {
+      ...actual,
+      useChatAttachments: () => ({
+        attachments: [],
+        analyzing: 0,
+        dragging: false,
+        dragHandlers: {},
+        clear() {},
+        take: () => ({ attachments: [], previews: {} }),
+        restore() {},
+        remove() {},
+        attachFiles() {},
+      }),
+    };
+  });
+  ({ useAgentChatStore } = await import("@/store/agentChat"));
+  ({ composerDraftsFor } = await import("@/components/agentchat/composerDrafts"));
+  ({ Composer, UserBubble } = await import("./AgentChatPanel"));
+  ({ mentionChoice, pinnedMessageChoices, withoutChoiceTokens } = await import("./mentionChoices"));
+  ({ buildMentionCatalog, mentionsInText } = await import("./mentionItems"));
+  ({ choiceLookup, choiceToken } = await import("@/components/agentchat/composerChips"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("./AgentModelPicker");
+  vi.doUnmock("../data");
+  vi.doUnmock("@/components/agentchat/useComposerDictation");
+  vi.doUnmock("@/components/agentchat/DictationButton");
+  vi.doUnmock("@/components/agentchat/useChatAttachments");
+  vi.resetModules();
+});
 
 it("preserves exact skill, server and tool tags when converting them to chips", () => {
   const caps = ["skill:my_skill", "mcp:sentry/read_issue", "mcp:sentry/list_issues"].map((id) => ({
@@ -30,47 +103,6 @@ it("does not turn a teammate tag into a plugin chip when their names collide", (
   expect(mentionsInText(choiceToken(row), catalog).agents).toEqual([]);
 });
 
-vi.mock("@/i18n", async () => {
-  const { default: en } = await import("@/i18n/locales/en.json");
-  return { useT: () => (key: string) => key === "society.chat.delegate_line" ? en.society.chat.delegate_line : key };
-});
-// Model controls have their own suite; this exercises selection and pin delivery.
-vi.mock("./AgentModelPicker", () => ({ AgentModelPicker: () => null }));
-vi.mock("../data", async (original) => ({
-  ...(await original<typeof import("../data")>()),
-  useSocietyCapabilities: () => ({
-    isLoading: false,
-    data: [
-      {
-        id: "plugin:gmail",
-        kind: "plugin",
-        label: "gmail",
-        one_liner: "Read email",
-        connected: true,
-        tool_name: "gmail",
-        risk_tier: "ask",
-      },
-    ],
-  }),
-}));
-vi.mock("@/components/agentchat/useComposerDictation", () => ({
-  useComposerDictation: () => ({ dictating: false, stop() {}, toggle() {} }),
-}));
-vi.mock("@/components/agentchat/DictationButton", () => ({ DictationButton: () => null }));
-vi.mock("@/components/agentchat/useChatAttachments", async (original) => ({
-  ...(await original<typeof import("@/components/agentchat/useChatAttachments")>()),
-  useChatAttachments: () => ({
-    attachments: [],
-    analyzing: 0,
-    dragging: false,
-    dragHandlers: {},
-    clear() {},
-    take: () => ({ attachments: [], previews: {} }),
-    restore() {},
-    remove() {},
-    attachFiles() {},
-  }),
-}));
 afterEach(cleanup);
 beforeEach(() => {
   useAgentChatStore.setState({ activeSessionId: "society:test", busy: false, lastError: null });

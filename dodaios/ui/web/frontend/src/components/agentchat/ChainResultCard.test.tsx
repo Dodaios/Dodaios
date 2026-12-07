@@ -1,14 +1,27 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
 const openExternalUrl = vi.fn(async (_url: string) => true);
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: (url: string) => openExternalUrl(url) }));
-
-import { useNodePeek } from "@/store/nodePeek";
-import { ChainResultCard, chainResultRows } from "./ChainResultCard";
 import type { NoticeItem } from "./reduce";
+
+let useNodePeek: typeof import("@/store/nodePeek").useNodePeek;
+let ChainResultCard: typeof import("./ChainResultCard").ChainResultCard;
+let chainResultRows: typeof import("./ChainResultCard").chainResultRows;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  vi.doMock("@/lib/openExternal", () => ({ openExternalUrl: (url: string) => openExternalUrl(url) }));
+  ({ useNodePeek } = await import("@/store/nodePeek"));
+  ({ ChainResultCard, chainResultRows } = await import("./ChainResultCard"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();
