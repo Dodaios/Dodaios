@@ -46,7 +46,7 @@ ORIGINS: dict[str, str] = {
     "dodaios/core/overlay_style_aliases.py": "dodaios/ui/overlay_styles.py",
     "dodaios/core/paste_chords.py": "dodaios/dictation/insert.py",
     "dodaios/core/ollama_endpoint.py": "dodaios/brain/ollama_pull.py",
-    "dodaios/core/instance.py": "dodaios/ui/desktop_log.py",
+    "dodaios/core/instance.py": "dodaios/desktop_shell/desktop_log.py",
     # The app-icon, MSIX and foreground helpers moved out of ui; the old modules re-export
     # them. A change to either half can break the callers of the other, so each is judged
     # as both.
