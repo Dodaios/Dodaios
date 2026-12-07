@@ -22,7 +22,7 @@ import httpx
 from dodaios.core import config as cfg
 from dodaios.core.protocols import BrainDelta, BrainRequest
 
-from ._openai_base import stream_complete
+from ._openai_base import openai_timeout, stream_complete
 
 # NVIDIA NIM's OpenAI-compatible endpoint. Only the ``nvapi-`` key from
 # build.nvidia.com works here (NOT the legacy NGC key). Passed as the vendor
@@ -76,7 +76,7 @@ class NvidiaBrain:
             self._client = AsyncOpenAI(
                 api_key=ep.credential,
                 base_url=ep.base_url,
-                timeout=CLIENT_TIMEOUT,
+                timeout=openai_timeout(CLIENT_TIMEOUT),
             )
         return self._client
 

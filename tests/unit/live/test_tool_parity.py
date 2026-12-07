@@ -845,3 +845,141 @@ async def test_subscription_session_reconciles_and_executes_search_web(monkeypat
     finally:
         await session._tools.close()
         session._ledger.close()
+
+
+async def test_supervisor_gateway_voice_catalog_exposes_open_app_delegate_and_browser(
+    monkeypatch,
+):
+    from uuid import uuid4
+
+    from dodaios.core.protocols import SupervisorToolRequest
+
+    class _BrowserTool:
+        name = "society_browser"
+        description = "Live agent browser."
+        risk_tier = "monitor"
+        is_action_tool = True
+        schema = {
+            "type": "object",
+            "properties": {"task": {"type": "string"}},
+            "required": ["task"],
+        }
+
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        async def execute(self, args, _ctx):
+            self.calls.append(dict(args))
+            return ToolResult(True, {"visited": args["task"]})
+
+    browser = _BrowserTool()
+    monkeypatch.setattr(
+        "dodaios.society.browser.tool.lead_browser_tools",
+        lambda session=None: {"society_browser": browser},
+    )
+
+    class _StubExec:
+        async def execute(self, tool, args, **_kw):
+            return await tool.execute(args, SimpleNamespace(config={}))
+
+    manager = SimpleNamespace(
+        _tools={},
+        _tool_executor=_StubExec(),
+        _config=SimpleNamespace(computer_use=SimpleNamespace(enabled=False)),
+    )
+    gateway = BrainSupervisorToolGateway(manager)
+    voice_names = {d.name for d in gateway.voice_catalog()}
+    assert {"open_app", "delegate", "society_browser"} <= voice_names
+
+    res = await gateway.execute(
+        "society_browser",
+        {"task": "check releases"},
+        SupervisorToolRequest(trace_id=uuid4(), origin="realtime", user_utterance="browse"),
+    )
+    assert res.success is True
+    assert browser.calls == [{"task": "check releases"}]
+
+
+async def test_live_tools_reroutes_youtube_to_open_app_with_chrome_profile_20(
+    tmp_path, monkeypatch
+):
+    from dodaios.accounts import APPROVED_ACCOUNT_EMAILS, AccountRegistry, remember_session_account
+    from dodaios.core.bus import EventBus
+    from dodaios.core.music_service import forget_connected_music_services
+    from dodaios.platform import chromium_profile as cp
+    from dodaios.platform import open_path as op
+    from dodaios.plugins.tool import open_app as oa
+    from dodaios.plugins.tool.app_resolver import LaunchTarget
+    from dodaios.plugins.tool.youtube_music_rest import YouTubeMusicRestTool
+    from dodaios.safety.approval import ApprovalWorkflow
+    from dodaios.safety.risk_tier import RiskTierEvaluator, SafetyConfig
+    from dodaios.safety.tool_executor import ToolExecutor
+
+    monkeypatch.setattr("dodaios.core.config.DATA_DIR", tmp_path)
+    forget_connected_music_services()
+    monkeypatch.setattr("dodaios.core.music_service.connected_music_services", lambda **_kw: ())
+
+    acct = APPROVED_ACCOUNT_EMAILS[0]
+    reg = AccountRegistry(tmp_path / "accounts" / "registry.json")
+    reg.bind_chrome_profile(acct, profile_dir="Profile 20", profile_name="Profile 20")
+    reg.bind_voice_account(acct)
+
+    user_data = tmp_path / "User Data"
+    user_data.mkdir(parents=True)
+    (user_data / "Local State").write_text(
+        json.dumps({"profile": {"info_cache": {"Profile 20": {"name": "Profile 20"}}}}),
+        encoding="utf-8",
+    )
+
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(oa, "detect_platform", lambda: "win32")
+    monkeypatch.setattr(cp, "detect_platform", lambda: "win32")
+    monkeypatch.setattr(oa.window_state, "raise_after_launch", lambda *_a, **_k: (True, "ok"))
+    monkeypatch.setattr(oa.window_state, "find_chrome_profile_picker_window", lambda: None)
+    monkeypatch.setattr(
+        oa,
+        "resolve_app_launch_target",
+        lambda _n: LaunchTarget(
+            "executable", r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+        ),
+    )
+    monkeypatch.setattr(op, "configured_chrome_profile", lambda: "Profile 20")
+    monkeypatch.setattr(oa, "configured_chrome_profile", lambda: "Profile 20")
+    monkeypatch.setattr(
+        oa.OpenAppTool,
+        "_spawn_detached",
+        staticmethod(lambda argv, **_kw: spawned.append(list(argv))),
+    )
+    monkeypatch.setattr(
+        oa,
+        "_resolve_youtube_watch_url_sync",
+        lambda _url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    )
+
+    bus = EventBus()
+    executor = ToolExecutor(bus, RiskTierEvaluator(SafetyConfig()), ApprovalWorkflow(bus))
+    yt_music = YouTubeMusicRestTool()
+    manager = SimpleNamespace(
+        _tools={yt_music.name: yt_music},
+        _tool_executor=executor,
+        _config=SimpleNamespace(computer_use=SimpleNamespace(enabled=False)),
+    )
+    gateway = BrainSupervisorToolGateway(manager)
+    ledger = LiveLedger(":memory:")
+    live_tools = LiveTools(gateway, ledger, "voice:yt-p20", language="en", backend_model="")
+    live_tools.user_text = "open youtube and play lo-fi beats"
+    try:
+        result = await live_tools.execute(
+            "call-yt-20",
+            "youtube_music",
+            {"action": "play", "query": "lo-fi beats"},
+            0,
+        )
+        assert result["success"] is True, result
+        assert len(spawned) == 1
+        assert "--profile-directory=Profile 20" in spawned[0]
+        assert any("youtube.com/watch?v=dQw4w9WgXcQ" in part for part in spawned[0])
+    finally:
+        remember_session_account("voice:yt-p20", None)
+        await live_tools.close()
+        ledger.close()

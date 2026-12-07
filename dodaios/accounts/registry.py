@@ -18,7 +18,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from dodaios.platform.chromium_profile import discover_chrome_profiles, is_profile_dir
+from dodaios.platform.chromium_profile import (
+    discover_chrome_profiles,
+    is_profile_dir,
+    resolve_chrome_profile_directory,
+)
 
 from .models import (
     ACCOUNT_SERVICES,
@@ -854,6 +858,44 @@ def session_account_for(session_id: str) -> str | None:
         return _SESSION_ACCOUNTS.get(sid)
 
 
+def voice_account_snapshot(
+    session_id: str | None = None,
+    *,
+    registry: AccountRegistry | None = None,
+) -> dict[str, str]:
+    """Return non-secret ``account_email`` and ``chrome_profile_dir`` for voice calls."""
+    try:
+        reg = registry or AccountRegistry()
+        email: str | None = None
+        chrome_dir: str | None = None
+        sid = str(session_id or "").strip()
+        if sid:
+            candidates = (sid, sid.removeprefix("voice:")) if sid.startswith("voice:") else (sid,)
+            for cand in candidates:
+                if not cand:
+                    continue
+                chat_ctx = reg.resolve_chat_account_context(cand)
+                if chat_ctx.account_email:
+                    email = chat_ctx.account_email
+                    chrome_dir = chat_ctx.chrome_profile_dir
+                    break
+        if not email:
+            voice_ctx = reg.resolve_voice_account_context()
+            email = voice_ctx.account_email
+            chrome_dir = voice_ctx.chrome_profile_dir
+        if email and not chrome_dir:
+            chrome_dir = resolve_chrome_profile_directory(email)
+    except (OSError, ValueError, RuntimeError) as exc:
+        log.debug("voice account snapshot skipped: %s", exc)
+        return {}
+    snap: dict[str, str] = {}
+    if email:
+        snap["account_email"] = email
+    if chrome_dir:
+        snap["chrome_profile_dir"] = chrome_dir
+    return snap
+
+
 __all__ = [
     "AccountRegistry",
     "AgentAccountContext",
@@ -861,4 +903,5 @@ __all__ = [
     "VoiceAccountContext",
     "remember_session_account",
     "session_account_for",
+    "voice_account_snapshot",
 ]

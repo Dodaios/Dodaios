@@ -16,10 +16,10 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 
-from dodaios.core.protocols import ToolResult
+from dodaios.core.protocols import RiskTier, ToolResult
 
 log = logging.getLogger(__name__)
 
@@ -102,8 +102,9 @@ class FindAppActionTool:
                 name=e.id,
                 description=f"{e.title}. {e.description} {e.area} {e.path}",
                 input_schema=getattr(e, "parameters", {}),
-                risk_tier=(  # type: ignore[arg-type]
-                    "safe" if e.id in pointers else effective_tier(e, policy)
+                risk_tier=cast(
+                    RiskTier,
+                    "safe" if e.id in pointers else effective_tier(e, policy),
                 ),
             )
             for e in entries

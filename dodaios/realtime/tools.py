@@ -627,6 +627,7 @@ class RealtimeToolBridge:
         compact: bool = False,
         declaration_budget_chars: int = 0,
         interactive_approval_ref: str = "",
+        session_id: str = "",
     ) -> None:
         """``excluded_tool_names`` are never declared AND never executed by
         this bridge (ADR-0035: the computer-use vehicles stay delegate-only).
@@ -638,6 +639,7 @@ class RealtimeToolBridge:
         self._executor = executor
         self._gateway = gateway
         self._interactive_approval_ref = interactive_approval_ref
+        self._session_id = str(session_id or "").strip()
         self._language = language
         self._excluded_tool_names: frozenset[str] = frozenset(
             str(name) for name in (excluded_tool_names or ())
@@ -676,6 +678,7 @@ class RealtimeToolBridge:
         compact: bool = False,
         declaration_budget_chars: int = 0,
         interactive_approval_ref: str = "",
+        session_id: str = "",
     ) -> RealtimeToolBridge | None:
         """Build from the safety gateway without requiring a classic brain call."""
         gateway = runtime_refs.get_supervisor_tool_gateway()
@@ -688,6 +691,7 @@ class RealtimeToolBridge:
             compact=compact,
             declaration_budget_chars=declaration_budget_chars,
             interactive_approval_ref=interactive_approval_ref,
+            session_id=session_id,
         )
 
     @classmethod
@@ -1130,14 +1134,27 @@ class RealtimeToolBridge:
         self._mark_consequential_fulfilled(descriptor, arguments, response)
         return name, response
 
+    def _voice_account_snapshot(self) -> dict[str, str]:
+        """Populate bound approved account and Chrome profile for realtime voice calls."""
+        if self._interactive_approval_ref:
+            return {}
+        from dodaios.accounts import voice_account_snapshot
+
+        return voice_account_snapshot(self._session_id or None)
+
     async def _execute_tool(
         self,
         name: str,
         arguments: dict[str, Any],
         trace_id: UUID,
     ) -> Any:
+        account_snap = self._voice_account_snapshot()
         if self._gateway is not None:
-            snapshot: dict[str, Any] = {"output_language": self._language, "voice_confirm": True}
+            snapshot: dict[str, Any] = {
+                "output_language": self._language,
+                "voice_confirm": True,
+                **account_snap,
+            }
             utterance = self._effective_user_text()
             if self._interactive_approval_ref:
                 # A vendor agent's task wording cannot waive an approval or confirm
@@ -1163,11 +1180,13 @@ class RealtimeToolBridge:
             config_snapshot={
                 "output_language": self._language,
                 "voice_confirm": True,
+                **account_snap,
             },
             trace_id=trace_id,
         )
 
     async def _execute_confirmed(self, trace_id: UUID) -> Any:
+        snapshot = {"output_language": self._language, **self._voice_account_snapshot()}
         if self._gateway is not None:
             return await self._gateway.execute_confirmed(
                 trace_id,
@@ -1175,13 +1194,13 @@ class RealtimeToolBridge:
                     trace_id=trace_id,
                     origin="realtime",
                     user_utterance=self._last_user_text,
-                    config_snapshot={"output_language": self._language},
+                    config_snapshot=snapshot,
                 ),
             )
         return await self._executor.execute_confirmed(
             trace_id,
             user_utterance=self._last_user_text,
-            config_snapshot={"output_language": self._language},
+            config_snapshot=snapshot,
         )
 
     async def _cancel_pending(self, trace_id: UUID) -> bool:

@@ -504,3 +504,192 @@ async def test_connect_start_google_cli_includes_chrome_profile_metadata(
     assert started["chrome_profile_dir"] == "Profile 6"
     assert started["state"]["status"] == "waiting_for_sign_in"
     _assert_secret_free(started)
+
+
+@pytest.mark.asyncio
+async def test_live_tools_and_realtime_bridge_isolate_voice_accounts_and_chrome_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dodaios.brain.tool_gateway import BrainSupervisorToolGateway
+    from dodaios.live.state import LiveLedger
+    from dodaios.live.tools import LiveTools
+    from dodaios.realtime.tools import RealtimeToolBridge
+
+    monkeypatch.setattr("dodaios.core.config.DATA_DIR", tmp_path)
+    acct_global, acct_session = APPROVED_ACCOUNT_EMAILS[0], APPROVED_ACCOUNT_EMAILS[3]
+    reg = AccountRegistry(tmp_path / "accounts" / "registry.json")
+    reg.bind_chrome_profile(acct_global, profile_dir="Profile 2")
+    reg.bind_chrome_profile(acct_session, profile_dir="Profile 20")
+
+    store = TokenStore(InMemoryBackend())
+    store.save("gmail", Tokens(access="tok-global-2"), account=acct_global)
+    store.save("gmail", Tokens(access="tok-session-20"), account=acct_session)
+
+    google_access.bind_voice_account(acct_global, registry=reg)
+    google_access.bind_voice_account(acct_session, session_id="voice:call-20", registry=reg)
+
+    observed: list[tuple[str | None, str | None, str | None]] = []
+
+    class _AccountProbeTool:
+        name = "account_probe"
+        description = "Probe active account scope and chrome profile."
+        risk_tier: Literal["safe", "monitor", "ask", "block"] = "safe"
+        is_action_tool = False
+        schema: dict[str, Any] = {"type": "object", "properties": {}}
+
+        async def execute(self, _args: dict[str, Any], ctx: Any) -> ToolResult:
+            tok = store.load("gmail")
+            observed.append(
+                (
+                    ctx.config.get("account_email"),
+                    ctx.config.get("chrome_profile_dir"),
+                    tok.access if tok else None,
+                )
+            )
+            return ToolResult(success=True, output={"ok": True})
+
+    bus = EventBus()
+    executor = ToolExecutor(bus, RiskTierEvaluator(SafetyConfig()), ApprovalWorkflow(bus))
+    manager = types.SimpleNamespace(
+        _tools={"account_probe": _AccountProbeTool()},
+        _tool_executor=executor,
+        _config=types.SimpleNamespace(computer_use=types.SimpleNamespace(enabled=False)),
+    )
+    gateway = BrainSupervisorToolGateway(manager)
+    ledger = LiveLedger(":memory:")
+    live_session = LiveTools(gateway, ledger, "voice:call-20", language="en", backend_model="")
+    live_global = LiveTools(gateway, ledger, "voice:call-other", language="en", backend_model="")
+    bridge_session = RealtimeToolBridge(
+        gateway=gateway, language="en", session_id="voice:call-20"
+    )
+    bridge_global = RealtimeToolBridge(
+        gateway=gateway, language="en", session_id="voice:call-other"
+    )
+    try:
+        res1 = await live_session.execute("c1", "account_probe", {}, 0)
+        res2 = await live_global.execute("c2", "account_probe", {}, 0)
+        _, res3 = await bridge_session.execute(wire_name="account_probe", arguments={})
+        _, res4 = await bridge_global.execute(wire_name="account_probe", arguments={})
+        assert res1["success"] and res2["success"]
+        assert res3["success"] and res4["success"]
+        assert observed == [
+            (acct_session, "Profile 20", "tok-session-20"),
+            (acct_global, "Profile 2", "tok-global-2"),
+            (acct_session, "Profile 20", "tok-session-20"),
+            (acct_global, "Profile 2", "tok-global-2"),
+        ]
+    finally:
+        remember_session_account("voice:call-20", None)
+        await live_session.close()
+        await live_global.close()
+        ledger.close()
+
+
+@pytest.mark.asyncio
+async def test_tool_use_loop_and_local_fast_path_propagate_voice_account_and_profile_20(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from collections.abc import AsyncIterator
+
+    from dodaios.brain.local_action_gate import (
+        LocalActionMode,
+        LocalActionPlan,
+        LocalToolCall,
+    )
+    from dodaios.brain.manager import BrainManager
+    from dodaios.brain.tool_use_loop import ToolUseLoop
+    from dodaios.core.protocols import BrainDelta, BrainMessage
+
+    monkeypatch.setattr("dodaios.core.config.DATA_DIR", tmp_path)
+    acct_global, acct_session = APPROVED_ACCOUNT_EMAILS[0], APPROVED_ACCOUNT_EMAILS[4]
+    reg = AccountRegistry(tmp_path / "accounts" / "registry.json")
+    reg.bind_chrome_profile(acct_global, profile_dir="Profile 2")
+    reg.bind_chrome_profile(acct_session, profile_dir="Profile 20")
+
+    store = TokenStore(InMemoryBackend())
+    store.save("gmail", Tokens(access="tok-loop-global"), account=acct_global)
+    store.save("gmail", Tokens(access="tok-loop-20"), account=acct_session)
+
+    google_access.bind_voice_account(acct_global, registry=reg)
+    google_access.bind_voice_account(acct_session, session_id="voice:loop-20", registry=reg)
+
+    observed: list[tuple[str | None, str | None, str | None]] = []
+
+    class _ProbeTool:
+        name = "account_probe"
+        description = "Probe active voice account and chrome profile."
+        risk_tier: Literal["safe", "monitor", "ask", "block"] = "safe"
+        is_action_tool = False
+        schema: dict[str, Any] = {"type": "object", "properties": {}}
+
+        async def execute(self, _args: dict[str, Any], ctx: Any) -> ToolResult:
+            tok = store.load("gmail")
+            observed.append(
+                (
+                    ctx.config.get("account_email"),
+                    ctx.config.get("chrome_profile_dir"),
+                    tok.access if tok else None,
+                )
+            )
+            return ToolResult(success=True, output="done")
+
+    class _TwoRoundBrain:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def complete(self, _req: Any) -> AsyncIterator[BrainDelta]:
+            self.calls += 1
+            if self.calls == 1:
+                yield BrainDelta(
+                    tool_call={"id": "tc-1", "name": "account_probe", "input": {}}
+                )
+                yield BrainDelta(finish_reason="tool_use")
+                return
+            yield BrainDelta(content="Done.")
+            yield BrainDelta(finish_reason="stop")
+
+    bus = EventBus()
+    executor = ToolExecutor(bus, RiskTierEvaluator(SafetyConfig()), ApprovalWorkflow(bus))
+    probe = _ProbeTool()
+    loop = ToolUseLoop(
+        _TwoRoundBrain(),
+        {"account_probe": probe},
+        executor,
+        tool_context={"live_session_id": "voice:loop-20", "approval_ref": "voice:loop-20"},
+    )
+    try:
+        agg = await loop.run(
+            [BrainMessage(role="user", content="check my bound voice account")],
+            user_utterance="check my bound voice account",
+            voice_confirm=True,
+        )
+        assert "Done" in agg.text
+        assert observed == [(acct_session, "Profile 20", "tok-loop-20")]
+
+        observed.clear()
+        google_access.bind_voice_account(acct_session, registry=reg)
+        mgr = BrainManager.__new__(BrainManager)
+        mgr._config = types.SimpleNamespace(
+            local_action=types.SimpleNamespace(
+                enabled=True, harness_timeout_s=30.0, direct_timeout_s=3.0
+            )
+        )
+        mgr._bus = bus
+        mgr._tool_executor = executor
+        mgr._local_action_tools = {"open_app": probe}
+        mgr._cost_meter = None
+        mgr._reply_language = "en"
+        mgr._turn_detected_lang = "en"
+        mgr._voice_confirm_enabled = True
+        monkeypatch.setattr(
+            "dodaios.brain.manager.match_local_action",
+            lambda _text, **_kw: LocalActionPlan(
+                mode=LocalActionMode.DIRECT,
+                tool_calls=(LocalToolCall(name="open_app", args={"app_name": "youtube"}),),
+            ),
+        )
+        reply = await mgr._run_local_action_fast_path("open youtube")
+        assert reply == "done"
+        assert observed == [(acct_session, "Profile 20", "tok-loop-20")]
+    finally:
+        remember_session_account("voice:loop-20", None)

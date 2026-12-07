@@ -40,7 +40,7 @@ from dodaios.core import config as cfg
 from dodaios.core.ollama_endpoint import normalize_server_root
 from dodaios.core.protocols import BrainDelta, BrainRequest
 
-from ._openai_base import stream_complete
+from ._openai_base import openai_timeout, stream_complete
 
 log = logging.getLogger(__name__)
 
@@ -145,7 +145,7 @@ class LocalOpenAIBrain:
             self._client = AsyncOpenAI(
                 api_key=self._credential or "local",
                 base_url=f"{root}/v1",
-                timeout=CLIENT_TIMEOUT,
+                timeout=openai_timeout(CLIENT_TIMEOUT),
             )
         return self._client
 

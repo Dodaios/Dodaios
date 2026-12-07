@@ -101,7 +101,8 @@ class _FakeTTSCfg:
     temperature = 0.7
 
 
-def test_factory_propagates_consistency_knobs() -> None:
+def test_factory_propagates_consistency_knobs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
     tts = build_tts_from_config(_FakeTTSCfg())
     assert isinstance(tts, GeminiFlashTTS)
     assert tts._chunk_by_sentence is False
@@ -123,12 +124,12 @@ def test_vertex_constructor_stores_project_and_location() -> None:
         use_vertex=True,
         vertex_project="my-gcp-project",
         vertex_location="europe-west4",
-        service_account_path="/tmp/sa.json",
+        service_account_path="sa.json",
     )
     assert tts._use_vertex is True
     assert tts._vertex_project == "my-gcp-project"
     assert tts._vertex_location == "europe-west4"
-    assert tts._service_account_path == "/tmp/sa.json"
+    assert tts._service_account_path == "sa.json"
 
 
 def test_vertex_ensure_client_raises_when_project_missing() -> None:
@@ -145,6 +146,7 @@ def test_vertex_ensure_client_builds_vertex_client(monkeypatch) -> None:
     SDK cannot accidentally route to AI Studio."""
     monkeypatch.setenv("GOOGLE_API_KEY", "should-be-stripped")
     monkeypatch.setenv("GEMINI_API_KEY", "should-be-stripped")
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
     captured: dict = {}
 
     class _FakeClient:
@@ -159,6 +161,7 @@ def test_vertex_ensure_client_builds_vertex_client(monkeypatch) -> None:
     # The plugin imports as ``from google import genai`` -> we need the
     # ``google`` namespace to expose .genai. Patch via setattr.
     import google  # type: ignore
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
     monkeypatch.setattr(google, "genai", _FakeGenAI(), raising=False)
 
     tts = GeminiFlashTTS(
@@ -197,9 +200,10 @@ def test_factory_propagates_vertex_knobs() -> None:
     assert tts._service_account_path == "/etc/jarvis/sa.json"
 
 
-def test_factory_vertex_defaults_off_for_legacy_cfg() -> None:
+def test_factory_vertex_defaults_off_for_legacy_cfg(monkeypatch: pytest.MonkeyPatch) -> None:
     """Legacy TTSConfig shapes (without the vertex fields) must still produce
     an AI-Studio plugin — defaults preserve the historical behaviour."""
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
     tts = build_tts_from_config(_FakeTTSCfg())
     assert tts._use_vertex is False
     assert tts._vertex_project is None
@@ -232,6 +236,7 @@ def test_vertex_ensure_client_derives_project_from_sa_when_empty(monkeypatch, tm
         Client = _FakeClient
 
     import google  # type: ignore
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
     monkeypatch.setattr(google, "genai", _FakeGenAI(), raising=False)
 
     tts = GeminiFlashTTS(
@@ -283,6 +288,7 @@ def test_vertex_ensure_client_expands_tilde_in_sa_path(monkeypatch, tmp_path) ->
         Client = _FakeClient
 
     import google  # type: ignore
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
     monkeypatch.setattr(google, "genai", _FakeGenAI(), raising=False)
 
     tts = GeminiFlashTTS(

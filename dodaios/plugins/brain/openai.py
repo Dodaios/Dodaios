@@ -9,7 +9,7 @@ from typing import Any
 from dodaios.core import config as cfg
 from dodaios.core.protocols import BrainDelta, BrainRequest
 
-from ._openai_base import CLIENT_TIMEOUT, stream_complete
+from ._openai_base import CLIENT_TIMEOUT, openai_timeout, stream_complete
 
 DEFAULT_MODEL = "gpt-5.5"
 
@@ -33,7 +33,7 @@ class OpenAIBrain:
 
             kwargs: dict[str, Any] = {
                 "api_key": ep.credential,
-                "timeout": CLIENT_TIMEOUT,
+                "timeout": openai_timeout(CLIENT_TIMEOUT),
                 # Live 2026-08-31 17:06: a screenshot turn spent 3.7 s on
                 # three SDK retries of ``insufficient_quota`` 429 before the
                 # chain reached Grok. Quota exhaustion is terminal; retrying

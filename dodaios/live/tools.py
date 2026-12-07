@@ -1365,6 +1365,13 @@ class LiveTools:
         verdicts = {classify_response(text, language=locale) for locale in _APPROVAL_LOCALES}
         return "confirm" in verdicts and "veto" not in verdicts
 
+    @staticmethod
+    def _voice_account_snapshot(session_id: str) -> dict[str, str]:
+        """Populate bound approved account and Chrome profile for voice tool execution."""
+        from dodaios.accounts import voice_account_snapshot
+
+        return voice_account_snapshot(session_id)
+
     def _request(self, trace: UUID) -> SupervisorToolRequest:
         return SupervisorToolRequest(
             trace_id=trace,
@@ -1378,6 +1385,7 @@ class LiveTools:
                 "live_session_id": self.session_id,
                 "task_revision": self.revision,
                 "workspace_user_utterance": self.user_text,
+                **self._voice_account_snapshot(self.session_id),
             },
         )
 

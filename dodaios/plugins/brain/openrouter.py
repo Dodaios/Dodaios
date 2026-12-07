@@ -14,7 +14,7 @@ from typing import Any
 from dodaios.core import config as cfg
 from dodaios.core.protocols import BrainDelta, BrainRequest
 
-from ._openai_base import CLIENT_TIMEOUT, stream_complete
+from ._openai_base import CLIENT_TIMEOUT, openai_timeout, stream_complete
 
 log = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ class OpenRouterBrain:
             self._client = AsyncOpenAI(
                 api_key=ep.credential,
                 base_url=ep.base_url,
-                timeout=CLIENT_TIMEOUT,
+                timeout=openai_timeout(CLIENT_TIMEOUT),
                 default_headers={
                     "HTTP-Referer": "https://github.com/Dodaios/Dodaios",
                     "X-Title": "Dodaios",

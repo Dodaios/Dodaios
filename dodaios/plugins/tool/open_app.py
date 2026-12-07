@@ -23,7 +23,7 @@ from dodaios.platform.chromium_profile import (
     chrome_profile_launch_args,
     is_chrome_exe,
 )
-from dodaios.platform.open_path import configured_chrome_profile
+from dodaios.platform.open_path import configured_chrome_profile, open_url
 from dodaios.plugins.tool.app_resolver import (
     _resolve_via_start_menu,
     desktop_entry_exists,
@@ -388,7 +388,10 @@ class OpenAppTool:
     @staticmethod
     def _spawn_detached(argv: list[str], *, creationflags: int = 0) -> None:
         """Launch a resolved, plausibility-gated process without a shell."""
-        subprocess.Popen(argv, shell=False, creationflags=creationflags)  # noqa: ASYNC220, S606
+        kwargs: dict[str, Any] = {"shell": False}
+        if creationflags:
+            kwargs["creationflags"] = creationflags
+        subprocess.Popen(argv, **kwargs)  # noqa: ASYNC220, S606
 
     def _spawn_launch_target(
         self, launch_target: Any, cli_args: str, requested_profile: str | None
@@ -452,10 +455,45 @@ class OpenAppTool:
             logger.warning("execute: never fail a successful launch", exc_info=True)
         return False
 
+    @staticmethod
+    def _requested_profile(args: dict[str, Any], ctx: ExecutionContext) -> str | None:
+        explicit = str(args.get("profile") or "").strip()
+        if explicit:
+            return explicit
+        cfg = getattr(ctx, "config", None)
+        bound = str(cfg.get("chrome_profile_dir") or "").strip() if isinstance(cfg, dict) else ""
+        return bound or None
+
+    async def _launch_and_check_raised(
+        self,
+        app_name: str,
+        cli_args: str,
+        requested_profile: str | None,
+        *,
+        is_url: bool,
+        is_path: bool,
+    ) -> tuple[Any, bool, str | None]:
+        if is_url and requested_profile and app_name.startswith(("http://", "https://")):
+            launched = await asyncio.to_thread(
+                open_url, app_name, chrome_profile=requested_profile
+            )
+            if not launched:
+                err = f"Could not open URL {app_name} in Chrome profile {requested_profile}."
+                return None, False, err
+            return None, False, None
+        launch_target = resolve_app_launch_target(app_name)
+        self._spawn_launch_target(launch_target, cli_args, requested_profile)
+        raised = (
+            await self._raise_launched_window(app_name)
+            if not is_url and not is_path
+            else False
+        )
+        return launch_target, raised, None
+
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         app_name = (args.get("app_name") or "").strip()
         cli_args = (args.get("arguments") or "").strip()
-        requested_profile = str(args.get("profile") or "").strip() or None
+        requested_profile = self._requested_profile(args, ctx)
         invalid = _validate_launch_args(app_name, cli_args)
         if invalid is not None:
             return ToolResult(success=False, output=None, error=invalid)
@@ -502,13 +540,15 @@ class OpenAppTool:
                 cli_args = await asyncio.to_thread(
                     _resolve_youtube_watch_url_sync, cli_args
                 )
-            launch_target = resolve_app_launch_target(app_name)
-            self._spawn_launch_target(launch_target, cli_args, requested_profile)
-            raised = (
-                await self._raise_launched_window(app_name)
-                if not is_url and not is_path
-                else False
+            launch_target, raised, launch_error = await self._launch_and_check_raised(
+                app_name,
+                cli_args,
+                requested_profile,
+                is_url=is_url,
+                is_path=is_path,
             )
+            if launch_error is not None:
+                return ToolResult(success=False, output=None, error=launch_error)
             from dodaios.voice.action_phrases import action_phrase  # noqa: PLC0415
 
             lang = _output_language(ctx)
@@ -521,6 +561,7 @@ class OpenAppTool:
                 not is_url
                 and not is_path
                 and not raised
+                and launch_target is not None
                 and detect_platform() == "win32"
                 and is_chrome_exe(launch_target.value)
                 and await asyncio.to_thread(window_state.find_chrome_profile_picker_window)

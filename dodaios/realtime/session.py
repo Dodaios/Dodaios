@@ -67,6 +67,7 @@ from dodaios.core.turn_language import (
     resolve_output_language,  # noqa: F401
     validate_output_language,  # noqa: F401
 )
+from dodaios.core.voice_tool_context import voice_tool_scope
 from dodaios.i18n import catalog as i18n_catalog
 from dodaios.i18n.locales import LANGUAGE_NAMES as _LANGUAGE_NAMES
 from dodaios.realtime.audio import StreamingPcm16Resampler
@@ -85,7 +86,6 @@ from dodaios.sessions.constants import (
     SPOKEN_KIND_REPLY,  # noqa: F401
     SPOKEN_KIND_WITHHELD,  # noqa: F401
 )
-from dodaios.core.voice_tool_context import voice_tool_scope
 from dodaios.speech.echo_guard import SelfEchoGuard
 from dodaios.speech.hangup import (
     END_CALL_SIGNAL,
@@ -2257,18 +2257,16 @@ class RealtimeVoiceSession(
         if tool_bridge is None and (hybrid or not self._delegate_enabled):
             try:
                 from dodaios.realtime.tools import RealtimeToolBridge
-
+                bridge_kw: dict[str, Any] = {
+                    "language": self._language, "session_id": self.session_id,
+                }
                 if hybrid:
-                    tool_bridge = RealtimeToolBridge.from_supervisor_gateway(
-                        language=self._language,
+                    bridge_kw.update(
                         excluded_tool_names=CU_VEHICLE_TOOL_NAMES,
                         compact=True,
                         declaration_budget_chars=self._declaration_budget_chars(),
                     )
-                else:
-                    tool_bridge = RealtimeToolBridge.from_supervisor_gateway(
-                        language=self._language
-                    )
+                tool_bridge = RealtimeToolBridge.from_supervisor_gateway(**bridge_kw)
             except Exception:  # noqa: BLE001 — conversation still works without tools
                 log.warning("Realtime tool bridge is unavailable", exc_info=True)
         self._tool_bridge = tool_bridge
@@ -3140,8 +3138,9 @@ class RealtimeVoiceSession(
         if self._pump_task is None or self._pump_task.done():
             self._loop_lag.start()
             with voice_tool_scope(self.session_id):
-                self._pump_task = asyncio.create_task(self._pump(), name=f"rt-pump-{self.session_id}")
-
+                self._pump_task = asyncio.create_task(
+                    self._pump(), name=f"rt-pump-{self.session_id}"
+                )
 
     async def handle_audio_frame(self, pcm_native: bytes) -> None:
         if self._ended or self._session is None or not pcm_native:

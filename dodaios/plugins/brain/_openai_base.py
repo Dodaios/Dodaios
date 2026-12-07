@@ -34,6 +34,23 @@ log = logging.getLogger(__name__)
 CLIENT_TIMEOUT = httpx.Timeout(connect=5.0, read=30.0, write=30.0, pool=30.0)
 
 
+def openai_timeout(timeout: Any = CLIENT_TIMEOUT) -> Any:
+    """Convert an ``httpx.Timeout`` to the ``Timeout`` class the ``openai`` SDK expects."""
+    try:
+        from openai import Timeout
+    except ImportError as exc:
+        log.debug("openai SDK not installed; keeping httpx timeout: %s", exc)
+        return timeout
+    if isinstance(timeout, Timeout):
+        return timeout
+    return Timeout(
+        connect=timeout.connect,
+        read=timeout.read,
+        write=timeout.write,
+        pool=timeout.pool,
+    )
+
+
 _STREAM_OPTIONS_WARNING_EMITTED = False
 
 
@@ -626,7 +643,7 @@ async def stream_complete(
     # model thinking, a local server prefilling); the client's voice-tuned
     # read timeout would cut it off. Unset for every other caller.
     if (timeout := _agent_profile.http_timeout()) is not None:
-        kwargs["timeout"] = timeout
+        kwargs["timeout"] = openai_timeout(timeout)
     # stream_options only exists since openai>=1.30. On old SDKs (e.g. 1.10)
     # the unconditional call would raise a TypeError and crash the plugin
     # chain with "AsyncCompletions.create() got an unexpected keyword argument"

@@ -690,7 +690,7 @@ def _build_provider(tts_cfg: Any, provider: str) -> Any:
             stability=tts_cfg.stability,
             similarity_boost=tts_cfg.similarity_boost,
             style=tts_cfg.style,
-            speed=tts_cfg.speed,
+            speed=getattr(tts_cfg, "speed", 1.0),
             allow_sapi5_fallback=allow_sapi5,
         )
 
@@ -724,7 +724,7 @@ def _build_provider(tts_cfg: Any, provider: str) -> Any:
             voice_id_pt=ct.get("voice_id_pt"),
             language=ct.get("language", tts_cfg.language_code or "auto"),
             chunk_by_sentence=bool(ct.get("chunk_by_sentence", True)),
-            speed=float(ct.get("speed", tts_cfg.speed)),
+            speed=float(ct.get("speed", getattr(tts_cfg, "speed", 1.0))),
             allow_sapi5_fallback=allow_sapi5,
         )
 
@@ -744,7 +744,7 @@ def _build_provider(tts_cfg: Any, provider: str) -> Any:
         return GrokVoiceTTS(
             default_voice=voice,
             language=tts_cfg.language_code or "auto",
-            speed=tts_cfg.speed,
+            speed=getattr(tts_cfg, "speed", 1.0),
             allow_sapi5_fallback=allow_sapi5,
         )
 
@@ -767,7 +767,7 @@ def _build_provider(tts_cfg: Any, provider: str) -> Any:
             voice_de=getattr(tts_cfg, "voice_de", None),
             voice_en=getattr(tts_cfg, "voice_en", None),
             language=tts_cfg.language_code or "auto",
-            speed=tts_cfg.speed,
+            speed=getattr(tts_cfg, "speed", 1.0),
         )
 
     if provider in ("piper-local", "piper"):

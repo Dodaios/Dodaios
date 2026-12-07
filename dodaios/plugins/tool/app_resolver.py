@@ -27,7 +27,7 @@ from dodaios.platform import detect_platform
 logger = logging.getLogger(__name__)
 
 try:  # Windows-only stdlib module; the package must still import on a Linux VPS.
-    import winreg  # type: ignore[import]
+    import winreg
 except ImportError:  # pragma: no cover - exercised only on non-Windows runtimes
     winreg = None  # type: ignore[assignment]
 
@@ -137,7 +137,7 @@ def _resolve_via_app_paths(exe_name: str) -> str | None:
     for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
         try:
             with winreg.OpenKey(hive, subkey) as key:
-                value, _ = winreg.QueryValueEx(key, None)  # default value = full path
+                value, _ = winreg.QueryValueEx(key, "")  # default value = full path
         except OSError:
             continue
         path = str(value).strip().strip('"')

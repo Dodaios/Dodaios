@@ -26,6 +26,7 @@ from .registry import (
     VoiceAccountContext,
     remember_session_account,
     session_account_for,
+    voice_account_snapshot,
 )
 from .verifier import VerificationResult, verify_account_service
 
@@ -53,4 +54,5 @@ __all__ = [
     "resolve_approved_email",
     "session_account_for",
     "verify_account_service",
+    "voice_account_snapshot",
 ]

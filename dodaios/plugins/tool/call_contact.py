@@ -59,7 +59,7 @@ def _load_place_call() -> Callable[..., str] | None:
     Chunk C is present in the worktree.
     """
     try:
-        from dodaios.telephony.outbound import place_call  # type: ignore[import]
+        from dodaios.telephony.outbound import place_call
     except Exception as exc:  # broad-except: extra/module absent is expected
         log.debug("call-contact: place_call unavailable: %s", exc)
         return None

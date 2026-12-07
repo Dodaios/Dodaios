@@ -9,7 +9,7 @@ from typing import Any
 from dodaios.core import config as cfg
 from dodaios.core.protocols import BrainDelta, BrainRequest
 
-from ._openai_base import CLIENT_TIMEOUT, stream_complete
+from ._openai_base import CLIENT_TIMEOUT, openai_timeout, stream_complete
 
 BASE_URL = "https://api.x.ai/v1"
 DEFAULT_MODEL = "grok-4.3"
@@ -52,7 +52,7 @@ class GrokBrain:
             self._client = AsyncOpenAI(
                 api_key=ep.credential,
                 base_url=ep.base_url,
-                timeout=CLIENT_TIMEOUT,
+                timeout=openai_timeout(CLIENT_TIMEOUT),
                 max_retries=0,
             )
         return self._client

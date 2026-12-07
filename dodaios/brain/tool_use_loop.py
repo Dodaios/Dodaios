@@ -1439,6 +1439,21 @@ class ToolUseLoop(_GuardsMixin):
     def _exec_tool(
         self, st: _RunState, tool_obj: Any, args_in: Any, lang: str, why: str
     ) -> Awaitable[Any]:
+        snapshot: dict[str, Any] = {
+            **self._tool_context,
+            "output_language": lang,
+            "voice_confirm": st.voice_confirm,
+        }
+        ref = str(self._tool_context.get("approval_ref") or "")
+        if (
+            st.voice_confirm
+            and "account_email" not in snapshot
+            and not ref.startswith("agent-chat:")
+        ):
+            from dodaios.accounts import voice_account_snapshot
+
+            live_sid = str(snapshot.get("live_session_id") or "") or None
+            snapshot.update(voice_account_snapshot(live_sid))
         return self._executor.execute(
             tool_obj, args_in,
             # A turn whose text the application composed (a
@@ -1447,11 +1462,7 @@ class ToolUseLoop(_GuardsMixin):
             user_utterance=str(
                 self._tool_context.get("person_request") or st.user_utterance
             ),
-            config_snapshot={
-                **self._tool_context,
-                "output_language": lang,
-                "voice_confirm": st.voice_confirm,
-            },
+            config_snapshot=snapshot,
             trace_id=st.tid,
             # Session-Decision-Log: the model's natural-language text
             # emitted alongside this tool call IS the "why". Captured

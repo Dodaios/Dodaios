@@ -872,8 +872,8 @@ def _sapi5_synthesize(text: str, language_code: str = "de-DE") -> bytes:
     import logging
     log = logging.getLogger("jarvis.tts.sapi5")
     try:
-        import pythoncom  # type: ignore
-        import win32com.client  # type: ignore
+        import pythoncom
+        import win32com.client
     except ImportError:
         log.warning("pywin32 not installed — SAPI5 fallback not available.")
         return b""

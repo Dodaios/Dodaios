@@ -129,10 +129,10 @@ def screen_recording_state(gate: Any | None = None, *, deep: bool = True) -> Per
     state = gate.check(PermissionId.SCREEN_RECORDING)
     if not deep or state not in _DEEP_RETRY_STATES:
         return state
-    deep = getattr(gate, "check_deep", None)  # type: ignore[assignment]
-    if not callable(deep):
+    check_deep = getattr(gate, "check_deep", None)
+    if not callable(check_deep):
         return state
-    return deep(PermissionId.SCREEN_RECORDING)  # type: ignore[misc]
+    return check_deep(PermissionId.SCREEN_RECORDING)
 
 
 def state_allows_capture(state: PermissionState) -> bool:

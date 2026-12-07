@@ -29,7 +29,7 @@ from dodaios.core import config as cfg
 from dodaios.core.protocols import BrainDelta, BrainMessage, BrainRequest
 
 from . import _agent_profile
-from ._openai_base import CLIENT_TIMEOUT, stream_complete
+from ._openai_base import CLIENT_TIMEOUT, openai_timeout, stream_complete
 
 log = logging.getLogger(__name__)
 
@@ -888,7 +888,7 @@ def _create_openai_compat_client(endpoint: Any) -> Any:
     return AsyncOpenAI(
         api_key=endpoint.credential,
         base_url=_openai_compat_base_url(endpoint.base_url),
-        timeout=CLIENT_TIMEOUT,
+        timeout=openai_timeout(CLIENT_TIMEOUT),
     )
 
 

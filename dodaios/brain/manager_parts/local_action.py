@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -37,6 +38,27 @@ if TYPE_CHECKING:
     from dodaios.brain.manager_parts._host_state import BrainHostState as _HostBase
 else:
     _HostBase = object
+
+
+def _voice_executor_kwargs(executor_fn: Any, *, enabled: bool) -> dict[str, Any]:
+    """Return ``{"config_snapshot": ...}`` only when bound and accepted by *executor_fn*."""
+    if not enabled:
+        return {}
+    from dodaios.accounts import voice_account_snapshot
+
+    voice_snap = voice_account_snapshot()
+    if not voice_snap:
+        return {}
+    try:
+        params = inspect.signature(executor_fn).parameters.values()
+    except (TypeError, ValueError) as exc:
+        log.debug("local action: executor signature check skipped: %s", exc)
+        return {}
+    accepts = any(
+        p.name == "config_snapshot" or p.kind is inspect.Parameter.VAR_KEYWORD
+        for p in params
+    )
+    return {"config_snapshot": voice_snap} if accepts else {}
 
 
 class _LocalActionMixin(_HostBase):
@@ -92,12 +114,17 @@ class _LocalActionMixin(_HostBase):
                 if tool is None:
                     return None
                 try:
+                    extra_kwargs = _voice_executor_kwargs(
+                        self._tool_executor.execute,
+                        enabled=bool(getattr(self, "_voice_confirm_enabled", True)),
+                    )
                     result = await asyncio.wait_for(
                         self._tool_executor.execute(
                             tool,
                             dict(call.args),
                             user_utterance=user_text,
                             trace_id=tid,
+                            **extra_kwargs,
                         ),
                         timeout=timeout_s,
                     )
@@ -917,8 +944,14 @@ class _LocalActionMixin(_HostBase):
         if verdict == "confirm":
             self._pending_voice_confirm = None
             try:
+                extra_kwargs = _voice_executor_kwargs(
+                    self._tool_executor.execute_confirmed,
+                    enabled=bool(getattr(self, "_voice_confirm_enabled", True)),
+                )
                 result = await self._tool_executor.execute_confirmed(
-                    pending.trace_id, user_utterance=user_text,
+                    pending.trace_id,
+                    user_utterance=user_text,
+                    **extra_kwargs,
                 )
             except Exception as exc:  # noqa: BLE001
                 log.warning("voice-confirm execute failed: %s", exc)

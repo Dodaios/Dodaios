@@ -37,6 +37,7 @@ VOICE_ONLY_TOOLS: Final[Mapping[str, str]] = {
     "show_on_screen": "a voice says the takeaway and shows the exact content; typed is on screen",
     "update_soul": "the live model keeps SOUL.md current in a call; typed turns have the review",
     "remember": "a spoken 'remember this'; typed turns have the memory vault and the review",
+    "open_app": "a call launches apps and YouTube URLs directly; typed turns use the fast path",
 }
 
 #: What a live call does not get because it operates the screen through ``computer``
@@ -70,7 +71,6 @@ LEAD_ONLY_TOOLS: Final[Mapping[str, str]] = {
     "team_thread": "a typed lead starts and steers team threads; a call hands that to the chat",
     "costs_summary": "a typed lead answers spend questions; a call opens the Costs section",
     "artifacts": "a typed lead lists and reads what the agents made; a call shows it on screen",
-    "delegate": "the typed lead's front door for hand-offs; a call keeps its specialised tools",
     "project": "a typed lead plans and tracks multi-day work; a call hands that to the chat",
     "standing_task": "a typed lead looks after standing tasks; a call hands that to the chat",
 }

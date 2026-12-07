@@ -18,7 +18,7 @@ def _take_checked_screenshot() -> str:
     prohibitive permission text. The grabbed pixels are checked too, because macOS
     hands back the wallpaper, not an error, for a capture it does not allow.
     """
-    import mss  # type: ignore[import-not-found]  # noqa: PLC0415
+    import mss  # noqa: PLC0415
     import mss.tools  # noqa: PLC0415
 
     from dodaios.platform import screen_access  # noqa: PLC0415
@@ -118,5 +118,5 @@ class VerifyLocalhostTool:
         return ToolResult(
             success=ok,
             output=msg,
-            artifacts=tuple(artifacts) if artifacts else None,
+            artifacts=tuple(artifacts),
         )

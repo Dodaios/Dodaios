@@ -8,6 +8,7 @@ and every call resolves against the current catalog immediately before use.
 from __future__ import annotations
 
 import copy
+import logging
 import threading
 from collections.abc import Awaitable, Callable
 from typing import Any, cast
@@ -27,6 +28,18 @@ _VALID_RISK_TIERS = frozenset({"safe", "monitor", "ask", "block"})
 # ambient-pane tools the lead drops) are named in ``lead_manifest``.
 _VOICE_SUPERSEDED_TOOLS = VOICE_SUPERSEDED_TOOLS
 _LEAD_DROPPED_TOOLS = LEAD_DROPPED_TOOLS
+log = logging.getLogger(__name__)
+
+
+def _lead_browser_tools() -> dict[str, Any]:
+    """Return ``society_browser`` for the lead/voice seat when society runtime is active."""
+    try:
+        from dodaios.society.browser.tool import lead_browser_tools
+
+        return dict(lead_browser_tools())
+    except (ImportError, RuntimeError, OSError, ValueError) as exc:
+        log.debug("tool gateway: lead browser unavailable: %s", exc)
+        return {}
 
 
 def _society_store() -> Any | None:
@@ -179,6 +192,7 @@ class BrainSupervisorToolGateway:
             return {**self._live_tools(), **extra}
 
         extra[WorkBoardTool.name] = WorkBoardTool(board_sources)
+        extra.update(_lead_browser_tools())
         # The one front door for handing work off; it routes to the specialised
         # tools above and in the shared set, which stay callable on their own.
         from dodaios.brain.delegate_tool import DelegateTool
@@ -211,8 +225,8 @@ class BrainSupervisorToolGateway:
         if self._lead_hands is not None:
             try:
                 tools.update(self._lead_hands(session_id))
-            except Exception:  # noqa: BLE001 - a chat without its own hands still has the rest
-                pass
+            except Exception as exc:  # noqa: BLE001 - a chat without its own hands still has the rest
+                log.debug("tool gateway: lead hands unavailable for %s: %s", session_id, exc)
         # The chat's run_shell carries the owner's stored secrets by name and
         # masks their values (society/lead_shell.py); voice and workers do not.
         from dodaios.society.lead_shell import with_vault_shell
@@ -288,11 +302,38 @@ class BrainSupervisorToolGateway:
                 from dodaios.brain.workspace_git_tool import WorkspaceGitTool
 
                 tools[WorkspaceGitTool.name] = WorkspaceGitTool(workspaces)
+        self._add_voice_parity_tools(tools)
         return tools
+
+    @staticmethod
+    def _add_voice_parity_tools(tools: dict[str, Any]) -> None:
+        """Ensure open_app (YouTube/Chrome profile routing), society_browser, and delegate."""
+        from dodaios.brain.delegate_tool import DelegateTool
+        from dodaios.plugins.tool.open_app import OpenAppTool
+
+        if OpenAppTool.name not in tools:
+            tools[OpenAppTool.name] = OpenAppTool()
+        tools.update(_lead_browser_tools())
+        if DelegateTool.name not in tools:
+            tools[DelegateTool.name] = DelegateTool(
+                lambda: tools, store_resolver=_society_store
+            )
 
     def voice_catalog(self) -> tuple[SupervisorToolDescriptor, ...]:
         """Live models can see desktop primitives without a second tool model."""
         return self._describe(self._voice_tools())
+
+    async def _resolve_unlisted_tool(
+        self, request: SupervisorToolRequest, name: str, scoped: Any
+    ) -> Any:
+        """Resolve session-only chat tools omitted from the global worker set."""
+        if scoped is not None or name not in {"coding-session", "society_browser"}:
+            return None
+        ref = str(request.config_snapshot.get("approval_ref") or "")
+        if request.origin != "agent-chat" or not ref.startswith("agent-chat:"):
+            return None
+        resolver = self._browser_tool if name == "society_browser" else self._session_tool
+        return await resolver(ref.removeprefix("agent-chat:")) if resolver is not None else None
 
     async def execute(
         self,
@@ -324,18 +365,8 @@ class BrainSupervisorToolGateway:
         ):
             scoped = await self._session_tools(ref.removeprefix("agent-chat:"), tools)
         tool = (scoped if scoped is not None else tools).get(name)
-        if scoped is None and name in {"coding-session", "society_browser"}:
-            # Never install this controller in the global worker tool set.
-            # The authenticated chat transport supplies its canonical session reference.
-            ref = str(request.config_snapshot.get("approval_ref") or "")
-            resolver = self._browser_tool if name == "society_browser" else self._session_tool
-            tool = (
-                await resolver(ref.removeprefix("agent-chat:"))
-                if resolver is not None
-                and request.origin == "agent-chat"
-                and ref.startswith("agent-chat:")
-                else None
-            )
+        if tool is None:
+            tool = await self._resolve_unlisted_tool(request, name, scoped)
         executor = getattr(self._manager, "_tool_executor", None)
         if tool is None or not callable(getattr(tool, "execute", None)):
             return ToolResult(

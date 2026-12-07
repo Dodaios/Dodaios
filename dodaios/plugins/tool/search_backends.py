@@ -151,7 +151,7 @@ def _default_ddgs_searcher(query: str, max_results: int) -> list[dict[str, Any]]
         "region": "wt-wt", "safesearch": "moderate", "max_results": max_results,
     }
     try:
-        from ddgs import DDGS  # type: ignore
+        from ddgs import DDGS
         # ``backend`` is the modern multi-engine ddgs surface; the legacy
         # ``duckduckgo_search.text`` below does not accept it.
         text_kwargs["backend"] = _DDGS_BACKENDS
@@ -160,7 +160,7 @@ def _default_ddgs_searcher(query: str, max_results: int) -> list[dict[str, Any]]
             from duckduckgo_search import DDGS  # type: ignore
         except Exception as exc:  # noqa: BLE001
             raise RuntimeError("ddgs not installed") from exc
-    with DDGS(timeout=_DDGS_TIMEOUT_S) as ddgs:
+    with DDGS(timeout=int(_DDGS_TIMEOUT_S)) as ddgs:
         return list(ddgs.text(query, **text_kwargs) or [])
 
 
@@ -315,7 +315,7 @@ async def run_search(
         def yahoo_search(q: str, limit: int) -> list[dict[str, Any]]:
             from ddgs import DDGS
 
-            with DDGS(timeout=_DDGS_TIMEOUT_S) as ddgs:
+            with DDGS(timeout=int(_DDGS_TIMEOUT_S)) as ddgs:
                 return list(ddgs.text(
                     q,
                     backend="yahoo",
