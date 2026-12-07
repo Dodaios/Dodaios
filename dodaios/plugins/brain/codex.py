@@ -38,7 +38,7 @@ from dodaios.core.protocols import BrainDelta, BrainRequest
 from ._openai_base import stream_complete
 from .cli_prompt_context import (
     extract_reply_language_directive,
-    render_cli_standing_instructions,
+    render_cli_context,
     render_structured_prompt,
 )
 
@@ -290,7 +290,7 @@ def _build_cli_prompt(req: BrainRequest) -> str:
     instruction plus the last few user/assistant turns for context.
     """
     lines: list[str] = [_CLI_SYSTEM, ""]
-    prefs = render_cli_standing_instructions(req.system)
+    prefs = render_cli_context(req.system)
     # Last ~6 non-system, non-tool turns for context (older history is dropped to
     # keep the codex turn small — every token is slow + billed on the CLI path).
     convo = [
