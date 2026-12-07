@@ -38,6 +38,12 @@ export async function executeThreadHandover({
             speed: result.speed ?? "",
             permissionMode: result.permission_mode,
             buildMode: result.build_mode ?? "",
+            // A provider cloud hosts only its own agent: the backend moves the
+            // thread to the target's cloud or back to this computer.
+            cwd: result.cwd,
+            computerId: result.computer_id ?? "",
+            cloudRepo: result.cloud_repo ?? "",
+            cloudBranch: result.cloud_branch ?? "",
           },
         }
       : state

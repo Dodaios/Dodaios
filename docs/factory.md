@@ -139,7 +139,14 @@ the event log:
 - A **revision** is a recorded file change. It has two sources. The first is
   a file-changing tool call whose result came back without an error; the
   order carries the agent's own call, so the frontend draws the same lines
-  the thread draws (`agentchat/toolDiff.ts`). The second covers an agent that
+  the thread draws (`agentchat/toolDiff.ts`). Every runner's editing tools
+  count, by the names measured on real thread logs: `Edit`/`Write`,
+  `apply_patch`, OpenCode's `edit` (`filePath`), Grok Build's
+  `search_replace`, Antigravity's `edit_file`, `write_to_file` and
+  `replace_file_content`, Codex's change list. A call that touches several
+  files is one revision per file. A call that names only the file
+  (Antigravity, Codex) carries no lines; its lines are Git's diff of the file
+  as it is now (`lines_from: "git"`). The second covers an agent that
   writes a file with a shell command (a here-document, a redirect) and no
   editing tool: the file counts when a command of the order names it, it was
   written since the order began, and Git reports it as changed in the
@@ -264,10 +271,8 @@ headless server was not started for this.
 
 ## Open
 
-- The tool name `edit_file`, which some agents use, is not read as a file
-  change by the thread's diff view nor by the Factory. Both need it together.
-- A patch that touches several files is one revision, filed under its first
-  file.
+- A change whose call names only the file shows Git's diff of the file as it
+  is now, which can hold more than that one call changed.
 - A page that needs other files beside it (a multi-file web app) does not run
   in the sealed frame; the bench then shows its files and the thread opens it.
 - The Factory has no sound.
