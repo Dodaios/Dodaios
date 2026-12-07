@@ -10870,6 +10870,7 @@
     "in_worktree": "Trabalha no worktree {worktree}",
     "started_by_lead": "Iniciado por {name}",
     "started_by_agent": "Iniciado por um agente do Dodaios",
+    "runs_in_cloud": "Roda na nuvem do provedor",
     "pr_state_open": "Aberto",
     "pr_state_draft": "Rascunho",
     "pr_state_queued": "Na fila de merge",
