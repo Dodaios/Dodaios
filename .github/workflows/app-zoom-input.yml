@@ -1,0 +1,111 @@
+# Whole-app zoom with real mouse and keyboard input, on Linux, Windows and macOS.
+#
+# Unit tests dispatch DOM events they made up. scripts/ci/app_zoom_input/run.mjs
+# does not: it starts the real Electron desktop shell with the app's own zoom
+# hook, sends every gesture through the OS the way a physical mouse and
+# keyboard do (XTest under Xvfb, user32 on Windows, Quartz on macOS), and
+# checks both the level the app chose and the zoom the engine really drew:
+# Ctrl (Cmd on a Mac) + = / - / 0, Ctrl + wheel, the wheel held down while it
+# turns, a wheel click then a turn, plain scrolling, and nothing zooming while
+# app zoom is switched off. Each job's summary lists what the engine reported
+# for each gesture; the JSON report keeps the raw events.
+#
+# A runner whose OS refuses posted input (macOS without the accessibility
+# grant) cannot check anything; that job ends with a warning, not a pass.
+
+name: App zoom input
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "dodaios/ui/electron_shell/**"
+      - "dodaios/ui/web/frontend/src/hooks/useAppZoom.ts"
+      - "dodaios/ui/web/frontend/src/lib/appZoom.ts"
+      - "dodaios/ui/web/frontend/src/lib/appZoomWheel.ts"
+      - "dodaios/ui/web/frontend/src/lib/zoomTransition.ts"
+      - "dodaios/ui/web/frontend/src/store/appZoomSettings.ts"
+      - "scripts/ci/app_zoom_input/**"
+      - ".github/workflows/app-zoom-input.yml"
+  push:
+    branches: ["main", "claude/**"]
+    paths:
+      - "dodaios/ui/electron_shell/**"
+      - "dodaios/ui/web/frontend/src/hooks/useAppZoom.ts"
+      - "dodaios/ui/web/frontend/src/lib/appZoom.ts"
+      - "dodaios/ui/web/frontend/src/lib/appZoomWheel.ts"
+      - "dodaios/ui/web/frontend/src/lib/zoomTransition.ts"
+      - "dodaios/ui/web/frontend/src/store/appZoomSettings.ts"
+      - "scripts/ci/app_zoom_input/**"
+      - ".github/workflows/app-zoom-input.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-zoom-input-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zoom:
+    name: Zoom input / ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (X11)
+            runner: ubuntu-latest
+          - name: Windows
+            runner: windows-latest
+          - name: macOS (Apple Silicon)
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            dodaios/ui/web/frontend/package-lock.json
+            dodaios/ui/electron_shell/package-lock.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Display and input packages
+        if: runner.os == 'Linux'
+        run: bash scripts/ci/apt_install.sh --no-install-recommends xvfb xauth libxtst6
+      - name: Frontend dependencies
+        working-directory: dodaios/ui/web/frontend
+        run: npm ci
+      - name: Electron shell and its unit tests
+        working-directory: dodaios/ui/electron_shell
+        shell: bash
+        run: |
+          npm ci
+          node node_modules/electron/install.js
+          node --test test/*.test.mjs
+      - name: Zoom with real input
+        shell: bash
+        run: |
+          display=()
+          if [ "$RUNNER_OS" = "Linux" ]; then display=(xvfb-run -a -s "-screen 0 1600x1000x24"); fi
+          set +e
+          "${display[@]}" node scripts/ci/app_zoom_input/run.mjs --report zoom-report.json --summary "$GITHUB_STEP_SUMMARY"
+          code=$?
+          set -e
+          if [ "$code" = 3 ]; then
+            echo "::warning::This runner refused synthetic OS input; app zoom was not checked here."
+            exit 0
+          fi
+          exit "$code"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: app-zoom-input-${{ runner.os }}
+          path: zoom-report.json
+          if-no-files-found: warn
+          retention-days: 14

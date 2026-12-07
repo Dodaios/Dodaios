@@ -8,12 +8,24 @@ import {
   appZoomWheelIntent,
   installAppZoomWheel,
   OWN_WHEEL_ZOOM_ATTRIBUTE,
+  WHEEL_NOTCH_UNITS,
   WHEEL_PRESS_ZOOM_MS,
+  wheelNotchUnits,
   type AppZoomWheelOptions,
 } from "./appZoomWheel";
 
 function turn(init: WheelEventInit): WheelEvent {
   return new WheelEvent("wheel", { bubbles: true, cancelable: true, ...init });
+}
+
+/**
+ * A wheel event as Chromium and WebKit report it, with the legacy
+ * `wheelDeltaY` (120 per notch, positive away from you) that jsdom lacks.
+ */
+function notchTurn(init: WheelEventInit, wheelDeltaY: number): WheelEvent {
+  const event = turn(init);
+  Object.defineProperty(event, "wheelDeltaY", { value: wheelDeltaY });
+  return event;
 }
 
 function mouse(type: "mousedown" | "mouseup" | "mousemove", init: MouseEventInit = {}): MouseEvent {
@@ -44,6 +56,14 @@ describe("appZoomWheelIntent", () => {
     expect(appZoomWheelIntent({ ...base, ctrlKey: true, deltaY: 0 })).toBeNull();
     expect(appZoomWheelIntent({ ...base, ctrlKey: true, metaKey: true, deltaY: 100 })).toBeNull();
     expect(appZoomWheelIntent({ ...base, ctrlKey: true, altKey: true, deltaY: 100 })).toBeNull();
+  });
+});
+
+describe("wheelNotchUnits", () => {
+  it("reads the legacy notch count, signed like deltaY", () => {
+    expect(wheelNotchUnits(notchTurn({ deltaY: -100 }, WHEEL_NOTCH_UNITS))).toBe(-WHEEL_NOTCH_UNITS);
+    expect(wheelNotchUnits(notchTurn({ deltaY: 12.5 }, -15))).toBe(15);
+    expect(wheelNotchUnits(turn({ deltaY: -10 }))).toBe(0);
   });
 });
 
@@ -121,6 +141,23 @@ describe("installAppZoomWheel", () => {
     options.zoom = 3;
     page.dispatchEvent(turn({ deltaY: 100 / 3, ctrlKey: true }));
     expect(steps).toEqual(["out"]);
+  });
+
+  it("steps once per notch where Windows scrolls one line per notch", () => {
+    // One line is a third of a usual notch in pixels, but still a whole notch.
+    page.dispatchEvent(notchTurn({ deltaY: -100 / 3, ctrlKey: true }, 120));
+    page.dispatchEvent(notchTurn({ deltaY: 100 / 3, ctrlKey: true }, -120));
+    expect(steps).toEqual(["in", "out"]);
+  });
+
+  it("steps once per notch of a high-resolution wheel, not once per small event", () => {
+    // Such a wheel reports each notch as eight events of an eighth.
+    for (let i = 0; i < 7; i += 1) page.dispatchEvent(notchTurn({ deltaY: -12.5, ctrlKey: true }, 15));
+    expect(steps).toEqual([]);
+    page.dispatchEvent(notchTurn({ deltaY: -12.5, ctrlKey: true }, 15));
+    expect(steps).toEqual(["in"]);
+    for (let i = 0; i < 8; i += 1) page.dispatchEvent(notchTurn({ deltaY: -12.5, ctrlKey: true }, 15));
+    expect(steps).toEqual(["in", "in"]);
   });
 
   it("steps at once for devices that report lines", () => {
@@ -231,9 +268,18 @@ describe("installAppZoomWheel", () => {
 
     it("forgets a press whose release happened outside the window", () => {
       press(page, { hold: true });
+      page.dispatchEvent(turn({ deltaY: -100, buttons: 4 }));
       // No mouseup arrived; the next turn reports no button down.
       expect(page.dispatchEvent(turn({ deltaY: 100 }))).toBe(true);
-      expect(steps).toEqual([]);
+      expect(steps).toEqual(["in"]);
+    });
+
+    it("keeps a held press where wheel events never report buttons (WebKit)", () => {
+      press(page, { hold: true });
+      page.dispatchEvent(turn({ deltaY: -100 }));
+      options.clock += WHEEL_PRESS_ZOOM_MS * 3; // still held: no time limit
+      page.dispatchEvent(turn({ deltaY: -100 }));
+      expect(steps).toEqual(["in", "in"]);
     });
 
     it("cancels the press so the engine does not start auto-scrolling", () => {

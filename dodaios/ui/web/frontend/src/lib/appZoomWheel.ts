@@ -18,10 +18,22 @@
  * and every zoom step rescales them: the hand that did not move would read as
  * having moved after the first step, and the second notch would scroll.
  *
+ * A held press ends when an event shows the button up. Chromium reports the
+ * held button on wheel events too; WebKit (the macOS WebView) reports none on
+ * them, so there a wheel event without it is not taken as a release.
+ *
  * On Windows the press itself is cancelled. Otherwise Chromium starts its
  * middle-click auto-scroll on it, which scrolls the page under the pointer
  * instead of zooming it and keeps scrolling until the next click. Elsewhere
  * the press is left alone: on Linux it pastes the selection.
+ *
+ * ## One step per notch
+ *
+ * Like Chrome, the wheel steps once per notch, counted in the legacy
+ * `wheelDeltaY` unit (120 per notch). Pixels alone miscount it: Windows set to
+ * one line per notch reports a third of a normal notch, and a high-resolution
+ * wheel splits one notch into many small events. A touchpad pinch reports no
+ * notches at all and is measured in pixels.
  *
  * ## Why the app claims the gesture itself
  *
@@ -65,6 +77,15 @@ const WHEEL_BUTTON = 1;
  */
 export const APP_ZOOM_WHEEL_STEP = 40;
 
+/** `wheelDeltaY` of one wheel notch, on every platform. */
+export const WHEEL_NOTCH_UNITS = 120;
+
+/**
+ * Screen pixels of one notch. Where the engine also counts notches, pixels
+ * step only after this much, so the two measures agree on one step per notch.
+ */
+const WHEEL_NOTCH_PX = 100;
+
 /**
  * How long, in ms, the wheel stays on zoom after the wheel button was let go,
  * counted again from every zoom step. Long enough to move the finger from
@@ -73,6 +94,16 @@ export const APP_ZOOM_WHEEL_STEP = 40;
 export const WHEEL_PRESS_ZOOM_MS = 1500;
 
 export type AppZoomWheelEvent = Pick<WheelEvent, "deltaY" | "ctrlKey" | "metaKey" | "altKey" | "buttons">;
+
+/**
+ * The notch travel of this event in `wheelDeltaY` units, signed like `deltaY`
+ * (positive towards you), or 0 where the engine counts none (a pinch, a
+ * synthetic event).
+ */
+export function wheelNotchUnits(event: Event): number {
+  const legacy = (event as { wheelDeltaY?: unknown }).wheelDeltaY;
+  return typeof legacy === "number" && Number.isFinite(legacy) ? -legacy : 0;
+}
 
 /**
  * Which zoom step this wheel event asks for, or null for ordinary scrolling.
@@ -129,8 +160,12 @@ export function installAppZoomWheel(
   target: Pick<EventTarget, "addEventListener" | "removeEventListener">,
   { claims, enabled, level, apply, cancelPress, now = () => performance.now() }: AppZoomWheelOptions,
 ): () => void {
-  /** Signed travel not yet spent on a step. */
+  /** Signed travel not yet spent on a step, in screen pixels. */
   let travel = 0;
+  /** The same travel counted in notches (`wheelDeltaY` units). */
+  let notches = 0;
+  /** This engine reports the held wheel button on wheel events (Chromium does, WebKit does not). */
+  let wheelCarriesButtons = false;
   /** A wheel press arms the wheel for zoom. */
   let press = false;
   /** The wheel button is down right now. */
@@ -166,6 +201,7 @@ export function installAppZoomWheel(
     press = true;
     held = true;
     travel = 0;
+    notches = 0;
   };
 
   const onMouseUp = (event: Event) => {
@@ -181,20 +217,26 @@ export function installAppZoomWheel(
     if (releaseMissed(event as MouseEvent)) disarm();
   };
 
+  const forget = () => {
+    travel = 0;
+    notches = 0;
+  };
+
   const onWheel = (event: Event) => {
     const wheel = event as WheelEvent;
-    if (releaseMissed(wheel)) disarm();
+    if ((wheel.buttons ?? 0) !== 0) wheelCarriesButtons = true;
+    if (wheelCarriesButtons && releaseMissed(wheel)) disarm();
     const pressed = armed();
     const intent = appZoomWheelIntent(wheel, pressed);
     if (intent === null || !claims()) {
-      travel = 0;
+      forget();
       return;
     }
     // `passive: false` below is what makes this cancel anything: browsers
     // treat wheel listeners on the window as passive unless told otherwise.
     event.preventDefault();
     if (ownsWheelZoom(wheel.target)) {
-      travel = 0;
+      forget();
       return;
     }
     event.stopPropagation();
@@ -203,18 +245,21 @@ export function installAppZoomWheel(
     if (pressed && !held) armedUntil = now() + WHEEL_PRESS_ZOOM_MS;
     // Lines and pages come from devices that already counted in notches.
     if (wheel.deltaMode !== 0) {
-      travel = 0;
+      forget();
       apply(intent);
       return;
     }
     // Turning back mid-gesture drops what was banked the other way, so the
     // correction takes effect on the next notch.
     const delta = wheel.deltaY * Math.max(0.1, level());
-    if (travel !== 0 && Math.sign(travel) !== Math.sign(delta)) travel = 0;
+    const units = wheelNotchUnits(wheel);
+    if (travel !== 0 && Math.sign(travel) !== Math.sign(delta)) forget();
     travel += delta;
-    if (Math.abs(travel) < APP_ZOOM_WHEEL_STEP) return;
+    notches += units;
+    const stepPx = units !== 0 ? WHEEL_NOTCH_PX : APP_ZOOM_WHEEL_STEP;
+    if (Math.abs(notches) < WHEEL_NOTCH_UNITS && Math.abs(travel) < stepPx) return;
     // One step per event, however far a coalesced burst travelled.
-    travel = 0;
+    forget();
     apply(intent);
   };
 
