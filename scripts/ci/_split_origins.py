@@ -74,6 +74,11 @@ ORIGINS: dict[str, str] = {
     "dodaios/ui/looks/loader.py": "dodaios/looks/loader.py",
     "dodaios/looks/install.py": "dodaios/ui/looks/install.py",
     "dodaios/ui/looks/install.py": "dodaios/looks/install.py",
+    # The bar's placement and saved position were split out of the bar's interaction module
+    # into desktop_shell; the old module keeps the click resolver and re-exports the rest. A
+    # change to either half can break the callers of the other, so each is judged as both.
+    "dodaios/desktop_shell/bar_placement.py": "dodaios/ui/dodaiosbar/interaction.py",
+    "dodaios/ui/dodaiosbar/interaction.py": "dodaios/desktop_shell/bar_placement.py",
     # The WebSocket wire models moved next to the web channel; the old module re-exports
     # them. A change to either half can break the callers of the other, so each is judged
     # as both.
