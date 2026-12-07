@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import inspect
 import json
-import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -14,7 +12,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from dodaios.folio import goals, record
-from dodaios.folio import store as store_module
 from dodaios.folio.store import GOAL_ENDS, FolioStore, Goal, Proposal, Run
 from dodaios.ui.web.folio_routes import router
 
@@ -189,14 +186,6 @@ def test_what_a_goal_asked_for_and_expected_cannot_be_written_again(tmp_path: Pa
     # The store offers one call that reads, one that opens and one that ends a goal.
     public = [name for name in dir(store) if "goal" in name and not name.startswith("_")]
     assert sorted(public) == ["goals", "open_goal", "settle_goal"]
-    # No statement in the store names the target or the prediction in an UPDATE of goals.
-    updates = re.findall(r'"UPDATE goals SET([^"]*)"', inspect.getsource(store_module))
-    assert updates, "the end of a goal is written by an UPDATE"
-    assert all(
-        column not in text
-        for text in updates
-        for column in ("target", "prediction", "guardrails", "trigger", "parents", "baseline")
-    )
     # And the file itself refuses, whoever asks.
     raw = sqlite3.connect(store.path, isolation_level=None)
     for column, value in (

@@ -352,6 +352,51 @@ def _end(goal: Goal, runs: list[Run], proposals: list[Proposal]) -> dict[str, An
     return {**measure(goal, runs, proposals), "guardrails": guard(goal, runs, proposals)}
 
 
+def _judge(store: FolioStore, goal: Goal, result: dict[str, Any], now: int) -> None:
+    """End a goal whose window is full: by its target first, then by its guardrails."""
+    fell = [rail["metric"] for rail in result["guardrails"] if rail["fell"]]
+    reason: dict[str, Any]
+    if not met(goal, result["value"]):
+        state, reason = "missed", {"code": "target_missed"}
+    elif fell:
+        state, reason = "met_at_a_cost", {"code": "guardrail_fell", "guardrails": fell}
+    else:
+        state, reason = "met", {"code": "target_met"}
+    if store.settle_goal(goal, state, result, now, reason=reason).state == "missed":
+        store.add_lesson(goal.project, lesson(goal, result))
+
+
+def _open_wanted(
+    store: FolioStore,
+    wanted: list[Goal],
+    still_open: list[Goal],
+    replaced: list[Goal],
+    after: int,
+    now: int,
+) -> bool:
+    """Open what the record asks for, up to :data:`MAX_OPEN`. A new level goal takes the
+    place of the level goals in ``replaced``, which end as superseded by it. True when a
+    goal was opened."""
+    changed = False
+    taken = {_key(goal) for goal in still_open}
+    for goal in wanted:
+        if len(still_open) >= MAX_OPEN:
+            break
+        if _key(goal) in taken:
+            continue
+        goal.after_ms, goal.opened_ms = after, now
+        old = replaced if goal.kind == "level" else []
+        goal.parents = [{"kind": "goal", "id": gone.id} for gone in old]
+        opened = store.open_goal(goal)
+        for gone in old:
+            why = {"code": "level_fell", "by": opened.id}
+            store.settle_goal(gone, "superseded", gone.result, now, reason=why)
+        still_open.append(opened)
+        taken.add(_key(goal))
+        changed = True
+    return changed
+
+
 def review(
     store: FolioStore, project: str, runs: list[Run], proposals: list[Proposal], now: int
 ) -> bool:
@@ -370,43 +415,17 @@ def review(
             store.settle_goal(goal, "given_up", result, now, reason={"code": "source_off"})
             changed = True
         elif goal.kind == "level" and not full and level_now < _level(goal.subject):
+            goal.result = result  # how far it got, written when its successor is open
             replaced.append(goal)
         elif not full:
             still_open.append(goal)
         else:
-            fell = [rail["metric"] for rail in result["guardrails"] if rail["fell"]]
-            reason: dict[str, Any]
-            if not met(goal, result["value"]):
-                state, reason = "missed", {"code": "target_missed"}
-            elif fell:
-                state, reason = "met_at_a_cost", {"code": "guardrail_fell", "guardrails": fell}
-            else:
-                state, reason = "met", {"code": "target_met"}
-            if store.settle_goal(goal, state, result, now, reason=reason).state == "missed":
-                store.add_lesson(project, lesson(goal, result))
+            _judge(store, goal, result, now)
             changed = True
-    taken = {_key(goal) for goal in still_open}
     # Only what ends after this moment counts for a new goal, never what led to it.
     newest = max([now, *(r.updated_ms for r in runs), *(p.updated_ms for p in proposals)])
-    for goal in _wanted(project, runs, proposals):
-        if len(still_open) >= MAX_OPEN:
-            break
-        if _key(goal) in taken:
-            continue
-        goal.after_ms, goal.opened_ms = newest, now
-        if goal.kind == "level":
-            goal.parents = [{"kind": "goal", "id": old.id} for old in replaced]
-        opened = store.open_goal(goal)
-        if goal.kind == "level":
-            for old in replaced:
-                ended = _end(old, runs, proposals)
-                why = {"code": "level_fell", "by": opened.id}
-                store.settle_goal(old, "superseded", ended, now, reason=why)
-            replaced = []
-        still_open.append(opened)
-        taken.add(_key(goal))
-        changed = True
-    return changed
+    wanted = _wanted(project, runs, proposals)
+    return _open_wanted(store, wanted, still_open, replaced, newest, now) or changed
 
 
 def give_up(
