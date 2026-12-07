@@ -13,6 +13,7 @@ from dodaios.core.live_limits import (
     clip_middle,
     estimated_tokens,
 )
+from dodaios.live.config import build_backend_config, build_session_config
 from dodaios.live.recovery import (
     HISTORY_CONTEXT_RULE,
     REASONING_HISTORY_TOKENS,
@@ -23,7 +24,6 @@ from dodaios.plugins.realtime.openai_subscription_live import (
     MAX_HISTORY_BYTES,
     _session_config,
 )
-from dodaios.live.config import build_backend_config, build_session_config
 
 
 def transcript(messages):

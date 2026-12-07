@@ -304,9 +304,9 @@ async def test_voice_executes_real_inline_and_mission_skills_and_injects_roster(
     )
 
     registry = SkillRegistry(tmp_path)
-    registry.load_all()
+    registry.reload_sync()
     prev_ctx = try_get_skill_context()
-    set_skill_context(SkillContext(registry=registry, runner=SkillRunner()))
+    set_skill_context(SkillContext(registry=registry, runner=SkillRunner(registry)))
 
     run_skill_tool = RunSkillTool()
     run_shell_tool = RunShellTool()
@@ -405,7 +405,9 @@ async def test_voice_executes_real_inline_and_mission_skills_and_injects_roster(
         )
         sub._language = "en"
         sub._conversation_language = "en"
-        backend = await sub._backend_config("please run my morning routine", application_event=False)
+        backend = await sub._backend_config(
+            "please run my morning routine", application_event=False
+        )
         assert "[Installed skills]" in backend["instructions"]
         assert "[Matched skill: morning-routine]" in backend["instructions"]
     finally:
@@ -829,4 +831,17 @@ async def test_subscription_session_reconciles_and_executes_search_web(monkeypat
     session._reasoning = reasoning
     connect_plugin = True
     try:
-        await session._delegate("del-1", "Search weat
+        await session._delegate("del-1", "Search weather in Berlin")
+        assert reasoning.requests
+        declared = _declared_canon_map(reasoning.requests[0]["tools"])
+        assert set(PARITY) <= declared.keys()
+        assert "mcp_linear" in declared["discover_tools"]["description"]
+        assert ("search_web", {"query": "weather Berlin"}) in gateway.calls
+        assert any(
+            item.get("type") == "session.commentary.append"
+            and "Sunny in Berlin." in item.get("content", "")
+            for item in connection.sent
+        )
+    finally:
+        await session._tools.close()
+        session._ledger.close()
