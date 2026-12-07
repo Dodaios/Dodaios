@@ -36,7 +36,7 @@ COPY dodaios/marketplace/seed_catalog.json /build/dodaios/marketplace/seed_catal
 RUN npm run build
 
 # --- Stage 2: runtime --------------------------------------------------------
-FROM python:3.14-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170 AS runtime
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
