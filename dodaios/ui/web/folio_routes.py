@@ -2,6 +2,7 @@
 
     GET    ""                          The whole page: projects, proposals, runs, checks, lessons,
                                        and what Folio counted about its own work (record, goals)
+                                       and what each project can do today (capabilities)
     PUT    /projects/{key}             Switch a project on or off, or set its mode (1, 2, 3)
     POST   /confirm                    The person confirmed which projects Folio looks after
     POST   /pause                      ``{"paused": true}`` starts nothing new

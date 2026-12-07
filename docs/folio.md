@@ -238,6 +238,8 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | Table | Holds |
 | --- | --- |
 | `projects` | the person's choice, the mode, the activity reading |
+| `capabilities` | what the project can do today: a job, its area and the evidence, at a revision |
+| `capability_surfaces` | the reachable surfaces already put to a model, so each is asked about once |
 | `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
 | `runs` | branch, thread, checks, critic verdict, pull request |
@@ -346,6 +348,75 @@ start by itself, it prefers the kind of work it knows least about:
 The first line of every run's journal says why it was started ("Chosen
 because no run of this kind of work has finished here yet.").
 
+## The capability map (`capabilities.py`)
+
+Per project, a list of what the product can do today, worded as things a user
+can get done. It is what a later step measures novelty against: a proposal is
+new only if it opens a job that is not on this list. (Not to be confused with
+the level, `capability.py`.)
+
+An **entry** is a job in one sentence ("schedule a task to run every
+morning"), the area of the product it belongs to, and the evidence that it
+exists: files, routes, commands, settings or doc headings of the committed
+tree, with the last revision they were seen at.
+
+It is built in steps, so no call reads a whole repository:
+
+1. **Plain Python collects the surfaces a user can reach** (`reachable.py`),
+   from the committed tree at one revision (`git ls-tree`, `git grep`), never
+   from the working tree. The collectors are small and generic: Markdown
+   headings down to the third level; the shell blocks of a README; the scripts
+   of `package.json` and `pyproject.toml`, `make` and `just` targets;
+   sub-commands and routes found by one simple pattern per language (Python,
+   JavaScript and TypeScript, Go, Ruby, Java and Kotlin, PHP, Rust, C#); the
+   top-level names of settings files and example environment files; and page
+   files by the folder they lie in. Tests, dependencies and build output are
+   left out. A repository in a language no pattern knows yields a shorter
+   list, never an error. At most 120 surfaces of each kind are put to a model.
+2. **A model groups them into jobs**, one call per round: at most 40 surfaces
+   in, at most 12 jobs out. A round is shown the entries the map already has,
+   so it can add evidence to one of them instead of wording the same job
+   again. The call goes the way research asks (a subscription or a local
+   model, never a per-token key, yielding to the person's own sessions). A
+   round takes the place of a research step, at most every other pass of a
+   project, so a map that is still being built never keeps its investigations
+   waiting.
+3. **Python keeps only what points at evidence.** A job must name surfaces of
+   its own round by number, and every evidence path must be a file of the
+   revision; an entry with a missing path is refused. An answer that cannot be
+   read is asked again, and after 3 unreadable answers that batch of surfaces
+   is left out.
+
+Each surface is put to a model once. **At a new revision** Python collects
+again and checks every entry: an evidence item is gone when its file is gone,
+or when the route, command, setting or heading it names is no longer found in
+that file. An entry with no evidence left is marked **stale**, and is checked
+again at every later revision: it is current again when its evidence returns
+or a round attaches new evidence to it. Only surfaces that are new cost a
+model call.
+
+**The person's edits win over a rebuild.** An entry can be corrected, merged
+into another or removed (`CapabilityMap.correct`, `merge`, `remove`). A
+corrected wording is never rewritten; a rebuild may only add evidence to it. A
+removed or merged entry stays as a tombstone, so the same job is not brought
+back. Evidence the person names is checked like any other. These calls have no
+route yet; the page for the map comes with a later step.
+
+`nearest(store, project, text)` returns the entries closest to a text by words
+(SQLite FTS5 with word stems where the build has it, a count of shared words
+otherwise), current and stale ones, each with its state.
+
+`GET /api/folio` carries the map read-only as `capabilities`, per project that
+is switched on: the entries with their evidence, and counts, never a share:
+`surfaces` ("sorted x of n") and `stale` ("x of n"). While surfaces still wait
+to be sorted, `complete` is false: the list is then a part of the map, and the
+answer says so.
+
+The map is not a yardstick a learner can move: it is not a surface in
+`dodaios/self_change/surfaces.py`, nothing in it is tunable, and what a model
+writes into it is only the wording; that an entry exists rests on evidence
+Python checked.
+
 ## Who may do what
 
 The choice of projects, the mode, a seal, an approval and switching the loop
@@ -377,3 +448,5 @@ approve its own work.
 
 `tests/unit/folio/`: a scripted coding agent and a fake GitHub on real git
 repositories. No model is asked and nothing reaches the network.
+The capability map is tested on a small Go service (`test_capabilities.py`),
+its collectors one at a time (`test_reachable.py`).

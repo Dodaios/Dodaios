@@ -204,6 +204,49 @@ describe("normalizeOverview", () => {
     ]);
   });
 
+  it("gives whole capability maps, and none for a backend that has no map", () => {
+    expect(normalizeOverview({}).capabilities).toEqual([]);
+    const data = normalizeOverview({
+      capabilities: [
+        {
+          project: "kiln",
+          revision: "abc",
+          surfaces: { sorted: 40 },
+          entries: [
+            { id: "c", job: "schedule a firing", state: "stale", evidence: [{ kind: "route", path: "api.go", text: "POST /firings", gone: true }, { path: "README.md", kind: "riddle" }] },
+            { id: "d", job: "export a glaze list", state: "something-new", edited: true },
+          ],
+        },
+      ],
+    });
+    expect(data.capabilities).toEqual([
+      {
+        project: "kiln",
+        revision: "abc",
+        // Without the word of the backend the map is not called complete.
+        complete: false,
+        surfaces: { sorted: 40, of: 0 },
+        stale: { count: 0, of: 0 },
+        entries: [
+          {
+            id: "c",
+            project: "",
+            job: "schedule a firing",
+            area: "",
+            state: "stale",
+            edited: false,
+            revision: "",
+            evidence: [
+              { kind: "route", path: "api.go", text: "POST /firings", gone: true },
+              { kind: "file", path: "README.md", text: "", gone: false },
+            ],
+          },
+          { id: "d", project: "", job: "export a glaze list", area: "", state: "current", edited: true, revision: "", evidence: [] },
+        ],
+      },
+    ]);
+  });
+
   it("reads the first answer, sent before the project library has been read", () => {
     const data = normalizeOverview({ first_visit: true, syncing: true, projects: [] });
     expect(data.syncing).toBe(true);
