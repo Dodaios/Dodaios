@@ -1221,3 +1221,23 @@ async def test_deleting_a_team_stops_its_goals_and_frees_its_lead(team):
     assert (await rt.roster.get("boss")).tier is Tier.SPECIALIST
     assert rt.team_leads.group_led_by("boss") is None
     assert (LEAD, svc.sent[0][3]) in svc.cancelled
+
+
+@pytest.mark.parametrize(
+    ("goal_text", "expected_lang"),
+    [
+        ("Bonjour, préparez le plan de lancement pour vendredi.", "fr"),  # i18n-allow
+        ("Merhaba, cuma gününe kadar lansman planını hazırlayın.", "tr"),  # i18n-allow
+        ("金曜日までにローンチ計画を準備してください。", "ja"),  # i18n-allow
+    ],
+)
+async def test_team_goal_preserves_non_supported_conversation_languages(
+    team, goal_text: str, expected_lang: str
+):
+    rt, svc = team
+    svc.replies[LEAD] = "Done."
+    goal = await rt.team_leads.start_goal("team", goal_text)
+    assert goal.lang == expected_lang
+    await until(_state_is(rt, goal.goal_id, TeamGoalState.DONE))
+    lead_calls = [c for c in svc.sent if c[0] == LEAD]
+    assert lead_calls and lead_calls[0][2]["output_language"] == expected_lang
