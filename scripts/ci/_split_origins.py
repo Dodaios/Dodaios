@@ -79,6 +79,11 @@ ORIGINS: dict[str, str] = {
     # change to either half can break the callers of the other, so each is judged as both.
     "dodaios/desktop_shell/bar_placement.py": "dodaios/ui/dodaiosbar/interaction.py",
     "dodaios/ui/dodaiosbar/interaction.py": "dodaios/desktop_shell/bar_placement.py",
+    # The WebSocket wire models moved next to the web channel; the old module re-exports
+    # them. A change to either half can break the callers of the other, so each is judged
+    # as both.
+    "dodaios/channels/ws_schema.py": "dodaios/ui/web/schema.py",
+    "dodaios/ui/web/schema.py": "dodaios/channels/ws_schema.py",
     # The plugin token store and its locks moved into core; the old modules re-export
     # them. A change to either half can break the callers of the other, so each is
     # judged as both.

@@ -233,6 +233,60 @@ describe("the receipt under the person's message", () => {
   });
 });
 
+describe("memories used", () => {
+  const message = (text: string, lines?: string[]) =>
+    reduceEvents(EMPTY_TIMELINE, [
+      ev("user_message", { text }),
+      ev("turn_started", { turn_id: "t1" }),
+      ...(lines ? [ev("memories_used", { turn_id: "t1", lines })] : []),
+    ]).items;
+
+  it("lists the lines that were sent, under the message, once opened", () => {
+    render(
+      <AgentTimeline
+        items={message("When is Lea's birthday?", ["- Lea's birthday is on 14 March."])}
+        assistantName="Dodaios"
+        providerLabel={(id) => id}
+        onDecide={() => undefined}
+        bubbles
+      />,
+    );
+    const row = screen.getByTestId("memories-used");
+    expect(row.tagName).toBe("DETAILS");
+    expect(row.hasAttribute("open")).toBe(false);
+    expect(row.textContent).toContain("1 memory used");
+    fireEvent.click(row.querySelector("summary")!);
+    expect(row.hasAttribute("open")).toBe(true);
+    expect(screen.getByTestId("memories-used-list").textContent).toBe("- Lea's birthday is on 14 March.");
+    // The bubble stays the person's own words.
+    expect(screen.getByTestId("agent-message-user").textContent).toBe("When is Lea's birthday?");
+  });
+
+  it("says when none were attached, and stays quiet when the message has no record", () => {
+    const { unmount } = render(
+      <AgentTimeline
+        items={message("hello", [])}
+        assistantName="Dodaios"
+        providerLabel={(id) => id}
+        onDecide={() => undefined}
+      />,
+    );
+    const none = screen.getByTestId("memories-used");
+    expect(none.textContent).toBe("No memories used");
+    expect(none.tagName).toBe("P");
+    unmount();
+    render(
+      <AgentTimeline
+        items={message("hello")}
+        assistantName="Dodaios"
+        providerLabel={(id) => id}
+        onDecide={() => undefined}
+      />,
+    );
+    expect(screen.queryByTestId("memories-used")).toBeNull();
+  });
+});
+
 describe("several orders in one chat", () => {
   it("draws neither a bubble nor a line for the result of an earlier request", () => {
     draw([
