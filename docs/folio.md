@@ -52,7 +52,7 @@ Set per project. Every project starts in mode 1.
 
 | Mode | What starts a run | Where a run ends |
 | --- | --- | --- |
-| 1 | the person seals a proposal | a pull request held as a draft, or a local branch, for review |
+| 1 | the person seals a proposal | an open pull request, or a local branch, for review |
 | 2 | Folio, by itself | the same: nothing is merged unseen |
 | 3 | Folio, by itself | merged on the default branch once the checks pass |
 
@@ -66,19 +66,43 @@ starts is described under "Which run starts next".
 
 ### Nothing merges unseen (modes 1 and 2)
 
-A draft pull request cannot be merged by anyone or anything on GitHub,
-including a repository's auto-merge rule and its merge queue. So Folio opens
-its pull request as a draft, and on every pass converts it back to a draft
-and switches auto-merge off if something changed that. This also holds for a
-pull request the coding agent opened by itself because the repository's own
-instructions told it to land its work: Folio finds it by its branch, also while
-the agent is still working, adopts it and holds it. The person's approval on
-the page releases it: marked ready, merged when its checks pass.
+Folio opens a normal pull request, ready for review and not a draft, so the
+repository's own pull request CI runs on its head and the person reviews a
+change whose checks already ran. On every pass Folio switches auto-merge off
+again if something switched it on, and it never merges before the person's
+approval. This also holds for a pull request the coding agent opened by itself
+because the repository's own instructions told it to land its work: Folio
+finds it by its branch, also while the agent is still working, adopts it and
+holds it; a draft the agent opened is marked ready for review once the work is
+checked. The person's approval on the page merges it once its checks pass.
+A repository rule that merges every open pull request by itself (a bot that
+enqueues all of them, for example) is outside this hold: switch such a
+project to a local review or exclude Folio's `dodaios/` branches from the rule.
+
+### What the checks say
+
+The page shows the pull request and what its checks say, linked to the check
+run. Folio reads every check of the pull request's head commit, not one page
+of them, and words the result as one of five outcomes:
+
+| Outcome | When |
+| --- | --- |
+| passing | every check on the head commit passed (or was skipped or neutral) |
+| failing | a check failed, errored, timed out or asks for an action |
+| running | a check still runs |
+| pending | a check waits to start, was cancelled or is stale, or the checks ran on an older commit than the head |
+| none | the pull request has no check at all |
+
+Only *passing* counts as a pass. A failing check goes back to the coding agent
+as a follow-up order. An approval while the checks are not passing waits, and
+the pull request is merged on a later pass once they pass.
 
 ### Mode 3 never bypasses a rule
 
-A merge is asked for only when the checks on the pull request passed (or the
-repository has none and fifteen minutes showed that). When a branch protection
+A merge is asked for only when the checks on the pull request's head passed.
+A project without CI of its own has no checks to wait for: there the change is
+merged on its local proof once fifteen minutes showed that no check comes. A
+project that has CI never merges on absent checks. When a branch protection
 rule refuses it (a required review, for example), the refusal is written on
 the page and the pull request waits. Folio never uses an administrator bypass.
 

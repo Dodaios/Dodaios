@@ -4,9 +4,11 @@ For every run in ``review`` the loop looks again on each pass:
 
 * **A pull request.** Merged: the run is settled as ``merged`` (and as
   *corrected* when the merged commit is not the one Folio pushed). Closed: the
-  run is ``closed``. Still open: in modes 1 and 2 it is held (a draft, with
+  run is ``closed``. Still open: in modes 1 and 2 it is held (open for review,
   auto-merge off) until the person approves it; in mode 3, or once approved,
-  it is marked ready and merged when its checks pass. A branch protection rule
+  it is merged when its checks pass. Only checks that passed on the pull
+  request's head count: running, waiting, failed or absent checks never do
+  (``github.OUTCOMES``). A branch protection rule
   that refuses the merge is never bypassed: the refusal is written down and
   the pull request waits for whoever the rule asks for.
 * **A failing check on the pull request** goes back to the coding agent as a
@@ -35,10 +37,10 @@ from .context import BuildError, Deps
 from .store import Run, now_ms
 
 MAX_CI_FIXES: Final[int] = 2
-#: A pull request with no check at all after this long is landed on its local proof.
+#: A pull request with no check at all after this long is landed on its local proof,
+#: when the project has no CI of its own.
 NO_CI_GRACE_MS: Final[int] = 15 * 60_000
 PATCH_CHARS: Final[int] = 400_000
-_RED: Final[frozenset[str]] = frozenset({"FAILURE", "ERROR"})
 _STATUS: Final[dict[str, str]] = {"A": "added", "M": "modified", "D": "deleted", "R": "renamed"}
 
 
@@ -131,7 +133,7 @@ def _note_refusal(deps: Deps, run: Run, exc: Exception) -> str:
 
 async def _keep_held(deps: Deps, run: Run, host: Any, pull: Any, released: bool) -> Any:
     """Hold a pull request that may not merge yet, and keep the page's copy current."""
-    if not released and (not pull.draft or pull.auto_merge):
+    if not released and pull.auto_merge:
         pull = await asyncio.to_thread(host.hold, pull)
         if not run.data.get("hold_noted"):
             deps.store.save_run(run, hold_noted=True)
@@ -153,11 +155,16 @@ def _ci_follow_up(deps: Deps, run: Run, pull: Any) -> str:
     return ci_order(pull.failing)
 
 
+def _no_ci(run: Run, pull: Any) -> bool:
+    """No check at all, in a project without CI: its local proof is all there is."""
+    return pull.checks == "none" and not run.data.get("ci")
+
+
 def _green(run: Run, pull: Any) -> bool:
-    if pull.checks == "SUCCESS":
+    if pull.passing:
         return True
     age = now_ms() - int(run.data.get("opened_ms") or run.updated_ms)
-    return not pull.checks and age >= NO_CI_GRACE_MS
+    return _no_ci(run, pull) and age >= NO_CI_GRACE_MS
 
 
 async def _land(deps: Deps, run: Run, host: Any, pull: Any) -> None:
@@ -185,7 +192,7 @@ async def _look_pull(deps: Deps, run: Run) -> str:
         return ""
     released = bool(run.data.get("released")) or run.mode >= 3
     pull = await _keep_held(deps, run, host, pull, released)
-    if pull.checks in _RED:
+    if pull.checks == "failing":
         return _ci_follow_up(deps, run, pull)
     if released and _green(run, pull):
         await _land(deps, run, host, pull)
@@ -223,7 +230,7 @@ async def hold_building(deps: Deps, run: Run) -> None:
     pull = await asyncio.to_thread(
         host.find, str(run.data.get("repo") or ""), str(run.data["branch"])
     )
-    if pull is not None and pull.state == "OPEN" and (not pull.draft or pull.auto_merge):
+    if pull is not None and pull.state == "OPEN" and pull.auto_merge:
         await asyncio.to_thread(host.hold, pull)
         builder._note(deps, run, "review", deps.say("journal.pull_held"))
 
@@ -255,6 +262,7 @@ async def approve(deps: Deps, run: Run) -> str:
     """The person approves a run in review.
 
     Returns ``""`` when it is merged, else why not yet: ``waits_for_checks``
+    (its checks have not passed on the head yet; the loop merges it once they have)
     or ``refused`` (the reason is in the run's journal, not in the answer).
     """
     if run.state != "review":
@@ -271,7 +279,7 @@ async def approve(deps: Deps, run: Run) -> str:
     pull = await asyncio.to_thread(host.get, str(run.data.get("repo") or ""), number)
     try:
         await asyncio.to_thread(host.release, pull)
-        if pull.checks in ("SUCCESS", ""):
+        if pull.passing or _no_ci(run, pull):
             await asyncio.to_thread(host.merge, pull)
             head = str(run.data.get("pr_head") or run.data.get("head") or "")
             await settle(deps, run, "merged", corrected=bool(head) and pull.head_oid != head)
