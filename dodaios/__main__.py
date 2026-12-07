@@ -43,7 +43,7 @@ if len(sys.argv) == 3 and sys.argv[1] == "--audio-device-probe":
 # what a source install spawns; a frozen executable has no ``-m``, so it is
 # re-entered with this private flag instead (see relauncher.RELAUNCHER_FLAG).
 if len(sys.argv) >= 2 and sys.argv[1] == "--relauncher":
-    from dodaios.ui.relauncher import main as _relauncher_main
+    from dodaios.desktop_shell.relauncher import main as _relauncher_main
 
     raise SystemExit(_relauncher_main(sys.argv[2:]))
 
@@ -741,7 +741,7 @@ def _should_detach_from_terminal(
     return True
 
 
-#: Mirrors ``dodaios.ui.relauncher.DESKTOP_SPAWN_ENV_VAR``, read here without
+#: Mirrors ``dodaios.desktop_shell.relauncher.DESKTOP_SPAWN_ENV_VAR``, read here without
 #: importing the relauncher on the way to every launch.
 _DESKTOP_SPAWN_ENV_VAR = "JARVIS_DESKTOP_SPAWNED"
 
@@ -781,7 +781,7 @@ def _windows_console(stream: object) -> bool:
 def _launch_detached() -> int:
     """Start the desktop app in the background and hand the prompt back."""
     from dodaios.cli_ctl.discovery import discover
-    from dodaios.ui.relauncher import launch_desktop_detached
+    from dodaios.desktop_shell.relauncher import launch_desktop_detached
 
     running = discover() is not None
     try:

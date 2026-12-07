@@ -62,6 +62,7 @@ def test_updater_change_turns_on_the_cross_os_updater_lane():
     for path in (
         "dodaios/core/installer_update.py",
         "dodaios\\ui\\relauncher.py",
+        "dodaios/desktop_shell/relauncher.py",
         "packaging/windows/Dodaios.iss",
         "tests/unit/ui/web/test_update_routes_frozen.py",
     ):
