@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ArchiveRestore, Check, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, GitBranch, Loader2, MoreHorizontal, Pin, PinOff, Plus, SquarePen, X } from "lucide-react";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { patchAgentChatSession, type AgentChatSession } from "@/lib/agentChatApi";
+import { isCloudTarget } from "@/lib/agentCloudApi";
 import { removeWorkspace, renameWorkspace, type IdeProject } from "@/lib/agenticIdeApi";
 import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
@@ -24,7 +25,7 @@ import { ThreadPullRequests } from "./ThreadPullRequests";
 import { ThreadFlagMark } from "./ThreadFlags";
 import { useThreadFlagsStore } from "@/store/threadFlags";
 import { ThreadSearch } from "./ThreadSearch";
-import { StartedByBadge } from "./StartedByBadge";
+import { CloudBadge, StartedByBadge } from "./StartedByBadge";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
@@ -504,12 +505,14 @@ export function ThreadTree() {
           selected ? "text-foreground-strong" : "text-foreground-secondary group-hover/thread:text-foreground",
         )}>
         {/* The coding agent's own logo leads the row, where a plain list keeps a bullet;
-            a thread Dodaios opened carries its mark on the logo's lower right. */}
+            a thread Dodaios opened carries its mark on the logo's lower right,
+            one in a provider cloud a cloud on its lower left. */}
         <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
           {mark
             ? <AgentMark agent={mark.agent} label={mark.label} variant="plain" size="sm" />
             : <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60" />}
           {session.started_by && <StartedByBadge startedBy={session.started_by} testId={`thread-${tag}started-by-${session.session_id}`} />}
+          {isCloudTarget(session.computer_id) && <CloudBadge testId={`thread-${tag}cloud-${session.session_id}`} />}
         </span>
         {/* The full name shows over the name only: on the whole row it came
             up over the pull request card as well. */}

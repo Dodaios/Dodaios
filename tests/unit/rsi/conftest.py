@@ -17,6 +17,14 @@ def real_past_work() -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_real_plan_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A replay world under test never asks a real plan how full it is."""
+    from dodaios.rsi.bench import lead_world
+
+    monkeypatch.setattr(lead_world, "plan_usage", lambda account: None)
+
+
+@pytest.fixture(autouse=True)
 def no_real_coding_records(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
     """A night under test never reads this machine's own coding records."""
     if "real_past_work" not in request.fixturenames:

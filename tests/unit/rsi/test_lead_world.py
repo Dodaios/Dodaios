@@ -220,3 +220,72 @@ def test_a_stand_in_still_has_to_pass_every_check(
     turns = _history({"cli": "agy-cli", "model": "g"}, {"cli": "claude-cli", "model": "opus"})
     built = lead_world.build(home=tmp_path / "data", turns=turns, loop=None, idle=lambda: True)
     assert built.world is None and "cooling" in built.reason
+
+
+# ------------------------------------------- a plan that is full hands over to one with room
+
+
+@pytest.fixture
+def two_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
+    """Two CLIs that both start and pass their checks; the test sets how full each plan is."""
+    full: dict[str, float] = {"claude": 10.0, "codex": 10.0}
+    fake = {
+        name: lead_world.LeadCli(account, lambda: ["claude"], lambda prefix, env: "", ClaudeReplay)
+        for name, account in (("claude-cli", "claude"), ("codex-cli", "codex"))
+    }
+    monkeypatch.setattr(lead_world, "CLIS", fake)
+    monkeypatch.setattr(lead_world, "plan_usage", lambda account: {"weekly:": full[account]})
+    return full
+
+
+@pytest.mark.usefixtures("signed_in")
+def test_a_lead_whose_plan_is_full_is_replayed_on_a_cli_with_room(
+    tmp_path: Path, two_clis: dict[str, float]
+) -> None:
+    two_clis["codex"] = 98.0
+    turns = _history({"cli": "codex-cli", "model": "gpt"}, {"cli": "claude-cli", "model": "opus"})
+    built = lead_world.build(home=tmp_path / "data", turns=turns, loop=None, idle=lambda: True)
+    assert built.world is not None, built.reason
+    assert built.world.platform.cli == "claude-cli"
+    assert built.stand_in == (
+        "the lead runs on codex-cli, a usage window of its plan is 80 % full; "
+        "replayed on claude-cli (opus) instead"
+    )
+
+
+@pytest.mark.usefixtures("signed_in")
+def test_a_stand_in_whose_plan_is_full_is_passed_over(
+    tmp_path: Path, two_clis: dict[str, float]
+) -> None:
+    two_clis["codex"] = 98.0
+    turns = _history(
+        {"cli": "agy-cli", "model": "g"},
+        {"cli": "codex-cli", "model": "gpt"},
+        {"cli": "claude-cli", "model": "opus"},
+    )
+    built = lead_world.build(home=tmp_path / "data", turns=turns, loop=None, idle=lambda: True)
+    assert built.world is not None and built.world.platform.cli == "claude-cli"
+    assert built.stand_in.startswith("the lead runs on agy-cli, which has no replay yet;")
+
+
+@pytest.mark.usefixtures("signed_in")
+def test_the_leads_own_cli_with_room_is_kept(tmp_path: Path, two_clis: dict[str, float]) -> None:
+    two_clis["claude"] = 98.0  # the other one is full; it does not matter
+    turns = _history({"cli": "codex-cli", "model": "gpt"}, {"cli": "claude-cli", "model": "opus"})
+    built = lead_world.build(home=tmp_path / "data", turns=turns, loop=None, idle=lambda: True)
+    assert built.world is not None and built.world.platform.cli == "codex-cli"
+    assert built.stand_in == ""
+
+
+@pytest.mark.usefixtures("signed_in")
+def test_when_every_plan_is_full_no_replay_starts_and_the_report_says_why(
+    tmp_path: Path, two_clis: dict[str, float]
+) -> None:
+    two_clis.update(claude=99.0, codex=98.0)
+    turns = _history({"cli": "codex-cli", "model": "gpt"}, {"cli": "claude-cli", "model": "opus"})
+    built = lead_world.build(home=tmp_path / "data", turns=turns, loop=None, idle=lambda: True)
+    assert built.world is None
+    assert built.reason == (
+        "codex-cli: a usage window of its plan is 80 % full; "
+        "claude-cli: a usage window of its plan is 80 % full"
+    )

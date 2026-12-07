@@ -116,7 +116,10 @@
       "hint": "Clique para olhar em volta · W A S D para andar · Espaço para pular · Shift para correr · V para mudar a visão · Tab para o terminal de mão",
       "hint_looking": "W A S D para andar · Espaço para pular · Shift para correr · V para mudar a visão · Tab para o terminal de mão · Esc libera o ponteiro",
       "view_first": "Primeira pessoa",
-      "view_third": "Terceira pessoa"
+      "view_third": "Terceira pessoa",
+      "sound_on": "Som ligado",
+      "sound_off": "Som desligado",
+      "workshops_nav": "Oficinas"
     },
     "prompt": {
       "alight": "Descer na parada {n}",
@@ -196,7 +199,7 @@
       },
       "calm": "Menos movimento de câmera",
       "calm_note": "Sem balanço ao andar e sem figuras oscilando; o bonde espera na primeira parada.",
-      "sound_note": "A Fábrica não tem som.",
+      "sound_note": "Paisagem sonora industrial opcional; silenciada por padrão e alternável na interface.",
       "start_over": "Recomeçar a visita"
     },
     "viewer": {
@@ -228,6 +231,24 @@
     "fallback": {
       "title": "A Fábrica precisa de gráficos 3D",
       "body": "Este computador ou esta janela está sem gráficos 3D agora. Seus pedidos continuam no terminal de mão, e você pode responder aos agentes por lá."
+    },
+    "workshops": {
+      "w01": "01 Fundição de sintaxe",
+      "w02": "02 Montagem de código",
+      "w03": "03 Superfície de app",
+      "w04": "04 Diagrama de vidro",
+      "w05": "05 Laminador de som",
+      "w06": "06 Gráfica de imagem",
+      "w07": "07 Estúdio de filme",
+      "w08": "08 Oficina 3D",
+      "w09": "09 Mundo de jogo",
+      "w10": "10 Montagem final"
+    },
+    "camera": {
+      "overview": "Visão geral",
+      "walk": "Passarela",
+      "tram": "Bonde",
+      "follow": "Seguir peça"
     }
   }
 }

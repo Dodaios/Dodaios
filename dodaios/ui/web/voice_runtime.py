@@ -57,6 +57,13 @@ def voice_engine_status(request: Any) -> dict[str, Any]:
 
 
 def reconnect_realtime(request: Any, *, reason: str) -> bool:
+    app = getattr(request, "app", None)
+    state = getattr(app, "state", None)
+    cfg = getattr(state, "config", None) or getattr(state, "cfg", None)
+    if cfg is not None:
+        from dodaios.speech.call_warmup import schedule_selected_transport_warm
+
+        schedule_selected_transport_warm(cfg)
     pipeline = _pipeline(request)
     reconnect = getattr(pipeline, "reconnect_realtime_session", None)
     if not callable(reconnect):

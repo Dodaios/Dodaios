@@ -458,6 +458,11 @@ def _open(store: FolioStore, kind: str = "") -> list[Goal]:
     return [g for g in found if not kind or g.kind == kind]
 
 
+def _numbers(goal: Goal) -> dict[str, Any]:
+    """What a goal's metric ended at, without the readings of its guardrails."""
+    return {"counted": goal.result["counted"], "value": goal.result["value"]}
+
+
 def test_the_level_rule_is_a_goal_and_is_met_with_its_numbers(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     proposals = [proposal("p"), proposal("big", level=2)]
@@ -479,7 +484,7 @@ def test_the_level_rule_is_a_goal_and_is_met_with_its_numbers(tmp_path: Path) ->
     five = [*four, *history("p", "c", start=3_100)]
     assert goals.review(store, "k", early + noise + five, proposals, 5_000) is True
     settled = store.goals("k", states=("met",))
-    assert [(g.result, g.target, g.settled_ms) for g in settled] == [
+    assert [(_numbers(g), g.target, g.settled_ms) for g in settled] == [
         ({"counted": 5, "value": 3}, 3, 5_000)
     ]
     assert store.lessons("k") == [], "a goal that is met teaches no lesson"
@@ -496,7 +501,7 @@ def test_a_missed_level_goal_stays_in_the_history_and_leaves_a_lesson(tmp_path: 
     runs = history("p", "cfxrc", start=2_000)
     assert goals.review(store, "k", runs, proposals, 3_000) is True
     (missed,) = store.goals("k", states=("missed",))
-    assert missed.result == {"counted": 5, "value": 2} and missed.target == 3
+    assert _numbers(missed) == {"counted": 5, "value": 2} and missed.target == 3
     lesson = store.lessons("k")[0]["text"]
     assert "2 of 5 level-1 runs merged unchanged, the goal was 3" in lesson
     (again,) = _open(store, "level")
@@ -540,7 +545,7 @@ def test_a_source_is_asked_to_propose_better_work(
     assert _open(store, "source") != [], "three of four: the window is not full yet"
     goals.review(store, "k", [], proposals + other + later, 500)
     (done,) = store.goals("k", states=(state,))
-    assert done.kind == "source" and done.result == {"counted": 4, "value": value}
+    assert done.kind == "source" and _numbers(done) == {"counted": 4, "value": value}
     lessons = [row["text"] for row in store.lessons("k")]
     if state == "missed":
         assert "2 of 4 proposals from the source 'scout' were declined or discarded" in lessons[0]
@@ -567,10 +572,10 @@ def test_many_follow_up_orders_become_a_goal(
     assert (goal.metric, goal.target, goal.span, goal.unit) == ("median_nudges", 1, 5, "runs")
     assert goal.baseline == {"counted": 5, "value": 3.0}
 
-    next_runs = [ended(f"n{n}", "p", "failed", 400 + n, nudges=x) for n, x in enumerate(after)]
+    next_runs = [ended(f"n{n}", "p", "merged", 400 + n, nudges=x) for n, x in enumerate(after)]
     goals.review(store, "k", calm + pushed + next_runs, proposals, 500)
     done = [g for g in store.goals("k", states=(state,)) if g.kind == "nudges"]
-    assert [g.result for g in done] == [{"counted": 5, "value": value}]
+    assert [_numbers(g) for g in done] == [{"counted": 5, "value": value}]
     told = [row["text"] for row in store.lessons("k") if "follow-up orders" in row["text"]]
     assert bool(told) is (state == "missed")
     if told:
