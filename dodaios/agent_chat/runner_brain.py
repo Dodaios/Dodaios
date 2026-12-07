@@ -901,6 +901,7 @@ async def _generate(
     pending_before = set(getattr(brain, "_ide_background_tasks", ()))
     # The task inherits the credential override through its context copy, so
     # the scoped brain instance resolves the Agents-tab key on first use.
+    memory_watch = None
     with override_provider_secrets(overrides):
         lead_thread = session.surface == "jarvis" and _is_lead(session.session_id)
         if session.surface == "society" or lead_thread:
@@ -964,6 +965,8 @@ async def _generate(
                             },
                         )
                     )
+        # Opened here, before the task, so the task's context copy carries it.
+        memory_watch = _brain_memory_watch(session, handle)
         task: asyncio.Task[str] = asyncio.create_task(
             brain.generate(text, **kwargs), name=f"agent-chat-brain-{handle.turn_id[:8]}"
         )
@@ -994,6 +997,27 @@ async def _generate(
         raise asyncio.CancelledError
     finally:
         waiter.cancel()
+        _close_memory_watch(memory_watch)
+        from dodaios.agent_chat.memories_used import drain_memories_used
+
+        await drain_memories_used()
+
+
+def _brain_memory_watch(session: Any, handle: Any) -> Any:
+    """Listen for this turn's prompt, except a society turn, which does not recall."""
+    if session.surface == "society":
+        return None
+    from dodaios.agent_chat.memories_used import open_memory_watch
+
+    return open_memory_watch("brain", handle.emit, handle.turn_id)
+
+
+def _close_memory_watch(token: Any) -> None:
+    if token is None:
+        return
+    from dodaios.agent_chat.memories_used import close_memory_watch
+
+    close_memory_watch(token)
 
 
 def _is_lead(session_id: str) -> bool:

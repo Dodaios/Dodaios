@@ -5,7 +5,7 @@ import { hideAskBlocks } from "./askFence";
 import { hideMeetingPass } from "./meetingPass";
 import { readToolChoices, type ToolChoice } from "./toolChoices";
 import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type ApprovalEdits, type RuleScope, type SavedApprovalRule } from "./actionCard/approvalInfo";
-import { userAttachments, type UserAttachment } from "./userAttachment";
+import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
 import { backgroundTasksFrom, type BackgroundTask } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
 
@@ -306,12 +306,10 @@ export interface UserItem {
   toolChoices?: ToolChoice[];
   /** A Jarvis agent wrote this message into a coding thread on the person's behalf. */
   author?: { agentId: string; name: string };
-  /**
-   * The team engine woke a team lead with this turn; nobody typed it. `update`
-   * brings members' results, `check` asks for the report, `resumed` continues
-   * a goal the person resumed.
-   */
+  /** A team engine turn nobody typed (`update`, `check`, or `resumed`). */
   teamEvent?: TeamEvent;
+  /** `memories_used` lines. Empty: none attached. Absent: this message has no record. */
+  memories?: readonly string[];
   tsMs: number;
 }
 
@@ -1124,6 +1122,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           : item,
       ) };
 
+    case "memories_used": return withAttachedMemories(base, turnId, p.lines);
     case "user_message":
       // A message sent into the running turn (mid-turn steering) lands in that
       // turn, where the agent received it: a `steer-` text block the thread draws as the person's own line.
