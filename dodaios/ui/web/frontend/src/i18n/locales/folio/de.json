@@ -345,7 +345,10 @@
       "state": {
         "open": "offen",
         "met": "erreicht",
-        "missed": "verfehlt"
+        "missed": "verfehlt",
+        "met_at_a_cost": "erreicht, mit Einbußen",
+        "given_up": "aufgegeben",
+        "superseded": "ersetzt"
       },
       "level": {
         "name": "Stufe {next} erreichen",

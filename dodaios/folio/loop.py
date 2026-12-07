@@ -247,12 +247,23 @@ class Folio:
         """Blocking: count what the settled runs say, for every project Folio looks after."""
         stamp = now_ms()
         changed = False
-        for project in self.store.projects():
-            if project.enabled and not project.blocked:
+        for project in self.store.projects(include_gone=True):
+            if project.gone or project.choice == "off":
+                changed = self._give_up(project, stamp) or changed
+            elif project.enabled and not project.blocked:
                 changed = self._learn(project, stamp) or changed
         if changed:
             self.changed()
         return changed
+
+    def _give_up(self, project: Project, stamp: int) -> bool:
+        """Blocking: a project that is gone or switched off fills no window any more, so its
+        open goals end as given up. True when one did."""
+        if not self.store.goals(project.key, states=("open",), limit=1):
+            return False
+        runs, proposals = self._facts(project.key)
+        code = "project_gone" if project.gone else "project_off"
+        return goals.give_up(self.store, project.key, runs, proposals, code, stamp)
 
     # ------------------------------------------------------------ projects
 

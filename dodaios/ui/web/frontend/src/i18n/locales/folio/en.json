@@ -345,7 +345,10 @@
       "state": {
         "open": "open",
         "met": "met",
-        "missed": "missed"
+        "missed": "missed",
+        "met_at_a_cost": "met at a cost",
+        "given_up": "given up",
+        "superseded": "replaced"
       },
       "level": {
         "name": "Reach level {next}",

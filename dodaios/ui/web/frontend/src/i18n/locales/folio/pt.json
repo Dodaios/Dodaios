@@ -345,7 +345,10 @@
       "state": {
         "open": "em aberto",
         "met": "cumprida",
-        "missed": "não cumprida"
+        "missed": "não cumprida",
+        "met_at_a_cost": "cumprida com um custo",
+        "given_up": "abandonada",
+        "superseded": "substituída"
       },
       "level": {
         "name": "Chegar ao nível {next}",
