@@ -21,7 +21,7 @@ import { LOOP_STEPS, folioApi, loopDone, loopStep, type FolioJournalLine, type F
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { DiffInlay } from "./DiffInlay";
-import { Block, DetailHead, ErrorLine, PANE, TextLink, joinFacts } from "./parts";
+import { Block, DetailHead, ErrorLine, PANE, TEXT_LINK, TextLink, joinFacts } from "./parts";
 import { AgentBadge, PrBadge } from "./visual";
 import { inkTime, word } from "./words";
 
@@ -118,11 +118,23 @@ function ThreadLink({ thread }: { thread: string }) {
 export function RunWho({ run }: { run: FolioRun }) {
   const t = useT();
   const checks = run.pr?.checks ? fill(t("folio.pr.checks"), { checks: word(t, "pr.check", run.pr.checks) }) : "";
+  // The check run itself, when GitHub named one: the failing or running run first.
+  const checksLink = run.pr?.checks_url && /^https?:\/\//.test(run.pr.checks_url) ? run.pr.checks_url : "";
   return (
     <p className="flex flex-wrap items-center gap-x-5 gap-y-2" data-testid="folio-run-who">
       <AgentBadge run={run} />
       <PrBadge run={run} />
-      {checks && <span className="text-body text-muted-foreground">{checks}</span>}
+      {checks &&
+        (checksLink ? (
+          <a href={checksLink} target="_blank" rel="noreferrer" className={TEXT_LINK} data-testid="folio-pr-checks">
+            {checks}
+            <ArrowUpRight aria-hidden="true" />
+          </a>
+        ) : (
+          <span className="text-body text-muted-foreground" data-testid="folio-pr-checks">
+            {checks}
+          </span>
+        ))}
     </p>
   );
 }
