@@ -14,6 +14,9 @@
 
 No embeddings and no vector index: look-ups are by project, by path prefix and
 by words.
+
+The table ``charters`` is in this file too, but belongs to :mod:`.charter`, which
+creates and reads it on its own connection.
 """
 
 from __future__ import annotations

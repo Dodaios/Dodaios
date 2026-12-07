@@ -256,6 +256,87 @@
         "review": "Prüfung"
       }
     },
+    "charter": {
+      "open": "Leitbild",
+      "title": "Leitbild",
+      "back": "Zurück zur Arbeit",
+      "loading": "Das Leitbild wird gelesen",
+      "working": "Wird bearbeitet",
+      "state": {
+        "none": "Noch kein Leitbild",
+        "draft": "Ein Entwurf wartet auf dich",
+        "confirmed": "In Kraft",
+        "amendment": "Änderungen warten auf dich"
+      },
+      "lead": {
+        "none": "Dieses Projekt hat noch kein Leitbild. {name} kann eines aus den eigenen Dateien des Projekts entwerfen, oder du schreibst die Zeilen selbst. Ein Leitbild sagt, für wen das Projekt da ist, wofür es steht und welche Grenzen kein Vorschlag überschreiten darf.",
+        "draft": "Das ist ein Entwurf. Nichts davon gilt, bevor du es bestätigst. Du kannst jede Zeile umformulieren, entfernen und eigene hinzufügen.",
+        "confirmed": "Du hast dieses Leitbild {when} bestätigt. Es bleibt, wie es ist, bis du eine Änderung bestätigst.",
+        "amendment": "Diese Änderungen warten auf dich. Das Leitbild, das du bestätigt hast, gilt weiter, bis du sie bestätigst."
+      },
+      "draft": "Aus den Dateien des Projekts entwerfen",
+      "redraft": "Die Dateien erneut lesen",
+      "confirm": "Leitbild bestätigen",
+      "confirm_changes": "Änderungen bestätigen",
+      "discard": "Entwurf verwerfen",
+      "discard_changes": "Änderungen verwerfen",
+      "kept": "{n} von {total} entworfenen Zeilen wurden behalten. Eine Zeile fällt weg, wenn die zitierte Stelle nicht in der genannten Datei steht.",
+      "missing": "In diesem Projekt nicht gefunden: {what}.",
+      "missing_kind": {
+        "readme": "eine README",
+        "docs_index": "ein Verzeichnis der Dokumentation",
+        "decisions": "Entscheidungsprotokolle",
+        "instructions": "Anweisungsdateien für Coding-Agenten"
+      },
+      "section": {
+        "audience": {
+          "title": "Für wen es da ist",
+          "hint": "Die Menschen, für die dieses Projekt gemacht ist."
+        },
+        "jobs": {
+          "title": "Aufgaben, die es Menschen abnimmt",
+          "hint": "Was jemand damit erledigt, in den eigenen Worten."
+        },
+        "principles": {
+          "title": "Wofür es steht",
+          "hint": "Woran sich das Projekt hält, wenn eine Entscheidung schwer ist."
+        },
+        "limits": {
+          "title": "Harte Grenzen",
+          "hint": "Je ein Satz, an dem sich ein Vorschlag messen lässt. Kein Vorschlag darf eine überschreiten."
+        },
+        "not": {
+          "title": "Was es bewusst nicht ist",
+          "hint": "Was das Projekt mit Absicht weglässt."
+        }
+      },
+      "empty": "Noch keine Zeile.",
+      "yours": "Deine Zeile",
+      "change": {
+        "new": "Neu",
+        "changed": "Geändert"
+      },
+      "removed": "Würde entfernt",
+      "edit": "Umformulieren",
+      "edit_label": "Eine Zeile umformulieren in: {what}",
+      "remove": "Entfernen",
+      "save": "Speichern",
+      "cancel": "Abbrechen",
+      "add": "Zeile hinzufügen",
+      "add_label": "Eine eigene Zeile für: {what}",
+      "add_placeholder": "Eine eigene Zeile",
+      "error": {
+        "load": "Das Leitbild konnte nicht gelesen werden. {detail}",
+        "charter_changed": "Das Leitbild hat sich geändert, seit du es gelesen hast. Sieh es dir noch einmal an und entscheide dann.",
+        "charter_no_model": "Gerade ist dafür kein Abo und kein lokales Modell frei. Es wurde nichts berechnet. Versuch es später noch einmal oder schreib die Zeilen selbst.",
+        "charter_no_answer": "Das Modell hat keine brauchbare Antwort gegeben. Versuch es noch einmal oder schreib die Zeilen selbst.",
+        "charter_empty": "Ein Leitbild braucht mindestens eine Zeile.",
+        "charter_nothing_waits": "Es wartet nichts auf deine Bestätigung.",
+        "charter_first_visit": "Bestätige zuerst, um welche Projekte sich {name} kümmert.",
+        "charter_no_revision": "Dieses Projekt hat keinen Commit, der gelesen werden könnte.",
+        "charter_no_project": "Dieses Projekt ist nicht mehr in der Bibliothek."
+      }
+    },
     "chronicle": {
       "title": "Verlauf",
       "empty": "Abgeschlossene und aufgegebene Arbeit wird hier vermerkt, die neueste zuerst.",
