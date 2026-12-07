@@ -26,7 +26,7 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # ---------------------------------------------------------------------
 # Trigger
@@ -188,6 +188,16 @@ class WorkflowDef(BaseModel):
     created_at_ns: int = 0
     created_by: str = "user"            # "user" | "seed" | "brain"
     tags: tuple[str, ...] = Field(default_factory=tuple)
+    account_email: str | None = Field(default=None, max_length=160)
+    agent_id: str | None = Field(default=None, max_length=80)
+
+    @field_validator("account_email", "agent_id", mode="before")
+    @classmethod
+    def _normalize_optional_id(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        return cleaned or None
 
 
 WorkflowRunState = Literal[

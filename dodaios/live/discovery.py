@@ -15,6 +15,10 @@ _PAGE_BYTES = 12_000
 _STOP_WORDS = frozenset("a an and are for in is it of on or the to with jarvis".split())
 
 
+def _canon(name: str) -> str:
+    return name.strip().casefold().replace("-", "_").replace(".", "_")
+
+
 def _words(text: str) -> set[str]:
     # Split canonical snake/kebab names and punctuation as well as ordinary prose.
     words = set(re.findall(r"[^\W_]+", text.casefold())) - _STOP_WORDS
@@ -40,9 +44,9 @@ def discover(catalog: Iterable[SupervisorToolDescriptor], query: str, offset: in
     )
     weights = {word: math.log(1 + len(indexed) / (1 + frequencies[word])) for word in terms}
     ranked: list[tuple[float, SupervisorToolDescriptor]] = []
+    query_canon = _canon(query)
     for descriptor, name_words, description_words in indexed:
-        name = descriptor.name.casefold()
-        if query.strip().casefold() == name:
+        if query_canon and query_canon == _canon(descriptor.name):
             # An exact lookup must not bring along other tools mentioning this name.
             ranked = [(1, descriptor)]
             break

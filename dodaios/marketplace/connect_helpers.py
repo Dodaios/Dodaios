@@ -12,6 +12,8 @@ import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from dodaios.marketplace.auth import AuthHandler, PkceLoopbackConfig
     from dodaios.marketplace.catalog import OAuthPkceLoopbackAuth
     from dodaios.marketplace.token_store import TokenStore
@@ -118,7 +120,14 @@ def resolve_pkce_client(
     return client_id, client_secret
 
 
-def build_pkce_config(plugin_id: str, auth: OAuthPkceLoopbackAuth) -> PkceLoopbackConfig:
+def build_pkce_config(
+    plugin_id: str,
+    auth: OAuthPkceLoopbackAuth,
+    *,
+    login_hint: str | None = None,
+    extra_scopes: Sequence[str] | None = None,
+    account: str | None = None,
+) -> PkceLoopbackConfig:
     """The one PKCE handler config used by connect AND refresh.
 
     Resolves the effective client and, for a shipped client whose provider
@@ -134,6 +143,11 @@ def build_pkce_config(plugin_id: str, auth: OAuthPkceLoopbackAuth) -> PkceLoopba
     # that carries its own secret (expert override, publisher secret) always
     # talks to the provider directly.
     broker = None if client_secret else broker_family_for_client(client_id)
+    scopes = list(auth.scopes)
+    if extra_scopes:
+        for scope in extra_scopes:
+            if scope and scope not in scopes:
+                scopes.append(scope)
     return PkceLoopbackConfig(
         plugin_id=plugin_id,
         authorization_url=auth.authorization_url,
@@ -142,7 +156,7 @@ def build_pkce_config(plugin_id: str, auth: OAuthPkceLoopbackAuth) -> PkceLoopba
         client_id=client_id,
         client_secret=client_secret,
         callback_port=auth.callback_port or 0,
-        scopes=list(auth.scopes),
+        scopes=scopes,
         scope_separator=auth.scope_separator,
         # Slack-specific: PKCE-enabled apps must use user_scope= per
         # docs.slack.dev/authentication/using-pkce. When the catalog marks a
@@ -153,10 +167,18 @@ def build_pkce_config(plugin_id: str, auth: OAuthPkceLoopbackAuth) -> PkceLoopba
         offline_access=auth.offline_access,
         client_auth_method=auth.client_auth_method,
         token_broker=broker,
+        login_hint=login_hint,
+        account=account,
     )
 
 
-def build_handler_from_catalog(plugin_id: str) -> AuthHandler | None:
+def build_handler_from_catalog(
+    plugin_id: str,
+    *,
+    login_hint: str | None = None,
+    extra_scopes: Sequence[str] | None = None,
+    account: str | None = None,
+) -> AuthHandler | None:
     """Return the AuthHandler for a catalog plugin, or ``None`` if the plugin
     is unknown or uses a non-refreshable auth mode (e.g. ``pat_paste``)."""
     from dodaios.marketplace.auth import (
@@ -197,7 +219,15 @@ def build_handler_from_catalog(plugin_id: str) -> AuthHandler | None:
             )
         )
     if isinstance(auth, OAuthPkceLoopbackAuth):
-        return PkceLoopbackHandler(build_pkce_config(plugin_id, auth))
+        return PkceLoopbackHandler(
+            build_pkce_config(
+                plugin_id,
+                auth,
+                login_hint=login_hint,
+                extra_scopes=extra_scopes,
+                account=account,
+            )
+        )
     return None  # pat_paste / allowlist — no refreshable OAuth handler
 
 

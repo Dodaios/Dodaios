@@ -75,11 +75,15 @@ class CredentialSpec:
     url: str = ""
     #: What a ``token`` field holds (``api_key``, ``client_secret`` …), for the vault's list.
     secret_kind: str = ""
+    #: Optional approved account email and preserved task suspension context for Connect cards.
+    account_email: str = ""
+    task_context: dict[str, Any] | None = None
 
     @classmethod
     def build(
         cls, env: str, label: Any, description: Any = "", placeholder: Any = "",
         *, replace: bool = False, kind: Any = TOKEN, url: Any = "", secret_kind: Any = "",
+        account_email: str = "", task_context: dict[str, Any] | None = None,
     ) -> CredentialSpec:
         name = _text(label, 80)
         if not name:
@@ -89,6 +93,12 @@ class CredentialSpec:
             env, name, _text(description, 400), _text(placeholder, 80), replace,
             field_kind, _text(url, 300) if field_kind == LOGIN else "",
             _text(secret_kind, 32) if field_kind == TOKEN else "",
+            _text(account_email, 160) if field_kind in (PLUGIN, CLI) else "",
+            (
+                dict(task_context)
+                if isinstance(task_context, dict) and field_kind in (PLUGIN, CLI)
+                else None
+            ),
         )
 
     def to_payload(self) -> dict[str, Any]:
@@ -102,6 +112,10 @@ class CredentialSpec:
             payload["url"] = self.url
         if self.secret_kind:
             payload["secret_kind"] = self.secret_kind
+        if self.account_email:
+            payload["account_email"] = self.account_email
+        if self.task_context:
+            payload["task_context"] = dict(self.task_context)
         return payload
 
 
@@ -168,6 +182,12 @@ class CredentialRequests:
                 replace=bool(payload.get("replace")),
                 kind=payload.get("kind") or TOKEN, url=payload.get("url") or "",
                 secret_kind=payload.get("secret_kind") or "",
+                account_email=str(payload.get("account_email") or ""),
+                task_context=(
+                    payload.get("task_context")
+                    if isinstance(payload.get("task_context"), dict)
+                    else None
+                ),
             )
             assert self._restore_save is not None
             save = self._restore_save(session_id, spec)
@@ -199,7 +219,10 @@ class CredentialRequests:
                 and card.spec.env == spec.env and card.spec.kind == spec.kind
             ):
                 if not renew or card.turn_id == turn_id or card.saving is not None:
-                    return rid
+                    if card.spec.account_email == spec.account_email or card.saving is not None:
+                        return rid
+                    if not renew:
+                        continue
                 await self._close(rid, SUPERSEDED)
         key = (session_id, turn_id)
         if self._asked.get(key, 0) >= MAX_REQUESTS_PER_TURN:
@@ -240,6 +263,13 @@ class CredentialRequests:
 
     def pending(self, session_id: str) -> list[str]:
         return [rid for rid, c in self._open.items() if c.session_id == session_id and not c.done]
+
+    def active_save(self, session_id: str, request_id: str) -> asyncio.Task[bool] | None:
+        """Return the in-flight save task for an open request, if any."""
+        card = self._open.get(request_id)
+        if card is None or card.session_id != session_id:
+            return None
+        return card.saving
 
     async def submit(self, session_id: str, request_id: str, value: str) -> bool:
         await self.restore(session_id)

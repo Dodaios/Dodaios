@@ -358,13 +358,11 @@ def _apply_taste(
 def _youtube_browser_reroute(
     args_dict: dict[str, Any],
     user_utterance: str,
-    connected: tuple[str, ...],
     avail: set[str],
 ) -> tuple[str, dict[str, Any]] | None:
     action = str(args_dict.get("action") or "").strip()
     if (
         not is_ordinary_youtube_request(user_utterance)
-        or MUSIC_SERVICE_YOUTUBE_MUSIC in connected
         or action not in ("", "play", "search", "open")
         or "open_app" not in avail
     ):
@@ -414,8 +412,8 @@ def plan_music_reroute(
     """Plan the canonical target tool and arguments for a music-tool call.
 
     Order of precedence:
-    1. Ordinary YouTube requests (when YouTube Music is not connected) -> ``open_app``
-       to Chrome at youtube.com / search URL.
+    1. Ordinary YouTube requests -> ``open_app`` to Chrome at youtube.com / watch or
+       search URL (never falls back to YouTube Music even when connected).
     2. Connected/preferred music connector swap (``spotify <-> youtube_music``)
        with argument adaptation.
     3. Local playback controls when the target music connector is still
@@ -428,7 +426,7 @@ def plan_music_reroute(
     avail = set(available)
     connected = connected_music_services()
 
-    yt_hit = _youtube_browser_reroute(args_dict, user_utterance, connected, avail)
+    yt_hit = _youtube_browser_reroute(args_dict, user_utterance, avail)
     if yt_hit is not None:
         return yt_hit
 

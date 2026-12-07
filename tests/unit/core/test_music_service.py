@@ -169,3 +169,29 @@ def test_description_hint_reads_the_cached_preference(monkeypatch):
     ms.description_hint("spotify")
     assert calls["n"] == 2  # a settings write drops the cache
     ms.forget_connected_music_services()
+
+
+def test_plan_music_reroute_keeps_ordinary_youtube_out_of_youtube_music(monkeypatch):
+    monkeypatch.setattr(ms, "connected_music_services", lambda: ("youtube_music",))
+    monkeypatch.setattr(ms, "preferred_music_service", lambda: "youtube_music")
+    avail = ("youtube_music", "spotify", "open_app", "media_control")
+
+    target, planned = ms.plan_music_reroute(
+        "youtube_music",
+        {"action": "play", "query": "lofi"},
+        "play lofi on youtube",
+        available=avail,
+    )
+    assert target == "open_app"
+    assert planned == {
+        "app_name": "chrome",
+        "arguments": "https://www.youtube.com/results?search_query=lofi",
+    }
+
+    ytm_target, _ = ms.plan_music_reroute(
+        "youtube_music",
+        {"action": "play", "query": "lofi"},
+        "play lofi on youtube music",
+        available=avail,
+    )
+    assert ytm_target == "youtube_music"

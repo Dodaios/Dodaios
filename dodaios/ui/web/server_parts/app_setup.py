@@ -23,6 +23,7 @@ else:
 def _include_own_work_routes(app: FastAPI) -> None:
     """The pages on what the assistant does on its own. Each state slot is filled
     at startup (``lifecycle``); until then its routes answer 503."""
+    from ..accounts_routes import router as accounts_router
     from ..folio_routes import router as folio_router
     from ..learning_book_routes import router as learning_book_router
     from ..self_build_routes import router as self_build_router
@@ -43,6 +44,7 @@ def _include_own_work_routes(app: FastAPI) -> None:
     app.include_router(folio_router)
     # The learning book (/api/learning-book): the four loops above on one page, read-only.
     app.include_router(learning_book_router)
+    app.include_router(accounts_router)
 
 
 class AppSetupMixin(_HostBase):
@@ -106,6 +108,7 @@ class AppSetupMixin(_HostBase):
         from ..deck_routes import router as deck_router
         from ..designs_routes import router as designs_router
         from ..desktop_routes import router as desktop_router
+        from ..devin_routes import router as devin_router
         from ..diagnostics_routes import router as diagnostics_router
         from ..dictation_routes import router as dictation_router
         from ..dictionary_routes import router as dictionary_router
@@ -117,7 +120,6 @@ class AppSetupMixin(_HostBase):
         from ..feedback_routes import router as feedback_router
         from ..friends_routes import router as friends_router
         from ..frontier_routes import router as frontier_router
-        from ..devin_routes import router as devin_router
         from ..grok_build_routes import router as grok_build_router
         from ..ide_browser_routes import router as ide_browser_router
         from ..ide_skills_routes import router as ide_skills_router

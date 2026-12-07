@@ -25,8 +25,12 @@ use `InMemoryBackend` instead of touching the real Credential Manager.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import wraps
@@ -579,6 +583,37 @@ class InMemoryBackend:
         self._store.pop(key, None)
 
 
+_ACTIVE_ACCOUNT: ContextVar[str | None] = ContextVar("dodaios_active_token_account", default=None)
+
+
+@contextmanager
+def account_token_scope(account: str | None) -> Iterator[None]:
+    """Bind *account* on the active async/thread context for ``TokenStore`` calls."""
+    cleaned = str(account or "").strip() or None
+    token = _ACTIVE_ACCOUNT.set(cleaned)
+    try:
+        yield
+    finally:
+        _ACTIVE_ACCOUNT.reset(token)
+
+
+def active_token_account() -> str | None:
+    """Return the active context-scoped account email, if any."""
+    return _ACTIVE_ACCOUNT.get()
+
+
+def scoped_plugin_id(plugin_id: str, account: str | None = None) -> str:
+    """Return a deterministic storage identifier isolated per *account* when given."""
+    base = str(plugin_id or "").strip()
+    if not base:
+        return ""
+    acct = str(account or "").strip().casefold()
+    if not acct:
+        return base
+    digest = hashlib.sha256(acct.encode("utf-8")).hexdigest()[:16]
+    return f"{base}__acct_{digest}"
+
+
 def _keyring_key(plugin_id: str) -> str:
     if not plugin_id or "/" in plugin_id or " " in plugin_id:
         raise ValueError(f"invalid plugin_id: {plugin_id!r}")
@@ -586,9 +621,10 @@ def _keyring_key(plugin_id: str) -> str:
 
 
 class TokenStore:
-    """Per-plugin token persistence.
+    """Per-plugin (and optional per-account) token persistence.
 
-    One keyring entry per plugin_id, holding the JSON-serialized `Tokens`.
+    One keyring entry per plugin_id (or scoped account key), holding the
+    JSON-serialized `Tokens`.
     """
 
     def __init__(self, backend: TokenBackend | None = None) -> None:
@@ -599,26 +635,40 @@ class TokenStore:
             backend if backend is not None else ChunkedBackend(KeyringBackend())
         )
 
-    def save(self, plugin_id: str, tokens: Tokens) -> None:
-        self._backend.set(_keyring_key(plugin_id), tokens.to_json())
+    @staticmethod
+    def _effective_account(account: str | None) -> str | None:
+        return account if account is not None else _ACTIVE_ACCOUNT.get()
+
+    def save(self, plugin_id: str, tokens: Tokens, *, account: str | None = None) -> None:
+        eff = self._effective_account(account)
+        self._backend.set(_keyring_key(scoped_plugin_id(plugin_id, eff)), tokens.to_json())
 
     @property
     def shared_credentials(self) -> bool:
         return bool(getattr(self._backend, "shared_credentials", False))
 
     @_transaction
-    def compare_and_save(self, plugin_id: str, expected: Tokens, updated: Tokens) -> bool:
+    def compare_and_save(
+        self,
+        plugin_id: str,
+        expected: Tokens,
+        updated: Tokens,
+        *,
+        account: str | None = None,
+    ) -> bool:
         """Do not replace a reconnect/disconnect that won a concurrent race."""
-        current = self.load(plugin_id)
+        eff = self._effective_account(account)
+        current = self.load(plugin_id, account=eff)
         if current == updated:
             return True  # A previous write committed before reporting failure.
         if current != expected:
             return False
-        self.save(plugin_id, updated)
+        self.save(plugin_id, updated, account=eff)
         return True
 
-    def load(self, plugin_id: str) -> Tokens | None:
-        raw = self._backend.get(_keyring_key(plugin_id))
+    def load(self, plugin_id: str, *, account: str | None = None) -> Tokens | None:
+        eff = self._effective_account(account)
+        raw = self._backend.get(_keyring_key(scoped_plugin_id(plugin_id, eff)))
         if raw is None:
             return None
         try:
@@ -626,8 +676,10 @@ class TokenStore:
         except (ValueError, KeyError) as exc:
             raise RuntimeError(f"corrupted token blob for plugin {plugin_id!r}: {exc}") from exc
 
-    def delete(self, plugin_id: str) -> None:
-        key = _keyring_key(plugin_id)
+    @_transaction
+    def delete(self, plugin_id: str, *, account: str | None = None) -> None:
+        eff = self._effective_account(account)
+        key = _keyring_key(scoped_plugin_id(plugin_id, eff))
         try:
             self._backend.delete(key)
             remaining = self._backend.get(key)

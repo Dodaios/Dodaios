@@ -156,6 +156,9 @@ export function isQuestionTool(name: string): boolean {
  * ever carries the value. `status` is `null` until the person saves or declines.
  * Older event logs can also contain `timeout` or `cancelled` resolutions.
  */
+import { buildCredentialFromPayload, type TaskConnectionContext } from "./taskContext";
+export type { TaskConnectionContext } from "./taskContext";
+
 export interface CredentialState {
   requestId: string;
   asker: string;
@@ -176,6 +179,8 @@ export interface CredentialState {
   secretKind: string;
   expiresMs: number | null;
   status: string | null;
+  accountEmail?: string;
+  taskContext?: TaskConnectionContext;
 }
 
 export type CredentialKind = "token" | "login" | "plugin" | "cli";
@@ -187,10 +192,6 @@ const CARD_TOOLS = [CREDENTIAL_TOOL, "society_request_login", "society_request_c
 
 export function isCredentialTool(name: string): boolean {
   return CARD_TOOLS.some((tool) => name === tool || name.endsWith(`__${tool}`));
-}
-
-function credentialKind(raw: unknown): CredentialKind {
-  return raw === "login" || raw === "plugin" || raw === "cli" ? raw : "token";
 }
 
 /** The call shows a card the person answers: a question or a credential field. */
@@ -1610,20 +1611,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       const requestId = str(p.request_id);
       const env = str(p.env);
       if (!requestId || !env) return base;
-      const credential: CredentialState = {
-        requestId,
-        asker: str(p.asker),
-        kind: credentialKind(p.kind),
-        url: str(p.url),
-        env,
-        label: str(p.label) || env,
-        description: str(p.description),
-        placeholder: str(p.placeholder),
-        replace: Boolean(p.replace),
-        secretKind: str(p.secret_kind),
-        expiresMs: num(p.expires_ms),
-        status: null,
-      };
+      const credential: CredentialState = buildCredentialFromPayload(p, requestId, env);
       return updateTurn(base, turnId, (turn) => withCredential(turn, credential, ev.ts_ms));
     }
 

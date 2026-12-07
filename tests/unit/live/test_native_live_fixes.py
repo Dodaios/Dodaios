@@ -563,7 +563,7 @@ async def test_declarations_respect_the_providers_budget(call, make_provider):
         )
         for builtin in builtins:
             assert builtin in names
-        described = [tool["description"].split(": ", 1)[0] for tool in tools[len(builtins):]]
+        described = [native._declared_name(tool) for tool in tools[len(builtins):]]
         if provider.tool_declaration_budget_tokens:
             assert len(json.dumps(tools)) <= provider.tool_declaration_budget_tokens * 4
             assert len(described) <= native._DIRECT_TOOL_LIMIT
@@ -600,7 +600,7 @@ async def test_tools_the_rules_name_stay_direct_under_a_budget(call, make_provid
     await live.start()
     try:
         tools = provider.opened_with[0].tools
-        described = {tool["description"].split(": ", 1)[0] for tool in tools}
+        described = {native._declared_name(tool) for tool in tools}
         described |= {tool["name"] for tool in tools}
         assert set(NAMED_TOOLS) <= described
     finally:
@@ -640,7 +640,7 @@ async def test_every_named_tool_fits_a_small_models_budget_as_it_ships(call, mak
     await live.start()
     try:
         tools = provider.opened_with[0].tools
-        described = {tool["description"].split(": ", 1)[0]: tool for tool in tools}
+        described = {native._declared_name(tool): tool for tool in tools}
         assert set(NAMED_TOOLS) - {"task_status"} <= set(described)
         assert "task_status" in {tool["name"] for tool in tools}
         orchestrate = described["workspace-orchestrate"]["parameters"]
@@ -705,7 +705,7 @@ async def test_free_direct_slots_go_only_to_safe_tools(call, make_provider):
     await live.start()
     try:
         tools = provider.opened_with[0].tools
-        described = {tool["description"].split(": ", 1)[0] for tool in tools}
+        described = {native._declared_name(tool) for tool in tools}
         if provider.tool_declaration_budget_tokens:
             assert {"search_web", "b-safe-lookup"} <= described
             assert not {"app-restart", "a-delete-all"} & described

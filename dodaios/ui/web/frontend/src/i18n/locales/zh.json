@@ -7837,7 +7837,15 @@
     "timeout": "尚未连接。点击连接重试。",
     "failed": "无法连接 {label}，请重试。",
     "connected": "{label} 已连接",
-    "declined": "{label} 未连接"
+    "declined": "{label} 未连接",
+    "choose_account": "选择账号",
+    "alternative": "替代方案",
+    "cancel": "取消",
+    "using_account": "账号：{email}",
+    "identity_mismatch": "身份不匹配：{message}",
+    "open_setup": "打开 5 账号设置",
+    "no_alternatives": "此服务暂无其他已验证账号。",
+    "loading_accounts": "正在加载已批准账号…"
   },
   "plugin_reconnect": {
     "subtitle": "连接已过期",

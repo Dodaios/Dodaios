@@ -7837,7 +7837,15 @@
     "timeout": "Ainda sem ligação. Carrega em Ligar para tentar novamente.",
     "failed": "Não foi possível ligar {label}. Tenta novamente.",
     "connected": "{label} ligado",
-    "declined": "{label} não ligado"
+    "declined": "{label} não ligado",
+    "choose_account": "Escolher conta",
+    "alternative": "Alternativa",
+    "cancel": "Cancelar",
+    "using_account": "Conta: {email}",
+    "identity_mismatch": "Identidade diferente: {message}",
+    "open_setup": "Abrir configuração de 5 contas",
+    "no_alternatives": "Ainda não há outra conta verificada para este serviço.",
+    "loading_accounts": "A carregar contas aprovadas…"
   },
   "plugin_reconnect": {
     "subtitle": "A ligação expirou",

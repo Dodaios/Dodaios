@@ -16,10 +16,12 @@ PKCE without DCR.
 from __future__ import annotations
 
 import base64
+import binascii
+import json
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote_plus, urlencode
 
 import httpx
@@ -85,6 +87,10 @@ class PkceLoopbackConfig:
     # Provider endpoint for the refresh_token grant when it is not
     # ``token_url`` (Figma). ``None`` refreshes at ``token_url``.
     refresh_url: str | None = None
+    # Optional OAuth account hint (Google `login_hint`) for multi-account flows.
+    login_hint: str | None = None
+    # Optional account email scoping metadata for multi-account connect flows.
+    account: str | None = None
 
     def token_auth_method(self, secret: str | None) -> str:
         """Honor X's endpoint contract, including legacy installed catalogs."""
@@ -139,6 +145,8 @@ def _refresh_expires_at(payload: dict) -> datetime | None:
     raw = (nested.get("refresh_token_expires_in") if isinstance(nested, dict) else None) or (
         payload.get("refresh_token_expires_in")
     )
+    if raw is None or isinstance(raw, bool):
+        return None
     try:
         seconds = int(raw)
     except (TypeError, ValueError):
@@ -146,6 +154,37 @@ def _refresh_expires_at(payload: dict) -> datetime | None:
     if seconds <= 0:
         return None
     return datetime.now(UTC) + timedelta(seconds=seconds)
+
+
+def _extract_id_token_email(payload: dict[str, Any]) -> str | None:
+    """Extract a verified email claim from an OIDC id_token in a token payload.
+
+    Only used as a fallback identity hint when the provider returns an id_token
+    directly over TLS from the token endpoint. Never raises.
+    """
+    nested = payload.get("authed_user")
+    raw_id_token = (nested.get("id_token") if isinstance(nested, dict) else None) or payload.get(
+        "id_token"
+    )
+    if not isinstance(raw_id_token, str) or raw_id_token.count(".") < 2:
+        return None
+    segment = raw_id_token.split(".")[1]
+    segment += "=" * (-len(segment) % 4)
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(segment))
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        # Optional OIDC email hint; exchange succeeds without it.
+        return None
+    if not isinstance(claims, dict):
+        return None
+    if claims.get("email_verified") is False:
+        return None
+    email = claims.get("email")
+    if isinstance(email, str):
+        cleaned = email.strip()
+        if cleaned and "@" in cleaned:
+            return cleaned
+    return None
 
 
 @dataclass(frozen=True)
@@ -201,7 +240,13 @@ def _classify_callback_error(exc: BaseException) -> str:
     msg = str(exc).lower()
     if "access_denied" in msg or "denied" in msg or "consent" in msg:
         return ERROR_DENIED
-    if "in use" in msg or "addrinuse" in msg or "eaddrinuse" in msg:
+    if (
+        "in use" in msg
+        or "addrinuse" in msg
+        or "eaddrinuse" in msg
+        or "only one usage" in msg
+        or "10048" in msg
+    ):
         return ERROR_PORT_IN_USE
     if "invalid_client" in msg or "not configured" in msg or "placeholder" in msg:
         return ERROR_MISCONFIGURED
@@ -234,19 +279,25 @@ class PkceLoopbackHandler:
         )
         try:
             await callback_server.start()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # broad-except: wrap bind/startup failure with port hint
             raise RuntimeError(
                 f"could not start the {self._config.plugin_id} OAuth callback "
                 f"server: {exc} (loopback port {self._config.callback_port} may be "
                 "in use, or the hosted callback base URL is unreachable)"
             ) from exc
 
-        redirect_uri = self._redirect_uri(callback_server.redirect_uri)
-        verifier, challenge = pkce_pair()
-        sid = session_id()
+        try:
+            redirect_uri = self._redirect_uri(callback_server.redirect_uri)
+            verifier, challenge = pkce_pair()
+            sid = session_id()
 
-        params = self._authorize_params(redirect_uri=redirect_uri, state=state, challenge=challenge)
-        url = self._config.authorization_url + "?" + urlencode(params, doseq=True)
+            params = self._authorize_params(
+                redirect_uri=redirect_uri, state=state, challenge=challenge
+            )
+            url = self._config.authorization_url + "?" + urlencode(params, doseq=True)
+        except BaseException:  # broad-except: release bound loopback socket if setup fails
+            await callback_server.stop()
+            raise
 
         self._pending[sid] = _PendingPkceFlow(
             config=self._config,
@@ -295,6 +346,8 @@ class PkceLoopbackHandler:
         if self._config.offline_access:
             params["access_type"] = "offline"
             params["prompt"] = "consent"
+        if self._config.login_hint:
+            params["login_hint"] = self._config.login_hint
         return params
 
     async def await_completion(self, session: AuthSession) -> FlowResult:
@@ -304,28 +357,46 @@ class PkceLoopbackHandler:
         try:
             cb = await pending.callback_server.await_callback()
         except CallbackTimeoutError:
-            await pending.callback_server.stop()
             self._pending.pop(session.flow_id, None)
             return FlowResult(
                 tokens=None,
                 error="user did not approve in time",
                 error_code=ERROR_TIMEOUT,
             )
-        except Exception as exc:  # noqa: BLE001
-            await pending.callback_server.stop()
+        except Exception as exc:  # broad-except: surface callback error without raw provider text
             self._pending.pop(session.flow_id, None)
             return FlowResult(
                 tokens=None,
                 error=f"callback error: {sanitize_provider_error(str(exc))}",
                 error_code=_classify_callback_error(exc),
             )
+        except BaseException:  # broad-except: drop pending flow when cancelled before exchange
+            self._pending.pop(session.flow_id, None)
+            raise
         finally:
             await pending.callback_server.stop()
 
         try:
             tokens = await self._exchange(pending, code=cb.code)
             return FlowResult(tokens=tokens, error=None)
+        except httpx.TimeoutException:
+            log.debug("token exchange timed out for %s", self.plugin_id)
+            return FlowResult(
+                tokens=None,
+                error="token exchange timed out",
+                error_code=ERROR_TIMEOUT,
+            )
+        except (httpx.HTTPError, ValueError) as exc:
+            log.debug(
+                "token exchange transport error for %s: %s", self.plugin_id, type(exc).__name__
+            )
+            return FlowResult(
+                tokens=None,
+                error=sanitize_provider_error(str(exc)),
+                error_code=ERROR_PROVIDER_UNREACHABLE,
+            )
         except RuntimeError as exc:
+            log.debug("token exchange failed for %s: %s", self.plugin_id, type(exc).__name__)
             return FlowResult(
                 tokens=None,
                 error=str(exc),
@@ -405,6 +476,9 @@ class PkceLoopbackHandler:
             extra["team_name"] = team["name"]
         if grant.scope:
             extra["scope"] = grant.scope
+        id_email = _extract_id_token_email(payload)
+        if id_email:
+            extra["id_token_email"] = id_email
         grant_ends = _refresh_expires_at(payload)
         if grant_ends is not None:
             extra["refresh_expires_at"] = grant_ends.isoformat()
@@ -425,37 +499,36 @@ class PkceLoopbackHandler:
         extra["token_endpoint_auth_method"] = auth_method
         if client_secret:
             extra["client_secret"] = client_secret
-        if broker is not None:
+        if broker is not None and pending.config.token_broker:
             # A brokered grant can only ever be refreshed through the broker.
             extra["token_broker"] = pending.config.token_broker
         return Tokens(access=access, refresh=refresh, expires_at=expires_at, extra=extra)
 
+    def _resolve_refresh_client(
+        self, current: Tokens
+    ) -> tuple[str | None, str, str | None, str | None]:
+        bound_client_id = current.extra.get("client_id")
+        if not bound_client_id:
+            return (
+                None,
+                self._config.client_id,
+                self._config.client_secret,
+                self._config.token_broker,
+            )
+        client_secret = current.extra.get("client_secret")
+        broker_family = current.extra.get("token_broker")
+        if not broker_family and not client_secret:
+            from dodaios.marketplace.publisher_clients import broker_family_for_client
+
+            broker_family = broker_family_for_client(bound_client_id)
+        return bound_client_id, bound_client_id, client_secret, broker_family
+
     async def refresh(self, current: Tokens) -> Tokens:
         if not current.refresh:
             raise RuntimeError("no refresh token stored")
-        # New grants persist their issuing client in ``extra``.  Once that
-        # marker exists, the whole pair is authoritative: a missing bound
-        # secret means the grant was issued to a public client and a newly
-        # configured secret must not be injected.  Legacy token blobs have no
-        # client_id marker and retain the old config-backed behavior.
-        bound_client_id = current.extra.get("client_id")
-        if bound_client_id:
-            client_id = bound_client_id
-            client_secret = current.extra.get("client_secret")
-            # The grant's own broker marker decides, never today's config: an
-            # expert override added later must not reroute a brokered grant,
-            # and a brokered client must not reroute an expert's grant. A
-            # secret-less grant of a shipped broker client without the marker
-            # can likewise only be refreshed through that broker.
-            broker_family = current.extra.get("token_broker")
-            if not broker_family and not client_secret:
-                from dodaios.marketplace.publisher_clients import broker_family_for_client
-
-                broker_family = broker_family_for_client(client_id)
-        else:
-            client_id = self._config.client_id
-            client_secret = self._config.client_secret
-            broker_family = self._config.token_broker
+        bound_client_id, client_id, client_secret, broker_family = self._resolve_refresh_client(
+            current
+        )
         broker = _broker(broker_family)
         refresh_body = {
             "grant_type": "refresh_token",
@@ -494,9 +567,6 @@ class PkceLoopbackHandler:
             raise RuntimeError("refresh response was not a JSON object")
         if payload.get("ok") is False:
             err = payload.get("error", "unknown")
-            # Slack answers an expired or rotated-away refresh token (PKCE
-            # refresh tokens end after 30 days) with these codes; only a new
-            # sign-in heals them.
             if err in (
                 "invalid_grant",
                 "token_revoked",
@@ -505,39 +575,32 @@ class PkceLoopbackHandler:
             ):
                 raise RuntimeError("revoked")
             raise RuntimeError(f"refresh failed: {sanitize_provider_error(str(err))}")
-        # A Slack user-token refresh answers at the top level; the code
-        # exchange nested it under `authed_user`. `_grant_fields` reads either.
         grant = _grant_fields(payload)
         access = grant.access
         if not access:
             raise RuntimeError("refresh missing access_token")
-        # Rotation hands out a new refresh token on every refresh; keep the old
-        # one only when the provider does not rotate.
-        new_refresh = grant.refresh or current.refresh
-        expires_at = grant.expires_at
         extra = dict(current.extra)
         if grant.scope:
             extra["scope"] = grant.scope
+        id_email = _extract_id_token_email(payload)
+        if id_email:
+            extra["id_token_email"] = id_email
         extra["token_endpoint_auth_method"] = auth_method
         grant_ends = _refresh_expires_at(payload)
         if grant_ends is not None:
             extra["refresh_expires_at"] = grant_ends.isoformat()
         if not bound_client_id:
-            # A successful legacy refresh proves which currently configured
-            # client owns the grant. Persist that pair now so later config or
-            # keyring drift cannot break the next refresh. A client_id without
-            # a secret deliberately marks a public client.
             extra["client_id"] = client_id
             if client_secret:
                 extra["client_secret"] = client_secret
             else:
                 extra.pop("client_secret", None)
-        if broker is not None:
+        if broker is not None and broker_family:
             extra["token_broker"] = broker_family
         return Tokens(
             access=access,
-            refresh=new_refresh,
-            expires_at=expires_at,
+            refresh=grant.refresh or current.refresh,
+            expires_at=grant.expires_at,
             extra=extra,
         )
 

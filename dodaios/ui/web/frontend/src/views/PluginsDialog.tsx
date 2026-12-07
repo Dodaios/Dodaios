@@ -1,15 +1,24 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useT } from "@/i18n";
 import { isComboboxPanelEvent } from "@/components/ui/combobox";
+import { takeExtensionsPanel } from "@/lib/customConnector";
 import { PluginsView } from "@/views/PluginsView";
 import { SkillsView } from "@/views/SkillsView";
 import { McpsView } from "@/views/McpsView";
 import { ExtensionsSidebar } from "@/views/plugins/ExtensionsSidebar";
 
+const AccountsSetupView = lazy(() =>
+  import("@/views/accounts/AccountsSetupView").then((m) => ({ default: m.AccountsSetupView })),
+);
+const WorkflowsView = lazy(() =>
+  import("@/views/workflows/WorkflowsView").then((m) => ({ default: m.WorkflowsView })),
+);
+
 /** The catalog floats over the user's current work; nested setup stays inside. */
 export type PluginArea = "plugins" | "mcps" | "skills";
+export type ExtensionsPanel = "accounts" | "workflows" | null;
 
 export function PluginsDialog({ onClose, area = "plugins", onAreaChange, standalone = false }: {
   onClose: () => void;
@@ -21,7 +30,24 @@ export function PluginsDialog({ onClose, area = "plugins", onAreaChange, standal
   const content = useRef<HTMLDivElement>(null);
   const opener = useRef(document.activeElement);
   const [ownArea, setOwnArea] = useState<PluginArea>(area);
+  const [extraPanel, setExtraPanel] = useState<ExtensionsPanel>(() => takeExtensionsPanel());
   const current = onAreaChange ? area : ownArea;
+  useEffect(() => {
+    const pending = takeExtensionsPanel();
+    if (pending) setExtraPanel(pending);
+  }, [area]);
+  useEffect(() => {
+    const onOpenPanel = (event: Event) => {
+      const detail = (event as CustomEvent<ExtensionsPanel>).detail;
+      const pending = takeExtensionsPanel() ?? detail;
+      if (pending === "accounts" || pending === "workflows") {
+        setPluginId(null);
+        setExtraPanel(pending);
+      }
+    };
+    window.addEventListener("dodaios:open-extensions-panel", onOpenPanel);
+    return () => window.removeEventListener("dodaios:open-extensions-panel", onOpenPanel);
+  }, []);
   // The open plugin page lives here, not in the plugin view: the sidebar's
   // installed list opens it from any area.
   const [pluginId, setPluginId] = useState<string | null>(null);
@@ -29,6 +55,7 @@ export function PluginsDialog({ onClose, area = "plugins", onAreaChange, standal
   // to its home page instead of staying wherever it was left.
   const [directoryVisit, setDirectoryVisit] = useState(0);
   const showArea = (next: PluginArea) => {
+    setExtraPanel(null);
     setOwnArea(next);
     onAreaChange?.(next);
   };
@@ -36,13 +63,19 @@ export function PluginsDialog({ onClose, area = "plugins", onAreaChange, standal
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <ExtensionsSidebar
         area={current}
-        selectedPluginId={current === "plugins" ? pluginId : null}
+        extraPanel={extraPanel}
+        onExtraPanel={(panel) => {
+          setPluginId(null);
+          setExtraPanel(panel);
+        }}
+        selectedPluginId={current === "plugins" && !extraPanel ? pluginId : null}
         onArea={(next) => {
           setPluginId(null);
           if (next === "plugins") setDirectoryVisit((visit) => visit + 1);
           showArea(next);
         }}
         onOpenPlugin={(id) => {
+          setExtraPanel(null);
           setPluginId(id);
           showArea("plugins");
         }}
@@ -57,9 +90,23 @@ export function PluginsDialog({ onClose, area = "plugins", onAreaChange, standal
             </Dialog.Close>
           </div>
         )}
-        {current === "plugins" && <PluginsView key={directoryVisit} selectedId={pluginId} onSelect={setPluginId} />}
-        {current === "skills" && <div className="min-h-0 flex-1 overflow-hidden pt-10"><SkillsView /></div>}
-        {current === "mcps" && <div className="min-h-0 flex-1 overflow-hidden pt-10"><McpsView /></div>}
+        {extraPanel === "accounts" && (
+          <div className="min-h-0 flex-1 overflow-hidden pt-10">
+            <Suspense fallback={<div className="p-6 text-xs text-muted-foreground">{t("common.loading")}</div>}>
+              <AccountsSetupView />
+            </Suspense>
+          </div>
+        )}
+        {extraPanel === "workflows" && (
+          <div className="min-h-0 flex-1 overflow-hidden pt-10">
+            <Suspense fallback={<div className="p-6 text-xs text-muted-foreground">{t("common.loading")}</div>}>
+              <WorkflowsView />
+            </Suspense>
+          </div>
+        )}
+        {!extraPanel && current === "plugins" && <PluginsView key={directoryVisit} selectedId={pluginId} onSelect={setPluginId} />}
+        {!extraPanel && current === "skills" && <div className="min-h-0 flex-1 overflow-hidden pt-10"><SkillsView /></div>}
+        {!extraPanel && current === "mcps" && <div className="min-h-0 flex-1 overflow-hidden pt-10"><McpsView /></div>}
       </div>
     </div>
   );

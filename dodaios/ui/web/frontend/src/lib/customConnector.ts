@@ -67,6 +67,7 @@ export async function removeAddedPlugin(pluginId: string): Promise<void> {
  * instead of the top of a long list.
  */
 let pendingFocus: string | null = null;
+let pendingExtensionsPanel: "accounts" | "workflows" | null = null;
 
 export function requestPluginFocus(pluginId: string): void {
   pendingFocus = pluginId;
@@ -76,4 +77,14 @@ export function takePluginFocus(): string | null {
   const id = pendingFocus;
   pendingFocus = null;
   return id;
+}
+
+export function requestExtensionsPanel(panel: "accounts" | "workflows"): void {
+  pendingExtensionsPanel = panel;
+}
+
+export function takeExtensionsPanel(): "accounts" | "workflows" | null {
+  const panel = pendingExtensionsPanel;
+  pendingExtensionsPanel = null;
+  return panel;
 }

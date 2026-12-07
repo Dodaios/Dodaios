@@ -16,6 +16,7 @@ from dodaios.live.coordination import (
     conversation_rules,
     spoken_language_rule,
 )
+from dodaios.live.identity import skills_directive
 from dodaios.live.product import PRODUCT_BRIEF
 from dodaios.live.recovery import HISTORY_CONTEXT_RULE
 
@@ -57,6 +58,19 @@ def build_session_config(
     # (``live.tools._DIRECT_TOOLS``); with Computer Use switched off its
     # rules would send the model to a tool it does not have.
     computer = any(isinstance(t, dict) and t.get("name") == "computer" for t in tools)
+    has_run_skill = any(
+        isinstance(t, dict)
+        and (
+            t.get("name") in {"run-skill", "run_skill", "jarvis_run_skill"}
+            or str(t.get("description") or "").startswith("run-skill: ")
+            or (
+                t.get("name") == "discover_tools"
+                and "run-skill" in str(t.get("description") or "")
+            )
+        )
+        for t in tools
+    )
+    skills_roster = skills_directive() if has_run_skill else ""
     language_rule = spoken_language_rule(language)
     backend: dict = {
         "model": cfg.backend_model,
@@ -102,6 +116,7 @@ def build_session_config(
                 if computer
                 else ""
             )
+            + (skills_roster + "\n\n" if skills_roster else "")
             + cfg.backend_instructions
             + " "
             + language_rule

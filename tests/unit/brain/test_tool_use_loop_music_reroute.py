@@ -200,3 +200,23 @@ def test_live_tools_reroutes_ordinary_youtube_and_disconnected_control(monkeypat
     )
     assert target == "media_control"
     assert planned == {"action": "pause"}
+
+
+def test_ordinary_youtube_does_not_fall_back_to_connected_youtube_music(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(ms, "connected_music_services", lambda: ("youtube_music", "spotify"))
+    monkeypatch.setattr(ms, "preferred_music_service", lambda: "youtube_music")
+    loop = _loop()
+    tool, name, args = loop._reroute_music_tool(
+        loop._tools["youtube_music"],
+        "youtube_music",
+        {"action": "play", "query": "lofi beats"},
+        "play lofi beats on youtube",
+    )
+    assert name == "open_app"
+    assert tool is loop._tools["open_app"]
+    assert args == {
+        "app_name": "chrome",
+        "arguments": "https://www.youtube.com/results?search_query=lofi+beats",
+    }

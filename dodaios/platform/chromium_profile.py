@@ -1,8 +1,9 @@
-"""Windows Chrome Local State profile resolution and profile-picker detection.
+"""Cross-platform Chrome Local State profile resolution and metadata discovery.
 
 Foundation-layer helper (HN-7 / layer-0): stdlib + ``dodaios.platform`` only.
-Never raises into callers — missing, corrupt, or non-Windows Local State files
-degrade to ``None`` / empty results.
+Strictly metadata-only: reads ``Local State`` ``profile.info_cache`` and NEVER
+reads ``Cookies``, ``Login Data``, ``Web Data``, or token stores. Never raises
+into callers — missing or corrupt Local State files degrade to ``None`` / empty.
 """
 from __future__ import annotations
 
@@ -22,6 +23,8 @@ from dodaios.platform import detect_platform
 log = logging.getLogger(__name__)
 
 CHROME_USER_DATA_REL = r"Google\Chrome\User Data"
+CHROME_USER_DATA_REL_DARWIN = "Library/Application Support/Google/Chrome"
+CHROME_USER_DATA_REL_LINUX = "google-chrome"
 
 _PROFILE_DIR_RE = re.compile(r"^[A-Za-z0-9 _.-]{1,64}$")
 _PROFILE_SWITCH_RE = re.compile(
@@ -71,6 +74,22 @@ class ChromeProfileInfo:
     gaia_name: str
     email: str
     active_time: float = 0.0
+    hosted_domain: str = ""
+    is_managed: bool = False
+    avatar_icon: str = ""
+
+    def to_metadata_dict(self) -> dict[str, Any]:
+        """Return safe, secret-free metadata for API responses and UI pickers."""
+        return {
+            "directory": self.directory,
+            "name": self.name,
+            "gaia_name": self.gaia_name,
+            "email": self.email,
+            "active_time": self.active_time,
+            "hosted_domain": self.hosted_domain,
+            "is_managed": self.is_managed,
+            "avatar_icon": self.avatar_icon,
+        }
 
 
 def is_chrome_exe(exe_or_name: str | None) -> bool:
@@ -128,23 +147,43 @@ def _real_local_app_data() -> str | None:
 
 
 def chrome_user_data_dir(env: Mapping[str, str] | None = None) -> Path | None:
-    """Locate Chrome's ``User Data`` directory on Windows (or explicit *env*)."""
+    """Locate Chrome's ``User Data`` directory across Windows, macOS, and Linux."""
     if env is not None:
         local = env.get("LOCALAPPDATA")
-    else:
-        if detect_platform() != "win32":
-            return None
+        if local:
+            return Path(local) / CHROME_USER_DATA_REL
+        xdg = env.get("XDG_CONFIG_HOME")
+        if xdg:
+            return Path(xdg) / CHROME_USER_DATA_REL_LINUX
+        home = env.get("HOME")
+        if home:
+            plat = detect_platform()
+            if plat == "darwin":
+                return Path(home) / CHROME_USER_DATA_REL_DARWIN
+            return Path(home) / ".config" / CHROME_USER_DATA_REL_LINUX
+        return None
+    plat = detect_platform()
+    if plat == "win32":
         local = _real_local_app_data() or os.environ.get("LOCALAPPDATA")
-    return Path(local) / CHROME_USER_DATA_REL if local else None
+        return Path(local) / CHROME_USER_DATA_REL if local else None
+    if plat == "darwin":
+        return Path.home() / CHROME_USER_DATA_REL_DARWIN
+    xdg_config = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg_config) if xdg_config else (Path.home() / ".config")
+    return base / CHROME_USER_DATA_REL_LINUX
 
 
-def read_chrome_local_state(user_data: Path | None = None) -> dict[str, Any]:
+def read_chrome_local_state(
+    user_data: Path | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     """Return the ``profile`` section of Chrome's ``Local State``, or ``{}``."""
-    folder = user_data if user_data is not None else chrome_user_data_dir()
+    folder = user_data if user_data is not None else chrome_user_data_dir(env)
     if folder is None:
         return {}
     try:
-        raw = json.loads((folder / "Local State").read_text(encoding="utf-8"))
+        raw = json.loads((folder / "Local State").read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         log.debug("chrome_profile: no Local State at %s", folder)
         return {}
@@ -157,9 +196,11 @@ def read_chrome_local_state(user_data: Path | None = None) -> dict[str, Any]:
 
 def list_chrome_profiles(
     user_data: Path | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[list[ChromeProfileInfo], dict[str, Any]]:
     """Return non-omitted, non-ephemeral Chrome profiles and the raw profile section."""
-    section = read_chrome_local_state(user_data)
+    section = read_chrome_local_state(user_data, env=env)
     cache = section.get("info_cache")
     if not isinstance(cache, dict):
         return [], section
@@ -187,9 +228,38 @@ def list_chrome_profiles(
                 gaia_name=str(info.get("gaia_name") or ""),
                 email=str(info.get("user_name") or ""),
                 active_time=active_time,
+                hosted_domain=str(info.get("hosted_domain") or ""),
+                is_managed=bool(info.get("is_managed") or info.get("managed_user_id")),
+                avatar_icon=str(info.get("avatar_icon") or ""),
             )
         )
     return out, section
+
+
+def discover_chrome_profiles(
+    user_data: Path | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Discover local Chrome profile metadata without reading cookies or passwords.
+
+    Returns a JSON-serializable summary containing only ``Local State``
+    ``profile.info_cache`` metadata (profile directory, display name, GAIA name,
+    email, active time, and management flags). Never opens ``Cookies``,
+    ``Login Data``, or token stores.
+    """
+    folder = user_data if user_data is not None else chrome_user_data_dir(env)
+    profiles, section = list_chrome_profiles(folder) if folder is not None else ([], {})
+    ordered = sorted(profiles, key=lambda p: (-p.active_time, p.directory))
+    last_used = section.get("last_used")
+    return {
+        "available": bool(folder is not None and (folder / "Local State").is_file()),
+        "metadata_only": True,
+        "last_used": (
+            last_used if isinstance(last_used, str) and is_profile_dir(last_used) else None
+        ),
+        "profiles": [p.to_metadata_dict() for p in ordered],
+    }
 
 
 def _match_profile(
@@ -252,7 +322,15 @@ def resolve_chrome_profile_directory(
     """
     active_env = os.environ if env is None else env
     folder = user_data if user_data is not None else chrome_user_data_dir(env)
-    profiles, section = list_chrome_profiles(folder)
+    profiles, section = list_chrome_profiles(folder) if folder is not None else ([], {})
+
+    req_raw = (requested or "").strip()
+    if req_raw:
+        if profiles:
+            hit = _match_profile(req_raw, profiles)
+            if hit is not None:
+                return hit.directory
+        return req_raw if is_profile_dir(req_raw) else None
 
     env_override = (
         active_env.get("DODAIOS_CHROME_PROFILE")
@@ -260,7 +338,7 @@ def resolve_chrome_profile_directory(
         or ""
     ).strip()
 
-    for candidate in (requested, env_override, config_profile, registry_profile):
+    for candidate in (env_override, config_profile, registry_profile):
         raw = (candidate or "").strip()
         if not raw:
             continue
@@ -332,9 +410,12 @@ def find_chrome_profile_picker_in(windows: list[Any]) -> Any | None:
 
 __all__ = [
     "CHROME_USER_DATA_REL",
+    "CHROME_USER_DATA_REL_DARWIN",
+    "CHROME_USER_DATA_REL_LINUX",
     "ChromeProfileInfo",
     "chrome_profile_launch_args",
     "chrome_user_data_dir",
+    "discover_chrome_profiles",
     "extract_profile_directory_arg",
     "find_chrome_profile_picker_in",
     "is_chrome_exe",

@@ -201,6 +201,7 @@ class LiveVoiceSession:
         self._reconnect_attempts = 0
         self._resume_needs_input = False
         self._base_session_config: dict = {}
+        self._declared_tool_signature: str | None = None
         self._using_webrtc = False
         self._playback_epoch = 0
         self._awaiting_output_clear = False
@@ -767,6 +768,7 @@ class LiveVoiceSession:
             self._update_user_language(text)
             self._tools.revision += 1
             if not self._recovering:
+                await self._refresh_tool_declarations()
                 self._resume_needs_input = False
                 self._tools.accept_new_input()
                 self._reconnect_attempts = 0
@@ -794,6 +796,41 @@ class LiveVoiceSession:
             }
         )
         await self._connection.send({"type": "response.create"})
+
+    async def _refresh_tool_declarations(self) -> None:
+        """Expose tools connected after call setup before this voice turn runs."""
+        if self._tools is None or self._connection is None:
+            return
+        reconcile = getattr(self._tools, "reconcile_catalog", None)
+        if callable(reconcile):
+            await reconcile()
+        declare = getattr(self._tools, "declarations", None)
+        if not callable(declare):
+            return
+        declarations = declare(defer_catalog=True)
+        signature = json.dumps(declarations, sort_keys=True)
+        if signature == getattr(self, "_declared_tool_signature", None):
+            return
+        base = self._base_session_config
+        delegation = base.get("delegation", {})
+        if delegation.get("type") == "client":
+            # Subscription reasoning builds its tools locally each turn; its
+            # audio transport accepts no session configuration updates.
+            self._declared_tool_signature = signature
+            return
+        backend = {**delegation.get("responses", {}), "tools": declarations}
+        if self._config.live.web_search:
+            backend["tools"] = [*declarations, {"type": "web_search"}]
+        updated = {**delegation, "responses": backend}
+        try:
+            await self._connection.send({
+                "type": "session.update", "session": {"delegation": updated},
+            })
+        except Exception:
+            log.warning("Voice tool declaration refresh failed", exc_info=True)
+            return
+        self._base_session_config = {**base, "delegation": updated}
+        self._declared_tool_signature = signature
 
     async def _start(self, message: dict) -> None:
         self._adopt_desktop_session()
@@ -832,9 +869,14 @@ class LiveVoiceSession:
             model_selection=getattr(self, "_tool_model_selection", None),
         )
         self._tools.ask_hangup = self._ask_voice_hangup
+        reconcile = getattr(self._tools, "reconcile_catalog", None)
+        if callable(reconcile):
+            await reconcile()
+        declarations = self._tools.declarations(defer_catalog=True)
+        self._declared_tool_signature = json.dumps(declarations, sort_keys=True)
         config = build_session_config(
             profile, language=self._conversation_language,
-            tools=self._tools.declarations(defer_catalog=True), identity=identity_text,
+            tools=declarations, identity=identity_text,
         )
         self._base_session_config = config
         offer = str(message.get("webrtc_offer_sdp", ""))
@@ -1334,6 +1376,8 @@ class LiveVoiceSession:
             await handle_live_transcript_event(
                 self, kind, event, caption_epoch=caption_epoch, says_something=_says_something,
             )
+            if kind in {"session.input_transcript.delta", "session.input_transcript.done"} and not self._closing and not self._recovering:
+                await self._refresh_tool_declarations()
         elif kind == "session.output_audio.delta":
             if self._hangup_suppress_output:
                 return
@@ -1582,7 +1626,7 @@ class LiveVoiceSession:
             for item in calls:
                 arguments: dict[str, Any] = {}
                 try:
-                    arguments = json.loads(item["arguments"])
+                    arguments = json.loads(item.get("arguments") or "{}")
                     if not isinstance(arguments, dict):
                         raise ValueError("Expected object arguments")
                     result = await self._tools.execute_releasable(

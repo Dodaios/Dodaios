@@ -4,12 +4,12 @@
  * opens its page, so a connection is one click away from any area.
  */
 import { useMemo, useState } from "react";
-import { Search, X } from "lucide-react";
+import { Search, ShieldCheck, Workflow, X } from "lucide-react";
 import { translate, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { ConnectorIcon, PluginIcon, SkillIcon } from "@/components/icons/sectionIcons";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { PluginArea } from "@/views/PluginsDialog";
+import type { ExtensionsPanel, PluginArea } from "@/views/PluginsDialog";
 import { BrandTile, matchesQuery, sortPluginsByName, usePluginCatalog } from "@/views/PluginsView";
 import { isInstalled } from "@/views/plugins/sections";
 
@@ -24,11 +24,15 @@ const ITEM =
 
 export function ExtensionsSidebar({
   area,
+  extraPanel = null,
+  onExtraPanel,
   onArea,
   selectedPluginId,
   onOpenPlugin,
 }: {
   area: PluginArea;
+  extraPanel?: ExtensionsPanel;
+  onExtraPanel?: (panel: "accounts" | "workflows") => void;
   onArea: (area: PluginArea) => void;
   selectedPluginId: string | null;
   onOpenPlugin: (id: string) => void;
@@ -58,11 +62,11 @@ export function ExtensionsSidebar({
             key={id}
             type="button"
             onClick={() => onArea(id)}
-            aria-current={area === id && !selectedPluginId ? "page" : undefined}
+            aria-current={!extraPanel && area === id && !selectedPluginId ? "page" : undefined}
             className={cn(
               ITEM,
               "h-10",
-              area === id && !selectedPluginId
+              !extraPanel && area === id && !selectedPluginId
                 ? "bg-secondary font-medium text-foreground-strong"
                 : "text-muted-foreground hover:bg-secondary hover:text-foreground",
             )}
@@ -72,6 +76,42 @@ export function ExtensionsSidebar({
           </button>
         ))}
       </nav>
+      {onExtraPanel && (
+        <div className="mt-2 flex gap-1 px-2 pb-2 md:flex-col md:gap-1 md:px-3 md:pb-0">
+          <button
+            type="button"
+            data-testid="extensions-open-accounts"
+            onClick={() => onExtraPanel("accounts")}
+            aria-current={extraPanel === "accounts" ? "page" : undefined}
+            className={cn(
+              ITEM,
+              "h-10",
+              extraPanel === "accounts"
+                ? "bg-secondary font-medium text-foreground-strong"
+                : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+            )}
+          >
+            <ShieldCheck className="h-5 w-5 shrink-0" aria-hidden />
+            <span className="truncate">Accounts & Setup</span>
+          </button>
+          <button
+            type="button"
+            data-testid="extensions-open-workflows"
+            onClick={() => onExtraPanel("workflows")}
+            aria-current={extraPanel === "workflows" ? "page" : undefined}
+            className={cn(
+              ITEM,
+              "h-10",
+              extraPanel === "workflows"
+                ? "bg-secondary font-medium text-foreground-strong"
+                : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+            )}
+          >
+            <Workflow className="h-5 w-5 shrink-0" aria-hidden />
+            <span className="truncate">Workflows</span>
+          </button>
+        </div>
+      )}
 
       <div className="hidden min-h-0 flex-1 flex-col md:flex">
         <div className="flex h-9 items-center justify-between pl-5 pr-3 pt-6">

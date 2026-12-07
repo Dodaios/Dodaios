@@ -7837,7 +7837,15 @@
     "timeout": "No connection yet. Press Connect to try again.",
     "failed": "{label} could not be connected. Try again.",
     "connected": "{label} connected",
-    "declined": "{label} not connected"
+    "declined": "{label} not connected",
+    "choose_account": "Choose account",
+    "alternative": "Alternative",
+    "cancel": "Cancel",
+    "using_account": "Account: {email}",
+    "identity_mismatch": "Identity mismatch: {message}",
+    "open_setup": "Open 5-Account Setup",
+    "no_alternatives": "No other verified account for this service yet.",
+    "loading_accounts": "Loading approved accounts…"
   },
   "plugin_reconnect": {
     "subtitle": "Connection expired",

@@ -114,6 +114,56 @@ def _memory() -> str:
     return "\n\n" + block if block else ""
 
 
+def skills_directive(*, compact: bool = False) -> str:
+    """The installed-skill roster for live calls; ``""`` when unavailable."""
+    try:
+        from dodaios.skills.prompt_injection import render_realtime_skills_directive
+        from dodaios.skills.skill_context import try_get_skill_context
+
+        ctx = try_get_skill_context()
+        if ctx is None:
+            return ""
+        return render_realtime_skills_directive(ctx.registry, compact=compact)
+    except Exception:  # noqa: BLE001 — a roster fault must never break a call
+        log.warning("live voice: skills roster unavailable", exc_info=True)
+        return ""
+
+
+def matched_skill_hint(text: str, *, language: str = "auto") -> str:
+    """Concise skill-routing hint when an utterance matches an active skill."""
+    query = (text or "").strip()
+    if not query:
+        return ""
+    try:
+        from dodaios.skills.explicit_request import resolve_explicit_skill_request
+        from dodaios.skills.match_eval import BAND_FIRE, BAND_NARROW, evaluate_match
+        from dodaios.skills.skill_context import try_get_skill_context
+
+        ctx = try_get_skill_context()
+        if ctx is None:
+            return ""
+        explicit = resolve_explicit_skill_request(query, ctx.registry)
+        if explicit is not None:
+            skill, _ = explicit
+            skill_name = str(getattr(skill, "name", "") or "").strip()
+            if skill_name:
+                return (
+                    f"[Matched skill: {skill_name}] Load and follow this skill first "
+                    f"by calling jarvis_run_skill (or run-skill) with skill_name={skill_name!r}."
+                )
+        decision = evaluate_match(ctx.registry, query, lang=language, limit=3)
+        if decision.band in {BAND_FIRE, BAND_NARROW} and decision.top is not None:
+            skill_name = str(decision.top.skill_name or "").strip()
+            if skill_name:
+                return (
+                    f"[Matched skill: {skill_name}] If the request asks for this workflow, "
+                    f"call jarvis_run_skill (or run-skill) with skill_name={skill_name!r}."
+                )
+    except Exception:  # noqa: BLE001 — skill hint is advisory; never break a turn
+        log.debug("live voice: matched skill hint unavailable", exc_info=True)
+    return ""
+
+
 async def recall_memory(text: str) -> str:
     """Bound a local lookup before a live model deliberately starts a reply."""
     if not text.strip():

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import sys
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -129,7 +130,18 @@ def test_narrow_matches_blocks_symlink_escape(tmp_path: Path) -> None:
     approved.mkdir()
     outside.mkdir()
     link = approved / "escape"
-    link.symlink_to(outside)
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        if sys.platform == "win32":
+            import _winapi
+
+            try:
+                _winapi.CreateJunction(str(outside), str(link))
+            except OSError as j_exc:
+                pytest.skip(f"This host cannot create directory links: {j_exc}")
+        else:
+            pytest.skip(f"This host cannot create directory symlinks: {exc}")
 
     rule = {"kind": "folder", "tool": "Write", "value": str(approved)}
     assert narrow_matches(rule, "Write", {"file_path": str(approved / "ok.txt")}) is True

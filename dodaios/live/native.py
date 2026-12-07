@@ -35,14 +35,14 @@ from dodaios.live.hangup_control import (
     note_live_user_caption,
     reject_native_tool_if_hangup_suppressed,
 )
-from dodaios.live.identity import _identity, _memory, recall_memory
+from dodaios.live.identity import _identity, _memory, recall_memory, skills_directive
 from dodaios.live.product import PRODUCT_BRIEF
 from dodaios.live.runtime import claim, register, unregister
 from dodaios.live.session import LiveVoiceSession
 from dodaios.live.state import LiveLedger, TranscriptFragment
 from dodaios.live.tasks import BackgroundTask, report_prompt
 from dodaios.live.timing import StartupTimings
-from dodaios.live.tools import LiveTools, take_images
+from dodaios.live.tools import VOICE_PARITY_TOOLS, LiveTools, compact_declaration, take_images
 from dodaios.realtime.audio import StreamingPcm16Resampler
 from dodaios.realtime.protocol import RealtimeSessionConfig, RealtimeUnavailableError
 
@@ -74,7 +74,7 @@ _SESSION_TOOLS = frozenset({
 # LLM round per discovery step, so the frequent tools come first. Every tool the
 # conversation rules call by name comes before them: a small model that does
 # not see a named tool declares it missing instead of discovering it.
-_DIRECT_TOOL_LIMIT = 12
+_DIRECT_TOOL_LIMIT = 24
 # How much of a named tool's description its short declaration keeps.
 _COMPACT_DESCRIPTION_CHARS = 240
 _DIRECT_TOOL_PREFERENCE = (
@@ -82,6 +82,9 @@ _DIRECT_TOOL_PREFERENCE = (
     "find-app-action",
     "run-app-action",
     "search_web",
+    "run_shell",
+    "run-skill",
+    "create-skill",
     "open_app",
     "take_appshot",
     "screen_snapshot",
@@ -90,6 +93,10 @@ _DIRECT_TOOL_PREFERENCE = (
     "youtube_music",
     "spotify",
     "media_control",
+    "society_browser",
+    "delegate",
+    "accounts",
+    "workflows",
     "home_assistant",
     "reminders",
     "product_help",
@@ -99,7 +106,7 @@ _DIRECT_TOOL_PREFERENCE = (
 def _declared_name(declaration: dict) -> str:
     """The canonical tool name behind a declaration (catalog tools are aliased)."""
     name = str(declaration.get("name", ""))
-    if name in _SESSION_TOOLS:
+    if name in _SESSION_TOOLS or name in VOICE_PARITY_TOOLS:
         return name
     return str(declaration.get("description", "")).split(": ", 1)[0]
 
@@ -128,17 +135,44 @@ def _fit_declarations(
         ),
         key=lambda d: rank.get(_declared_name(d), len(rank)),
     )
-    used = sum(len(json.dumps(d)) for d in session)
+    required = frozenset(NAMED_TOOLS) | VOICE_PARITY_TOOLS
+    reserved_by_name = {
+        _declared_name(d): _compact(d) for d in catalog if _declared_name(d) in required
+    }
+    # Reserve all named and parity capabilities together before non-required tools.
+    # Truncating the catalog one tool at a time lets large early declarations
+    # starve later required tools.
+    if len(json.dumps((*session, *reserved_by_name.values()))) > budget_chars:
+        session = [_compact(d) for d in session]
+        reserved_by_name = {
+            name: {**d, "description": f"{name}: Discover full schema if needed."}
+            for name, d in reserved_by_name.items()
+        }
+    if len(json.dumps((*session, *reserved_by_name.values()))) > budget_chars:
+        session = [{**d, "description": d["name"]} for d in session]
+    if len(json.dumps((*session, *reserved_by_name.values()))) > budget_chars:
+        reserved_by_name = {
+            name: {**d, "description": name} for name, d in reserved_by_name.items()
+        }
+    reserved_remaining = len(reserved_by_name)
+    used = sum(len(json.dumps(d)) for d in session) + sum(
+        len(json.dumps(d)) for d in reserved_by_name.values()
+    )
     direct: list[dict] = []
+    added_required: set[str] = set()
     for declaration in catalog:
-        if len(direct) >= _DIRECT_TOOL_LIMIT:
-            break
-        if _declared_name(declaration) in NAMED_TOOLS:
-            # A tool the rules call by name is always declared, in short:
-            # workspace-orchestrate alone outgrew a small model's whole budget.
-            declaration = _compact(declaration)
+        canon = _declared_name(declaration)
+        if canon in reserved_by_name:
+            if canon not in added_required:
+                direct.append(reserved_by_name[canon])
+                added_required.add(canon)
+                reserved_remaining -= 1
+            continue
+        if len(direct) + reserved_remaining >= _DIRECT_TOOL_LIMIT:
+            continue
         size = len(json.dumps(declaration))
-        if used + size > budget_chars:
+        total_count = len(session) + len(direct) + reserved_remaining + 1
+        if used + size + 2 * total_count > budget_chars:
             continue
         used += size
         direct.append(declaration)
@@ -159,40 +193,8 @@ def _compact(declaration: dict) -> dict:
     return {
         **declaration,
         "description": short,
-        "parameters": _without_prose(declaration.get("parameters", {})),
+        "parameters": compact_declaration(declaration)["parameters"],
     }
-
-
-# Annotations and value limits a short declaration leaves out. The full schema
-# still validates every call, and a refused call names the accepted arguments.
-_SCHEMA_PROSE = frozenset({
-    "description", "examples", "title", "$comment", "default",
-    "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "pattern",
-    "format",
-})
-
-
-def _without_prose(schema: Any) -> Any:
-    """A JSON schema with its prose and value limits removed, structure kept.
-
-    Only annotations go: a ``properties`` map keeps every argument, also one
-    that is itself called description or title.
-    """
-    if isinstance(schema, list):
-        return [_without_prose(item) for item in schema]
-    if not isinstance(schema, dict):
-        return schema
-    kept: dict = {}
-    for key, value in schema.items():
-        if key in _SCHEMA_PROSE:
-            continue
-        if key in ("properties", "patternProperties", "$defs", "definitions") and isinstance(
-            value, dict
-        ):
-            kept[key] = {name: _without_prose(sub) for name, sub in value.items()}
-        else:
-            kept[key] = _without_prose(value)
-    return kept
 
 
 def _spoken_line_prompt(line: str, *, kind: str) -> str:
@@ -259,7 +261,19 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             # was handed another provider's model id. Empty = adapter default.
             model = getattr(settings, "model", "") or ""
             self._active_model = model
+            reconcile = getattr(self._tools, "reconcile_catalog", None)
+            if callable(reconcile):
+                await reconcile()
             language_rule = spoken_language_rule(self._conversation_language)
+            tools = self._tool_declarations()
+            has_run_skill = any(
+                d.name in {"run-skill", "run_skill"} for d in self._tools.catalog()
+            )
+            skills_roster = (
+                skills_directive(compact=self._declaration_budget_tokens() > 0)
+                if has_run_skill
+                else ""
+            )
             cfg = RealtimeSessionConfig(
                 model=model,
                 language=self._language,
@@ -304,14 +318,16 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     + TEAM_TALK_RULE
                     + AGENT_BRIEF_RULE
                     + wishes_text
+                    + ("\n\n" + skills_roster if skills_roster else "")
                     + ("\n\n" + self._call_brief if self._call_brief else "")
                 ),
                 history=tuple(
                     {"role": item["role"], "text": item["delta"]} for item in self._initial_seed
                 ),
-                tools=self._tool_declarations(),
+                tools=tools,
             )
             self._native_config = cfg
+            self._declared_tool_signature = json.dumps(tools, sort_keys=True)
             self._sent_memory = memory_text
             self._startup_timing.mark("local_setup_ready")
             self._startup_timing.mark("provider_open")
@@ -492,6 +508,29 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             self.active_provider,
         )
         return fitted
+
+    async def _refresh_native_tool_declarations(self) -> None:
+        """Reconcile a newly connected plugin or MCP before the next native turn."""
+        if self._tools is None or self._connection is None:
+            return
+        reconcile = getattr(self._tools, "reconcile_catalog", None)
+        if callable(reconcile):
+            await reconcile()
+        declarations = self._tool_declarations()
+        signature = json.dumps(declarations, sort_keys=True)
+        if signature == getattr(self, "_declared_tool_signature", None):
+            return
+        update = getattr(self._connection, "update_session", None)
+        if not callable(update):
+            log.info("Native voice tool catalog changed; this transport applies it on reconnect")
+            return
+        try:
+            await update(tools=declarations)
+            if self._native_config is not None:
+                self._native_config = replace(self._native_config, tools=declarations)
+            self._declared_tool_signature = signature
+        except Exception:
+            log.warning("Native voice tool declaration refresh failed", exc_info=True)
 
     async def _refuse_unless_duplex_ready(self) -> None:
         """Refuse within a second, in the provider's own words, when it cannot talk.
@@ -726,6 +765,13 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             if barge_in:
                 await self._interrupt_reply()
             await self._emit_indicator({"type": "tts_cancel"})
+            if (
+                event.type == "speech_started"
+                and not self._closing
+                and not self._recovering
+                and (self._native_config is not None or self._declared_tool_signature is not None)
+            ):
+                await self._refresh_native_tool_declarations()
         elif event.type == "turn_complete":
             self._native_turn_complete = True
             self._report_finished(delivered=True)
@@ -785,10 +831,18 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 provider=self.active_provider, model=self._active_model,
             ))
         if not self._closing and not self._recovering:
+            if self._native_config is not None or self._declared_tool_signature is not None:
+                await self._refresh_native_tool_declarations()
             self._resume_needs_input = False
             self._tools.accept_new_input()
             self._reconnect_attempts = 0
         self._update_user_language(text)
+        if not getattr(self._connection, "creates_responses_automatically", True):
+            task = asyncio.create_task(self._request_native_response(
+                self._conversation_language or self._language, text, self._tools.revision,
+            ))
+            self._control_tasks.add(task)
+            task.add_done_callback(self._control_tasks.discard)
 
     async def _native_transcript(self, event: Any) -> None:
         """Project captions, then persist each accepted transcript fragment."""

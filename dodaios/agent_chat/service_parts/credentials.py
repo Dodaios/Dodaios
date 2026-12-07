@@ -47,7 +47,7 @@ class CredentialsMixin(_HostBase):
             # showed one gets it back: the lead's chat and a coding thread too.
             from dodaios.society.connect_tool import connect_save
 
-            return connect_save(spec.kind, spec.env)
+            return connect_save(spec.kind, spec.env, expected_account=spec.account_email)
         agent_id = agent_id_of(session_id) or owner
         if agent_id is None:
             return None
@@ -119,14 +119,70 @@ class CredentialsMixin(_HostBase):
 
     async def submit_credential(self, session_id: str, request_id: str, value: str) -> bool:
         """The person's pasted value; ``ValueError`` when the vault refuses it."""
+        import asyncio
+
         if self.store.get_session(session_id) is None:
             return False
         await self._credentials.restore(session_id)
         was_open = request_id in self._credentials.pending(session_id)
-        saved = await self._credentials.submit(session_id, request_id, value)
+        try:
+            saved = await self._credentials.submit(session_id, request_id, value)
+        except asyncio.CancelledError:
+            if was_open:
+                active_save = getattr(self._credentials, "active_save", None)
+                saving = active_save(session_id, request_id) if callable(active_save) else None
+                if saving is not None and not saving.done():
+                    def _on_detached_save(task: asyncio.Task[bool]) -> None:
+                        if (
+                            not task.cancelled()
+                            and task.exception() is None
+                            and task.result() is True
+                        ):
+                            self._finalize_connect_submit(session_id, request_id, value)
+
+                    saving.add_done_callback(_on_detached_save)
+            raise
         if saved and was_open:
-            self._continue_after_connect(session_id, request_id)
+            self._finalize_connect_submit(session_id, request_id, value)
         return saved
+
+    def _finalize_connect_submit(
+        self, session_id: str, request_id: str, value: str
+    ) -> None:
+        self._remember_submitted_account(session_id, request_id, value)
+        self._continue_after_connect(session_id, request_id)
+
+    def _remember_submitted_account(
+        self, session_id: str, request_id: str, value: str
+    ) -> None:
+        import json
+
+        from dodaios.agent_chat.credential_requests import CLI, PLUGIN
+
+        try:
+            spec = self._credentials.spec(session_id, request_id)
+        except KeyError:
+            return
+        if spec.kind not in (PLUGIN, CLI):
+            return
+        raw = str(value or "").strip()
+        if not raw.startswith("{"):
+            return
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            _s.log.debug("connect resume: ignored non-JSON connect value")
+            return
+        if isinstance(parsed, dict) and parsed.get("account_email"):
+            chosen_email = str(parsed["account_email"]).strip()
+            accounts = getattr(self, "_submitted_account_emails", None)
+            if not isinstance(accounts, dict):
+                accounts = {}
+                self._submitted_account_emails = accounts
+            accounts[(session_id, request_id)] = chosen_email
+            from dodaios.accounts import remember_session_account
+
+            remember_session_account(session_id, chosen_email)
 
     def _continue_after_connect(self, session_id: str, request_id: str) -> None:
         """A Connect card that just reported its connection continues its request."""
@@ -139,19 +195,39 @@ class CredentialsMixin(_HostBase):
             return
         if spec.kind not in (PLUGIN, CLI):
             return
+        accounts = getattr(self, "_submitted_account_emails", None)
+        account_email = (
+            accounts.pop((session_id, request_id), "")
+            if isinstance(accounts, dict)
+            else ""
+        ) or spec.account_email
         resume = getattr(self, "_connect_resume", None)
         if resume is None:
             from dodaios.agent_chat.connect_resume import ConnectResume
 
             resume = self._connect_resume = ConnectResume(self)
-        resume.connected(session_id, turn_id, spec.label)
+        resume.connected(
+            session_id,
+            turn_id,
+            spec.label,
+            request_id=request_id,
+            account_email=account_email,
+            task_context=spec.task_context,
+        )
 
     async def decline_credential(self, session_id: str, request_id: str) -> bool:
         if self.store.get_session(session_id) is None:
             return False
+        accounts = getattr(self, "_submitted_account_emails", None)
+        if isinstance(accounts, dict):
+            accounts.pop((session_id, request_id), None)
         return await self._credentials.decline(session_id, request_id)
 
     async def discard_credential_requests(self, session_id: str) -> None:
+        accounts = getattr(self, "_submitted_account_emails", None)
+        if isinstance(accounts, dict):
+            for key in [k for k in accounts if k[0] == session_id]:
+                accounts.pop(key, None)
         await self._credentials.discard_session(session_id)
 
     def pending_credential_requests(self, session_id: str) -> list[str]:

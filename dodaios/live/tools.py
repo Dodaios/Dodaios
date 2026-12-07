@@ -74,8 +74,29 @@ _REQUEST_TEXT_CHARS = 1200
 # is not given a tool it was told to use says it does not exist (live
 # 2026-10-14, a busy catalog sorted show_on_screen past the budget).
 _PRIORITY_TOOLS = frozenset({"find-app-action", "run-app-action", *NAMED_TOOLS})
+# Everyday capabilities declared directly even when the rest of the catalog is
+# discovered on demand, so voice matches chat tool availability on turn 1.
+VOICE_PARITY_TOOLS = frozenset(
+    {
+        "search_web",
+        "run_shell",
+        "run-skill",
+        "create-skill",
+        "society_browser",
+        "delegate",
+        "media_control",
+        "youtube_music",
+        "spotify",
+        "accounts",
+        "workflows",
+    }
+)
+_PRIORITY_TOOLS = _PRIORITY_TOOLS | VOICE_PARITY_TOOLS
 # Declared even when the rest of the catalog is discovered on demand.
-_DIRECT_TOOLS = frozenset({"computer", "take_appshot", "remember", "memory-search"})
+_DIRECT_TOOLS = (
+    frozenset({"computer", "take_appshot", "remember", "memory-search"}) | VOICE_PARITY_TOOLS
+)
+_PROVIDER_TOOL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 # One screen, one mouse: these never run side by side, and a result that
 # arrives after the user asked for something else describes a screen that has
 # moved on. ``computer_use`` is the delegated vehicle for the same screen.
@@ -125,6 +146,43 @@ def function(name: str, description: str, properties: dict, required: list[str])
             "required": required,
             "additionalProperties": False,
         },
+    }
+
+
+def _canonical_tool_name(name: str) -> str:
+    """Hyphen-, dot-, and case-insensitive form of a tool name."""
+    return (name or "").strip().casefold().replace("-", "_").replace(".", "_")
+
+
+def compact_declaration(declaration: dict) -> dict:
+    """Keep a direct voice declaration useful without spending its prose budget."""
+    schema = declaration.get("parameters", {})
+
+    def without_prose(value: Any) -> Any:
+        if isinstance(value, list):
+            return [without_prose(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        ignored = {
+            "description", "examples", "title", "$comment", "default", "minimum", "maximum",
+            "minLength", "maxLength", "minItems", "maxItems", "pattern", "format",
+        }
+        result: dict = {}
+        for key, item in value.items():
+            if key in ignored:
+                continue
+            if (
+                key in {"properties", "patternProperties", "$defs", "definitions"}
+                and isinstance(item, dict)
+            ):
+                result[key] = {name: without_prose(child) for name, child in item.items()}
+            else:
+                result[key] = without_prose(item)
+        return result
+
+    return {
+        **declaration,
+        "parameters": without_prose(schema),
     }
 
 
@@ -260,6 +318,19 @@ class LiveTools:
         read = getattr(self.gateway, "voice_catalog", self.gateway.catalog)
         return read()
 
+    @property
+    def catalog_version(self) -> object:
+        return getattr(self.gateway, "catalog_version", None)
+
+    async def reconcile_catalog(self) -> None:
+        """Heal missed plugin/MCP events before reading this turn's catalog."""
+        from dodaios.brain.tool_surface import reconcile_tool_surface_async
+        from dodaios.core.runtime_refs import get_brain_manager
+
+        manager = get_brain_manager() or getattr(self.gateway, "_manager", None)
+        if manager is not None:
+            await reconcile_tool_surface_async(manager)
+
     def accept_new_input(self) -> None:
         """New requests get a fresh token; running work keeps its cancelled token."""
         if self.cancel_token.is_cancelled():
@@ -350,25 +421,40 @@ class LiveTools:
                 [],
             ),
         ]
-        # Screen rounds and memory requests need their own declarations even
-        # when the rest of the catalog is deferred.
-        for descriptor in self.catalog():
+        # Reserve everyday voice capabilities before catalog fillers.
+        # Read once so a registry refresh cannot split one declaration snapshot.
+        catalog = tuple(self.catalog())
+        for descriptor in catalog:
             if descriptor.name not in _DIRECT_TOOLS:
                 continue
             alias = (
-                self._alias(descriptor.name) if descriptor.name == "memory-search"
-                else descriptor.name
+                descriptor.name
+                if _PROVIDER_TOOL_NAME.fullmatch(descriptor.name)
+                else self._alias(descriptor.name)
             )
             if alias != descriptor.name:
                 self._names[alias] = descriptor.name
-            definitions.append(
-                {
-                    "type": "function",
-                    "name": alias,
-                    "description": descriptor.description,
-                    "parameters": descriptor.input_schema,
-                }
-            )
+            raw_description = str(descriptor.description or "")
+            if (
+                descriptor.name in VOICE_PARITY_TOOLS or alias != descriptor.name
+            ) and not raw_description.startswith(f"{descriptor.name}: "):
+                raw_description = f"{descriptor.name}: {raw_description}"
+            definition = {
+                "type": "function",
+                "name": alias,
+                "description": raw_description,
+                "parameters": descriptor.input_schema,
+            }
+            if descriptor.name in VOICE_PARITY_TOOLS:
+                definition = compact_declaration(definition)
+                if len(definition["description"]) > 240:
+                    cut = definition["description"][:240].rfind(". ")
+                    definition["description"] = (
+                        definition["description"][: cut + 1]
+                        if cut > len(descriptor.name) + 2
+                        else definition["description"][:240]
+                    )
+            definitions.append(definition)
         if defer_catalog:
             definitions[1]["description"] = (
                 "Find tools by intent using a few English keywords, or an exact canonical name. "
@@ -379,7 +465,7 @@ class LiveTools:
             # A names-only index lets the same model choose an exact capability
             # without asking lexical search to infer the user's intent.
             definitions[1]["description"] += " Available tool names: " + ", ".join(
-                sorted(descriptor.name for descriptor in self.catalog())
+                sorted(descriptor.name for descriptor in catalog)
             )
             definitions[1]["parameters"]["properties"]["offset"] = {"type": "integer", "minimum": 0}
             return definitions
@@ -388,7 +474,7 @@ class LiveTools:
         # The tools that steer the app itself go first: sorted by name alone,
         # workspace-orchestrate fell past the budget and voice could not open
         # or brief a coding agent (live 2026-10-01).
-        ordered = sorted(self.catalog(), key=lambda d: (d.name not in _PRIORITY_TOOLS, d.name))
+        ordered = sorted(catalog, key=lambda d: (d.name not in _PRIORITY_TOOLS, d.name))
         for descriptor in ordered:
             if descriptor.name in _DIRECT_TOOLS:
                 continue
@@ -400,7 +486,7 @@ class LiveTools:
                 "parameters": descriptor.input_schema,
             }
             size = _wire_size(definition) + 2
-            if len(definitions) >= 52 or used_bytes + size > _CATALOG_BYTE_BUDGET:
+            if len(definitions) >= 64 or used_bytes + size > _CATALOG_BYTE_BUDGET:
                 continue
             used_bytes += size
             self._names[alias] = descriptor.name
@@ -788,8 +874,9 @@ class LiveTools:
             }
         if ":" in name:
             prefix, suffix = name.split(":", 1)
-            if prefix.isidentifier() and (suffix in self._names or suffix in _BUILTIN_TOOLS):
-                name = suffix
+            if prefix.isidentifier() and suffix:
+                if suffix in self._names or suffix in _BUILTIN_TOOLS or suffix in _DIRECT_TOOLS:
+                    name = suffix
         if name == "call_tool" and args.get("name") in _BUILTIN_TOOLS - {"call_tool"}:
             # Models wrap the session built-ins too. They are not catalog tools,
             # so the catalog lookup below answered "no longer available".
@@ -867,9 +954,10 @@ class LiveTools:
             finally:
                 self._confirming.discard(approval_id)
             return self._result(result)
-        canonical = self._names.get(name, name)
+        catalog = tuple(self.catalog())
+        canonical = self._resolve_catalog_name(name, catalog)
         if name == "call_tool":
-            canonical = str(args.get("name", ""))
+            requested = str(args.get("name", ""))
             try:
                 parsed: Any = json.loads(args.get("arguments_json") or "{}")
             except ValueError:  # bad JSON is answered by the object check just below
@@ -882,8 +970,7 @@ class LiveTools:
                     "error": "arguments_json must be a JSON object. Correct it and call again.",
                 }
             args = parsed
-            canonical = self._names.get(canonical, canonical)
-        catalog = self.catalog()
+            canonical = self._resolve_catalog_name(requested, catalog)
         canonical, args = self._maybe_reroute_music(canonical, args, catalog)
         descriptor = next((d for d in catalog if d.name == canonical), None)
         if descriptor is None:
@@ -1125,8 +1212,9 @@ class LiveTools:
                 return False  # Unknown arguments cannot prove a read-only call.
         if name == "task_status":
             return isinstance(args, dict) and not str(args.get("cancel") or "").strip()
-        canonical = self._names.get(name, name)
-        descriptor = next((d for d in self.catalog() if d.name == canonical), None)
+        catalog = tuple(self.catalog())
+        canonical = self._resolve_catalog_name(name, catalog)
+        descriptor = next((d for d in catalog if d.name == canonical), None)
         if descriptor is None or not isinstance(args, dict):
             return False
         describe = getattr(descriptor, "describe_args", None)
@@ -1138,11 +1226,43 @@ class LiveTools:
                 return False
         return descriptor.risk_tier == "safe" and not descriptor.is_action_tool
 
+    def _resolve_catalog_name(
+        self, name: str, catalog: tuple[Any, ...] | list[Any] | None = None
+    ) -> str:
+        """Resolve declared aliases, prefix wrappers, and hyphen/underscore variants."""
+        raw = str(name or "").strip()
+        if not raw:
+            return raw
+        items = tuple(self.catalog()) if catalog is None else tuple(catalog)
+        exact = {d.name for d in items}
+        if raw in self._names:
+            return self._names[raw]
+        if raw in exact:
+            return raw
+        if ":" in raw:
+            prefix, suffix = raw.split(":", 1)
+            if prefix.isidentifier() and suffix:
+                if suffix in self._names:
+                    return self._names[suffix]
+                if suffix in exact:
+                    return suffix
+                raw = suffix
+        candidates = [raw]
+        if raw.startswith("jarvis_") and len(raw) > 7:
+            candidates.append(raw[7:])
+        for candidate in candidates:
+            target = _canonical_tool_name(candidate)
+            matches = [d.name for d in items if _canonical_tool_name(d.name) == target]
+            if len(matches) == 1:
+                return matches[0]
+        return raw
+
     def _replay_call(self, name: str, args: dict) -> tuple[str, dict] | None:
         """Normalize aliases and wrappers without authorizing an operation."""
+        catalog = tuple(self.catalog())
         if ":" in name:
             prefix, suffix = name.split(":", 1)
-            if prefix.isidentifier() and (suffix in self._names or suffix in _BUILTIN_TOOLS):
+            if prefix.isidentifier() and suffix in _BUILTIN_TOOLS:
                 name = suffix
         if name == "call_tool":
             name = str(args.get("name", ""))
@@ -1150,7 +1270,8 @@ class LiveTools:
                 args = json.loads(args.get("arguments_json") or "{}")
             except (TypeError, ValueError):
                 return None  # Invalid arguments have no executable identity.
-        name = self._names.get(name, name)
+        if name not in _BUILTIN_TOOLS:
+            name = self._resolve_catalog_name(name, catalog)
         return (name, args) if isinstance(args, dict) else None
 
     def steering_replay_key(self, name: str, args: dict) -> str | None:

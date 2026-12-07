@@ -7837,7 +7837,15 @@
     "timeout": "Aún no hay conexión. Pulsa Conectar para intentarlo de nuevo.",
     "failed": "No se pudo conectar {label}. Inténtalo de nuevo.",
     "connected": "{label} conectado",
-    "declined": "{label} no conectado"
+    "declined": "{label} no conectado",
+    "choose_account": "Elegir cuenta",
+    "alternative": "Alternativa",
+    "cancel": "Cancelar",
+    "using_account": "Cuenta: {email}",
+    "identity_mismatch": "Identidad distinta: {message}",
+    "open_setup": "Abrir configuración de 5 cuentas",
+    "no_alternatives": "Aún no hay otra cuenta verificada para este servicio.",
+    "loading_accounts": "Cargando cuentas aprobadas…"
   },
   "plugin_reconnect": {
     "subtitle": "La conexión ha caducado",

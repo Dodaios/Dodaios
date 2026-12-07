@@ -23,7 +23,7 @@ from dodaios.core.turn_language import validate_output_language
 from dodaios.i18n import language_name, t
 from dodaios.live.coordination import spoken_language_rule
 from dodaios.live.hangup_control import emit_audio_closed_once, note_live_user_caption
-from dodaios.live.identity import _identity, recall_memory
+from dodaios.live.identity import _identity, matched_skill_hint, recall_memory
 from dodaios.live.recovery import REASONING_HISTORY_TOKENS, seed_messages
 from dodaios.live.session import LiveVoiceSession
 from dodaios.live.state import TranscriptFragment
@@ -794,6 +794,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         assert self._tools is not None
         from dodaios.live.config import build_backend_config
 
+        reconcile = getattr(self._tools, "reconcile_catalog", None)
+        if callable(reconcile):
+            await reconcile()
         backend = build_backend_config(
             self._config.live,
             language="auto",  # Each round appends the latest confirmed user language.
@@ -804,6 +807,10 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             recalled = await recall_memory(query)
             if recalled:
                 backend["instructions"] += "\n\n" + recalled
+            if any(d.name in {"run-skill", "run_skill"} for d in self._tools.catalog()):
+                hint = matched_skill_hint(query, language=self._conversation_language)
+                if hint:
+                    backend["instructions"] += "\n\n" + hint
         return backend
 
     async def _finish_delegation(

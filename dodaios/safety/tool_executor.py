@@ -66,7 +66,11 @@ log = logging.getLogger(__name__)
 
 
 async def _offer_connect(
-    tool: Tool, result: ToolResult, config_snapshot: dict[str, Any] | None
+    tool: Tool,
+    result: ToolResult,
+    config_snapshot: dict[str, Any] | None,
+    *,
+    tool_args: dict[str, Any] | None = None,
 ) -> ToolResult:
     """A plugin tool that failed for want of a connection shows its Connect card
     in the chat that called it (``dodaios/society/connect_offer.py``). Every
@@ -74,10 +78,81 @@ async def _offer_connect(
     try:
         from dodaios.society.connect_offer import offer_connect
 
-        return await offer_connect(str(tool.name), result, config_snapshot)
+        return await offer_connect(
+            str(tool.name), result, config_snapshot, tool_args=tool_args
+        )
     except Exception:  # noqa: BLE001 — the card is an offer; the tool's own error stands
         log.warning("tool executor: connect card for %s not offered", tool.name, exc_info=True)
         return result
+
+
+def _agent_id_from_snapshot(snapshot: dict[str, Any]) -> str:
+    direct = str(snapshot.get("agent_id") or snapshot.get("character_id") or "").strip()
+    if direct:
+        return direct
+    ref = str(snapshot.get("approval_ref") or "")
+    if not ref.startswith("agent-chat:"):
+        return ""
+    from dodaios.society import agent_id_of
+
+    return agent_id_of(ref.removeprefix("agent-chat:")) or ""
+
+
+def _session_id_from_snapshot(snapshot: dict[str, Any]) -> str:
+    ref = str(snapshot.get("approval_ref") or "").strip()
+    if ref.startswith("agent-chat:"):
+        return ref.removeprefix("agent-chat:")
+    if ref.startswith("chat:"):
+        return ref.removeprefix("chat:")
+    return ref
+
+
+def _resolve_account_snapshot(config_snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Populate ``account_email`` and ``chrome_profile_dir`` on a copy when bound."""
+    if not config_snapshot:
+        return config_snapshot
+    acct_email = str(config_snapshot.get("account_email") or "").strip()
+    chrome_dir = str(config_snapshot.get("chrome_profile_dir") or "").strip()
+    if acct_email and chrome_dir:
+        return config_snapshot
+    agent_id = _agent_id_from_snapshot(config_snapshot) if not acct_email else ""
+    session_id = _session_id_from_snapshot(config_snapshot) if not acct_email else ""
+    try:
+        from dodaios.accounts import AccountRegistry, session_account_for
+
+        snap = dict(config_snapshot)
+        if not acct_email and session_id:
+            acct_email = session_account_for(session_id) or ""
+            if acct_email:
+                snap["account_email"] = acct_email
+        if not acct_email and not agent_id:
+            return snap if snap != config_snapshot else config_snapshot
+        reg = AccountRegistry()
+        if not acct_email and agent_id:
+            ctx = reg.resolve_agent_account_context(agent_id)
+            if ctx.account_email:
+                snap["account_email"] = ctx.account_email
+            if ctx.chrome_profile_dir and not chrome_dir:
+                snap["chrome_profile_dir"] = ctx.chrome_profile_dir
+        elif acct_email and not chrome_dir:
+            acct = reg.get_account(acct_email)
+            if acct.get("chrome_profile_dir"):
+                snap["chrome_profile_dir"] = acct["chrome_profile_dir"]
+        return snap
+    except (OSError, ValueError, RuntimeError) as exc:
+        log.debug("tool executor: account context unavailable (%s)", type(exc).__name__)
+        return config_snapshot
+
+
+async def _run_tool_in_account_scope(
+    tool: Tool, args: dict[str, Any], ctx: ExecutionContext, config_snapshot: dict[str, Any] | None
+) -> ToolResult:
+    from dodaios.core.plugin_token_store import account_token_scope
+    from dodaios.orchestrator.async_tools import run_tool
+
+    acct_email = str((config_snapshot or {}).get("account_email") or "").strip() or None
+    with account_token_scope(acct_email):
+        return await run_tool(tool, args, ctx)
 
 
 # Sentinel returned (as ``ToolResult.error``) when a confirmation-requiring tool
@@ -574,6 +649,7 @@ class ToolExecutor:
     ) -> ToolResult:
         tid = trace_id or uuid4()
         t_start = time.perf_counter()
+        config_snapshot = _resolve_account_snapshot(config_snapshot)
         trail: dict[str, Any] = {"id": uuid4().hex[:16]}
         # The model's optional prediction (``expect``) is read here and never
         # reaches the tool: every caller of the gateway gets the same treatment.
@@ -1043,9 +1119,7 @@ class ToolExecutor:
         )
         try:
             # A slow tool of a chat turn may return "started" and finish as a job.
-            from dodaios.orchestrator.async_tools import run_tool
-
-            result = await run_tool(tool, args, ctx)
+            result = await _run_tool_in_account_scope(tool, args, ctx, config_snapshot)
         except Exception as exc:  # noqa: BLE001
             duration_ms = int((time.perf_counter() - t_start) * 1000)
             await self._bus.publish(ActionExecuted(
@@ -1058,7 +1132,7 @@ class ToolExecutor:
             return ToolResult(success=False, output=None, error=str(exc))
 
         if not result.success:
-            result = await _offer_connect(tool, result, config_snapshot)
+            result = await _offer_connect(tool, result, config_snapshot, tool_args=args)
         self._record_result_origin(tool, tid, result, args)
         after_execute(tool.name, args, result, config_snapshot)
         if edit_changes:
@@ -1107,6 +1181,7 @@ class ToolExecutor:
                 error="voice-confirm expired (no pending action for this turn)",
             )
         tool, args = pending
+        config_snapshot = _resolve_account_snapshot(config_snapshot)
         trail: dict[str, Any] = {
             "id": uuid4().hex[:16],
             "needs_confirm": True,
@@ -1122,7 +1197,11 @@ class ToolExecutor:
         )
         t_start = time.perf_counter()
         try:
-            result = await tool.execute(args, ctx)
+            from dodaios.core.plugin_token_store import account_token_scope
+
+            acct_email = str((config_snapshot or {}).get("account_email") or "").strip() or None
+            with account_token_scope(acct_email):
+                result = await tool.execute(args, ctx)
         except Exception as exc:  # noqa: BLE001
             duration_ms = int((time.perf_counter() - t_start) * 1000)
             await self._bus.publish(ActionExecuted(

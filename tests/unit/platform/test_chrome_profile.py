@@ -248,3 +248,80 @@ def test_open_url_respects_ui_chrome_profile_over_last_used(
     assert popen_calls == [
         [chrome, "--profile-directory=Profile 20", "https://www.youtube.com/"]
     ]
+
+
+def test_open_url_prefers_chrome_when_ui_chrome_profile_is_configured(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from dodaios.core.config import UIConfig
+
+    user_data = _local_state(
+        tmp_path,
+        {
+            "last_used": "Default",
+            "info_cache": {
+                "Default": {"name": "Other", "active_time": 500.0},
+                "Profile 20": {"name": "visuals", "active_time": 100.0},
+            },
+        },
+    )
+    (user_data / "Profile 20").mkdir()
+    edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+    chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+    caps = types.SimpleNamespace(display_present=True)
+    popen_calls: list[list[str]] = []
+
+    monkeypatch.setattr(cp, "detect_platform", lambda: "win32")
+    monkeypatch.setattr(cp, "chrome_user_data_dir", lambda _env=None: user_data)
+    monkeypatch.setattr(op, "detect_capabilities", lambda: caps)
+    monkeypatch.setattr(op, "detect_platform", lambda: "win32")
+    monkeypatch.setattr(op, "_windows_browser_candidates", lambda: [edge, chrome])
+    monkeypatch.setattr(op, "_windows_default_browser_profile", lambda: None)
+    monkeypatch.setattr(
+        op, "load_config", lambda: types.SimpleNamespace(ui=UIConfig(chrome_profile="visuals"))
+    )
+    monkeypatch.setattr(op.subprocess, "Popen", lambda argv, **_k: popen_calls.append(argv))
+
+    assert op.open_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ") is True
+    assert popen_calls == [
+        [chrome, "--profile-directory=Profile 20", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"]
+    ]
+
+
+async def test_open_app_youtube_play_resolves_watch_url_in_profile_20(monkeypatch) -> None:
+    chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+    popen_calls: list[list[str]] = []
+    monkeypatch.setattr(oa, "detect_platform", lambda: "win32")
+    monkeypatch.setattr(
+        oa, "_resolve_youtube_watch_url_sync",
+        lambda _url: "https://www.youtube.com/watch?v=jfKfPfyJRdk",
+    )
+    monkeypatch.setattr(
+        oa, "resolve_app_launch_target",
+        lambda _n: types.SimpleNamespace(kind="executable", value=chrome),
+    )
+    monkeypatch.setattr(oa.window_state, "raise_after_launch", lambda _n, **_k: (False, ""))
+    monkeypatch.setattr(oa.window_state, "find_chrome_profile_picker_window", lambda: None)
+    monkeypatch.setattr(
+        oa, "chrome_profile_launch_args",
+        lambda *_a, **_k: ["--profile-directory=Profile 20"],
+    )
+    monkeypatch.setattr(oa.subprocess, "Popen", lambda argv, **_k: popen_calls.append(argv))
+
+    ctx = ExecutionContext(
+        trace_id=uuid4(),
+        user_utterance="play lofi beats on youtube",
+        config={},
+        memory_read=None,
+    )
+    res = await OpenAppTool().execute(
+        {
+            "app_name": "chrome",
+            "arguments": "https://www.youtube.com/results?search_query=lofi+beats",
+        },
+        ctx,
+    )
+    assert res.success is True
+    assert popen_calls == [
+        [chrome, "--profile-directory=Profile 20", "https://www.youtube.com/watch?v=jfKfPfyJRdk"]
+    ]

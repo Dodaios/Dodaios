@@ -7837,7 +7837,15 @@
     "timeout": "Noch keine Verbindung. Drück auf Verbinden, um es erneut zu versuchen.",
     "failed": "{label} konnte nicht verbunden werden. Versuch es erneut.",
     "connected": "{label} verbunden",
-    "declined": "{label} nicht verbunden"
+    "declined": "{label} nicht verbunden",
+    "choose_account": "Konto wählen",
+    "alternative": "Alternative",
+    "cancel": "Abbrechen",
+    "using_account": "Konto: {email}",
+    "identity_mismatch": "Konto-Abweichung: {message}",
+    "open_setup": "5-Konten-Einrichtung öffnen",
+    "no_alternatives": "Noch kein anderes verifiziertes Konto für diesen Dienst.",
+    "loading_accounts": "Freigegebene Konten werden geladen…"
   },
   "plugin_reconnect": {
     "subtitle": "Verbindung abgelaufen",

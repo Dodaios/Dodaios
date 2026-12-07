@@ -62,9 +62,13 @@ def _row_to_summary(row: dict[str, Any]) -> dict[str, Any]:
         defs = json.loads(def_json)
         step_count = len(defs.get("steps", []))
         tags = defs.get("tags", []) or []
+        account_email = defs.get("account_email")
+        agent_id = defs.get("agent_id")
     except json.JSONDecodeError:
         step_count = 0
         tags = []
+        account_email = None
+        agent_id = None
     return {
         "id": row["id"],
         "name": row.get("name") or "",
@@ -79,6 +83,8 @@ def _row_to_summary(row: dict[str, Any]) -> dict[str, Any]:
         "next_run_at_ns": row.get("next_run_at_ns"),
         "step_count": step_count,
         "tags": tags,
+        "account_email": account_email,
+        "agent_id": agent_id,
     }
 
 

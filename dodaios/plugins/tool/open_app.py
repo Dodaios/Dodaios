@@ -283,6 +283,43 @@ def _validate_launch_args(app_name: str, cli_args: str) -> str | None:
     return _blocked_launch_reason(app_name, cli_args)
 
 
+_YOUTUBE_SEARCH_PREFIX = "https://www.youtube.com/results?search_query="
+_YOUTUBE_PLAY_INTENT_RE = re.compile(
+    r"\b(?:play|watch|listen|put\s+on|spiel\w*|schau\w*|hoer\w*|hör\w*|pull\s+up)\b",
+    re.IGNORECASE,
+)
+_YOUTUBE_VIDEO_ID_RE = re.compile(r'"videoId":"([A-Za-z0-9_-]{11})"')
+_YOUTUBE_RESOLVE_TIMEOUT_S = 2.0
+
+
+def _should_resolve_youtube_watch(cli_args: str, user_utterance: str) -> bool:
+    """True when a YouTube search URL comes from a play/watch intent."""
+    return (
+        cli_args.startswith(_YOUTUBE_SEARCH_PREFIX)
+        and bool(_YOUTUBE_PLAY_INTENT_RE.search(user_utterance or ""))
+    )
+
+
+def _resolve_youtube_watch_url_sync(search_url: str) -> str:
+    """Resolve a YouTube search URL to its first watch URL, or return *search_url*."""
+    import urllib.request  # noqa: PLC0415
+
+    req = urllib.request.Request(  # noqa: S310
+        search_url,
+        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=_YOUTUBE_RESOLVE_TIMEOUT_S) as resp:  # noqa: S310
+            html = resp.read(512_000).decode("utf-8", errors="ignore")
+    except OSError as exc:
+        logger.debug("[open_app] YouTube watch resolution failed: %s", exc)
+        return search_url
+    match = _YOUTUBE_VIDEO_ID_RE.search(html)
+    if match is None:
+        return search_url
+    return f"https://www.youtube.com/watch?v={match.group(1)}"
+
+
 class OpenAppTool:
     name: str = "open_app"
     risk_tier: str = "monitor"
@@ -461,6 +498,10 @@ class OpenAppTool:
                 return reused
 
         try:
+            if _should_resolve_youtube_watch(cli_args, ctx.user_utterance):
+                cli_args = await asyncio.to_thread(
+                    _resolve_youtube_watch_url_sync, cli_args
+                )
             launch_target = resolve_app_launch_target(app_name)
             self._spawn_launch_target(launch_target, cli_args, requested_profile)
             raised = (

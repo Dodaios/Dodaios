@@ -112,7 +112,14 @@ class _HarnessManagerLike(Protocol):
 
 
 class _ToolExecutorLike(Protocol):
-    async def execute(self, tool: Any, args: dict[str, Any], **kwargs: Any) -> Any: ...
+    async def execute(
+        self,
+        tool: Any,
+        args: dict[str, Any],
+        *,
+        user_utterance: str = ...,
+        config_snapshot: dict[str, Any] | None = ...,
+    ) -> Any: ...
 
 
 # ----------------------------------------------------------------------
@@ -289,6 +296,11 @@ class WorkflowRunner:
         failed_step_label = ""
         failed_reason = ""
 
+        run_inputs = dict(input_data or {})
+        if getattr(wf, "account_email", None) and "_account_email" not in run_inputs:
+            run_inputs["_account_email"] = wf.account_email
+        if getattr(wf, "agent_id", None) and "_agent_id" not in run_inputs:
+            run_inputs["_agent_id"] = wf.agent_id
         for idx, step in enumerate(wf.steps, start=1):
             label = step_display_label(step)
             await self._store.start_step(run_id, idx, step.kind, label)
@@ -304,7 +316,7 @@ class WorkflowRunner:
 
             step_start = time.perf_counter()
             try:
-                output = await self._execute_step(step, step_outputs, input_data)
+                output = await self._execute_step(step, step_outputs, run_inputs)
             except Exception as exc:  # noqa: BLE001
                 duration_ms = int((time.perf_counter() - step_start) * 1000)
                 error_text = f"{type(exc).__name__}: {exc}"
@@ -534,6 +546,46 @@ class WorkflowRunner:
         )
         return text
 
+    @staticmethod
+    def _resolve_account_meta(acct_email: str, agent_id: str) -> dict[str, str]:
+        meta: dict[str, str] = {}
+        try:
+            from dodaios.accounts import AccountRegistry
+
+            reg = AccountRegistry()
+            if acct_email:
+                acct = reg.get_account(acct_email)
+                if acct.get("chrome_profile_dir"):
+                    meta["chrome_profile_dir"] = str(acct["chrome_profile_dir"])
+            elif agent_id:
+                ctx = reg.resolve_agent_account_context(agent_id)
+                if ctx.account_email:
+                    meta["account_email"] = ctx.account_email
+                if ctx.chrome_profile_dir:
+                    meta["chrome_profile_dir"] = ctx.chrome_profile_dir
+        except (OSError, ValueError, RuntimeError) as exc:
+            log.debug("workflow account context unavailable: %s", type(exc).__name__)
+        return meta
+
+    def _build_tool_exec_kwargs(
+        self, step: Any, input_data: dict[str, Any]
+    ) -> dict[str, Any]:
+        exec_kwargs: dict[str, Any] = {"user_utterance": f"<workflow:{step.tool_name}>"}
+        acct_email = str(
+            input_data.get("_account_email") or input_data.get("account_email") or ""
+        ).strip()
+        agent_id = str(input_data.get("_agent_id") or input_data.get("agent_id") or "").strip()
+        if not acct_email and not agent_id:
+            return exec_kwargs
+        snap: dict[str, Any] = {}
+        if acct_email:
+            snap["account_email"] = acct_email
+        if agent_id:
+            snap["agent_id"] = agent_id
+        snap.update(self._resolve_account_meta(acct_email, agent_id))
+        exec_kwargs["config_snapshot"] = snap
+        return exec_kwargs
+
     async def _run_tool_call(
         self,
         step: Any,
@@ -547,7 +599,7 @@ class WorkflowRunner:
             if step.tool_name in self._tools:
                 tool = self._tools[step.tool_name]
         except TypeError:
-            pass
+            log.debug("workflow tool lookup skipped membership check for %s", step.tool_name)
         if tool is None:
             getter = getattr(self._tools, "get", None)
             if callable(getter):
@@ -555,18 +607,12 @@ class WorkflowRunner:
         if tool is None:
             raise KeyError(f"Tool '{step.tool_name}' not in registry")
 
-        expanded_args: dict[str, Any] = {}
-        for k, v in (step.args or {}).items():
-            if isinstance(v, str):
-                expanded_args[k] = _expand_template(v, outputs, input_data)
-            else:
-                expanded_args[k] = v
-
-        result = await self._executor.execute(
-            tool,
-            expanded_args,
-            user_utterance=f"<workflow:{step.tool_name}>",
-        )
+        expanded_args = {
+            k: (_expand_template(v, outputs, input_data) if isinstance(v, str) else v)
+            for k, v in (step.args or {}).items()
+        }
+        exec_kwargs = self._build_tool_exec_kwargs(step, input_data)
+        result = await self._executor.execute(tool, expanded_args, **exec_kwargs)
         success = bool(getattr(result, "success", False))
         if not success:
             err = getattr(result, "error", None) or "tool call failed"
