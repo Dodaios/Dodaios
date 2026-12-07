@@ -19,6 +19,7 @@ from dodaios.agent_chat.permissions import (
 )
 from dodaios.agent_chat.runner_cli.base import (
     _CLAUDE_CODE_RUNNERS,
+    _REMOTE_PLANNING,
     CLI_BINARIES,
     CliPlan,
     CliUnavailable,
@@ -623,10 +624,11 @@ def _plan_claude_code(
         # or account that cannot run workflows.
         settings["ultracode"] = True
         effort = "xhigh"
-    if identity is not None:
+    if identity is not None and not _REMOTE_PLANNING.get():
         # An assistant's own file and shell tools never open the secret store:
         # a hook refuses the call before it runs, in every permission mode
-        # (dodaios/credential_broker/vault_guard.py).
+        # (dodaios/credential_broker/vault_guard.py). Skipped during remote
+        # planning because hook_settings() embeds local-host executable paths.
         from dodaios.credential_broker.vault_guard import hook_settings
 
         settings.update(hook_settings())

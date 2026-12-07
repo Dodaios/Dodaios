@@ -66,7 +66,9 @@ _LAUNCHER_PARTS: Final[frozenset[str]] = frozenset(
     }
 )
 
-_LOCAL_ONLY_FLAGS_WITH_VALUE: Final[frozenset[str]] = frozenset({"--mcp-config"})
+_LOCAL_ONLY_FLAGS_WITH_VALUE: Final[frozenset[str]] = frozenset(
+    {"--mcp-config", "--mcp-config-file"}
+)
 
 
 class RemoteCliUnavailable(RuntimeError):

@@ -369,6 +369,31 @@ class DelegationWait:
             await self.handle.emit({**self.finish, "payload": payload})
 
 
+def _continuation_history_start(handle: Any) -> int:
+    """Resolve the compaction floor (``after_seq``) for a delegation continuation wave."""
+    start = getattr(handle, "history_start", None)
+    if start is not None:
+        return int(start)
+    surface = getattr(handle.session, "surface", "")
+    if not surface:
+        return 0
+    from dodaios.agent_chat.surface_kits import kit_for
+
+    kit = kit_for(surface)
+    return kit.history_start(handle.session) if kit.history_start is not None else 0
+
+
+def _list_continuation_events(store: Any, session_id: str, after_seq: int) -> Any:
+    """Read session events from ``after_seq`` (tolerating single-arg test doubles)."""
+    if after_seq:
+        return store.list_events(session_id, after_seq=after_seq)
+    try:
+        return store.list_events(session_id, after_seq=0)
+    except TypeError:
+        log.debug("delegation wait: store.list_events takes no after_seq; using full read")
+        return store.list_events(session_id)
+
+
 async def run_with_delegates(service: Any, handle: Any, prompt: str, run_attempt: Any) -> None:
     original = prompt
     gate = DelegationWait(handle)
@@ -410,14 +435,23 @@ async def run_with_delegates(service: Any, handle: Any, prompt: str, run_attempt
             prompt = continuation_prompt(rows, original)
             note_input(handle.session.session_id, handle.turn_id)
             stored = service.store.get_session(handle.session.session_id)
-            active = replace(
-                active,
-                session=replace(
+            history_start = _continuation_history_start(active)
+            updates: dict[str, Any] = {
+                "session": replace(
                     active.session, vendor_session=stored.vendor_session if stored else None
                 ),
-                history=service.store.list_events(handle.session.session_id),
-                continuation=True,
-            )
+                "history": await asyncio.to_thread(
+                    _list_continuation_events,
+                    service.store,
+                    handle.session.session_id,
+                    history_start,
+                ),
+                "continuation": True,
+            }
+            if hasattr(active, "images"):
+                # The pictures went with the message they came with.
+                updates["images"] = ()
+            active = replace(active, **updates)
         await gate.publish()
     if parked is not None:
         # After the turn's own registration ended: the background wait takes
