@@ -372,6 +372,15 @@ class _TurnChainMixin(_HostBase):
             # CostMeter: start per-trace tracking (idempotent if already started).
             if self._cost_meter is not None:
                 self._cost_meter.start(trace_uuid, prov_name, model)
+            # The lines under the chat message are the ones in THIS prompt.
+            # No watcher (a voice turn) makes this a no-op.
+            from dodaios.memory.vault.attached import record_sent_prompt
+
+            record_sent_prompt(
+                str(getattr(disp, "_system_prompt", "") or ""),
+                turn_context,
+                source="brain",
+            )
             agg = await disp.dispatch(
                 user_text,
                 images=images,

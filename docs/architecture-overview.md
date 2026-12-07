@@ -334,6 +334,12 @@ Both read the same vault: the memories that match the current message are
 added per turn through `turn_block` in `dodaios/memory/vault/runtime.py`, each
 lookup with a 150 ms budget (`brain/manager_parts/prompt.py`,
 `realtime/session.py::_voice_memory_recall`, `live/identity.py::recall_memory`).
+A typed chat keeps the lines that block actually put in the prompt
+(`memories_used`, read back out of the sent text in
+`dodaios/memory/vault/attached.py`). The thread shows them under the message —
+how many were used, and the exact lines, or that none were. A message with no
+such record shows nothing, and the lines are never looked up again. Recall
+and the prompt themselves are unchanged.
 Both write the same way: the conversation model saves an explicit request
 with the `remember` tool, and `memory-search` reads on request. The learning
 loop (`dodaios/memory/learning/loop.py`) files voice and chat turns per
