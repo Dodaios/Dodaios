@@ -863,6 +863,9 @@ async def run_cli_turn(
             bridge.disarm(ref)
         if ident is not None:
             dodaios_harness.remove_identity_file(ident.path)
+    from dodaios.agent_chat.memories_used import drain_memories_used
+
+    await drain_memories_used()
     await handle.emit(
         make_event(
             "turn_finished",

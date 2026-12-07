@@ -998,6 +998,9 @@ async def _generate(
     finally:
         waiter.cancel()
         _close_memory_watch(memory_watch)
+        from dodaios.agent_chat.memories_used import drain_memories_used
+
+        await drain_memories_used()
 
 
 def _brain_memory_watch(session: Any, handle: Any) -> Any:

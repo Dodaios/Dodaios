@@ -27,6 +27,13 @@ def memories_used_event(turn_id: str, lines: tuple[str, ...]) -> dict[str, Any]:
     return make_event("memories_used", {"turn_id": turn_id, "lines": list(lines)})
 
 
+async def drain_memories_used() -> None:
+    """Finish writes already scheduled, so ``turn_finished`` stays the last event."""
+    pending = tuple(_TASKS)
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
 def schedule_memories_used(
     emit: Callable[[dict[str, Any]], Awaitable[None]],
     turn_id: str,
@@ -75,6 +82,7 @@ def close_memory_watch(token: Token[Any]) -> None:
 
 __all__ = [
     "close_memory_watch",
+    "drain_memories_used",
     "memories_used_event",
     "open_memory_watch",
     "schedule_memories_used",
