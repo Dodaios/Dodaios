@@ -178,11 +178,13 @@ access modes on the Gemini Live card:
   `RealtimeSessionRunner.run` hands the call to
   `dodaios/speech/google_subscription_call.py::run_subscription_call`, which
   drives the sandboxed official `agy` client through
-  `dodaios/live/antigravity_handoff.py::run_voice_client`. The client owns the
-  microphone and the speaker, and the wake stream is released before the
-  hand-over. The model list above applies to API-key mode; here the client
-  chooses the model and the call reports `Gemini Live`. Mute, hold and speaker
-  volume are passed on to the client.
+  `dodaios/live/antigravity_handoff.py::run_voice_client`. The app records and
+  plays the call on its own devices and serves both to the client
+  (`dodaios/speech/google_call_audio.py`, see "How a subscription call runs");
+  the wake stream is released before the hand-over. The model list above
+  applies to API-key mode; here the client chooses the model and the call
+  reports `Gemini Live`. Mute, hold and speaker volume work on the app's own
+  devices, as in every other call.
   - **No other provider takes the call.** While this mode is selected,
     `dodaios/realtime/factory.py` offers no realtime provider: there is no
     fallback to an API key, no browser-held call over `/ws/audio` and no phone
@@ -214,8 +216,8 @@ access modes on the Gemini Live card:
     locates `agy` (`agy.exe` / `agy` on `PATH`, `%LOCALAPPDATA%\agy\bin`, or
     `~/.local/bin`) and spawns it in an isolated temporary workspace with
     `--sandbox`, an OS-only environment (`_client_env()`, stripping provider
-    keys, Cloud project selectors, and alternate endpoints while keeping
-    optional loopback `ANTIGRAVITY_MIC`), and a generated
+    keys, Cloud project selectors, and alternate endpoints; `ANTIGRAVITY_MIC`
+    is passed on only as a loopback address), and a generated
     `session-settings.json` (`useG1Credits: false`, `modelProvider: ""`,
     `agentMode: "plan"`, `toolPermission: "strict"`,
     `allowNonWorkspaceAccess: false`). A regular call sets `agentMode: ""`
@@ -224,9 +226,9 @@ access modes on the Gemini Live card:
   - **Entitlement gate and lifetime.** Voice (`/voice live`) starts only after
     the client's `statusLine` snapshot reports an eligible personal plan
     (`Plus`, `Pro`, or `Ultra`) with remaining `gemini-weekly` and `gemini-5h`
-    quota; snapshot files are deleted before opening the microphone. Audio
-    stays in the official client, and closing the tab or WebSocket tears down
-    the PTY child process.
+    quota; snapshot files are deleted before opening the microphone. On this
+    route the audio stays in the official client, and closing the tab or
+    WebSocket tears down the PTY child process.
 
 ### How a subscription call runs
 
@@ -235,8 +237,8 @@ answers small talk within a second or two. Anything that needs a tool goes to
 its **thinking model**, which reads the workspace's `AGENTS.md` and reaches
 Dodaios through the client's own tool `call_mcp_tool`. A tool request takes
 about 8 to 15 seconds end to end, most of it inside the client; the voice says
-a short filler sentence first. `run_voice_client` is built around six facts
-that were measured against the real client:
+a short filler sentence first. A call is built around these facts, all
+measured against the real client:
 
 - **The call opens when the client listens, not when it says so.** The client
   prints `Started voice chat` about four seconds before it hears anything. The
@@ -245,15 +247,161 @@ that were measured against the real client:
   the client is not speaking. Only then does Dodaios report `LISTENING` and
   play the listening cue. A call reported open earlier lost the person's first
   words.
+  What the client speaks at that point is the answer to the opening message
+  (the greeting, see below). Two rules in `_line_opens` follow from it. Where
+  the person may talk over the voice and the app carries it, nobody hears the
+  greeting and the person can speak over it, so the call opens as soon as its
+  pieces arrive (`_VOICE_FLOWS`) and shows `listening` while the rest is read
+  (`_Screen.unheard`): 9 seconds to connect instead of 12.4, measured in the
+  Dev app with the same settings. And a call that sent an opening waits
+  `_GREETING_START` for a greeting that has not started yet: the voice begins
+  about one second after the voice chat is up, and a call opened at once got
+  the greeting into the open line.
+- **A client is ready before anybody calls** (`speech/google_call_standby.py`).
+  Starting the client, signing in and answering the opening took nine to ten
+  seconds of every call. One client is started ahead (`VoiceClient.prepare`):
+  20 seconds after the voice pipeline runs, after every call, and again when
+  what it was told no longer holds (another language, other call options; a
+  look every five minutes) or after six hours. The next call takes it over and
+  only starts its voice: the call shows itself open about a quarter of a
+  second after it was asked for (`early`), and what the person says until the
+  client hears (three to four seconds later) is kept and handed on four times
+  faster than it was said (`CallAudio.keep_words`); the real client understood
+  it whole and answered in full. A call that comes while the next client is
+  being made takes it over once its opening is sent and starts its voice like
+  a fresh client. A client that does not start its voice within
+  `_READY_START` gives way to a fresh one (`stale`). The client's tools are
+  held open in a task of their own (the tool server's task group must be left
+  in the task that entered it). Its folder is noted in
+  `data/google-call-ready.json`; the next start removes what an app ended hard
+  left behind (`forget_left_behind`). Costs: one answer of the thinking model
+  per client made ready, the same one every call needs anyway, plus one per
+  app start that is not followed by a call.
+- **A fresh client is connected with the ringback.** Without a client held
+  ready the call still takes about ten seconds; the outgoing ringback plays
+  meanwhile, and stops (awaited, or the listening cue right after it was
+  skipped) when the call opens.
+- **What is played says when the call speaks.** With the app's own speaker the
+  first played piece of an answer sets `JARVIS_SPEAKING` and the end of its
+  playback sets `LISTENING` (`CallAudio.turn`); the client's row only says
+  when the thinking model works. The row says speaking and listening half a
+  second early or late, and the Dodaios Bar flickered between its looks. The
+  person's level on the Bar comes only from what reaches the client
+  (`mic_level.feed_as` under the call's own claim): the call's own voice in the
+  microphone moved the person's bars.
+- **Captions come from the client's screen** (`speech/google_call_captions.py`).
+  The client gives its record only when its voice chat stops, but it draws the
+  person's words in its status row (`You: …`), their understood line
+  (`> …`), and the answer as it is generated, ahead of the voice
+  (`_Screen.exchange`). These are published as `VoiceTranscriptUpdated`, one
+  segment per side and turn. When the call is over the client's record
+  replaces them (`CallCaptions.settle`), and the reopened chat leaves out
+  filed turns whose words the captions already show.
 - **The state is read from the drawn screen.** The client repaints only the
   cells that changed, so a single chunk rarely holds the status row. `_Screen`
   feeds a terminal emulator and reads the row from it; the middle part of the
   row is the state (`listening`, `thinking`, `speaking`) or `You: ...` while
   the person talks. A moving spinner counts as thinking.
+  The row is not always true. In one call it stayed on `speaking` for 100
+  seconds after the last answer, and the person waited for an assistant that
+  had long finished. When the app carries the voice it knows better: a row
+  that says `speaking` three seconds after the last piece of voice arrived
+  (`ClientAudio.voice_quiet_for`, `_SILENT_SPEAKING`) is reported as
+  `listening`, with a log line.
+- **The app records and plays, the client only talks to Google.** Left
+  alone, the client records from the computer's default input and plays on
+  its default output. On one Mac with a headset in the jack, Google then saw
+  speech start and end in every call and never returned one sentence, while
+  the same microphone worked for dictation and for every other call. Nothing
+  in the client chooses another input. So `CallAudio`
+  (`dodaios/speech/google_call_audio.py`) opens the microphone the person
+  chose in this app and plays on the app's own speaker, and `ClientAudio`
+  (`dodaios/live/client_audio.py`) serves both to the client over its
+  microphone-server protocol, the one its own `mic-serve` command speaks:
+  - The address goes to the client as `ANTIGRAVITY_MIC=127.0.0.1:<port>`. It
+    dials twice. The connection that says nothing reads the microphone: 16 kHz,
+    16 bit, mono, no framing. The other one says
+    `JETSKI-AUDIO/1 speaker rate=24000`, waits for `JETSKI-AUDIO/1 OK` and
+    sends its voice in frames of one kind byte, a little-endian length and the
+    payload. `A` is audio; `C` means "drop what has not been played", sent
+    when the person talks over the answer.
+  - The client sends its voice about half a second ahead of the clock and
+    nothing at the end of an answer, so a pause of 0.6 s in the frames ends
+    the answer.
+  - The address is on this computer only, and a connection is accepted only
+    from the client's own process tree (`_holds_connection`), because whoever
+    connects gets the microphone.
+  - The call takes a capture of its own (`_session_input_source(None)`). The
+    stream the wake word listened on is released for a subscription call and
+    never filled; a call that read it would hear nothing.
+  - With interruptions off, the microphone is held back while the answer
+    plays and for a moment after it (`_hears_itself`): the client reopens its
+    ear before the speaker has finished, so the end of each answer would
+    come back as the person's next words. With interruptions on, everything
+    is passed on.
+  - Mute, dictation hold, speaker mute and volume work on the app's own
+    devices; nothing is typed into the client for them. The client plays at
+    full scale (`voice.volume` 100 as a session-only setting) and the app's
+    speaker applies the volume.
+  - One log line per call tells a deaf microphone from words Google did not
+    understand: `Google call: 27 s of microphone handed to the client (loudest
+    sample 3286 of 32767), 5 s of its voice played, 2 s of greeting not
+    played`.
+  - A side the client closes is named in the log (`Call audio: the client
+    closed its microphone connection`): at the end of a call that is the
+    hang-up, in the middle of one it is why the call went quiet.
+  - A client that does not dial the address keeps its own devices
+    (`CallAudio.release`, logged as `audio through the client's own devices`);
+    the next fact then applies. A microphone that ends during the call ends
+    the call with `audio_unavailable`.
 - **The voice only knows the conversation.** `GoogleVoiceTools.opening()` is
-  pasted as the first message: the assistant's name, the reply language and the
+  pasted as the first message: the assistant's name, the language and the
   person's own rules. Without it the voice introduced itself under the
-  client's name, in English.
+  client's name, in English. The language is decided before anybody has
+  spoken (`_opening_language`): a reply language the person chose is a fixed
+  rule; otherwise their conversation so far decides, first the one running in
+  this app, then their own sentences in the chat the call continues
+  (`VoiceMixin.voice_chat_language`), and the voice is told to change when
+  the person clearly speaks another language. When nothing is known, the
+  voice greets in the default language and is told to follow the person. A
+  German speaker whose app had just restarted was greeted in English before
+  this, and the voice was told that English is their language.
+  Two more sentences go in with it. One tells the voice to answer small talk,
+  everyday questions and whatever it knows by itself at once, and to pass a
+  request on only when it needs the person's own data, accounts, devices or a
+  tool: with only its name and language it handed "what is two plus two" to
+  the thinking model, announced a look-up and took six seconds and more, and
+  after such a hand-over it sometimes said its sentence twice. The other names
+  the person's time zone (`_clock`): the voice knows the time in UTC only and
+  said "ten o'clock and one minute UTC" at 11:01 in Berlin. Only the zone is
+  named. Told what the person's clock showed when the call began, the voice
+  repeated that time minutes later and rounded it ("exactly twenty to one" at
+  12:45); from the zone it works the time out to the minute.
+  The opening is the only way in. A custom agent of the client (`--agent`)
+  does not reach the voice (it introduced itself under the client's name), and
+  a first message whose answer is cancelled is not part of what the voice
+  knows. So the call waits for the thinking model's answer to the opening,
+  usually 2 to 7 seconds and 16 in one measured call; that wait is most of the
+  time a call needs to connect (9 to 14 seconds, seldom more).
+- **What the voice says before the line is open is never played.** The voice
+  reads the answer to the opening aloud when it arrives after voice is up, and
+  says nothing when it arrives before: a spoken greeting in some calls and
+  none in others. `CallAudio._play` drops those words, and their rest when the
+  line opens in the middle of them, so every call starts with the listening
+  cue. A client on its own devices can still be heard greeting.
+- **The rule file fits what the client reads of it.** The client reads the
+  first 24,000 bytes of a rule file and drops the rest without telling the
+  model; only its own log says so (`AGENTS.md truncated by 19307 bytes`). With
+  every tool of a real install the file was 43 KB: the thinking model never
+  saw who it is, nor two fifths of the tools, needed 23 seconds for its first
+  tool call and 38 to 40 for an answer. `_write_rules` therefore writes who
+  the assistant is and the person's own rules first and gives the list of
+  tools the room that is left: `tool_catalog` cuts every description to the
+  longest length at which all tools still fit (54 characters for 122 tools),
+  at a word, and counts tools that do not fit even by name. The same call
+  then took 8 seconds to the tool and 12 to the answer. A log line names a
+  shortened list, and a warning names rules that are longer than the limit by
+  themselves.
 - **Tools must not wait for an answer nobody can give.** The client asks about
   a tool in its own window, which is invisible in a call. Every declared
   Dodaios tool is therefore allowed at client level (shell commands and file
@@ -266,9 +414,10 @@ that were measured against the real client:
   `tool-request.json`. `spoken_request()` takes the person's last words out of
   the voice's briefing in it, so the intent checks never read the briefing's
   own wording.
-- **Every call starts at the app's own volume.** The client saves a typed
-  `/voice volume` for every later conversation, so a call after one with the
-  speaker off stayed silent. The start volume goes in as a session-only
+- **A client on its own devices starts at the app's volume.** This is the
+  path of a client that did not take the app's audio. The client saves a
+  typed `/voice volume` for every later conversation, so a call after one with
+  the speaker off stayed silent. The start volume goes in as a session-only
   setting (`voice.volume`), which wins over the saved one. A change during the
   call still has to be typed, because the client does not read the session
   file again. Once the call has ended, `_restore_volume` types the value the
@@ -276,15 +425,48 @@ that were measured against the real client:
   `~/.gemini/antigravity-cli/settings.json`), so the client sounds the same
   when the person uses it on its own.
 
-Hanging up sends the client's own hang-up key (F7) before the terminal closes:
-the audio stops at once and the client writes its record of the call. The
-person's call ends immediately; the client finishes behind it.
+#### The end of a subscription call
 
-Not built yet: the call's text is neither shown as live captions nor added to
-the chat. The client writes its record (`voice_chats/<id>.json` in its own
-folder) about three seconds after the call has ended, which is after
-`VoiceSessionEnded`. The recap card of such a call therefore says that no
-conversation was recorded.
+Hanging up sends the client's own hang-up key (F7): the audio stops at once
+and the client writes its record of the call. Three things follow from how the
+client does that.
+
+- **The call's text comes from the client's own record.** During a call the
+  client shows the conversation only in its terminal (wrapped, repainted cell
+  by cell, some lines twice). About two seconds after F7 it confirms the stop
+  and writes both sides' lines, with their times, to
+  `voice_chats/<conversation id>.json` in its own folder.
+  `dodaios/live/client_record.py` reads that file and turns it into turns:
+  each starts with the person's words, an announcement and the answer after
+  it are one reply, a sentence the hang-up cut off is kept as far as it was
+  spoken, and what the voice said before the person spoke belongs to no turn.
+  `_file_turns` publishes them as `VoiceTurnStarted` and `VoiceTurnCompleted`
+  at the client's times, with the tools the call ran in each turn
+  (`GoogleVoiceTools.used`). The archive, the chat's history and the recap
+  card then work as for every other live call. Captions during the call are
+  not built: the client gives no text before its voice chat stops.
+- **The call is over for the person when they hang up.** The turns have to be
+  published before `VoiceSessionEnded`: the recorder files nothing after it.
+  So the call returns only when it has the record, at most 4.5 seconds later
+  (`_RECORD_WAIT_S`; a call without a record ends without its text). The
+  person does not wait for that: the call's surface goes and the disconnect
+  earcon plays with the hang-up (`_sound_disconnect`), and the session's own
+  earcon at its end is skipped once (`_disconnect_earcon_due`).
+- **Nothing of a call stays in the person's client.** The call's folder is
+  trusted through `trustedWorkspaces` in the session-only settings: answering
+  the client's trust question made it save one dead folder per call in the
+  person's own settings. The client is left with its own `/exit`, typed only
+  once it had reached its prompt (anywhere else Enter would answer the
+  question it shows), and after an Esc (`_to_prompt`): a question the client
+  shows at that moment, such as a tool it wants to run, is dismissed and not
+  answered with yes. A client whose terminal is simply closed leaves the
+  marker of a running process behind. Then the call's conversation is removed
+  with the client's own `conversations clean`, and what that command leaves
+  (the working folder with clips of the person's voice, and the record) is
+  deleted. The conversation is found through the client's map from folder to
+  conversation (`cache/last_conversations.json`); the client writes the entry
+  with the first typed message, or when it leaves, so the call looks again
+  after `/exit`. Only an id found for the call's own folder is ever removed.
 
 ### Options for subscription calls
 
@@ -313,9 +495,11 @@ The model picker with `gemini-4-live` belongs to API key mode.
   account. The list comes from the client's own `models` command
   (`dodaios/live/google_access.py::client_models`) and is kept for ten minutes.
 
-To try a call without a microphone, point `ANTIGRAVITY_MIC` at a loopback
-bridge that streams 16 kHz mono PCM: the client then takes its audio from
-there instead of the sound devices.
+To try a call without a microphone, start the app with `ANTIGRAVITY_MIC`
+pointing at a loopback bridge that speaks the protocol above: the client then
+takes its audio from there, and the app keeps its own devices out of the call
+(`environment_bridge`). `tests/fakes/fake_call_audio.py` holds the client's
+side of the protocol for tests.
 
 ## WebRTC wire limits
 

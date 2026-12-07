@@ -29,6 +29,7 @@ import { FolioApiError, folioApi, type FolioOverview, type FolioProject } from "
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { InboxList, type Learned } from "./folio/Inbox";
+import { ResearchDetail } from "./folio/Research";
 import { GoalsDetail, KnowledgeDetail } from "./folio/Learning";
 import { ProjectChoice, ReadingProjects } from "./folio/ProjectChoice";
 import { Blocked, ProjectHead } from "./folio/ProjectHead";
@@ -303,6 +304,9 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
       >
         {showList && (
           <div className={cn("min-h-0 overflow-y-auto px-5", !narrow && "border-r border-border")}>
+            {data.research_wait && !data.paused && (
+              <p className="px-3 pt-3 text-meta text-muted-foreground">{t(`folio.research.${data.research_wait}`)}</p>
+            )}
             <InboxList
               list={list}
               project={project}
@@ -366,6 +370,8 @@ function Detail({
   seat: string;
 }) {
   switch (item.type) {
+    case "research":
+      return <ResearchDetail item={item.investigation} repo={project.repo} />;
     case "review":
       return <ReviewDetail key={item.key} run={item.run} title={titles.get(item.run.proposal) ?? ""} actions={actions} locale={locale} />;
     case "work":

@@ -382,7 +382,7 @@
     "pets": "Meine Pets",
     "self_build": "Für dich gebaut",
     "self_improvement": "Selbstverbesserung",
-    "folio": "Folio",
+    "folio": "Ideen & Umsetzung",
     "factory": "Fabrik",
     "notifications": "Benachrichtigungen",
     "phone": "Telefon"
@@ -416,6 +416,7 @@
     "character_empty": "SOUL.md beschreibt noch keinen Charakter.",
     "character_missing": "SOUL.md wurde noch nicht angelegt. Sie entsteht beim ersten Start.",
     "memory_title": "Gedächtnis",
+    "open_memory_vault": "Komplettes Memory öffnen",
     "tab_memory": "Gemerkt",
     "tab_user": "Über dich",
     "tab_self": "Über sich",
@@ -3714,7 +3715,12 @@
       "orb": "Sprach-Orb (Standard)",
       "by": "von {author}",
       "saved": "Look gewechselt.",
-      "failed": "Dieser Look ist nicht gestartet, deshalb ist der Sprach-Orb zu sehen."
+      "failed": "Dieser Look ist nicht gestartet, deshalb ist der Sprach-Orb zu sehen.",
+      "customize": "Look anpassen",
+      "reset_defaults": "Standard wiederherstellen",
+      "reset_size": "Größe zurücksetzen",
+      "reset_placement": "Position und Größe zurücksetzen",
+      "drag_resize_hint": "Ziehen zum Verschieben, Mausrad für Größe"
     },
     "node_live": {
       "title": "Nodes beim Entstehen",
@@ -7985,6 +7991,15 @@
       "more_hidden_one": "{count} weiterer",
       "more_hidden_other": "{count} weitere",
       "took": "Dauerte {duration}"
+    },
+    "context_handover": {
+      "switched": "Kontext übergeben · {from} → {to}",
+      "fresh": "Frische Kontext-Übergabe · {to}",
+      "resume_lost": "Vorherige Sitzung nicht mehr verfügbar · Kontext übergeben an {to}",
+      "turn_one": "1 Runde",
+      "turns_many": "{count} Runden",
+      "turns_partial": "{included} von {total} Runden",
+      "tokens": "~{tokens} Token"
     }
   },
   "work_trace": {
@@ -8381,6 +8396,26 @@
       "unreachable_hint": "Prüfe die Adresse oder ob der Server läuft.",
       "searched": "Die Suche nach „{query}“ ist in deinem Browser geöffnet.",
       "search_again": "Nochmal öffnen",
+      "new_tab": "Neuer Tab",
+      "close_tab": "Tab schließen",
+      "stop": "Laden abbrechen",
+      "find": "Auf Seite suchen",
+      "find_placeholder": "Auf Seite suchen…",
+      "find_prev": "Vorheriger Treffer",
+      "find_next": "Nächster Treffer",
+      "devtools": "Entwicklertools",
+      "zoom_reset": "Zoom zurücksetzen",
+      "untitled_tab": "Neuer Tab",
+      "upgrade": {
+        "available_title": "Nativer Chromium-Browser verfügbar",
+        "available_hint": "Volle Monitorauflösung, Textmarkierung, Tabs und ohne Stream-Verzögerung.",
+        "enable": "Aktivieren",
+        "installing": "Nativer Chromium-Browser wird installiert…",
+        "ready_title": "Nativer Chromium-Browser bereit",
+        "ready_hint": "Starte Dodaios neu, um zum nativen Chromium-Fenster zu wechseln.",
+        "restart_now": "Neu starten & wechseln",
+        "dismiss": "Ausblenden"
+      },
       "native": {
         "opening": "{browser} wird geöffnet…",
         "opening_hint": "Hier öffnet sich dein eigener Browser, angemeldet mit dem gewählten Profil.",
@@ -10807,6 +10842,10 @@
     "cloud_copy_teleport": "Teleport kopieren",
     "cloud_teleport_copied": "Teleport-Befehl kopiert",
     "cloud_open_web": "Öffnen",
+    "cloud_repo_select": "GitHub-Repository wählen",
+    "cloud_repo_search": "GitHub-Repositories durchsuchen",
+    "cloud_repos_heading": "GitHub-Repositories",
+    "cloud_branch_heading": "Branch",
     "machine_computers": "Computer",
     "machine_offline": "nicht erreichbar",
     "connect_computer": "Computer verbinden",
@@ -10922,7 +10961,10 @@
       "hide": "Übersicht ausblenden",
       "open_tab": "{tab} in der Seitenleiste öffnen",
       "edited_files": "Bearbeitete Dateien",
-      "show_todos": "Aufgabenliste anzeigen"
+      "show_todos": "Aufgabenliste anzeigen",
+      "background_tasks": "Hintergrundaufgaben",
+      "links": "Links",
+      "open_agent": "Unterhaltung dieses Agenten öffnen"
     },
     "plan_usage": {
       "heading": "Abo-Verbrauch",
@@ -10960,6 +11002,36 @@
       "show_in_grid": "Im Grid anzeigen",
       "close": "Zurück zum Chat (der Agent läuft weiter)",
       "gone": "Dieser Terminal-Agent wurde geschlossen."
+    },
+    "hint_context_handover": "Kontext-Übergabe",
+    "hint_turn_running": "arbeitet",
+    "cloud_managed_model": "{{cloud}} Standard",
+    "hint_cloud_managed_model": "Von {{cloud}} verwaltet — wechsle auf Lokal, um ein Modell zu wählen",
+    "handover": {
+      "menu_item": "Kontext übergeben…",
+      "dialog_title": "Kontext übergeben",
+      "dialog_description": "Übergib den Gesprächsverlauf dieses Threads an einen anderen Coding-Agenten, ein anderes Modell oder eine frische Sitzung.",
+      "target_label": "Ziel-Agent & Modell",
+      "where_label": "Wo fortfahren",
+      "mode_in_place": "Dieser Thread",
+      "mode_in_place_hint": "Diesen Thread wechseln und Kontext mit der nächsten Nachricht übergeben.",
+      "mode_new_thread": "Neuer Thread",
+      "mode_new_thread_hint": "Diesen Thread behalten und einen neuen mit dessen Kontext öffnen.",
+      "new_worktree": "In neuem Git-Worktree starten",
+      "new_title": "{thread} (Übergabe)",
+      "prompt_label": "Nächste Anweisung (optional)",
+      "prompt_placeholder": "Sag dem neuen Agenten, womit er weitermachen soll, oder lass das Feld leer…",
+      "action_prepare": "Vorbereiten",
+      "action_continue": "Übergeben & weiter",
+      "action_send": "Übergeben & senden",
+      "banner_switch": "Kontext-Übergabe: {from} → {to}",
+      "banner_fresh": "Frische Kontext-Übergabe → {to}",
+      "banner_hint": "Deine nächste Nachricht übernimmt den Kontext dieses Threads.",
+      "continue_now": "Weiter",
+      "chip_label": "Übergeben",
+      "chip_title": "Kontext dieses Threads an einen anderen Agenten oder ein anderes Modell übergeben",
+      "search_placeholder": "Agent oder Modell suchen…",
+      "no_connected": "Verbinde zuerst einen Coding-Agenten"
     }
   },
   "plan_review": {
@@ -12337,6 +12409,9 @@
     },
     "live": {
       "working": "{author} arbeitet…",
+      "starting": "{author} startet…",
+      "step_progress": "{done}/{total}",
+      "step_next": "{done}/{total} · {next}",
       "card_building": "{name} baut daran…",
       "jump": "Zeigen, wo {agent} gerade arbeitet"
     }
@@ -12421,6 +12496,10 @@
       "paper": {
         "name": "Papier",
         "description": "Warmes cremefarbenes Papier mit brauner Tinte, ohne Animation."
+      },
+      "winter": {
+        "name": "Winter",
+        "description": "Frostiges Eisblau und frischer Schnee mit sanft fallenden Flocken."
       }
     }
   },

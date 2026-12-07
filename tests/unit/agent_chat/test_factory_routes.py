@@ -114,7 +114,7 @@ def test_an_order_row_has_the_thread_and_its_order(app: Factory) -> None:
     assert row["state"] == "delivered"
     assert (row["revisions"], row["files"], row["checks"]) == (3, 2, 1)
     assert set(row["revision"]) == {
-        "id", "number", "call_id", "tool", "input", "path", "at_ms", "by_subagent",
+        "id", "number", "call_id", "tool", "input", "path", "named_only", "at_ms", "by_subagent",
     }  # fmt: skip
     assert [r["path"] for r in row["changed"]] == ["tests/test_uploader.py", "src/uploader.py"]
     assert [entry["number"] for entry in row["lineage"]] == [1, 2, 3]
@@ -728,6 +728,32 @@ def test_a_file_written_by_a_command_is_a_change_with_gits_lines(app: Factory, r
     # The file route reads such a file too, and still nothing the order did not change.
     assert app.client.get(f"{ORDERS}/{sid}/file", params={"path": "textutil.py"}).json()["exists"]
     assert app.client.get(f"{ORDERS}/{sid}/file", params={"path": "other.py"}).status_code == 404
+
+
+def test_a_change_whose_call_named_only_the_file_gets_gits_lines(app: Factory, repo: Path) -> None:
+    """Antigravity's ``edit_file`` and Codex's change list name the file, not the change."""
+    from tests.fakes.factory_orders import OrderLog
+
+    (repo / "textutil.py").write_bytes(b"def shout(text):\n    return text.upper() + '?'\n")
+    log = OrderLog()
+    log.say("Ask, do not shout")
+    log.start_turn("turn-1")
+    log.call("e1", "edit_file", {"Path": str(repo / "textutil.py")})
+    log.result("e1", "Edited")
+    log.call("e2", "Edit", {"changes": [{"path": "missing.py", "kind": "update"}]})
+    log.result("e2", "update: missing.py")
+    log.finish()
+    sid = app.thread(log.events)
+
+    row = app.order(sid)
+    by_name = {Path(revision["path"]).name: revision for revision in row["changed"]}
+    edited = by_name["textutil.py"]
+    assert (edited["named_only"], edited["lines_from"]) == (True, "git")
+    assert (edited["added"], edited["removed"]) == (1, 1)
+    assert {"kind": "add", "text": "    return text.upper() + '?'"} in edited["lines"]
+    # A named file that is not there has no lines, and nothing is made up for it.
+    assert "lines" not in by_name["missing.py"]
+    assert by_name["missing.py"]["named_only"] is True
 
 
 def test_a_named_file_that_did_not_change_or_is_older_than_the_order_is_no_change(

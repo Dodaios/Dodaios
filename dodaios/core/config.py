@@ -716,7 +716,7 @@ _PET_ID_SHAPE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 #: The voice orb itself, the default "look" (docs/looks.md).
 ORB_LOOK_ID = "orb"
 
-#: The SHAPE of a look id (``dodaios.ui.looks.manifest.LOOK_ID_RE``) or "orb".
+#: The SHAPE of a look id (``dodaios.looks.manifest.LOOK_ID_RE``) or "orb".
 _LOOK_ID_SHAPE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 
 
@@ -4315,7 +4315,7 @@ def set_secret(key: str, value: str) -> bool:
         # raises even though _ensure_keyring_backend saw a viable backend. Degrade
         # to the 0600 file store and retry once, so in-app key save never 500s and
         # the credential actually persists (recoverable in-app, AGENTS.md).
-        if _install_file_cred_backend(f"keyring write failed: {exc!r}"):
+        if _install_file_cred_backend(f"keyring write failed: {type(exc).__name__}"):
             try:
                 import keyring
 

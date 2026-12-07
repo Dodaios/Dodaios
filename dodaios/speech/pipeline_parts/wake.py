@@ -178,8 +178,8 @@ class WakeMixin(_HostBase):
         from dodaios.core.google_access import subscription_selected
 
         if subscription_selected(config):
-            # The official client owns microphone and speaker. Release any
-            # offered wake stream before handing over the devices.
+            # The call records with a capture of its own, or the official
+            # client does: release any offered wake stream for either of them.
             borrowed = await self._claim_wake_capture_for_session()
             if borrowed is not None:
                 await borrowed.close()

@@ -382,7 +382,7 @@
     "pets": "我的宠物",
     "self_build": "为你构建",
     "self_improvement": "自我改进",
-    "folio": "Folio",
+    "folio": "创意与实现",
     "factory": "工厂",
     "notifications": "通知",
     "phone": "手机"
@@ -416,6 +416,7 @@
     "character_empty": "SOUL.md 尚未描述任何性格。",
     "character_missing": "SOUL.md 尚未创建，首次启动后会出现。",
     "memory_title": "记忆",
+    "open_memory_vault": "打开完整记忆",
     "tab_memory": "已记住",
     "tab_user": "关于你",
     "tab_self": "关于它自己",
@@ -3714,7 +3715,12 @@
       "orb": "语音球（默认）",
       "by": "作者：{author}",
       "saved": "外观已切换。",
-      "failed": "此外观未能启动，因此显示语音球。"
+      "failed": "此外观未能启动，因此显示语音球。",
+      "customize": "自定义外观",
+      "reset_defaults": "恢复默认",
+      "reset_size": "重置大小",
+      "reset_placement": "重置位置和大小",
+      "drag_resize_hint": "拖动以移动，滚轮缩放大小"
     },
     "node_live": {
       "title": "节点实时构建",
@@ -7985,6 +7991,15 @@
       "more_hidden_one": "还有 {count} 项",
       "more_hidden_other": "还有 {count} 项",
       "took": "用时 {duration}"
+    },
+    "context_handover": {
+      "switched": "上下文已交接 · {from} → {to}",
+      "fresh": "新会话上下文交接 · {to}",
+      "resume_lost": "原会话不可用 · 已将上下文交接至 {to}",
+      "turn_one": "1 轮对话",
+      "turns_many": "{count} 轮对话",
+      "turns_partial": "{included}/{total} 轮对话",
+      "tokens": "约 {tokens} tokens"
     }
   },
   "work_trace": {
@@ -8381,6 +8396,26 @@
       "unreachable_hint": "请检查地址，或确认服务器正在运行。",
       "searched": "已在你的浏览器中打开“{query}”的搜索。",
       "search_again": "再次打开",
+      "new_tab": "新标签页",
+      "close_tab": "关闭标签页",
+      "stop": "停止加载",
+      "find": "在页面中查找",
+      "find_placeholder": "在页面中查找…",
+      "find_prev": "上一个匹配项",
+      "find_next": "下一个匹配项",
+      "devtools": "开发者工具",
+      "zoom_reset": "重置缩放",
+      "untitled_tab": "新标签页",
+      "upgrade": {
+        "available_title": "原生 Chromium 浏览器可用",
+        "available_hint": "支持原生显示器分辨率、文本选择、多标签页且无画面延迟。",
+        "enable": "启用",
+        "installing": "正在安装原生 Chromium 浏览器…",
+        "ready_title": "原生 Chromium 浏览器已就绪",
+        "ready_hint": "重启 Dodaios 即可切换到原生 Chromium 窗口。",
+        "restart_now": "立即重启并切换",
+        "dismiss": "关闭"
+      },
       "native": {
         "opening": "正在打开 {browser}…",
         "opening_hint": "你自己的浏览器会在这里打开，并使用你选择的配置文件登录。",
@@ -10807,6 +10842,10 @@
     "cloud_copy_teleport": "复制 teleport",
     "cloud_teleport_copied": "已复制 teleport 命令",
     "cloud_open_web": "打开",
+    "cloud_repo_select": "选择 GitHub 仓库",
+    "cloud_repo_search": "搜索 GitHub 仓库",
+    "cloud_repos_heading": "GitHub 仓库",
+    "cloud_branch_heading": "分支",
     "machine_computers": "计算机",
     "machine_offline": "无法连接",
     "connect_computer": "连接计算机",
@@ -10922,7 +10961,10 @@
       "hide": "隐藏概览",
       "open_tab": "在侧边面板中打开{tab}",
       "edited_files": "已编辑的文件",
-      "show_todos": "显示待办清单"
+      "show_todos": "显示待办清单",
+      "background_tasks": "后台任务",
+      "links": "链接",
+      "open_agent": "打开此代理的对话"
     },
     "plan_usage": {
       "heading": "套餐用量",
@@ -10960,6 +11002,36 @@
       "show_in_grid": "在网格中显示",
       "close": "返回聊天（智能体继续运行）",
       "gone": "此终端智能体已关闭。"
+    },
+    "hint_context_handover": "上下文交接",
+    "hint_turn_running": "运行中",
+    "cloud_managed_model": "{{cloud}} 默认",
+    "hint_cloud_managed_model": "由 {{cloud}} 托管 — 切换到本地即可选择模型",
+    "handover": {
+      "menu_item": "交接上下文…",
+      "dialog_title": "交接上下文",
+      "dialog_description": "将此线程的对话上下文交给另一个编程代理、模型或全新会话。",
+      "target_label": "目标代理与模型",
+      "where_label": "继续位置",
+      "mode_in_place": "当前线程",
+      "mode_in_place_hint": "切换当前线程，并在下一条消息中携带上下文。",
+      "mode_new_thread": "新建线程",
+      "mode_new_thread_hint": "保留当前线程，并带着上下文打开一个新线程。",
+      "new_worktree": "在新的 Git Worktree 中启动",
+      "new_title": "{thread}（交接）",
+      "prompt_label": "下一步指令（可选）",
+      "prompt_placeholder": "告诉新代理接下来做什么，或留空以直接继续…",
+      "action_prepare": "仅准备",
+      "action_continue": "交接并继续",
+      "action_send": "交接并发送",
+      "banner_switch": "上下文交接：{from} → {to}",
+      "banner_fresh": "全新会话交接 → {to}",
+      "banner_hint": "你的下一条消息将携带当前线程的上下文。",
+      "continue_now": "继续",
+      "chip_label": "交接",
+      "chip_title": "将此线程的上下文交接给其他代理或模型",
+      "search_placeholder": "搜索代理或模型…",
+      "no_connected": "请先连接一个编码代理"
     }
   },
   "plan_review": {
@@ -12337,6 +12409,9 @@
     },
     "live": {
       "working": "{author} 正在处理…",
+      "starting": "{author} 正在开始…",
+      "step_progress": "{done}/{total}",
+      "step_next": "{done}/{total} · {next}",
       "card_building": "{name} 正在构建…",
       "jump": "显示 {agent} 正在处理的位置"
     }
@@ -12421,6 +12496,10 @@
       "paper": {
         "name": "纸张",
         "description": "温暖的米色纸张配棕色墨水，没有动画。"
+      },
+      "winter": {
+        "name": "冬日",
+        "description": "冰霜蓝与初雪白，轻柔的雪花缓缓飘落。"
       }
     }
   },

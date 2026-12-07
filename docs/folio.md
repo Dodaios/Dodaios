@@ -1,6 +1,6 @@
-# Folio
+# Ideas & Implementation
 
-Folio is where Dodaios looks after the person's coding projects on its own. It
+Ideas & Implementation (internally Folio) is where Dodaios looks after the person's coding projects on its own. It
 reads the projects the person actively works on, proposes work, starts a
 coding agent in the project, looks after that agent until the work is done,
 checks the result and ends with a pull request or a merge. The person decides
@@ -52,7 +52,7 @@ Set per project. Every project starts in mode 1.
 
 | Mode | What starts a run | Where a run ends |
 | --- | --- | --- |
-| 1 | the person seals a proposal | a pull request held as a draft, or a local branch, for review |
+| 1 | the person seals a proposal | an open pull request, or a local branch, for review |
 | 2 | Folio, by itself | the same: nothing is merged unseen |
 | 3 | Folio, by itself | merged on the default branch once the checks pass |
 
@@ -66,19 +66,43 @@ starts is described under "Which run starts next".
 
 ### Nothing merges unseen (modes 1 and 2)
 
-A draft pull request cannot be merged by anyone or anything on GitHub,
-including a repository's auto-merge rule and its merge queue. So Folio opens
-its pull request as a draft, and on every pass converts it back to a draft
-and switches auto-merge off if something changed that. This also holds for a
-pull request the coding agent opened by itself because the repository's own
-instructions told it to land its work: Folio finds it by its branch, also while
-the agent is still working, adopts it and holds it. The person's approval on
-the page releases it: marked ready, merged when its checks pass.
+Folio opens a normal pull request, ready for review and not a draft, so the
+repository's own pull request CI runs on its head and the person reviews a
+change whose checks already ran. On every pass Folio switches auto-merge off
+again if something switched it on, and it never merges before the person's
+approval. This also holds for a pull request the coding agent opened by itself
+because the repository's own instructions told it to land its work: Folio
+finds it by its branch, also while the agent is still working, adopts it and
+holds it; a draft the agent opened is marked ready for review once the work is
+checked. The person's approval on the page merges it once its checks pass.
+A repository rule that merges every open pull request by itself (a bot that
+enqueues all of them, for example) is outside this hold: switch such a
+project to a local review or exclude Folio's `dodaios/` branches from the rule.
+
+### What the checks say
+
+The page shows the pull request and what its checks say, linked to the check
+run. Folio reads every check of the pull request's head commit, not one page
+of them, and words the result as one of five outcomes:
+
+| Outcome | When |
+| --- | --- |
+| passing | every check on the head commit passed (or was skipped or neutral) |
+| failing | a check failed, errored, timed out or asks for an action |
+| running | a check still runs |
+| pending | a check waits to start, was cancelled or is stale, or the checks ran on an older commit than the head |
+| none | the pull request has no check at all |
+
+Only *passing* counts as a pass. A failing check goes back to the coding agent
+as a follow-up order. An approval while the checks are not passing waits, and
+the pull request is merged on a later pass once they pass.
 
 ### Mode 3 never bypasses a rule
 
-A merge is asked for only when the checks on the pull request passed (or the
-repository has none and fifteen minutes showed that). When a branch protection
+A merge is asked for only when the checks on the pull request's head passed.
+A project without CI of its own has no checks to wait for: there the change is
+merged on its local proof once fifteen minutes showed that no check comes. A
+project that has CI never merges on absent checks. When a branch protection
 rule refuses it (a required review, for example), the refusal is written on
 the page and the pull request waits. Folio never uses an administrator bypass.
 
@@ -103,11 +127,30 @@ refused with that reason and nothing is touched.
   at the start of a line. The same word inside a string or a search pattern is
   not a note, and neither is one a comment only quotes in backticks. Python
   files are counted with Python's own tokenizer, so a docstring never counts.
-- **Ideas** (`explore.py`): once a day per project one model call reads the
-  project's brief, what the person asked coding agents there lately, what
-  earlier runs taught and what is already proposed, and proposes up to three
-  pieces of work the scouts cannot see. A trial carries a hypothesis and what
-  is measured; every idea carries the strongest objection against itself.
+- **Investigations** (`research.py`): while capacity is free, the project loop
+  takes one research step, alternating between enabled projects. An investigation
+  has its own record in `folio.db` and can advance when all eight proposal slots
+  are full. No daily discovery quota applies. An empty round waits for new
+  evidence and periodically checks for outside developments. The separate
+  daily limit for starting automatic builds still applies.
+- Existing model ideas that still await approval are adopted into research. Already
+  approved orders and their run histories retain their original decisions.
+- Project needs and public research can both start a question. The local
+  reader searches an immutable Git revision for implementation and tests.
+  It also checks open work. Public searches use public subject names, read
+  the primary source and record the actual passage. Search snippets do not
+  count as evidence. Unreadable sources are visible in the investigation.
+- A larger proposal needs two approaches, a benefit, an objection, a measure
+  and a stop condition. The reviewer checks the cited evidence before a
+  proposal enters the build queue. A changed project revision prompts another
+  inspection. A question may close because the feature already exists or
+  because the available evidence cannot justify a change.
+- After merge, the loop compares the prespecified measure on the baseline and
+  landed revisions. It supports a scoped count in a tracked file or an
+  existing, unchanged pytest scenario reporting a named numeric measurement.
+  When the evidence cannot establish impact, the page says so. A successful
+  experiment can open a further stage with its own checks and the overall
+  initiative's risk level as a floor. A refuted experiment ends the initiative.
 - **Team talk** (`signals.py`): when the Slack plugin is connected, the idea
   step also reads the newest messages that name the project (one search call a
   day per project, with the person's own permissions). They are other people's
@@ -195,6 +238,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | Table | Holds |
 | --- | --- |
 | `projects` | the person's choice, the mode, the activity reading |
+| `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
 | `runs` | branch, thread, checks, critic verdict, pull request |
 | `journal` | one dated line per step of a run |

@@ -382,7 +382,7 @@
     "pets": "My Pets",
     "self_build": "Built for you",
     "self_improvement": "Self-improvement",
-    "folio": "Folio",
+    "folio": "Ideas & Implementation",
     "factory": "Factory",
     "notifications": "Notifications",
     "phone": "Phone"
@@ -416,6 +416,7 @@
     "character_empty": "SOUL.md does not describe a character yet.",
     "character_missing": "SOUL.md has not been created yet. It appears after the first start.",
     "memory_title": "Memory",
+    "open_memory_vault": "Open full memory",
     "tab_memory": "Remembered",
     "tab_user": "About you",
     "tab_self": "About itself",
@@ -3714,7 +3715,12 @@
       "orb": "Voice orb (default)",
       "by": "by {author}",
       "saved": "Look switched.",
-      "failed": "This look did not start, so the voice orb is showing instead."
+      "failed": "This look did not start, so the voice orb is showing instead.",
+      "customize": "Customize look",
+      "reset_defaults": "Reset defaults",
+      "reset_size": "Reset size",
+      "reset_placement": "Reset position and size",
+      "drag_resize_hint": "Drag to move, scroll to resize"
     },
     "node_live": {
       "title": "Nodes as they are built",
@@ -7985,6 +7991,15 @@
       "more_hidden_one": "{count} more",
       "more_hidden_other": "{count} more",
       "took": "Took {duration}"
+    },
+    "context_handover": {
+      "switched": "Context handed over · {from} → {to}",
+      "fresh": "Fresh context handover · {to}",
+      "resume_lost": "Previous session unavailable · context handed over to {to}",
+      "turn_one": "1 turn",
+      "turns_many": "{count} turns",
+      "turns_partial": "{included} of {total} turns",
+      "tokens": "~{tokens} tokens"
     }
   },
   "work_trace": {
@@ -8381,6 +8396,26 @@
       "unreachable_hint": "Check the address, or whether the server is running.",
       "searched": "The search for “{query}” opened in your browser.",
       "search_again": "Open again",
+      "new_tab": "New tab",
+      "close_tab": "Close tab",
+      "stop": "Stop loading",
+      "find": "Find in page",
+      "find_placeholder": "Find on page…",
+      "find_prev": "Previous match",
+      "find_next": "Next match",
+      "devtools": "Developer tools",
+      "zoom_reset": "Reset zoom",
+      "untitled_tab": "New tab",
+      "upgrade": {
+        "available_title": "Native Chromium browser available",
+        "available_hint": "Full monitor resolution, text selection, tabs, and zero stream lag.",
+        "enable": "Enable",
+        "installing": "Installing native Chromium browser…",
+        "ready_title": "Native Chromium browser ready",
+        "ready_hint": "Restart Dodaios to switch to the native Chromium window.",
+        "restart_now": "Restart & switch",
+        "dismiss": "Dismiss"
+      },
       "native": {
         "opening": "Opening {browser}…",
         "opening_hint": "Your own browser opens here, signed in with the profile you picked.",
@@ -10807,6 +10842,10 @@
     "cloud_copy_teleport": "Copy teleport",
     "cloud_teleport_copied": "Copied teleport command",
     "cloud_open_web": "Open",
+    "cloud_repo_select": "Select GitHub repository",
+    "cloud_repo_search": "Search GitHub repositories",
+    "cloud_repos_heading": "GitHub repositories",
+    "cloud_branch_heading": "Branch",
     "machine_computers": "Computers",
     "machine_offline": "not reachable",
     "connect_computer": "Connect a computer",
@@ -10922,7 +10961,10 @@
       "hide": "Hide overview",
       "open_tab": "Open {tab} in the side panel",
       "edited_files": "Edited files",
-      "show_todos": "Show the to-do list"
+      "show_todos": "Show the to-do list",
+      "background_tasks": "Background tasks",
+      "links": "Links",
+      "open_agent": "Open this agent's conversation"
     },
     "plan_usage": {
       "heading": "Plan usage",
@@ -10960,6 +11002,36 @@
       "show_in_grid": "Show in the grid",
       "close": "Back to the chat (the agent keeps running)",
       "gone": "This terminal agent was closed."
+    },
+    "hint_context_handover": "context handover",
+    "hint_turn_running": "working",
+    "cloud_managed_model": "{{cloud}} default",
+    "hint_cloud_managed_model": "Managed by {{cloud}} — switch to Local to pick a model",
+    "handover": {
+      "menu_item": "Hand over context…",
+      "dialog_title": "Hand over context",
+      "dialog_description": "Pass this thread's conversation history to another coding agent, model, or fresh session.",
+      "target_label": "Target agent & model",
+      "where_label": "Where to continue",
+      "mode_in_place": "This thread",
+      "mode_in_place_hint": "Switch this thread and carry context to the next message.",
+      "mode_new_thread": "New thread",
+      "mode_new_thread_hint": "Keep this thread intact and open a new one with its context.",
+      "new_worktree": "Start in a new git worktree",
+      "new_title": "{thread} (handover)",
+      "prompt_label": "Next instruction (optional)",
+      "prompt_placeholder": "Tell the new agent what to do next, or leave blank to continue…",
+      "action_prepare": "Prepare",
+      "action_continue": "Hand over & continue",
+      "action_send": "Hand over & send",
+      "banner_switch": "Context handover: {from} → {to}",
+      "banner_fresh": "Fresh context handover → {to}",
+      "banner_hint": "Your next message carries this thread's context.",
+      "continue_now": "Continue",
+      "chip_label": "Hand over",
+      "chip_title": "Hand this thread's context over to another agent or model",
+      "search_placeholder": "Search agent or model…",
+      "no_connected": "Connect a coding agent first"
     }
   },
   "plan_review": {
@@ -12337,6 +12409,9 @@
     },
     "live": {
       "working": "{author} is working…",
+      "starting": "{author} is getting started…",
+      "step_progress": "{done}/{total}",
+      "step_next": "{done}/{total} · {next}",
       "card_building": "{name} is building it…",
       "jump": "Show where {agent} is working"
     }
@@ -12421,6 +12496,10 @@
       "paper": {
         "name": "Paper",
         "description": "Warm cream paper with brown ink and no animation."
+      },
+      "winter": {
+        "name": "Winter",
+        "description": "Frosted arctic blue and crisp snow with gentle flakes falling."
       }
     }
   },

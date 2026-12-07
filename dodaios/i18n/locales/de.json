@@ -534,6 +534,15 @@
     }
   },
   "clis": {
+    "cloud": {
+      "no_output": "Die Cloud-Anfrage wurde ohne Antwort oder Dateiänderungen abgeschlossen.",
+      "unavailable": "Dodaios konnte die letzte Antwort nicht abrufen. Öffne den Cloud-Auftrag und prüfe seinen Status und das verwendete Konto.",
+      "busy": "Die vorherige Cloud-Anfrage läuft noch. Warte auf ihren Abschluss, bevor du die nächste Nachricht sendest.",
+      "unconfirmed": "Der Cloud-Dienst hat den Empfang nicht bestätigt. Prüfe den Auftrag beim Anbieter, bevor du die Nachricht erneut sendest.",
+      "stopped_waiting": "Dodaios wartet nicht mehr auf die Antwort. Der Auftrag kann in der Cloud weiterlaufen.",
+      "check_progress": "Das Ergebnis ist noch nicht verfügbar. Öffne den Cloud-Auftrag oder aktualisiere seinen Status.",
+      "failed": "Die Cloud-Anfrage ist fehlgeschlagen."
+    },
     "capability": {
       "refusal_hints": {
         "installed": " Die {name} ist installiert, aber noch nicht verbunden — sag Bescheid, dann richten wir das ein.",
@@ -668,7 +677,7 @@
       "local_review": "Die Änderung wartet auf dem lokalen Branch {branch} auf deine Durchsicht.",
       "pull_opened": "Pull Request #{number} eröffnet.",
       "pull_adopted": "Der Agent hat Pull Request #{number} selbst eröffnet; übernommen.",
-      "pull_held": "Pull Request als Entwurf gehalten und Auto-Merge abgeschaltet, damit nichts ungesehen gemergt wird.",
+      "pull_held": "Auto-Merge am offenen Pull Request abgeschaltet, damit nichts ungesehen gemergt wird.",
       "ci_failed": "Prüfungen am Pull Request sind fehlgeschlagen ({checks}); zurück an den Agenten.",
       "merge_refused": "Nicht gemergt: {reason}",
       "merged": "Unverändert gemergt.",
@@ -686,7 +695,7 @@
       "sealed": "Gestartet, weil du es freigegeben hast.",
       "only": "Gewählt, weil es gerade der einzige Vorschlag ist, der von selbst starten darf.",
       "new": "Gewählt, weil hier noch kein Lauf dieser Art von Arbeit abgeschlossen ist.",
-      "fewest": "Gewählt, weil Folio über diese Art von Arbeit hier am wenigsten weiß. Bisher abgeschlossene Läufe dieser Art: {n}.",
+      "fewest": "Gewählt, weil es hier weniger abgeschlossene Läufe dieser Art gibt. Bisher waren es {n}.",
       "uncertain": "Gewählt, weil der Ausgang dieser Art von Arbeit hier am unsichersten ist: {clean} von {n} Läufen unverändert gemergt.",
       "unmastered": "Gewählt, weil jede andere Art von Arbeit, die starten könnte, hier beherrscht wird. Bisher abgeschlossene Läufe dieser Art: {n}.",
       "mastered": "Gewählt, obwohl diese Art von Arbeit hier beherrscht wird ({clean} der letzten {n} Läufe unverändert gemergt): Nichts anderes darf von selbst starten.",

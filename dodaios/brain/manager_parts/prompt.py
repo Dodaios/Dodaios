@@ -394,8 +394,8 @@ class _PromptMixin(_HostBase):
             prefs_block = _agent_instructions.render_for_prompt(getattr(self, "_config", None))
             if prefs_block:
                 parts.append(prefs_block)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:  # noqa: BLE001 - the turn goes on, but without the person's rules
+            log.warning("standing instructions unavailable this turn", exc_info=True)
 
         # How the person wants agents briefed ("I approve every PR myself",
         # "always with tests"), saved with agent-briefs-set. Read fresh each turn;

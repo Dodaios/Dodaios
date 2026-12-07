@@ -254,7 +254,8 @@ def _to_gemini_contents(
     parallel step go back in ONE content, one ``functionResponse`` per call,
     and a result without a tool name takes the name of its call.
     """
-    name_map = tool_name_map or {}
+    name_map = dict(tool_name_map or {})
+    taken = set(name_map.values())
     call_names = {
         str(part.get("id")): str(part.get("name") or "")
         for m in messages
@@ -285,7 +286,7 @@ def _to_gemini_contents(
             tool_name = m.name or call_names.get(m.tool_call_id or "", "")
             response = {
                 "functionResponse": {
-                    "name": name_map.get(tool_name, tool_name),
+                    "name": _resolve_gemini_wire_name(tool_name, name_map, taken),
                     "response": {"result": result_text},
                 }
             }
@@ -324,7 +325,7 @@ def _to_gemini_contents(
                     call_args = part.get("input")
                     call: dict[str, Any] = {
                         "functionCall": {
-                            "name": name_map.get(call_name, call_name),
+                            "name": _resolve_gemini_wire_name(call_name, name_map, taken),
                             "args": call_args if isinstance(call_args, dict) else {},
                         }
                     }
@@ -716,6 +717,37 @@ def _sanitize_gemini_function_name(name: str, taken: set[str]) -> str:
     return cleaned
 
 
+def _resolve_gemini_wire_name(
+    raw_name: str,
+    name_map: dict[str, str],
+    taken: set[str],
+) -> str:
+    """Return a Gemini-safe wire tool name, caching unseen historical names."""
+    if not raw_name:
+        return raw_name
+    if raw_name not in name_map:
+        safe = _sanitize_gemini_function_name(raw_name, taken)
+        name_map[raw_name] = safe
+        taken.add(safe)
+    return name_map[raw_name]
+
+
+def _extend_gemini_name_map_from_messages(
+    name_map: dict[str, str],
+    messages: tuple[BrainMessage, ...],
+) -> dict[str, str]:
+    """Include historical tool calls/results (deferred tools, synthesis rounds) in ``name_map``."""
+    taken = set(name_map.values())
+    for message in messages:
+        if message.role == "assistant" and isinstance(message.content, list):
+            for part in message.content:
+                if isinstance(part, dict) and part.get("type") == "tool_use":
+                    _resolve_gemini_wire_name(str(part.get("name") or ""), name_map, taken)
+        elif message.role == "tool" and message.name:
+            _resolve_gemini_wire_name(str(message.name), name_map, taken)
+    return name_map
+
+
 def _gemini_tool_name_map(tools: tuple[dict[str, Any], ...]) -> dict[str, str]:
     """Deterministic original→Gemini-safe tool-name map.
 
@@ -900,6 +932,25 @@ def _openai_compat_request(req: BrainRequest) -> BrainRequest:
         temperature=req.temperature,
         max_tokens=req.max_tokens,
         stream=req.stream,
+        reasoning_effort=getattr(req, "reasoning_effort", None),
+    )
+
+
+def _should_retry_stale_cache(
+    *,
+    cache_retried: bool,
+    yielded_delta: bool,
+    cache_name: str | None,
+    config_dict: dict[str, Any],
+    exc: Exception,
+) -> bool:
+    """True when a stale-cache 403 may still be recovered once before output streams."""
+    return (
+        not cache_retried
+        and not yielded_delta
+        and bool(cache_name)
+        and "cached_content" in config_dict
+        and _is_stale_context_cache_error(exc)
     )
 
 
@@ -1107,6 +1158,20 @@ class GeminiBrain:
         # all trades a few lazy re-creations for never re-sending a dead id.
         self._cache_slots.clear()
 
+    def _drop_cached_content_inline(
+        self,
+        config_dict: dict[str, Any],
+        system_text: str,
+        tools_payload: list[dict[str, Any]] | None,
+    ) -> None:
+        """Invalidate local cache state and restore system/tools inline for retry."""
+        self.invalidate_cache()
+        config_dict.pop("cached_content", None)
+        if system_text:
+            config_dict["system_instruction"] = system_text
+        if tools_payload:
+            config_dict["tools"] = tools_payload
+
     async def complete(self, req: BrainRequest) -> AsyncIterator[BrainDelta]:
         # First use builds the client: google-genai import + (for an AQ. key)
         # the one-time routing probe — neither belongs on the event loop.
@@ -1134,10 +1199,10 @@ class GeminiBrain:
             # (Gemini 3 is tuned for 1.0 and may loop below it).
             config_dict["temperature"] = req.temperature
         system_text = "\n\n".join(system_parts) if system_parts else ""
-        # One pass builds both the outbound declarations and the name map.
         tools_payload, _tool_name_map = _build_gemini_tool_declarations(req.tools)
-        # Contents AFTER the name map exists: prior tool calls/results in the
-        # history must carry the same sanitized names as the declarations.
+        _extend_gemini_name_map_from_messages(_tool_name_map, req.messages)
+        # Contents AFTER the name map exists: prior tool calls/results carry
+        # the same sanitized names as the declarations (including tool-less rounds).
         contents = _to_gemini_contents(req.messages, _tool_name_map)
         # Inbound resolution: Gemini calls back the SANITIZED name; the tool
         # executor only knows the original. Invert the forward map (empty when
@@ -1299,7 +1364,7 @@ class GeminiBrain:
         # dead cache, and retry once with system_instruction + tools inline.
         # The cache-not-found error fires before any token is generated, so
         # the from-scratch retry yields no duplicate chunks.
-        attempt = 0
+        cache_retried = False
         yielded_delta = False
         # The budget value stripped by a parameterless-400 retry; promoted
         # into ``_rejected_thinking_budgets`` only once the retried request
@@ -1309,7 +1374,6 @@ class GeminiBrain:
         # reasons would mis-blame, but validation errors are not transient.
         pending_rejected_budget: int | None = None
         while True:
-            attempt += 1
             try:
                 stream = await client.aio.models.generate_content_stream(
                     model=self._model,
@@ -1405,18 +1469,20 @@ class GeminiBrain:
                     )
                 return
             except Exception as exc:  # broad-except: BUG-019 stale-cache recovery
-                if attempt == 1 and cache_name and _is_stale_context_cache_error(exc):
+                if _should_retry_stale_cache(
+                    cache_retried=cache_retried,
+                    yielded_delta=yielded_delta,
+                    cache_name=cache_name,
+                    config_dict=config_dict,
+                    exc=exc,
+                ):
+                    cache_retried = True
                     log.warning(
                         "Gemini stale context-cache (BUG-019) — invalidating "
                         "and retrying once without cache: %s",
                         exc,
                     )
-                    self.invalidate_cache()
-                    config_dict.pop("cached_content", None)
-                    if system_text:
-                        config_dict["system_instruction"] = system_text
-                    if tools_payload:
-                        config_dict["tools"] = tools_payload
+                    self._drop_cached_content_inline(config_dict, system_text, tools_payload)
                     continue
                 thinking_config_blamed = _is_thinking_config_rejected_error(exc)
                 if (
@@ -1479,9 +1545,7 @@ class GeminiBrain:
                     thinking_kind = ""
                     # A generic 400 while a context-cache reference is on the
                     # wire could ALSO be a differently-worded dead-cache
-                    # rejection this branch would otherwise consume — and the
-                    # ``attempt == 1`` gate above would then keep the poisoned
-                    # cache name forever (BUG-019's exact symptom). Clear it
+                    # rejection this branch would otherwise consume. Clear it
                     # alongside, and skip blame promotion: with two variables
                     # changed the retry proves nothing about the budget.
                     dropped_cache = False
@@ -1490,12 +1554,8 @@ class GeminiBrain:
                         and cache_name
                         and "cached_content" in config_dict
                     ):
-                        self.invalidate_cache()
-                        config_dict.pop("cached_content", None)
-                        if system_text:
-                            config_dict["system_instruction"] = system_text
-                        if tools_payload:
-                            config_dict["tools"] = tools_payload
+                        cache_retried = True
+                        self._drop_cached_content_inline(config_dict, system_text, tools_payload)
                         dropped_cache = True
                     if isinstance(rejected_budget, int):
                         if thinking_config_blamed:

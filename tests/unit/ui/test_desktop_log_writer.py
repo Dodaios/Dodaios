@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.ui.desktop_app import _AsyncLogWriter
+from dodaios.desktop_shell.desktop_log import _AsyncLogWriter
 
 
 class _BlockingHandle:

@@ -27,6 +27,10 @@ export interface OrderRevision {
    * reports the change; `lines` are then Git's diff of the file.
    */
   source?: "call" | "disk";
+  /** The call named only the file (Antigravity's `edit_file`, Codex's change list): no lines of its own. */
+  named_only?: boolean;
+  /** `git`: such a call's `lines` were read from Git's diff of the file as it is now. */
+  lines_from?: "git";
   lines?: DiffLine[];
   added?: number;
   removed?: number;
@@ -184,7 +188,7 @@ const diffs = new Map<string, RevisionDiff>();
 export function revisionDiff(revision: OrderRevision): RevisionDiff {
   const known = diffs.get(revision.id);
   if (known) return known;
-  if (revision.source === "disk") {
+  if (revision.source === "disk" || revision.lines_from === "git") {
     const disk: RevisionDiff = {
       path: revision.path, ...splitPath(revision.path), lines: revision.lines ?? [],
       added: revision.added ?? 0, removed: revision.removed ?? 0, created: revision.created ?? false,

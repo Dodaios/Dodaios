@@ -1,9 +1,13 @@
 """Model requests pass through the real workspace creation and delivery path."""
 
+from uuid import uuid4
+
 import pytest
 
 from dodaios.agent_chat import model_lists
 from dodaios.agent_chat.catalog import provider_row
+from dodaios.brain.workspace_tool import WorkspaceOrchestrationTool
+from dodaios.core.protocols import ExecutionContext
 from dodaios.society import coding_threads
 from tests.contract import test_workspace_chat_threads as workspace
 
@@ -13,7 +17,11 @@ rig = workspace.rig
 @pytest.fixture
 def catalogs(monkeypatch, rig):
     models = {
-        "codex-cli": [{"id": "gpt-6.2-astra", "label": "GPT-6.2 Astra"}],
+        "codex-cli": [{
+            "id": "gpt-6.2-astra",
+            "label": "GPT-6.2 Astra",
+            "speeds": [{"id": "priority", "label": "Fast"}],
+        }],
         "agy-cli": [
             {"id": "gemini-pro-orchestrator-neon", "label": "Orchestrator (Neon)"},
             {"id": "gemini-4-neon", "label": "Gemini 4 Neon"},
@@ -211,3 +219,55 @@ async def test_an_unavailable_cli_cannot_turn_a_coding_launch_into_an_api_call(r
     receipt = await workspace.create(rig, cli="Claude Code")
     assert receipt["status"] == "not_accepted" and "unavailable" in receipt["reason"]
     assert rig.threads() == [] and rig.service.prompts == []
+
+
+@pytest.mark.parametrize(
+    "picks",
+    [
+        {"model": "GPT 6.2 Astra fast"},
+        {"model": "GPT 6.2 Astra", "speed": "Fast"},
+        {"agents": [{"cli": "Codex", "model": "GPT 6.2 Astra", "speed": "priority"}]},
+    ],
+)
+async def test_fast_launch_keeps_model_effort_and_speed_independent(rig, catalogs, picks):
+    tool = WorkspaceOrchestrationTool(rig.orchestrator)
+    context = ExecutionContext(
+        trace_id=uuid4(),
+        user_utterance=(
+            "Start a new coding agent on GPT 6.2 Astra Fast, medium effort, to fix the tests."
+        ),
+        config={"live_session_id": "test-call", "output_language": "en"},
+        memory_read=None,
+    )
+    result = await tool.execute(
+        {"action": "create", "cli": "Codex", "effort": "medium",
+         "prompt": "Fix the failing tests", **picks},
+        context,
+    )
+    receipt = result.output
+    assert result.success and receipt["status"] == "created", receipt
+    await rig.settle()
+    [session] = rig.threads()
+    assert (session.model, session.effort, session.speed) == ("gpt-6.2-astra", "medium", "priority")
+    assert receipt["agents"][0]["speed"] == "priority"
+    assert [sid for sid, _ in rig.service.prompts] == [session.session_id]
+
+
+@pytest.mark.parametrize(
+    ("cli", "model"),
+    [("Codex", "GPT 6.2 Astra fast"), ("antigravity", "Gemini Neon fast")],
+)
+async def test_unavailable_speed_never_starts_an_agent_on_standard(rig, catalogs, cli, model):
+    catalogs[0]["codex-cli"][0].pop("speeds")
+    receipt = await workspace.create(rig, cli=cli, model=model)
+    assert receipt["status"] == "not_accepted" and receipt["kind"] == "speed", receipt
+    assert rig.threads() == [] and rig.service.prompts == []
+
+
+async def test_fast_in_a_real_model_name_is_preserved(rig, catalogs):
+    catalogs[0]["agy-cli"].append({"id": "gemini-neon-fast", "label": "Gemini Neon Fast"})
+    receipt = await workspace.create(rig, cli="antigravity", model="Gemini Neon Fast")
+    assert receipt["status"] == "created", receipt
+    await rig.settle()
+    [session] = rig.threads()
+    assert (session.model, session.speed) == ("gemini-neon-fast", "")

@@ -14,14 +14,12 @@
  * `/sections/0/title`, `/sections/0/metrics/1`, `/sections/0/charts/0`, …).
  */
 import { readDashSpec, type DashChart, type DashMetric, type DashSpec } from "../../editors/data/dashboardModel";
-import { revealDelays, prefersReducedMotion } from "../playback";
 import type { RevealAdapter, RevealInput, RevealStep } from "../reveal";
+import { canWriteText, cellsWriting, textWriting } from "../writing";
 import {
+  chartMotion,
   chartSignature,
-  countFigure,
-  moveChart,
-  motionSpan,
-  Run,
+  metricMotion,
   type ChartPlan,
   type ChartShape,
 } from "./dataMotion";
@@ -79,81 +77,61 @@ function valuesOf(chart: DashChart): (number | null)[][] {
 }
 
 /** What one editor body remembers between batches. */
-interface BodyState {
-  run: Run | null;
-  shapes: Map<string, ChartShape>;
-  listening: boolean;
-}
+const shapesByRoot = new WeakMap<HTMLElement, Map<string, ChartShape>>();
 
-const bodies = new WeakMap<HTMLElement, BodyState>();
-const PERSON_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
-
-function stateOf(root: HTMLElement): BodyState {
-  let state = bodies.get(root);
-  if (!state) {
-    state = { run: null, shapes: new Map(), listening: false };
-    bodies.set(root, state);
+function shapesOf(root: HTMLElement): Map<string, ChartShape> {
+  let map = shapesByRoot.get(root);
+  if (!map) {
+    map = new Map();
+    shapesByRoot.set(root, map);
   }
-  if (!state.listening) {
-    state.listening = true;
-    // The person's hands finish the motion inside the cards, as they finish the fades.
-    const stop = () => bodies.get(root)?.run?.finish();
-    for (const name of PERSON_EVENTS) root.addEventListener(name, stop, { capture: true, passive: true });
-  }
-  return state;
+  return map;
 }
 
 function cardAt(root: HTMLElement, path: string): Element | null {
   return root.querySelector(`[data-live-path="${path}"]`);
 }
 
-/** Start the motion inside the cards, each as its card is revealed. */
-function startMotion(state: BodyState, entries: DataEntry[], cards: Element[]): void {
-  const run = new Run();
-  state.run = run;
-  const delays = revealDelays(cards.length);
-  entries.forEach((entry, at) => {
-    const card = cards[at];
-    const delay = delays[at] ?? 0;
-    const span = motionSpan(delay);
-    if (entry.kind === "metric") {
-      const now = entry.now as DashMetric;
-      const was = entry.before as DashMetric | undefined;
-      if (was && was.value === now.value) return;
-      run.after(delay, () => {
-        const input = card.querySelector<HTMLInputElement>('[data-testid="data-metric-value"]');
-        if (input) countFigure(run, input, was ? was.value : null, span);
-      });
-    } else if (entry.kind === "chart") {
-      const now = entry.now as DashChart;
-      const was = entry.before as DashChart | undefined;
-      const plan: ChartPlan = {
-        before: was ? { values: valuesOf(was), signature: chartSignature(was) } : null,
-        now: { values: valuesOf(now), signature: chartSignature(now) },
-        shape: state.shapes.get(entry.path) ?? null,
-        type: String(now.type),
-      };
-      run.after(delay, () => moveChart(run, card, plan, span, (shape) => state.shapes.set(entry.path, shape)));
-    }
-  });
+function stepFor(entry: DataEntry, card: Element, shapes: Map<string, ChartShape>): RevealStep {
+  if (entry.kind === "text") {
+    return canWriteText() ? { target: { element: card }, motion: textWriting(card, { from: 0 }) } : { target: { element: card } };
+  }
+  if (entry.kind === "metric") {
+    const now = entry.now as DashMetric;
+    const was = entry.before as DashMetric | undefined;
+    if (was && was.value === now.value) return { target: { element: card } };
+    return { target: { element: card }, motion: metricMotion(card, was ? was.value : null) };
+  }
+  if (entry.kind === "chart") {
+    const now = entry.now as DashChart;
+    const was = entry.before as DashChart | undefined;
+    const plan: ChartPlan = {
+      before: was ? { values: valuesOf(was), signature: chartSignature(was) } : null,
+      now: { values: valuesOf(now), signature: chartSignature(now) },
+      shape: shapes.get(entry.path) ?? null,
+      type: String(now.type),
+    };
+    return {
+      target: { element: card },
+      motion: chartMotion(card, plan, (shape) => shapes.set(entry.path, shape)),
+    };
+  }
+  if (entry.kind === "table" && card.querySelector("tbody td")) {
+    return { target: { element: card }, motion: cellsWriting(card, "tbody td") };
+  }
+  return { target: { element: card } };
 }
 
 export const dataReveal: RevealAdapter = {
   steps({ previous, next, root, initial }: RevealInput): RevealStep[] {
-    const state = stateOf(root);
-    state.run?.finish();
-    state.run = null;
+    const shapes = shapesOf(root);
     const entries = dataEntries(initial || !previous ? null : readDashSpec(previous), readDashSpec(next));
-    // Only cards that are drawn; the player skips a step with no card, and the motion must line up.
-    const found: DataEntry[] = [];
-    const cards: Element[] = [];
+    const steps: RevealStep[] = [];
     for (const entry of entries) {
       const card = cardAt(root, entry.path);
       if (!card) continue;
-      found.push(entry);
-      cards.push(card);
+      steps.push(stepFor(entry, card, shapes));
     }
-    if (found.length > 0 && !prefersReducedMotion()) startMotion(state, found, cards);
-    return cards.map((element) => ({ target: { element } }));
+    return steps;
   },
 };

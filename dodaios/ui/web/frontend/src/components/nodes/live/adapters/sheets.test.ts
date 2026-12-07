@@ -70,13 +70,14 @@ describe("what a sheet edit changed", () => {
 });
 
 describe("the sheets reveal", () => {
-  it("plays the new rows top to bottom", () => {
+  it("plays the new rows top to bottom and finishes with the changed total", () => {
     const before = spec([{ item: "a", cost: 1 }]);
     const after = spec([{ item: "a", cost: 1 }, { item: "b", cost: 2 }, { item: "c", cost: 3 }]);
     const steps = run(before, after, grid(after));
-    expect(pathsOf(steps)).toEqual(["/sheets/0/rows/1", "/sheets/0/rows/2"]);
-    // Each drawn row is typed along, cell by cell.
-    expect(steps.every((step) => step.motion !== undefined)).toBe(true);
+    expect(pathsOf(steps.slice(0, 2))).toEqual(["/sheets/0/rows/1", "/sheets/0/rows/2"]);
+    // Each drawn row is typed along, cell by cell; the changed total highlights last.
+    expect(steps.slice(0, 2).every((step) => step.motion !== undefined)).toBe(true);
+    expect(steps[2]).toMatchObject({ visible: true, framed: false });
   });
 
   it("builds the structure first: the header row, then the body", () => {
@@ -103,16 +104,17 @@ describe("the sheets reveal", () => {
     expect(animate).toHaveBeenCalledTimes(1);
   });
 
-  it("highlights a changed total quietly, after the rows are in", () => {
-    vi.useFakeTimers();
+  it("highlights a changed total quietly via its final step, after the rows are in", () => {
     const before = spec([{ item: "a", cost: 1 }]);
     const after = spec([{ item: "a", cost: 1 }, { item: "b", cost: 2 }]);
     const root = grid(after);
     const animate = vi.fn();
-    (root.querySelector('[data-testid="sheet-total-1"]') as unknown as { animate: unknown }).animate = animate;
-    run(before, after, root);
+    const totalCell = root.querySelector('[data-testid="sheet-total-1"]')!;
+    (totalCell as unknown as { animate: unknown }).animate = animate;
+    const steps = run(before, after, root);
     expect(animate).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(400);
+    const totalStep = steps[steps.length - 1];
+    totalStep.onReveal?.(totalCell);
     expect(animate).toHaveBeenCalledTimes(1);
   });
 

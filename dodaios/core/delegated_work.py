@@ -46,10 +46,18 @@ def collect_delegated_work(accept: Callable[[DelegatedWork], None]):
 def register_delegated_work(work: DelegatedWork) -> bool:
     turn = current_chat_turn.get()
     accept = _owners.get((turn.session_id, turn.turn_id)) if turn and turn.direct_user else None
-    if accept is None:
-        return False
-    accept(work)
-    return True
+    if accept is not None:
+        accept(work)
+        return True
+    if turn is None:
+        from dodaios.core.voice_tool_context import voice_tool_request, voice_tool_session
+
+        call_id = voice_tool_session.get()
+        if call_id:
+            from dodaios.core.voice_handoff import record_delegated_work
+
+            return record_delegated_work(call_id, work, request=voice_tool_request.get())
+    return False
 
 
 def can_register_delegated_work() -> bool:

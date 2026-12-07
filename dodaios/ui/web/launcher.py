@@ -1083,16 +1083,16 @@ def _prepare_background_service(args):
     from dodaios.core import background_service as bg
 
     try:
-        from dodaios.ui.desktop_log import _install_desktop_log_sink
+        from dodaios.desktop_shell.desktop_log import install_desktop_log_sink
 
-        _install_desktop_log_sink(bg.log_path())
+        install_desktop_log_sink(bg.log_path())
     except Exception:  # noqa: BLE001,S110 - a mute service still serves; boot on
         pass
     # No microphone, wake-word or voice warm-up: no window, nobody in front of it.
     os.environ["JARVIS_VOICE"] = "0"
     after = getattr(args, "after_pid", None)
     if after:
-        from dodaios.ui.relauncher import wait_for_pid_exit
+        from dodaios.desktop_shell.relauncher import wait_for_pid_exit
 
         logger.info("background: waiting for the desktop app (pid={}) to exit", after)
         if not wait_for_pid_exit(int(after), timeout=bg.PARENT_EXIT_WAIT_S):
@@ -1200,13 +1200,13 @@ async def _watch_background_service(
 
 
 def _show_error_dialog(title: str, message: str) -> None:
-    """Native modal box on every desktop OS — see ``dodaios.ui.native_dialog``.
+    """Native modal box on every desktop OS — see ``dodaios.desktop_shell.native_dialog``.
 
     Kept as a module-level seam so tests can assert the DECISION to show a box
     without a real one opening: an unattended modal blocks until someone clicks
     it, which in CI is a hung run.
     """
-    from dodaios.ui.native_dialog import show_error_dialog
+    from dodaios.desktop_shell.native_dialog import show_error_dialog
 
     show_error_dialog(title, message)
 
@@ -1311,9 +1311,9 @@ def _install_boot_trace(raw_argv: list[str]) -> None:
     try:
         from loguru import logger
 
-        from dodaios.ui.desktop_log import _install_desktop_log_sink, desktop_log_path
+        from dodaios.desktop_shell.desktop_log import desktop_log_path, install_desktop_log_sink
 
-        _install_desktop_log_sink(desktop_log_path())
+        install_desktop_log_sink(desktop_log_path())
         logger.info(
             "launcher: start pid={} argv={} cwd={}",
             os.getpid(),
@@ -1615,7 +1615,7 @@ def _recover_from_already_running(
     sleep = sleep or time.sleep
     now = now or time.monotonic
     if ask is None:
-        from dodaios.ui.native_dialog import ask_yes_no
+        from dodaios.desktop_shell.native_dialog import ask_yes_no
 
         ask = ask_yes_no
 
@@ -2322,7 +2322,7 @@ def _main(argv: list[str] | None = None) -> int:
 
     # From here on every desktop launch is written down — see the helper.
     if not args.headless:
-        from dodaios.ui.relauncher import (  # noqa: PLC0415
+        from dodaios.desktop_shell.relauncher import (  # noqa: PLC0415
             DESKTOP_SPAWN_ENV_VAR,
             remember_desktop_launch_args,
         )
@@ -2374,8 +2374,8 @@ def _main(argv: list[str] | None = None) -> int:
             from pathlib import Path as _Path
 
             import dodaios as _jarvis
+            from dodaios.desktop_shell.relauncher import detached_creationflags, fresh_user_env
             from dodaios.platform.deescalate import maybe_relaunch_unelevated
-            from dodaios.ui.relauncher import detached_creationflags, fresh_user_env
 
             _drop = maybe_relaunch_unelevated(
                 [sys.executable, "-m", "dodaios.ui.web.launcher", *_raw_argv],

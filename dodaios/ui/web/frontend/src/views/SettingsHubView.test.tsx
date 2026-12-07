@@ -83,6 +83,7 @@ vi.mock("@/views/ApiKeysView", () => ({ ApiKeysView: stub("TAB_APIKEYS") }));
 vi.mock("@/views/TelephonyView", () => ({
   TelephonySetupView: stub("TAB_TELEPHONY_SETUP"),
 }));
+vi.mock("@/views/ComputersView", () => ({ ComputersView: stub("TAB_COMPUTERS") }));
 vi.mock("@/views/PetsView", () => ({ PetsView: stub("TAB_PETS") }));
 vi.mock("@/views/CostsView", () => ({ CostsView: stub("TAB_COSTS") }));
 vi.mock("@/views/NotificationsView", () => ({ NotificationsView: stub("TAB_NOTIFICATIONS") }));
@@ -99,9 +100,12 @@ const SettingsHubView = () => <HubView />;
 const NAV_IDS = [
   "profile",
   "notifications",
+  "costs",
   "shortcuts",
   "apikeys",
+  "computers",
   "agent-instructions",
+  "pets",
   "trust",
 ] as const;
 
@@ -173,14 +177,10 @@ describe("SettingsHubView header and navigation", () => {
       "settings",
       "socials",
       "designs",
-      "computers",
       "phone",
-      "costs",
       "appshots",
-      "pets",
       "feedback",
       "page-behavior",
-      "link-memory",
       "link-dictation",
       "link-plugins",
       "link-visualization",
@@ -188,6 +188,9 @@ describe("SettingsHubView header and navigation", () => {
     ]) {
       expect(screen.queryByTestId(`settings-hub-nav-${omitted}`)).toBeNull();
     }
+    const memoryLink = screen.getByTestId("settings-hub-nav-link-memory");
+    fireEvent.click(memoryLink);
+    expect(mockState.setActiveSection).toHaveBeenCalledWith("memory");
   });
 
   it("marks the active entry current", async () => {
@@ -220,6 +223,7 @@ describe("SettingsHubView tab resolution", () => {
     ["agent-instructions", "TAB_INSTRUCTIONS"],
     ["socials", "TAB_SOCIALS"],
     ["apikeys", "TAB_APIKEYS"],
+    ["computers", "TAB_COMPUTERS"],
     ["pets", "TAB_PETS"],
     ["costs", "TAB_COSTS"],
     ["feedback", "TAB_FEEDBACK"],

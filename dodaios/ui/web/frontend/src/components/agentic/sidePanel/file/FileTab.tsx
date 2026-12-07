@@ -90,7 +90,7 @@ export function FileTab() {
     void (async () => {
       try {
         const { target: granted, absolute } = file.fromChat
-          ? await resolveChatPath(workspaceId, file.path, file.folder)
+          ? await resolveChatPath(workspaceId, file.path, file.folder, file.folders)
           : { target: await openOutsideFile(workspaceId, requested), absolute: requested };
         if (cancelled) return;
         if (granted.kind === "directory") {

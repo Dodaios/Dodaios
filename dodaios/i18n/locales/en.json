@@ -534,6 +534,15 @@
     }
   },
   "clis": {
+    "cloud": {
+      "no_output": "The cloud turn finished without a reply or a patch.",
+      "unavailable": "Dodaios could not read the last turn. Open the cloud task to check its status and account.",
+      "busy": "The previous cloud turn is still running. Wait for it to finish before sending another message.",
+      "unconfirmed": "The cloud service did not confirm delivery. Check the task in the provider portal before sending the message again.",
+      "stopped_waiting": "Dodaios stopped waiting. The task can continue in the cloud.",
+      "check_progress": "The result is still unavailable. Open the cloud task or refresh its status.",
+      "failed": "The cloud turn failed."
+    },
     "capability": {
       "refusal_hints": {
         "installed": " The {name} is installed but not connected yet — say the word and we'll set it up.",
@@ -668,7 +677,7 @@
       "local_review": "The change waits on the local branch {branch} for your review.",
       "pull_opened": "Opened pull request #{number}.",
       "pull_adopted": "The agent opened pull request #{number} itself; taken over.",
-      "pull_held": "Held the pull request as a draft with auto-merge off, so nothing merges unseen.",
+      "pull_held": "Kept auto-merge off on the open pull request, so nothing merges unseen.",
       "ci_failed": "Checks on the pull request failed ({checks}); sent back to the agent.",
       "merge_refused": "Not merged: {reason}",
       "merged": "Merged as built.",
@@ -686,7 +695,7 @@
       "sealed": "Started because you approved it.",
       "only": "Chosen because it is the only proposal that may start by itself right now.",
       "new": "Chosen because no run of this kind of work has finished here yet.",
-      "fewest": "Chosen because Folio knows least about this kind of work here. Runs of this kind finished so far: {n}.",
+      "fewest": "Chosen because fewer runs of this kind have finished here. Runs of this kind finished so far: {n}.",
       "uncertain": "Chosen because the outcome of this kind of work is the least certain here: {clean} of {n} runs merged unchanged.",
       "unmastered": "Chosen because every other kind of work that could start is mastered here. Runs of this kind finished so far: {n}.",
       "mastered": "Chosen although this kind of work is mastered here ({clean} of the last {n} runs merged unchanged): nothing else may start by itself.",

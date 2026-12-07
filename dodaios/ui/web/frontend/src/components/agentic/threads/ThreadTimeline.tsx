@@ -8,11 +8,13 @@ import { ChatFileIcon, ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, STEER_PREFIX, waitsOnCard, type NoticeItem, type SetupStep, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
-import { isModelFallback, MODEL_FALLBACK_EXHAUSTED_KIND, modelFallbackText } from "@/components/agentchat/modelFallback";
+import { isContextHandover } from "@/components/agentchat/contextHandover";
+import { isModelFallback } from "@/components/agentchat/modelFallback";
+import { ClearedLine, ContextHandoverLine, ModelFallbackLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
-import { localeForUiLanguage, useRunLocale } from "@/components/runs/format";
+import { localeForUiLanguage } from "@/components/runs/format";
 import { ApprovalActionCard, type ApprovalDecide } from "@/components/agentchat/actionCard/ApprovalActionCard";
 import { isReadingAloud, stopReadAloud, toggleReadAloud, useReadAloud } from "@/lib/readAloud";
 import { dismissAside } from "@/lib/agentChatApi";
@@ -1096,28 +1098,6 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   </div></CallMedia.Provider>;
 });
 
-/** The thread moved to another model at a limit, or every model is limited: one quiet line. */
-function ModelFallbackLine({ item }: { item: NoticeItem }) {
-  const t = useT();
-  const locale = useRunLocale();
-  const stopped = item.kind === MODEL_FALLBACK_EXHAUSTED_KIND;
-  return (
-    <p
-      data-testid="model-fallback-notice"
-      role={stopped ? "alert" : "note"}
-      className={cn("text-center text-xs", stopped ? "text-destructive" : "text-muted-foreground")}
-    >
-      {modelFallbackText(item, t, locale)}
-    </p>
-  );
-}
-
-/** Where `/clear` started the conversation over: the agent knows nothing from before this line. */
-function ClearedLine() {
-  const t = useT();
-  return <p role="note" data-testid="thread-cleared" className="text-center text-xs text-muted-foreground">{t("thread_turn.cleared")}</p>;
-}
-
 function ErrorLine({ text }: { text: string }) {
   return <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{text}</p>;
 }
@@ -1170,6 +1150,7 @@ function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTur
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
     if (isModelFallback(item)) return <ModelFallbackLine item={item} />;
+    if (isContextHandover(item)) return <ContextHandoverLine item={item} />;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;
     if (item.kind === CONVERSATION_CLEARED) return <ClearedLine />;
     return <p data-testid={item.kind === "thread_command" && item.text.includes("\n") ? "thread-command-notice" : undefined} className={item.kind === "thread_command" && item.text.includes("\n") ? "overflow-x-auto whitespace-pre-wrap rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 font-mono text-xs leading-5 text-foreground/90" : "text-center text-xs text-muted-foreground"}>{item.agentName ? `${item.agentName}: ` : ""}{item.text}</p>;
@@ -1277,8 +1258,8 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
   }, []);
 
   // A file or folder the answers name opens beside the conversation, at the line they name.
-  const openPath = useCallback((path: string, line?: number) => {
-    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line));
+  const openPath = useCallback((path: string, line?: number, folders?: string[]) => {
+    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders));
   }, [folder]);
 
   return <ThreadFolder.Provider value={folder}><ChatPathOpener.Provider value={openPath}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1">

@@ -76,7 +76,6 @@
   "dodaios.assets -> dodaios.core [A: assets is a lower layer than core]",
   "dodaios.channels.web -> dodaios.ui [A: channels is a lower layer than ui]",
   "dodaios.cli.app_update -> dodaios.ui [A: cli is a lower layer than ui]",
-  "dodaios.marketplace.community_source -> dodaios.ui [A: marketplace is a lower layer than ui]",
   "dodaios.nodes.clip.export -> dodaios.ui [A: nodes is a lower layer than ui]",
   "dodaios.nodes.look -> dodaios.ui [A: nodes is a lower layer than ui]",
   "dodaios.platform.monitors -> dodaios.core [A: platform is a lower layer than core]",
@@ -181,7 +180,6 @@
   "dodaios.plugins.wake.openwakeword_provider -> dodaios.assets [B: a plugin may import only core/platform/i18n]",
   "dodaios.screen_context.ports -> dodaios.ui [A: screen_context is a lower layer than ui]",
   "dodaios.setup.macos_app_bundle -> dodaios.ui [A: setup is a lower layer than ui]",
-  "dodaios.terminal.pty_host_client -> dodaios.ui [A: terminal is a lower layer than ui]",
   "dodaios.trust.privacy -> dodaios.ui [A: trust is a lower layer than ui]"
  ]
 }

@@ -83,15 +83,30 @@ _PROFANITY: Final[re.Pattern[str]] = re.compile(
 _SHOUTING_MIN_WORDS: Final[int] = 5
 
 
+def _collect_strings(value: Any, out: list[str], *, depth: int = 0) -> None:
+    """Recursively collect non-empty string leaves from nested payloads."""
+    if depth > 6 or len(out) >= 200:
+        return
+    if isinstance(value, str):
+        if value.strip():
+            out.append(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _collect_strings(item, out, depth=depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _collect_strings(item, out, depth=depth + 1)
+
+
 def _texts(args: dict[str, Any]) -> list[str]:
     nested = args.get("arguments")
     pool = [args, nested] if isinstance(nested, dict) else [args]
     out: list[str] = []
+    structured_keys = ("blocks", "attachments", "payload", "embeds", "fields")
     for part in pool:
-        for key in BODY_KEYS:
-            value = part.get(key)
-            if isinstance(value, str) and value.strip():
-                out.append(value)
+        for key in (*BODY_KEYS, *structured_keys):
+            if key in part:
+                _collect_strings(part.get(key), out)
     return out
 
 

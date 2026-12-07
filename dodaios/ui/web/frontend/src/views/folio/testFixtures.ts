@@ -42,6 +42,8 @@ export function sampleProject(overrides: Partial<FolioProject> = {}): FolioProje
 export function readingOverview(): FolioOverview {
   return {
     paused: false,
+    investigations: [],
+    research_wait: "",
     first_visit: true,
     syncing: true,
     status: { at_ms: 0, note: "", running: "", seat: "" },
@@ -72,6 +74,8 @@ export function firstVisitOverview(): FolioOverview {
     });
   return {
     paused: false,
+    investigations: [],
+    research_wait: "",
     first_visit: true,
     syncing: false,
     status: { at_ms: 0, note: "", running: "", seat: "" },
@@ -315,7 +319,14 @@ function runs(now: number): FolioRun[] {
       state: "review",
       stage: "review",
       branch: "folio/paste-names",
-      pr: { number: 231, url: "https://github.com/example/harbor-notes/pull/231", draft: true, checks: "passing" },
+      pr: {
+        number: 231,
+        url: "https://github.com/example/harbor-notes/pull/231",
+        draft: false,
+        checks: "passing",
+        checked: "4f0c2a9e1b7d",
+        checks_url: "https://github.com/example/harbor-notes/actions/runs/9001",
+      },
       thread: "thread-paste",
       nudges: 1,
       tests: "52 passed, 0 failed (2 new)",
@@ -328,7 +339,7 @@ function runs(now: number): FolioRun[] {
         { ts_ms: now - 80 * MIN, kind: "nudge", text: "Asked for a test of the second paste." },
         { ts_ms: now - 50 * MIN, kind: "judge", text: "The result matches the order." },
         { ts_ms: now - 40 * MIN, kind: "critic", text: "Nothing to object to." },
-        { ts_ms: now - 35 * MIN, kind: "stage", text: "Pull request #231 is open as a draft." },
+        { ts_ms: now - 35 * MIN, kind: "stage", text: "Pull request #231 is open for review." },
       ],
       started_ms: now - 2 * HOUR,
       updated_ms: now - 35 * MIN,
@@ -554,6 +565,8 @@ function goals(now: number): FolioGoal[] {
 export function workingOverview(now = Date.now()): FolioOverview {
   return {
     paused: false,
+    investigations: [],
+    research_wait: "",
     first_visit: false,
     syncing: false,
     status: { at_ms: now - 12 * MIN, note: "", running: "Search finds notes with accents", seat: "pilot" },

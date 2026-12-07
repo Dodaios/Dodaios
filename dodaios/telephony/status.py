@@ -16,6 +16,7 @@ rather than silently drifting from the TS layer.
 
 from __future__ import annotations
 
+import hmac
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -103,13 +104,14 @@ class TelephonyManager:
     def consume_pending(self, call_sid: str, secret: str) -> _PendingCall | None:
         """Validate + remove a pending call's secret when its socket connects.
 
-        Returns the pending record on a secret match, else ``None``. The secret
-        is compared in constant time by the caller (``security.constant_time_equals``).
+        Returns the pending record on a constant-time secret match within TTL,
+        else ``None``.
         """
+        self._evict_stale_pending()
         pending = self._pending.get(call_sid)
         if pending is None:
             return None
-        if pending.secret != secret:
+        if not hmac.compare_digest(pending.secret, secret):
             return None
         return self._pending.pop(call_sid, None)
 

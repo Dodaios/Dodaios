@@ -91,6 +91,7 @@ class VoiceTranscriptUpdated(Event):
     end_ms: int = 0
     revision: int = 1
     attachments: tuple[dict[str, Any], ...] = ()
+    estimated_spoken_chars: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1663,6 +1664,10 @@ class NodeChanged(Event):
     author_id: str = ""
     session_id: str = ""
     step: str = ""
+    progress_done: int = 0
+    progress_total: int = 0
+    remaining_gaps: int = 0
+    next_gap: str = ""
 
 
 @dataclass(frozen=True, slots=True)

@@ -122,15 +122,35 @@ news since it was last opened.
   into the side panel or the terminal: **Changes** with the folder's
   uncommitted files and their lines, **Files** with the folder's name,
   **Terminal** with how many the folder has open, **Git** with the branch.
-  Below them, each only when the thread has it: its **pull requests** with how
-  each stands (checks running or failed, awaiting review, in the merge queue,
-  merged; the same wording as the Agents tab), the **files the agent edited**,
-  newest first, with the lines of all its edits to each (its sub-agents'
-  included), and its **to-do list** as a progress bar with the step it is on
+  Below them, each only when the thread has it: the **background tasks**
+  running beside the agent right now (a shell it sent to the background, a
+  background agent, a monitor), each with how long it has run; its **pull
+  requests** with how each stands (checks running or failed, awaiting review,
+  in the merge queue, merged; the same wording as the Agents tab); the
+  **files the agent edited**, newest first, with the lines of all its edits to
+  each (its sub-agents' included); the **links** the agent named in its
+  answers, newest first, each address once, under the name the conversation
+  gives it; and its **to-do list** as a progress bar with the step it is on
   while entries are open. A click on a row opens what it names: the tab, the
-  terminal drawer, the pull request in the Browser tab, the file beside the
-  conversation with what the agent changed in it. Longer lists fold after
-  three pull requests and four files. Opening any side panel takes the card
+  terminal drawer, the pull request or link in the Browser tab, the file
+  beside the conversation with what the agent changed in it, a background
+  agent's conversation (a background shell has nothing to open). Longer lists
+  fold after three pull requests and four files, tasks or links.
+
+  Background tasks come from the `background_tasks` event, which the runner
+  sends whenever the list changes, also while the agent still writes; a turn
+  that only waits adds what it waits for by name (`background_wait`), and the
+  list is gone once the turn is over. Claude Code's stream names its tasks and
+  says which of them the agent waits for in its own message (a slow command, a
+  sub-agent it called): those are not background tasks and are not listed
+  until the agent sends them to the background. Grok Build's tool results name
+  what was started in the background; a CLI that names no background work sends
+  nothing, and its threads show no such section
+  (`components/agentchat/backgroundWork.ts`). A link is what an answer of the
+  thread's own agent shows as one: a Markdown link, a bare address, or a code
+  span that is nothing but an address (a dev server). Addresses in a code
+  block, pictures, a sub-agent's report, the person's own messages and a pull
+  request already listed above are left out (`threads/threadLinks.ts`). Opening any side panel takes the card
   away; closing it brings the card back. The title bar's overview button folds
   it away for every thread, and the choice is kept. A wide column keeps the
   conversation centred beside the card; a narrower one moves the conversation
@@ -375,14 +395,15 @@ runner names:
 
 | Runner | Mode | Environment / project ID | CLI execution (`cloud_runner.py` / `drive.py`) |
 |---|---|---|---|
-| `agy-cli` | `stream` | Optional (`--project <id>`) | `agy --remote-agent --output-format stream-json`, resumed via `--conversation` |
 | `claude-cli` | `session` | Optional | `claude -p --output-format json --cloud [session_id]`, with `--environment <id>` on a new session when one is picked (`stream-json` is unsupported with `--cloud`); supports local apply/teleport and portal links |
-| `codex-cli` | `task` | Required (`--env <env_id>`) | Discovers environments via `codex cloud list --json --limit 20`, submits via `codex cloud exec --env <env_id>` (with `--branch <branch>` when the folder is on one), inspects/applies via `codex cloud status\|diff\|apply` |
+| `codex-cli` | `task` | Resolved from the repository on creation | WHAM creates the task. A follow-up carries the stored task ID and the preceding assistant turn ID. The CLI fallback supports initial submission, status, diff and apply. |
+| `devin-cli` | `session` | Provider default | The first cloud prompt opens a session. Follow-ups pass its ID with `-r`. |
 
 All other CLI runners and ACP runtimes report `cloud_capability() -> None` and
 omit cloud targets from the picker. A thread moves to another computer or
 to the cloud only while no turn runs (409 otherwise), and it starts a new
-conversation there.
+conversation there. Selecting a different cloud repository or branch also
+starts a new conversation. Reopening the same thread keeps its cloud task.
 
 For async cloud threads (`mode` `"session"` or `"task"`), `ThreadCloudBar.tsx`
 renders a compact action bar above the composer to open the session in the

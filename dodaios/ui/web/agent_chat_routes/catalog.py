@@ -99,6 +99,8 @@ async def get_catalog(
         # A window newer than its backend reads the missing flag and keeps the
         # plan read-only, instead of sending edits that would be dropped.
         "plan_review": True,
+        # Portable context handover across coding-agent runners and models.
+        "context_handover": True,
         "selection": (
             selection.to_dict()
             if surface == "jarvis" and (selection := svc.store.chat_selection()) is not None
@@ -162,9 +164,11 @@ def _catalog_rows(
         # A plain chat has nothing to complete against: no commands, no files.
         d["typeahead"] = [] if plain else list(typeahead.triggers_for(runner, surface))
         d["subagent_discovery"] = supports_subagent_discovery(runner)
+        from dodaios.agent_chat.context_handover import capability_for_runner
         from dodaios.agent_chat.runner_cli.cloud import cloud_capability_dict
 
-        d["cloud"] = None if plain else cloud_capability_dict(runner)
+        d["cloud"] = cloud_capability_dict(runner) if surface == "agent" else None
+        d["context_handover"] = capability_for_runner(runner)
         if agents:
             d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))

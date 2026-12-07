@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_TIMELINE, reduceEvents, type TimelineItem } from "@/components/agentchat/reduce";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useSideFileStore } from "@/store/sideFile";
+import { useThreadSubagentsStore } from "@/store/threadSubagents";
 import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import type { PaneChanges } from "../paneChangesApi";
 import type { SessionGitHubStatus } from "../useSessionGitHub";
@@ -26,7 +27,7 @@ vi.mock("@/components/agentic/sidePanel/browser/ideBrowserLinks", async (importO
   openLinkInIdeBrowser: mocks.openLink,
 }));
 
-import { OVERVIEW_FILES_SHOWN, OVERVIEW_REQUESTS_SHOWN, ThreadOverview } from "./ThreadOverview";
+import { OVERVIEW_FILES_SHOWN, OVERVIEW_LINKS_SHOWN, OVERVIEW_REQUESTS_SHOWN, OVERVIEW_TASKS_SHOWN, ThreadOverview } from "./ThreadOverview";
 
 function github(overrides: Partial<SessionGitHubStatus> = {}): SessionGitHubStatus {
   return {
@@ -70,6 +71,18 @@ function thread(paths: string[], todos?: { content: string; status: string; acti
   ]).items;
 }
 
+/** A thread whose agent still works: what runs beside it, and what it has said so far. */
+function working({ tasks = [], answers = [], waitingOn }: { tasks?: Record<string, unknown>[]; answers?: string[]; waitingOn?: string[] }): TimelineItem[] {
+  seq = 0;
+  return reduceEvents(EMPTY_TIMELINE, [
+    event("user_message", { text: "run the tests" }),
+    event("turn_started", { turn_id: "t1", provider: "claude-api", model: "", effort: "high", runner: "claude-cli" }),
+    ...answers.map((text, index) => event("assistant_text", { turn_id: "t1", message_id: `m${index}`, text }, 1100 + index)),
+    ...(tasks.length ? [event("background_tasks", { turn_id: "t1", tasks }, 1200)] : []),
+    ...(waitingOn ? [event("background_wait", { turn_id: "t1", tasks: waitingOn }, 1300)] : []),
+  ]).items;
+}
+
 const onHide = vi.fn();
 const onNavigate = vi.fn();
 
@@ -88,6 +101,7 @@ beforeEach(() => {
   useIdeSidePanelStore.setState({ open: false });
   useSideFileStore.setState({ file: null, nonce: 0 });
   useThreadTerminalsStore.setState({ folder: "/repo", open: false, shells: [], active: {} });
+  useThreadSubagentsStore.setState({ sessionId: null, rows: [], open: null });
 });
 
 afterEach(() => cleanup());
@@ -182,6 +196,92 @@ describe("ThreadOverview", () => {
     expect(rows).toContain("index.tsa+2 -1");
     expect(rows).toContain("index.tsb+2 -1");
     expect(rows).toContain("c.ts+2 -1");
+  });
+
+  it("lists what runs beside the agent while it works, each with its clock", async () => {
+    show(working({ tasks: [
+      { id: "b1", text: "Run the full test suite", kind: "shell" },
+      { id: "m1", text: "Watch the deploy", kind: "task" },
+    ] }), { running: true });
+    expect(screen.getByTestId("thread-overview-tasks").textContent).toContain("Background tasks2");
+    const rows = screen.getAllByTestId("thread-overview-task");
+    expect(rows.map((row) => row.getAttribute("data-kind"))).toEqual(["shell", "task"]);
+    expect(rows[0].textContent).toMatch(/^Run the full test suite\d/);
+    // A shell has nothing to open: its row is no button.
+    expect(rows[0].tagName).toBe("DIV");
+  });
+
+  it("restores only the latest background tasks from persisted thread events", async () => {
+    const history = [
+      event("user_message", { text: "Build and test" }),
+      event("turn_started", { turn_id: "t1", runner: "claude-cli" }),
+      event("background_tasks", { turn_id: "t1", tasks: [
+        { id: "build", text: "Build the bundle", kind: "shell" },
+        { id: "test", text: "Run tests", kind: "shell" },
+      ] }, 1100),
+      event("background_wait", { turn_id: "t1", tasks: ["Build the bundle", "Run tests"] }, 1200),
+      event("background_tasks", { turn_id: "t1", tasks: [
+        { id: "test", text: "Run tests", kind: "shell" },
+      ] }, 1300),
+      event("background_wait", { turn_id: "t1", tasks: ["Run tests"] }, 1300),
+    ];
+    const persisted: typeof history = JSON.parse(JSON.stringify(history));
+    show(reduceEvents(EMPTY_TIMELINE, persisted).items, { running: true });
+    const rows = screen.getAllByTestId("thread-overview-task");
+    expect(rows.map((row) => row.getAttribute("data-kind"))).toEqual(["shell"]);
+    expect(rows[0].textContent).toMatch(/^Run tests\d/);
+    expect(screen.queryByText("Build the bundle")).toBeNull();
+    await waitFor(() => expect(mocks.loadPaneChanges).toHaveBeenCalled());
+  });
+
+  it("opens a background agent's conversation, once the thread knows that agent", async () => {
+    const items = working({ tasks: [{ id: "a1", text: "Review the diff", kind: "agent", agent_id: "call-1" }] });
+    const { rerender } = show(items, { running: true });
+    expect(screen.getByTestId("thread-overview-task").tagName).toBe("DIV");
+    act(() => useThreadSubagentsStore.setState({ sessionId: "s1", rows: [{ id: "call-1", parentId: null, depth: 0, title: "Review the diff", agentType: "", model: "", status: "running", waiting: false }] }));
+    rerender(<ThreadOverview sessionId="s1" updatedMs={2} folder="/repo" workspaceId={null} items={items} running
+      floating={false} maxHeight={600} onHide={onHide} onNavigate={onNavigate} />);
+    fireEvent.click(screen.getByTestId("thread-overview-task"));
+    expect(useThreadSubagentsStore.getState().open).toEqual({ sessionId: "s1", id: "call-1" });
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  it("names what a waiting turn waits for, folds a long list, and drops it all once the turn is over", async () => {
+    const waitingOn = ["one", "two", "three", "four", "five", "six"];
+    const { rerender } = show(working({ waitingOn }), { running: true });
+    expect(screen.getAllByTestId("thread-overview-task")).toHaveLength(OVERVIEW_TASKS_SHOWN);
+    fireEvent.click(screen.getByTestId("thread-overview-tasks-more"));
+    expect(screen.getAllByTestId("thread-overview-task").map((row) => row.textContent)).toEqual(waitingOn);
+    const over = reduceEvents({ ...EMPTY_TIMELINE, items: working({ waitingOn }) }, [
+      event("turn_finished", { turn_id: "t1", status: "done", duration_ms: 10, usage: null, error: null }),
+    ]).items;
+    rerender(<ThreadOverview sessionId="s1" updatedMs={3} folder="/repo" workspaceId={null} items={over} running={false}
+      floating={false} maxHeight={600} onHide={onHide} onNavigate={onNavigate} />);
+    expect(screen.queryByTestId("thread-overview-tasks")).toBeNull();
+  });
+
+  it("lists the web links the agent named, newest first, and opens one", async () => {
+    show(working({ answers: [
+      "The docs are at https://example.com/docs/getting-started.",
+      "Preview: [the preview build](https://preview.example.com/app) and `http://localhost:5173`.",
+    ] }));
+    expect(screen.getByTestId("thread-overview-links").textContent).toContain("Links3");
+    const rows = screen.getAllByTestId("thread-overview-link");
+    expect(rows.map((row) => row.textContent)).toEqual(["localhost:5173", "the preview buildpreview.example.com", "Getting startedexample.com"]);
+    fireEvent.click(rows[1]);
+    expect(mocks.openLink).toHaveBeenCalledWith("https://preview.example.com/app");
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not name a listed pull request a second time as a link, and folds a long list", async () => {
+    mocks.github.status = github();
+    const others = [1, 2, 3, 4, 5].map((n) => `https://example.com/page-${n}`).join(" ");
+    show(working({ answers: [`Opened https://github.com/owner/repo/pull/7 and [its files](https://github.com/owner/repo/pull/7/files). ${others}`] }));
+    expect(screen.getAllByTestId("thread-overview-link")).toHaveLength(OVERVIEW_LINKS_SHOWN);
+    fireEvent.click(screen.getByTestId("thread-overview-links-more"));
+    const rows = screen.getAllByTestId("thread-overview-link").map((row) => row.textContent);
+    expect(rows).toHaveLength(5);
+    expect(rows.join(" ")).not.toContain("pull");
   });
 
   it("shows the agent's to-do list while entries are open, with the step it is on", async () => {

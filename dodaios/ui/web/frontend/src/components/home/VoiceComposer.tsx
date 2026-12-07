@@ -12,6 +12,7 @@ import { fetchVoiceComposerSession, submitVoiceComposer } from "@/lib/voiceApi";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { attachFilePasteBridge } from "@/lib/editActions";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 
 /** One voice bar; typing and files enter the existing call. */
 export function VoiceComposer({ hint, onExit }: { hint: string; onExit?: () => void }) {
@@ -117,9 +118,10 @@ export function VoiceComposer({ hint, onExit }: { hint: string; onExit?: () => v
 
   return (
     <div className="flex flex-col gap-1.5" data-testid="voice-composer" data-active={active || undefined}>
-      <div data-tour="voice-bar"
-        className={cn("rounded-[22px] border border-border bg-card px-2.5 py-2.5 shadow-rim",
+      <div data-tour="voice-bar" data-winter-composer="true"
+        className={cn("relative rounded-[22px] border border-border bg-card px-2.5 py-2.5 shadow-rim",
           files.dragging && "border-primary")}>
+        <WinterComposerHat size="sm" />
         <div className="flex items-center gap-1">
           {onExit && (
             <button type="button" onClick={() => active ? inputRef.current?.focus() : onExit()}

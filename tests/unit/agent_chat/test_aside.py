@@ -57,9 +57,10 @@ def test_a_claude_code_thread_lists_btw_first(monkeypatch, tmp_path):
         ],
     )
     rows = typeahead.suggest(runner="claude-cli", cwd=tmp_path, trigger="/", surface="agent")
-    assert [row["value"] for row in rows["items"]] == ["btw", "compact"]
+    assert [row["value"] for row in rows["items"]] == ["btw", "handover", "compact"]
     lead = typeahead.suggest(runner="claude-cli", cwd=tmp_path, trigger="/", surface="society")
     assert "btw" not in [row["value"] for row in lead["items"]]
+    assert "handover" not in [row["value"] for row in lead["items"]]
 
 
 _FAKE_CLI = textwrap.dedent(
