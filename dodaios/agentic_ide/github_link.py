@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.parse
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -493,6 +494,80 @@ def remote_repository(folder: str | Path) -> str:
             found.append((0 if parts[0] == "origin" else 1, f"{match['owner']}/{match['name']}"))
     found.sort(key=lambda item: item[0])
     return found[0][1] if found else ""
+
+
+#: How long a repository's current name is reused before GitHub is asked again.
+_CURRENT_NAME_TTL_S = 6 * 3600.0
+#: How long a lookup that got no answer (offline, rate limit) waits to retry.
+_CURRENT_NAME_RETRY_S = 600.0
+#: A display label waits at most this long for GitHub.
+_CURRENT_NAME_TIMEOUT_S = 5.0
+_current_lock = threading.Lock()
+#: ``owner/name`` (lower case) → (expires at, current ``owner/name``).
+_current_names: dict[str, tuple[float, str]] = {}
+
+
+def _lookup_current_name(repo: str) -> str | None:
+    """The ``owner/name`` GitHub serves ``repo`` under now, or None when unknown.
+
+    GitHub keeps answering under a repository's old name after a rename or a
+    transfer (the REST API redirects to the repository's id), so a checkout
+    whose remote still says the old name works — and only the label is stale.
+    """
+    import httpx
+
+    owner, name = repo.split("/", 1)
+    url = (
+        "https://api.github.com/repos/"
+        f"{urllib.parse.quote(owner, safe='')}/{urllib.parse.quote(name, safe='')}"
+    )
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": HTTP_USER_AGENT}
+    cred = credential()
+    if cred is not None:
+        headers["Authorization"] = f"Bearer {cred.token}"
+    try:
+        response = _POOL.client().get(
+            url, headers=headers, follow_redirects=True, timeout=_CURRENT_NAME_TIMEOUT_S
+        )
+    except (httpx.HTTPError, OSError) as exc:  # offline, DNS, TLS: the name as given stays
+        logger.debug("GitHub link: current name of {} unknown: {}", repo, type(exc).__name__)
+        return None
+    if response.status_code != 200:
+        logger.debug("GitHub link: current name of {}: HTTP {}", repo, response.status_code)
+        return None
+    try:
+        payload = response.json()
+    except ValueError:
+        logger.debug("GitHub link: current name of {}: unreadable answer", repo)
+        return None
+    full = payload.get("full_name") if isinstance(payload, dict) else None
+    return full if isinstance(full, str) and REPO_RE.match(full) else None
+
+
+def current_repository(repo: str) -> str:
+    """``repo`` under the name GitHub gives it today (a rename or a transfer
+    followed); ``repo`` itself when GitHub cannot say. Cached for hours."""
+    clean = (repo or "").strip()
+    if not REPO_RE.match(clean):
+        return clean
+    key = clean.lower()
+    now = time.time()
+    with _current_lock:
+        hit = _current_names.get(key)
+        if hit and now < hit[0]:
+            return hit[1]
+    found = _lookup_current_name(clean)
+    ttl = _CURRENT_NAME_TTL_S if found else _CURRENT_NAME_RETRY_S
+    with _current_lock:
+        _current_names[key] = (now + ttl, found or clean)
+    return found or clean
+
+
+def folder_repository(folder: str | Path) -> str:
+    """The GitHub repository a folder works on, under its current name: the
+    one picked for the folder, else what its git remote points at."""
+    repo = bound_repository(folder) or remote_repository(folder)
+    return current_repository(repo) if repo else ""
 
 
 def repo_dicts(repos: list[RepoChoice]) -> list[dict[str, Any]]:

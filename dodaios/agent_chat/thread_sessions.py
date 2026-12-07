@@ -17,6 +17,7 @@ replaces the marker after the first turn.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -130,6 +131,44 @@ def fork_session(
     return svc.store.get_session(copy.session_id) or copy
 
 
+def _local_folder_for(source: AgentChatSession) -> str:
+    """The folder a cloud thread continues in on this computer.
+
+    Its own folder when that exists here; else the connected folder of the
+    GitHub repository the cloud worked on; else the folder as stored, which
+    the next turn then reports as missing.
+    """
+    cwd = source.cwd or ""
+    if cwd and Path(cwd).is_dir():
+        return cwd
+    repo = (source.cloud_repo or "").strip().lower()
+    if repo:
+        from dodaios.agentic_ide import github_clone
+
+        linked = github_clone.linked_folders().get(repo, "")
+        if linked and Path(linked).is_dir():
+            return linked
+    return cwd
+
+
+def handover_placement(
+    source: AgentChatSession, source_runner: str, target_runner: str
+) -> tuple[str, str]:
+    """``(computer_id, cwd)`` for the agent that takes over ``source``'s context.
+
+    A provider cloud runs only its own provider's agent, so a cloud thread
+    handed to another agent moves to that agent's cloud, or to this computer
+    when it has none (:func:`~dodaios.agent_chat.runner_cli.cloud.handover_placement`).
+    """
+    from dodaios.agent_chat.runner_cli.cloud import handover_placement as cloud_placement
+    from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+
+    placement = cloud_placement(source.computer_id, source_runner, target_runner)
+    if is_cloud_target(source.computer_id) and not is_cloud_target(placement):
+        return placement, _local_folder_for(source)
+    return placement, source.cwd
+
+
 def handover_session(
     svc: Any,
     source: AgentChatSession,
@@ -142,14 +181,22 @@ def handover_session(
     build_mode: str = "",
     cwd: str | None = None,
     title: str = "",
+    computer_id: str = "",
 ) -> AgentChatSession:
     """Create a new coding thread on ``(provider, model)`` carrying ``source``'s history.
 
     ``vendor_session`` is intentionally left empty so the first turn on the new
     thread runs a portable context handover into a fresh native session of the
-    target runner.
+    target runner. ``computer_id`` is where the new thread runs; a thread that
+    stays in a provider cloud keeps the repository and branch it worked on.
     """
+    from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+
+    in_cloud = is_cloud_target(computer_id)
     copy = svc.create_session(
+        computer_id=computer_id,
+        cloud_repo=source.cloud_repo if in_cloud else "",
+        cloud_branch=source.cloud_branch if in_cloud else "",
         provider=provider,
         model=model,
         effort=effort,

@@ -24,6 +24,7 @@ from dodaios.agent_chat.permissions import (
     permission_modes,
     society_mode_supported,
 )
+from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
 from dodaios.agent_chat.service import (
     NoSuchSession,
     SessionBusy,
@@ -145,6 +146,8 @@ async def _apply_in_place_handover(
     speed: str,
     permission: str,
     build: str,
+    computer_id: str,
+    cwd: str,
 ) -> Any:
     fields: dict[str, Any] = {
         "provider": provider,
@@ -155,6 +158,10 @@ async def _apply_in_place_handover(
         "build_mode": build,
         "vendor_session": "",
     }
+    if computer_id != source.computer_id:
+        fields["computer_id"] = computer_id
+    if cwd != source.cwd:
+        fields["cwd"] = cwd
     if provider != source.provider:
         fields["account_id"] = ""
         await svc.controls._clear_saved_native(source.session_id)
@@ -176,6 +183,7 @@ async def handover_session(
 ) -> dict[str, Any]:
     """Transfer conversation context in place or into a new thread on a target agent/model."""
     from dodaios.agent_chat import context_handover
+    from dodaios.agent_chat.thread_sessions import handover_placement
     from dodaios.agent_chat.thread_sessions import handover_session as make_handover
 
     svc = await _r._async_service(request)
@@ -207,12 +215,15 @@ async def handover_session(
     effort = normalize_effort(picked, body.effort) if body.effort is not None else ""
     speed = normalize_speed(body.speed)
     model = body.model.strip()
+    computer_id, base_cwd = await asyncio.to_thread(
+        handover_placement, source, source_runner, target_runner
+    )
 
     if body.mode == "new_thread":
         cwd = (
-            await _handover_worktree_cwd(source.cwd, source.title, body.name)
-            if body.worktree
-            else source.cwd
+            await _handover_worktree_cwd(base_cwd, source.title, body.name)
+            if body.worktree and not is_cloud_target(computer_id)
+            else base_cwd
         )
         target = await asyncio.to_thread(
             make_handover,
@@ -226,6 +237,7 @@ async def handover_session(
             build_mode=build,
             cwd=cwd,
             title=body.title.strip() or source.title,
+            computer_id=computer_id,
         )
     else:
         target = await _apply_in_place_handover(
@@ -237,6 +249,8 @@ async def handover_session(
             speed=speed,
             permission=permission,
             build=build,
+            computer_id=computer_id,
+            cwd=base_cwd,
         )
 
     turn_id = ""
