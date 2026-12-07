@@ -677,7 +677,7 @@
       "local_review": "El cambio espera tu revisión en la rama local {branch}.",
       "pull_opened": "Se abrió el pull request #{number}.",
       "pull_adopted": "El agente abrió el pull request #{number} por su cuenta; adoptado.",
-      "pull_held": "El pull request se mantiene como borrador y sin fusión automática, para que nada se fusione sin verlo.",
+      "pull_held": "Fusión automática desactivada en el pull request abierto, para que nada se fusione sin verlo.",
       "ci_failed": "Fallaron comprobaciones del pull request ({checks}); de vuelta al agente.",
       "merge_refused": "No fusionado: {reason}",
       "merged": "Fusionado tal como se construyó.",
