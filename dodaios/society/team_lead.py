@@ -691,12 +691,13 @@ class TeamLeads:
         if lang:
             return str(lang)
         try:
-            from dodaios.core.turn_language import resolve_output_language
+            from dodaios.core.turn_language import resolve_conversation_language
 
             cfg = self._rt.config()
             pinned = getattr(getattr(cfg, "brain", None), "reply_language", "auto")
-            return str(resolve_output_language(pinned, "", text) or "")
-        except Exception:  # noqa: BLE001 — without a language the lead answers in the goal's own
+            resolved = resolve_conversation_language(pinned, "", text)
+            return "" if resolved == "unknown" else str(resolved)
+        except Exception:  # broad-except: without a language the lead answers in the goal's own
             log.debug("society team lead: output language unresolved", exc_info=True)
             return ""
 

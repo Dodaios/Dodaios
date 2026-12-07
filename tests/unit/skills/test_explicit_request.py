@@ -188,3 +188,21 @@ def test_polite_modal_requests_still_resolve() -> None:
     )
     assert hit is not None
     assert hit[0].name == "plugin-gmail"
+
+
+def test_non_latin_skill_names_resolve() -> None:
+    registry = _FakeRegistry([
+        "Утренняя-Рутина",  # i18n-allow: non-Latin skill name test
+        "plugin-πρωινή-ρουτίνα",  # i18n-allow: non-Latin skill name test
+        "مراجعة-الصباح",  # i18n-allow: non-Latin skill name test
+        "朝のルーティン",  # i18n-allow: non-Latin skill name test
+    ])
+    for utterance, expected in (
+        ("use the Утренняя Рутина skill", "Утренняя-Рутина"),  # i18n-allow
+        ("run the πρωινή ρουτίνα skill", "plugin-πρωινή-ρουτίνα"),  # i18n-allow
+        ("run the مراجعة الصباح skill", "مراجعة-الصباح"),  # i18n-allow
+        ("use the 朝のルーティン skill", "朝のルーティン"),  # i18n-allow
+    ):
+        hit = resolve_explicit_skill_request(utterance, registry)
+        assert hit is not None, utterance
+        assert hit[0].name == expected

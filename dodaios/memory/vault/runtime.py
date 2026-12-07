@@ -66,11 +66,17 @@ def open_from_config(config: Any) -> MemoryVault | None:
     return vault
 
 
+def _bump_locked() -> None:
+    global _generation
+    _generation += 1
+    _cache.clear()
+
+
 def set_active(vault: MemoryVault | None) -> None:
     global _active
     with _lock:
         old, _active = _active, vault
-        changed()
+        _bump_locked()
     if old is not None and old is not vault:
         try:
             old.close()
@@ -84,9 +90,8 @@ def active() -> MemoryVault | None:
 
 def changed() -> None:
     """Drop the cached prompt block; called after every write."""
-    global _generation
-    _generation += 1
-    _cache.clear()
+    with _lock:
+        _bump_locked()
 
 
 def budget_chars(*, compact: bool = False) -> int:
@@ -102,21 +107,25 @@ def prompt_block(*, compact: bool = False, vault: MemoryVault | None = None) -> 
     the cache: the cache belongs to live turns.
     """
     replay = vault is not None or overlay.replaying()
-    vault = vault or _active
-    if vault is None:
-        return ""
-    if not replay:
-        cached = _cache.get(compact)
-        if cached is not None and cached[0] == _generation:
-            return cached[1]
+    with _lock:
+        target = vault or _active
+        if target is None:
+            return ""
+        gen = _generation
+        if not replay:
+            cached = _cache.get(compact)
+            if cached is not None and cached[0] == gen:
+                return cached[1]
     try:
-        body = vault.profile_block(max_chars=_budgets["compact" if compact else "full"])
+        body = target.profile_block(max_chars=_budgets["compact" if compact else "full"])
     except Exception:  # broad-except: a vault fault never breaks a prompt build
         log.warning("memory vault: could not build the prompt block", exc_info=True)
         return ""
     block = f"{_HEADER}\n{body}" if body else ""
     if not replay:
-        _cache[compact] = (_generation, block)
+        with _lock:
+            if _generation == gen and _active is target:
+                _cache[compact] = (gen, block)
     return block
 
 
@@ -462,7 +471,10 @@ def agent_block(*, max_chars: int = AGENT_BLOCK_MAX_CHARS) -> str:
     except Exception:  # broad-except: the agents work on without the user's preferences
         log.debug("memory vault: agent block unavailable", exc_info=True)
         return ""
-    memories.sort(key=lambda m: (not m.pinned, m.kind != "procedural", m.recorded_at))
+    memories.sort(
+        key=lambda m: (m.pinned, m.kind == "procedural", m.recorded_at),
+        reverse=True,
+    )
     header = (
         "## How the user wants things done\n"
         "From the user's own memory, read-only; follow it unless the task says otherwise."

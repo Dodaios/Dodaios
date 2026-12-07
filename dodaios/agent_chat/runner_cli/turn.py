@@ -605,6 +605,11 @@ async def _prepare_handover_prompt(
     return packet.apply(raw_prompt)
 
 
+def _recall_query(user_text: str, recall_text: str | None) -> str:
+    """Return the clean user message for vault recall in ``build_identity``."""
+    return user_text if recall_text is None else recall_text
+
+
 async def run_cli_turn(
     handle: TurnHandle,
     user_text: str,
@@ -613,6 +618,7 @@ async def run_cli_turn(
     identity: bool = False,
     bridge: Any | None = None,
     always_allowed: set[str] | None = None,
+    recall_text: str | None = None,
 ) -> str | None:
     """Run one CLI turn. Returns the vendor session id to persist (or None).
 
@@ -634,6 +640,9 @@ async def run_cli_turn(
     recovery = ToolRecovery()
     original_emit = handle.emit
     original_ask = handle.request_approval
+    # Capture the clean user query before lead framing, language notes, or
+    # coding-thread prompts are wrapped around ``user_text``.
+    identity_user_text = _recall_query(user_text, recall_text)
     # A lead turn is kept with what the CLI was handed and its first move,
     # for the replay benchmark (``dodaios.rsi.lead_turns``).
     lead_record = _rc._lead_record(handle, user_text) if identity else None
@@ -687,7 +696,7 @@ async def run_cli_turn(
         ident = await dodaios_harness.build_identity(
             session_id=session.session_id,
             turn_id=handle.turn_id,
-            user_text=user_text,
+            user_text=identity_user_text,
             history=handle.history,
             resume=resume,
             with_file=(runner in _CLAUDE_CODE_RUNNERS),
@@ -745,7 +754,7 @@ async def run_cli_turn(
                 ident = await dodaios_harness.build_identity(
                     session_id=session.session_id,
                     turn_id=handle.turn_id,
-                    user_text=user_text,
+                    user_text=identity_user_text,
                     history=handle.history,
                     resume=None,
                     with_file=(runner in _CLAUDE_CODE_RUNNERS),
