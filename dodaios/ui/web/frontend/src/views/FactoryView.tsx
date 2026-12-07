@@ -94,6 +94,7 @@ export function FactoryView() {
     onHud: (state: HudState) => setHud(state),
     onOpen: (sessionId: string) => setBench(sessionId),
     onTalk: (sessionId: string) => setHandheld({ open: true, tab: "orders", selected: sessionId }),
+    onAnswer: (sessionId: string) => setHandheld({ open: true, tab: "ask", selected: sessionId }),
     onHandheld: () => toggle.current(),
   }), []);
 
@@ -122,7 +123,10 @@ export function FactoryView() {
         </div>
       )}
       <Hud say={say} hud={supported ? hud : null} orders={orders} fixture={source.kind === "fixture"} offline={reading.failed}
-        asking={handheld.open ? null : asking} onHandheld={() => toggle.current()} onAnswer={(sessionId) => openHandheld("ask", sessionId)} onExit={exit} />
+        asking={handheld.open ? null : asking} onHandheld={() => toggle.current()} onAnswer={(sessionId) => openHandheld("ask", sessionId)} onExit={exit}
+        onCameraMode={(mode) => engine.current?.setCameraMode(mode)}
+        onFocusWorkshop={(id) => engine.current?.focusWorkshop(id)}
+        onToggleSound={() => engine.current?.setSoundEnabled(!engine.current.isSoundEnabled())} />
       {handheld.open && (
         <Handheld say={say} orders={orders} source={source} tab={handheld.tab} onTab={(tab) => setHandheld((known) => ({ ...known, tab }))}
           selected={handheld.selected} onSelect={(selected) => setHandheld((known) => ({ ...known, selected }))}

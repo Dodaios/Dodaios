@@ -10870,6 +10870,7 @@
     "in_worktree": "在 worktree {worktree} 中工作",
     "started_by_lead": "由 {name} 启动",
     "started_by_agent": "由 Dodaios 智能体启动",
+    "runs_in_cloud": "在服务商的云端运行",
     "pr_state_open": "打开",
     "pr_state_draft": "草稿",
     "pr_state_queued": "在合并队列中",
