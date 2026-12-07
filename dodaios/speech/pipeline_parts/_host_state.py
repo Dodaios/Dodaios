@@ -156,6 +156,7 @@ class SpeechPipelineHostState:
     _require_hey_prefix: bool
     _runtime_loop: asyncio.AbstractEventLoop | None
     _self_echo_guard: SelfEchoGuard
+    _session_browser_audio: bool | None
     _spawn_watchdog_delay_s: float
     _spawn_watchdog_tasks: list[asyncio.Task[Any]]
     _speak_playback_ceiling_s: float

@@ -1475,4 +1475,79 @@ describe("realtime audio client", () => {
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledWith("ended");
   });
+
+  it("settles host-only ICE gathering quickly after the first candidate instead of stalling", async () => {
+    vi.useFakeTimers();
+    try {
+      class GatheringPeer extends FakePeerConnection {
+        iceGatheringState: RTCIceGatheringState = "gathering";
+      }
+      vi.stubGlobal("RTCPeerConnection", GatheringPeer);
+      const transport = new RealtimeWebRtcTransport();
+      const offerPromise = transport.createOffer();
+      // Let createOffer() and setLocalDescription() settle so waitForIceGathering binds listeners.
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+      const peer = FakePeerConnection.instances[0];
+      let resolved = false;
+      void offerPromise.then(() => {
+        resolved = true;
+      });
+      const candidateEvent = new Event("icecandidate") as Event & { candidate: unknown };
+      candidateEvent.candidate = { candidate: "candidate:1 1 udp 2122260223 192.168.1.2 50000 typ host" };
+      peer.events.dispatchEvent(candidateEvent);
+      await vi.advanceTimersByTimeAsync(39);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(offerPromise).resolves.toBe("offer-sdp");
+      transport.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("completes ICE gathering immediately on null end-of-candidates", async () => {
+    vi.useFakeTimers();
+    try {
+      class GatheringPeer extends FakePeerConnection {
+        iceGatheringState: RTCIceGatheringState = "gathering";
+      }
+      vi.stubGlobal("RTCPeerConnection", GatheringPeer);
+      const transport = new RealtimeWebRtcTransport();
+      const offerPromise = transport.createOffer();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+      const peer = FakePeerConnection.instances[0];
+      const doneEvent = new Event("icecandidate") as Event & { candidate: null };
+      doneEvent.candidate = null;
+      peer.events.dispatchEvent(doneEvent);
+      await expect(offerPromise).resolves.toBe("offer-sdp");
+      transport.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("caps stalled host-only ICE gathering at 250 ms", async () => {
+    vi.useFakeTimers();
+    try {
+      class GatheringPeer extends FakePeerConnection {
+        iceGatheringState: RTCIceGatheringState = "gathering";
+      }
+      vi.stubGlobal("RTCPeerConnection", GatheringPeer);
+      const transport = new RealtimeWebRtcTransport();
+      const offerPromise = transport.createOffer();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+      let resolved = false;
+      void offerPromise.then(() => {
+        resolved = true;
+      });
+      await vi.advanceTimersByTimeAsync(249);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(offerPromise).resolves.toBe("offer-sdp");
+      transport.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
+
