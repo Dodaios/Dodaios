@@ -744,15 +744,22 @@ least 1920 CSS pixels wide and at 100 % below that (`defaultAppZoomLevel` in
 `lib/appZoom.ts`). The start level is settled once per profile and stored; a
 level the person picked earlier is kept. The reset chord returns to that
 start level, not to 100 %. The level goes to the WebView engine,
-never to CSS `zoom`, so `100vh` layouts reflow instead of overflowing:
-Windows sets WebView2 `ZoomFactor` on the UI thread, macOS 11+ sets
-WKWebView `pageZoom` on the main thread, Linux sets WebKitGTK
+never to CSS `zoom`, so `100vh` layouts reflow instead of overflowing. The
+Electron shell zooms the asking window over its preload bridge
+(`setZoomFactor`, no backend round trip). The pywebview shell goes through
+`/api/window/zoom`: Windows sets WebView2 `ZoomFactor` on the UI thread,
+macOS 11+ sets WKWebView `pageZoom` on the main thread, Linux sets WebKitGTK
 `zoom_level` on the GLib loop (`dodaios/ui/window_zoom.py`). The Qt backend,
 macOS 10.x, a browser tab and a headless server answer `ok: false`; the page
-then leaves the keys alone (a browser keeps its own zoom). `+` and `-` are
+then leaves the keys alone (a browser keeps its own zoom). Only that answer
+turns app zoom off; a request that merely failed is tried again. The page is
+the only thing that zooms: the Electron shell's menu is Electron's default
+menu without its zoom entries (`electron_shell/app_menu.js`), which zoomed
+off the ladder whenever the page left the keys alone. `+` and `-` are
 matched by the character typed, so German and US layouts both work
-(`lib/appZoom.ts`). Windows verified live on the Dev instance; macOS and
-Linux branches are unit-tested with fakes only. Tests:
+(`lib/appZoom.ts`); `=` typed with no key position (a mouse utility's
+button) and the `ZoomIn` / `ZoomOut` keys of devices with zoom buttons count
+too. Windows verified live on the Dev instance. Tests:
 `tests/unit/ui/test_window_zoom.py`, `src/lib/appZoom.test.ts`,
 `src/hooks/useAppZoom.test.tsx`.
 
@@ -765,8 +772,25 @@ its middle-click auto-scroll; on Linux it is left alone, because it pastes.
 The engine's own Ctrl + wheel zoom is cancelled everywhere, because it would
 skip the ladder, the size bubble and the stored level. Surfaces that zoom
 their own content on Ctrl + wheel (whiteboard, run graph, team canvas, clip
-timeline) carry `data-own-wheel-zoom` and keep both gestures. Tests:
-`src/lib/appZoomWheel.test.ts`; checked on Windows in a WebView2 window.
+timeline) carry `data-own-wheel-zoom` and keep both gestures. The wheel
+steps once per notch, counted like Chrome in `wheelDeltaY` (120 per notch):
+pixels alone made Windows set to one line per notch need two notches and a
+high-resolution wheel step twice per notch. A touchpad pinch reports no
+notches and is measured in pixels. A held press ends when an event shows the
+button up; WebKit reports no buttons on wheel events, so there only a move,
+a release, a key or another button ends it. Tests:
+`src/lib/appZoomWheel.test.ts`.
+
+Real input on all three systems: the workflow `app-zoom-input.yml` runs
+`scripts/ci/app_zoom_input/run.mjs` on Linux (Xvfb), Windows and macOS. It
+starts the real Electron shell with the app's own `useAppZoom`, sends every
+gesture through the OS like a physical device (XTest, user32, Quartz) and
+checks the level the app chose and the zoom the engine drew: the keys,
+Ctrl + wheel, the held and the clicked wheel, plain scrolling, and nothing
+zooming while app zoom is off. Its job summary lists the raw events each
+engine reported. Run it locally with `xvfb-run node
+scripts/ci/app_zoom_input/run.mjs` after `npm ci` in the frontend and in
+`dodaios/ui/electron_shell`.
 
 ## Window caption (2026-09-21, T2)
 
