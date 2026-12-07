@@ -734,10 +734,11 @@ class OpenAISubscriptionLiveProvider:
         from websockets.asyncio.client import connect
 
         from ._live_transport import (
+            _is_real_ws_connect,
             preparing_http_client,
+            preparing_tcp_socket,
             preparing_websocket_options,
             startup_http_trace,
-            startup_websocket_options,
         )
 
         offer = str(cfg.offer_sdp or "")
@@ -757,95 +758,128 @@ class OpenAISubscriptionLiveProvider:
         credentials_ready = False
         started_at = time.monotonic()
         mark = getattr(cfg, "on_startup_phase", None) or (lambda _phase: None)
-        try:
-            # Local TLS/client construction and selected-account loading are
-            # independent. Neither operation can allocate a remote voice call.
-            async with (
-                preparing_http_client(
-                    self._http_client_factory, timeout=25, follow_redirects=False,
-                ) as preparation,
-                preparing_websocket_options() as tls_preparation,
-            ):
-                headers = {**await self._headers(), **request_headers}
-                credentials_ready = True
-                mark("credentials_ready")
-                client = await asyncio.shield(preparation)
-                mark("http_client_ready")
-                for attempt in range(2):
-                    async with client.stream(
-                        "POST",
-                        CALL_URL,
-                        headers=headers,
-                        json={"sdp": offer, "session": session},
-                        extensions={"trace": startup_http_trace(mark)},
-                    ) as response:
-                        if response.status_code == 401 and attempt == 0:
-                            # Rejected auth allocated no call. Refresh once;
-                            # never switch the billing source.
-                            headers = {**await self._headers(force_refresh=True), **request_headers}
-                            continue
-                        if response.status_code == 404:
-                            # The call route does not exist for this account: no
-                            # retry reaches it, and "temporarily unavailable"
-                            # sends the user waiting for nothing. Live
-                            # 2026-10-13: an account whose paid plan had ended.
-                            raise SubscriptionLiveError("voice_not_offered", plan=self._plan)
-                        if response.status_code >= 300:
-                            raise SubscriptionLiveError(_error_code(response.status_code))
-                        allocated = True
-                        call_id = _call_id(response.headers)
-                        content = bytearray()
-                        async for chunk in response.aiter_bytes():
-                            content.extend(chunk)
-                            if len(content) > _MAX_SDP_BYTES:
+        sideband_host = urlsplit(SIDEBAND_BASE).hostname or "api.openai.com"
+        async with preparing_tcp_socket(
+            sideband_host, 443, enabled=_is_real_ws_connect(connector),
+        ) as tcp_prep:
+            try:
+                # Local TLS/client construction and selected-account loading are
+                # independent. Neither operation can allocate a remote voice call.
+                async with (
+                    preparing_http_client(
+                        self._http_client_factory, timeout=25, follow_redirects=False,
+                    ) as preparation,
+                    preparing_websocket_options() as tls_preparation,
+                ):
+                    headers = {**await self._headers(), **request_headers}
+                    credentials_ready = True
+                    mark("credentials_ready")
+                    client = await asyncio.shield(preparation)
+                    mark("http_client_ready")
+                    for attempt in range(2):
+                        async with client.stream(
+                            "POST",
+                            CALL_URL,
+                            headers=headers,
+                            json={"sdp": offer, "session": session},
+                            extensions={"trace": startup_http_trace(mark)},
+                        ) as response:
+                            if response.status_code == 401 and attempt == 0:
+                                # Rejected auth allocated no call. Refresh once;
+                                # never switch the billing source.
+                                headers = {
+                                    **await self._headers(force_refresh=True),
+                                    **request_headers,
+                                }
+                                continue
+                            if response.status_code == 404:
+                                # The call route does not exist for this account: no
+                                # retry reaches it, and "temporarily unavailable"
+                                # sends the user waiting for nothing. Live
+                                # 2026-10-13: an account whose paid plan had ended.
+                                raise SubscriptionLiveError("voice_not_offered", plan=self._plan)
+                            if response.status_code >= 300:
+                                raise SubscriptionLiveError(_error_code(response.status_code))
+                            allocated = True
+                            call_id = _call_id(response.headers)
+                            content = bytearray()
+                            async for chunk in response.aiter_bytes():
+                                content.extend(chunk)
+                                if len(content) > _MAX_SDP_BYTES:
+                                    raise SubscriptionLiveError("invalid_response")
+                            answer = content.decode("utf-8")
+                            if not _audio_only_sdp(answer):
                                 raise SubscriptionLiveError("invalid_response")
-                        answer = content.decode("utf-8")
-                        if not _audio_only_sdp(answer):
-                            raise SubscriptionLiveError("invalid_response")
-                        mark("session_response")
-                        break
-                on_transport_ready = getattr(cfg, "on_transport_ready", None)
-                if on_transport_ready is not None:
-                    # ICE/DTLS can also overlap a cold local trust-store load.
-                    # The host withholds input until media AND control are ready.
-                    await on_transport_ready(answer)
-                options = await tls_preparation
-                mark("control_tls_ready")
-        except asyncio.CancelledError:
-            if allocated:
-                await self._retire_allocation(call_id, headers, connector)
-            raise
-        except SubscriptionLiveError as error:
-            if allocated:
-                await self._retire_allocation(call_id, headers, connector)
-                error.allocation_unconfirmed = True
-            raise
-        except Exception as error:
-            if not credentials_ready:
-                # Preserve the auth layer's actionable, sanitized errors just
-                # as before preparation was overlapped with credential work.
+                            mark("session_response")
+                            break
+                    on_transport_ready = getattr(cfg, "on_transport_ready", None)
+                    if on_transport_ready is not None:
+                        # ICE/DTLS can also overlap a cold local trust-store load.
+                        # The host withholds input until media AND control are ready.
+                        await on_transport_ready(answer)
+                    options = await tls_preparation
+                    mark("control_tls_ready")
+            except asyncio.CancelledError:
+                if allocated:
+                    await self._retire_allocation(call_id, headers, connector)
                 raise
-            if allocated:
-                await self._retire_allocation(call_id, headers, connector)
-            # A request that never got an answer is the network's fault, not
-            # the service's: "temporarily unavailable" sends the person
-            # waiting when a proxy or firewall has to change. Only the class
-            # of the failure is read; its text never leaves this scope.
-            raise SubscriptionLiveError(
-                "network_unreachable"
-                if not allocated and _is_network_failure(error)
-                else "provider_error",
-                allocation_unconfirmed=allocated,
-            ) from None
-        log.info(
-            "Subscription Live call created in %.0f ms.", (time.monotonic() - started_at) * 1000
-        )
+            except SubscriptionLiveError as error:
+                if allocated:
+                    await self._retire_allocation(call_id, headers, connector)
+                    error.allocation_unconfirmed = True
+                raise
+            except Exception as error:
+                if not credentials_ready:
+                    # Preserve the auth layer's actionable, sanitized errors just
+                    # as before preparation was overlapped with credential work.
+                    raise
+                if allocated:
+                    await self._retire_allocation(call_id, headers, connector)
+                # A request that never got an answer is the network's fault, not
+                # the service's: "temporarily unavailable" sends the person
+                # waiting when a proxy or firewall has to change. Only the class
+                # of the failure is read; its text never leaves this scope.
+                raise SubscriptionLiveError(
+                    "network_unreachable"
+                    if not allocated and _is_network_failure(error)
+                    else "provider_error",
+                    allocation_unconfirmed=allocated,
+                ) from None
+            log.info(
+                "Subscription Live call created in %.0f ms.", (time.monotonic() - started_at) * 1000
+            )
+            return await self._attach_sideband(
+                connector=connector,
+                call_id=call_id,
+                answer=answer,
+                headers=headers,
+                request_headers=request_headers,
+                options=options,
+                tcp_prep=tcp_prep,
+                mark=mark,
+            )
+
+    async def _attach_sideband(
+        self,
+        *,
+        connector: Any,
+        call_id: str,
+        answer: str,
+        headers: dict[str, str],
+        request_headers: dict[str, str],
+        options: dict[str, Any],
+        tcp_prep: Any,
+        mark: Any,
+    ) -> OpenAISubscriptionLiveConnection:
+        from ._live_transport import startup_websocket_options, websocket_connect_kwargs
+
         # Only a transient call-indexing 404 may retry the SAME sideband. Every
         # retry pays the host's shared connection permit and includes jitter.
         for attempt in range(3):
             try:
                 attach_started_at = time.monotonic()
                 mark("control_connect_started")
+                pre_sock = await tcp_prep.take(wait_s=0.15) if attempt == 0 else None
                 socket = await connector(
                     SIDEBAND_BASE + call_id,
                     additional_headers=headers,
@@ -854,6 +888,7 @@ class OpenAISubscriptionLiveProvider:
                     max_size=_MAX_FRAME_BYTES,
                     max_queue=32,
                     **options,
+                    **websocket_connect_kwargs(connector, sock=pre_sock),
                     **startup_websocket_options(mark),
                 )
                 log.info(
@@ -869,7 +904,7 @@ class OpenAISubscriptionLiveProvider:
             except asyncio.CancelledError:
                 await self._retire_allocation(call_id, headers, connector)
                 raise
-            except Exception as error:
+            except Exception as error:  # broad-except: classify WS failure & retire allocation
                 status = getattr(getattr(error, "response", None), "status_code", None)
                 if status == 404 and attempt < 2 and self._connection_permit is not None:
                     try:
@@ -883,7 +918,9 @@ class OpenAISubscriptionLiveProvider:
                 # the same control channel for cleanup, never another call.
                 await self._retire_allocation(call_id, headers, connector)
                 raise SubscriptionLiveError(
-                    _error_code(status) if status in {401, 403, 429} else "control_unavailable",
+                    _error_code(status)
+                    if status in {401, 403, 429}
+                    else "control_unavailable",
                     allocation_unconfirmed=True,
                 ) from None
         raise SubscriptionLiveError("control_unavailable")

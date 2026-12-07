@@ -150,8 +150,39 @@ async def voice_state(request: Request) -> dict[str, Any]:
     }
 
 
+class VoiceCallBody(BaseModel):
+    """Optional chat binding carried on ``POST /api/voice/call`` to avoid a serial PUT."""
+
+    model_config = ConfigDict(extra="ignore")
+    bind: bool = False
+    session_id: str | None = Field(default=None, max_length=128)
+    voice_session_id: str | None = Field(default=None, max_length=128)
+
+
+def _bind_voice_chat_inline(request: Request, body: VoiceCallBody) -> None:
+    """Mirror ``PUT /api/agent-chat/voice-chat`` in-process before arming the call."""
+    try:
+        from dodaios.ui.web import agent_chat_routes as _r
+
+        svc = _r._service(request)
+        voice_session = None if body.session_id else (body.voice_session_id or "").strip() or None
+        history = None
+        if voice_session is not None:
+            history = _r._archived_voice_history(request, voice_session)
+            if history is None:
+                return
+        svc.bind_voice_chat(
+            body.session_id or None, voice_session=voice_session, voice_history=history
+        )
+    except Exception as exc:  # broad-except: call still starts even if inline binding fails
+        log.debug("Inline voice-chat binding skipped (%s)", type(exc).__name__)
+
+
 @router.post("/call")
-async def voice_call(request: Request) -> dict[str, Any]:
+async def voice_call(
+    request: Request,
+    body: VoiceCallBody | None = None,
+) -> dict[str, Any]:
     """Start a voice conversation — functionally the wake word, by click.
 
     ``armed`` is ``False`` when the pipeline refused — that is an answer, not
@@ -159,6 +190,8 @@ async def voice_call(request: Request) -> dict[str, Any]:
     ``dodaios.speech.start_refusal``, so the control can say what actually
     stopped the start. ``reason`` is ``""`` when the call was armed.
     """
+    import asyncio
+
     from dodaios.core.google_access import subscription_selected
     from dodaios.ui.web.surface_security import is_loopback_request
 
@@ -167,6 +200,8 @@ async def voice_call(request: Request) -> dict[str, Any]:
     pipeline = _pipeline()
     if pipeline is None or not hasattr(pipeline, "start_voice_session"):
         raise HTTPException(status_code=503, detail="voice-pipeline-unavailable")
+    if body is not None and body.bind:
+        await asyncio.to_thread(_bind_voice_chat_inline, request, body)
     reason = str(pipeline.start_voice_session() or "")
     return {"armed": not reason, "reason": reason}
 
@@ -278,6 +313,12 @@ def set_gemini_voice_options(body: GeminiCallOptions, request: Request) -> dict[
         google.live_speed = chosen.speed
         google.live_thinking_model = chosen.thinking_model
         google.live_instructions = chosen.instructions
+    try:
+        from dodaios.speech.google_call_standby import standby
+
+        standby.nudge(immediate=True)
+    except Exception as exc:  # broad-except: standby refresh is best-effort
+        log.debug("Google standby refresh after options save skipped (%s)", type(exc).__name__)
     return _gemini_options(_config(request))
 
 
