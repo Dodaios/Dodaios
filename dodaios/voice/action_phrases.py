@@ -14,11 +14,13 @@ turn is byte-identical to the old behavior.
 """
 from __future__ import annotations
 
+import logging
 import re
 
 from dodaios.core.turn_language import resolve_turn_language
 from dodaios.i18n import catalog as i18n_catalog
 
+log = logging.getLogger(__name__)
 _DEFAULT = "en"
 _SUPPORTED = ("de", "en", "es", "pt")
 
@@ -81,6 +83,7 @@ def resolve_ambient_language() -> str:
 
         pin = str(getattr(load_config().brain, "reply_language", "") or "")
     except Exception:  # noqa: BLE001 — config trouble must not silence a report
+        log.debug("action_phrases: reply_language config unavailable", exc_info=True)
         pin = ""
     return resolve_output_language(pin, "", "", default=DEFAULT_LOCALE)
 

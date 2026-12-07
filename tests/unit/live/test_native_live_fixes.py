@@ -747,8 +747,9 @@ async def test_turn_language_reaches_the_provider_before_the_response(tmp_path, 
         await _settle(session)
         assert session._language == "de"
         if connection.creates_responses_automatically:
-            # Gemini answers on its own; no extra steering turn is injected.
-            assert connection.names() == []
+            # Auto-response providers still receive per-turn context/language
+            # updates without triggering a second response.
+            assert connection.calls == [("update_session", {"language": "de"})]
         else:
             assert connection.calls == [
                 ("update_session", {"language": "de"}),

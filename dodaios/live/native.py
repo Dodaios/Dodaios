@@ -18,7 +18,9 @@ from dodaios.core.brief_wishes import wishes_rule
 from dodaios.core.paths import user_data_dir
 from dodaios.core.runtime_refs import get_supervisor_tool_gateway
 from dodaios.core.tool_budget import VOICE_TOOL_BUDGET_S
+from dodaios.core.turn_language import normalize_language_tag
 from dodaios.cu.direct import COMPUTER_CONTROL_RULES
+from dodaios.i18n.locales import is_known_language
 from dodaios.live.announcements import report_for_call
 from dodaios.live.coordination import (
     NAMED_TOOLS,
@@ -40,6 +42,7 @@ from dodaios.realtime.audio import StreamingPcm16Resampler
 from dodaios.realtime.protocol import RealtimeSessionConfig, RealtimeUnavailableError
 
 log = logging.getLogger(__name__)
+_NATIVE_HISTORY_MAX_MESSAGES = 40
 
 # How long a provider's readiness probe may take before the call is refused
 # (release SLO: an honest refusal within one second, spoken and visible).
@@ -206,6 +209,27 @@ def _log_late_probe(task: asyncio.Future) -> None:
         log.info("Native voice readiness probe answered late: %s", task.result())
 
 
+def _resolve_input_language(config: Any) -> str:
+    """Resolve ``[stt].language`` to a bare known language tag, or ``"auto"``."""
+    raw = getattr(getattr(config, "stt", None), "language", "unknown")
+    normalized = normalize_language_tag(raw)
+    return normalized if is_known_language(normalized) else "auto"
+
+
+def _decode_data_url(url: str) -> tuple[bytes, str]:
+    """Decode a ``data:<mime>;base64,<payload>`` URI into raw bytes and MIME type."""
+    if not url.startswith("data:") or ";base64," not in url:
+        raise ValueError("Unsupported image attachment payload.")
+    header, encoded = url[len("data:"):].split(";base64,", 1)
+    mime = header.split(";", 1)[0].strip()
+    if not mime:
+        raise ValueError("Image attachment is missing its MIME type.")
+    try:
+        return base64.b64decode(encoded, validate=True), mime
+    except (ValueError, TypeError) as exc:
+        raise ValueError("Image attachment contains invalid base64 data.") from exc
+
+
 class NativeLiveVoiceSession(LiveVoiceSession):
     """Reuse native turn mechanics, without the legacy heuristic delegate loop."""
 
@@ -214,6 +238,119 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         self._native_turn_complete = True
         self._native_config: RealtimeSessionConfig | None = None
         self._sent_memory = ""
+        self._sent_language = ""
+        self._composer_text_buffer: list[str] | None = None
+        self._compact_instructions = bool(
+            getattr(self._provider, "prefers_compact_instructions", False)
+        )
+        self._input_language = _resolve_input_language(self._config)
+        self._native_history: list[dict[str, str]] = []
+        self._native_assistant_parts: list[str] = []
+
+    @property
+    def composer_available(self) -> bool:
+        return callable(getattr(self._connection, "send_text", None))
+
+    async def _submit_composer_locked(
+        self,
+        *,
+        request_id: str,
+        text: str,
+        attachments: list[tuple[str, list[dict], str]],
+        chips: tuple[dict, ...],
+    ) -> None:
+        self._composer_text_buffer = []
+        try:
+            await super()._submit_composer_locked(
+                request_id=request_id, text=text, attachments=attachments, chips=chips,
+            )
+        finally:
+            self._composer_text_buffer = None
+
+    async def _attach_composer_content(self, content: list[dict]) -> None:
+        """Deliver composer text and images over the ``RealtimeSession`` protocol."""
+        connection = self._connection
+        if connection is None:
+            raise RuntimeError("The voice connection is not ready; your input is retained.")
+        send_text = getattr(connection, "send_text", None)
+        send_image = getattr(connection, "send_image", None)
+        texts: list[str] = []
+        images: list[tuple[bytes, str]] = []
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("type")
+            if kind == "input_text":
+                piece = str(item.get("text") or "").strip()
+                if piece:
+                    texts.append(piece)
+            elif kind == "input_image":
+                if not callable(send_image):
+                    raise RuntimeError("This voice engine cannot receive image attachments.")
+                images.append(_decode_data_url(str(item.get("image_url") or "")))
+        if texts and self._composer_text_buffer is None and not callable(send_text):
+            raise RuntimeError("This voice engine cannot receive text attachments.")
+        if images and callable(send_image):
+            for image_bytes, mime in images:
+                await send_image(image_bytes, mime)
+        if texts:
+            combined = "\n\n".join(texts)
+            if self._composer_text_buffer is not None:
+                self._composer_text_buffer.append(combined)
+            elif callable(send_text):
+                await send_text(combined)
+
+    def _build_native_instructions(
+        self, *, language: str, memory: str = "", reconnected: bool = False,
+    ) -> str:
+        assert self._tools is not None
+        compact = self._compact_instructions
+        language_rule = spoken_language_rule(language)
+        base = (
+            (_identity(self._config, include_memory=False, compact=compact) or name_directive(""))
+            + "\n\n"
+            + PRODUCT_BRIEF
+            + " "
+            + language_rule
+            + conversation_rules("your tools")
+            + "Use your tools directly "
+            "for actions, private information and current facts. Use discover_tools and "
+            "call_tool for any tool not declared directly. "
+            + (
+                # Only when Computer Use is on: the tool is then in the catalog.
+                COMPUTER_CONTROL_RULES
+                if any(d.name == "computer" for d in self._tools.catalog())
+                else ""
+            )
+            + " When the user asks for an appshot, call take_appshot. "
+            "Request confirmation for pending approvals. Use confirm_action only after "
+            "explicit approval. A started job is not complete. Never invent tool results. "
+            "Several orders can run at once: a function answered as pending with a "
+            "task_id keeps running in the background and its result is handed to you "
+            "later. Say that it is running, take the next request, never call it again; "
+            "use task_status when the user asks how far a task is or wants one stopped. "
+            "Use workspace-orchestrate for coding agents. To assign work to an "
+            "existing agent, resolve, then send to the returned stable IDs. "
+            "For a NEW coding agent call workspace-orchestrate create (cli, count, "
+            "prompt) in the named or visible workspace or project; never spawn_worker. "
+            "It opens as a chat thread; pass mode grid only when the user asked for a "
+            "terminal, a pane or the grid. "
+            "'Agent' alone means a coding agent unless the user clearly means a team "
+            "agent. "
+            "Explicit references override the visible workspace; ask on ambiguity. "
+            "Do not switch the UI to address another workspace. Reuse request_id on "
+            "retries and never replay uncertain delivery. "
+            + WORKSPACE_INSPECTION_RULE
+            + WORK_STATUS_RULE
+            + ON_SCREEN_RULE
+            + TEAM_TALK_RULE
+            + AGENT_BRIEF_RULE
+            + wishes_rule()
+            + ("\n\n" + self._call_brief if self._call_brief else "")
+        )
+        if reconnected:
+            base += " Connection restored. Wait for the user before starting another task."
+        return base + memory
 
     async def _start(self, message: dict) -> None:
         self._adopt_desktop_session()
@@ -239,56 +376,24 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             # was handed another provider's model id. Empty = adapter default.
             model = getattr(settings, "model", "") or ""
             self._active_model = model
-            language_rule = spoken_language_rule(self._conversation_language)
+            seed_history = tuple(
+                {"role": item["role"], "text": item["delta"]} for item in self._initial_seed
+            )
+            self._native_history = [
+                {"role": str(item["role"]), "text": str(item["text"]).strip()}
+                for item in seed_history
+                if item.get("role") in {"user", "assistant"} and str(item.get("text") or "").strip()
+            ][-_NATIVE_HISTORY_MAX_MESSAGES:]
+            base_instructions = self._build_native_instructions(
+                language=self._conversation_language
+            )
             cfg = RealtimeSessionConfig(
                 model=model,
                 language=self._language,
+                input_language=self._input_language,
                 voice=getattr(settings, "voice", "") or "",
-                instructions=(
-                    (_identity(self._config, include_memory=False) or name_directive(""))
-                    + "\n\n"
-                    + PRODUCT_BRIEF
-                    + " "
-                    + language_rule
-                    + conversation_rules("your tools")
-                    + "Use your tools directly "
-                    "for actions, private information and current facts. Use discover_tools and "
-                    "call_tool for any tool not declared directly. "
-                    + (
-                        # Only when Computer Use is on: the tool is then in the catalog.
-                        COMPUTER_CONTROL_RULES
-                        if any(d.name == "computer" for d in self._tools.catalog())
-                        else ""
-                    )
-                    + " When the user asks for an appshot, call take_appshot. "
-                    "Request confirmation for pending approvals. Use confirm_action only after "
-                    "explicit approval. A started job is not complete. Never invent tool results. "
-                    "Several orders can run at once: a function answered as pending with a "
-                    "task_id keeps running in the background and its result is handed to you "
-                    "later. Say that it is running, take the next request, never call it again; "
-                    "use task_status when the user asks how far a task is or wants one stopped. "
-                    "Use workspace-orchestrate for coding agents. To assign work to an "
-                    "existing agent, resolve, then send to the returned stable IDs. "
-                    "For a NEW coding agent call workspace-orchestrate create (cli, count, "
-                    "prompt) in the named or visible workspace or project; never spawn_worker. "
-                    "It opens as a chat thread; pass mode grid only when the user asked for a "
-                    "terminal, a pane or the grid. "
-                    "'Agent' alone means a coding agent unless the user clearly means a team "
-                    "agent. "
-                    "Explicit references override the visible workspace; ask on ambiguity. "
-                    "Do not switch the UI to address another workspace. Reuse request_id on "
-                    "retries and never replay uncertain delivery. "
-                    + WORKSPACE_INSPECTION_RULE
-                    + WORK_STATUS_RULE
-                    + ON_SCREEN_RULE
-                    + TEAM_TALK_RULE
-                    + AGENT_BRIEF_RULE
-                    + wishes_rule()
-                    + ("\n\n" + self._call_brief if self._call_brief else "")
-                ),
-                history=tuple(
-                    {"role": item["role"], "text": item["delta"]} for item in self._initial_seed
-                ),
+                instructions=base_instructions,
+                history=seed_history,
                 tools=self._tool_declarations(),
             )
             self._native_config = cfg
@@ -296,10 +401,12 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             from dodaios.live.recovery import connection_permit
 
             await connection_permit()
-            self._sent_memory = _memory()
+            self._sent_memory = _memory(compact=self._compact_instructions)
+            self._sent_language = self._conversation_language
             self._connection = await self._provider.open_session(
                 replace(cfg, instructions=cfg.instructions + self._sent_memory)
             )
+            self._push_history_snapshot()
             self._active_model = getattr(self._connection, "model", "") or model
             from dodaios.core.events import (
                 VoiceSessionStarted,
@@ -485,20 +592,68 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 )
             )
 
+    def _flush_assistant_history(self) -> None:
+        if not self._native_assistant_parts:
+            return
+        combined = "".join(self._native_assistant_parts).strip()
+        self._native_assistant_parts.clear()
+        if combined:
+            self._record_native_history("assistant", combined)
+
+    def _record_native_history(self, role: str, text: str) -> None:
+        cleaned = str(text or "").strip()
+        if not cleaned or role not in {"user", "assistant"}:
+            return
+        self._native_history.append({"role": role, "text": cleaned})
+        if len(self._native_history) > _NATIVE_HISTORY_MAX_MESSAGES:
+            self._native_history = self._native_history[-_NATIVE_HISTORY_MAX_MESSAGES:]
+        self._push_history_snapshot()
+
+    def _push_history_snapshot(
+        self, history: tuple[dict[str, str], ...] | None = None,
+    ) -> None:
+        set_snapshot = getattr(self._connection, "set_history_snapshot", None)
+        if not callable(set_snapshot):
+            return
+        snapshot = history if history is not None else tuple(self._native_history)
+        try:
+            set_snapshot(snapshot)
+        except (TypeError, ValueError, RuntimeError):
+            log.debug("Native voice history snapshot update failed", exc_info=True)
+
     async def _open_replacement(self, history: list[dict]) -> None:
         assert self._native_config is not None
         native_history = tuple(
             {"role": item["role"], "text": item["content"][0]["text"]} for item in history
         )
-        self._sent_memory = _memory()
+        self._sent_memory = _memory(compact=self._compact_instructions)
+        self._sent_language = self._conversation_language
+        base_instructions = self._build_native_instructions(
+            language=self._conversation_language
+        )
+        self._native_config = replace(
+            self._native_config,
+            language=self._language,
+            input_language=self._input_language,
+            instructions=base_instructions,
+        )
         cfg = replace(
             self._native_config,
             history=native_history,
-            instructions=self._native_config.instructions
-            + " Connection restored. Wait for the user before starting another task."
-            + self._sent_memory,
+            instructions=self._build_native_instructions(
+                language=self._conversation_language,
+                memory=self._sent_memory,
+                reconnected=True,
+            ),
         )
         self._connection = await self._provider.open_session(cfg)
+        self._native_history = [
+            {"role": str(item["role"]), "text": str(item["text"]).strip()}
+            for item in native_history
+            if item.get("role") in {"user", "assistant"} and str(item.get("text") or "").strip()
+        ][-_NATIVE_HISTORY_MAX_MESSAGES:]
+        self._native_assistant_parts.clear()
+        self._push_history_snapshot(native_history)
         self._active_model = getattr(self._connection, "model", "") or cfg.model
         await self._send_json(
             {
@@ -515,32 +670,42 @@ class NativeLiveVoiceSession(LiveVoiceSession):
 
         await self._publish_native_ready()
 
-    async def _request_native_response(self, language: str, text: str, revision: int) -> None:
-        # The turn's language is decided once (``turn_language``); a provider
-        # that can take it per session hears it before it answers.
-        connection = self._connection
+    async def _sync_native_context(
+        self, language: str, text: str, revision: int, *, connection: Any,
+    ) -> bool:
+        """Refresh per-turn vault recall, notebooks, and resolved language before answering."""
         tools = self._tools
-        if tools is None:
-            return
 
         def current() -> bool:
-            return (
-                not self._closing and connection is self._connection and tools.revision == revision
-            )
+            if self._closing or connection is not self._connection:
+                return False
+            return tools is None or tools.revision == revision
 
         update = getattr(connection, "update_session", None)
-        if language and callable(update):
+        if callable(update):
             try:
-                recalled = await recall_memory(text)
+                recalled = await recall_memory(text, compact=self._compact_instructions)
                 if not current():
-                    return
-                memory = _memory() + ("\n\n" + recalled if recalled else "")
-                if self._native_config is not None and memory != self._sent_memory:
-                    await update(
-                        language=language, instructions=self._native_config.instructions + memory,
+                    return False
+                memory = _memory(compact=self._compact_instructions) + (
+                    "\n\n" + recalled if recalled else ""
+                )
+                lang_changed = bool(self._conversation_language) and (
+                    self._conversation_language != self._sent_language
+                )
+                memory_changed = memory != self._sent_memory
+                if self._native_config is not None and (memory_changed or lang_changed):
+                    instructions = self._build_native_instructions(
+                        language=self._conversation_language or language,
+                        memory=memory,
                     )
+                    kwargs: dict[str, Any] = {"instructions": instructions}
+                    if language:
+                        kwargs["language"] = language
+                    await update(**kwargs)
                     self._sent_memory = memory
-                else:
+                    self._sent_language = self._conversation_language
+                elif language:
                     await update(language=language)
             except asyncio.CancelledError:
                 raise
@@ -549,7 +714,21 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     log.warning(
                         "Native voice context update failed; answering anyway", exc_info=True,
                     )
-        if not current():
+        return current()
+
+    async def _request_native_response(
+        self, language: str, text: str, revision: int, *, request_response: bool = True,
+    ) -> None:
+        # The turn's language is decided once (``turn_language``); a provider
+        # that can take it per session hears it before it answers.
+        connection = self._connection
+        if self._tools is None:
+            return
+        if not await self._sync_native_context(
+            language, text, revision, connection=connection,
+        ):
+            return
+        if not request_response:
             return
         try:
             await connection.request_response()
@@ -624,6 +803,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             await self._emit_indicator({"type": "tts_cancel"})
         elif event.type == "turn_complete":
             self._native_turn_complete = True
+            self._flush_assistant_history()
             self._report_finished(delivered=True)
             self._transcript.finish("assistant")
             await self._note_turn_end()
@@ -681,6 +861,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         if role == "user":
             self._tools.note_user_caption(text, caption.segment_id)
             if event.is_final:
+                self._flush_assistant_history()
+                self._record_native_history("user", text)
                 self._tools.revision += 1
                 if self._bus is not None:
                     from dodaios.core.events import BrainTurnStarted
@@ -694,14 +876,21 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     self._tools.accept_new_input()
                     self._reconnect_attempts = 0
                 self._update_user_language(text)
-                if not getattr(self._connection, "creates_responses_automatically", True):
-                    task = asyncio.create_task(self._request_native_response(
-                        self._conversation_language or self._language, text, self._tools.revision,
-                    ))
-                    self._control_tasks.add(task)
-                    task.add_done_callback(self._control_tasks.discard)
+                auto_reply = bool(
+                    getattr(self._connection, "creates_responses_automatically", True)
+                )
+                task = asyncio.create_task(self._request_native_response(
+                    self._conversation_language,
+                    text,
+                    self._tools.revision,
+                    request_response=not auto_reply,
+                ))
+                self._control_tasks.add(task)
+                task.add_done_callback(self._control_tasks.discard)
         if role == "assistant":
             self._report_started()
+            if text:
+                self._native_assistant_parts.append(text)
         if role == "assistant" or event.is_final:
             await asyncio.to_thread(
                 self._ledger.append,
@@ -826,15 +1015,33 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             return
         if message.get("type") == "text_input" and self._connection is not None:
             self._native_turn_complete = False
+            user_text = str(message.get("text", ""))
+            wire_text = user_text
+            if self._composer_text_buffer:
+                prefix = "\n\n".join(self._composer_text_buffer)
+                self._composer_text_buffer.clear()
+                wire_text = f"{prefix}\n\n{user_text}" if user_text else prefix
+            revision = 0
             if self._tools is not None:
-                self._tools.user_text = str(message.get("text", ""))
-                self._update_user_language(self._tools.user_text)
+                self._tools.user_text = user_text
+                self._update_user_language(user_text)
                 self._tools.revision += 1
+                revision = self._tools.revision
                 if not self._recovering:
                     self._resume_needs_input = False
                     self._tools.accept_new_input()
                     self._reconnect_attempts = 0
-            await self._connection.send_text(str(message.get("text", "")))
+            connection = self._connection
+            if not await self._sync_native_context(
+                self._conversation_language,
+                user_text,
+                revision,
+                connection=connection,
+            ):
+                return
+            self._flush_assistant_history()
+            self._record_native_history("user", user_text)
+            await connection.send_text(wire_text)
         else:
             await super().handle_control(message)
 

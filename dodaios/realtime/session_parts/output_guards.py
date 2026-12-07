@@ -270,6 +270,8 @@ class _OutputGuardsMixin(_HostBase):
                         self._config,
                         compact=getattr(self, "_compact_instructions", False),
                     ),
+                    skill_directive=getattr(self, "_turn_skill_directive", ""),
+                    memory_recall=getattr(self, "_turn_memory_recall", ""),
                     workspace_directive=self._workspace_directive(),
                     society_directive=self._society_directive(),
                     skills_directive=self._skills_directive(),

@@ -600,6 +600,11 @@ class _TurnEventsMixin(_HostBase):
 
             return agent_brand(self._config)
         except Exception:  # noqa: BLE001 -- a spoken line must not depend on config shape
+            _s.log.debug(
+                "realtime[%s] assistant brand unavailable",
+                self.session_id,
+                exc_info=True,
+            )
             return "Assistant-Agent"
 
     def _mark_latency_named(self, phase_name: str, *, detail: str = "") -> Any | None:

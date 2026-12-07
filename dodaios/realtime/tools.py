@@ -416,6 +416,7 @@ def _skill_match_index() -> Any | None:
 
         return current_match_index()
     except Exception:  # noqa: BLE001 — planning keeps its static fallbacks
+        log.debug("Realtime tool guard skill match index unavailable", exc_info=True)
         return None
 
 
@@ -719,6 +720,10 @@ class RealtimeToolBridge:
                     catalog = getattr(self._gateway, "voice_catalog", catalog)
                 return {item.name: item for item in catalog()}
             except Exception:  # noqa: BLE001 - a catalog refresh degrades safely
+                log.warning(
+                    "Realtime tool catalog refresh failed; falling back to empty catalog",
+                    exc_info=True,
+                )
                 return {}
 
         descriptors: dict[str, SupervisorToolDescriptor] = {}

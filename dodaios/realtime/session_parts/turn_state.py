@@ -408,6 +408,8 @@ class _TurnStateMixin(_HostBase):
         self._current_turn_index = -1
         self._last_user_text = ""
         self._last_user_text_preview = ""
+        self._turn_memory_recall = ""
+        self._turn_skill_directive = ""
         self._user_transcript_parts.clear()
         self._input_turn_observed = False
         self._output_transcript.clear()
