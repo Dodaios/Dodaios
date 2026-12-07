@@ -26,7 +26,7 @@ async def echo(process):
 
 @pytest.mark.parametrize(
     ("size", "dropbear", "accepted"),
-    [(32768, False, True), (2, True, True), (0, False, False), (1, True, False)],
+    [(32768, False, True), (1025, True, True), (0, False, False), (1, True, False)],
 )
 async def test_peer_packet_size_cannot_stall_a_real_connection(size, dropbear, accepted):
     compression = ["zlib@openssh.com"] if dropbear else ["none"]

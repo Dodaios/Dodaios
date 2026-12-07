@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import os
 import stat
+import sys
 import tempfile
 import time
 from contextlib import suppress
@@ -33,7 +34,7 @@ MAX_AGE_S = 3600.0
 def drag_folder() -> Path:
     """Where drag files go (not created here): per user on every OS."""
     base = Path(tempfile.gettempdir())
-    if os.name == "nt":
+    if sys.platform == "win32":
         return base / "jarvis-appshots"
     return base / f"jarvis-appshots-{os.getuid()}"
 
@@ -41,7 +42,7 @@ def drag_folder() -> Path:
 def prepare_drag_folder() -> Path:
     """:func:`drag_folder`, created and private; ``OSError`` when it cannot be."""
     folder = drag_folder()
-    if os.name == "nt":
+    if sys.platform == "win32":
         folder.mkdir(parents=True, exist_ok=True)
         return folder
     try:

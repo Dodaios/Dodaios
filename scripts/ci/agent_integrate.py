@@ -591,6 +591,7 @@ def update(onto: str, mode: str, resolver_cmd: str, cwd: Path = REPO_ROOT) -> di
             env_result = subprocess.run(  # noqa: S603
                 ["git", "-c", "core.editor=true", "rebase", "--continue"],  # noqa: S607
                 cwd=cwd,
+                env={**os.environ, "GIT_EDITOR": "true"},
                 capture_output=True,
                 text=True,
                 check=False,

@@ -309,7 +309,7 @@ def install_script(readiness: Readiness, wanted: list[str]) -> str:
     pkg = readiness.package_manager
     lines = ["set -e", 'mkdir -p "$HOME/.local/bin"', 'export PATH="$HOME/.local/bin:$PATH"']
 
-    system = [t for t in ("tmux", "git") if t in want]
+    system: list[str] = [t for t in ("tmux", "git") if t in want]
     if node and pkg in ("brew", "apk"):
         system.append("node")  # both ship a current Node.js
     if system:

@@ -137,7 +137,11 @@ def read_audio(
         stream = reader.streams.audio[0]
         resampler = av.AudioResampler(format="fltp", layout=layout, rate=rate)
         if start > 0 and stream.time_base:
-            reader.seek(max(0, int(start / stream.time_base)), stream=stream, backward=True)
+            reader.seek(
+                max(0, int(max(0.0, start - 0.1) / stream.time_base)),
+                stream=stream,
+                backward=True,
+            )
         first = int(round(start * rate))
         last = None if end is None else int(round(end * rate))
         cursor: int | None = None

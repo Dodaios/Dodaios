@@ -217,10 +217,15 @@ def test_every_launcher_sources_the_github_file_after_the_agent_file() -> None:
 
 
 def _real_bash() -> str | None:
-    found = shutil.which("bash")
-    if found is None or "system32" in found.lower():  # WSL's launcher, not a POSIX bash
+    if not shutil.which("git"):
         return None
-    return found if shutil.which("git") else None
+    found = shutil.which("bash")
+    if sys.platform == "win32" and (
+        not found or "system32" in found.lower() or "windowsapps" in found.lower()
+    ):
+        git_bash = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git/bin/bash.exe"
+        return str(git_bash) if git_bash.is_file() else None
+    return found
 
 
 @pytest.mark.skipif(_real_bash() is None, reason="needs bash and git")

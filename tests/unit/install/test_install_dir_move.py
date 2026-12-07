@@ -65,11 +65,17 @@ def _sh_path(path: Path) -> str:
 
 
 def _native(path: str | Path) -> str:
-    """A path as this OS spells it; Git Bash reports ``C:`` as ``/c``."""
+    """A path as this OS spells it; Git Bash reports ``C:`` as ``/c`` and ``TEMP`` as ``/tmp``."""
     text = str(path)
-    match = re.fullmatch(r"/([a-zA-Z])(/.*)?", text)
-    if sys.platform == "win32" and match:
-        text = f"{match.group(1)}:{match.group(2) or '/'}"
+    if sys.platform == "win32":
+        if text == "/tmp" or text.startswith("/tmp/"):  # noqa: S108 - Git Bash path translation
+            import tempfile
+
+            suffix = text[4:].lstrip("/")
+            return str(Path(tempfile.gettempdir()) / suffix) if suffix else tempfile.gettempdir()
+        match = re.fullmatch(r"/([a-zA-Z])(/.*)?", text)
+        if match:
+            text = f"{match.group(1)}:{match.group(2) or '/'}"
     return text
 
 

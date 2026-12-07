@@ -119,7 +119,7 @@ class DictationEntry:
         """
         from dodaios.dictation.audio import audio_exists
 
-        public_metadata = {
+        public_metadata: dict[str, Any] = {
             key: self.metadata[key]
             for key in (
                 "polish_status",

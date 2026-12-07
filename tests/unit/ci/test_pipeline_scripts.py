@@ -487,7 +487,7 @@ def test_a_run_that_dies_never_leaves_the_next_one_waiting(tmp_path):
     path = tmp_path / "slot.lock"
     holder = subprocess.Popen(  # noqa: S603 - our own interpreter and code
         [
-            sys.executable,
+            getattr(sys, "_base_executable", sys.executable),
             "-c",
             "import sys, time\n"
             "from scripts.ci import run_tests_parallel as r\n"

@@ -322,7 +322,8 @@ def test_the_apps_detached_helpers_count_as_the_app() -> None:
 
 
 def _child(code: str) -> subprocess.Popen[bytes]:
-    return subprocess.Popen([sys.executable, "-c", code])  # noqa: S603 - the test's own child
+    python = getattr(sys, "_base_executable", sys.executable)
+    return subprocess.Popen([python, "-c", code])  # noqa: S603 - the test's own child
 
 
 def test_ending_a_tool_takes_only_a_handle_from_the_last_sample() -> None:

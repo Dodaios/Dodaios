@@ -196,7 +196,7 @@ class _WorkerModel:
         self._cleanup = weakref.finalize(self, _release_abandoned_worker, proc)
         # No new threads during interpreter shutdown. Parent pipe closure is
         # the worker's existing EOF/exit path at process shutdown.
-        self._cleanup.atexit = False  # type: ignore[misc]  # Writable property despite finalize's slots.
+        self._cleanup.atexit = False  # Writable property despite finalize's slots.
 
     def transcribe(
         self,

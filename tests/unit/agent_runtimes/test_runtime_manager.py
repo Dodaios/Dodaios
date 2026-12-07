@@ -458,7 +458,9 @@ def _bash() -> str | None:
     import shutil
 
     found = shutil.which("bash")
-    if sys.platform == "win32" and (not found or "system32" in found.lower()):
+    if sys.platform == "win32" and (
+        not found or "system32" in found.lower() or "windowsapps" in found.lower()
+    ):
         # WSL's launcher is not a POSIX shell for this process; Git for
         # Windows' bash is.
         git_bash = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git/bin/bash.exe"

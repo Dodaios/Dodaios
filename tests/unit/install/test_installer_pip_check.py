@@ -123,7 +123,7 @@ def test_the_probe_tells_host_only_packages_from_dodaios_dependencies(
     monkeypatch, tmp_path
 ) -> None:
     """Runs the real probe in a real venv that links the host's site-packages."""
-    pytest.importorskip("packaging")
+    packaging = pytest.importorskip("packaging")
     venv = tmp_path / "venv"
     subprocess.run(
         [sys.executable, "-m", "venv", "--without-pip", "--system-site-packages", str(venv)],
@@ -139,6 +139,9 @@ def test_the_probe_tells_host_only_packages_from_dodaios_dependencies(
     _dist_info(venv_site, "venv-local", "1.0")
     _dist_info(host_site, "host-needed", "1.0")
     _dist_info(host_site, "host-unrelated", "1.0")
+    import shutil
+
+    shutil.copytree(Path(packaging.__file__).resolve().parent, host_site / "packaging")
     monkeypatch.setattr(installer, "venv_python", lambda: python)
     monkeypatch.setattr(installer, "repo_root", lambda: tmp_path)
     monkeypatch.setenv("PYTHONPATH", str(host_site))
