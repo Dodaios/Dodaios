@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,15 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * essential groups it names, in the order it names them, and technical groups
  * that rely on system defaults are omitted.
  */
-
-function stub(name: string) {
-  return () => <div data-testid={`group-${name}`} />;
-}
-
-vi.mock("@/views/settings/LanguagesGroup", () => ({ LanguagesGroup: stub("languages") }));
-vi.mock("@/views/settings/AppSettingsGroup", () => ({ AppSettingsGroup: stub("app") }));
-vi.mock("@/views/settings/VolumeGroup", () => ({ VolumeGroup: stub("volume") }));
-vi.mock("@/views/settings/AudioDevicesGroup", () => ({ AudioDevicesGroup: stub("audio-devices") }));
 
 import { SettingsView } from "@/views/SettingsView";
 
@@ -35,6 +26,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -58,8 +50,8 @@ describe("SettingsView slices", () => {
 
   it("leaves the voice engine to the API Keys page", () => {
     render(wrap(<SettingsView sections={["voice"]} />));
-    expect(screen.getByTestId("group-volume")).toBeTruthy();
-    expect(screen.getByTestId("group-audio-devices")).toBeTruthy();
+    expect(document.getElementById("settings-volume")).toBeTruthy();
+    expect(document.getElementById("settings-audio-devices")).toBeTruthy();
     expect(document.getElementById("settings-realtime-voice")).toBeNull();
   });
 

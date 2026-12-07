@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KeybindsPanel } from "./SettingsView";
 // Resolved through the real i18n layer, not hardcoded: the locale strings are
@@ -27,7 +27,11 @@ const FULL = {
   restart_required: true,
 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 /** One recorded request, so a test can assert what actually went out. */
 interface RecordedCall {

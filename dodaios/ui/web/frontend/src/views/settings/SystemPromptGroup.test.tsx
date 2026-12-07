@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SystemPromptGroup } from "./SystemPromptGroup";
 
@@ -18,7 +18,11 @@ const CUSTOM_STATE = {
   char_count: "You are NOVA, a custom assistant.".length,
 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("SystemPromptGroup", () => {
   it("renders the heading and loads the current prompt into the editor", async () => {

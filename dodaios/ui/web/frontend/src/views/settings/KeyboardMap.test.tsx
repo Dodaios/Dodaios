@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { KeyboardMap } from "./KeyboardMap";
 
 function renderMap(over: Partial<Parameters<typeof KeyboardMap>[0]> = {}) {
@@ -15,6 +15,8 @@ function renderMap(over: Partial<Parameters<typeof KeyboardMap>[0]> = {}) {
   );
   return { onToggleToken };
 }
+
+afterEach(() => cleanup());
 
 describe("KeyboardMap", () => {
   it("renders the function row, letters, arrows and the nav cluster", () => {

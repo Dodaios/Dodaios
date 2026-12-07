@@ -1,10 +1,10 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-import { useEventStore } from "@/store/events";
-import { useAgentNavigation } from "./agentNavigation";
-import { LAST_AGENT_STORAGE_KEY } from "./lastAgent";
-import { SocietyView } from "./SocietyView";
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useAgentNavigation: typeof import("./agentNavigation").useAgentNavigation;
+let LAST_AGENT_STORAGE_KEY: typeof import("./lastAgent").LAST_AGENT_STORAGE_KEY;
+let SocietyView: typeof import("./SocietyView").SocietyView;
 
 const reveal = vi.hoisted(() => ({ calls: [] as unknown[] }));
 vi.mock("./agentNavigation", async (importOriginal) => {
@@ -29,6 +29,13 @@ vi.mock("@/components/society/data", () => ({ useQuickCreateAgent: () => vi.fn()
 vi.mock("@/components/society/card/AgentCardOverlay", () => ({ AgentCardOverlay: ({ agent }: any) => <div data-testid="workspace">{agent.name}</div> }));
 vi.mock("@/components/society/roster/RosterRail", () => ({ RosterRail: () => <div data-testid="roster" /> }));
 
+beforeAll(async () => {
+  vi.resetModules();
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useAgentNavigation } = await import("./agentNavigation"));
+  ({ LAST_AGENT_STORAGE_KEY } = await import("./lastAgent"));
+  ({ SocietyView } = await import("./SocietyView"));
+}, 30_000);
 beforeEach(() => {
   reveal.calls = [];
   localStorage.removeItem(LAST_AGENT_STORAGE_KEY);
@@ -36,6 +43,9 @@ beforeEach(() => {
   useEventStore.setState({ activeSection: "agents" });
 });
 afterEach(() => cleanup());
+afterAll(() => {
+  vi.resetModules();
+});
 
 it("keeps the caption clear of the bell", () => {
   render(<SocietyView />);

@@ -20,7 +20,9 @@ describe("client-side shortcut labels", () => {
     render(<KeybindRow action="call" label="Start call" loading={false} onSave={onSave}
       actionLabel={(action) => action === "quick_switch" ? "Quick switch" : undefined}
       config={{ keybinds, defaults: {}, suggestions: [], restart_required: false }} />);
-    expect(screen.getByTestId("keybind-validation-call").textContent).toContain("already used by Quick switch");
+    const msg = screen.getByTestId("keybind-validation-call").textContent ?? "";
+    expect(msg).toContain("Quick switch");
+    expect(msg).not.toContain("quick_switch");
     fireEvent.click(screen.getByTestId("combo-field-call"));
     expect(screen.getByLabelText("Space").getAttribute("title")).toContain("Quick switch");
     expect(onSave).not.toHaveBeenCalled();

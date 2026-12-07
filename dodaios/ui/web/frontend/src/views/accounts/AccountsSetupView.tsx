@@ -12,6 +12,7 @@ import {
   UserPlus,
   Wand2,
 } from "lucide-react";
+import { BrandedSelect } from "@/components/ui/select";
 import {
   bindAccountCharacter,
   bindAccountChromeProfile,
@@ -352,23 +353,20 @@ export function AccountsSetupView() {
                       {ag.name}
                       {ag.title ? ` (${ag.title})` : ""}
                     </span>
-                    <select
-                      aria-label={`Agent binding ${ag.name}`}
+                    <BrandedSelect
+                      ariaLabel={`Agent binding ${ag.name}`}
                       value={agentBindings[ag.agent_id] ?? ""}
-                      onChange={(e) =>
+                      options={[
+                        { value: "", label: "Unbound (default)" },
+                        ...accounts.map((a) => ({ value: a.id, label: a.email })),
+                      ]}
+                      onValueChange={(value) =>
                         void runAction(() =>
-                          bindAgentAccount(ag.agent_id, e.target.value || null),
+                          bindAgentAccount(ag.agent_id, value || null),
                         )
                       }
-                      className="rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground"
-                    >
-                      <option value="">Unbound (default)</option>
-                      {accounts.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.email}
-                        </option>
-                      ))}
-                    </select>
+                      className="h-auto rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground"
+                    />
                   </div>
                 ))}
               </div>
@@ -402,46 +400,46 @@ export function AccountsSetupView() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                       <Chrome className="h-3.5 w-3.5" />
-                      <select
-                        aria-label={`Chrome profile ${acct.email}`}
+                      <BrandedSelect
+                        ariaLabel={`Chrome profile ${acct.email}`}
                         value={acct.chrome_profile_dir ?? ""}
-                        onChange={(e) =>
+                        options={[
+                          { value: "", label: "No Chrome profile bound" },
+                          ...chromeProfiles.map((p) => ({
+                            value: p.directory,
+                            label: `${p.name} (${p.directory})${p.email ? ` — ${p.email}` : ""}`,
+                          })),
+                        ]}
+                        onValueChange={(value) =>
                           void runAction(() =>
                             bindAccountChromeProfile(acct.id, {
-                              profile_dir: e.target.value || null,
+                              profile_dir: value || null,
                               profile_name:
-                                chromeProfiles.find((p) => p.directory === e.target.value)?.name ?? null,
+                                chromeProfiles.find((p) => p.directory === value)?.name ?? null,
                             }),
                           )
                         }
-                        className="rounded-lg border border-border bg-background px-2 py-1 text-xs text-foreground"
-                      >
-                        <option value="">No Chrome profile bound</option>
-                        {chromeProfiles.map((p) => (
-                          <option key={p.directory} value={p.directory}>
-                            {p.name} ({p.directory}){p.email ? ` — ${p.email}` : ""}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        className="h-auto rounded-lg border border-border bg-background px-2 py-1 text-xs text-foreground"
+                      />
+                    </div>
 
-                    <select
-                      aria-label={`Character binding ${acct.email}`}
+                    <BrandedSelect
+                      ariaLabel={`Character binding ${acct.email}`}
                       value={acct.character_id ?? ""}
-                      onChange={(e) =>
-                        void runAction(() => bindAccountCharacter(acct.id, e.target.value || null))
+                      options={[
+                        { value: "", label: "No isolated character" },
+                        ...agents.map((ag) => ({
+                          value: ag.agent_id,
+                          label: `${ag.name}${ag.title ? ` (${ag.title})` : ""}`,
+                        })),
+                      ]}
+                      onValueChange={(value) =>
+                        void runAction(() => bindAccountCharacter(acct.id, value || null))
                       }
-                      className="rounded-lg border border-border bg-background px-2 py-1 text-xs text-foreground"
-                    >
-                      <option value="">No isolated character</option>
-                      {agents.map((ag) => (
-                        <option key={ag.agent_id} value={ag.agent_id}>
-                          {ag.name}{ag.title ? ` (${ag.title})` : ""}
-                        </option>
-                      ))}
-                    </select>
+                      className="h-auto rounded-lg border border-border bg-background px-2 py-1 text-xs text-foreground"
+                    />
 
                     <button
                       type="button"
@@ -478,17 +476,18 @@ export function AccountsSetupView() {
                       aria-label="Custom service URL"
                       className="h-8 min-w-[180px] flex-1 rounded-lg border border-border bg-card px-2.5 text-xs"
                     />
-                    <select
-                      aria-label="Custom service method"
+                    <BrandedSelect
+                      ariaLabel="Custom service method"
                       value={customMethod}
-                      onChange={(e) =>
-                        setCustomMethod(e.target.value as "custom_connector" | "browser_session")
+                      options={[
+                        { value: "custom_connector", label: "Custom Connector" },
+                        { value: "browser_session", label: "Browser Session" },
+                      ]}
+                      onValueChange={(value) =>
+                        setCustomMethod(value as "custom_connector" | "browser_session")
                       }
                       className="h-8 rounded-lg border border-border bg-card px-2 text-xs text-foreground"
-                    >
-                      <option value="custom_connector">Custom Connector</option>
-                      <option value="browser_session">Browser Session</option>
-                    </select>
+                    />
                     <button
                       type="button"
                       onClick={() => {

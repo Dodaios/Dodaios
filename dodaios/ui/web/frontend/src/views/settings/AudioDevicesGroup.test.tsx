@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -32,7 +33,11 @@ const HEADLESS = {
   selected_input: "auto-headset",
 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("AudioDevicesGroup", () => {
   it("renders both pickers with the persisted selection", async () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DodaiosApiGroup } from "./DodaiosApiGroup";
 
@@ -10,7 +10,11 @@ vi.mock("@/lib/clipboard", () => ({
   robustCopy: (text: string) => robustCopy(text),
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 /** URL-aware fetch stub: the component now issues TWO mount-time GETs (the
  * key itself + the browser-lock state), so ordered `mockResolvedValueOnce`

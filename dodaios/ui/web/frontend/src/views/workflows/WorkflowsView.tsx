@@ -10,6 +10,7 @@ import {
   type WorkflowRunSummary,
   type WorkflowSummary,
 } from "@/lib/workflowsApi";
+import { BrandedSelect } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 
 interface WorkflowAgentOption {
@@ -153,32 +154,32 @@ export function WorkflowsView() {
                 placeholder="Workflow name (e.g. Morning Inbox Triage)"
                 className="h-9 rounded-lg border border-border bg-background px-3 text-xs"
               />
-              <select
-                aria-label="Isolated account"
+              <BrandedSelect
+                ariaLabel="Isolated account"
                 value={accountEmail}
-                onChange={(e) => setAccountEmail(e.target.value)}
+                options={[
+                  { value: "", label: "Default assistant context" },
+                  ...accounts.map((a) => ({
+                    value: a.email,
+                    label: `Account: ${a.email}`,
+                  })),
+                ]}
+                onValueChange={setAccountEmail}
                 className="h-9 rounded-lg border border-border bg-background px-3 text-xs"
-              >
-                <option value="">Default assistant context</option>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.email}>
-                    Account: {a.email}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Isolated agent"
+              />
+              <BrandedSelect
+                ariaLabel="Isolated agent"
                 value={agentId}
-                onChange={(e) => setAgentId(e.target.value)}
+                options={[
+                  { value: "", label: "Default assistant" },
+                  ...agents.map((ag) => ({
+                    value: ag.agent_id,
+                    label: `Agent: ${ag.name}`,
+                  })),
+                ]}
+                onValueChange={setAgentId}
                 className="h-9 rounded-lg border border-border bg-background px-3 text-xs"
-              >
-                <option value="">Default assistant</option>
-                {agents.map((ag) => (
-                  <option key={ag.agent_id} value={ag.agent_id}>
-                    Agent: {ag.name}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
             <input
               type="text"

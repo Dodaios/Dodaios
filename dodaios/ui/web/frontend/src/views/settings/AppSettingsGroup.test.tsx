@@ -1,21 +1,29 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// AppearanceRow inside AppSettingsGroup consumes useTheme, but this suite's
-// subject is the autostart row. Stub the hook so the group renders without a
-// ThemeProvider — mounting the real provider would also fire its own
-// /api/settings/appearance fetch and consume the sequenced fetch mocks below.
-vi.mock("@/hooks/useTheme", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/useTheme")>()),
-  useTheme: () => ({
-    theme: "dark" as const,
-    preference: "dark" as const,
-    setPreference: vi.fn(),
-    toggle: vi.fn(),
-  }),
-}));
-
+import { ThemeProvider } from "@/hooks/useTheme";
 import { AppSettingsGroup } from "./AppSettingsGroup";
+
+function renderGroup() {
+  return render(
+    <ThemeProvider>
+      <AppSettingsGroup />
+    </ThemeProvider>,
+  );
+}
+
+function stubAutostartFetch(...responses: unknown[]) {
+  let idx = 0;
+  const fetchMock = vi.fn(async (url: string, _opts?: RequestInit) => {
+    if (url === "/api/settings/appearance") {
+      return { ok: true, json: async () => ({}) };
+    }
+    const body = responses[Math.min(idx++, responses.length - 1)];
+    return { ok: true, json: async () => body };
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
 
 // A supported desktop host with autostart enabled (the default after the
 // spec-aligned config change). Mirrors GET /api/settings/autostart.
@@ -73,15 +81,16 @@ const HEADLESS = {
   detail: "Autostart-at-login is not available on this host (no display).",
 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("AppSettingsGroup", () => {
   it("renders the 'App settings' heading and the 'Launch app at login' toggle (ON)", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({ ok: true, json: async () => SUPPORTED_ON }),
-    );
-    render(<AppSettingsGroup />);
+    stubAutostartFetch(SUPPORTED_ON);
+    renderGroup();
 
     // The mockup's two visible strings.
     expect(screen.getByText("App settings")).toBeTruthy();
@@ -96,11 +105,8 @@ describe("AppSettingsGroup", () => {
   });
 
   it("disables the toggle with an honest caption on a headless host", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({ ok: true, json: async () => HEADLESS }),
-    );
-    render(<AppSettingsGroup />);
+    stubAutostartFetch(HEADLESS);
+    renderGroup();
 
     await waitFor(() => {
       const sw = screen.getByRole("switch", { name: "Launch app at login" });
@@ -112,15 +118,11 @@ describe("AppSettingsGroup", () => {
   });
 
   it("offers the 'Enable instant start' upgrade on a Windows shortcut fallback", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => WIN_SHORTCUT_FALLBACK })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ ...WIN_TASK, ok: true, applied_live: true }),
-      });
-    vi.stubGlobal("fetch", fetchMock);
-    render(<AppSettingsGroup />);
+    const fetchMock = stubAutostartFetch(
+      WIN_SHORTCUT_FALLBACK,
+      { ...WIN_TASK, ok: true, applied_live: true },
+    );
+    renderGroup();
 
     const button = await waitFor(() => screen.getByText("Enable instant start"));
     fireEvent.click(button);
@@ -134,36 +136,27 @@ describe("AppSettingsGroup", () => {
   });
 
   it("shows the active state and no upgrade button once the task is registered", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({ ok: true, json: async () => WIN_TASK }),
-    );
-    render(<AppSettingsGroup />);
+    stubAutostartFetch(WIN_TASK);
+    renderGroup();
 
     await waitFor(() => expect(screen.getByText(/instant start is active/i)).toBeTruthy());
     expect(screen.queryByText("Enable instant start")).toBeNull();
   });
 
   it("PUTs the new state when the toggle is flipped off", async () => {
-    const fetchMock = vi
-      .fn()
-      // initial GET
-      .mockResolvedValueOnce({ ok: true, json: async () => SUPPORTED_ON })
-      // PUT after toggle
-      .mockResolvedValueOnce({
+    const fetchMock = stubAutostartFetch(
+      SUPPORTED_ON,
+      {
+        ...SUPPORTED_ON,
         ok: true,
-        json: async () => ({
-          ...SUPPORTED_ON,
-          ok: true,
-          enabled: false,
-          installed: false,
-          applied_live: true,
-          persisted: true,
-          restart_required: false,
-        }),
-      });
-    vi.stubGlobal("fetch", fetchMock);
-    render(<AppSettingsGroup />);
+        enabled: false,
+        installed: false,
+        applied_live: true,
+        persisted: true,
+        restart_required: false,
+      },
+    );
+    renderGroup();
 
     const sw = await waitFor(() => screen.getByRole("switch", { name: "Launch app at login" }));
     fireEvent.click(sw);
@@ -182,11 +175,8 @@ describe("AppSettingsGroup", () => {
   });
 
   it("omits look picker, background-server switches, and tour replay in favor of defaults", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({ ok: true, json: async () => SUPPORTED_ON }),
-    );
-    render(<AppSettingsGroup />);
+    stubAutostartFetch(SUPPORTED_ON);
+    renderGroup();
 
     await waitFor(() => {
       expect(screen.getByRole("switch", { name: "Launch app at login" })).toBeTruthy();

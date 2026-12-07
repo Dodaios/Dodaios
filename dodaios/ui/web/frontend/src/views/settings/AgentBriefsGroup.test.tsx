@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentBriefsGroup } from "./AgentBriefsGroup";
 
@@ -15,7 +15,11 @@ const WISHES = "I want to approve every PR myself\nAlways with tests";
 
 const CUSTOM_STATE = { ...DEFAULT_STATE, wishes: WISHES, is_custom: true, char_count: WISHES.length };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 function serve(byMethod: Record<string, unknown>) {
   const fetchMock = vi.fn(async (_url: string, opts?: RequestInit) => ({

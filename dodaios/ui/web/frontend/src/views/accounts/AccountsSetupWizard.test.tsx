@@ -54,6 +54,7 @@ function makeAccount(email: string, index: number) {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -232,7 +233,8 @@ describe("AccountsSetupView and 5-Account Setup Wizard", () => {
     await screen.findByTestId("accounts-mismatch-banner");
 
     const agentSelect = await screen.findByLabelText("Agent binding Dodaios");
-    fireEvent.change(agentSelect, { target: { value: "demovedu1345-gmail-com" } });
+    fireEvent.click(agentSelect);
+    fireEvent.click(await screen.findByRole("option", { name: "demovedu1345@gmail.com" }));
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([u]) => String(u) === "/api/accounts/agents/jarvis/binding")).toBe(true);
     });

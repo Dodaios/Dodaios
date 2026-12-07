@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { SocietyView } from "./SocietyView";
+
+let SocietyView: typeof import("./SocietyView").SocietyView;
 
 const quick = vi.hoisted(() => ({ create: vi.fn(async () => ({ agentId: "lead" })) }));
 vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true }));
@@ -17,7 +18,14 @@ vi.mock("@/components/society/roster/useRosterActivity", () => ({ useRosterActiv
 vi.mock("@/components/society/card/AgentCardOverlay", () => ({ AgentCardOverlay: ({ onCreate }: { onCreate: () => void }) => (
   <><input aria-label="Existing chat draft" /><button onClick={onCreate}>Create agent</button></>
 ) }));
+beforeAll(async () => {
+  vi.resetModules();
+  ({ SocietyView } = await import("./SocietyView"));
+}, 30_000);
 afterEach(cleanup);
+afterAll(() => {
+  vi.resetModules();
+});
 
 it("creates agents without a dialog and keeps the open draft", async () => {
   const client = new QueryClient();

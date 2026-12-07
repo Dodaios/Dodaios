@@ -27,6 +27,7 @@ import {
 } from "@/lib/accountsApi";
 import { openExternalUrl } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
+import { BrandedSelect } from "@/components/ui/select";
 import { AccountStatusBadge } from "./StatusBadge";
 
 type WizardStep = 0 | 1 | 2 | 3;
@@ -444,20 +445,20 @@ export function AccountsSetupWizard({
                           </div>
                           <p className="text-xs text-muted-foreground">{acct.display_name}</p>
                         </div>
-                        <select
-                          aria-label={`Chrome profile for ${acct.email}`}
+                        <BrandedSelect
+                          ariaLabel={`Chrome profile for ${acct.email}`}
                           value={acct.chrome_profile_dir ?? ""}
                           disabled={busyKey === `chrome:${acct.id}`}
-                          onChange={(e) => void handleBindChrome(acct.id, e.target.value)}
-                          className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-                        >
-                          <option value="">System default browser</option>
-                          {chromeProfiles.map((p) => (
-                            <option key={p.directory} value={p.directory}>
-                              {p.name} ({p.directory}){p.email ? ` — ${p.email}` : ""}
-                            </option>
-                          ))}
-                        </select>
+                          options={[
+                            { value: "", label: "System default browser" },
+                            ...chromeProfiles.map((p) => ({
+                              value: p.directory,
+                              label: `${p.name} (${p.directory})${p.email ? ` — ${p.email}` : ""}`,
+                            })),
+                          ]}
+                          onValueChange={(value) => void handleBindChrome(acct.id, value)}
+                          className="h-auto rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                        />
                       </div>
                     );
                   })}
