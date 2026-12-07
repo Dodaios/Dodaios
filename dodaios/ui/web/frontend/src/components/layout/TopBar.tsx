@@ -36,7 +36,7 @@ import { useDesktopChrome, WindowControls } from "@/components/layout/WindowCont
  *
  * The update button below (rendered in the sidebar) restarts through
  * ``/api/settings/restart-app``, which spawns a detached relauncher (see
- * dodaios/ui/relauncher.py). On a headless host that endpoint returns 503 and
+ * dodaios/desktop_shell/relauncher.py). On a headless host that endpoint returns 503 and
  * we recover with an honest toast. A restart tears down the whole app
  * mid-task, so it honors the mission guard (409 → arm a force override)
  * rather than killing live missions silently. We avoid a native
