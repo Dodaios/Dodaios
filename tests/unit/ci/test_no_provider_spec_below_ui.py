@@ -13,7 +13,8 @@ desktop file log and the native dialogs, which live in ``dodaios.desktop_shell``
 ``dodaios.ui.foreground_grant``, ``dodaios.ui.relauncher``, ``dodaios.ui.desktop_log`` and
 ``dodaios.ui.native_dialog`` only re-export them. The look manifest, loader and
 installer live in ``dodaios.looks``; the modules of ``dodaios.ui.looks`` only
-re-export them.
+re-export them. The WebSocket wire models live in ``dodaios.channels.ws_schema``;
+``dodaios.ui.web.schema`` and the lazy names of ``dodaios.ui.web`` only re-export them.
 """
 
 from __future__ import annotations
@@ -25,7 +26,11 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[3]
 
-SHIMS = ("provider_spec", "provider_families")
+SHIMS = ("provider_spec", "provider_families", "schema")
+#: The wire models ``dodaios.ui.web`` hands out lazily from its ``schema`` shim.
+WEB_SCHEMA_NAMES = frozenset(
+    {"WSCommand", "WSEventEnvelope", "WSMessageIn", "WSWelcome", "event_to_ws_envelope"}
+)
 SPECS = tuple(f"dodaios.ui.web.{name}" for name in SHIMS)
 WEB = "dodaios.ui.web"
 UI = "dodaios.ui"
@@ -83,7 +88,7 @@ def _hits(tree: ast.AST, module: str, is_package: bool) -> list[tuple[int, str]]
             names = [a.name for a in node.names]
             if _is_shim(source) or _is_moved(source):
                 found.append((node.lineno, f"from {source} import {', '.join(names)}"))
-            elif source == WEB and any(name in SHIMS for name in names):
+            elif source == WEB and any(name in SHIMS or name in WEB_SCHEMA_NAMES for name in names):
                 found.append((node.lineno, f"from {source} import {', '.join(names)}"))
             elif source == UI and set(names) & set(MOVED):
                 found.append((node.lineno, f"from {source} import {', '.join(names)}"))
@@ -231,6 +236,36 @@ _FORMS: list[tuple[str, str, str]] = [
         "from ..ui.web.provider_families import build_families\n",
         "from dodaios.ui.web.provider_families",
     ),
+    (
+        "channels/x.py",
+        "def f():\n    from dodaios.ui.web.schema import event_to_ws_envelope\n",
+        "from dodaios.ui.web.schema",
+    ),
+    (
+        "channels/x.py",
+        "from dodaios.ui.web import schema\n",
+        "from dodaios.ui.web import schema",
+    ),
+    (
+        "channels/x.py",
+        "from ..ui.web.schema import WSCommand\n",
+        "from dodaios.ui.web.schema",
+    ),
+    (
+        "channels/x.py",
+        "import dodaios.ui.web.schema\n",
+        "import dodaios.ui.web.schema",
+    ),
+    (
+        "channels/x.py",
+        "from dodaios.ui.web import event_to_ws_envelope\n",
+        "from dodaios.ui.web import event_to_ws_envelope",
+    ),
+    (
+        "channels/x.py",
+        "import importlib\nx = importlib.import_module('dodaios.ui.web.schema')\n",
+        "import_module(",
+    ),
 ]
 
 
@@ -261,6 +296,9 @@ def test_the_catalogue_package_and_other_ui_imports_are_not_a_hit(tmp_path: Path
                 "from dodaios.ui.web import launcher\n"
                 "from dodaios.desktop_shell import icon_utils\n"
                 "from dodaios.ui import tray\n"
+                "from dodaios.channels.ws_schema import event_to_ws_envelope\n"
+                "from dodaios.channels import ws_schema\n"
+                "from dodaios.ui.web import schemas_of_something_else\n"
                 "text = 'dodaios.ui.web.provider_spec in a sentence'\n"
             ),
         },
