@@ -66,9 +66,7 @@ _MODEL_RUNNERS: Final[frozenset[str]] = frozenset(
 )
 
 #: Coding-thread runners that accept reasoning effort.
-_EFFORT_RUNNERS: Final[frozenset[str]] = frozenset(
-    {"codex-cli", "agy-cli", "grok-cli", "opencode-cli"}
-)
+_EFFORT_RUNNERS: Final[frozenset[str]] = frozenset({"codex-cli", "agy-cli", "grok-cli"})
 
 #: Coding-thread runners that support a ``plan`` permission mode.
 _PLAN_RUNNERS: Final[frozenset[str]] = frozenset(

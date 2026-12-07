@@ -423,7 +423,7 @@ def test_plan_dsh_is_one_task_in_plain_text(stubbed: None) -> None:
     plan = rc.plan_dsh(
         prompt="run the tests", cwd=Path("."), model="", effort="", permission_mode="", resume=None
     )
-    assert plan.argv == ["dsh", "--profile", "headless", "run the tests"]
+    assert plan.argv == ["dsh", "--profile", "headless", "--", "run the tests"]
     assert plan.shape == "text" and plan.vendor_session is None
     assert plan.env["AGENT"] == "deepseek-harness"
 
