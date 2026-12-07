@@ -965,13 +965,8 @@ async def _generate(
                             },
                         )
                     )
-        # Society turns skip the personal vault (tool_origin "society").
-        # Everyone else: remember the lines the prompt actually carried.
-        # Set before the task starts so the task's context copy can see it.
-        if session.surface != "society":
-            from dodaios.agent_chat.memories_used import open_memory_watch
-
-            memory_watch = open_memory_watch("brain", handle.emit, handle.turn_id)
+        # Opened here, before the task, so the task's context copy carries it.
+        memory_watch = _brain_memory_watch(session, handle)
         task: asyncio.Task[str] = asyncio.create_task(
             brain.generate(text, **kwargs), name=f"agent-chat-brain-{handle.turn_id[:8]}"
         )
@@ -1002,10 +997,24 @@ async def _generate(
         raise asyncio.CancelledError
     finally:
         waiter.cancel()
-        if memory_watch is not None:
-            from dodaios.agent_chat.memories_used import close_memory_watch
+        _close_memory_watch(memory_watch)
 
-            close_memory_watch(memory_watch)
+
+def _brain_memory_watch(session: Any, handle: Any) -> Any:
+    """Listen for this turn's prompt, except a society turn, which does not recall."""
+    if session.surface == "society":
+        return None
+    from dodaios.agent_chat.memories_used import open_memory_watch
+
+    return open_memory_watch("brain", handle.emit, handle.turn_id)
+
+
+def _close_memory_watch(token: Any) -> None:
+    if token is None:
+        return
+    from dodaios.agent_chat.memories_used import close_memory_watch
+
+    close_memory_watch(token)
 
 
 def _is_lead(session_id: str) -> bool:

@@ -610,6 +610,23 @@ def _recall_query(user_text: str, recall_text: str | None) -> str:
     return user_text if recall_text is None else recall_text
 
 
+def _cli_memory_watch(identity: bool, handle: Any) -> Any:
+    """Listen for a Jarvis CLI seat's prompt. A coding thread has no identity."""
+    if not identity:
+        return None
+    from dodaios.agent_chat.memories_used import open_memory_watch
+
+    return open_memory_watch("cli", handle.emit, handle.turn_id)
+
+
+def _close_cli_memory_watch(token: Any) -> None:
+    if token is None:
+        return
+    from dodaios.agent_chat.memories_used import close_memory_watch
+
+    close_memory_watch(token)
+
+
 async def run_cli_turn(
     handle: TurnHandle,
     user_text: str,
@@ -732,12 +749,8 @@ async def run_cli_turn(
     record_token = _rc._LEAD_RECORD.set(lead_record)
     # A Jarvis CLI seat carries the vault block in the identity or the message.
     # A coding thread (no identity) does not, and is not watched.
-    memory_watch = None
+    memory_watch = _cli_memory_watch(identity, handle)
     try:
-        if identity:
-            from dodaios.agent_chat.memories_used import open_memory_watch
-
-            memory_watch = open_memory_watch("cli", handle.emit, handle.turn_id)
         outcome = await _rc._run_cli_once(
             handle, user_text, runner, resume, identity=ident, bridge=bridge
         )
@@ -841,10 +854,7 @@ async def run_cli_turn(
                 resume=resume,
             )
     finally:
-        if memory_watch is not None:
-            from dodaios.agent_chat.memories_used import close_memory_watch
-
-            close_memory_watch(memory_watch)
+        _close_cli_memory_watch(memory_watch)
         _rc._LEAD_RECORD.reset(record_token)
         _TURN_SEATS.reset(seats_token)
         unregister_turn(session.session_id, tool_context)

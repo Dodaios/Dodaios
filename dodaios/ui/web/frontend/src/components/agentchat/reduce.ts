@@ -5,7 +5,7 @@ import { hideAskBlocks } from "./askFence";
 import { hideMeetingPass } from "./meetingPass";
 import { readToolChoices, type ToolChoice } from "./toolChoices";
 import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type ApprovalEdits, type RuleScope, type SavedApprovalRule } from "./actionCard/approvalInfo";
-import { userAttachments, type UserAttachment } from "./userAttachment";
+import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
 import { backgroundTasksFrom, type BackgroundTask } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
 
@@ -306,18 +306,9 @@ export interface UserItem {
   toolChoices?: ToolChoice[];
   /** A Jarvis agent wrote this message into a coding thread on the person's behalf. */
   author?: { agentId: string; name: string };
-  /**
-   * The team engine woke a team lead with this turn; nobody typed it. `update`
-   * brings members' results, `check` asks for the report, `resumed` continues
-   * a goal the person resumed.
-   */
+  /** A team engine turn nobody typed (`update`, `check`, or `resumed`). */
   teamEvent?: TeamEvent;
-  /**
-   * Long-term memory lines that were in the prompt for this message, exactly
-   * as sent (`memories_used`). Empty means the lookup attached nothing.
-   * Absent on a message from before this was recorded, or one that does not
-   * recall: nothing is shown, and nothing is looked up again to fill it in.
-   */
+  /** `memories_used` lines. Empty: none attached. Absent: this message has no record. */
   memories?: readonly string[];
   tsMs: number;
 }
@@ -1095,53 +1086,6 @@ function receiptOf(raw: unknown): { receipt?: ToolReceipt } {
   return { receipt: { id, state: r.state, summary: str(r.summary), link: str(r.link) } };
 }
 
-/** The bullet lines a `memories_used` event carried. Anything else is dropped. */
-function memoryLines(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((line): line is string => typeof line === "string");
-}
-
-function sameLines(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((line, index) => line === right[index]);
-}
-
-/**
- * The person's message this turn answered, with `lines` on it.
- *
- * The turn names the message: the one just before it. Until that turn is in
- * the timeline, it is the latest message the person wrote. Returns null when
- * there is no such message, or the lines are already there.
- */
-function withMemories(items: TimelineItem[], turnId: string, lines: string[]): TimelineItem[] | null {
-  let index = -1;
-  if (turnId) {
-    const turnAt = items.findIndex((item) => item.type === "turn" && item.id === turnId);
-    if (turnAt > 0) {
-      for (let at = turnAt - 1; at >= 0; at -= 1) {
-        if (items[at].type === "user") {
-          index = at;
-          break;
-        }
-      }
-    }
-  }
-  if (index < 0) {
-    for (let at = items.length - 1; at >= 0; at -= 1) {
-      const item = items[at];
-      if (item.type === "user" && !item.origin) {
-        index = at;
-        break;
-      }
-    }
-  }
-  const item = index >= 0 ? items[index] : undefined;
-  if (!item || item.type !== "user") return null;
-  if (item.memories && sameLines(item.memories, lines)) return null;
-  const next = items.slice();
-  next[index] = { ...item, memories: lines };
-  return next;
-}
-
 /** Fold one event. Pure; returns `tl` itself when nothing changed. */
 export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
   const p = ev.payload ?? {};
@@ -1178,11 +1122,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           : item,
       ) };
 
-    case "memories_used": {
-      const next = withMemories(base.items, turnId, memoryLines(p.lines));
-      return next ? { ...base, items: next } : base;
-    }
-
+    case "memories_used": return withAttachedMemories(base, turnId, p.lines);
     case "user_message":
       // A message sent into the running turn (mid-turn steering) lands in that
       // turn, where the agent received it: a `steer-` text block the thread draws as the person's own line.

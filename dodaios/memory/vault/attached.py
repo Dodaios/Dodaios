@@ -92,7 +92,7 @@ def record_sent_prompt(*parts: str, source: str) -> None:
         return
     try:
         lines = lines_attached(*parts)
-    except Exception:  # noqa: BLE001 — a receipt must never break the turn
+    except Exception:  # noqa: BLE001  # broad-except: a receipt must never break the turn
         log.debug("attached memories: could not read the prompt", exc_info=True)
         return
     if watch.seen and watch.lines == lines:
@@ -101,7 +101,7 @@ def record_sent_prompt(*parts: str, source: str) -> None:
     watch.seen = True
     try:
         watch.on_lines(lines)
-    except Exception:  # noqa: BLE001 — the listener is a receipt, not the turn
+    except Exception:  # noqa: BLE001  # broad-except: the listener is a receipt, not the turn
         log.debug("attached memories: listener failed", exc_info=True)
 
 

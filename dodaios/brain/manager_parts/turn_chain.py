@@ -29,6 +29,14 @@ else:
     _HostBase = object
 
 
+def _record_brain_prompt_memories(disp: Any, turn_context: str) -> None:
+    """Note the memory lines in the prompt this dispatch is about to send."""
+    from dodaios.memory.vault.attached import record_sent_prompt
+
+    system = getattr(disp, "_system_prompt", None)
+    record_sent_prompt(system if isinstance(system, str) else "", turn_context, source="brain")
+
+
 class _TurnChainMixin(_HostBase):
     """Walk the provider chain: skips, brain, tool surface, dispatch, bookkeeping."""
 
@@ -373,14 +381,9 @@ class _TurnChainMixin(_HostBase):
             if self._cost_meter is not None:
                 self._cost_meter.start(trace_uuid, prov_name, model)
             # The lines under the chat message are the ones in THIS prompt.
-            # No watcher (a voice turn) makes this a no-op.
-            from dodaios.memory.vault.attached import record_sent_prompt
-
-            record_sent_prompt(
-                str(getattr(disp, "_system_prompt", "") or ""),
-                turn_context,
-                source="brain",
-            )
+            # No watcher (a voice turn) makes this a no-op. The helper keeps
+            # the branch count of this function where it was.
+            _record_brain_prompt_memories(disp, turn_context)
             agg = await disp.dispatch(
                 user_text,
                 images=images,

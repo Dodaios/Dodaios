@@ -51,7 +51,7 @@ def schedule_memories_used(
 async def _emit(emit: Callable[[dict[str, Any]], Awaitable[None]], event: dict[str, Any]) -> None:
     try:
         await emit(event)
-    except Exception:  # noqa: BLE001 — the receipt must not break the turn
+    except Exception:  # noqa: BLE001  # broad-except: the receipt must not break the turn
         log.debug("memories_used: could not store the lines", exc_info=True)
 
 
