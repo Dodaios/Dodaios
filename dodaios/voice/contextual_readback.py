@@ -114,9 +114,14 @@ def build_readback_persona(language: str, *, instruction: str, facts_block: str)
     situation supplied by the call site; ``facts_block`` is the rendered,
     deterministic ground truth the model may use and nothing else.
     """
+    from dodaios.i18n.locales import DEFAULT_LOCALE  # noqa: PLC0415
     from dodaios.i18n.locales import language_name as _locale_language_name  # noqa: PLC0415
 
-    language_name = _locale_language_name(language)
+    language_name = (
+        _locale_language_name(language)
+        or _locale_language_name(DEFAULT_LOCALE)
+        or "English"
+    )
     return f"""You are the user's personal assistant, speaking one short \
 status sentence out loud.
 

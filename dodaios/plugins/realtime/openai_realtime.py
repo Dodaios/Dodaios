@@ -314,6 +314,7 @@ class _OpenAIRealtimeSession:
     supports_tool_updates = True
     creates_responses_automatically = False
     isolates_response_generations = True
+    _applied_language_suffix = ""
 
     def __init__(
         self,
@@ -712,50 +713,48 @@ class _OpenAIRealtimeSession:
                 )
                 return
 
+    def _instructions_for_language(self, language: str) -> str | None:
+        from dodaios.i18n.locales import language_name
+
+        name = language_name(language)
+        if not name:
+            return None
+        rule = f"Use {name} for spoken replies, progress updates and results."
+        current = str((self._session_contract or {}).get("instructions", ""))
+        prev = self._applied_language_suffix
+        base = current[: -len(prev)] if prev and current.endswith(prev) else current
+        suffix = "" if rule in base else (f"\n\n{rule}" if base else rule)
+        self._applied_language_suffix = suffix
+        return base + suffix
+
     async def update_session(
-        self,
-        *,
-        instructions: str | None = None,
-        language: str | None = None,
+        self, *, instructions: str | None = None, language: str | None = None,
         tools: tuple[dict[str, Any], ...] | None = None,
-        turn_directive: str | None = None,
-        standing_directive: str | None = None,
+        turn_directive: str | None = None, standing_directive: str | None = None,
     ) -> None:
-        del language  # Input transcription stays provider-inferred and multilingual.
-        # This transport REPLACES its instructions wholesale, and the turn
-        # and standing directives are already embedded in them. Accepting the
-        # keywords keeps the per-turn update off the session's TypeError-retry
-        # path.
         del turn_directive, standing_directive
         update: dict[str, Any] = {"type": "realtime"}
         if instructions is not None:
             update["instructions"] = instructions
+            self._applied_language_suffix = ""
+        elif language and (updated := self._instructions_for_language(language)) is not None:
+            update["instructions"] = updated
         if tools is not None:
             update["tools"] = [
-                {
-                    "type": "function",
-                    "name": str(tool.get("name", "")),
-                    "description": str(tool.get("description", "")),
-                    "parameters": tool.get("parameters") or {"type": "object"},
-                }
-                for tool in tools
-                if isinstance(tool, dict) and tool.get("name")
+                {"type": "function", "name": str(t.get("name", "")),
+                 "description": str(t.get("description", "")),
+                 "parameters": t.get("parameters") or {"type": "object"}}
+                for t in tools if isinstance(t, dict) and t.get("name")
             ]
             update["tool_choice"] = "auto" if update["tools"] else "none"
-        if self._session_contract is not None:
-            # The orchestrator rebuilds its ~20k-character instruction block
-            # every turn even when nothing in it changed. Re-sending an
-            # identical value is pure cost: it invalidates the provider's
-            # prompt-cache prefix and re-bills the block at the fresh-input
-            # rate. Only differences travel.
+        contract = self._session_contract
+        if contract is not None:
             for key in ("instructions", "tools", "tool_choice"):
-                if key in update and self._session_contract.get(key) == update[key]:
+                if key in update and contract.get(key) == update[key]:
                     del update[key]
         if len(update) > 1:
-            if self._session_contract is not None:
-                for key in ("instructions", "tools", "tool_choice"):
-                    if key in update:
-                        self._session_contract[key] = update[key]
+            if contract is not None:
+                contract.update({k: v for k, v in update.items() if k != "type"})
             await self._conn.session.update(session=update)
 
     async def request_response(self, *, required_tool: str | None = None) -> None:

@@ -1799,6 +1799,7 @@ def _preferences_block(config: Any, *, compact: bool = False) -> str:
             ),
         )
     except Exception:  # noqa: BLE001 — never break the voice session on a prefs fault
+        log.warning("realtime: standing instructions unavailable", exc_info=True)
         return ""
 
 
@@ -1834,6 +1835,7 @@ def _learned_block(*, compact: bool = False) -> str:
 
         return snapshot_block(compact=compact)
     except Exception:  # noqa: BLE001 — never break the voice session on a notebook fault
+        log.warning("realtime: memory notebooks unavailable", exc_info=True)
         return ""
 
 
@@ -2071,6 +2073,8 @@ class RealtimeVoiceSession(
     """One duplex conversation shared by browser and desktop surfaces."""
 
     is_realtime = True
+    _turn_memory_recall: str = ""
+    _turn_skill_directive: str = ""
 
     def __init__(
         self,

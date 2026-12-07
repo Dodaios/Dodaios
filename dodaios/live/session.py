@@ -9,7 +9,7 @@ import logging
 import random
 import re
 import time
-from typing import Any, Literal
+from typing import Any
 from uuid import uuid4
 
 from dodaios.core.live_config import LiveConfig
@@ -17,7 +17,7 @@ from dodaios.core.paths import user_data_dir
 from dodaios.core.protocols import ContinuousVoiceStart, VoiceStartError
 from dodaios.core.runtime_refs import get_supervisor_tool_gateway
 from dodaios.core.turn_language import resolve_conversation_language
-from dodaios.i18n.locales import language_name, phrase_locale
+from dodaios.i18n.locales import phrase_locale
 from dodaios.live.announcements import report_for_call, settle_call_playback
 from dodaios.live.identity import _identity
 from dodaios.live.media import handle_device_report
@@ -26,6 +26,13 @@ from dodaios.live.state import LiveLedger, TranscriptFragment
 from dodaios.live.tasks import BackgroundTask, report_prompt
 from dodaios.live.timing import StartupTimings
 from dodaios.live.tools import LiveTools, take_images
+from dodaios.live.turn_context import (
+    build_replacement_session_config,
+    handle_input_transcript_done,
+    handle_transcript_delta,
+    note_delegated_language_and_recall,
+    note_typed_user_text,
+)
 from dodaios.realtime.audio import StreamingPcm16Resampler
 from dodaios.realtime.protocol import PHONE_SURFACE
 
@@ -212,6 +219,7 @@ class LiveVoiceSession:
         self._report_response_id = ""
         self._report_timeout: asyncio.TimerHandle | None = None
         self._end_reported = False
+        self._last_recalled_memory = ""
         self._conversation_language = ""
         self._update_user_language("")
 
@@ -728,14 +736,7 @@ class LiveVoiceSession:
             await self._tools.cancel_work()
         elif kind == "text_input" and self._connection is not None:
             text = str(message.get("text", ""))[:32000]
-            if self._tools is not None:
-                self._tools.user_text = text
-                self._update_user_language(text)
-                self._tools.revision += 1
-                if not self._recovering:
-                    self._resume_needs_input = False
-                    self._tools.accept_new_input()
-                    self._reconnect_attempts = 0
+            await note_typed_user_text(self, text)
             preview = text.encode("utf-8")[:192].decode("utf-8", errors="ignore")
             await self._connection.send(
                 {
@@ -1311,57 +1312,11 @@ class LiveVoiceSession:
         kind = event.get("type", "")
         self._note_startup_event(event)
         if kind in {"session.input_transcript.delta", "session.output_transcript.delta"}:
-            role: Literal["user", "assistant"] = (
-                "user" if kind == "session.input_transcript.delta" else "assistant"
+            await handle_transcript_delta(
+                self, event, kind, says_something=_says_something, caption_epoch=caption_epoch,
             )
-            delta = str(event.get("delta", ""))
-            fragment = TranscriptFragment(
-                self.session_id,
-                event.get("event_id") or str(uuid4()),
-                role,
-                delta,
-                self._timeline_offset + int(event.get("start_ms", 0)),
-                self._timeline_offset + int(event.get("end_ms", 0)),
-            )
-            if not await asyncio.to_thread(self._ledger.append, fragment):
-                return
-            caption = self._transcript.feed(
-                session_id=self.session_id, trace_id=self._indicator_trace_id,
-                event_id=fragment.event_id, role=role, text=delta,
-                start_ms=fragment.start_ms, end_ms=fragment.end_ms,
-            )
-            self._captions[role] = caption.text
-            if self._bus is not None:
-                await self._bus.publish(caption)
-            current = fragment.end_ms >= self._last_end[role]
-            self._last_end[role] = max(self._last_end[role], fragment.end_ms)
-            if role == "user" and current:
-                self._tools.note_user_caption(self._captions[role], caption.segment_id)
-                # "Mhm" while Jarvis works is not a new request; counting it
-                # discarded running actions as superseded (live 2026-10-01).
-                if _says_something(delta):
-                    self._tools.revision += 1
-                if not self._closing and not self._recovering:
-                    self._resume_needs_input = False
-                    self._tools.accept_new_input()
-                    self._reconnect_attempts = 0
-            await self._send_json(
-                {
-                    "type": "transcript",
-                    "role": role,
-                    "text": self._captions[role],
-                    "is_final": False,
-                    "fragment": delta,
-                    "event_id": fragment.event_id,
-                    "start_ms": fragment.start_ms,
-                    "end_ms": fragment.end_ms,
-                }
-            )
-            if current and self._is_current_output_caption(role, caption_epoch):
-                await self._speech_timing(
-                    caption, delta, event.get("start_ms"), event.get("end_ms")
-                )
-                await self._note_thinking()
+        elif await handle_input_transcript_done(self, event):
+            return
         elif kind == "session.output_audio.delta":
             # With WebRTC, only measured RTP playback owns the speaking
             # state. Sideband generation can lead playback or include silence.
@@ -1513,7 +1468,7 @@ class LiveVoiceSession:
         kind = event.get("type")
         delegation = str(envelope.get("delegation_id", ""))
         if kind == "response.created":
-            self._update_user_language(self._tools.user_text)
+            await note_delegated_language_and_recall(self)
             self._response_id = str(event["response"]["id"])
             self._response_revisions[self._response_id] = self._tools.revision
             self._delegation_responses[delegation] = self._response_id
@@ -1860,12 +1815,7 @@ class LiveVoiceSession:
             self._recovering = False
 
     async def _open_replacement(self, history: list[dict]) -> None:
-        config = {**self._base_session_config, "input": history}
-        config["instructions"] += (
-            " Reconnected; earlier receipts stay valid. Wait for the user before any task."
-        )
-        if name := language_name(self._conversation_language):
-            config["instructions"] += f" The current conversation language is {name}."
+        config = build_replacement_session_config(self, history, identity_fn=_identity)
         offer = ""
         if self._using_webrtc:
             self._offer_request = str(uuid4())
@@ -1988,7 +1938,10 @@ class LiveVoiceSession:
             raise
         return True
 
-    composer_available = True
+    @property
+    def composer_available(self) -> bool:
+        return True
+
     _composer_captions_owned = False
 
     async def _attach_composer_content(self, content: list[dict]) -> None:
@@ -2013,32 +1966,40 @@ class LiveVoiceSession:
             if isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"]
         )
         async with self._composer_lock:
-            if not self.is_active or self._recovering or self._resume_needs_input:
-                raise RuntimeError("The voice connection is not ready; your input is retained.")
-            if request_id in self._composer_requests:
-                return
-            if len(self._composer_requests) >= 2048:
-                raise RuntimeError("This call has reached its input limit.")
-            new_files = 0
-            for key, content, note in attachments:
-                if key in self._composer_attachments:
-                    continue
-                await self._attach_composer_content(content)
-                self._composer_attachments.add(key)
-                # A backend that writes its own typed captions still needs the
-                # chips on the file line. The others hang them on the sentence.
-                file_chips = chips if new_files == 0 and self._composer_captions_owned else ()
-                new_files += 1
-                await self._record_composer_input("file-" + key, note, attachments=file_chips)
-            if attachments and not text:
-                text = "Describe the attached file or image and its relevant contents."
-            if text:
-                if not self._composer_captions_owned:
-                    await self._record_composer_input(
-                        "typed-" + request_id, text, attachments=chips,
-                    )
-                await self.handle_control({"type": "text_input", "text": text})
-            self._composer_requests.add(request_id)
+            await self._submit_composer_locked(
+                request_id=request_id, text=text, attachments=attachments, chips=chips,
+            )
+
+    async def _submit_composer_locked(
+        self, *, request_id: str, text: str, attachments: list[tuple[str, list[dict], str]],
+        chips: tuple[dict, ...],
+    ) -> None:
+        if not self.is_active or self._recovering or self._resume_needs_input:
+            raise RuntimeError("The voice connection is not ready; your input is retained.")
+        if request_id in self._composer_requests:
+            return
+        if len(self._composer_requests) >= 2048:
+            raise RuntimeError("This call has reached its input limit.")
+        new_files = 0
+        for key, content, note in attachments:
+            if key in self._composer_attachments:
+                continue
+            await self._attach_composer_content(content)
+            self._composer_attachments.add(key)
+            # A backend that writes its own typed captions still needs the
+            # chips on the file line. The others hang them on the sentence.
+            file_chips = chips if new_files == 0 and self._composer_captions_owned else ()
+            new_files += 1
+            await self._record_composer_input("file-" + key, note, attachments=file_chips)
+        if attachments and not text:
+            text = "Describe the attached file or image and its relevant contents."
+        if text:
+            if not self._composer_captions_owned:
+                await self._record_composer_input(
+                    "typed-" + request_id, text, attachments=chips,
+                )
+            await self.handle_control({"type": "text_input", "text": text})
+        self._composer_requests.add(request_id)
 
     async def _record_composer_input(
         self, identifier: str, text: str, attachments: tuple[dict, ...] = (),

@@ -203,8 +203,10 @@ class RealtimeHostState:
     _turn_activity_at: float
     _turn_id: str
     _turn_index: int
+    _turn_memory_recall: str
     _turn_pause_held_input_ids: set[str]
     _turn_pause_waiter: asyncio.Task[None] | None
+    _turn_skill_directive: str
     _turn_stall_task: asyncio.Task[None] | None
     _turn_trace_id: Any
     _turn_usage: dict[str, int]

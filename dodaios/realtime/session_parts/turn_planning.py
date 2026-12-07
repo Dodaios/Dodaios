@@ -187,6 +187,7 @@ class _TurnPlanningMixin(_HostBase):
 
             return tuple(running_call_signs())
         except Exception:  # noqa: BLE001 - optional surface, never fatal
+            _s.log.debug("Realtime workspace call-signs unavailable", exc_info=True)
             return ()
 
     @staticmethod
@@ -201,6 +202,7 @@ class _TurnPlanningMixin(_HostBase):
 
             return society_agent_names()
         except Exception:  # noqa: BLE001 - optional surface, never fatal
+            _s.log.debug("Realtime society agent names unavailable", exc_info=True)
             return ()
 
     def _society_directive(self) -> str:
@@ -484,6 +486,7 @@ class _TurnPlanningMixin(_HostBase):
             from dodaios.skills.schema import SkillInvoked
             from dodaios.skills.skill_context import try_get_skill_context
         except Exception:  # noqa: BLE001
+            _s.log.debug("Realtime skill directive imports unavailable", exc_info=True)
             return ""
 
         if self._has_pending_delegate_from_earlier_turn():
@@ -497,6 +500,7 @@ class _TurnPlanningMixin(_HostBase):
                 return ""
             skill = context.registry.get(decision.top.skill_name)
         except Exception:  # noqa: BLE001
+            _s.log.debug("Realtime skill lookup failed", exc_info=True)
             return ""
 
         frontmatter = getattr(skill, "frontmatter", None)

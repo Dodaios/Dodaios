@@ -234,9 +234,17 @@ class _PumpEventsMixin(_HostBase):
         turn_mode_directive = st.turn_mode_directive
         tools_changed = st.tools_changed
         memory_recall = await _s._voice_memory_recall(
-            transcript,
+            self._last_user_text or transcript,
             compact=getattr(self, "_compact_instructions", False),
         )
+        skill_directive = (
+            self._skill_directive(self._last_user_text or "")
+            or self._skill_candidates_directive(
+                self._last_user_text or ""
+            )
+        )
+        self._turn_memory_recall = memory_recall
+        self._turn_skill_directive = skill_directive
         update_kwargs: dict[str, Any] = {
             "instructions": self._with_call_brief(_s._session_instructions(
                 new_language,
@@ -267,12 +275,7 @@ class _PumpEventsMixin(_HostBase):
                 # FIRE-only, the other NARROW-only), and the
                 # same either/or the brain path uses, so a turn
                 # never carries two instruction sets.
-                skill_directive=(
-                    self._skill_directive(self._last_user_text or "")
-                    or self._skill_candidates_directive(
-                        self._last_user_text or ""
-                    )
-                ),
+                skill_directive=skill_directive,
                 skills_directive=self._skills_directive(),
                 memory_recall=memory_recall,
                 # Rebuilt per turn: panes open and close mid

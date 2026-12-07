@@ -87,7 +87,100 @@ _END_SENSITIVITY_MEMBERS = {
 
 # Per-turn steering keys, in the order they are written into one delta.
 # ``language`` first: it changes how everything after it is spoken.
-_STEERING_ORDER = ("language", "turn", "standing")
+_STEERING_ORDER = (
+    "language",
+    "preferences",
+    "memory",
+    "memory_recall",
+    "workspace",
+    "society",
+    "skill",
+    "turn",
+    "standing",
+)
+
+_PREFERENCES_START = "USER PREFERENCES & STANDING INSTRUCTIONS ("
+_PREFERENCES_END = "END USER PREFERENCES & STANDING INSTRUCTIONS"
+_LONG_TERM_MEMORY_HEADING = "## What you know about the user (long-term memory)"
+_LEARNED_MEMORY_HEADING = "## What you have learned so far"
+_MEMORY_RECALL_HEADING = "## Possibly relevant memories (looked up for this message)"
+_WORKSPACE_PREFIX = "[Coding terminals open: "
+_SOCIETY_PREFIX = "[The user's agents: "
+_SKILL_CANDIDATES_PREFIX = "[Skill candidates]"
+
+
+def _extract_markdown_section(text: str, heading: str) -> str:
+    """Extract ``heading`` plus any immediately following ``### `` subsections."""
+    idx = text.find(heading)
+    if idx < 0:
+        return ""
+    blocks = text[idx:].split("\n\n")
+    kept = [blocks[0]]
+    for block in blocks[1:]:
+        if block.startswith("### "):
+            kept.append(block)
+        else:
+            break
+    return "\n\n".join(kept).strip()
+
+
+def _extract_paragraph_with_prefix(text: str, prefix: str) -> str:
+    """Extract one blank-line-delimited paragraph starting with ``prefix``."""
+    for block in text.split("\n\n"):
+        stripped = block.strip()
+        if stripped.startswith(prefix):
+            return stripped
+    return ""
+
+
+def _extract_skill_block(text: str) -> str:
+    """Extract either an inlined ``<skill name=...>`` block or candidate hint."""
+    start = text.find('<skill name="')
+    if start >= 0:
+        close = text.find("</skill>", start)
+        if close >= 0:
+            tail = text.find("\n\n", close)
+            end = len(text) if tail < 0 else tail
+            return text[start:end].strip()
+    return _extract_paragraph_with_prefix(text, _SKILL_CANDIDATES_PREFIX)
+
+
+def _extract_dynamic_blocks(instructions: str | None) -> dict[str, str]:
+    """Extract per-turn dynamic blocks from a wholesale instruction string."""
+    text = str(instructions or "")
+    if not text:
+        return {}
+    out: dict[str, str] = {}
+    pref_start = text.find(_PREFERENCES_START)
+    if pref_start >= 0:
+        pref_end = text.find(_PREFERENCES_END, pref_start)
+        if pref_end >= 0:
+            out["preferences"] = text[
+                pref_start : pref_end + len(_PREFERENCES_END)
+            ].strip()
+    memory_parts = [
+        part
+        for part in (
+            _extract_markdown_section(text, _LONG_TERM_MEMORY_HEADING),
+            _extract_markdown_section(text, _LEARNED_MEMORY_HEADING),
+        )
+        if part
+    ]
+    if memory_parts:
+        out["memory"] = "\n\n".join(memory_parts)
+    recall = _extract_markdown_section(text, _MEMORY_RECALL_HEADING)
+    if recall:
+        out["memory_recall"] = recall
+    workspace = _extract_paragraph_with_prefix(text, _WORKSPACE_PREFIX)
+    if workspace:
+        out["workspace"] = workspace
+    society = _extract_paragraph_with_prefix(text, _SOCIETY_PREFIX)
+    if society:
+        out["society"] = society
+    skill = _extract_skill_block(text)
+    if skill:
+        out["skill"] = skill
+    return out
 
 # Framing for the steering delta. The session's own one-speaker directive —
 # already in this connection's fixed system instruction — declares developer
@@ -849,6 +942,12 @@ class _GeminiLiveSession:
         tools: tuple[dict[str, Any], ...] | None = None,
         turn_directive: str | None = None,
         standing_directive: str | None = None,
+        memory_recall: str | None = None,
+        skill_directive: str | None = None,
+        workspace_directive: str | None = None,
+        society_directive: str | None = None,
+        preferences: str | None = None,
+        memory_block: str | None = None,
     ) -> None:
         """Deliver what CHANGED; everything fixed stays at connect time.
 
@@ -868,12 +967,11 @@ class _GeminiLiveSession:
         an unchanged directive sends nothing at all, and a newer value
         supersedes an older undelivered one whole.
         """
-        # Both are connect-time on this transport. ``tools`` is not silently
-        # lost either: the session reads ``supports_tool_updates = False``
-        # above and warns that changed declarations stand until the next
-        # session. ``instructions`` is the block whose changing parts arrive
-        # below as the delta.
-        del instructions, tools
+        # ``tools`` is connect-time on this transport (the session reads
+        # ``supports_tool_updates = False`` above and warns). Dynamic sections
+        # inside ``instructions`` (or passed explicitly) travel as deltas.
+        del tools
+        extracted = _extract_dynamic_blocks(instructions)
         raw_lang = str(language or "").strip()
         lang_key = raw_lang.lower().replace("_", "-").split("-", 1)[0]
         _display_names = {
@@ -889,6 +987,17 @@ class _GeminiLiveSession:
             "Output language pin: speak every following reply in this "
             f"language only: {lang_label}.",
         )
+        dynamic_deltas = (
+            ("preferences", preferences),
+            ("memory", memory_block),
+            ("memory_recall", memory_recall),
+            ("workspace", workspace_directive),
+            ("society", society_directive),
+            ("skill", skill_directive),
+        )
+        for key, explicit in dynamic_deltas:
+            value = extracted.get(key, "") if explicit is None else str(explicit or "")
+            self._note_steering(key, value, value)
         turn_text = str(turn_directive or "")
         self._note_steering("turn", turn_text, turn_text)
         standing_text = str(standing_directive or "")

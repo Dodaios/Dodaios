@@ -1418,6 +1418,7 @@ def start_chat_instant_ack(
                 conversation_language=getattr(brain, "_conversation_language", None),
             )
         except Exception:  # noqa: BLE001 — fall back to the module default
+            log.debug("chat instant ack: language resolution failed", exc_info=True)
             language = _DEFAULT_LANGUAGE
 
     async def _body() -> None:
@@ -1503,6 +1504,7 @@ async def compose_contextual_ack(
             latency_budget_ms=int(budget_ms),
         )
     except Exception:  # noqa: BLE001 — an ack composer must never break a turn
+        log.debug("contextual ack composition failed", exc_info=True)
         return ""
     line = str(text or "").strip()
     if not line or not contextual_ack_is_valid(
