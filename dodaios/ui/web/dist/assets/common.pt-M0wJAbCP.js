@@ -1,0 +1,1 @@
+const a={common:{save:"Guardar",cancel:"Cancelar",delete:"Eliminar",edit:"Editar",add:"Adicionar",copy:"Copiar",done:"Concluído",retry:"Tentar novamente",search:"Buscar",no_matches:"Nenhum resultado"}},e={voiceui:a};export{e as default,a as voiceui};
