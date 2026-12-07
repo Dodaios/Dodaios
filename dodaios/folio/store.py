@@ -139,7 +139,12 @@ CREATE TABLE IF NOT EXISTS goals (
     state      TEXT NOT NULL DEFAULT 'open',
     result     TEXT NOT NULL DEFAULT '{}',
     opened_ms  INTEGER NOT NULL,
-    settled_ms INTEGER NOT NULL DEFAULT 0
+    settled_ms INTEGER NOT NULL DEFAULT 0,
+    trigger    TEXT NOT NULL DEFAULT '{}',
+    prediction TEXT NOT NULL DEFAULT '{}',
+    guardrails TEXT NOT NULL DEFAULT '[]',
+    parents    TEXT NOT NULL DEFAULT '[]',
+    reason     TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS goals_project ON goals(project, state);
 CREATE TABLE IF NOT EXISTS investigations (
@@ -180,8 +185,28 @@ _OLD_CRASHED: Final[str] = "no progress after % follow-up orders: the turn ended
 _REST_COLS: Final[str] = "project, source, since_ms, until_ms, declined, discarded, last"
 _GOAL_COLS: Final[str] = (
     "id, project, kind, subject, metric, target, span, unit, baseline, after_ms, state,"
-    " result, opened_ms, settled_ms"
+    " result, opened_ms, settled_ms, trigger, prediction, guardrails, parents, reason"
 )
+#: What a goal holds since it became a bet, with the empty value a goal from before reads as.
+_GOAL_ADDED: Final[tuple[tuple[str, str], ...]] = (
+    ("trigger", "{}"),
+    ("prediction", "{}"),
+    ("guardrails", "[]"),
+    ("parents", "[]"),
+    ("reason", "{}"),
+)
+#: How a goal can end. ``open`` is the only state before.
+GOAL_ENDS: Final[tuple[str, ...]] = ("met", "met_at_a_cost", "missed", "given_up", "superseded")
+#: The database itself refuses to rewrite what a goal asked for, or a goal that ended.
+_GOAL_GUARDS: Final[str] = """
+CREATE TRIGGER IF NOT EXISTS goals_keep_their_bet
+BEFORE UPDATE OF id, project, kind, subject, metric, target, span, unit, baseline, after_ms,
+    "trigger", prediction, guardrails, parents, opened_ms ON goals
+BEGIN SELECT RAISE(ABORT, 'a goal keeps what it asked for'); END;
+CREATE TRIGGER IF NOT EXISTS goals_keep_their_end
+BEFORE UPDATE ON goals WHEN OLD.state <> 'open'
+BEGIN SELECT RAISE(ABORT, 'a goal that ended stays as it ended'); END;
+"""
 
 
 def now_ms() -> int:
@@ -306,7 +331,11 @@ class Rest:
 
 @dataclass(slots=True)
 class Goal:
-    """A measurable goal Folio set itself for one project. Its target never changes."""
+    """A measurable goal Folio set itself for one project, held as a bet.
+
+    Everything but ``state``, ``result``, ``reason`` and ``settled_ms`` is written once,
+    when the goal opens, and never again.
+    """
 
     id: str
     project: str
@@ -325,12 +354,25 @@ class Goal:
     baseline: dict[str, Any] = field(default_factory=dict)
     #: Only what settled after this moment counts.
     after_ms: int = 0
-    #: ``open``, ``met`` or ``missed``.
+    #: ``open``, then one of :data:`GOAL_ENDS`.
     state: str = "open"
-    #: The numbers it was settled with.
+    #: The numbers it ended with: ``counted``, ``value`` and one reading per guardrail.
     result: dict[str, Any] = field(default_factory=dict)
     opened_ms: int = 0
     settled_ms: int = 0
+    #: Why it was opened: ``{"kind", "runs", "proposals"}``, the observation and the ids of
+    #: the runs or proposals behind it.
+    trigger: dict[str, Any] = field(default_factory=dict)
+    #: What Folio expected when it opened the goal: ``{"value", "span", "so_far",
+    #: "too_few", "needed"}``. ``value`` is the metric expected over the window, ``None``
+    #: when ``so_far`` held too few to say.
+    prediction: dict[str, Any] = field(default_factory=dict)
+    #: What must not get worse while it is open: ``[{"metric", "baseline"}]``.
+    guardrails: list[dict[str, Any]] = field(default_factory=list)
+    #: Where it came from: ``[{"kind": "goal" | "lesson", "id"}]``.
+    parents: list[dict[str, Any]] = field(default_factory=list)
+    #: Why it ended: ``{"code", ...}``; empty while open and for a goal from before.
+    reason: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -361,6 +403,7 @@ class FolioStore:
             self._fts = False
         self._adopt_declined()
         self._adopt_crashed()
+        self._adopt_goal_bets()
         self._conn.commit()
 
     def _adopt_declined(self) -> None:
@@ -400,6 +443,17 @@ class FolioStore:
             "UPDATE runs SET state = 'stopped' WHERE state = 'failed' AND note LIKE ?",
             (_OLD_CRASHED,),
         )
+
+    def _adopt_goal_bets(self) -> None:
+        """Before a goal was a bet it held no trigger, prediction, guardrails, parents or
+        reason. A file from then gets the columns; its goals read with them empty."""
+        held = {str(row[1]) for row in self._conn.execute("PRAGMA table_info(goals)")}
+        for name, empty in _GOAL_ADDED:
+            if name not in held:
+                self._conn.execute(
+                    f"ALTER TABLE goals ADD COLUMN {name} TEXT NOT NULL DEFAULT '{empty}'"  # noqa: S608 - fixed names and values
+                )
+        self._conn.executescript(_GOAL_GUARDS)
 
     @property
     def path(self) -> Path:
@@ -1024,6 +1078,11 @@ class FolioStore:
             result=_loads(row[11], {}),
             opened_ms=int(row[12]),
             settled_ms=int(row[13]),
+            trigger=_loads(row[14], {}),
+            prediction=_loads(row[15], {}),
+            guardrails=_loads(row[16], []),
+            parents=_loads(row[17], []),
+            reason=_loads(row[18], {}),
         )
 
     def goals(
@@ -1048,12 +1107,13 @@ class FolioStore:
         return [self._goal(r) for r in rows]
 
     def open_goal(self, goal: Goal) -> Goal:
+        """Write a new goal with everything it asks for and expects. The only call that does."""
         goal.id = goal.id or new_id()
         goal.opened_ms = goal.opened_ms or now_ms()
         with self._lock:
             self._conn.execute(
                 f"INSERT INTO goals ({_GOAL_COLS}) VALUES"  # noqa: S608 - fixed column list
-                " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     goal.id,
                     goal.project,
@@ -1069,20 +1129,43 @@ class FolioStore:
                     json.dumps(goal.result),
                     goal.opened_ms,
                     goal.settled_ms,
+                    json.dumps(goal.trigger),
+                    json.dumps(goal.prediction),
+                    json.dumps(goal.guardrails),
+                    json.dumps(goal.parents),
+                    json.dumps(goal.reason),
                 ),
             )
             self._conn.commit()
         return goal
 
-    def settle_goal(self, goal: Goal, state: str, result: dict[str, Any], stamp: int) -> Goal:
-        """Write a goal's end. What it asked for (metric, target, span) is never written again."""
-        goal.state, goal.result, goal.settled_ms = state, dict(result), stamp
+    def settle_goal(
+        self,
+        goal: Goal,
+        state: str,
+        result: dict[str, Any],
+        stamp: int,
+        *,
+        reason: dict[str, Any] | None = None,
+    ) -> Goal:
+        """Write an open goal's end: one of :data:`GOAL_ENDS`, its numbers and the reason.
+
+        What it asked for and expected (metric, target, span, prediction, guardrails) is
+        never written again. A goal that already ended keeps its end: it is returned as
+        it was given, unchanged.
+        """
+        if state not in GOAL_ENDS:
+            raise ValueError(f"not an end of a goal: {state!r}")
         with self._lock:
-            self._conn.execute(
-                "UPDATE goals SET state = ?, result = ?, settled_ms = ? WHERE id = ?",
-                (state, json.dumps(goal.result), stamp, goal.id),
+            done = self._conn.execute(
+                "UPDATE goals SET state = ?, result = ?, reason = ?, settled_ms = ?"
+                " WHERE id = ? AND state = 'open'",
+                (state, json.dumps(result), json.dumps(reason or {}), stamp, goal.id),
             )
             self._conn.commit()
+        if done.rowcount:
+            goal.state, goal.result, goal.settled_ms = state, dict(result), stamp
+            goal.reason = dict(reason or {})
         return goal
 
     # ------------------------------------------------------------ lessons
