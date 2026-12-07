@@ -416,6 +416,7 @@ export function useWebSocket(): void {
         // Never a toast — the loop does not interrupt (docs/self-build.md).
         if (env.event_name === "SelfBuildChanged") {
           void queryClient.invalidateQueries({ queryKey: ["self-build"] });
+          void queryClient.invalidateQueries({ queryKey: ["learning-book"] });
         }
 
         // A learned change was recorded or moved (on trial, kept, taken back):
@@ -423,12 +424,14 @@ export function useWebSocket(): void {
         // the nights are quiet (docs/self-improvement.md).
         if (env.event_name === "SelfChangeChanged") {
           void queryClient.invalidateQueries({ queryKey: ["self-improvement"] });
+          void queryClient.invalidateQueries({ queryKey: ["learning-book"] });
         }
 
         // A proposal, a run or a project of the build loop moved: Folio reads
         // its page again. Never a toast: the loop does not interrupt.
         if (env.event_name === "FolioChanged") {
           void queryClient.invalidateQueries({ queryKey: ["folio"] });
+          void queryClient.invalidateQueries({ queryKey: ["learning-book"] });
         }
 
         // A node was created or revised: the open page or editor follows now,

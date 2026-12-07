@@ -24,6 +24,7 @@ def _include_own_work_routes(app: FastAPI) -> None:
     """The pages on what the assistant does on its own. Each state slot is filled
     at startup (``lifecycle``); until then its routes answer 503."""
     from ..folio_routes import router as folio_router
+    from ..learning_book_routes import router as learning_book_router
     from ..self_build_routes import router as self_build_router
     from ..self_change_routes import router as self_change_router
     from ..self_improvement_routes import router as self_improvement_router
@@ -40,6 +41,8 @@ def _include_own_work_routes(app: FastAPI) -> None:
     # Folio (/api/folio/*): proposals, runs and reviews for the person's coding projects.
     app.state.folio = None
     app.include_router(folio_router)
+    # The learning book (/api/learning-book): the four loops above on one page, read-only.
+    app.include_router(learning_book_router)
 
 
 class AppSetupMixin(_HostBase):

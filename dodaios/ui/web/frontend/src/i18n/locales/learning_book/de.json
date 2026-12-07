@@ -1,0 +1,138 @@
+{
+  "learning_book": {
+    "title": "Lernbuch",
+    "subtitle": "Alles, was der Assistent von sich aus gelernt und geändert hat, aus allen vier Orten, an denen er lernt. Jeder Eintrag sagt, was es ist, woher es kommt, was es bewirken sollte und was bisher beobachtet wurde.",
+    "loading": "Das Lernbuch wird geladen",
+    "tracks": "Gelernt und geändert",
+    "earlier": "Frühere Einträge zeigen",
+    "unreadable": "Nicht lesbar: {loops}. Einträge von dort fehlen unten. Alles andere ist vollständig.",
+    "error": {
+      "load": "Das Lernbuch konnte nicht geladen werden ({detail}). Prüfe, ob Dodaios läuft, und versuche es erneut.",
+      "retry": "Erneut versuchen",
+      "action": "Das hat nicht geklappt: {detail}"
+    },
+    "since": {
+      "first": "Das ist dein erster Blick. Bisher: {learned} gelernt, {changed} geändert.",
+      "new": "Seit deinem letzten Blick {when}: {learned} gelernt, {changed} geändert.",
+      "none": "Nichts Neues seit deinem letzten Blick {when}."
+    },
+    "loops": {
+      "title": "Wo er lernt"
+    },
+    "loop": {
+      "memory": {
+        "name": "Gedächtnis und Notizen",
+        "about": "Notizen und Erinnerungen, die er aus euren Gesprächen behält."
+      },
+      "folio": {
+        "about": "Lektionen und Prüfungen aus der Arbeit an deinen Projekten."
+      },
+      "self_build": {
+        "about": "Skills, Routinen und Helfer für Anfragen, die du wiederholst."
+      },
+      "self_improvement": {
+        "about": "Einstellungen und Regeln, in Lernrunden erprobt und nach Messung behalten."
+      }
+    },
+    "loop_state": {
+      "running": "Läuft",
+      "paused": "Pausiert",
+      "stopped": "Angehalten",
+      "unreadable": "Nicht lesbar"
+    },
+    "loop_body": {
+      "unreadable": "Läuft in dieser App nicht, oder die Aufzeichnungen ließen sich nicht öffnen. Die Einträge fehlen unten.",
+      "first_visit": "Noch nicht gestartet. Es beginnt nach deinem ersten Besuch auf der Seite.",
+      "quiet_start": "In den ruhigen ersten Tagen: Er beobachtet, was du wiederholst, und baut noch nichts.",
+      "readonly": "Eine neuere Version der App hat diese Aufzeichnungen geschrieben. Diese Version zeigt sie nur an.",
+      "memory_stopped": "Die Lernschleife läuft in dieser Sitzung nicht. Was schon gelernt ist, bleibt.",
+      "self_build_paused": "Nichts wird bemerkt oder gebaut, bis du fortsetzt. Was gebaut wurde, bleibt.",
+      "folio_paused": "Kein neuer Lauf startet, bis du fortsetzt.",
+      "self_improvement_stopped": "Nichts wird erprobt, gemessen oder geändert, bis du fortsetzt. Was schon gelernt ist, bleibt wirksam."
+    },
+    "control": {
+      "pause": "Pausieren",
+      "stop": "Anhalten",
+      "resume": "Fortsetzen"
+    },
+    "track": {
+      "learned": {
+        "tab": "Gelernt",
+        "about": "Notizen, Lektionen, Prüfungen und Erinnerungen. Sie gelten ab dem Moment, in dem sie geschrieben sind.",
+        "empty": "Noch nichts gelernt. Notizen und Erinnerungen erscheinen hier nach Gesprächen, Lektionen und Prüfungen nach der Arbeit an deinen Projekten."
+      },
+      "changed": {
+        "tab": "Geändert",
+        "about": "Einstellungen, Regeln, Skills, Routinen und Richtlinien. Jede Änderung lief über eine Aufzeichnung, die den früheren Stand behält, und lässt sich darum zurücknehmen.",
+        "empty": "Noch nichts geändert. Eine Änderung erscheint hier, wenn etwas Gebautes in die Probe geht oder eine Lernrunde eine Änderung zulässt."
+      }
+    },
+    "entry": {
+      "new": "Neu",
+      "open": "In {loop} öffnen"
+    },
+    "field": {
+      "from": "Woher",
+      "expected": "Erwartet",
+      "seen": "Bisher beobachtet"
+    },
+    "kind": {
+      "memory": "Erinnerung",
+      "note": "Notiz",
+      "lesson": "Lektion",
+      "check": "Prüfung",
+      "parameter": "Einstellung",
+      "coding_policy": "Coding-Regel",
+      "skill": "Skill",
+      "routine": "Routine",
+      "agent": "Helfer",
+      "code": "Code-Änderung",
+      "other": "Änderung"
+    },
+    "state": {
+      "on_trial": "In der Probe",
+      "in_effect": "Wirksam",
+      "taken_back": "Zurückgenommen",
+      "archived": "Archiviert",
+      "locked": "Gesperrt"
+    },
+    "what": {
+      "coding_policy": "Eine Regel dafür, wie Coding-Agenten gesteuert werden"
+    },
+    "from": {
+      "quote": "du hast gesagt: „{quote}“",
+      "project": "Projekt {project}",
+      "requests": "aus {n} deiner Anfragen",
+      "tasks": "gemessen an {n} Aufgaben",
+      "own_note": "geschrieben, nachdem ein Werkzeug scheiterte und ein späterer Aufruf klappte"
+    },
+    "expected": {
+      "none": "Vorher wurde nichts festgehalten.",
+      "admitted": "Das zu halten, womit es zugelassen wurde: {proof}.",
+      "remembered": "In späteren Gesprächen zur Hand zu sein.",
+      "remembered_soul": "Von nun an zu prägen, wie er spricht und handelt.",
+      "recalled": "Dem Coding-Agenten mitgegeben zu werden, wenn eine spätere Aufgabe dasselbe betrifft.",
+      "check": "Nach einer Änderung unter {trigger} zu laufen.",
+      "check_any": "Nach jeder Änderung im Projekt zu laufen."
+    },
+    "seen": {
+      "not_measured": "Nicht gemessen.",
+      "uses_none": "Noch nicht benutzt.",
+      "runs_none": "Noch nicht gelaufen.",
+      "runs": "Bestandene Läufe: {passes} von {runs}.",
+      "uses": "Bisher benutzt: {uses}-mal.",
+      "outcomes": "Angenommen {accepted} von {uses}, korrigiert {corrected}, ignoriert {ignored}.",
+      "held": "Hat sich an {n} weiteren Aufgaben erneut gehalten.",
+      "not_held": "Hat sich an {n} weiteren Aufgaben nicht gehalten.",
+      "track": "In {shown} deiner Anfragen gezeigt. Durchgegangen: {through} von {shown}.",
+      "track_few": "In {shown} deiner Anfragen gezeigt. Zu wenige, um zu sagen, wie sie liefen (weniger als {min})."
+    },
+    "action": {
+      "take_back": "Zurücknehmen",
+      "lock": "Sperren",
+      "unlock": "Entsperren",
+      "named": "{action}: {what}",
+      "lock_effect": "Eine gesperrte Änderung bleibt, wie sie ist: Der Assistent ändert sie nicht und nimmt sie nicht von sich aus zurück. Du kannst es weiterhin."
+    }
+  }
+}

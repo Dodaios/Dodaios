@@ -1,0 +1,483 @@
+/**
+ * The learning book: an entry of each loop reads in the same four parts and
+ * opens its loop's own page; the head says what is new since the last look and
+ * each loop's state with its one button; "Take back" and "Lock" call the loop's
+ * own routes and nothing is announced; the two tracks are never mixed; a loop
+ * that could not be read is named and the rest still shows.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+import { LearningBookView } from "@/views/LearningBookView";
+import { loadLocaleChunk, setUiLanguage } from "@/i18n";
+import type { BookEntry, LearningBook, LoopHead } from "@/lib/learningBookApi";
+import { useEventStore } from "@/store/events";
+import { useSelfBuildFocus } from "@/store/selfBuildFocus";
+
+const NOW = Date.now();
+const DAY = 86_400_000;
+const LAST_LOOK_KEY = "dodaios.learning_book.last_look_ms";
+
+function entry(overrides: Partial<BookEntry> & Pick<BookEntry, "id" | "loop" | "track">): BookEntry {
+  return {
+    kind: "memory",
+    what: "",
+    source: { loop: overrides.loop, section: "folio", ref: overrides.id, evidence: "", count: null },
+    expected: null,
+    observed: { measured: false },
+    at_ms: NOW - DAY,
+    state: "in_effect",
+    actions: { take_back: null, lock: null },
+    facts: {},
+    ...overrides,
+  };
+}
+
+const MEMORY = entry({
+  id: "memory:a1",
+  loop: "memory",
+  track: "learned",
+  what: "Prefers answers without a summary at the end.",
+  source: { loop: "memory", section: "agent-instructions", ref: "a1", evidence: "stop summarising everything", count: null },
+  expected: { kind: "remembered", target: "user" },
+  at_ms: NOW - 2 * 3_600_000,
+});
+
+const CHECK = entry({
+  id: "folio:check:k1",
+  loop: "folio",
+  track: "learned",
+  kind: "check",
+  what: "pytest tests/db",
+  expected: { kind: "check", trigger: "db/" },
+  observed: { measured: true, kind: "runs", passes: 7, runs: 9 },
+  at_ms: NOW - 3 * DAY,
+  facts: { project: "p1", project_name: "atlas" },
+});
+
+const LESSON = entry({
+  id: "folio:lesson:7",
+  loop: "folio",
+  track: "learned",
+  kind: "lesson",
+  what: "Run the migration test before a schema change.",
+  expected: { kind: "recalled" },
+  at_ms: NOW - 9 * DAY,
+  state: "archived",
+  facts: { project: "p1", project_name: "atlas" },
+});
+
+const BUILD = entry({
+  id: "self_build:b1",
+  loop: "self_build",
+  track: "changed",
+  kind: "skill",
+  what: "A weekly report from the sales sheet",
+  source: { loop: "self_build", section: "self-build", ref: "b1", evidence: "", count: 3 },
+  expected: { kind: "case", text: "Asked for 4 times on 3 days." },
+  observed: { measured: true, kind: "uses", uses: 4, outcomes: { accepted: 3, corrected: 1 } },
+  state: "on_trial",
+  at_ms: NOW - 4 * DAY,
+  actions: { take_back: { method: "POST", path: "/api/self-build/b1/undo", body: null }, lock: null },
+});
+
+const ADMITTED = { step: "admit", verdict: "accept", split: "select", reason: "better", domain: "recall", diff: 0.119, low: 0.02, high: 0.21, n: 84, cost_diff: 0, ts_ms: NOW };
+
+const SETTING = entry({
+  id: "self_improvement:c1",
+  loop: "self_improvement",
+  track: "changed",
+  kind: "parameter",
+  what: "How well a memory must match before it is shown.",
+  source: { loop: "self_improvement", section: "self-improvement", ref: "c1", evidence: "better on 84 tasks", count: 84 },
+  expected: { kind: "admitted", verdict: "accept", n: 84, diff: 0.119, low: 0.02, high: 0.21 },
+  observed: { measured: true, kind: "check", verdict: "accept", n: 50 },
+  at_ms: NOW - 6 * DAY,
+  actions: {
+    take_back: { method: "POST", path: "/api/self-improvement/changes/c1/undo", body: null },
+    lock: { method: "POST", path: "/api/self-improvement/locks", body: { surface: "parameter", target: "recall.min_score" }, locked: false },
+  },
+  facts: {
+    state: "live",
+    change: { id: "c1", surface: "parameter", target: "recall.min_score", state: "live", before: null, after: 4, default: 0, doc: "", admitted: ADMITTED },
+  },
+});
+
+const NOTE = entry({
+  id: "self_improvement:c2",
+  loop: "self_improvement",
+  track: "changed",
+  kind: "note",
+  what: "Quote paths with spaces for the shell tool.",
+  source: { loop: "self_improvement", section: "self-improvement", ref: "c2", evidence: "", count: null },
+  observed: { measured: true, kind: "track", shown: 3, shown_through: null, min_requests: 5 },
+  at_ms: NOW - 8 * DAY,
+  actions: { take_back: { method: "POST", path: "/api/self-improvement/changes/c2/undo", body: null }, lock: null },
+  facts: { state: "live", change: { id: "c2", surface: "lesson", target: "lesson:m1", state: "live" } },
+});
+
+function head(loop: string, section: string, overrides: Partial<LoopHead> = {}): LoopHead {
+  return { loop, section, readable: true, state: "running", reason: "", control: null, entries: 1, ...overrides };
+}
+
+const pause = (path: string, paused: boolean) => ({ method: "POST", path, body: { paused } });
+
+function book(overrides: Partial<LearningBook> = {}): LearningBook {
+  return {
+    now_ms: NOW,
+    page_size: 20,
+    loops: [
+      head("memory", "agent-instructions"),
+      head("folio", "folio", { state: "paused", control: pause("/api/folio/pause", false) }),
+      head("self_build", "self-build", { control: pause("/api/self-build/pause", true) }),
+      head("self_improvement", "self-improvement", { control: pause("/api/self-improvement/pause", true) }),
+    ],
+    unreadable: [],
+    since: null,
+    learned: { entries: [MEMORY, CHECK, LESSON], total: 3, next_before_ms: null },
+    changed: { entries: [BUILD, SETTING, NOTE], total: 3, next_before_ms: null },
+    ...overrides,
+  };
+}
+
+interface Call {
+  url: string;
+  method: string;
+  body: unknown;
+}
+
+function installFetch(first: LearningBook, more: { older?: LearningBook; fail?: string } = {}) {
+  const calls: Call[] = [];
+  let current = first;
+  const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ url, method, body });
+    const answer = (payload: unknown, status = 200) =>
+      ({ ok: status < 400, status, json: async () => payload, text: async () => JSON.stringify(payload) }) as Response;
+    if (method === "GET" && url.startsWith("/api/learning-book")) {
+      return answer(url.includes("before_ms=") && more.older ? more.older : current);
+    }
+    if (more.fail) return answer({ detail: more.fail }, 409);
+    const undo = /\/(?:changes\/)?([^/]+)\/undo$/.exec(url);
+    if (method === "POST" && undo) {
+      // What the loop would keep: the entry is taken back and offers nothing more.
+      const taken = (row: BookEntry): BookEntry =>
+        row.source.ref === undo[1] ? { ...row, state: "taken_back", actions: { take_back: null, lock: null } } : row;
+      current = { ...current, changed: { ...current.changed!, entries: current.changed!.entries.map(taken) } };
+      return answer({ ok: true });
+    }
+    if (method === "POST" && url.endsWith("/locks")) {
+      const locked = (row: BookEntry): BookEntry =>
+        row.actions.lock ? { ...row, state: "locked", actions: { ...row.actions, lock: { ...row.actions.lock, path: `${url}/remove`, locked: true } } } : row;
+      current = { ...current, changed: { ...current.changed!, entries: current.changed!.entries.map(locked) } };
+      return answer({ ok: true, locked: true });
+    }
+    if (method === "POST" && url.endsWith("/pause")) return answer({ ok: true });
+    return answer({ detail: "not found" }, 404);
+  });
+  vi.stubGlobal("fetch", mock);
+  return calls;
+}
+
+function show() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <LearningBookView />
+    </QueryClientProvider>,
+  );
+}
+
+async function rows(): Promise<HTMLElement[]> {
+  await screen.findByTestId("lb-track");
+  return screen.queryAllByTestId("lb-entry");
+}
+
+function row(id: string): HTMLElement {
+  const found = screen.getAllByTestId("lb-entry").find((el) => el.getAttribute("data-entry-id") === id);
+  if (!found) throw new Error(`no entry ${id}`);
+  return found;
+}
+
+function openTab(track: "learned" | "changed"): void {
+  const tab = screen.getAllByTestId("lb-tab").find((el) => el.getAttribute("data-track") === track);
+  fireEvent.click(tab!);
+}
+
+/** No key of a catalog may reach the screen: a missing string shows as its key. */
+function expectNoRawKeys(): void {
+  expect(document.body.textContent ?? "").not.toMatch(/learning_book\.|self_improvement\.|nav\.\w/);
+}
+
+beforeEach(async () => {
+  window.localStorage.clear();
+  setUiLanguage("en");
+  await loadLocaleChunk("learning_book");
+  await loadLocaleChunk("self_improvement");
+  useEventStore.setState({ activeSection: "learning-book", toasts: [] });
+  useSelfBuildFocus.setState({ buildId: null });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("LearningBookView", () => {
+  it("shows an entry of each loop in the same four parts", async () => {
+    installFetch(book());
+    show();
+
+    expect((await rows()).map((el) => el.getAttribute("data-entry-id"))).toEqual([MEMORY.id, CHECK.id, LESSON.id]);
+    const memory = within(row(MEMORY.id));
+    expect(memory.getByTestId("lb-what").textContent).toBe("Prefers answers without a summary at the end.");
+    expect(memory.getByTestId("lb-state").textContent).toBe("In effect");
+    expect(memory.getByTestId("lb-from").textContent).toBe("Memory and notes · you said: “stop summarising everything”");
+    expect(memory.getByTestId("lb-expected").textContent).toBe("To be at hand in later conversations.");
+    expect(memory.getByTestId("lb-seen").textContent).toBe("Not measured.");
+
+    const check = within(row(CHECK.id));
+    expect(check.getByTestId("lb-from").textContent).toBe("Ideas & Implementation · project atlas");
+    expect(check.getByTestId("lb-expected").textContent).toBe("To run after a change under db/.");
+    expect(check.getByTestId("lb-seen").textContent).toBe("Runs passed: 7 of 9.");
+    expect(within(row(LESSON.id)).getByTestId("lb-state").textContent).toBe("Archived");
+
+    openTab("changed");
+    expect((await rows()).map((el) => el.getAttribute("data-entry-id"))).toEqual([BUILD.id, SETTING.id, NOTE.id]);
+    const build = within(row(BUILD.id));
+    expect(build.getByTestId("lb-state").textContent).toBe("On trial");
+    expect(build.getByTestId("lb-from").textContent).toBe("Built for you · from 3 of your requests");
+    expect(build.getByTestId("lb-expected").textContent).toBe("Asked for 4 times on 3 days.");
+    expect(build.getByTestId("lb-seen").textContent).toBe("Uses so far: 4. Accepted 3 of 4, corrected 1, ignored 0.");
+
+    // A learned setting is called what the Self-improvement page calls it.
+    const setting = within(row(SETTING.id));
+    expect(setting.getByTestId("lb-what").textContent).toBe("Minimum match for a memory: 0 → 4");
+    expect(setting.getByTestId("lb-from").textContent).toBe("Self-improvement · measured on 84 tasks");
+    expect(setting.getByTestId("lb-expected").textContent).toMatch(/^To keep what let it in: \+11\.9 points on 84 tasks/);
+    expect(setting.getByTestId("lb-seen").textContent).toBe("Held again on 50 other tasks.");
+
+    // Too few requests to say how a note did: the page says so instead of a share.
+    const note = within(row(NOTE.id));
+    expect(note.getByTestId("lb-what").textContent).toBe("Quote paths with spaces for the shell tool.");
+    expect(note.getByTestId("lb-expected").textContent).toBe("Nothing was stated beforehand.");
+    expect(note.getByTestId("lb-seen").textContent).toBe("Shown in 3 of your requests. Too few to say how they went (fewer than 5).");
+    expectNoRawKeys();
+  });
+
+  it("keeps the two tracks apart", async () => {
+    installFetch(book());
+    show();
+    for (const el of await rows()) expect(el.getAttribute("data-track")).toBe("learned");
+    openTab("changed");
+    for (const el of await rows()) expect(el.getAttribute("data-track")).toBe("changed");
+    expect(screen.getAllByTestId("lb-tab").map((el) => el.textContent)).toEqual(["Learned3", "Changed3"]);
+  });
+
+  it("opens each entry in its loop's own page", async () => {
+    installFetch(book());
+    show();
+    await rows();
+    fireEvent.click(within(row(MEMORY.id)).getByTestId("lb-open"));
+    expect(useEventStore.getState().activeSection).toBe("agent-instructions");
+    fireEvent.click(within(row(CHECK.id)).getByTestId("lb-open"));
+    expect(useEventStore.getState().activeSection).toBe("folio");
+
+    openTab("changed");
+    fireEvent.click(within(row(SETTING.id)).getByTestId("lb-open"));
+    expect(useEventStore.getState().activeSection).toBe("self-improvement");
+    // A build opens as its own case file in "Built for you".
+    fireEvent.click(within(row(BUILD.id)).getByTestId("lb-open"));
+    expect(useEventStore.getState().activeSection).toBe("self-build");
+    expect(useSelfBuildFocus.getState().buildId).toBe("b1");
+  });
+
+  it("says in words what is new since the last look, and remembers this look", async () => {
+    const calls = installFetch(book());
+    show();
+    expect((await screen.findByTestId("lb-since")).textContent).toBe("This is your first look. So far: 3 learned, 3 changed.");
+    expect(calls[0].url).toBe("/api/learning-book");
+    expect(screen.queryByTestId("lb-new")).toBeNull();
+    expect(Number(window.localStorage.getItem(LAST_LOOK_KEY))).toBeGreaterThanOrEqual(NOW);
+    cleanup();
+
+    const last = NOW - DAY;
+    window.localStorage.setItem(LAST_LOOK_KEY, String(last));
+    const again = installFetch(book({ since: { since_ms: last, learned: 1, changed: 0 } }));
+    show();
+    expect((await screen.findByTestId("lb-since")).textContent).toBe("Since your last look yesterday: 1 learned, 0 changed.");
+    expect(again[0].url).toBe(`/api/learning-book?since_ms=${last}`);
+    // Only what is newer than the last look is marked.
+    expect(within(row(MEMORY.id)).getByTestId("lb-new").textContent).toBe("New");
+    expect(within(row(CHECK.id)).queryByTestId("lb-new")).toBeNull();
+    cleanup();
+
+    installFetch(book({ since: { since_ms: last, learned: 0, changed: 0 } }));
+    show();
+    expect((await screen.findByTestId("lb-since")).textContent).toMatch(/^Nothing new since your last look/);
+  });
+
+  it("opens on the track that has something new", async () => {
+    window.localStorage.setItem(LAST_LOOK_KEY, String(NOW - DAY));
+    installFetch(book({ since: { since_ms: NOW - DAY, learned: 0, changed: 2 } }));
+    show();
+    expect((await screen.findByTestId("lb-track")).getAttribute("data-track")).toBe("changed");
+  });
+
+  it("names each loop's state and calls the loop's own button", async () => {
+    const calls = installFetch(book());
+    show();
+    const loops = await screen.findAllByTestId("lb-loop");
+    expect(loops.map((el) => [el.getAttribute("data-loop"), within(el).getByTestId("lb-loop-state").textContent])).toEqual([
+      ["memory", "Running"],
+      ["folio", "Paused"],
+      ["self_build", "Running"],
+      ["self_improvement", "Running"],
+    ]);
+    // The memory has no stop of its own; the others show the loop's own word.
+    expect(within(loops[0]).queryByTestId("lb-loop-control")).toBeNull();
+    expect(within(loops[1]).getByTestId("lb-loop-control").textContent).toBe("Resume");
+    expect(within(loops[2]).getByTestId("lb-loop-control").textContent).toBe("Pause");
+    expect(within(loops[3]).getByTestId("lb-loop-control").textContent).toBe("Stop");
+
+    fireEvent.click(within(loops[3]).getByTestId("lb-loop-control"));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.method === "POST")).toEqual({ url: "/api/self-improvement/pause", method: "POST", body: { paused: true } });
+
+    fireEvent.click(within(loops[1]).getByTestId("lb-loop-open"));
+    expect(useEventStore.getState().activeSection).toBe("folio");
+  });
+
+  it("takes a change back through the loop's own route and announces nothing", async () => {
+    const calls = installFetch(book());
+    show();
+    await rows();
+    // What was learned on the fast clock has no button here.
+    expect(screen.queryByTestId("lb-take-back")).toBeNull();
+    openTab("changed");
+
+    fireEvent.click(within(row(BUILD.id)).getByTestId("lb-take-back"));
+    await waitFor(() => expect(row(BUILD.id).getAttribute("data-state")).toBe("taken_back"));
+    expect(calls.find((c) => c.method === "POST")).toEqual({ url: "/api/self-build/b1/undo", method: "POST", body: {} });
+    expect(within(row(BUILD.id)).queryByTestId("lb-take-back")).toBeNull();
+
+    fireEvent.click(within(row(SETTING.id)).getByTestId("lb-take-back"));
+    await waitFor(() => expect(row(SETTING.id).getAttribute("data-state")).toBe("taken_back"));
+    expect(calls.filter((c) => c.method === "POST")[1].url).toBe("/api/self-improvement/changes/c1/undo");
+    // No toast after an action (dodaios/ui/web/frontend/AGENTS.md).
+    expect(useEventStore.getState().toasts).toEqual([]);
+  });
+
+  it("locks a setting through the loop's own route; a note has no lock", async () => {
+    const calls = installFetch(book());
+    show();
+    await rows();
+    openTab("changed");
+    expect(within(row(NOTE.id)).queryByTestId("lb-lock")).toBeNull();
+    expect(within(row(BUILD.id)).queryByTestId("lb-lock")).toBeNull();
+
+    fireEvent.click(within(row(SETTING.id)).getByTestId("lb-lock"));
+    await waitFor(() => expect(row(SETTING.id).getAttribute("data-state")).toBe("locked"));
+    expect(calls.find((c) => c.method === "POST")).toEqual({
+      url: "/api/self-improvement/locks",
+      method: "POST",
+      body: { surface: "parameter", target: "recall.min_score" },
+    });
+    expect(within(row(SETTING.id)).getByTestId("lb-lock").textContent).toBe("Unlock");
+    expect(within(row(SETTING.id)).getByTestId("lb-state").textContent).toBe("Locked");
+  });
+
+  it("says beside the list when a loop refuses", async () => {
+    installFetch(book(), { fail: "a reverted change is not in effect" });
+    show();
+    await rows();
+    openTab("changed");
+    fireEvent.click(within(row(SETTING.id)).getByTestId("lb-take-back"));
+    expect((await screen.findByTestId("lb-action-error")).textContent).toBe("That did not work: a reverted change is not in effect");
+    expect(useEventStore.getState().toasts).toEqual([]);
+  });
+
+  it("names a loop that could not be read and still shows the rest", async () => {
+    installFetch(
+      book({
+        loops: [
+          head("memory", "agent-instructions"),
+          head("folio", "folio", { readable: false, state: "unreadable", entries: 0 }),
+          head("self_build", "self-build"),
+          head("self_improvement", "self-improvement"),
+        ],
+        unreadable: ["folio"],
+        learned: { entries: [MEMORY], total: 1, next_before_ms: null },
+      }),
+    );
+    show();
+    expect((await screen.findByTestId("lb-unreadable")).textContent).toBe(
+      "Could not be read: Ideas & Implementation. Entries from there are missing below. Everything else is complete.",
+    );
+    const folio = screen.getAllByTestId("lb-loop")[1];
+    expect(within(folio).getByTestId("lb-loop-state").textContent).toBe("Could not be read");
+    expect((await rows()).map((el) => el.getAttribute("data-entry-id"))).toEqual([MEMORY.id]);
+    expectNoRawKeys();
+  });
+
+  it("works with every loop switched off", async () => {
+    const off = ["memory", "folio", "self_build", "self_improvement"];
+    installFetch(
+      book({
+        loops: off.map((loop) => head(loop, "folio", { readable: false, state: "unreadable", entries: 0 })),
+        unreadable: off,
+        learned: { entries: [], total: 0, next_before_ms: null },
+        changed: { entries: [], total: 0, next_before_ms: null },
+      }),
+    );
+    show();
+    expect((await screen.findByTestId("lb-empty")).textContent).toMatch(/^Nothing learned yet\./);
+    openTab("changed");
+    expect(screen.getByTestId("lb-empty").textContent).toMatch(/^Nothing changed yet\./);
+    expect(screen.getByTestId("lb-since").textContent).toBe("This is your first look. So far: 0 learned, 0 changed.");
+    expectNoRawKeys();
+  });
+
+  it("pages a track back in time on request", async () => {
+    const before = NOW - 9 * DAY;
+    const older = book({ learned: { entries: [LESSON], total: 3, next_before_ms: null }, changed: null });
+    const calls = installFetch(book({ learned: { entries: [MEMORY, CHECK], total: 3, next_before_ms: before } }), { older });
+    show();
+    expect((await rows()).length).toBe(2);
+    fireEvent.click(screen.getByTestId("lb-earlier"));
+    await waitFor(() => expect(screen.getAllByTestId("lb-entry").length).toBe(3));
+    expect(calls[calls.length - 1].url).toBe(`/api/learning-book?before_ms=${before}&track=learned`);
+    expect(screen.queryByTestId("lb-earlier")).toBeNull();
+  });
+
+  it("survives an answer from another version of the backend", async () => {
+    const odd = { loops: [{ loop: "memory" }, null], learned: { entries: [{ id: "x:1", loop: "x", what: "kept" }, { what: "no id" }] }, changed: null, bets: [1] };
+    installFetch(odd as unknown as LearningBook);
+    show();
+    expect((await rows()).map((el) => within(el).getByTestId("lb-what").textContent)).toEqual(["kept"]);
+    expect(within(row("x:1")).getByTestId("lb-seen").textContent).toBe("Not measured.");
+  });
+
+  it("says what failed when the book cannot be loaded", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, json: async () => ({ detail: "boom" }) }) as Response));
+    show();
+    expect((await screen.findByTestId("lb-error")).textContent).toMatch(/could not be loaded \(boom\)/);
+  });
+
+  it("reads in German without a key or an English sentence of its own left over", async () => {
+    setUiLanguage("de");
+    await loadLocaleChunk("learning_book");
+    await loadLocaleChunk("self_improvement");
+    installFetch(book());
+    show();
+    await rows();
+    expect(screen.getByTestId("lb-since").textContent).toBe("Das ist dein erster Blick. Bisher: 3 gelernt, 3 geändert."); // i18n-allow: German UI fixture.
+    expect(within(row(CHECK.id)).getByTestId("lb-seen").textContent).toBe("Bestandene Läufe: 7 von 9."); // i18n-allow: German UI fixture.
+    openTab("changed");
+    expect(within(row(SETTING.id)).getByTestId("lb-take-back").textContent).toBe("Zurücknehmen"); // i18n-allow: German UI fixture.
+    expectNoRawKeys();
+  });
+});

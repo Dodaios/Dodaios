@@ -1,0 +1,138 @@
+{
+  "learning_book": {
+    "title": "Livro de aprendizagem",
+    "subtitle": "Tudo o que o assistente aprendeu e mudou por si próprio, dos quatro lugares em que aprende. Cada entrada diz o que é, de onde vem, o que se esperava dela e o que foi observado até agora.",
+    "loading": "A carregar o livro de aprendizagem",
+    "tracks": "Aprendido e mudado",
+    "earlier": "Mostrar entradas anteriores",
+    "unreadable": "Não foi possível ler: {loops}. As entradas de lá faltam abaixo. Tudo o resto está completo.",
+    "error": {
+      "load": "Não foi possível carregar o livro de aprendizagem ({detail}). Verifica se o Dodaios está a correr e tenta de novo.",
+      "retry": "Tentar de novo",
+      "action": "Isso não funcionou: {detail}"
+    },
+    "since": {
+      "first": "É a tua primeira visita. Até agora: {learned} aprendido, {changed} mudado.",
+      "new": "Desde a tua última visita {when}: {learned} aprendido, {changed} mudado.",
+      "none": "Nada de novo desde a tua última visita {when}."
+    },
+    "loops": {
+      "title": "Onde aprende"
+    },
+    "loop": {
+      "memory": {
+        "name": "Memória e notas",
+        "about": "Notas e memórias que guarda das vossas conversas."
+      },
+      "folio": {
+        "about": "Lições e verificações do trabalho nos teus projetos."
+      },
+      "self_build": {
+        "about": "Skills, rotinas e ajudantes criados para pedidos que repetes."
+      },
+      "self_improvement": {
+        "about": "Definições e regras testadas em rondas de aprendizagem e mantidas por medição."
+      }
+    },
+    "loop_state": {
+      "running": "A correr",
+      "paused": "Em pausa",
+      "stopped": "Parado",
+      "unreadable": "Não foi possível ler"
+    },
+    "loop_body": {
+      "unreadable": "Não está a correr nesta app, ou os registos não puderam ser abertos. As entradas faltam abaixo.",
+      "first_visit": "Ainda não começou. Começa depois da tua primeira visita à página.",
+      "quiet_start": "Nos primeiros dias tranquilos: observa o que repetes e ainda não cria nada.",
+      "readonly": "Uma versão mais recente da app escreveu estes registos. Esta versão só os mostra.",
+      "memory_stopped": "O ciclo de aprendizagem não está a correr nesta sessão. O que já aprendeu mantém-se.",
+      "self_build_paused": "Nada é observado nem criado até retomares. O que foi criado mantém-se.",
+      "folio_paused": "Nenhuma execução nova começa até retomares.",
+      "self_improvement_stopped": "Nada é testado, medido ou mudado até retomares. O que já aprendeu continua em vigor."
+    },
+    "control": {
+      "pause": "Pausar",
+      "stop": "Parar",
+      "resume": "Retomar"
+    },
+    "track": {
+      "learned": {
+        "tab": "Aprendido",
+        "about": "Notas, lições, verificações e memórias. Valem a partir do momento em que são escritas.",
+        "empty": "Ainda nada aprendido. As notas e memórias aparecem aqui depois das conversas; as lições e verificações, depois do trabalho nos teus projetos."
+      },
+      "changed": {
+        "tab": "Mudado",
+        "about": "Definições, regras, skills, rotinas e políticas. Cada mudança passou por um registo que guarda o estado anterior, por isso pode ser desfeita.",
+        "empty": "Ainda nada mudado. Uma mudança aparece aqui quando algo criado entra em teste ou uma ronda de aprendizagem admite uma mudança."
+      }
+    },
+    "entry": {
+      "new": "Novo",
+      "open": "Abrir em {loop}"
+    },
+    "field": {
+      "from": "Origem",
+      "expected": "Esperado",
+      "seen": "Observado até agora"
+    },
+    "kind": {
+      "memory": "Memória",
+      "note": "Nota",
+      "lesson": "Lição",
+      "check": "Verificação",
+      "parameter": "Definição",
+      "coding_policy": "Regra de programação",
+      "skill": "Skill",
+      "routine": "Rotina",
+      "agent": "Ajudante",
+      "code": "Mudança de código",
+      "other": "Mudança"
+    },
+    "state": {
+      "on_trial": "Em teste",
+      "in_effect": "Em vigor",
+      "taken_back": "Desfeito",
+      "archived": "Arquivado",
+      "locked": "Bloqueado"
+    },
+    "what": {
+      "coding_policy": "Uma regra sobre como os agentes de programação são conduzidos"
+    },
+    "from": {
+      "quote": "disseste: “{quote}”",
+      "project": "projeto {project}",
+      "requests": "de {n} dos teus pedidos",
+      "tasks": "medido em {n} tarefas",
+      "own_note": "escrita depois de uma ferramenta falhar e uma chamada posterior funcionar"
+    },
+    "expected": {
+      "none": "Nada foi registado de antemão.",
+      "admitted": "Manter aquilo que a fez ser admitida: {proof}.",
+      "remembered": "Estar à mão em conversas posteriores.",
+      "remembered_soul": "Moldar, daqui em diante, a forma como fala e age.",
+      "recalled": "Ser entregue ao agente de programação quando uma tarefa posterior tratar do mesmo.",
+      "check": "Correr depois de uma mudança em {trigger}.",
+      "check_any": "Correr depois de cada mudança no projeto."
+    },
+    "seen": {
+      "not_measured": "Não medido.",
+      "uses_none": "Ainda não usado.",
+      "runs_none": "Ainda não correu.",
+      "runs": "Execuções aprovadas: {passes} de {runs}.",
+      "uses": "Utilizações até agora: {uses}.",
+      "outcomes": "Aceites {accepted} de {uses}, corrigidas {corrected}, ignoradas {ignored}.",
+      "held": "Manteve-se de novo em mais {n} tarefas.",
+      "not_held": "Não se manteve em mais {n} tarefas.",
+      "track": "Mostrada em {shown} dos teus pedidos. Correram bem: {through} de {shown}.",
+      "track_few": "Mostrada em {shown} dos teus pedidos. São poucos para dizer como correram (menos de {min})."
+    },
+    "action": {
+      "take_back": "Desfazer",
+      "lock": "Bloquear",
+      "unlock": "Desbloquear",
+      "named": "{action}: {what}",
+      "lock_effect": "Uma mudança bloqueada fica como está: o assistente não a muda nem a desfaz por si. Tu continuas a poder."
+    }
+  }
+}

@@ -45,6 +45,7 @@ export const SECTION_LABEL_KEYS: Record<SectionId, string> = {
   "chat-workspace": "nav.chat_workspace",
   "agentic-ide-classic": "quick_switch.terminal_grid",
   marketplace: "nav.marketplace",
+  "learning-book": "nav.learning_book",
   "self-build": "nav.self_build",
   "self-improvement": "nav.self_improvement",
   folio: "nav.folio",

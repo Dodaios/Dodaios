@@ -1,0 +1,138 @@
+{
+  "learning_book": {
+    "title": "Learning book",
+    "subtitle": "Everything the assistant learned and changed by itself, from all four places it learns in. Every entry says what it is, where it comes from, what it was expected to do and what was seen so far.",
+    "loading": "Loading the learning book",
+    "tracks": "Learned and changed",
+    "earlier": "Show earlier entries",
+    "unreadable": "Could not be read: {loops}. Entries from there are missing below. Everything else is complete.",
+    "error": {
+      "load": "The learning book could not be loaded ({detail}). Check that Dodaios is running, then try again.",
+      "retry": "Try again",
+      "action": "That did not work: {detail}"
+    },
+    "since": {
+      "first": "This is your first look. So far: {learned} learned, {changed} changed.",
+      "new": "Since your last look {when}: {learned} learned, {changed} changed.",
+      "none": "Nothing new since your last look {when}."
+    },
+    "loops": {
+      "title": "Where it learns"
+    },
+    "loop": {
+      "memory": {
+        "name": "Memory and notes",
+        "about": "Notes and memories it keeps from your conversations."
+      },
+      "folio": {
+        "about": "Lessons and checks from the work on your projects."
+      },
+      "self_build": {
+        "about": "Skills, routines and helpers built for requests you repeat."
+      },
+      "self_improvement": {
+        "about": "Settings and rules tried in learning rounds and kept by measurement."
+      }
+    },
+    "loop_state": {
+      "running": "Running",
+      "paused": "Paused",
+      "stopped": "Stopped",
+      "unreadable": "Could not be read"
+    },
+    "loop_body": {
+      "unreadable": "It is not running in this app, or its records could not be opened. Its entries are missing below.",
+      "first_visit": "Not started yet. It starts after your first visit to its page.",
+      "quiet_start": "In its quiet first days: it watches what you repeat and builds nothing yet.",
+      "readonly": "A newer version of the app wrote these records. This version only shows them.",
+      "memory_stopped": "The learning loop is not running in this session. What it already learned stays.",
+      "self_build_paused": "Nothing is noticed or built until you resume. What it built stays.",
+      "folio_paused": "No new run starts until you resume.",
+      "self_improvement_stopped": "Nothing is tried, measured or changed until you resume. What it already learned stays in effect."
+    },
+    "control": {
+      "pause": "Pause",
+      "stop": "Stop",
+      "resume": "Resume"
+    },
+    "track": {
+      "learned": {
+        "tab": "Learned",
+        "about": "Notes, lessons, checks and memories. They apply from the moment they are written.",
+        "empty": "Nothing learned yet. Notes and memories appear here after conversations, lessons and checks after work on your projects."
+      },
+      "changed": {
+        "tab": "Changed",
+        "about": "Settings, rules, skills, routines and policies. Each one went through a record that keeps the earlier state, so it can be taken back.",
+        "empty": "Nothing changed yet. A change appears here when a build goes on trial or a learning round lets a change in."
+      }
+    },
+    "entry": {
+      "new": "New",
+      "open": "Open in {loop}"
+    },
+    "field": {
+      "from": "From",
+      "expected": "Expected",
+      "seen": "Seen so far"
+    },
+    "kind": {
+      "memory": "Memory",
+      "note": "Note",
+      "lesson": "Lesson",
+      "check": "Check",
+      "parameter": "Setting",
+      "coding_policy": "Coding rule",
+      "skill": "Skill",
+      "routine": "Routine",
+      "agent": "Helper",
+      "code": "Code change",
+      "other": "Change"
+    },
+    "state": {
+      "on_trial": "On trial",
+      "in_effect": "In effect",
+      "taken_back": "Taken back",
+      "archived": "Archived",
+      "locked": "Locked"
+    },
+    "what": {
+      "coding_policy": "A rule for steering coding agents"
+    },
+    "from": {
+      "quote": "you said: “{quote}”",
+      "project": "project {project}",
+      "requests": "from {n} of your requests",
+      "tasks": "measured on {n} tasks",
+      "own_note": "written after a tool failed and a later call worked"
+    },
+    "expected": {
+      "none": "Nothing was stated beforehand.",
+      "admitted": "To keep what let it in: {proof}.",
+      "remembered": "To be at hand in later conversations.",
+      "remembered_soul": "To shape how it speaks and acts from now on.",
+      "recalled": "To be handed to the coding agent when a later task is about the same thing.",
+      "check": "To run after a change under {trigger}.",
+      "check_any": "To run after every change in the project."
+    },
+    "seen": {
+      "not_measured": "Not measured.",
+      "uses_none": "Not used yet.",
+      "runs_none": "Not run yet.",
+      "runs": "Runs passed: {passes} of {runs}.",
+      "uses": "Uses so far: {uses}.",
+      "outcomes": "Accepted {accepted} of {uses}, corrected {corrected}, ignored {ignored}.",
+      "held": "Held again on {n} other tasks.",
+      "not_held": "Did not hold on {n} other tasks.",
+      "track": "Shown in {shown} of your requests. Went through: {through} of {shown}.",
+      "track_few": "Shown in {shown} of your requests. Too few to say how they went (fewer than {min})."
+    },
+    "action": {
+      "take_back": "Take back",
+      "lock": "Lock",
+      "unlock": "Unlock",
+      "named": "{action}: {what}",
+      "lock_effect": "A locked change stays as it is: the assistant neither changes it nor takes it back by itself. You still can."
+    }
+  }
+}
