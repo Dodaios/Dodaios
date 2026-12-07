@@ -35,11 +35,6 @@ from dodaios.core.events import (
 from dodaios.terminal import PtyManager
 
 from .fast_bootstrap import dist_file  # noqa: F401 -- patched via this module
-from .spa_build import (
-    missing_build_watch,  # noqa: F401 -- patched via this module
-    )
-from .surface_security import SurfaceSecurity, set_browser_login_required
-
 from .server_parts.app_setup import AppSetupMixin
 from .server_parts.background import BackgroundServicesMixin, _follow_main_saved  # noqa: F401
 from .server_parts.boot_stacks import BootStacksMixin
@@ -51,6 +46,10 @@ from .server_parts.static_assets import (  # noqa: F401
     _SpaFallbackRoute,
 )
 from .server_parts.websocket import WebSocketMixin
+from .spa_build import (
+    missing_build_watch,  # noqa: F401 -- patched via this module
+)
+from .surface_security import SurfaceSecurity, set_browser_login_required
 
 if TYPE_CHECKING:
     import uvicorn

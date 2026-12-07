@@ -286,6 +286,21 @@ def _probe_env(account: str | None) -> dict[str, str]:
     return dict(os.environ)
 
 
+def _locate_probe_target(
+    sid: str, account_id: str, cwd: str
+) -> tuple[Path, str, Path, float] | None:
+    found = find_session_file(sid, account_id)
+    folder = Path(cwd).expanduser() if cwd else None
+    if found is None or folder is None or not folder.is_dir():
+        return None
+    path, account = found
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:  # the record vanished meanwhile: nothing to report
+        return None
+    return path, account, folder, mtime
+
+
 async def probe_breakdown(
     *, vendor_session: str, cwd: str, model: str = "", account_id: str = ""
 ) -> Breakdown | None:
@@ -302,15 +317,10 @@ async def probe_breakdown(
     sid = fork_source or resume_id
     if not sid:
         return None
-    found = await asyncio.to_thread(find_session_file, sid, account_id)
-    folder = Path(cwd).expanduser() if cwd else None
-    if found is None or folder is None or not folder.is_dir():
+    located = await asyncio.to_thread(_locate_probe_target, sid, account_id, cwd)
+    if located is None:
         return None
-    path, account = found
-    try:
-        mtime = path.stat().st_mtime
-    except OSError:  # the record vanished meanwhile: nothing to report
-        return None
+    _path, account, folder, mtime = located
     cached = _probe_cache.get(sid)
     if cached and cached[0] == mtime and time.monotonic() - cached[1] < _PROBE_CACHE_S:
         return cached[2]

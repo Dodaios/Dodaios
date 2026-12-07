@@ -271,10 +271,15 @@ def _one_per_file(attached: list[tuple[str, str]], analysed: list[Any]) -> list[
             out.append(found)
             continue
         mime = mimetypes.guess_type(name)[0] or ""
+        kind = (
+            drop_analysis.KIND_IMAGE
+            if mime.startswith("image/")
+            else drop_analysis.KIND_OTHER
+        )
         out.append(drop_analysis.DropAnalysis(
             name=name,
             reference=reference,
-            kind=drop_analysis.KIND_IMAGE if mime.startswith("image/") else drop_analysis.KIND_OTHER,
+            kind=kind,
             note="Not read here (too large or not readable); it is attached as a file.",
         ))
     return out

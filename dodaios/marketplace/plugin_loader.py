@@ -1,6 +1,7 @@
 """PluginToolLoader — the single static entry point for the plugin tool slot.
 
-Registered once in pyproject.toml: plugin-tools = dodaios.marketplace.plugin_loader:PluginToolLoader.
+Registered once in pyproject.toml:
+``plugin-tools = dodaios.marketplace.plugin_loader:PluginToolLoader``.
 The brain factory recognises is_virtual_loader=True and calls expand() -> list[Tool].
 Mirror of dodaios/clis/loader.py: it returns the active tools of the shared
 PluginToolRegistry, or [] when none is published yet (the BrainToolsChanged

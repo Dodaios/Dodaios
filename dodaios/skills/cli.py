@@ -179,18 +179,22 @@ async def _skill_run(name: str) -> int:
         from dodaios.core.paths import user_skills_dir
         from dodaios.skills.registry import SkillRegistry
 
-        roots = [
-            user_skills_dir(),
-            Path(__file__).resolve().parents[1] / "skills" / "builtin",
-        ]
-        combined_registry = None
-        for root in roots:
-            if root.exists():
-                reg = SkillRegistry(root, bus)
-                reg.reload()
-                combined_registry = reg  # last one wins, fallback pattern
-                if reg.get(name) is not None:
-                    break
+        def _load_registry() -> SkillRegistry | None:
+            roots = [
+                user_skills_dir(),
+                Path(__file__).resolve().parents[1] / "skills" / "builtin",
+            ]
+            combined = None
+            for root in roots:
+                if root.exists():
+                    reg = SkillRegistry(root, bus)
+                    reg.reload()
+                    combined = reg  # last one wins, fallback pattern
+                    if reg.get(name) is not None:
+                        break
+            return combined
+
+        combined_registry = await asyncio.to_thread(_load_registry)
         runner = SkillRunner(registry=combined_registry, bus=bus)  # type: ignore[call-arg]
         result = await runner.run(match)  # type: ignore[attr-defined]
     except Exception as e:  # noqa: BLE001

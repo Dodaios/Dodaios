@@ -64,7 +64,15 @@ class AgentChatHostState:
     _voice_call_chats: dict[str, str]
     store: AgentChatStore
 
-    async def _ask(self, session_id: str, turn_id: str, call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
+    async def _ask(
+        self,
+        session_id: str,
+        turn_id: str,
+        call_id: str,
+        name: str,
+        args: dict[str, Any],
+        summary: str,
+    ) -> str:
         raise NotImplementedError
 
     async def _await_finishing(self, session_id: str) -> None:
@@ -111,17 +119,29 @@ class AgentChatHostState:
     def _refresh_picture_handoffs(self, session: Any) -> None:
         raise NotImplementedError
 
-    async def _resolve_turn_question(self, session_id: str, card: turn_prompts.OpenAsk, answers: list[QuestionAnswer]) -> None:
+    async def _resolve_turn_question(
+        self,
+        session_id: str,
+        card: turn_prompts.OpenAsk,
+        answers: list[QuestionAnswer],
+    ) -> None:
         raise NotImplementedError
 
     @staticmethod
-    def _restore_credential_save(session_id: str, spec: CredentialSpec, owner: str | None=...) -> Callable | None:
+    def _restore_credential_save(
+        session_id: str, spec: CredentialSpec, owner: str | None = ...
+    ) -> Callable | None:
         raise NotImplementedError
 
     def _running_turn_id(self, session_id: str) -> str | None:
         raise NotImplementedError
 
-    def _set_steerer(self, session_id: str, turn_id: str, writer: Callable[..., Awaitable[bool]] | None) -> None:
+    def _set_steerer(
+        self,
+        session_id: str,
+        turn_id: str,
+        writer: Callable[..., Awaitable[bool]] | None,
+    ) -> None:
         raise NotImplementedError
 
     def _turn_prompt_lock(self) -> asyncio.Lock:
@@ -153,7 +173,25 @@ class AgentChatHostState:
     def running_session_ids(self) -> list[str]:
         raise NotImplementedError
 
-    async def send(self, session_id: str, text: str, attachments: list[dict[str, Any]] | None=..., *, tool_choices: list[str] | None=..., incoming: IncomingMessage | None=..., direct_user: bool=..., read_only: bool=..., control_owned: bool=..., control_runner: Any=..., output_language: str=..., native_goal: bool=..., display_text: str | None=..., routine_run: bool=..., author: dict[str, str] | None=..., background_result: bool=...) -> str:
+    async def send(
+        self,
+        session_id: str,
+        text: str,
+        attachments: list[dict[str, Any]] | None = ...,
+        *,
+        tool_choices: list[str] | None = ...,
+        incoming: IncomingMessage | None = ...,
+        direct_user: bool = ...,
+        read_only: bool = ...,
+        control_owned: bool = ...,
+        control_runner: Any = ...,
+        output_language: str = ...,
+        native_goal: bool = ...,
+        display_text: str | None = ...,
+        routine_run: bool = ...,
+        author: dict[str, str] | None = ...,
+        background_result: bool = ...,
+    ) -> str:
         raise NotImplementedError
 
     def take_deny_feedback(self, session_id: str, call_id: str) -> str:

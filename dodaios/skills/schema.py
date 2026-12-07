@@ -9,7 +9,7 @@ here (not in events.py) so we don't have to touch the core layer.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
@@ -22,7 +22,7 @@ from dodaios.core.protocols import RiskTier
 # Lifecycle state
 # ----------------------------------------------------------------------
 
-class SkillLifecycleState(str, Enum):
+class SkillLifecycleState(StrEnum):
     """Phases in a skill's lifecycle."""
     DRAFT = "draft"            # not yet validated / broken
     VALIDATED = "validated"    # frontmatter OK, tools exist
