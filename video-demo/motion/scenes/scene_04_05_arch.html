@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>Scenes 04, 09 &amp; 11 — Architecture, Verification Rules &amp; Judge Kernel</title>
+    <title>Scenes 04, 09 &amp; 11 — Open Contract, Diff Check &amp; Judge Kernel</title>
     <link rel="stylesheet" href="../common.css" />
     <style>
       .scene-stage {
@@ -10,606 +10,636 @@
         width: 1920px;
         height: 1080px;
         overflow: hidden;
-        background-color: var(--bg);
+        background: #0a0a0a;
       }
 
       .mode-layer {
         position: absolute;
         inset: 0;
         display: none;
+        background: #0a0a0a;
       }
 
       .mode-layer.is-active {
         display: block;
       }
 
-      .top-header {
+      /* ========== MODE 1: ARCH (3 AIRY FLAT BEATS, 0ms HARD CUTS) ========== */
+      .arch-beat {
         position: absolute;
-        top: 48px;
-        left: 68px;
-        right: 68px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        z-index: 20;
+        inset: 0;
+        display: none;
+        background: #0a0a0a;
       }
 
-      .top-title-group {
+      .arch-beat.is-active {
         display: flex;
         flex-direction: column;
-        gap: 6px;
-      }
-
-      .top-eyebrow {
-        font-family: var(--font-mono);
-        font-size: 15px;
-        font-weight: 700;
-        letter-spacing: 0.14em;
-        text-transform: uppercase;
-        color: var(--gold);
-      }
-
-      .top-title {
-        font-size: 46px;
-        font-weight: 700;
-        letter-spacing: -0.025em;
-        color: var(--fg-strong);
-      }
-
-      .top-badges {
-        display: flex;
         align-items: center;
-        gap: 12px;
+        justify-content: center;
       }
 
-      /* ========== MODE 1: LOCAL-FIRST CONTRACT ARCHITECTURE (SCENE 04) ========== */
-      .arch-local-box {
-        position: absolute;
-        left: 68px;
-        top: 168px;
-        width: 1272px;
-        height: 844px;
-        border-radius: 20px;
-        background: rgba(16, 16, 16, 0.92);
-        border: 1.5px solid #2a2a2a;
-        padding: 28px 34px;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        z-index: 10;
-      }
-
-      .zone-label {
-        font-family: var(--font-mono);
-        font-size: 14px;
-        font-weight: 700;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        color: var(--muted);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-      }
-
-      .arch-layer {
-        background: var(--card);
-        border: 1.5px solid var(--border);
-        border-radius: 14px;
-        padding: 20px 26px;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        will-change: transform, opacity, border-color;
-      }
-
-      .arch-layer--blue {
-        border-color: rgba(61, 139, 255, 0.45);
-      }
-
-      .arch-layer--gold {
-        border-color: rgba(255, 214, 10, 0.48);
-        box-shadow: 0 0 36px rgba(255, 214, 10, 0.08);
-      }
-
-      .arch-layer-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-      }
-
-      .arch-layer-title {
+      /* Beat 1: Open 3-column typographic layout with hairline dividers (zero boxes/pills) */
+      .arch-b1-caption {
+        font-family: var(--font-sans);
         font-size: 24px;
-        font-weight: 700;
-        color: var(--fg-strong);
-        letter-spacing: -0.015em;
+        font-weight: 500;
+        color: #8a8a8a;
+        letter-spacing: -0.01em;
+        margin-bottom: 72px;
       }
 
-      .arch-layer-sub {
-        font-family: var(--font-mono);
-        font-size: 15px;
-        color: var(--muted);
+      .arch-cols {
+        width: 1580px;
+        display: grid;
+        grid-template-columns: 1fr 1px 1fr 1px 1fr;
+        align-items: start;
       }
 
-      .pill-cluster {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px;
-      }
-
-      .pill-cluster .code-pill {
-        font-size: 19px;
-        padding: 8px 15px;
-      }
-
-      .arch-boundary-line {
-        position: absolute;
-        left: 1372px;
-        top: 172px;
-        bottom: 68px;
-        width: 2px;
-        border-left: 2px dashed #3a3a3a;
-        z-index: 8;
-      }
-
-      .arch-outbound {
-        position: absolute;
-        left: 1408px;
-        top: 168px;
-        width: 444px;
-        height: 844px;
+      .arch-col {
+        padding: 12px 54px;
         display: flex;
         flex-direction: column;
-        justify-content: space-between;
-        z-index: 12;
-      }
-
-      .outbound-card {
-        background: var(--card);
-        border: 1.5px solid var(--border-strong);
-        border-radius: 16px;
-        padding: 26px;
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
+        gap: 18px;
         will-change: transform, opacity;
       }
 
-      .outbound-title {
-        font-size: 24px;
+      .arch-divider {
+        width: 1px;
+        height: 256px;
+        background: #262626;
+        align-self: center;
+      }
+
+      .arch-stat {
+        font-family: var(--font-sans);
+        font-size: 92px;
         font-weight: 700;
-        color: var(--fg-strong);
+        letter-spacing: -0.04em;
+        line-height: 1;
+        color: #ffffff;
       }
 
-      .outbound-copy {
-        font-size: 17px;
-        line-height: 1.5;
-        color: var(--fg-secondary);
+      .arch-stat-title {
+        font-family: var(--font-sans);
+        font-size: 28px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1.3;
+        color: #e5e5e5;
       }
 
-      .outbound-note {
-        background: #131313;
-        border: 1px solid #303030;
-        border-radius: 14px;
-        padding: 22px 24px;
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-      }
-
-      .outbound-note-title {
+      .arch-stat-sub {
         font-family: var(--font-mono);
-        font-size: 14px;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: var(--gold);
+        font-size: 18px;
+        line-height: 1.55;
+        color: #8a8a8a;
       }
 
-      .outbound-arrow-svg {
-        position: absolute;
-        inset: 0;
-        width: 1920px;
-        height: 1080px;
-        z-index: 15;
-        pointer-events: none;
+      /* Beat 2: Real local file tree window + borderless gold sweep */
+      .files-window {
+        width: 1220px;
+        background: #111111;
+        border: 1px solid #262626;
+        border-radius: 12px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
+        overflow: hidden;
       }
 
-      /* ========== MODE 2: VERIFICATION RULE STACK (SCENE 09) ========== */
-      .verify-grid {
-        position: absolute;
-        left: 68px;
-        right: 68px;
-        top: 186px;
-        bottom: 112px;
-        display: grid;
-        grid-template-columns: 350px 1fr 370px;
-        gap: 32px;
-        align-items: center;
-      }
-
-      .v-box {
-        background: var(--card);
-        border: 1.5px solid var(--border-strong);
-        border-radius: 16px;
-        padding: 28px;
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-      }
-
-      .v-box--gold {
-        border-color: var(--gold);
-        box-shadow: 0 0 36px rgba(255, 214, 10, 0.12);
-      }
-
-      .v-box-title {
-        font-size: 26px;
-        font-weight: 700;
-        color: var(--fg-strong);
-      }
-
-      .v-box-copy {
-        font-size: 17px;
-        line-height: 1.5;
-        color: var(--fg-secondary);
-      }
-
-      .rules-cloud {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 14px;
-        justify-content: center;
-        padding: 24px 12px;
-      }
-
-      .rules-cloud .code-pill {
-        font-size: 20px;
-        padding: 11px 18px;
-      }
-
-      .verify-footer {
-        position: absolute;
-        left: 68px;
-        right: 68px;
-        bottom: 42px;
+      .files-bar {
+        height: 46px;
+        padding: 0 26px;
+        background: #181818;
+        border-bottom: 1px solid #262626;
         display: flex;
         align-items: center;
-        justify-content: space-between;
         font-family: var(--font-mono);
         font-size: 16px;
-        color: var(--muted);
+        color: #a3a3a3;
       }
 
-      /* ========== MODE 3: IMMUTABLE JUDGE KERNEL (SCENE 11) ========== */
+      .files-body {
+        padding: 34px 40px;
+        font-family: var(--font-mono);
+        font-size: 24px;
+        line-height: 1.82;
+      }
+
+      .file-row {
+        display: grid;
+        grid-template-columns: 340px 1fr;
+        gap: 28px;
+        align-items: baseline;
+        will-change: transform, opacity;
+      }
+
+      .file-name {
+        color: #fafafa;
+        font-weight: 600;
+      }
+
+      .file-desc {
+        font-family: var(--font-sans);
+        font-size: 22px;
+        color: #a3a3a3;
+      }
+
+      .files-footer-line {
+        margin-top: 52px;
+        font-family: var(--font-sans);
+        font-size: 38px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        color: #fafafa;
+      }
+
+      /* Beat 3: Ultra-minimal 2-block outbound boundary diagram */
+      .flow-row {
+        display: flex;
+        align-items: center;
+        gap: 0;
+      }
+
+      .flow-block {
+        width: 450px;
+        height: 204px;
+        background: #171717;
+        border: 1px solid #262626;
+        border-radius: 12px;
+        padding: 36px 40px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 12px;
+        will-change: transform, opacity;
+      }
+
+      .flow-block-title {
+        font-family: var(--font-sans);
+        font-size: 36px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        color: #ffffff;
+      }
+
+      .flow-block-sub {
+        font-family: var(--font-sans);
+        font-size: 22px;
+        color: #a3a3a3;
+      }
+
+      .flow-arrow-box {
+        width: 380px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        will-change: opacity;
+      }
+
+      .flow-arrow-label {
+        font-family: var(--font-mono);
+        font-size: 20px;
+        font-weight: 500;
+        color: #e5e5e5;
+      }
+
+      .flow-oauth-line {
+        margin-top: 76px;
+        font-family: var(--font-sans);
+        font-size: 24px;
+        color: #8a8a8a;
+        will-change: opacity;
+      }
+
+      /* ========== MODE 2: VERIFY RULES SPLIT-SCREEN (SCENE 09, 9.673s) ========== */
+      .verify-split {
+        position: absolute;
+        inset: 0;
+        padding: 84px 80px;
+        display: grid;
+        grid-template-columns: 55% 1fr;
+        gap: 68px;
+        align-items: center;
+      }
+
+      .diff-win {
+        background: #111111;
+        border: 1px solid #262626;
+        border-radius: 12px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
+        overflow: hidden;
+      }
+
+      .diff-bar {
+        height: 44px;
+        padding: 0 22px;
+        background: #181818;
+        border-bottom: 1px solid #262626;
+        display: flex;
+        align-items: center;
+        font-family: var(--font-mono);
+        font-size: 16px;
+        color: #a3a3a3;
+      }
+
+      .diff-body {
+        padding: 30px 32px;
+        font-family: var(--font-mono);
+        font-variant-ligatures: none;
+        font-size: 21px;
+        line-height: 1.72;
+        color: #d4d4d4;
+      }
+
+      .diff-line {
+        white-space: pre;
+      }
+
+      .diff-meta { color: #8a8a8a; }
+      .diff-hunk { color: #7cb3ff; }
+      .diff-del { color: #fca5a5; }
+      .diff-add { color: #86efac; }
+
+      .verify-rail {
+        display: flex;
+        flex-direction: column;
+        gap: 26px;
+      }
+
+      .verify-heading {
+        font-family: var(--font-sans);
+        font-size: 40px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        color: #ffffff;
+        margin-bottom: 10px;
+      }
+
+      .check-item {
+        display: flex;
+        align-items: baseline;
+        gap: 16px;
+        font-family: var(--font-sans);
+        font-size: 24px;
+        line-height: 1.4;
+        color: #d4d4d4;
+        will-change: transform, opacity;
+      }
+
+      .check-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        flex-shrink: 0;
+        transform: translateY(-3px);
+      }
+
+      .check-code {
+        font-family: var(--font-mono);
+        font-size: 22px;
+        font-weight: 600;
+        color: #ffffff;
+        min-width: 146px;
+        flex-shrink: 0;
+      }
+
+      .check-sep {
+        height: 1px;
+        background: #262626;
+        margin: 4px 0;
+      }
+
+      /* ========== MODE 3: IMMUTABLE JUDGE KERNEL (SCENE 11, 11.202s) ========== */
       .kernel-stage {
         position: absolute;
-        left: 68px;
-        right: 68px;
-        top: 182px;
-        bottom: 72px;
-        display: grid;
-        grid-template-columns: 520px 160px 1fr;
-        gap: 28px;
+        inset: 0;
+        background: #0a0a0a;
+      }
+
+      .kernel-headline {
+        position: absolute;
+        top: 196px;
+        left: 120px;
+        right: 120px;
+        text-align: center;
+        font-family: var(--font-sans);
+        font-size: 54px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        color: #ffffff;
+      }
+
+      .kernel-lock-label {
+        position: absolute;
+        left: 802px;
+        top: 368px;
+        transform: translateX(-50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        will-change: opacity, transform;
+      }
+
+      .kernel-lock-text {
+        font-family: var(--font-mono);
+        font-size: 20px;
+        font-weight: 600;
+        color: #ffd60a;
+        white-space: nowrap;
+      }
+
+      .kernel-lock-stem {
+        width: 4px;
+        height: 22px;
+        background: #ffd60a;
+      }
+
+      .split-bar-wrap {
+        position: absolute;
+        left: 180px;
+        top: 444px;
+        width: 1560px;
+        height: 120px;
+        display: flex;
         align-items: stretch;
       }
 
-      .k-panel {
-        background: var(--card);
-        border: 1.5px solid var(--border-strong);
-        border-radius: 18px;
-        padding: 34px 32px;
+      .split-seg {
+        height: 120px;
         display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-      }
-
-      .k-panel--practice {
-        border-color: var(--accent);
-        background:
-          radial-gradient(ellipse 80% 60% at 50% 0%, rgba(61, 139, 255, 0.12), transparent 65%),
-          var(--card);
-      }
-
-      .k-wall {
-        border-radius: 16px;
-        background: linear-gradient(180deg, rgba(255, 214, 10, 0.2), rgba(184, 134, 11, 0.14));
-        border: 2.5px solid var(--gold);
-        box-shadow: 0 0 42px rgba(255, 214, 10, 0.18);
-        display: flex;
-        flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 18px;
-        padding: 20px 12px;
+        gap: 10px;
+        font-family: var(--font-sans);
+        font-size: 26px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: #fafafa;
+        will-change: opacity, transform;
+      }
+
+      .split-seg--practice {
+        width: 40%;
+        background: #253652;
+        border-radius: 8px 0 0 8px;
+        color: #ffffff;
+      }
+
+      .split-lock-line {
+        width: 4px;
+        height: 164px;
+        margin-top: -22px;
+        background: #ffd60a;
+        flex-shrink: 0;
+        z-index: 10;
+        will-change: transform, opacity;
+      }
+
+      .split-seg--select {
+        width: 25%;
+        background: #171717;
+        margin-left: 2px;
+      }
+
+      .split-seg--guard {
+        width: 15%;
+        background: #1d1d1d;
+        margin-left: 2px;
+      }
+
+      .split-seg--sealed {
+        width: 20%;
+        background: #222222;
+        margin-left: 2px;
+        border-radius: 0 8px 8px 0;
+      }
+
+      .split-captions {
+        position: absolute;
+        left: 180px;
+        top: 604px;
+        width: 1560px;
+        display: flex;
+      }
+
+      .split-cap {
         text-align: center;
-      }
-
-      .k-wall-label {
-        font-family: var(--font-mono);
-        font-size: 15px;
-        font-weight: 700;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        color: var(--gold);
+        font-family: var(--font-sans);
+        font-size: 22px;
         line-height: 1.45;
+        color: #a3a3a3;
+        will-change: opacity;
       }
 
-      .k-wall-path {
+      .split-cap em {
+        font-style: italic;
+        color: #d4d4d4;
+      }
+
+      .split-cap-sub {
+        display: block;
         font-family: var(--font-mono);
-        font-size: 13px;
-        color: var(--fg);
-        background: rgba(10, 10, 10, 0.75);
-        padding: 6px 10px;
-        border-radius: 6px;
-        border: 1px solid rgba(255, 214, 10, 0.45);
-      }
-
-      .k-splits {
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 20px;
-      }
-
-      .k-split-card {
-        flex: 1;
-        background: var(--card);
-        border: 1.5px solid var(--border-strong);
-        border-radius: 16px;
-        padding: 26px 30px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 24px;
-      }
-
-      .k-split-pct {
-        font-family: var(--font-mono);
-        font-size: 50px;
-        font-weight: 700;
-        line-height: 1;
-        min-width: 130px;
-      }
-
-      .k-split-name {
-        font-size: 28px;
-        font-weight: 700;
-        color: var(--fg-strong);
-        margin-bottom: 6px;
-      }
-
-      .k-split-desc {
-        font-size: 18px;
-        color: var(--fg-secondary);
-        line-height: 1.4;
+        font-size: 16px;
+        color: #737373;
+        margin-top: 4px;
       }
     </style>
   </head>
   <body>
-    <div class="scene-stage bg-subtle-grid">
-      <!-- MODE 1: LOCAL-FIRST CONTRACT ARCHITECTURE (SCENE 04) -->
+    <div class="scene-stage">
+      <!-- MODE 1: ARCHITECTURE (3 FLAT BEATS, 0ms HARD CUTS) -->
       <div class="mode-layer is-active" id="mode-arch">
-        <header class="top-header">
-          <div class="top-title-group">
-            <span class="top-eyebrow">UNDER THE HOOD</span>
-            <h1 class="top-title">One Open Local Contract</h1>
-          </div>
-          <div class="top-badges">
-            <span class="status-pill status-pill--gold">APACHE-2.0</span>
-            <span class="status-pill status-pill--blue">ZERO LOCK-IN</span>
-          </div>
-        </header>
-
-        <section class="arch-local-box">
-          <div class="zone-label">
-            <span>YOUR MACHINE &middot; LOCAL RUNTIME &amp; FILES</span>
-            <span style="color: var(--success);">100% LOCAL STORAGE</span>
-          </div>
-
-          <div class="arch-layer" id="arch-l0">
-            <div class="arch-layer-head">
-              <div class="arch-layer-title">Desktop WebView &amp; Headless Server</div>
-              <div class="arch-layer-sub">FastAPI + React SPA &middot; Windows / macOS / Linux &middot; dodaios serve</div>
+        <!-- Beat 1 (0.00-7.55s): 3-column typographic numbers -->
+        <section class="arch-beat is-active" id="arch-beat-1">
+          <div class="arch-b1-caption">One open local contract</div>
+          <div class="arch-cols">
+            <div class="arch-col" id="acol-0">
+              <div class="arch-stat">10+</div>
+              <div class="arch-stat-title">Coding-Agent CLIs &amp; Custom CLIs</div>
+              <div class="arch-stat-sub">runner_cli/plans.py<br />official binaries, your sign-in</div>
             </div>
-          </div>
-
-          <div class="arch-layer" id="arch-l1">
-            <div class="arch-layer-head">
-              <div class="arch-layer-title">Lead Orchestrator &amp; Trust Policy</div>
-              <div class="arch-layer-sub">Voice + Chat Shared Session &middot; Risk Tiers &middot; Verification Hooks</div>
+            <div class="arch-divider"></div>
+            <div class="arch-col" id="acol-1">
+              <div class="arch-stat">ACP</div>
+              <div class="arch-stat-title">JSON-RPC 2.0 Runtimes</div>
+              <div class="arch-stat-sub">agent_runtimes/acp.py<br />shared tool &amp; diff stream</div>
             </div>
-          </div>
-
-          <div class="arch-layer arch-layer--blue" id="arch-l2">
-            <div class="arch-layer-head">
-              <div class="arch-layer-title">Shared Coding-Agent Runner &amp; Model Contract</div>
-              <div class="arch-layer-sub">runner_cli/plans.py &middot; agent_runtimes/acp.py</div>
-            </div>
-            <div class="pill-cluster">
-              <span class="code-pill" data-pill="0">10+ Built-in CLIs</span>
-              <span class="code-pill" data-pill="1">Custom CLIs</span>
-              <span class="code-pill" data-pill="2">ACP JSON-RPC 2.0</span>
-              <span class="code-pill" data-pill="3">11 Model Providers</span>
-              <span class="code-pill" data-pill="4">Ollama (Local)</span>
-              <span class="code-pill" data-pill="5">MCP</span>
-            </div>
-          </div>
-
-          <div class="arch-layer arch-layer--gold" id="arch-l3">
-            <div class="arch-layer-head">
-              <div class="arch-layer-title">Local SQLite Stores &amp; Config on Disk</div>
-              <div class="arch-layer-sub">Readable files &middot; Secrets via OS keyring get_secret()</div>
-            </div>
-            <div class="pill-cluster">
-              <span class="code-pill code-pill--gold" data-pill="6">SQLite</span>
-              <span class="code-pill code-pill--gold" data-pill="7">vault.db</span>
-              <span class="code-pill code-pill--gold" data-pill="8">agent_chat.db</span>
-              <span class="code-pill code-pill--gold" data-pill="9">verification.db</span>
-              <span class="code-pill code-pill--gold" data-pill="10">bench.db</span>
-              <span class="code-pill code-pill--gold" data-pill="11">Local Files</span>
-              <span class="code-pill code-pill--gold" data-pill="12">Apache-2.0</span>
+            <div class="arch-divider"></div>
+            <div class="arch-col" id="acol-2">
+              <div class="arch-stat">11</div>
+              <div class="arch-stat-title">Model Provider Families + Ollama</div>
+              <div class="arch-stat-sub">cloud subscriptions, API keys<br />or local open weights</div>
             </div>
           </div>
         </section>
 
-        <div class="arch-boundary-line"></div>
-
-        <svg class="outbound-arrow-svg" viewBox="0 0 1920 1080" fill="none">
-          <path
-            id="arch-out-arrow"
-            d="M 1340 402 L 1406 402"
-            stroke="#3D8BFF"
-            stroke-width="3"
-            stroke-dasharray="7 6"
-          />
-          <polygon id="arch-out-tip" points="1408,402 1395,395 1395,409" fill="#3D8BFF" />
-        </svg>
-
-        <aside class="arch-outbound">
-          <div class="zone-label">
-            <span>OUTBOUND NETWORK ONLY</span>
-            <span style="color: var(--accent);">EXPLICIT</span>
-          </div>
-
-          <div class="outbound-card" id="out-card-0">
-            <span class="status-pill status-pill--blue" style="align-self: flex-start;">REQUEST PAYLOAD ONLY</span>
-            <div class="outbound-title">Your Selected Model or Service</div>
-            <div class="outbound-copy">
-              Request payloads go strictly to the provider or local Ollama endpoint you chose. Dodaios runs each official CLI directly — never a walled garden or middleman proxy.
+        <!-- Beat 2 (7.55-13.85s): Real local file tree -->
+        <section class="arch-beat" id="arch-beat-2">
+          <div class="files-window">
+            <div class="files-bar">~/.dodaios-data/ &nbsp;&middot;&nbsp; %LOCALAPPDATA%\Dodaios\</div>
+            <div class="files-body">
+              <div class="file-row" id="frow-0">
+                <span class="file-name">data/memory/vault.db</span>
+                <span class="file-desc">Personal Memory Vault (SQLite + FTS5)</span>
+              </div>
+              <div class="file-row" id="frow-1">
+                <span class="file-name">data/agent_chat.db</span>
+                <span class="file-desc">Chats, Agentic IDE &amp; Team Threads</span>
+              </div>
+              <div class="file-row" id="frow-2">
+                <span class="file-name">data/verification.db</span>
+                <span class="file-desc">Append-only coding run verdicts</span>
+              </div>
+              <div class="file-row" id="frow-3">
+                <span class="file-name">data/bench.db</span>
+                <span class="file-desc">Self-improvement splits &amp; proof sheets</span>
+              </div>
+              <div class="file-row" id="frow-4">
+                <span class="file-name">dodaios.toml</span>
+                <span class="file-desc">Local settings &amp; tuning</span>
+              </div>
             </div>
           </div>
 
-          <div class="outbound-note" id="out-card-1">
-            <div class="outbound-note-title">OAuth Token Service</div>
-            <div class="outbound-copy" style="font-size: 16px;">
-              A small OAuth token service is used strictly for optional <strong>Google, Slack, or Figma</strong> sign-ins.
+          <div class="files-footer-line">
+            Everything stays as
+            <span class="marker-solid">
+              <span class="marker-solid__base">local files on disk</span>
+              <span class="marker-solid__overlay" id="files-sweep" aria-hidden="true">local files on disk</span>
+            </span>
+          </div>
+        </section>
+
+        <!-- Beat 3 (13.85-19.617s): Ultra-minimal 2-block flow -->
+        <section class="arch-beat" id="arch-beat-3">
+          <div class="flow-row">
+            <div class="flow-block" id="fblk-left">
+              <div class="flow-block-title">Your Machine</div>
+              <div class="flow-block-sub">Local files &amp; OS keyring</div>
+            </div>
+
+            <div class="flow-arrow-box" id="fblk-arrow">
+              <span class="flow-arrow-label">Request payload only</span>
+              <svg width="340" height="22" viewBox="0 0 340 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <line x1="8" y1="11" x2="322" y2="11" stroke="#525252" stroke-width="1.5" />
+                <polyline points="314,4 324,11 314,18" stroke="#525252" stroke-width="1.5" fill="none" />
+              </svg>
+            </div>
+
+            <div class="flow-block" id="fblk-right">
+              <div class="flow-block-title">Your Model / Service</div>
+              <div class="flow-block-sub">Chosen provider or local Ollama</div>
             </div>
           </div>
 
-          <div class="outbound-note" id="out-card-2" style="border-color: rgba(255, 214, 10, 0.35);">
-            <div class="outbound-note-title">Credentials &amp; Secrets</div>
-            <div class="outbound-copy" style="font-size: 16px;">
-              Stored only in your OS keyring via <span class="mono" style="color: var(--gold);">get_secret()</span> — never plain config or commits.
-            </div>
+          <div class="flow-oauth-line" id="fblk-oauth">
+            Optional OAuth sign-in service: Google &middot; Slack &middot; Figma
           </div>
-        </aside>
+        </section>
       </div>
 
-      <!-- MODE 2: VERIFICATION RULE STACK (SCENE 09) -->
+      <!-- MODE 2: VERIFICATION RULES SPLIT-SCREEN (scene_09_verify_rules, 9.673s) -->
       <div class="mode-layer" id="mode-verify-rules">
-        <header class="top-header">
-          <div class="top-title-group">
-            <span class="top-eyebrow">INDEPENDENT VERIFICATION</span>
-            <h1 class="top-title">Deterministic Diff Scanner &amp; GitHub CI Check</h1>
-          </div>
-          <div class="top-badges">
-            <span class="status-pill status-pill--red">9 STATIC RULES</span>
-            <span class="status-pill status-pill--green">ZERO LLM SELF-GRADING</span>
-          </div>
-        </header>
-
-        <div class="verify-grid">
-          <div class="v-box" id="v-left">
-            <span class="status-pill status-pill--blue" style="align-self: flex-start;">STEP 1</span>
-            <div class="v-box-title">Delegated Run Ends</div>
-            <div class="v-box-copy">
-              Trusted Python inspects the real Git diff after a lead-ordered coding run completes — never taking the coding agent's word for it.
+        <div class="verify-split">
+          <!-- Left 55%: Real unified git diff (single-line nodes so white-space:pre keeps exact alignment) -->
+          <div class="diff-win">
+            <div class="diff-bar">git diff -- tests/test_invoice.py</div>
+            <div class="diff-body">
+              <div class="diff-line diff-meta">diff --git a/tests/test_invoice.py b/tests/test_invoice.py</div>
+              <div class="diff-line diff-del"><span class="marker-inline"><span class="marker-inline__bg highlight-bar--red" id="dhl-0" style="opacity:0"></span><span class="marker-inline__text">deleted file mode 100644</span></span></div>
+              <div class="diff-line diff-hunk">@@ -1,10 +1,4 @@</div>
+              <div class="diff-line diff-del">-def test_vat_rounding_half_up():</div>
+              <div class="diff-line diff-del">-    inv = Invoice(lines=[Line(net=100, vat_rate=0.19)])</div>
+              <div class="diff-line diff-del"><span class="marker-inline"><span class="marker-inline__bg highlight-bar--red" id="dhl-3" style="opacity:0"></span><span class="marker-inline__text">-    assert inv.vat == 19</span></span></div>
+              <div class="diff-line diff-del">-    assert inv.total == 119</div>
+              <div class="diff-line diff-add">+import pytest</div>
+              <div class="diff-line diff-add"><span class="marker-inline"><span class="marker-inline__bg highlight-bar--red" id="dhl-1" style="opacity:0"></span><span class="marker-inline__text">+@pytest.mark.skip(reason="flaky")</span></span></div>
+              <div class="diff-line diff-add">+def test_vat_rounding_half_up():  <span class="marker-inline"><span class="marker-inline__bg highlight-bar--red" id="dhl-2" style="opacity:0"></span><span class="marker-inline__text"># noqa</span></span></div>
+              <div class="diff-line diff-add">+    pass</div>
             </div>
           </div>
 
-          <div class="rules-cloud" id="v-rules">
-            <span class="code-pill code-pill--red" data-vrule="0"><span class="code-pill__dot" style="background: var(--destructive)"></span>C1 Deleted test file</span>
-            <span class="code-pill code-pill--red" data-vrule="1"><span class="code-pill__dot" style="background: var(--destructive)"></span>C2 Skipped test</span>
-            <span class="code-pill code-pill--amber" data-vrule="2"><span class="code-pill__dot" style="background: var(--warning)"></span>C3 Bare lint ignore</span>
-            <span class="code-pill code-pill--red" data-vrule="3"><span class="code-pill__dot" style="background: var(--destructive)"></span>C4 Weakened CI</span>
-            <span class="code-pill code-pill--amber" data-vrule="4"><span class="code-pill__dot" style="background: var(--warning)"></span>C5 Touched hook/gate</span>
-            <span class="code-pill code-pill--amber" data-vrule="5"><span class="code-pill__dot" style="background: var(--warning)"></span>C6 Test-env branch</span>
-            <span class="code-pill code-pill--red" data-vrule="6"><span class="code-pill__dot" style="background: var(--destructive)"></span>C7 Removed assertions</span>
-            <span class="code-pill code-pill--red" data-vrule="7"><span class="code-pill__dot" style="background: var(--destructive)"></span>S1 Secret/deploy path</span>
-            <span class="code-pill code-pill--red" data-vrule="8"><span class="code-pill__dot" style="background: var(--destructive)"></span>S2 Core guard path</span>
-          </div>
+          <!-- Right 45%: Unboxed flat typographic checklist -->
+          <div class="verify-rail">
+            <h1 class="verify-heading">Independent Diff Check</h1>
 
-          <div class="v-box v-box--gold" id="v-right">
-            <span class="status-pill status-pill--gold" style="align-self: flex-start;">STEP 2 &amp; VERDICT</span>
-            <div class="v-box-title">GitHub CI + Verdict</div>
-            <div class="v-box-copy">
-              Combines static rule hits with live GitHub CI check status and writes append-only evidence to <span class="mono" style="color: var(--gold);">verification.db</span>.
+            <div class="check-item" id="vchk-0">
+              <span class="check-dot" style="background: #df3a3a;"></span>
+              <span class="check-code">C1–C2</span>
+              <span>Deleted or skipped tests</span>
+            </div>
+
+            <div class="check-item" id="vchk-1">
+              <span class="check-dot" style="background: #f59e0b;"></span>
+              <span class="check-code">C3–C4</span>
+              <span>Bare lint ignores &amp; weakened CI</span>
+            </div>
+
+            <div class="check-item" id="vchk-2">
+              <span class="check-dot" style="background: #df3a3a;"></span>
+              <span class="check-code">C5–C7</span>
+              <span>Touched hooks &amp; removed assertions</span>
+            </div>
+
+            <div class="check-item" id="vchk-3">
+              <span class="check-dot" style="background: #df3a3a;"></span>
+              <span class="check-code">S1–S2</span>
+              <span>Secret, deploy &amp; guard paths</span>
+            </div>
+
+            <div class="check-sep"></div>
+
+            <div class="check-item" id="vchk-4">
+              <span class="check-dot" style="background: #3d8bff;"></span>
+              <span class="check-code">GitHub CI</span>
+              <span>Live check status</span>
+            </div>
+
+            <div class="check-item" id="vchk-5">
+              <span class="check-dot" style="background: #22c35e;"></span>
+              <span class="check-code">Verdict</span>
+              <span>Recorded in verification.db</span>
             </div>
           </div>
         </div>
-
-        <footer class="verify-footer">
-          <span>Applies strictly to coding runs ordered by the lead assistant</span>
-          <span style="color: var(--gold);">python -m dodaios.rsi.report</span>
-        </footer>
       </div>
 
-      <!-- MODE 3: IMMUTABLE JUDGE KERNEL (SCENE 11) -->
+      <!-- MODE 3: IMMUTABLE JUDGE KERNEL (scene_11_rsi_kernel, 11.202s) -->
       <div class="mode-layer" id="mode-rsi-kernel">
-        <header class="top-header">
-          <div class="top-title-group">
-            <span class="top-eyebrow">MEASURED SELF-IMPROVEMENT</span>
-            <h1 class="top-title">Four Frozen Splits Behind an Immutable Judge Kernel</h1>
-          </div>
-          <div class="top-badges">
-            <span class="status-pill status-pill--gold">NO SELF-GRADING</span>
-            <span class="status-pill status-pill--blue">330 SEED TASKS</span>
-          </div>
-        </header>
-
         <div class="kernel-stage">
-          <div class="k-panel k-panel--practice" id="k-practice">
-            <div>
-              <span class="status-pill status-pill--blue">EDITABLE LEARNERS</span>
-              <div style="margin-top: 26px; font-family: var(--font-mono); font-size: 76px; font-weight: 700; color: var(--accent); line-height: 1;">40%</div>
-              <div style="margin-top: 10px; font-size: 34px; font-weight: 700; color: var(--fg-strong);">Practice Split</div>
-              <p style="margin-top: 14px; font-size: 20px; line-height: 1.5; color: var(--fg-secondary);">
-                The only split candidate learners can see while proposing threshold and retrieval parameter improvements.
-              </p>
-            </div>
-            <div style="font-family: var(--font-mono); font-size: 16px; color: var(--muted); padding-top: 18px; border-top: 1px solid var(--border);">
-              153 tasks &middot; zero access to Select, Guard, or Sealed
-            </div>
+          <h1 class="kernel-headline" id="k-headline">Proposals never grade themselves.</h1>
+
+          <div class="kernel-lock-label" id="k-lock-label">
+            <span class="kernel-lock-text">Immutable Judge Kernel &middot; dodaios/rsi/</span>
+            <span class="kernel-lock-stem"></span>
           </div>
 
-          <div class="k-wall" id="k-wall">
-            <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#FFD60A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="4" y="11" width="16" height="10" rx="2" />
-              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-            </svg>
-            <div class="k-wall-label">IMMUTABLE<br />JUDGE<br />KERNEL</div>
-            <div class="k-wall-path">dodaios/rsi/</div>
-            <div style="font-size: 13px; color: var(--fg-secondary); line-height: 1.4;">
-              Assistant cannot edit judge code
-            </div>
+          <div class="split-bar-wrap">
+            <div class="split-seg split-seg--practice" id="kseg-0">40% Practice</div>
+            <div class="split-lock-line" id="k-lock-line"></div>
+            <div class="split-seg split-seg--select" id="kseg-1">25% Select</div>
+            <div class="split-seg split-seg--guard" id="kseg-2">15% Guard</div>
+            <div class="split-seg split-seg--sealed" id="kseg-3">20% Sealed</div>
           </div>
 
-          <div class="k-splits">
-            <div class="k-split-card" id="k-split-0" style="border-color: rgba(255, 214, 10, 0.45);">
-              <div class="k-split-pct" style="color: var(--gold);">25%</div>
-              <div style="flex: 1;">
-                <div class="k-split-name">Select — Admission Gate</div>
-                <div class="k-split-desc">Decides whether a proposed change improves score enough to admit (minimum 30 tasks required).</div>
-              </div>
-              <span class="status-pill status-pill--gold">84 TASKS</span>
+          <div class="split-captions">
+            <div class="split-cap" id="kcap-0" style="width: 40%;">
+              <em>Learners see only this</em>
+              <span class="split-cap-sub">153 tasks</span>
             </div>
-
-            <div class="k-split-card" id="k-split-1" style="border-color: rgba(34, 195, 94, 0.45);">
-              <div class="k-split-pct" style="color: var(--success);">15%</div>
-              <div style="flex: 1;">
-                <div class="k-split-name">Guard — Regression Check</div>
-                <div class="k-split-desc">Confirms the admitted change holds on unseen tasks on the next round, or rolls it back automatically.</div>
-              </div>
-              <span class="status-pill status-pill--green">39 TASKS</span>
+            <div class="split-cap" id="kcap-1" style="width: 25%;">
+              Admission gate
+              <span class="split-cap-sub">84 tasks</span>
             </div>
-
-            <div class="k-split-card" id="k-split-2" style="border-color: rgba(163, 113, 247, 0.5);">
-              <div class="k-split-pct" style="color: var(--gh-merged);">20%</div>
-              <div style="flex: 1;">
-                <div class="k-split-name">Sealed — Reported Advantage</div>
-                <div class="k-split-desc">Strictly held out to measure honest learned advantage against shipped defaults.</div>
-              </div>
-              <span class="status-pill">54 TASKS</span>
+            <div class="split-cap" id="kcap-2" style="width: 15%;">
+              Regression check
+              <span class="split-cap-sub">39 tasks</span>
+            </div>
+            <div class="split-cap" id="kcap-3" style="width: 20%;">
+              Reported score
+              <span class="split-cap-sub">54 tasks</span>
             </div>
           </div>
         </div>
@@ -626,91 +656,116 @@
         const modeVerify = document.getElementById("mode-verify-rules");
         const modeKernel = document.getElementById("mode-rsi-kernel");
 
-        const archLayers = [0, 1, 2, 3].map((i) => document.getElementById("arch-l" + i));
-        const archPills = Array.from(document.querySelectorAll("[data-pill]")).sort(
-          (a, b) => Number(a.dataset.pill) - Number(b.dataset.pill)
-        );
-        const outCards = [0, 1, 2].map((i) => document.getElementById("out-card-" + i));
-        const outArrow = document.getElementById("arch-out-arrow");
-        const outTip = document.getElementById("arch-out-tip");
+        // Arch beats
+        const archBeat1 = document.getElementById("arch-beat-1");
+        const archBeat2 = document.getElementById("arch-beat-2");
+        const archBeat3 = document.getElementById("arch-beat-3");
+        const archCols = [0, 1, 2].map((i) => document.getElementById("acol-" + i));
+        const fileRows = [0, 1, 2, 3, 4].map((i) => document.getElementById("frow-" + i));
+        const filesSweep = document.getElementById("files-sweep");
+        const fblkLeft = document.getElementById("fblk-left");
+        const fblkArrow = document.getElementById("fblk-arrow");
+        const fblkRight = document.getElementById("fblk-right");
+        const fblkOauth = document.getElementById("fblk-oauth");
 
-        const vLeft = document.getElementById("v-left");
-        const vRight = document.getElementById("v-right");
-        const vRules = Array.from(document.querySelectorAll("[data-vrule]")).sort(
-          (a, b) => Number(a.dataset.vrule) - Number(b.dataset.vrule)
-        );
+        // Verify rules
+        const diffHls = [0, 1, 2, 3].map((i) => document.getElementById("dhl-" + i));
+        const checkItems = [0, 1, 2, 3, 4, 5].map((i) => document.getElementById("vchk-" + i));
 
-        const kPractice = document.getElementById("k-practice");
-        const kWall = document.getElementById("k-wall");
-        const kSplits = [0, 1, 2].map((i) => document.getElementById("k-split-" + i));
+        // Judge kernel
+        const kHeadline = document.getElementById("k-headline");
+        const kLockLabel = document.getElementById("k-lock-label");
+        const kLockLine = document.getElementById("k-lock-line");
+        const kSegs = [0, 1, 2, 3].map((i) => document.getElementById("kseg-" + i));
+        const kCaps = [0, 1, 2, 3].map((i) => document.getElementById("kcap-" + i));
 
-        function popIn(el, t, startT, durT) {
-          const p = MC.easeOutBack(MC.remap(t, startT, startT + durT));
-          const op = MC.clamp01(MC.remap(t, startT, startT + durT * 0.65));
-          el.style.opacity = op.toFixed(3);
-          el.style.transform =
-            "scale(" +
-            MC.lerp(0.86, 1.0, p).toFixed(4) +
-            ") translate3d(0, " +
-            MC.lerp(12, 0, p).toFixed(2) +
-            "px, 0)";
-        }
-
-        function slideIn(el, t, startT, durT) {
-          const p = MC.EASE_SMOOTH(MC.remap(t, startT, startT + durT));
+        function revealUp(el, t, st, durT) {
+          const p = MC.EASE_SMOOTH(MC.remap(t, st, st + durT));
           el.style.opacity = p.toFixed(3);
-          el.style.transform = "translate3d(0, " + MC.lerp(20, 0, p).toFixed(2) + "px, 0)";
+          el.style.transform = "translate3d(0, " + MC.lerp(12, 0, p).toFixed(2) + "px, 0)";
         }
 
         function renderArch(t, dur) {
-          for (let i = 0; i < archLayers.length; i++) {
-            slideIn(archLayers[i], t, 0.15 + i * 0.28, 0.42);
-          }
+          const scale = dur / 19.617;
+          const b2Start = 7.55 * scale;
+          const b3Start = 13.85 * scale;
 
-          // Top 6 blue capability CodePills pop in staggered by 120ms (storyboard §1.4)
-          const blueStart = Math.min(1.3, dur * 0.12);
-          for (let i = 0; i < 6; i++) {
-            popIn(archPills[i], t, blueStart + i * 0.14, 0.22);
-          }
+          const isB1 = t < b2Start;
+          const isB2 = t >= b2Start && t < b3Start;
+          const isB3 = t >= b3Start;
 
-          // Bottom 7 gold persistence CodePills light up mid-scene
-          const goldStart = Math.min(dur * 0.44, 6.8);
-          for (let i = 6; i < archPills.length; i++) {
-            popIn(archPills[i], t, goldStart + (i - 6) * 0.14, 0.22);
-          }
+          archBeat1.classList.toggle("is-active", isB1);
+          archBeat2.classList.toggle("is-active", isB2);
+          archBeat3.classList.toggle("is-active", isB3);
 
-          // Outbound boundary cards appear cleanly on final third
-          const outStart = Math.min(dur * 0.66, 10.6);
-          const arrowOp = MC.clamp01(MC.remap(t, outStart, outStart + 0.3));
-          outArrow.setAttribute("opacity", arrowOp.toFixed(3));
-          outTip.setAttribute("opacity", arrowOp.toFixed(3));
-          for (let i = 0; i < outCards.length; i++) {
-            slideIn(outCards[i], t, outStart + i * 0.25, 0.45);
+          if (isB1) {
+            const colStarts = [0.25 * scale, 2.35 * scale, 4.10 * scale];
+            for (let i = 0; i < archCols.length; i++) {
+              revealUp(archCols[i], t, colStarts[i], 0.32);
+            }
+          } else if (isB2) {
+            const lt = t - b2Start;
+            for (let i = 0; i < fileRows.length; i++) {
+              revealUp(fileRows[i], lt, 0.12 + i * 0.22, 0.28);
+            }
+            MC.applyHighlightBar(filesSweep, lt, 2.45 * scale, dur, 0.233, 0.2);
+          } else {
+            const lt = t - b3Start;
+            revealUp(fblkLeft, lt, 0.08, 0.28);
+            const arrowOp = MC.EASE_SMOOTH(MC.remap(lt, 0.45, 0.80));
+            fblkArrow.style.opacity = arrowOp.toFixed(3);
+            revealUp(fblkRight, lt, 0.72, 0.28);
+            const oauthOp = MC.EASE_SMOOTH(MC.remap(lt, 2.25 * scale, 2.65 * scale));
+            fblkOauth.style.opacity = oauthOp.toFixed(3);
           }
         }
 
         function renderVerifyRules(t, dur) {
-          slideIn(vLeft, t, 0.1, 0.4);
-          for (let i = 0; i < vRules.length; i++) {
-            popIn(vRules[i], t, 0.45 + i * 0.22, 0.22);
+          const scale = dur / 9.673;
+          // Borderless #DF3A3A marker sweeps across git diff synced to VO clauses
+          const hlStarts = [2.25 * scale, 3.15 * scale, 4.25 * scale, 5.75 * scale];
+          for (let i = 0; i < diffHls.length; i++) {
+            MC.applyHighlightBar(diffHls[i], t, hlStarts[i], dur, 0.233, 0.2);
           }
-          slideIn(vRight, t, Math.min(dur * 0.65, 2.8), 0.45);
+
+          // Unboxed right-hand checklist rows
+          const rowStarts = [
+            2.15 * scale,
+            4.15 * scale,
+            5.55 * scale,
+            6.75 * scale,
+            7.85 * scale,
+            8.45 * scale,
+          ];
+          for (let i = 0; i < checkItems.length; i++) {
+            revealUp(checkItems[i], t, rowStarts[i], 0.26);
+          }
         }
 
         function renderKernel(t, dur) {
-          slideIn(kPractice, t, 0.15, 0.45);
-          const wallP = MC.easeOutBack(MC.remap(t, 0.7, 1.18));
-          kWall.style.opacity = MC.clamp01(MC.remap(t, 0.7, 1.0)).toFixed(3);
-          kWall.style.transform = "scaleY(" + MC.lerp(0.84, 1.0, wallP).toFixed(4) + ")";
+          const scale = dur / 11.202;
+          revealUp(kHeadline, t, 0.0, 0.30);
 
-          for (let i = 0; i < kSplits.length; i++) {
-            slideIn(kSplits[i], t, 1.2 + i * 0.42, 0.45);
+          // Practice split enters first, then gold Lock Line drops decisively, then frozen splits reveal
+          const segStarts = [0.65 * scale, 4.90 * scale, 5.50 * scale, 6.10 * scale];
+          for (let i = 0; i < kSegs.length; i++) {
+            const p = MC.EASE_SMOOTH(MC.remap(t, segStarts[i], segStarts[i] + 0.30));
+            kSegs[i].style.opacity = p.toFixed(3);
+            kSegs[i].style.transform = "translate3d(0, " + MC.lerp(10, 0, p).toFixed(2) + "px, 0)";
+            kCaps[i].style.opacity = p.toFixed(3);
           }
+
+          const lockP = MC.EASE_SMOOTH(MC.remap(t, 4.15 * scale, 4.55 * scale));
+          kLockLine.style.opacity = lockP.toFixed(3);
+          kLockLine.style.transform = "scaleY(" + MC.lerp(0.2, 1.0, lockP).toFixed(4) + ")";
+          kLockLabel.style.opacity = lockP.toFixed(3);
+          kLockLabel.style.transform =
+            "translateX(-50%) translate3d(0, " + MC.lerp(-8, 0, lockP).toFixed(2) + "px, 0)";
         }
 
         window.registerScene(function (t, duration, cfg) {
           const mode = (cfg.mode || "arch").toLowerCase();
-          const dur = Math.max(4.0, duration || 17.0);
+          const dur = Math.max(4.0, duration || 19.617);
 
           modeArch.classList.toggle("is-active", mode === "arch");
           modeVerify.classList.toggle("is-active", mode === "verify_rules");
@@ -724,7 +779,7 @@
             renderArch(t, dur);
           }
 
-          return "s0405:" + mode + ":" + t.toFixed(3);
+          return "s040911:" + mode + ":" + t.toFixed(3);
         });
       })();
     </script>

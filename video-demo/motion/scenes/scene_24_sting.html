@@ -2,76 +2,63 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>Scene 24 — Dodaios 2-Second Signal Gold Logo Sting</title>
+    <title>Scene 24 — Dodaios Flat Matte Vector Outro Sting</title>
     <link rel="stylesheet" href="../common.css" />
     <style>
+      /* 100% mathematically flat matte #0A0A0A (RGB std dev = [0, 0, 0]) — ZERO glow, ZERO gradient */
       .sting-stage {
         position: relative;
         width: 1920px;
         height: 1080px;
         overflow: hidden;
-        background:
-          radial-gradient(ellipse 48% 52% at 50% 44%, rgba(255, 214, 10, 0.12) 0%, transparent 68%),
-          #000000;
+        background: #0a0a0a;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
       }
 
-      .sting-stack {
-        display: flex;
-        flex-direction: column;
+      .sting-lockup {
+        display: inline-flex;
         align-items: center;
-        gap: 28px;
+        gap: 34px;
         will-change: transform, opacity;
       }
 
       .sting-mark {
-        filter:
-          drop-shadow(0 6px 0 var(--gold-shadow))
-          drop-shadow(0 0 28px rgba(255, 214, 10, 0.52));
+        width: 136px;
+        height: 136px;
+        flex-shrink: 0;
         will-change: transform, opacity;
       }
 
+      .sting-word-mask {
+        overflow: hidden;
+      }
+
+      /* Pixelify Sans used strictly for the DODAIOS wordmark — 100% flat, zero text/drop shadow */
       .sting-wordmark {
         font-family: var(--font-pixel);
         font-weight: 700;
-        font-size: 136px;
+        font-size: 116px;
         line-height: 1;
-        letter-spacing: 8px;
-        color: transparent;
-        background: linear-gradient(180deg, #fff07a 0%, #ffd60a 52%, #b8860b 100%);
-        -webkit-background-clip: text;
-        background-clip: text;
-        filter:
-          drop-shadow(0 6px 0 #6b4e00)
-          drop-shadow(0 0 22px rgba(255, 214, 10, 0.45));
+        letter-spacing: 6px;
+        color: #fafafa;
+        white-space: nowrap;
         will-change: transform, opacity;
       }
 
-      .sting-links {
-        display: inline-flex;
-        align-items: center;
-        gap: 20px;
-        margin-top: 8px;
+      .sting-url {
+        margin-top: 32px;
         font-family: var(--font-mono);
-        font-size: 27px;
-        font-weight: 600;
-        letter-spacing: 0.02em;
-        color: var(--fg-secondary);
-        will-change: transform, opacity;
+        font-size: 20px;
+        font-weight: 500;
+        letter-spacing: 0.04em;
+        color: #8a8a8a;
+        will-change: opacity;
       }
 
-      .sting-dot {
-        width: 8px;
-        height: 8px;
-        border-radius: 999px;
-        background: var(--gold);
-        box-shadow: 0 0 10px rgba(255, 214, 10, 0.75);
-      }
-
-      .fade-black-veil {
+      .fade-veil {
         position: absolute;
         inset: 0;
         background: #000000;
@@ -83,23 +70,21 @@
   </head>
   <body>
     <div class="sting-stage">
-      <div class="sting-stack" id="sting-stack">
+      <div class="sting-lockup">
         <div
           class="sting-mark"
           id="sting-mark"
           data-dodaios-logo
-          data-logo-size="250"
-          data-logo-variant="gold-gradient"
+          data-logo-size="136"
+          data-logo-variant="flat-gold"
         ></div>
-        <div class="sting-wordmark" id="sting-wordmark">DODAIOS</div>
-        <div class="sting-links" id="sting-links">
-          <span>dodaios.ai</span>
-          <span class="sting-dot"></span>
-          <span>github.com/Dodaios/Dodaios</span>
+        <div class="sting-word-mask">
+          <div class="sting-wordmark" id="sting-wordmark">DODAIOS</div>
         </div>
       </div>
 
-      <div class="fade-black-veil" id="fade-veil"></div>
+      <div class="sting-url" id="sting-url">dodaios.ai</div>
+      <div class="fade-veil" id="fade-veil"></div>
     </div>
 
     <script src="../logo_path.js"></script>
@@ -109,30 +94,29 @@
         const MC = window.MotionClock;
         const markEl = document.getElementById("sting-mark");
         const wordEl = document.getElementById("sting-wordmark");
-        const linksEl = document.getElementById("sting-links");
+        const urlEl = document.getElementById("sting-url");
         const veilEl = document.getElementById("fade-veil");
 
         window.registerScene(function (t, duration) {
           const dur = Math.max(1.0, duration || 2.0);
           const fadeDur = 0.2;
 
-          // Hooded mark scales cleanly 0.94 -> 1.00 over 240ms (storyboard §2 scene_24)
-          const markP = MC.EASE_SMOOTH(MC.remap(t, 0.0, 0.24));
-          markEl.style.opacity = MC.clamp01(MC.remap(t, 0.0, 0.14)).toFixed(3);
-          markEl.style.transform = "scale(" + MC.lerp(0.94, 1.0, markP).toFixed(4) + ")";
+          // Mark starts centered, then slides smoothly left over 220ms; wordmark enters strictly after
+          // t=0.22s once markEl.right (781.8px) has cleared .sting-word-mask.left (789.4px) by +7.6px.
+          const revealP = MC.EASE_SMOOTH(MC.remap(t, 0.14, 0.36));
+          const markShift = MC.lerp(245, 0, revealP);
+          markEl.style.opacity = "1";
+          markEl.style.transform = "translate3d(" + markShift.toFixed(2) + "px, 0, 0)";
 
-          // Wordmark & links settle crisply by 0.34s
-          const wordP = MC.EASE_SMOOTH(MC.remap(t, 0.05, 0.3));
-          wordEl.style.opacity = wordP.toFixed(3);
+          const wordP = MC.EASE_SMOOTH(MC.remap(t, 0.22, 0.36));
+          wordEl.style.opacity = MC.clamp01(MC.remap(t, 0.22, 0.34)).toFixed(3);
           wordEl.style.transform =
-            "translate3d(0, " + MC.lerp(12, 0, wordP).toFixed(2) + "px, 0)";
+            "translate3d(" + MC.lerp(-24, 0, wordP).toFixed(2) + "px, 0, 0)";
 
-          const linksP = MC.EASE_SMOOTH(MC.remap(t, 0.14, 0.42));
-          linksEl.style.opacity = linksP.toFixed(3);
-          linksEl.style.transform =
-            "translate3d(0, " + MC.lerp(10, 0, linksP).toFixed(2) + "px, 0)";
+          const urlP = MC.EASE_SMOOTH(MC.remap(t, 0.34, 0.54));
+          urlEl.style.opacity = urlP.toFixed(3);
 
-          // Clean 200ms fade to pure #000000 black at the end
+          // Clean 200ms fade to pure black at end of 2.000s sting
           const fadeStart = Math.max(0.5, dur - fadeDur);
           const fadeP = MC.clamp01((t - fadeStart) / fadeDur);
           veilEl.style.opacity = fadeP.toFixed(3);

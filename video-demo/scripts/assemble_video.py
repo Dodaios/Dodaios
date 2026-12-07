@@ -1,29 +1,33 @@
 """Broadcast 1080p/60fps Master Compositor & Audio Mixer for the Dodaios Demo Video.
 
 Composes all 24 scenes (scene_01 through scene_24) from live UI captures
-(/tmp/dodaios-video-build/clips/ui/) and deterministic motion graphics / alpha
-overlays (/tmp/dodaios-video-build/clips/motion/, /tmp/dodaios-video-build/overlays/)
-in exact 60.000 fps frame sync with measured voiceover WAV durations in
-``video-demo/audio-manifest.json``.
+(/tmp/dodaios-video-build/clips/ui/) and deterministic 60fps motion graphics /
+alpha overlays (/tmp/dodaios-video-build/clips/motion/,
+/tmp/dodaios-video-build/overlays/) in exact 60.000 fps frame sync with
+measured voiceover WAV durations in ``video-demo/audio-manifest.json``.
 
-Audio mastering follows ``video-demo/storyboard.md`` §1.5:
-- Continuous dark-electronic underscore bed with zero dead air
-- FFmpeg ``sidechaincompress`` ducking (-9 to -15 dB under active narration)
-- Smooth +7 to +8 dB music swells across chapter-boundary breathers
-- Restrained sample-accurate UI SFX (-22 to -27 dBFS)
-- Two-pass FFmpeg ``loudnorm=I=-14:TP=-1.0:LRA=7`` -> 48 kHz stereo AAC 192k
-
-Final master renders to ``video-demo/output/dodaios-official-demo.mp4``
-(gitignored by ``*.mp4``) with ``libx264 -profile:v high -pix_fmt yuv420p
--crf 17 -movflags +faststart``.
+Key visual & technical invariants:
+- Single-pass FFmpeg ``filter_complex`` compositing per scene in full RGB space
+  converting once to ITU-R BT.709 TV-range ``yuv420p`` (zero multi-generation
+  re-encodes and zero BT.601 color shift)
+- Instant 0ms hard cuts across all 24 scenes (zero xfade/slideup wipes)
+- Exact 16:9 cutouts with zero letterboxing:
+  - ``scene_03`` pillars: 1696x954 at (112, 102) under static RGBA PNG masks
+  - ``scene_18``–``scene_20`` TourCards: 1312x738 at (36, 172) under qtrle ARGB
+- Broadcast audio mastering: continuous underscore bed, FFmpeg
+  ``sidechaincompress`` ducking, chapter-boundary swells, sample-accurate SFX,
+  and two-pass ``loudnorm=I=-14:TP=-1.5:LRA=7`` + true-peak ceiling limiter
+- Reproducible 1080p/30fps preview MP4 (< 18.5 MB) and flat #0A0A0A ``poster.jpg``
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import logging
 import math
+import os
 import re
 import subprocess
 import sys
@@ -33,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from PIL import Image
 
 WORKTREE_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -51,6 +56,7 @@ from capture_ui_clips import (  # noqa: E402
     resolve_factory_verdict,
     resolve_route_report,
 )
+from render_motion_clips import TOUR_CARD_TIMING  # noqa: E402
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS  # noqa: E402
 
@@ -69,23 +75,38 @@ DEFAULT_ASSEMBLY_DIR = DEFAULT_BUILD_ROOT / "assembly"
 DEFAULT_PREVIEW_DIR = DEFAULT_BUILD_ROOT / "previews"
 DEFAULT_TIMELINE_OUT = DEFAULT_BUILD_ROOT / "timeline-plan.json"
 DEFAULT_OUTPUT_MP4 = WORKTREE_ROOT / "video-demo" / "output" / "dodaios-official-demo.mp4"
+DEFAULT_PREVIEW_MP4 = WORKTREE_ROOT / "video-demo" / "output" / "dodaios-official-demo-preview.mp4"
+DEFAULT_POSTER_JPG = WORKTREE_ROOT / "video-demo" / "output" / "poster.jpg"
+
+PREVIEW_MAX_BYTES = 18_500_000
+POSTER_STING_TIMESTAMP_S = 1.60
+SCENE_CACHE_SCHEMA = "2.0-bt709-singlepass"
 
 ALL_SCENE_IDS: tuple[str, ...] = tuple(f"scene_{i:02d}" for i in range(1, 25))
 
-# TourCard left 65% transparent cutout coordinates (matches storyboard §1.4 & tour_card.html).
-TOUR_WINDOW_X = 48
-TOUR_WINDOW_Y = 140
-TOUR_WINDOW_W = 1180
-TOUR_WINDOW_H = 790
+# Scene 03 pillar cutout geometry (exact 16:9, zero letterboxing; matches pillar_frame.html).
+PILLAR_WINDOW_X = 112
+PILLAR_WINDOW_Y = 102
+PILLAR_WINDOW_W = 1696
+PILLAR_WINDOW_H = 954
 
-# Soft transitions allowed per storyboard §1.4 (85%+ cuts stay instant 0ms hard cuts).
-TRANSITIONS_AFTER_SCENE: dict[str, tuple[str, float]] = {
-    "scene_02": ("slideup", 0.22),
-    "scene_04": ("fade", 0.22),
-    "scene_17": ("slideup", 0.24),
-    "scene_18": ("slideup", 0.22),
-    "scene_19": ("slideup", 0.22),
-}
+# TourCard left 68.3% transparent cutout (exact 16:9, zero letterboxing; matches tour_card.html).
+TOUR_WINDOW_X = 36
+TOUR_WINDOW_Y = 172
+TOUR_WINDOW_W = 1312
+TOUR_WINDOW_H = 738
+
+# Explicit ITU-R BT.709 TV-range H.264 VUI tagging applied on every encode.
+BT709_COLOR_ARGS: tuple[str, ...] = (
+    "-color_range",
+    "tv",
+    "-colorspace",
+    "bt709",
+    "-color_primaries",
+    "bt709",
+    "-color_trc",
+    "bt709",
+)
 
 # Target RMS / peak scaling for UI SFX relative to their normalized source WAVs.
 SFX_TARGET_DBFS: dict[str, float] = {
@@ -101,10 +122,10 @@ REQUIRED_FFMPEG_FILTERS: tuple[str, ...] = (
     "sidechaincompress",
     "loudnorm",
     "alimiter",
-    "xfade",
     "overlay",
     "scale",
     "setpts",
+    "concat",
     "amix",
 )
 
@@ -127,9 +148,11 @@ class VideoSegmentSpec:
     role: str
     candidates: list[str]
     target_duration_s: float
+    target_frames: int = 0
     speed_factor: float = 1.0
-    fit_duration: bool = False
-    xfade_in_s: float = 0.0
+    window_rect: tuple[int, int, int, int] | None = None
+    frame_mask_candidates: list[str] = field(default_factory=list)
+    frame_mask_path: str | None = None
     resolved_path: str | None = None
 
 
@@ -280,14 +303,36 @@ def _resolve_candidate(
 
 
 def _load_motion_index(motion_dir: Path, overlay_dir: Path) -> dict[str, str]:
-    """Index optional motion-manifest.json produced by render_motion_clips.py."""
+    """Index render-manifest.json (list) or optional dict manifests from render_motion_clips.py."""
     index: dict[str, str] = {}
-    for mf_path in (
+    manifest_paths = (
+        motion_dir / "render-manifest.json",
         motion_dir / "motion-manifest.json",
         overlay_dir / "motion-manifest.json",
         DEFAULT_BUILD_ROOT / "motion-manifest.json",
-    ):
-        data = load_json_optional(mf_path)
+    )
+    for mf_path in manifest_paths:
+        if not mf_path.is_file():
+            continue
+        try:
+            data = json.loads(mf_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            log.warning("Ignoring unreadable motion manifest %s: %s", mf_path, exc)
+            continue
+
+        if isinstance(data, list):
+            for entry in data:
+                if not isinstance(entry, dict):
+                    continue
+                cid = entry.get("clip_id") or entry.get("id") or entry.get("name")
+                out = entry.get("output") or entry.get("path")
+                if isinstance(cid, str) and isinstance(out, str):
+                    index[f"motion:{cid}"] = out
+                    index[f"overlay:{cid}"] = out
+            continue
+
+        if not isinstance(data, dict):
+            continue
         for key in ("clips", "overlays", "outputs"):
             items = data.get(key)
             if isinstance(items, dict):
@@ -295,16 +340,20 @@ def _load_motion_index(motion_dir: Path, overlay_dir: Path) -> dict[str, str]:
                     if isinstance(val, str):
                         index[f"motion:{cid}"] = val
                         index[f"overlay:{cid}"] = val
-                    elif isinstance(val, dict) and isinstance(val.get("path"), str):
-                        index[f"motion:{cid}"] = val["path"]
-                        index[f"overlay:{cid}"] = val["path"]
+                    elif isinstance(val, dict):
+                        out = val.get("output") or val.get("path")
+                        if isinstance(out, str):
+                            index[f"motion:{cid}"] = out
+                            index[f"overlay:{cid}"] = out
             elif isinstance(items, list):
                 for entry in items:
-                    if isinstance(entry, dict) and isinstance(entry.get("path"), str):
-                        cid = entry.get("clip_id") or entry.get("id") or entry.get("name")
-                        if isinstance(cid, str):
-                            index[f"motion:{cid}"] = entry["path"]
-                            index[f"overlay:{cid}"] = entry["path"]
+                    if not isinstance(entry, dict):
+                        continue
+                    cid = entry.get("clip_id") or entry.get("id") or entry.get("name")
+                    out = entry.get("output") or entry.get("path")
+                    if isinstance(cid, str) and isinstance(out, str):
+                        index[f"motion:{cid}"] = out
+                        index[f"overlay:{cid}"] = out
     return index
 
 
@@ -341,15 +390,15 @@ def _build_sfx_for_scene(scene_id: str, start_s: float, dur: float) -> list[SfxE
     """Generate storyboard-synced restrained UI SFX timestamps for each scene."""
     raw: list[tuple[str, float, float | None]] = []
     if scene_id == "scene_01":
-        for frac in (0.27, 0.38, 0.49, 0.60):
-            raw.append(("card_tick.wav", dur * frac, None))
-        raw.append(("snap.wav", dur * 0.83, None))
+        for offset_s in (4.10, 5.75, 7.45, 9.10):
+            raw.append(("card_tick.wav", offset_s, None))
+        raw.append(("snap.wav", 12.20, None))
     elif scene_id == "scene_02":
         for frac in (0.76, 0.84, 0.92):
             raw.append(("click.wav", dur * frac, None))
     elif scene_id == "scene_03":
-        for idx in range(5):
-            raw.append(("card_tick.wav", dur * (0.15 + idx * 0.17), None))
+        for offset_s in (3.30, 8.60, 13.10, 17.60, 22.00):
+            raw.append(("card_tick.wav", offset_s, None))
     elif scene_id == "scene_04":
         for idx in range(6):
             raw.append(("keytick.wav", dur * (0.12 + idx * 0.06), None))
@@ -358,8 +407,8 @@ def _build_sfx_for_scene(scene_id: str, start_s: float, dur: float) -> list[SfxE
             raw.append(("keytick.wav", 3.2 + idx * 0.42, None))
         raw.append(("click.wav", dur * 0.82, None))
     elif scene_id == "scene_07":
-        ramp_start = dur * 0.58
-        ramp_dur = dur * 0.31
+        ramp_start = 10.717
+        ramp_dur = 5.733
         raw.append(("speed_hum.wav", ramp_start, min(4.0, ramp_dur)))
         raw.append(("click.wav", ramp_start + ramp_dur, None))
     elif scene_id == "scene_08":
@@ -367,7 +416,7 @@ def _build_sfx_for_scene(scene_id: str, start_s: float, dur: float) -> list[SfxE
         raw.append(("click.wav", dur * 0.78, None))
     elif scene_id == "scene_09":
         for idx in range(5):
-            raw.append(("keytick.wav", dur * 0.42 + idx * 0.18, None))
+            raw.append(("keytick.wav", 9.667 + 0.35 + idx * 0.18, None))
     elif scene_id == "scene_10":
         for idx in range(4):
             raw.append(("keytick.wav", 3.3 + idx * 0.20, None))
@@ -376,7 +425,7 @@ def _build_sfx_for_scene(scene_id: str, start_s: float, dur: float) -> list[SfxE
     elif scene_id == "scene_11":
         raw.append(("snap.wav", dur * 0.24, None))
         for idx in range(5):
-            raw.append(("keytick.wav", dur * 0.48 + idx * 0.18, None))
+            raw.append(("keytick.wav", 11.200 + 0.35 + idx * 0.18, None))
     elif scene_id == "scene_12":
         for idx in range(6):
             raw.append(("keytick.wav", 0.6 + idx * 0.25, None))
@@ -398,15 +447,15 @@ def _build_sfx_for_scene(scene_id: str, start_s: float, dur: float) -> list[SfxE
         raw.append(("click.wav", dur * 0.22, None))
         raw.append(("click.wav", dur * 0.45, None))
         raw.append(("click.wav", dur * 0.68, None))
-    elif scene_id in ("scene_18", "scene_19", "scene_20"):
-        for idx in range(4):
-            raw.append(("card_tick.wav", 1.2 + idx * (dur * 0.20), None))
+    elif scene_id in TOUR_CARD_TIMING:
+        for win_start, _win_end in TOUR_CARD_TIMING[scene_id]["bullets"]:
+            raw.append(("card_tick.wav", float(win_start), None))
     elif scene_id == "scene_21":
         for cut_frac in (0.04, 0.29, 0.52, 0.78):
             raw.append(("keytick.wav", dur * cut_frac, None))
             raw.append(("keytick.wav", dur * cut_frac + 0.18, None))
     elif scene_id == "scene_23":
-        # Dry red-alert chime exactly when the C1 VIOLATION card slams in (~46%).
+        # Dry alert chime when the C1 verification verdict prints in the terminal.
         raw.append(("alert_c1.wav", dur * 0.46, None))
 
     events: list[SfxEvent] = []
@@ -423,6 +472,28 @@ def _build_sfx_for_scene(scene_id: str, start_s: float, dur: float) -> list[SfxE
             )
         )
     return events
+
+
+def _assign_segment_frames(plan: ScenePlan, fps: int) -> None:
+    """Assign exact integer frame counts to each segment summing precisely to plan.frames."""
+    segs = plan.segments
+    if not segs:
+        return
+    if len(segs) == 1:
+        segs[0].target_frames = plan.frames
+        segs[0].target_duration_s = round(plan.frames / float(fps), 6)
+        return
+
+    assigned = 0
+    for seg in segs[:-1]:
+        n_frames = max(1, round(seg.target_duration_s * fps))
+        seg.target_frames = n_frames
+        seg.target_duration_s = round(n_frames / float(fps), 6)
+        assigned += n_frames
+
+    rem_frames = max(1, plan.frames - assigned)
+    segs[-1].target_frames = rem_frames
+    segs[-1].target_duration_s = round(rem_frames / float(fps), 6)
 
 
 def build_timeline_plan(
@@ -469,9 +540,6 @@ def build_timeline_plan(
             audio_path_obj = _resolve_scene_wav(audio_dir, audio_file)
 
         breather = CHAPTER_BREATHERS_S.get(sid, 0.0)
-        trans_name, trans_s = TRANSITIONS_AFTER_SCENE.get(sid, ("cut", 0.0))
-        # Compensate xfade overlap by keeping exact advance = slot_frames, while rendering
-        # each outgoing scene slightly extended by trans_s when xfade overlaps next scene.
         slot_frames = max(1, round((speech_dur + breather) * fps))
         slot_dur = round(slot_frames / float(fps), 6)
         start_frame = frame_cursor
@@ -494,13 +562,14 @@ def build_timeline_plan(
             total_duration_s=slot_dur,
             audio_file=audio_file,
             audio_path=str(audio_path_obj) if audio_path_obj else None,
-            transition_out=trans_name,
-            transition_out_s=trans_s,
+            transition_out="cut",
+            transition_out_s=0.0,
             sfx_events=_build_sfx_for_scene(sid, start_s, slot_dur),
         )
 
-        # Populate per-scene video segments & overlays matching storyboard §2.
-        _populate_scene_recipe(plan, factory_verdict=factory_verdict)
+        # Populate exact per-scene segments & overlays matching PROJECT.md contracts.
+        _populate_scene_recipe(plan, factory_verdict=factory_verdict, fps=fps)
+        _assign_segment_frames(plan, fps)
 
         # Resolve concrete files on disk where present.
         for seg in plan.segments:
@@ -512,6 +581,16 @@ def build_timeline_plan(
                 motion_index=motion_index,
             )
             seg.resolved_path = str(found) if found else None
+
+            if seg.frame_mask_candidates:
+                found_mask = _resolve_candidate(
+                    seg.frame_mask_candidates,
+                    ui_dir=ui_dir,
+                    motion_dir=motion_dir,
+                    overlay_dir=overlay_dir,
+                    motion_index=motion_index,
+                )
+                seg.frame_mask_path = str(found_mask) if found_mask else None
 
         if plan.tour_overlay_candidates:
             found_tour = _resolve_candidate(
@@ -548,12 +627,25 @@ def build_timeline_plan(
     ]
 
     return {
-        "schema_version": "1.0",
+        "schema_version": "2.0",
         "fps": fps,
         "resolution": f"{CANVAS_W}x{CANVAS_H}",
+        "color_space": "bt709",
         "factory_verdict": factory_verdict,
         "total_frames": frame_cursor,
         "total_duration_s": total_s,
+        "pillar_window": {
+            "x": PILLAR_WINDOW_X,
+            "y": PILLAR_WINDOW_Y,
+            "w": PILLAR_WINDOW_W,
+            "h": PILLAR_WINDOW_H,
+        },
+        "tour_window": {
+            "x": TOUR_WINDOW_X,
+            "y": TOUR_WINDOW_Y,
+            "w": TOUR_WINDOW_W,
+            "h": TOUR_WINDOW_H,
+        },
         "chapter_swells": chapter_swells,
         "audio": {
             "underscore_bed": str(audio_dir / "underscore_bed.wav"),
@@ -566,163 +658,118 @@ def build_timeline_plan(
     }
 
 
-def _populate_scene_recipe(plan: ScenePlan, *, factory_verdict: str) -> None:
+def _populate_scene_recipe(plan: ScenePlan, *, factory_verdict: str, fps: int) -> None:
     sid = plan.scene_id
     dur = plan.total_duration_s
+    pillar_rect = (PILLAR_WINDOW_X, PILLAR_WINDOW_Y, PILLAR_WINDOW_W, PILLAR_WINDOW_H)
 
     if sid == "scene_01":
         plan.mode = "concat"
-        cold_s = max(1.5, round(dur * 0.12, 3))
         plan.segments = [
-            VideoSegmentSpec("cold_open_ui", ["ui:scene_01_cold_open.mp4"], cold_s),
-            VideoSegmentSpec(
-                "pain_motion",
-                ["motion:scene_01_pain", "motion:scene_01"],
-                round(dur - cold_s, 3),
-                fit_duration=True,
-            ),
+            VideoSegmentSpec("cold_open_ui", ["ui:scene_01_cold_open.mp4"], 3.500),
+            VideoSegmentSpec("pain_motion", ["motion:scene_01_pain"], 8.700),
+            VideoSegmentSpec("real_reveal_ui", ["ui:scene_01_real_reveal.mp4"], 3.033),
         ]
     elif sid == "scene_02":
         plan.mode = "concat"
-        live_s = round(dur * 0.75, 3)
         plan.segments = [
-            VideoSegmentSpec("workspace_ui", ["ui:scene_02_workspace.mp4"], live_s),
-            VideoSegmentSpec(
-                "kinetic_punches",
-                ["motion:scene_02_no_markup", "motion:scene_02_punches"],
-                round(dur - live_s, 3),
-                fit_duration=True,
-            ),
+            VideoSegmentSpec("workspace_part1_ui", ["ui:scene_02_workspace_part1.mp4"], 4.800),
+            VideoSegmentSpec("os_parity_motion", ["motion:scene_02_os_parity"], 3.500),
+            VideoSegmentSpec("apikeys_ui", ["ui:scene_02_apikeys.mp4"], 5.900),
+            VideoSegmentSpec("no_markup_motion", ["motion:scene_02_no_markup"], 4.733),
         ]
     elif sid == "scene_03":
-        plan.mode = "concat"
-        pan_s = round(dur * 0.14, 3)
-        rem_s = round(dur - pan_s, 3)
+        plan.mode = "pillars"
         plan.segments = [
-            VideoSegmentSpec("workspace_pan", ["ui:scene_03_pan.mp4"], pan_s),
+            VideoSegmentSpec("workspace_pan", ["ui:scene_03_pan.mp4"], 3.300),
             VideoSegmentSpec(
-                "pillars_montage",
-                ["motion:scene_02_03_pillars", "motion:scene_03_pillars"],
-                rem_s,
-                fit_duration=True,
+                "pillar_01_ide",
+                ["ui:scene_03_p1_ide.mp4"],
+                5.300,
+                window_rect=pillar_rect,
+                frame_mask_candidates=["overlay:pillar_01"],
+            ),
+            VideoSegmentSpec(
+                "pillar_02_verify",
+                ["motion:scene_03_p2_verify"],
+                4.500,
+                window_rect=pillar_rect,
+                frame_mask_candidates=["overlay:pillar_02"],
+            ),
+            VideoSegmentSpec(
+                "pillar_03_memory",
+                ["ui:scene_03_p3_memory.mp4"],
+                4.500,
+                window_rect=pillar_rect,
+                frame_mask_candidates=["overlay:pillar_03"],
+            ),
+            VideoSegmentSpec(
+                "pillar_04_si",
+                ["ui:scene_03_p4_si.mp4"],
+                4.400,
+                window_rect=pillar_rect,
+                frame_mask_candidates=["overlay:pillar_04"],
+            ),
+            VideoSegmentSpec(
+                "pillar_05_nodes",
+                ["ui:scene_03_p5_nodes.mp4"],
+                4.783,
+                window_rect=pillar_rect,
+                frame_mask_candidates=["overlay:pillar_05"],
             ),
         ]
     elif sid == "scene_04":
-        plan.segments = [
-            VideoSegmentSpec(
-                "arch_diagram",
-                ["motion:scene_04_arch", "motion:scene_04_05_arch"],
-                dur,
-                fit_duration=True,
-            )
-        ]
+        plan.segments = [VideoSegmentSpec("arch_diagram", ["motion:scene_04_arch"], dur)]
     elif sid == "scene_05":
-        plan.segments = [
-            VideoSegmentSpec(
-                "constellation",
-                ["motion:scene_05_constellation", "motion:scene_02_03_pillars"],
-                dur,
-                fit_duration=True,
-            )
-        ]
+        plan.segments = [VideoSegmentSpec("constellation", ["motion:scene_05_constellation"], dur)]
     elif sid == "scene_06":
         plan.segments = [VideoSegmentSpec("handoff_ui", ["ui:scene_06_handoff.mp4"], dur)]
-        plan.overlays = [OverlaySpec("chapter_tag_01", ["overlay:overlay_chapter_01"], 0.0, 2.4)]
     elif sid == "scene_07":
         plan.mode = "concat"
-        p1 = round(dur * 0.58, 3)
-        p2 = round(dur * 0.31, 3)
-        p3 = max(1.0, round(dur - p1 - p2, 3))
+        p1_frames = round(10.720 * fps)
+        p1_s = round(p1_frames / float(fps), 6)
         plan.segments = [
-            VideoSegmentSpec(
-                "ide_intro",
-                ["ui:scene_07_part1_intro.mp4", "ui:scene_07_ide_stream.mp4"],
-                p1,
-            ),
+            VideoSegmentSpec("ide_intro", ["ui:scene_07_part1_intro.mp4"], 10.720),
             VideoSegmentSpec(
                 "ide_ramp_3x",
                 ["ui:scene_07_part2_ramp_raw.mp4"],
-                p2,
+                5.730,
                 speed_factor=3.0,
             ),
-            VideoSegmentSpec("ide_green", ["ui:scene_07_part3_green.mp4"], p3),
+            VideoSegmentSpec("ide_green", ["ui:scene_07_part3_green.mp4"], 2.033),
         ]
-        plan.overlays = [OverlaySpec("speed_badge_x3", ["overlay:overlay_speed_x3"], p1, p2 + 0.85)]
+        # overlay_speed_x3.mov (6.580s, flipT=5.73) starts cleanly on the first 3x ramp frame.
+        plan.overlays = [
+            OverlaySpec("speed_badge_x3", ["overlay:overlay_speed_x3"], p1_s, 6.583)
+        ]
     elif sid == "scene_08":
         plan.segments = [VideoSegmentSpec("team_room_ui", ["ui:scene_08_team_room.mp4"], dur)]
     elif sid == "scene_09":
         plan.mode = "concat"
-        rules_s = round(dur * 0.40, 3)
-        term_s = round(dur - rules_s, 3)
         plan.segments = [
-            VideoSegmentSpec(
-                "verify_rules",
-                ["motion:scene_09_verify_rules"],
-                rules_s,
-                fit_duration=True,
-            ),
-            VideoSegmentSpec(
-                "rsi_report_terminal",
-                ["motion:scene_09_rsi_report"],
-                term_s,
-                fit_duration=True,
-            ),
+            VideoSegmentSpec("verify_rules", ["motion:scene_09_verify_rules"], 9.673),
+            VideoSegmentSpec("rsi_report_terminal", ["motion:scene_09_rsi_report"], 14.510),
         ]
     elif sid == "scene_10":
         plan.segments = [VideoSegmentSpec("memory_vault_ui", ["ui:scene_10_memory.mp4"], dur)]
-        plan.overlays = [OverlaySpec("chapter_tag_02", ["overlay:overlay_chapter_02"], 0.0, 2.4)]
     elif sid == "scene_11":
         plan.mode = "concat"
-        kernel_s = round(dur * 0.47, 3)
-        bench_s = round(dur - kernel_s, 3)
         plan.segments = [
-            VideoSegmentSpec(
-                "rsi_kernel_diagram",
-                ["motion:scene_11_rsi_kernel"],
-                kernel_s,
-                fit_duration=True,
-            ),
-            VideoSegmentSpec(
-                "rsi_bench_terminal",
-                ["motion:scene_11_rsi_bench"],
-                bench_s,
-                fit_duration=True,
-            ),
+            VideoSegmentSpec("rsi_kernel_diagram", ["motion:scene_11_rsi_kernel"], 11.202),
+            VideoSegmentSpec("rsi_bench_terminal", ["motion:scene_11_rsi_bench"], 12.631),
         ]
     elif sid == "scene_12":
-        plan.segments = [
-            VideoSegmentSpec(
-                "rsi_night_terminal",
-                ["motion:scene_12_rsi_night"],
-                dur,
-                fit_duration=True,
-            )
-        ]
+        # SpeedBadge x8 is baked directly inside terminal_renderer.html (no external overlay).
+        plan.segments = [VideoSegmentSpec("rsi_night_terminal", ["motion:scene_12_rsi_night"], dur)]
     elif sid == "scene_13":
         plan.mode = "concat"
-        si_s = round(dur * 0.54, 3)
-        build_s = round(dur - si_s, 3)
         plan.segments = [
-            VideoSegmentSpec("si_ui", ["ui:scene_13_si.mp4"], si_s),
-            VideoSegmentSpec(
-                "self_build_ui",
-                ["ui:scene_13_build.mp4"],
-                build_s,
-                xfade_in_s=0.24,
-            ),
+            VideoSegmentSpec("si_ui", ["ui:scene_13_si.mp4"], 10.800),
+            VideoSegmentSpec("self_build_ui", ["ui:scene_13_build.mp4"], 9.200),
         ]
     elif sid == "scene_14":
         plan.segments = [
             VideoSegmentSpec("nodes_library_ui", ["ui:scene_14_nodes_library.mp4"], dur)
-        ]
-        plan.overlays = [
-            OverlaySpec("chapter_tag_03", ["overlay:overlay_chapter_03"], 0.0, 2.4),
-            OverlaySpec(
-                "code_pill_sandbox",
-                ["overlay:overlay_code_pill"],
-                round(dur * 0.68, 3),
-                min(4.5, round(dur * 0.30, 3)),
-            ),
         ]
     elif sid == "scene_15":
         plan.segments = [VideoSegmentSpec("nodes_edit_ui", ["ui:scene_15_nodes_edit.mp4"], dur)]
@@ -731,81 +778,42 @@ def _populate_scene_recipe(plan: ScenePlan, *, factory_verdict: str) -> None:
     elif sid == "scene_17":
         plan.segments = [VideoSegmentSpec("node_pins_ui", ["ui:scene_17_node_pins.mp4"], dur)]
     elif sid == "scene_18":
-        # tour_card.html already bakes ChapterTag 04 · QUICK TOUR cleanly into scene_18_tour_card.
         plan.mode = "tour_card"
         plan.segments = [VideoSegmentSpec("tour_18_ui", ["ui:scene_18_tour_ui.mp4"], dur)]
-        plan.tour_overlay_candidates = [
-            "motion:scene_18_tour_card",
-            "overlay:scene_18_tour_card",
-        ]
+        plan.tour_overlay_candidates = ["motion:scene_18_tour_card"]
     elif sid == "scene_19":
         plan.mode = "tour_card"
         plan.segments = [VideoSegmentSpec("tour_19_ui", ["ui:scene_19_tour_ui.mp4"], dur)]
-        plan.tour_overlay_candidates = [
-            "motion:scene_19_tour_card",
-            "overlay:scene_19_tour_card",
-        ]
+        plan.tour_overlay_candidates = ["motion:scene_19_tour_card"]
     elif sid == "scene_20":
         plan.mode = "tour_card"
-        if factory_verdict == "render-ok":
-            plan.segments = [VideoSegmentSpec("tour_20_ui", ["ui:scene_20_tour_ui.mp4"], dur)]
-        else:
-            part1_s = round(dur * 0.60, 3)
-            part2_s = round(dur - part1_s, 3)
-            plan.segments = [
-                VideoSegmentSpec(
-                    "tour_20_plugins_mkt",
-                    ["ui:scene_20_tour_ui_part1.mp4", "ui:scene_20_tour_ui.mp4"],
-                    part1_s,
-                ),
-                VideoSegmentSpec(
-                    "tour_20_factory_fallback",
-                    ["motion:scene_20_factory_fallback"],
-                    part2_s,
-                    fit_duration=True,
-                ),
-            ]
-        plan.tour_overlay_candidates = [
-            "motion:scene_20_tour_card",
-            "overlay:scene_20_tour_card",
+        factory_candidates = (
+            ["ui:scene_20_factory_live.mp4", "motion:scene_20_factory_fallback"]
+            if factory_verdict != "use-fallback"
+            else ["motion:scene_20_factory_fallback"]
+        )
+        s20_cfg = TOUR_CARD_TIMING["scene_20"]
+        plan.segments = [
+            VideoSegmentSpec(
+                "tour_20_plugins_mkt",
+                ["ui:scene_20_tour_ui_part1.mp4"],
+                float(s20_cfg["part1_s"]),
+            ),
+            VideoSegmentSpec(
+                "tour_20_factory",
+                factory_candidates,
+                float(s20_cfg["factory_s"]),
+            ),
         ]
+        plan.tour_overlay_candidates = ["motion:scene_20_tour_card"]
     elif sid == "scene_21":
-        # terminal_renderer.html already bakes ChapterTag 05 · GET STARTED into scene_21_install.
-        plan.segments = [
-            VideoSegmentSpec(
-                "install_terminal",
-                ["motion:scene_21_install"],
-                dur,
-                fit_duration=True,
-            )
-        ]
+        plan.segments = [VideoSegmentSpec("install_terminal", ["motion:scene_21_install"], dur)]
     elif sid == "scene_22":
-        plan.segments = [
-            VideoSegmentSpec(
-                "cta_links",
-                ["motion:scene_22_cta_links"],
-                dur,
-                fit_duration=True,
-            )
-        ]
+        plan.segments = [VideoSegmentSpec("cta_links", ["motion:scene_22_cta_links"], dur)]
     elif sid == "scene_23":
-        plan.segments = [
-            VideoSegmentSpec(
-                "coda_c1",
-                ["motion:scene_23_coda"],
-                dur,
-                fit_duration=True,
-            )
-        ]
+        plan.segments = [VideoSegmentSpec("coda_c1", ["motion:scene_23_coda"], dur)]
     elif sid == "scene_24":
-        plan.segments = [
-            VideoSegmentSpec(
-                "logo_sting",
-                ["motion:scene_24_sting"],
-                dur,
-                fit_duration=True,
-            )
-        ]
+        plan.segments = [VideoSegmentSpec("logo_sting", ["motion:scene_24_sting"], dur)]
 
 
 # ---------------------------------------------------------------------------
@@ -831,7 +839,8 @@ def _render_placeholder_clip(out_path: Path, duration_s: float, label: str, fps:
             "-vf",
             (
                 f"drawtext=text='{safe_label}':fontcolor=0xFFD60A:fontsize=40:"
-                "x=(w-text_w)/2:y=(h-text_h)/2"
+                "x=(w-text_w)/2:y=(h-text_h)/2,"
+                "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1"
             ),
             "-c:v",
             "libx264",
@@ -841,162 +850,10 @@ def _render_placeholder_clip(out_path: Path, duration_s: float, label: str, fps:
             "18",
             "-pix_fmt",
             "yuv420p",
+            *BT709_COLOR_ARGS,
             str(out_path),
         ]
     )
-    return out_path
-
-
-def _normalize_segment(
-    src_path: Path,
-    out_path: Path,
-    *,
-    target_duration_s: float,
-    speed_factor: float,
-    fps: int,
-    fit_duration: bool = False,
-    width: int = CANVAS_W,
-    height: int = CANVAS_H,
-) -> Path:
-    """Conform one video clip to exact WxH, 60fps, speed_factor, and target_duration_s."""
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    src_dur = max(0.05, _probe_duration(src_path))
-    effective_speed = speed_factor
-    if fit_duration and target_duration_s > 0.05:
-        ratio = src_dur / target_duration_s
-        if 0.65 <= ratio <= 1.60 and abs(ratio - 1.0) > 0.01:
-            effective_speed = ratio
-    eff_dur = src_dur / max(0.1, effective_speed)
-    filters: list[str] = []
-    if abs(effective_speed - 1.0) > 0.01:
-        filters.append(f"setpts=PTS/{effective_speed:.4f}")
-    filters.extend(
-        [
-            f"fps={fps}",
-            f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos",
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=#0A0A0A",
-            "setsar=1",
-        ]
-    )
-    if eff_dur + 0.02 < target_duration_s:
-        pad_s = target_duration_s - eff_dur + 0.1
-        filters.append(f"tpad=stop_mode=clone:stop_duration={pad_s:.4f}")
-    filters.append(f"trim=duration={target_duration_s:.6f}")
-    filters.append("setpts=PTS-STARTPTS")
-
-    _run_ffmpeg(
-        [
-            "ffmpeg",
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            str(src_path),
-            "-an",
-            "-vf",
-            ",".join(filters),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            "15",
-            "-pix_fmt",
-            "yuv420p",
-            "-r",
-            str(fps),
-            str(out_path),
-        ]
-    )
-    return out_path
-
-
-def _concat_segments(
-    seg_paths: list[tuple[Path, float, float]],
-    out_path: Path,
-    *,
-    fps: int,
-) -> Path:
-    """Concatenate normalized scene segments cleanly (hard cuts or selective xfade)."""
-    if len(seg_paths) == 1:
-        if seg_paths[0][0] != out_path:
-            out_path.write_bytes(seg_paths[0][0].read_bytes())
-        return out_path
-
-    has_xfade = any(xf > 0.0 for _, _, xf in seg_paths[1:])
-    if not has_xfade:
-        list_file = out_path.with_suffix(".concat.txt")
-        lines = [f"file '{p.as_posix()}'" for p, _, _ in seg_paths]
-        list_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        try:
-            _run_ffmpeg(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-f",
-                    "concat",
-                    "-safe",
-                    "0",
-                    "-i",
-                    str(list_file),
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "fast",
-                    "-crf",
-                    "15",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-r",
-                    str(fps),
-                    str(out_path),
-                ]
-            )
-        finally:
-            list_file.unlink(missing_ok=True)
-        return out_path
-
-    # Chain xfade between segments (e.g. scene_13 240ms cross-cut).
-    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
-    for p, _, _ in seg_paths:
-        cmd.extend(["-i", str(p)])
-    filter_parts: list[str] = []
-    cur_label = "[0:v]"
-    cur_dur = seg_paths[0][1]
-    for idx in range(1, len(seg_paths)):
-        _, seg_dur, xf_s = seg_paths[idx]
-        fade_s = max(0.04, xf_s) if xf_s > 0 else 0.001
-        offset = max(0.0, cur_dur - fade_s)
-        next_label = f"[vxf{idx}]"
-        filter_parts.append(
-            f"{cur_label}[{idx}:v]xfade=transition=fade:duration={fade_s:.4f}:offset={offset:.4f}{next_label}"
-        )
-        cur_label = next_label
-        cur_dur = offset + seg_dur
-    cmd.extend(
-        [
-            "-filter_complex",
-            ";".join(filter_parts),
-            "-map",
-            cur_label,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            "15",
-            "-pix_fmt",
-            "yuv420p",
-            "-r",
-            str(fps),
-            str(out_path),
-        ]
-    )
-    _run_ffmpeg(cmd)
     return out_path
 
 
@@ -1006,6 +863,9 @@ def _scene_input_paths(scene_dict: dict[str, Any]) -> list[Path]:
         resolved = seg.get("resolved_path")
         if resolved:
             paths.append(Path(resolved))
+        mask = seg.get("frame_mask_path")
+        if mask:
+            paths.append(Path(mask))
     tour_ov = scene_dict.get("tour_overlay_path")
     if tour_ov:
         paths.append(Path(tour_ov))
@@ -1026,23 +886,25 @@ def _stat_sig(path_str: str | None) -> dict[str, Any] | None:
     return {"path": str(p), "mtime_ns": st.st_mtime_ns, "size": st.st_size}
 
 
-def _scene_fingerprint(
-    scene_dict: dict[str, Any], *, fps: int, extra_tail_s: float
-) -> dict[str, Any]:
+def _scene_fingerprint(scene_dict: dict[str, Any], *, fps: int) -> dict[str, Any]:
     return {
+        "pipeline_schema": SCENE_CACHE_SCHEMA,
         "scene_id": scene_dict["scene_id"],
         "mode": scene_dict["mode"],
         "fps": fps,
+        "frames": int(scene_dict["frames"]),
         "total_duration_s": float(scene_dict["total_duration_s"]),
-        "extra_tail_s": round(float(extra_tail_s), 6),
+        "tour_window": [TOUR_WINDOW_X, TOUR_WINDOW_Y, TOUR_WINDOW_W, TOUR_WINDOW_H],
+        "pillar_window": [PILLAR_WINDOW_X, PILLAR_WINDOW_Y, PILLAR_WINDOW_W, PILLAR_WINDOW_H],
         "segments": [
             {
                 "role": seg.get("role"),
+                "target_frames": int(seg.get("target_frames", 0)),
                 "target_duration_s": float(seg.get("target_duration_s", 0.0)),
                 "speed_factor": float(seg.get("speed_factor", 1.0)),
-                "fit_duration": bool(seg.get("fit_duration", False)),
-                "xfade_in_s": float(seg.get("xfade_in_s", 0.0)),
+                "window_rect": list(seg["window_rect"]) if seg.get("window_rect") else None,
                 "file": _stat_sig(seg.get("resolved_path")),
+                "frame_mask": _stat_sig(seg.get("frame_mask_path")),
             }
             for seg in scene_dict.get("segments", [])
         ],
@@ -1065,9 +927,8 @@ def _can_reuse_scene_video(
     final_scene_mp4: Path,
     *,
     fps: int,
-    extra_tail_s: float,
 ) -> bool:
-    """Return True when final_scene_mp4 already reflects all current scene inputs."""
+    """Return True only when final_scene_mp4 has a matching v2 BT.709 sidecar fingerprint."""
     if not final_scene_mp4.is_file() or final_scene_mp4.stat().st_size < 10_000:
         return False
     inputs = _scene_input_paths(scene_dict)
@@ -1075,19 +936,10 @@ def _can_reuse_scene_video(
         return False
 
     meta_path = final_scene_mp4.with_suffix(".meta.json")
-    expected_fp = _scene_fingerprint(scene_dict, fps=fps, extra_tail_s=extra_tail_s)
-    if meta_path.is_file():
-        return load_json_optional(meta_path) == expected_fp
-
-    # Fallback for pre-existing intermediates produced before sidecar metadata existed:
-    # require output mtime >= newest input mtime and duration within 3 frames (0.05s).
-    out_mtime = final_scene_mp4.stat().st_mtime
-    newest_input = max(p.stat().st_mtime for p in inputs)
-    if out_mtime < newest_input:
+    if not meta_path.is_file():
         return False
-    expected_dur = float(scene_dict["total_duration_s"]) + float(extra_tail_s)
-    probed = _probe_duration(final_scene_mp4)
-    return abs(probed - expected_dur) <= 0.05
+    expected_fp = _scene_fingerprint(scene_dict, fps=fps)
+    return load_json_optional(meta_path) == expected_fp
 
 
 def render_scene_video(
@@ -1096,189 +948,259 @@ def render_scene_video(
     work_dir: Path,
     fps: int,
     allow_placeholders: bool,
-    extra_tail_s: float = 0.0,
 ) -> Path:
-    """Composite one complete scene to 1920x1080/60fps H.264 intermediate."""
+    """Composite one complete scene in a single BT.709 FFmpeg pass to 1920x1080/60fps H.264."""
     sid = scene_dict["scene_id"]
-    total_dur = float(scene_dict["total_duration_s"]) + extra_tail_s
+    total_frames = int(scene_dict["frames"])
+    mode = str(scene_dict["mode"])
+    segments: list[dict[str, Any]] = scene_dict["segments"]
+    is_tour = mode == "tour_card"
+
     scene_dir = work_dir / "scenes" / sid
     scene_dir.mkdir(parents=True, exist_ok=True)
     final_scene_mp4 = work_dir / "scenes" / f"{sid}.mp4"
     meta_path = final_scene_mp4.with_suffix(".meta.json")
 
-    mode = scene_dict["mode"]
-    segments = scene_dict["segments"]
-    is_tour = mode == "tour_card"
-    seg_w = TOUR_WINDOW_W if is_tour else CANVAS_W
-    seg_h = TOUR_WINDOW_H if is_tour else CANVAS_H
+    cmd: list[str] = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
+    input_idx = 0
 
-    norm_segments: list[tuple[Path, float, float]] = []
+    def _add_input(path: Path) -> int:
+        nonlocal input_idx
+        idx = input_idx
+        cmd.extend(["-i", str(path)])
+        input_idx += 1
+        return idx
+
+    # Resolve and register all segment video inputs (and optional per-segment RGBA PNG masks).
+    seg_bindings: list[tuple[int, int | None, dict[str, Any], int]] = []
     for idx, seg in enumerate(segments):
-        seg_dur = float(seg["target_duration_s"])
-        if idx == len(segments) - 1 and extra_tail_s > 0:
-            seg_dur += extra_tail_s
-        xf_in = float(seg.get("xfade_in_s", 0.0))
-        if idx > 0 and xf_in > 0:
-            # Extend prior segment by half overlap so final scene duration stays exact.
-            seg_dur += xf_in
+        n_frames = int(
+            seg.get("target_frames") or max(1, round(float(seg["target_duration_s"]) * fps))
+        )
         resolved = seg.get("resolved_path")
-        seg_out = scene_dir / f"seg_{idx:02d}_{seg['role']}.mp4"
         if resolved and Path(resolved).is_file():
-            _normalize_segment(
-                Path(resolved),
-                seg_out,
-                target_duration_s=seg_dur,
-                speed_factor=float(seg.get("speed_factor", 1.0)),
-                fit_duration=bool(seg.get("fit_duration", False)),
-                fps=fps,
-                width=seg_w,
-                height=seg_h,
-            )
+            src_path = Path(resolved)
         elif allow_placeholders:
-            _render_placeholder_clip(seg_out, seg_dur, f"{sid} · {seg['role']}", fps)
-            if is_tour:
-                resized = scene_dir / f"seg_{idx:02d}_tour_fit.mp4"
-                _normalize_segment(
-                    seg_out,
-                    resized,
-                    target_duration_s=seg_dur,
-                    speed_factor=1.0,
-                    fps=fps,
-                    width=seg_w,
-                    height=seg_h,
-                )
-                seg_out = resized
+            src_path = _render_placeholder_clip(
+                scene_dir / f"placeholder_{idx:02d}_{seg['role']}.mp4",
+                n_frames / float(fps),
+                f"{sid} · {seg['role']}",
+                fps,
+            )
         else:
             raise FileNotFoundError(
                 f"Missing video asset for {sid}/{seg['role']}. Searched: {seg['candidates']}"
             )
-        norm_segments.append((seg_out, seg_dur, xf_in))
+        seg_in = _add_input(src_path)
 
-    base_clip = scene_dir / "base.mp4"
-    _concat_segments(norm_segments, base_clip, fps=fps)
+        mask_in: int | None = None
+        if seg.get("frame_mask_candidates"):
+            mask_path = seg.get("frame_mask_path")
+            if mask_path and Path(mask_path).is_file():
+                mask_in = _add_input(Path(mask_path))
+            elif not allow_placeholders:
+                raise FileNotFoundError(
+                    f"Missing frame mask for {sid}/{seg['role']}. "
+                    f"Searched: {seg['frame_mask_candidates']}"
+                )
+        seg_bindings.append((seg_in, mask_in, seg, n_frames))
 
-    # For TourCard scenes (scene_18, scene_19, scene_20), place the 1180x790 live clip at
-    # (x=48, y=140) on #0A0A0A and composite the alpha tour_card overlay directly on top.
+    tour_ov_in: int | None = None
     if is_tour:
-        tour_placed = scene_dir / "tour_composed.mp4"
         tour_ov = scene_dict.get("tour_overlay_path")
-        cmd = [
-            "ffmpeg",
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            f"color=c=0x0A0A0A:s={CANVAS_W}x{CANVAS_H}:r={fps}:d={total_dur:.6f}",
-            "-i",
-            str(base_clip),
-        ]
         if tour_ov and Path(tour_ov).is_file():
-            cmd.extend(["-i", str(tour_ov)])
-            fc = (
-                f"[0:v][1:v]overlay=x={TOUR_WINDOW_X}:y={TOUR_WINDOW_Y}:shortest=1[bg_ui];"
-                f"[2:v]fps={fps},format=rgba[tc];"
-                "[bg_ui][tc]overlay=x=0:y=0:eof_action=repeat:shortest=1[vout]"
+            tour_ov_in = _add_input(Path(tour_ov))
+        elif not allow_placeholders:
+            raise FileNotFoundError(
+                f"Missing TourCard alpha overlay for {sid}. "
+                f"Searched: {scene_dict.get('tour_overlay_candidates')}"
             )
-        else:
-            log.warning(
-                "TourCard alpha overlay missing for %s; rendering left window on matte canvas.", sid
+
+    active_overlays: list[tuple[int, dict[str, Any]]] = []
+    for ov in scene_dict.get("overlays", []):
+        ov_path = ov.get("resolved_path")
+        if ov_path and Path(ov_path).is_file():
+            active_overlays.append((_add_input(Path(ov_path)), ov))
+        elif not allow_placeholders:
+            raise FileNotFoundError(
+                f"Missing overlay asset for {sid}/{ov.get('overlay_id')}. "
+                f"Searched: {ov.get('candidates')}"
             )
-            fc = f"[0:v][1:v]overlay=x={TOUR_WINDOW_X}:y={TOUR_WINDOW_Y}:shortest=1[vout]"
-        cmd.extend(
-            [
-                "-filter_complex",
-                fc,
-                "-map",
-                "[vout]",
-                "-t",
-                f"{total_dur:.6f}",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "fast",
-                "-crf",
-                "15",
-                "-pix_fmt",
-                "yuv420p",
-                "-r",
-                str(fps),
-                str(tour_placed),
-            ]
-        )
-        _run_ffmpeg(cmd)
-        base_clip = tour_placed
 
-    # Stack any resolved transparent overlays (ChapterTag, SpeedBadge, HighlightBar, CodePill).
-    active_overlays = [
-        ov
-        for ov in scene_dict.get("overlays", [])
-        if ov.get("resolved_path") and Path(ov["resolved_path"]).is_file()
-    ]
-    if not active_overlays:
-        # Enforce exact frame duration on final scene intermediate.
-        _normalize_segment(
-            base_clip,
-            final_scene_mp4,
-            target_duration_s=total_dur,
-            speed_factor=1.0,
-            fps=fps,
-        )
-        meta_path.write_text(
-            json.dumps(_scene_fingerprint(scene_dict, fps=fps, extra_tail_s=extra_tail_s)) + "\n",
-            encoding="utf-8",
-        )
-        return final_scene_mp4
+    filter_parts: list[str] = []
 
-    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(base_clip)]
-    for ov in active_overlays:
-        ov_path = Path(ov["resolved_path"])
-        if ov_path.suffix.lower() == ".png":
-            cmd.extend(["-loop", "1", "-t", f"{float(ov['duration_s']):.4f}", "-i", str(ov_path)])
+    if is_tour:
+        # Scale each live/fallback clip cleanly to exact 16:9 1312x738 in RGB space,
+        # place at (36, 172) on matte #0A0A0A, and composite qtrle ARGB TourCard on top.
+        tour_seg_labels: list[str] = []
+        for idx, (seg_in, _, seg, n_frames) in enumerate(seg_bindings):
+            speed = float(seg.get("speed_factor", 1.0))
+            speed_prefix = f"setpts=PTS/{speed:.6f}," if abs(speed - 1.0) > 0.01 else ""
+            lbl = f"[tseg{idx}]"
+            filter_parts.append(
+                f"[{seg_in}:v]{speed_prefix}fps={fps},"
+                f"tpad=stop_mode=clone:stop_duration=0.5,"
+                f"trim=end_frame={n_frames},setpts=PTS-STARTPTS,"
+                f"scale={TOUR_WINDOW_W}:{TOUR_WINDOW_H}:flags=lanczos:"
+                "in_color_matrix=bt709:in_range=tv,format=rgba,setsar=1"
+                f"{lbl}"
+            )
+            tour_seg_labels.append(lbl)
+
+        if len(tour_seg_labels) > 1:
+            filter_parts.append(
+                "".join(tour_seg_labels)
+                + f"concat=n={len(tour_seg_labels)}:v=1:a=0[tour_win]"
+            )
+            tour_win_lbl = "[tour_win]"
         else:
-            cmd.extend(["-i", str(ov_path)])
+            tour_win_lbl = tour_seg_labels[0]
 
-    filter_lines: list[str] = ["[0:v]format=yuv420p[v0]"]
-    cur = "[v0]"
-    for idx, ov in enumerate(active_overlays, start=1):
-        start_s = float(ov["start_s"])
-        dur_s = float(ov["duration_s"])
-        end_s = start_s + dur_s
-        ov_lbl = f"[ov{idx}]"
-        out_lbl = f"[v{idx}]"
-        filter_lines.append(
-            f"[{idx}:v]fps={fps},format=rgba,setpts=PTS-STARTPTS+{start_s:.4f}/TB{ov_lbl}"
+        bg_dur = (total_frames + 10) / float(fps)
+        filter_parts.append(
+            f"color=c=0x0A0A0A:s={CANVAS_W}x{CANVAS_H}:r={fps}:d={bg_dur:.4f},"
+            f"format=rgba,trim=end_frame={total_frames},setpts=PTS-STARTPTS[tour_bg]"
         )
-        filter_lines.append(
-            f"{cur}{ov_lbl}overlay=x=0:y=0:eof_action=pass:enable='between(t,{start_s:.4f},{end_s:.4f})'{out_lbl}"
+        filter_parts.append(
+            f"[tour_bg]{tour_win_lbl}"
+            f"overlay=x={TOUR_WINDOW_X}:y={TOUR_WINDOW_Y}:format=rgb:shortest=1[tour_placed]"
         )
-        cur = out_lbl
+        if tour_ov_in is not None:
+            filter_parts.append(
+                f"[{tour_ov_in}:v]fps={fps},format=rgba,"
+                f"tpad=stop_mode=clone:stop_duration=0.5,"
+                f"trim=end_frame={total_frames},setpts=PTS-STARTPTS[tc_ov]"
+            )
+            filter_parts.append(
+                "[tour_placed][tc_ov]"
+                "overlay=x=0:y=0:format=rgb:eof_action=repeat:shortest=1[base_rgb]"
+            )
+            base_is_rgb = True
+            cur_lbl = "[base_rgb]"
+        else:
+            base_is_rgb = True
+            cur_lbl = "[tour_placed]"
+    else:
+        seg_labels: list[str] = []
+        for idx, (seg_in, mask_in, seg, n_frames) in enumerate(seg_bindings):
+            speed = float(seg.get("speed_factor", 1.0))
+            speed_prefix = f"setpts=PTS/{speed:.6f}," if abs(speed - 1.0) > 0.01 else ""
+            win = seg.get("window_rect")
+            out_lbl = f"[seg{idx}]"
 
-    filter_lines.append(f"{cur}trim=duration={total_dur:.6f},setpts=PTS-STARTPTS[vfinal]")
+            if win and len(win) == 4:
+                wx, wy, ww, wh = (int(win[0]), int(win[1]), int(win[2]), int(win[3]))
+                bg_dur = (n_frames + 10) / float(fps)
+                filter_parts.append(
+                    f"color=c=0x0A0A0A:s={CANVAS_W}x{CANVAS_H}:r={fps}:d={bg_dur:.4f},"
+                    f"format=rgba,trim=end_frame={n_frames},setpts=PTS-STARTPTS[pbg{idx}]"
+                )
+                filter_parts.append(
+                    f"[{seg_in}:v]{speed_prefix}fps={fps},"
+                    f"tpad=stop_mode=clone:stop_duration=0.5,"
+                    f"trim=end_frame={n_frames},setpts=PTS-STARTPTS,"
+                    f"scale={ww}:{wh}:flags=lanczos:in_color_matrix=bt709:in_range=tv,"
+                    f"format=rgba,setsar=1[pfg{idx}]"
+                )
+                filter_parts.append(
+                    f"[pbg{idx}][pfg{idx}]"
+                    f"overlay=x={wx}:y={wy}:format=rgb:shortest=1[pplaced{idx}]"
+                )
+                if mask_in is not None:
+                    filter_parts.append(f"[{mask_in}:v]format=rgba[pmsk{idx}]")
+                    filter_parts.append(
+                        f"[pplaced{idx}][pmsk{idx}]"
+                        "overlay=x=0:y=0:format=rgb:eof_action=repeat:shortest=0,"
+                        f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1{out_lbl}"
+                    )
+                else:
+                    filter_parts.append(
+                        f"[pplaced{idx}]"
+                        f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1{out_lbl}"
+                    )
+            else:
+                filter_parts.append(
+                    f"[{seg_in}:v]{speed_prefix}fps={fps},"
+                    f"tpad=stop_mode=clone:stop_duration=0.5,"
+                    f"trim=end_frame={n_frames},setpts=PTS-STARTPTS,"
+                    f"scale={CANVAS_W}:{CANVAS_H}:flags=lanczos:"
+                    "in_color_matrix=bt709:out_color_matrix=bt709:in_range=tv:out_range=tv,"
+                    f"format=yuv420p,setsar=1{out_lbl}"
+                )
+            seg_labels.append(out_lbl)
+
+        if len(seg_labels) > 1:
+            filter_parts.append(
+                "".join(seg_labels) + f"concat=n={len(seg_labels)}:v=1:a=0[base_yuv]"
+            )
+            cur_lbl = "[base_yuv]"
+        else:
+            cur_lbl = seg_labels[0]
+        base_is_rgb = False
+
+    if active_overlays:
+        if not base_is_rgb:
+            filter_parts.append(
+                f"{cur_lbl}scale=in_color_matrix=bt709:in_range=tv,format=rgba[ov_base0]"
+            )
+            cur_lbl = "[ov_base0]"
+            base_is_rgb = True
+        for k, (ov_in, ov) in enumerate(active_overlays, start=1):
+            start_s = float(ov["start_s"])
+            dur_s = float(ov["duration_s"])
+            end_s = start_s + dur_s
+            ov_lbl = f"[ov_src{k}]"
+            nxt_lbl = f"[ov_base{k}]"
+            filter_parts.append(
+                f"[{ov_in}:v]fps={fps},format=rgba,setpts=PTS-STARTPTS+{start_s:.6f}/TB{ov_lbl}"
+            )
+            filter_parts.append(
+                f"{cur_lbl}{ov_lbl}"
+                "overlay=x=0:y=0:format=rgb:eof_action=pass:shortest=0:"
+                f"enable='between(t,{start_s - 0.001:.6f},{end_s - 0.002:.6f})'{nxt_lbl}"
+            )
+            cur_lbl = nxt_lbl
+
+    if base_is_rgb:
+        filter_parts.append(
+            f"{cur_lbl}trim=end_frame={total_frames},setpts=PTS-STARTPTS,"
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1[vfinal]"
+        )
+    else:
+        filter_parts.append(
+            f"{cur_lbl}trim=end_frame={total_frames},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[vfinal]"
+        )
+
     cmd.extend(
         [
             "-filter_complex",
-            ";".join(filter_lines),
+            ";".join(filter_parts),
             "-map",
             "[vfinal]",
+            "-an",
             "-c:v",
             "libx264",
             "-preset",
             "fast",
             "-crf",
-            "15",
+            "12",
+            "-profile:v",
+            "high",
+            "-level",
+            "4.2",
             "-pix_fmt",
             "yuv420p",
+            *BT709_COLOR_ARGS,
             "-r",
             str(fps),
+            "-video_track_timescale",
+            str(fps * 1000),
             str(final_scene_mp4),
         ]
     )
     _run_ffmpeg(cmd)
     meta_path.write_text(
-        json.dumps(_scene_fingerprint(scene_dict, fps=fps, extra_tail_s=extra_tail_s)) + "\n",
+        json.dumps(_scene_fingerprint(scene_dict, fps=fps)) + "\n",
         encoding="utf-8",
     )
     return final_scene_mp4
@@ -1290,76 +1212,16 @@ def stitch_master_video(
     *,
     fps: int,
 ) -> Path:
-    """Stitch all 24 scene intermediates with hard cuts + the 5 storyboard soft transitions."""
+    """Losslessly concatenate all 24 scene intermediates with 0ms hard cuts via -c copy."""
+    _ = fps
+    out_video.parent.mkdir(parents=True, exist_ok=True)
     if len(scene_entries) == 1:
-        out_video.parent.mkdir(parents=True, exist_ok=True)
         out_video.write_bytes(scene_entries[0][1].read_bytes())
         return out_video
 
-    # Group contiguous scenes connected by xfade into short chunks, then concat chunks cleanly.
-    chunks: list[list[tuple[dict[str, Any], Path]]] = []
-    cur_chunk: list[tuple[dict[str, Any], Path]] = [scene_entries[0]]
-    for prev_pair, cur_pair in zip(scene_entries, scene_entries[1:], strict=False):
-        prev_trans = prev_pair[0].get("transition_out", "cut")
-        prev_trans_s = float(prev_pair[0].get("transition_out_s", 0.0))
-        if prev_trans != "cut" and prev_trans_s > 0.0:
-            cur_chunk.append(cur_pair)
-        else:
-            chunks.append(cur_chunk)
-            cur_chunk = [cur_pair]
-    chunks.append(cur_chunk)
-
-    chunk_files: list[Path] = []
-    chunk_dir = out_video.parent / "chunks"
-    chunk_dir.mkdir(parents=True, exist_ok=True)
-
-    for c_idx, chunk in enumerate(chunks):
-        if len(chunk) == 1:
-            chunk_files.append(chunk[0][1])
-            continue
-        c_out = chunk_dir / f"chunk_{c_idx:02d}.mp4"
-        cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"]
-        for _, path in chunk:
-            cmd.extend(["-i", str(path)])
-        parts: list[str] = []
-        cur_lbl = "[0:v]"
-        acc_dur = float(chunk[0][0]["total_duration_s"])
-        for j in range(1, len(chunk)):
-            prev_sc = chunk[j - 1][0]
-            trans_kind = str(prev_sc.get("transition_out", "fade"))
-            trans_s = float(prev_sc.get("transition_out_s", 0.22))
-            offset = acc_dur
-            nxt_lbl = f"[cx{j}]"
-            parts.append(
-                f"{cur_lbl}[{j}:v]xfade=transition={trans_kind}:duration={trans_s:.4f}:offset={offset:.4f}{nxt_lbl}"
-            )
-            cur_lbl = nxt_lbl
-            acc_dur += float(chunk[j][0]["total_duration_s"])
-        cmd.extend(
-            [
-                "-filter_complex",
-                ";".join(parts),
-                "-map",
-                cur_lbl,
-                "-c:v",
-                "libx264",
-                "-preset",
-                "fast",
-                "-crf",
-                "15",
-                "-pix_fmt",
-                "yuv420p",
-                "-r",
-                str(fps),
-                str(c_out),
-            ]
-        )
-        _run_ffmpeg(cmd)
-        chunk_files.append(c_out)
-
     concat_list = out_video.with_suffix(".master.concat.txt")
     concat_list.write_text(
-        "\n".join(f"file '{p.as_posix()}'" for p in chunk_files) + "\n",
+        "\n".join(f"file '{path.as_posix()}'" for _, path in scene_entries) + "\n",
         encoding="utf-8",
     )
     try:
@@ -1683,7 +1545,7 @@ def build_broadcast_audio_master(
 
 
 def mux_broadcast_mp4(video_in: Path, audio_in: Path, out_mp4: Path, *, fps: int) -> None:
-    """Encode final broadcast H.264 High Profile + copy mastered 48 kHz AAC with +faststart."""
+    """Encode final broadcast H.264 High Profile (BT.709) + copy 48 kHz AAC with +faststart."""
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     _run_ffmpeg(
         [
@@ -1708,6 +1570,7 @@ def mux_broadcast_mp4(video_in: Path, audio_in: Path, out_mp4: Path, *, fps: int
             "4.2",
             "-pix_fmt",
             "yuv420p",
+            *BT709_COLOR_ARGS,
             "-crf",
             "17",
             "-preset",
@@ -1722,6 +1585,211 @@ def mux_broadcast_mp4(video_in: Path, audio_in: Path, out_mp4: Path, *, fps: int
             str(out_mp4),
         ]
     )
+
+
+def render_preview_mp4(
+    master_mp4: Path,
+    out_preview: Path,
+    *,
+    work_dir: Path,
+    max_bytes: int = PREVIEW_MAX_BYTES,
+) -> dict[str, Any]:
+    """Encode crisp 1080p/30fps BT.709 2-pass preview MP4 strictly under max_bytes (< 18.5 MB)."""
+    if not master_mp4.is_file():
+        raise FileNotFoundError(f"Master MP4 not found for preview encode: {master_mp4}")
+
+    out_preview.parent.mkdir(parents=True, exist_ok=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    dur_s = max(1.0, _probe_duration(master_mp4))
+
+    audio_kbps = 96
+    overhead_bps = 6_000
+    target_bytes = min(max_bytes - 600_000, int(max_bytes * 0.965))
+    video_kbps = max(
+        140,
+        int(((target_bytes * 8.0) / dur_s - (audio_kbps * 1000) - overhead_bps) / 1000.0),
+    )
+
+    passlog = work_dir / "preview_2pass"
+    size_bytes = 0
+    try:
+        for attempt in range(2):
+            common_v = [
+                "-c:v",
+                "libx264",
+                "-preset",
+                "slow",
+                "-profile:v",
+                "high",
+                "-level",
+                "4.1",
+                "-pix_fmt",
+                "yuv420p",
+                *BT709_COLOR_ARGS,
+                "-vf",
+                "fps=30",
+                "-g",
+                "120",
+                "-bf",
+                "3",
+                "-b:v",
+                f"{video_kbps}k",
+                "-maxrate",
+                f"{video_kbps * 2}k",
+                "-bufsize",
+                f"{video_kbps * 4}k",
+                "-passlogfile",
+                str(passlog),
+            ]
+            log.info(
+                "Encoding 1080p30 preview (pass 1/2, attempt %d, v=%dk, a=%dk)...",
+                attempt + 1,
+                video_kbps,
+                audio_kbps,
+            )
+            _run_ffmpeg(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(master_mp4),
+                    "-an",
+                    *common_v,
+                    "-pass",
+                    "1",
+                    "-f",
+                    "null",
+                    os.devnull,
+                ]
+            )
+            log.info("Encoding 1080p30 preview (pass 2/2) -> %s", out_preview)
+            _run_ffmpeg(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(master_mp4),
+                    *common_v,
+                    "-pass",
+                    "2",
+                    "-af",
+                    "alimiter=limit=0.70:attack=5:release=50:level=false",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    f"{audio_kbps}k",
+                    "-ar",
+                    str(SAMPLE_RATE),
+                    "-ac",
+                    "2",
+                    "-movflags",
+                    "+faststart",
+                    "-shortest",
+                    str(out_preview),
+                ]
+            )
+            size_bytes = out_preview.stat().st_size
+            if size_bytes < max_bytes:
+                break
+            video_kbps = max(120, int(video_kbps * ((max_bytes - 700_000) / float(size_bytes))))
+            log.warning(
+                "Preview size %d bytes exceeded %d bytes; retrying at %dkbps.",
+                size_bytes,
+                max_bytes,
+                video_kbps,
+            )
+    finally:
+        for leftover in work_dir.glob("preview_2pass*"):
+            leftover.unlink(missing_ok=True)
+
+    if size_bytes >= max_bytes:
+        raise RuntimeError(
+            f"Preview MP4 {out_preview} is {size_bytes:,} bytes (>= {max_bytes:,} byte limit)."
+        )
+
+    return {
+        "path": str(out_preview),
+        "size_bytes": size_bytes,
+        "size_mb": round(size_bytes / (1024 * 1024), 2),
+        "video_kbps": video_kbps,
+        "audio_kbps": audio_kbps,
+    }
+
+
+def render_poster_jpg(
+    out_poster: Path,
+    *,
+    sting_mp4: Path | None,
+    master_mp4: Path | None,
+    timestamp_s: float = POSTER_STING_TIMESTAMP_S,
+) -> dict[str, Any]:
+    """Extract clean flat #0A0A0A 1920x1080 poster.jpg from scene_24_sting.mp4 (zero glow)."""
+    src_path: Path | None = None
+    seek_s = timestamp_s
+    if sting_mp4 and sting_mp4.is_file():
+        src_path = sting_mp4
+    elif master_mp4 and master_mp4.is_file():
+        src_path = master_mp4
+        seek_s = max(0.0, _probe_duration(master_mp4) - 0.40)
+    else:
+        raise FileNotFoundError(
+            "Cannot extract poster.jpg: neither scene_24_sting.mp4 nor master MP4 exists."
+        )
+
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{seek_s:.3f}",
+            "-i",
+            str(src_path),
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=in_color_matrix=bt709:in_range=tv:out_range=full,format=rgb24",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
+            "-",
+        ],
+        capture_output=True,
+        creationflags=NO_WINDOW_CREATIONFLAGS,
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"Failed extracting poster frame from {src_path}: {err}")
+
+    out_poster.parent.mkdir(parents=True, exist_ok=True)
+    with Image.open(io.BytesIO(proc.stdout)) as img:
+        rgb = img.convert("RGB")
+        arr = np.asarray(rgb, dtype=np.float32)
+        rgb.save(out_poster, format="JPEG", quality=95, subsampling=0, optimize=True)
+
+    # Measure matte outer border flatness (top & bottom 120px strips) to catch glow bloom.
+    border = np.concatenate(
+        [arr[:120, :, :].reshape(-1, 3), arr[-120:, :, :].reshape(-1, 3)], axis=0
+    )
+    bg_mean = [round(float(v), 2) for v in border.mean(axis=0)]
+    bg_std = [round(float(v), 3) for v in border.std(axis=0)]
+    return {
+        "path": str(out_poster),
+        "source": str(src_path),
+        "seek_s": round(seek_s, 3),
+        "size_bytes": out_poster.stat().st_size,
+        "bg_mean_rgb": bg_mean,
+        "bg_std_rgb": bg_std,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1752,6 +1820,21 @@ def run_dry_run(timeline: dict[str, Any], timeline_out: Path, audio_dir: Path) -
     seg_present = sum(
         1 for sc in timeline["scenes"] for seg in sc["segments"] if seg.get("resolved_path")
     )
+    mask_total = sum(
+        1 for sc in timeline["scenes"] for seg in sc["segments"] if seg.get("frame_mask_candidates")
+    )
+    mask_present = sum(
+        1
+        for sc in timeline["scenes"]
+        for seg in sc["segments"]
+        if seg.get("frame_mask_candidates") and seg.get("frame_mask_path")
+    )
+    tour_total = sum(1 for sc in timeline["scenes"] if sc.get("tour_overlay_candidates"))
+    tour_present = sum(
+        1
+        for sc in timeline["scenes"]
+        if sc.get("tour_overlay_candidates") and sc.get("tour_overlay_path")
+    )
     ov_total = sum(len(sc["overlays"]) for sc in timeline["scenes"])
     ov_present = sum(
         1 for sc in timeline["scenes"] for ov in sc["overlays"] if ov.get("resolved_path")
@@ -1772,6 +1855,8 @@ def run_dry_run(timeline: dict[str, Any], timeline_out: Path, audio_dir: Path) -
             "sfx_files": sfx_present,
             "spoken_wavs_ready": f"{vo_present}/23",
             "video_segments_ready": f"{seg_present}/{seg_total}",
+            "frame_masks_ready": f"{mask_present}/{mask_total}",
+            "tour_overlays_ready": f"{tour_present}/{tour_total}",
             "overlays_ready": f"{ov_present}/{ov_total}",
         },
         "chapter_swells": timeline["chapter_swells"],
@@ -1795,6 +1880,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--overlay-dir", type=Path, default=DEFAULT_OVERLAY_DIR)
     parser.add_argument("--route-report", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUTPUT_MP4)
+    parser.add_argument("--preview-out", type=Path, default=DEFAULT_PREVIEW_MP4)
+    parser.add_argument("--poster-out", type=Path, default=DEFAULT_POSTER_JPG)
     parser.add_argument("--timeline-out", type=Path, default=DEFAULT_TIMELINE_OUT)
     parser.add_argument("--work-dir", type=Path, default=DEFAULT_ASSEMBLY_DIR)
     parser.add_argument("--fps", type=int, default=DEFAULT_FPS)
@@ -1823,6 +1910,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Force re-encoding all 24 intermediate scene videos even when up to date.",
     )
     parser.add_argument(
+        "--with-preview",
+        action="store_true",
+        help="Also generate the <18.5 MB 1080p30 preview MP4 and flat poster.jpg after master mux.",
+    )
+    parser.add_argument(
+        "--preview-only",
+        action="store_true",
+        help="Generate only <18.5 MB 1080p30 preview MP4 and flat poster.jpg from master.",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Write timeline-plan.json and validate FFmpeg filters/assets without rendering.",
@@ -1837,6 +1934,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+
+    if args.preview_only:
+        if args.dry_run:
+            payload = {
+                "mode": "dry-run-preview",
+                "master_mp4": str(args.out),
+                "master_exists": args.out.is_file(),
+                "preview_out": str(args.preview_out),
+                "poster_out": str(args.poster_out),
+                "sting_mp4": str(args.motion_dir / "scene_24_sting.mp4"),
+                "max_preview_bytes": PREVIEW_MAX_BYTES,
+            }
+            print(json.dumps(payload, indent=2))
+            return 0
+        prev_info = render_preview_mp4(args.out, args.preview_out, work_dir=args.work_dir)
+        poster_info = render_poster_jpg(
+            args.poster_out,
+            sting_mp4=args.motion_dir / "scene_24_sting.mp4",
+            master_mp4=args.out,
+        )
+        log.info("Preview MP4 ready: %s", json.dumps(prev_info))
+        log.info("Poster JPG ready: %s", json.dumps(poster_info))
+        return 0
+
     _, route_report = resolve_route_report(args.route_report)
     factory_verdict = resolve_factory_verdict(args.factory_verdict, route_report)
 
@@ -1888,11 +2009,8 @@ def main(argv: list[str] | None = None) -> int:
     rendered_pairs: list[tuple[dict[str, Any], Path]] = []
     reused_count = 0
     for sc in timeline["scenes"]:
-        extra_tail = float(sc["transition_out_s"]) if sc["transition_out"] != "cut" else 0.0
         cached_mp4 = args.work_dir / "scenes" / f"{sc['scene_id']}.mp4"
-        if reuse_enabled and _can_reuse_scene_video(
-            sc, cached_mp4, fps=args.fps, extra_tail_s=extra_tail
-        ):
+        if reuse_enabled and _can_reuse_scene_video(sc, cached_mp4, fps=args.fps):
             reused_count += 1
             log.info(
                 "Reusing up-to-date %s (%.2fs, inputs unchanged)",
@@ -1903,18 +2021,17 @@ def main(argv: list[str] | None = None) -> int:
             continue
 
         log.info(
-            "Compositing %s (%.2fs, mode=%s, transition_out=%s)...",
+            "Compositing %s (%.2fs, %d frames, mode=%s)...",
             sc["scene_id"],
             sc["total_duration_s"],
+            sc["frames"],
             sc["mode"],
-            sc["transition_out"],
         )
         sc_mp4 = render_scene_video(
             sc,
             work_dir=args.work_dir,
             fps=args.fps,
             allow_placeholders=args.allow_placeholders,
-            extra_tail_s=extra_tail,
         )
         rendered_pairs.append((sc, sc_mp4))
 
@@ -1925,7 +2042,10 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     master_video_only = args.work_dir / "master_video_only.mp4"
-    log.info("Stitching all %d scenes into master video stream...", len(rendered_pairs))
+    log.info(
+        "Stitching all %d scenes into master video stream (lossless -c copy)...",
+        len(rendered_pairs),
+    )
     stitch_master_video(rendered_pairs, master_video_only, fps=args.fps)
 
     log.info("Mastering broadcast audio (sidechain ducking + two-pass loudnorm + limiter)...")
@@ -1946,6 +2066,16 @@ def main(argv: list[str] | None = None) -> int:
         args.out.stat().st_size / (1024 * 1024),
         ln_stats.get("input_i", "n/a"),
     )
+
+    if args.with_preview:
+        prev_info = render_preview_mp4(args.out, args.preview_out, work_dir=args.work_dir)
+        poster_info = render_poster_jpg(
+            args.poster_out,
+            sting_mp4=args.motion_dir / "scene_24_sting.mp4",
+            master_mp4=args.out,
+        )
+        log.info("Preview MP4 ready: %s", json.dumps(prev_info))
+        log.info("Poster JPG ready: %s", json.dumps(poster_info))
     return 0
 
 

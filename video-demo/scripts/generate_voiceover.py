@@ -186,9 +186,7 @@ def parse_storyboard(path: Path) -> list[StoryboardScene]:
     return scenes
 
 
-def _chapter_for_line(
-    line_idx: int, chapters: list[tuple[int, str, str]]
-) -> tuple[str, str]:
+def _chapter_for_line(line_idx: int, chapters: list[tuple[int, str, str]]) -> tuple[str, str]:
     label, subtitle = "Chapter 0", ""
     for ch_idx, ch_label, ch_sub in chapters:
         if ch_idx < line_idx:
@@ -279,7 +277,7 @@ def delivery_direction_for_scene(scene: StoryboardScene) -> str:
     if sid == CODA_SCENE_ID:
         return (
             "completely deadpan, understated, dry developer humor voice (~160 WPM) "
-            'with a distinct half-second comedic pause right before the final three words '
+            "with a distinct half-second comedic pause right before the final three words "
             '"Always worth checking"'
         )
     return "crisp, natural senior-engineer narration (~175 WPM)"
@@ -907,9 +905,7 @@ def write_audio_manifest(
             "actual_spoken_duration_s": round(spoken_total_s, 3),
             "sting_duration_s": round(sting_dur, 3),
             "actual_total_duration_s": round(cursor_s, 3),
-            "overall_wpm": (
-                round((total_words / cursor_s) * 60.0, 1) if cursor_s > 0 else 0.0
-            ),
+            "overall_wpm": (round((total_words / cursor_s) * 60.0, 1) if cursor_s > 0 else 0.0),
             "spoken_wpm": (
                 round((total_words / spoken_total_s) * 60.0, 1) if spoken_total_s > 0 else 0.0
             ),
@@ -1005,8 +1001,8 @@ def main(argv: list[str] | None = None) -> int:
             if s.scene_id in selected_ids
         )
         if needs_api:
-            var_name, api_key = resolve_api_key(args.api_key_env)
-            print(f"API credential ({var_name}): present", flush=True)
+            _, api_key = resolve_api_key(args.api_key_env)
+            print("TTS credential: configured", flush=True)
             from google import genai
             from google.genai import types
 

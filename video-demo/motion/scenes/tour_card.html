@@ -2,7 +2,7 @@
 <html lang="en" class="overlay-transparent">
   <head>
     <meta charset="UTF-8" />
-    <title>Dodaios Asymmetric 60/40 TourCard Compositor Frame</title>
+    <title>Dodaios Quick Tour Card — Flat Matte Unboxed Editorial Frame</title>
     <link rel="stylesheet" href="../common.css" />
     <style>
       html,
@@ -18,7 +18,9 @@
         background: transparent;
       }
 
-      /* SVG mask carving a true alpha=0 1180x790 (r=16) rounded viewport out of opaque #0A0A0A */
+      /* Opaque flat #0A0A0A surround with exact 16:9 transparent cutout:
+       * x=36, y=172, w=1312, h=738, r=16 (68.3% width), ZERO border stroke, ZERO glow.
+       */
       .tour-backdrop-svg {
         position: absolute;
         inset: 0;
@@ -28,264 +30,182 @@
         pointer-events: none;
       }
 
+      /* Centered 68px Inter Bold #FFFFFF headline (y=52px) */
       .tour-header {
         position: absolute;
-        top: 46px;
-        left: 260px;
-        right: 260px;
+        top: 52px;
+        left: 80px;
+        right: 80px;
         text-align: center;
         z-index: 20;
       }
 
       .tour-title {
         font-family: var(--font-sans);
-        font-size: 44px;
-        font-weight: 600;
-        letter-spacing: -0.02em;
-        line-height: 1.15;
-        color: var(--fg-strong);
-      }
-
-      /* Top-right status pill pinned cleanly over the video bezel (e.g., BETA / Preview) */
-      .bezel-badge-slot {
-        position: absolute;
-        left: 48px;
-        top: 140px;
-        width: 1180px;
-        height: 790px;
-        pointer-events: none;
-        z-index: 30;
-      }
-
-      .bezel-badge {
-        position: absolute;
-        top: 18px;
-        right: 18px;
-        padding: 8px 16px;
-        border-radius: 999px;
-        font-family: var(--font-mono);
-        font-size: 15px;
+        font-size: 68px;
         font-weight: 700;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
-        will-change: transform, opacity;
+        letter-spacing: -0.025em;
+        line-height: 1.08;
+        color: #ffffff;
       }
 
-      .bezel-badge--beta {
-        background: rgba(24, 18, 8, 0.92);
-        border: 1.5px solid var(--warning);
-        color: #fbbf24;
-      }
-
-      .bezel-badge--preview {
-        background: rgba(16, 22, 34, 0.92);
-        border: 1.5px solid var(--accent);
-        color: #7cb3ff;
-      }
-
-      .bezel-caption {
+      /* Single understated caption centered under left 1312x738 cutout (y=946px) */
+      .tour-caption {
         position: absolute;
-        left: 48px;
-        top: 948px;
-        width: 1180px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        font-family: var(--font-mono);
-        font-size: 15px;
-        color: var(--muted);
+        left: 36px;
+        top: 946px;
+        width: 1312px;
+        text-align: center;
+        font-family: var(--font-sans);
+        font-size: 22px;
+        font-weight: 500;
+        letter-spacing: -0.005em;
+        color: #8a8a8a;
         z-index: 20;
       }
 
-      .bezel-caption-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        padding: 6px 14px;
-        border-radius: 8px;
-        background: var(--card);
-        border: 1px solid var(--border);
-        color: var(--fg-secondary);
-      }
-
-      /* Right 35% bullet rail (x:1272, w:600) matching storyboard §1.4 */
+      /* 100% UNBOXED right bullet rail (x=1388..1880, w=492, y=200..900) directly on #0A0A0A */
       .tour-bullets {
         position: absolute;
-        left: 1272px;
-        top: 148px;
-        width: 600px;
-        height: 782px;
+        left: 1388px;
+        top: 200px;
+        width: 492px;
+        height: 700px;
         display: flex;
         flex-direction: column;
-        justify-content: space-between;
-        gap: 20px;
+        justify-content: center;
+        gap: 44px;
         z-index: 20;
       }
 
       .tour-bullet {
-        position: relative;
-        flex: 1;
-        background: var(--card);
-        border: 1.5px solid var(--border);
-        border-radius: 16px;
-        padding: 26px 28px;
         display: flex;
         align-items: flex-start;
-        gap: 18px;
-        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
-        will-change: transform, opacity;
+        gap: 16px;
+        background: transparent;
+        border: none;
+        padding: 0;
+        will-change: opacity, transform;
       }
 
-      .tour-bullet.is-accent {
-        border-color: rgba(255, 214, 10, 0.45);
-      }
-
-      .bullet-num {
-        width: 38px;
-        height: 38px;
-        border-radius: 10px;
-        background: rgba(255, 214, 10, 0.13);
-        border: 1px solid rgba(255, 214, 10, 0.48);
-        color: var(--gold);
-        font-family: var(--font-mono);
-        font-size: 16px;
-        font-weight: 700;
-        display: flex;
-        align-items: center;
-        justify-content: center;
+      .bullet-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        background: #ffd60a;
         flex-shrink: 0;
-        margin-top: 2px;
+        margin-top: 14px;
+      }
+
+      .bullet-text-wrap {
+        position: relative;
+        flex: 1;
+        min-width: 0;
       }
 
       .bullet-copy {
+        position: relative;
         font-family: var(--font-sans);
-        font-size: 24px;
-        line-height: 1.42;
-        color: var(--fg-secondary);
+        font-size: 26px;
+        font-weight: 400;
+        line-height: 1.44;
         letter-spacing: -0.01em;
-      }
-
-      .bullet-lead {
-        color: var(--fg-strong);
-        font-weight: 700;
-      }
-
-      .bullet-inline-hl {
-        position: relative;
-        display: inline-block;
-        padding: 1px 6px;
-        isolation: isolate;
-      }
-
-      .bullet-inline-hl .highlight-bar {
-        display: block;
-        left: -2px;
-        top: -1px;
-        width: calc(100% + 4px);
-        height: calc(100% + 2px);
-        z-index: 0;
-      }
-
-      .bullet-inline-hl .bullet-lead {
-        position: relative;
+        color: #d4d4d4;
         z-index: 1;
       }
 
-      .bullet-note {
-        display: inline;
-        color: var(--muted);
+      .bullet-lead {
+        color: #ffffff;
+        font-weight: 700;
+      }
+
+      .bullet-italic {
         font-style: italic;
-        font-size: 21px;
+        color: #a3a3a3;
       }
 
-      .bullet-code {
+      .bullet-mono {
         font-family: var(--font-mono);
-        font-size: 20px;
-        color: var(--gold);
-        background: #101010;
-        padding: 2px 8px;
-        border-radius: 6px;
-        border: 1px solid #2b2b2b;
+        font-size: 22px;
+        font-weight: 500;
+        color: #fafafa;
       }
 
-      .tour-brand-corner {
+      /* Per-line borderless flat #FFD60A marker layers + synchronized #0A0A0A dark ink */
+      .bullet-sweep-layer {
         position: absolute;
-        right: 48px;
-        bottom: 34px;
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        font-family: var(--font-mono);
-        font-size: 14px;
-        color: var(--muted);
-        z-index: 20;
+        inset: 0;
+        pointer-events: none;
+        z-index: 2;
+      }
+
+      .bullet-line-bg {
+        position: absolute;
+        background: #ffd60a;
+        border: none;
+        border-radius: 2px;
+        pointer-events: none;
+        will-change: clip-path, opacity;
+      }
+
+      .bullet-line-ink-clip {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        will-change: clip-path, opacity;
+      }
+
+      .bullet-line-ink-clip .bullet-copy,
+      .bullet-line-ink-clip .bullet-lead,
+      .bullet-line-ink-clip .bullet-italic,
+      .bullet-line-ink-clip .bullet-mono {
+        color: #0a0a0a;
       }
     </style>
   </head>
   <body class="overlay-transparent">
     <div class="tour-stage">
-      <!-- Opaque #0A0A0A surround with a true alpha=0 1180x790 rounded-16px cutout -->
+      <!-- Flat matte #0A0A0A surround with true alpha=0 1312x738 (x=36, y=172, r=16) cutout -->
       <svg class="tour-backdrop-svg" viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <radialGradient id="tourGlow" cx="78%" cy="46%" r="50%">
-            <stop offset="0%" stop-color="#FFD60A" stop-opacity="0.06" />
-            <stop offset="100%" stop-color="#0A0A0A" stop-opacity="0" />
-          </radialGradient>
+          <clipPath id="outsideCutoutClip">
+            <path
+              clip-rule="evenodd"
+              fill-rule="evenodd"
+              d="M 0 0 H 1920 V 1080 H 0 Z M 52 172 H 1332 A 16 16 0 0 1 1348 188 V 894 A 16 16 0 0 1 1332 910 H 52 A 16 16 0 0 1 36 894 V 188 A 16 16 0 0 1 52 172 Z"
+            />
+          </clipPath>
+          <filter id="cutoutShadow" x="-10%" y="-10%" width="120%" height="120%">
+            <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#000000" flood-opacity="0.65" />
+          </filter>
         </defs>
+        <!-- Pure flat #0A0A0A canvas everywhere outside the cutout -->
         <path
           fill="#0A0A0A"
           fill-rule="evenodd"
-          d="M 0 0 H 1920 V 1080 H 0 Z M 64 140 H 1212 A 16 16 0 0 1 1228 156 V 914 A 16 16 0 0 1 1212 930 H 64 A 16 16 0 0 1 48 914 V 156 A 16 16 0 0 1 64 140 Z"
+          d="M 0 0 H 1920 V 1080 H 0 Z M 52 172 H 1332 A 16 16 0 0 1 1348 188 V 894 A 16 16 0 0 1 1332 910 H 52 A 16 16 0 0 1 36 894 V 188 A 16 16 0 0 1 52 172 Z"
         />
-        <path
-          fill="url(#tourGlow)"
-          fill-rule="evenodd"
-          d="M 0 0 H 1920 V 1080 H 0 Z M 64 140 H 1212 A 16 16 0 0 1 1228 156 V 914 A 16 16 0 0 1 1212 930 H 64 A 16 16 0 0 1 48 914 V 156 A 16 16 0 0 1 64 140 Z"
-        />
+        <!-- Clean neutral drop shadow cast strictly OUTSIDE the alpha=0 cutout -->
         <rect
-          x="48"
-          y="140"
-          width="1180"
-          height="790"
+          x="36"
+          y="172"
+          width="1312"
+          height="738"
           rx="16"
           ry="16"
-          fill="none"
-          stroke="#323232"
-          stroke-width="2"
+          fill="#000000"
+          filter="url(#cutoutShadow)"
+          clip-path="url(#outsideCutoutClip)"
         />
       </svg>
 
-      <!-- Optional top-left ChapterTag (visible on scene_18 for 2.2s) -->
-      <div class="chapter-tag" id="chapter-tag" style="opacity: 0">
-        <span class="chapter-tag__idx" id="ct-idx">04</span>
-        <span class="chapter-tag__dot"></span>
-        <span id="ct-label">QUICK TOUR</span>
-      </div>
-
-      <!-- Centered 44px Inter SemiBold title (y: 46px) -->
       <header class="tour-header">
         <h1 class="tour-title" id="tour-title">Workspace Tiling &amp; Folio</h1>
       </header>
 
-      <!-- Bezel top-right status badge slot (BETA / Preview) -->
-      <div class="bezel-badge-slot">
-        <div class="bezel-badge bezel-badge--beta" id="bezel-badge" style="opacity: 0">BETA</div>
-      </div>
+      <div class="tour-caption" id="tour-caption">Tiling Stage &amp; Folio</div>
 
-      <!-- Subtle technical caption strip below left 65% live video viewport -->
-      <div class="bezel-caption">
-        <span class="bezel-caption-pill" id="bezel-route">Live Product Capture &middot; ?view=folio</span>
-        <span id="bezel-step">Quick Tour 1 / 3</span>
-      </div>
-
-      <!-- Right 35% progressive 4-bullet reveal rail -->
       <section class="tour-bullets" id="tour-bullets"></section>
-
-      <div class="tour-brand-corner">
-        <div data-dodaios-logo data-logo-size="22" data-logo-variant="gold-gradient"></div>
-        <span>DODAIOS 6.0.1</span>
-      </div>
     </div>
 
     <script src="../logo_path.js"></script>
@@ -294,178 +214,376 @@
       (function () {
         const MC = window.MotionClock;
 
+        // Segments per bullet built strictly via DOM text nodes (zero innerHTML)
         const CARDS = {
           scene_18: {
             title: "Workspace Tiling & Folio",
-            step: "Quick Tour 1 / 3",
-            routePhases: [
-              { untilFrac: 0.4, label: "Live Capture · Side-by-Side Tiling Stage" },
-              { untilFrac: 1.0, label: "Live Capture · ?view=folio (Modes 1–3)" },
-            ],
-            showChapterTag: true,
+            caption: "Tiling Stage & Folio",
             bullets: [
               {
-                lead: "Tile any views",
-                rest: " side by side with draggable gutters",
+                window: [2.95, 5.80],
+                parts: [
+                  { cls: "bullet-lead", text: "Tile any views" },
+                  { text: " side by side with draggable gutters" },
+                ],
               },
               {
-                lead: "Turn scouted ideas",
-                rest: ' into draft PRs in Folio <span class="bullet-code">Modes 1–3</span>',
+                window: [5.90, 9.55],
+                parts: [
+                  { cls: "bullet-lead", text: "Turn scouted ideas" },
+                  { text: " into draft pull requests in Folio" },
+                ],
               },
               {
-                lead: "Inspect local diffs",
-                rest: " before anything merges unseen",
+                window: [9.70, 11.75],
+                parts: [
+                  { cls: "bullet-lead", text: "Inspect local diffs" },
+                  { text: " or auto-merge on green CI" },
+                ],
               },
               {
-                lead: "Reach your chat",
-                rest: " via Telegram, your own Slack app, or served web phone app",
+                window: [11.95, 16.10],
+                parts: [
+                  { cls: "bullet-lead", text: "Stay reachable" },
+                  { text: " on Telegram, your own Slack app, or the served web phone app" },
+                ],
               },
             ],
           },
           scene_19: {
             title: "Trust, Risk Tiers & Voice Hub",
-            step: "Quick Tour 2 / 3",
-            routePhases: [
-              { untilFrac: 0.6, label: "Live Capture · ?view=trust (Risk Tiers & Vault)" },
-              { untilFrac: 1.0, label: "Live Capture · ?view=dictation (Voice Hub)" },
-            ],
-            showChapterTag: false,
-            highlightHardLimits: true,
+            caption: "Trust Rules & Voice Hub",
             bullets: [
               {
-                lead: "Start in Bypass",
-                rest: ' or switch to asking modes (<span class="bullet-code">safe</span> · <span class="bullet-code">monitor</span> · <span class="bullet-code">ask</span> · <span class="bullet-code">block</span>)',
+                window: [1.80, 5.45],
+                parts: [
+                  { cls: "bullet-lead", text: "Start in Bypass" },
+                  { text: " permissions, or switch to asking modes anytime" },
+                ],
               },
               {
-                lead: "Enforce",
-                rest: ' <span class="bullet-inline-hl"><span class="highlight-bar highlight-bar--gold" id="hl-hard-limits"></span><span class="bullet-lead">hard limits</span></span> on money, credentials, permanent deletion &amp; first contact',
+                window: [5.55, 12.10],
+                parts: [
+                  { cls: "bullet-lead", text: "Enforce hard limits" },
+                  { text: " on money, credentials, permanent deletion, and first contact" },
+                ],
               },
               {
-                lead: "Choose any wake word",
-                rest: " — never hardcoded to one brand name",
+                window: [12.20, 14.30],
+                parts: [
+                  { cls: "bullet-lead", text: "Choose any wake word" },
+                  { text: " — never locked to one brand name" },
+                ],
               },
               {
-                lead: "Dictate into any app",
-                rest: " locally with zero API key",
+                window: [14.40, 16.55],
+                parts: [
+                  { cls: "bullet-lead", text: "Dictate into every app" },
+                  { text: " locally with zero API key" },
+                ],
               },
             ],
           },
           scene_20: {
-            title: "Extensions, Control CLI & 3D Factory",
-            step: "Quick Tour 3 / 3",
-            routePhases: [
-              { untilFrac: 0.34, label: "Live Capture · ?view=plugins (48 Catalog Plugins)", badge: "PREVIEW", badgeCls: "bezel-badge--preview" },
-              { untilFrac: 0.6, label: "Live Capture · ?view=marketplace & Control CLI", badge: "PREVIEW", badgeCls: "bezel-badge--preview" },
-              { untilFrac: 1.0, label: "Live Capture · ?view=factory&factoryFixture=1", badge: "FACTORY · BETA", badgeCls: "bezel-badge--beta" },
-            ],
-            showChapterTag: false,
+            title: "Extensions, Control CLI & Factory",
+            caption: "Plugins, Marketplace & Factory (Beta)",
+            fallbackCaption: "Factory (Beta) · 6-station pipeline schematic",
             bullets: [
               {
-                lead: "Connect 48 catalog plugins",
-                rest: " (2 live-proven, rest Preview) + any MCP server",
+                window: [0.45, 6.90],
+                parts: [
+                  { cls: "bullet-lead", text: "Wire 48 catalog plugins" },
+                  { text: " (2 live-proven, rest Preview) plus any MCP server" },
+                ],
               },
               {
-                lead: "Browse & publish",
-                rest: " skills in the open Marketplace",
+                window: [7.00, 8.65],
+                parts: [
+                  { cls: "bullet-lead", text: "Browse & publish" },
+                  { text: " skills in the open Marketplace" },
+                ],
               },
               {
-                lead: "Script every REST route",
-                rest: ' via <span class="bullet-code">dodaios api</span> and <span class="bullet-code">dodaios system status</span>',
+                window: [8.90, 11.70],
+                parts: [
+                  { cls: "bullet-lead", text: "Script every REST route" },
+                  { text: " with " },
+                  { cls: "bullet-mono", text: "dodaios api" },
+                  { text: " and " },
+                  { cls: "bullet-mono", text: "dodaios system status" },
+                ],
               },
               {
-                lead: "Watch orders ride a 3D cavern",
-                rest: ' in Factory <span class="bullet-note">(BETA — completely unnecessary, deeply satisfying)</span>',
+                window: [11.80, 16.95],
+                parts: [
+                  { cls: "bullet-lead", text: "Watch coding orders" },
+                  { text: " ride a walkable 3D cavern in Factory " },
+                  { cls: "bullet-italic", text: "(Beta)" },
+                ],
               },
             ],
           },
         };
 
         const titleEl = document.getElementById("tour-title");
-        const chapterTagEl = document.getElementById("chapter-tag");
-        const bezelBadgeEl = document.getElementById("bezel-badge");
-        const bezelRouteEl = document.getElementById("bezel-route");
-        const bezelStepEl = document.getElementById("bezel-step");
+        const captionEl = document.getElementById("tour-caption");
         const bulletsEl = document.getElementById("tour-bullets");
 
         let _builtCard = "";
-        let _bulletEls = [];
+        let _bulletRecords = [];
+
+        function buildCopyNode(parts) {
+          const copy = document.createElement("div");
+          copy.className = "bullet-copy";
+          for (let i = 0; i < parts.length; i++) {
+            const seg = parts[i];
+            if (seg.cls) {
+              const span = document.createElement("span");
+              span.className = seg.cls;
+              span.textContent = seg.text;
+              copy.appendChild(span);
+            } else {
+              copy.appendChild(document.createTextNode(seg.text));
+            }
+          }
+          return copy;
+        }
+
+        function measureTextLines(copyEl, wrapRect) {
+          const walker = document.createTreeWalker(copyEl, NodeFilter.SHOW_TEXT, null);
+          const rawRects = [];
+          let node = walker.nextNode();
+          while (node) {
+            if (node.nodeValue && node.nodeValue.trim().length > 0) {
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              const clientRects = range.getClientRects();
+              for (let i = 0; i < clientRects.length; i++) {
+                const r = clientRects[i];
+                if (r.width > 1 && r.height > 1) {
+                  rawRects.push({
+                    left: r.left - wrapRect.left,
+                    right: r.right - wrapRect.left,
+                    top: r.top - wrapRect.top,
+                    bottom: r.bottom - wrapRect.top,
+                  });
+                }
+              }
+            }
+            node = walker.nextNode();
+          }
+
+          rawRects.sort(function (a, b) {
+            return Math.abs(a.top - b.top) < 8 ? a.left - b.left : a.top - b.top;
+          });
+
+          const merged = [];
+          for (let i = 0; i < rawRects.length; i++) {
+            const cur = rawRects[i];
+            const prev = merged.length > 0 ? merged[merged.length - 1] : null;
+            if (prev && Math.abs(cur.top - prev.top) < 10) {
+              prev.left = Math.min(prev.left, cur.left);
+              prev.right = Math.max(prev.right, cur.right);
+              prev.top = Math.min(prev.top, cur.top);
+              prev.bottom = Math.max(prev.bottom, cur.bottom);
+            } else {
+              merged.push({
+                left: cur.left,
+                right: cur.right,
+                top: cur.top,
+                bottom: cur.bottom,
+              });
+            }
+          }
+          return merged;
+        }
 
         function buildCard(cardId) {
           if (_builtCard === cardId) return;
           _builtCard = cardId;
+
           const spec = CARDS[cardId] || CARDS.scene_18;
           titleEl.textContent = spec.title;
-          bezelStepEl.textContent = spec.step;
+          captionEl.textContent = spec.caption;
 
-          bulletsEl.innerHTML = "";
-          _bulletEls = [];
-          spec.bullets.forEach(function (b, idx) {
-            const card = document.createElement("article");
-            card.className = "tour-bullet";
-            card.innerHTML =
-              '<div class="bullet-num">0' +
-              (idx + 1) +
-              '</div><div class="bullet-copy"><span class="bullet-lead">' +
-              b.lead +
-              "</span>" +
-              b.rest +
-              "</div>";
-            bulletsEl.appendChild(card);
-            _bulletEls.push(card);
+          bulletsEl.replaceChildren();
+          _bulletRecords = [];
+
+          spec.bullets.forEach(function (b) {
+            const row = document.createElement("div");
+            row.className = "tour-bullet";
+
+            const dot = document.createElement("span");
+            dot.className = "bullet-dot";
+
+            const wrap = document.createElement("div");
+            wrap.className = "bullet-text-wrap";
+
+            const baseCopy = buildCopyNode(b.parts);
+            const sweepLayer = document.createElement("div");
+            sweepLayer.className = "bullet-sweep-layer";
+
+            wrap.appendChild(baseCopy);
+            wrap.appendChild(sweepLayer);
+            row.appendChild(dot);
+            row.appendChild(wrap);
+            bulletsEl.appendChild(row);
+
+            _bulletRecords.push({
+              row: row,
+              wrap: wrap,
+              baseCopy: baseCopy,
+              sweepLayer: sweepLayer,
+              parts: b.parts,
+              window: b.window,
+              linesBuilt: false,
+              lineItems: [],
+            });
           });
+        }
+
+        function ensureLinesMeasured(rec) {
+          if (rec.linesBuilt) return;
+          const wrapRect = rec.wrap.getBoundingClientRect();
+          if (wrapRect.width <= 0) return;
+
+          const lines = measureTextLines(rec.baseCopy, wrapRect);
+          rec.sweepLayer.replaceChildren();
+          rec.lineItems = [];
+
+          const wrapW = wrapRect.width;
+          const wrapH = wrapRect.height;
+
+          lines.forEach(function (ln) {
+            const padX = 5;
+            const padY = 2;
+            const bx = Math.max(-padX, ln.left - padX);
+            const by = Math.max(-padY, ln.top - padY);
+            const bw = ln.right - ln.left + padX * 2;
+            const bh = ln.bottom - ln.top + padY * 2;
+
+            const bg = document.createElement("div");
+            bg.className = "bullet-line-bg";
+            bg.style.left = bx.toFixed(1) + "px";
+            bg.style.top = by.toFixed(1) + "px";
+            bg.style.width = bw.toFixed(1) + "px";
+            bg.style.height = bh.toFixed(1) + "px";
+            bg.style.opacity = "0";
+            bg.style.clipPath = "inset(0 100% 0 0)";
+
+            const inkClip = document.createElement("div");
+            inkClip.className = "bullet-line-ink-clip";
+            inkClip.style.opacity = "0";
+            inkClip.appendChild(buildCopyNode(rec.parts));
+
+            rec.sweepLayer.appendChild(bg);
+            rec.sweepLayer.appendChild(inkClip);
+
+            rec.lineItems.push({
+              bg: bg,
+              inkClip: inkClip,
+              bx: bx,
+              by: by,
+              bw: bw,
+              bh: bh,
+              wrapW: wrapW,
+              wrapH: wrapH,
+            });
+          });
+          rec.linesBuilt = true;
+        }
+
+        function applyLineSweep(rec, t, winStart, winEnd) {
+          const lineDur = 0.233; // 14 frames @ 60fps per line
+          const retractDur = 0.14; // 8-9 frames @ 60fps crisp 100%-opacity L->R peel-off
+
+          for (let i = 0; i < rec.lineItems.length; i++) {
+            const ln = rec.lineItems[i];
+            const st = winStart + i * lineDur;
+            const retractStart = Math.max(st + lineDur, winEnd - retractDur);
+
+            // Cleared completely at t >= winEnd (strictly before next bullet's winStart)
+            if (t < st || t >= winEnd) {
+              ln.bg.style.opacity = "0";
+              ln.bg.style.clipPath = "inset(0 100% 0 0)";
+              ln.inkClip.style.opacity = "0";
+              ln.inkClip.style.clipPath = "inset(0 100% 0 0)";
+              continue;
+            }
+
+            let leftFrac = 0;
+            let rightFrac = 1;
+            if (t < st + lineDur) {
+              rightFrac = MC.EASE_HIGHLIGHT((t - st) / lineDur);
+            } else if (t >= retractStart) {
+              const outP = MC.EASE_HIGHLIGHT(
+                MC.clamp01((t - retractStart) / Math.max(0.01, winEnd - retractStart))
+              );
+              leftFrac = outP;
+            }
+
+            const bgLeftPct = (leftFrac * 100).toFixed(2);
+            const bgRightPct = ((1 - rightFrac) * 100).toFixed(2);
+            ln.bg.style.opacity = "1";
+            ln.bg.style.clipPath = "inset(0 " + bgRightPct + "% 0 " + bgLeftPct + "%)";
+
+            // Clip dark #0A0A0A ink strictly to the exact opaque #FFD60A marker slice
+            const topInset = Math.max(0, ln.by);
+            const leftEdge = ln.bx + ln.bw * leftFrac;
+            const rightEdge = ln.bx + ln.bw * rightFrac;
+            const leftInset = Math.max(0, leftEdge);
+            const rightInset = Math.max(0, ln.wrapW - rightEdge);
+            const bottomInset = Math.max(0, ln.wrapH - (ln.by + ln.bh));
+
+            ln.inkClip.style.opacity = "1";
+            ln.inkClip.style.clipPath =
+              "inset(" +
+              topInset.toFixed(1) +
+              "px " +
+              rightInset.toFixed(1) +
+              "px " +
+              bottomInset.toFixed(1) +
+              "px " +
+              leftInset.toFixed(1) +
+              "px)";
+          }
         }
 
         window.registerScene(function (t, duration, cfg) {
           const cardId = (cfg.card || "scene_18").toLowerCase();
-          const dur = Math.max(4.0, duration || 15.0);
+          const dur = Math.max(4.0, duration || 16.267);
           buildCard(cardId);
           const spec = CARDS[cardId] || CARDS.scene_18;
 
-          if (spec.showChapterTag) {
-            MC.applyChapterTag(chapterTagEl, t, 0.0, 2.2);
+          // Honest scene_20 caption switch when Factory falls back to vector schematic
+          const fallbackAt =
+            cfg.factoryFallbackAt != null && cfg.factoryFallbackAt !== ""
+              ? Number(cfg.factoryFallbackAt)
+              : -1;
+          if (spec.fallbackCaption && fallbackAt > 0 && t >= fallbackAt) {
+            captionEl.textContent = spec.fallbackCaption;
           } else {
-            chapterTagEl.style.opacity = "0";
+            captionEl.textContent = spec.caption;
           }
 
-          // Active route phase & optional BETA/Preview badge on video bezel
-          const frac = MC.clamp01(t / dur);
-          let activePhase = spec.routePhases[spec.routePhases.length - 1];
-          for (let i = 0; i < spec.routePhases.length; i++) {
-            if (frac <= spec.routePhases[i].untilFrac) {
-              activePhase = spec.routePhases[i];
-              break;
-            }
-          }
-          bezelRouteEl.textContent = activePhase.label;
+          // Subtle calm initial entrance for bullets (all legible quickly, zero boxed clutter)
+          for (let i = 0; i < _bulletRecords.length; i++) {
+            const rec = _bulletRecords[i];
+            ensureLinesMeasured(rec);
 
-          if (activePhase.badge) {
-            bezelBadgeEl.textContent = activePhase.badge;
-            bezelBadgeEl.className = "bezel-badge " + (activePhase.badgeCls || "bezel-badge--beta");
-            bezelBadgeEl.style.opacity = "1";
-          } else {
-            bezelBadgeEl.style.opacity = "0";
-          }
+            const inSt = 0.06 + i * 0.07;
+            const inP = MC.EASE_SMOOTH(MC.remap(t, inSt, inSt + 0.28));
+            rec.row.style.opacity = inP.toFixed(3);
+            rec.row.style.transform =
+              "translate3d(0, " + MC.lerp(10, 0, inP).toFixed(2) + "px, 0)";
 
-          // Progressive 4-bullet reveals synced across VO duration
-          const reveals = [0.06, 0.27, 0.50, 0.72];
-          let activeBullet = 0;
-          for (let i = 0; i < reveals.length; i++) {
-            if (frac >= reveals[i]) activeBullet = i;
-          }
-
-          for (let i = 0; i < _bulletEls.length; i++) {
-            const startT = dur * reveals[i];
-            const p = MC.EASE_SMOOTH(MC.remap(t, startT, startT + 0.4));
-            _bulletEls[i].style.opacity = p.toFixed(3);
-            _bulletEls[i].style.transform =
-              "translate3d(" + MC.lerp(24, 0, p).toFixed(2) + "px, 0, 0)";
-            _bulletEls[i].classList.toggle("is-accent", i === activeBullet);
-          }
-
-          // Scene 19: subtle #FFD60A HighlightBar sweep across `hard limits`
-          if (spec.highlightHardLimits) {
-            const hlEl = document.getElementById("hl-hard-limits");
-            MC.applyHighlightBar(hlEl, t, dur * 0.38, dur, 0.35, 0.25);
+            const cfgWin =
+              Array.isArray(cfg.bulletWindows) && Array.isArray(cfg.bulletWindows[i])
+                ? cfg.bulletWindows[i]
+                : rec.window;
+            const winStart = Number(cfgWin[0]);
+            const winEnd = Math.min(dur - 0.1, Number(cfgWin[1]));
+            applyLineSweep(rec, t, winStart, winEnd);
           }
 
           return "tour:" + cardId + ":" + t.toFixed(3);

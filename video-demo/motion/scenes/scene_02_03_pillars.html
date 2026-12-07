@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>Scenes 02, 03 &amp; 05 — Pillars, No Markup &amp; Hooded-Mark Constellation</title>
+    <title>Scenes 02 &amp; 05 — OS Parity, No Markup &amp; Spoke-Free Context Cloud</title>
     <link rel="stylesheet" href="../common.css" />
     <style>
       .scene-stage {
@@ -10,208 +10,62 @@
         width: 1920px;
         height: 1080px;
         overflow: hidden;
-        background-color: var(--bg);
+        background: #0a0a0a;
       }
 
       .mode-layer {
         position: absolute;
         inset: 0;
         display: none;
+        background: #0a0a0a;
       }
 
       .mode-layer.is-active {
         display: block;
       }
 
-      /* ========== MODE 1: FIVE PILLARS + CONSTELLATION HUB ========== */
-      .pillars-head {
-        position: absolute;
-        top: 44px;
-        left: 64px;
-        right: 64px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        z-index: 15;
-      }
-
-      .pillars-brand {
-        display: flex;
-        align-items: center;
-        gap: 14px;
-      }
-
-      .pillars-brand-word {
-        font-family: var(--font-pixel);
-        font-size: 28px;
-        font-weight: 700;
-        letter-spacing: 4px;
-        color: var(--gold);
-      }
-
-      .pillars-title {
-        font-size: 40px;
-        font-weight: 700;
-        letter-spacing: -0.025em;
-        color: var(--fg-strong);
-      }
-
-      .pillars-svg {
+      /* ========== MODE 1: OS PARITY (SCENE 02, 3.500s) ========== */
+      .parity-wrap {
         position: absolute;
         inset: 0;
-        width: 1920px;
-        height: 1080px;
-        z-index: 4;
-        pointer-events: none;
-      }
-
-      .hub-center {
-        position: absolute;
-        left: 960px;
-        top: 304px;
-        transform: translate(-50%, -50%);
-        width: 210px;
-        height: 210px;
-        border-radius: 999px;
-        background:
-          radial-gradient(circle, rgba(255, 214, 10, 0.16) 0%, rgba(255, 214, 10, 0.04) 55%, transparent 72%),
-          #111111;
-        border: 1.5px solid rgba(255, 214, 10, 0.48);
-        box-shadow:
-          0 0 64px rgba(255, 214, 10, 0.18),
-          0 16px 48px rgba(0, 0, 0, 0.7);
         display: flex;
         align-items: center;
         justify-content: center;
-        z-index: 10;
+        background: #0a0a0a;
       }
 
-      .hub-logo-glow {
-        filter: drop-shadow(0 0 14px rgba(255, 214, 10, 0.55));
+      .parity-row {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 38px;
       }
 
-      .orbit-chip {
-        position: absolute;
-        padding: 8px 16px;
-        border-radius: 999px;
-        background: rgba(23, 23, 23, 0.94);
-        border: 1px solid var(--border-strong);
-        font-family: var(--font-mono);
-        font-size: 14px;
+      .parity-item {
+        font-family: var(--font-sans);
+        font-size: 42px;
         font-weight: 600;
-        color: var(--fg-secondary);
-        white-space: nowrap;
-        z-index: 10;
-      }
-
-      .pillars-row {
-        position: absolute;
-        left: 60px;
-        right: 60px;
-        top: 536px;
-        height: 472px;
-        display: grid;
-        grid-template-columns: repeat(5, 1fr);
-        gap: 20px;
-        z-index: 12;
-      }
-
-      .pillar-card {
-        background: var(--card);
-        border: 1.5px solid var(--border);
-        border-radius: 16px;
-        padding: 24px 22px;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        box-shadow: 0 20px 54px rgba(0, 0, 0, 0.52);
-        will-change: transform, opacity, border-color;
-      }
-
-      .pillar-card.is-focus {
-        border-color: var(--gold);
-        box-shadow:
-          0 24px 62px rgba(0, 0, 0, 0.65),
-          0 0 36px rgba(255, 214, 10, 0.14);
-      }
-
-      .pillar-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: 18px;
-      }
-
-      .pillar-num {
-        font-family: var(--font-mono);
-        font-size: 16px;
-        font-weight: 700;
-        padding: 5px 12px;
-        border-radius: 8px;
-        background: rgba(255, 214, 10, 0.14);
-        border: 1px solid rgba(255, 214, 10, 0.5);
-        color: var(--gold);
-      }
-
-      .pillar-tag {
-        font-family: var(--font-mono);
-        font-size: 12px;
-        font-weight: 600;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: var(--muted);
-      }
-
-      .pillar-name {
-        font-size: 26px;
-        font-weight: 700;
         letter-spacing: -0.02em;
-        color: var(--fg-strong);
-        margin-bottom: 12px;
+        color: #fafafa;
+        will-change: transform, opacity;
       }
 
-      .pillar-desc {
-        font-size: 16.5px;
-        line-height: 1.5;
-        color: var(--fg-secondary);
-      }
-
-      .pillar-mini {
-        margin-top: 20px;
-        padding: 14px 14px;
-        border-radius: 10px;
-        background: #101010;
-        border: 1px solid #242424;
+      .parity-item--mono {
         font-family: var(--font-mono);
-        font-size: 13px;
-        line-height: 1.55;
-        color: var(--fg-secondary);
+        font-variant-ligatures: none;
+        font-size: 38px;
+        font-weight: 600;
+        color: #fafafa;
       }
 
-      .mini-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
+      .parity-sep {
+        font-family: var(--font-sans);
+        font-size: 40px;
+        font-weight: 400;
+        color: #525252;
+        will-change: opacity;
       }
 
-      .mini-nodes {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-      }
-
-      .mini-node-pill {
-        font-size: 12px;
-        font-weight: 700;
-        padding: 3px 8px;
-        border-radius: 5px;
-        background: #181818;
-        border: 1px solid var(--border-strong);
-        color: var(--fg);
-      }
-
-      /* ========== MODE 2: NO ACCOUNT / NO PAID TIER / NO MARKUP ========== */
+      /* ========== MODE 2: NO ACCOUNT / NO PAID TIER / NO MARKUP (SCENE 02, 4.733s) ========== */
       .nomarkup-wrap {
         position: absolute;
         inset: 0;
@@ -220,323 +74,247 @@
         align-items: center;
         justify-content: center;
         gap: 34px;
-        background:
-          radial-gradient(ellipse 55% 45% at 50% 52%, rgba(255, 214, 10, 0.08), transparent 70%),
-          var(--bg);
+        background: #0a0a0a;
       }
 
       .punch-line {
-        position: relative;
         font-family: var(--font-sans);
-        font-size: 92px;
-        font-weight: 800;
+        font-size: 76px;
+        font-weight: 700;
         letter-spacing: -0.03em;
-        line-height: 1.05;
-        color: var(--fg-strong);
-        padding: 8px 26px;
+        line-height: 1.08;
+        color: #ffffff;
         will-change: transform, opacity;
       }
 
-      .punch-line--gold {
-        color: var(--gold-hi);
+      .punch-line .marker-solid {
+        padding: 4px 18px;
       }
 
-      .punch-hl {
-        position: absolute;
-        inset: 2px -8px;
-        border-radius: 10px;
-        z-index: -1;
+      .punch-line .marker-solid__overlay {
+        padding: 4px 18px;
+        background: #ffd60a;
+        color: #0a0a0a;
+        border-radius: 2px;
       }
 
-      .nomarkup-foot {
-        margin-top: 24px;
-        display: inline-flex;
-        align-items: center;
-        gap: 14px;
-        padding: 12px 24px;
-        border-radius: 999px;
-        background: var(--card);
-        border: 1px solid var(--border-strong);
-        font-family: var(--font-mono);
-        font-size: 18px;
-        font-weight: 600;
-        color: var(--fg-secondary);
-      }
-
-      /* ========== MODE 3: 8-SPOKE RADIAL CONSTELLATION (SCENE 05) ========== */
-      .const-wrap {
+      /* ========== MODE 3: SPOKE-FREE CONTEXT CLOUD (SCENE 05, 10.717s) ========== */
+      .cloud-stage {
         position: absolute;
         inset: 0;
-        background:
-          radial-gradient(ellipse 52% 52% at 50% 47%, rgba(255, 214, 10, 0.11) 0%, transparent 66%),
-          var(--bg);
-        will-change: transform, opacity;
-        transform-origin: 960px 500px;
+        background: #0a0a0a;
+        overflow: hidden;
       }
 
-      .const-svg {
-        position: absolute;
-        inset: 0;
-        width: 1920px;
-        height: 1080px;
-      }
-
-      .const-hub {
-        position: absolute;
-        left: 960px;
-        top: 500px;
-        transform: translate(-50%, -50%);
-        width: 248px;
-        height: 248px;
-        border-radius: 999px;
-        background:
-          radial-gradient(circle, rgba(255, 214, 10, 0.18) 0%, rgba(17, 17, 17, 0) 70%),
-          #111111;
-        border: 2px solid rgba(255, 214, 10, 0.65);
-        box-shadow:
-          0 0 84px rgba(255, 214, 10, 0.24),
-          0 24px 64px rgba(0, 0, 0, 0.8);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        z-index: 12;
-      }
-
-      .const-node {
+      /* Plain borderless typographic links floating in open negative space */
+      .cloud-link {
         position: absolute;
         transform: translate(-50%, -50%);
-        padding: 16px 26px;
-        border-radius: 14px;
-        background: var(--card);
-        border: 1.5px solid var(--border-strong);
-        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
         display: inline-flex;
         align-items: center;
         gap: 12px;
-        z-index: 14;
-        will-change: transform, opacity, border-color;
+        background: transparent;
+        border: none;
+        padding: 0;
+        z-index: 8;
+        will-change: transform, opacity;
       }
 
-      .const-node.is-lit {
-        border-color: var(--accent);
-        box-shadow:
-          0 14px 36px rgba(0, 0, 0, 0.6),
-          0 0 24px rgba(61, 139, 255, 0.22);
-      }
-
-      .const-node__dot {
-        width: 10px;
-        height: 10px;
+      .cloud-link__dot {
+        width: 9px;
+        height: 9px;
         border-radius: 999px;
-        background: var(--accent);
-        box-shadow: 0 0 10px rgba(61, 139, 255, 0.7);
+        flex-shrink: 0;
       }
 
-      .const-node__label {
+      .cloud-link__text {
         font-family: var(--font-sans);
-        font-size: 24px;
-        font-weight: 700;
-        color: var(--fg-strong);
+        font-size: 28px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        color: #e5e5e5;
+        text-decoration: underline;
+        text-decoration-thickness: 1.5px;
+        text-underline-offset: 6px;
+        text-decoration-color: #525252;
         white-space: nowrap;
       }
 
-      .const-caption {
+      /* Centered real Dodaios prompt composer twin (zero glow, crisp matte #141414) */
+      .composer-anchor {
         position: absolute;
-        left: 50%;
-        bottom: 58px;
-        transform: translateX(-50%);
+        left: 960px;
+        top: 540px;
+        transform: translate(-50%, -50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 20px;
+        z-index: 20;
+        transform-origin: center center;
+        will-change: transform, opacity;
+      }
+
+      .composer-head {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .composer-prompt-title {
+        font-family: var(--font-sans);
+        font-size: 28px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        color: #fafafa;
+      }
+
+      .composer-box {
+        width: 720px;
+        min-height: 128px;
+        background: #141414;
+        border: 1px solid #2a2a2a;
+        border-radius: 16px;
+        padding: 20px 22px 16px;
+        box-shadow: 0 22px 60px rgba(0, 0, 0, 0.58);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 22px;
+      }
+
+      .composer-input-row {
+        font-family: var(--font-sans);
+        font-size: 22px;
+        font-weight: 400;
+        line-height: 1.35;
+        min-height: 30px;
+        color: #8a8a8a;
+        display: flex;
+        align-items: center;
+      }
+
+      .composer-input-row.is-typed {
+        color: #ffffff;
+        font-weight: 500;
+      }
+
+      .composer-caret {
+        display: inline-block;
+        width: 2.5px;
+        height: 24px;
+        margin-left: 2px;
+        background: #fafafa;
+      }
+
+      .composer-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .composer-tools-left {
+        display: inline-flex;
+        align-items: center;
+        gap: 16px;
+        color: #a3a3a3;
+        font-size: 16px;
+        font-weight: 500;
+      }
+
+      .composer-plus {
+        font-size: 22px;
+        line-height: 1;
+        color: #a3a3a3;
+      }
+
+      .composer-tools-right {
         display: inline-flex;
         align-items: center;
         gap: 14px;
-        padding: 14px 30px;
-        border-radius: 999px;
-        background: rgba(23, 23, 23, 0.94);
-        border: 1.5px solid rgba(255, 214, 10, 0.55);
-        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
-        font-family: var(--font-mono);
-        font-size: 22px;
-        font-weight: 700;
-        color: var(--fg-strong);
-        white-space: nowrap;
-        z-index: 20;
       }
 
-      .const-caption__dot {
-        width: 10px;
-        height: 10px;
+      .composer-send {
+        width: 34px;
+        height: 34px;
         border-radius: 999px;
-        background: var(--gold);
-        box-shadow: 0 0 10px rgba(255, 214, 10, 0.7);
+        background: #fafafa;
+        color: #0a0a0a;
+        display: flex;
+        align-items: center;
+        justify-content: center;
       }
     </style>
   </head>
   <body>
-    <div class="scene-stage bg-subtle-grid">
-      <!-- MODE 1: FIVE PILLARS + HUB CONSTELLATION -->
-      <div class="mode-layer is-active" id="mode-pillars">
-        <header class="pillars-head">
-          <div class="pillars-brand">
-            <div data-dodaios-logo data-logo-size="42" data-logo-variant="gold-gradient"></div>
-            <span class="pillars-brand-word">DODAIOS</span>
+    <div class="scene-stage">
+      <!-- MODE 1: OS PARITY (scene_02_os_parity, 3.500s) -->
+      <div class="mode-layer" id="mode-os-parity">
+        <div class="parity-wrap">
+          <div class="parity-row">
+            <span class="parity-item" id="par-0">Windows</span>
+            <span class="parity-sep" id="sep-0">&middot;</span>
+            <span class="parity-item" id="par-1">macOS</span>
+            <span class="parity-sep" id="sep-1">&middot;</span>
+            <span class="parity-item" id="par-2">Linux</span>
+            <span class="parity-sep" id="sep-2">&middot;</span>
+            <span class="parity-item parity-item--mono" id="par-3">dodaios serve</span>
           </div>
-          <h1 class="pillars-title">Five Pillars · One Keyboard-First Workspace</h1>
-          <span class="status-pill status-pill--gold">6.0.1 · LOCAL</span>
-        </header>
-
-        <!-- SVG Hub Rings & 5 Circuit Spokes -->
-        <svg class="pillars-svg" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <circle cx="960" cy="304" r="144" stroke="#262626" stroke-width="1.5" stroke-dasharray="6 8" />
-          <circle cx="960" cy="304" r="196" stroke="#1E1E1E" stroke-width="1.2" />
-          <path id="spoke-0" d="M 960 408 L 960 454 L 232 454 L 232 526" stroke="#303030" stroke-width="2.2" stroke-linejoin="round" />
-          <path id="spoke-1" d="M 960 408 L 960 468 L 596 468 L 596 526" stroke="#303030" stroke-width="2.2" stroke-linejoin="round" />
-          <path id="spoke-2" d="M 960 408 L 960 526" stroke="#303030" stroke-width="2.2" />
-          <path id="spoke-3" d="M 960 408 L 960 468 L 1324 468 L 1324 526" stroke="#303030" stroke-width="2.2" stroke-linejoin="round" />
-          <path id="spoke-4" d="M 960 408 L 960 454 L 1688 454 L 1688 526" stroke="#303030" stroke-width="2.2" stroke-linejoin="round" />
-          <circle cx="232" cy="526" r="5" fill="#FFD60A" id="port-0" />
-          <circle cx="596" cy="526" r="5" fill="#FFD60A" id="port-1" />
-          <circle cx="960" cy="526" r="5" fill="#FFD60A" id="port-2" />
-          <circle cx="1324" cy="526" r="5" fill="#FFD60A" id="port-3" />
-          <circle cx="1688" cy="526" r="5" fill="#FFD60A" id="port-4" />
-        </svg>
-
-        <!-- Orbit context chips flanking the hooded mark -->
-        <div class="orbit-chip" id="orbit-0" style="left: 520px; top: 205px;">Voice &amp; Text Thread</div>
-        <div class="orbit-chip" id="orbit-1" style="left: 440px; top: 300px;">10+ Official CLIs &amp; ACP</div>
-        <div class="orbit-chip" id="orbit-2" style="left: 1210px; top: 205px;">11 Model Provider Families</div>
-        <div class="orbit-chip" id="orbit-3" style="left: 1265px; top: 300px;">Local SQLite · No Lock-In</div>
-
-        <div class="hub-center" id="pillars-hub">
-          <div class="hub-logo-glow" data-dodaios-logo data-logo-size="136" data-logo-variant="gold-gradient"></div>
         </div>
-
-        <section class="pillars-row">
-          <article class="pillar-card" id="pcard-0">
-            <div>
-              <div class="pillar-top">
-                <span class="pillar-num">01</span>
-                <span class="pillar-tag">CODE &amp; TEAMS</span>
-              </div>
-              <h2 class="pillar-name">Agentic IDE</h2>
-              <p class="pillar-desc">Up to four coding threads side by side in Git worktrees, multi-model Team Rooms, and SSH to your own servers.</p>
-            </div>
-            <div class="pillar-mini">
-              <div class="mini-row"><span style="color: var(--accent)">CLI Runner A</span><span>wt/vat-fix</span></div>
-              <div class="mini-row"><span style="color: var(--gold)">ACP Runtime</span><span>wt/cli-export</span></div>
-              <div class="mini-row"><span style="color: var(--success)">Team Room</span><span>3 seats · SSH</span></div>
-            </div>
-          </article>
-
-          <article class="pillar-card" id="pcard-1">
-            <div>
-              <div class="pillar-top">
-                <span class="pillar-num">02</span>
-                <span class="pillar-tag">TRUSTED PYTHON</span>
-              </div>
-              <h2 class="pillar-name">Run Verification</h2>
-              <p class="pillar-desc">Independent diff scanner flags deleted tests, lint ignores, or weakened CI, then verifies GitHub CI status.</p>
-            </div>
-            <div class="pillar-mini">
-              <div class="mini-row"><span>Rules C1–C7 · S1–S2</span><span style="color: var(--success)">ACTIVE</span></div>
-              <div class="mini-row"><span>scanned: 14</span><span style="color: var(--gold)">ci ok: 12</span></div>
-              <div class="mini-row"><span style="color: var(--muted)">dodaios.rsi.report</span><span>read-only</span></div>
-            </div>
-          </article>
-
-          <article class="pillar-card" id="pcard-2">
-            <div>
-              <div class="pillar-top">
-                <span class="pillar-num">03</span>
-                <span class="pillar-tag">LOCAL SQLITE</span>
-              </div>
-              <h2 class="pillar-name">Memory Vault</h2>
-              <p class="pillar-desc">Readable SQLite file with FTS5 search, eight atomic kinds, bi-temporal history, secret guard, and 60s undo.</p>
-            </div>
-            <div class="pillar-mini">
-              <div class="mini-row"><span style="color: var(--gold)">vault.db</span><span>Work · Private</span></div>
-              <div class="mini-row"><span>FTS5 recall</span><span style="color: var(--success)">&lt; 150ms</span></div>
-              <div class="mini-row"><span style="color: var(--muted)">Voice + Chat</span><span>Shared path</span></div>
-            </div>
-          </article>
-
-          <article class="pillar-card" id="pcard-3">
-            <div>
-              <div class="pillar-top">
-                <span class="pillar-num">04</span>
-                <span class="pillar-tag">FROZEN SPLITS</span>
-              </div>
-              <h2 class="pillar-name">Self-Improvement</h2>
-              <p class="pillar-desc">Fixed judge kernel scores proposals on your own past work — with proof sheets, Stop, Take back, and Lock.</p>
-            </div>
-            <div class="pillar-mini">
-              <svg viewBox="0 0 260 54" width="100%" height="54" fill="none">
-                <path d="M 8 46 L 68 38 L 130 24 L 194 18 L 252 10" stroke="#FFD60A" stroke-width="3" stroke-linecap="round" />
-                <circle cx="68" cy="38" r="4" fill="#FFD60A" />
-                <circle cx="130" cy="24" r="4" fill="#22C35E" />
-                <circle cx="194" cy="18" r="4" fill="#22C35E" />
-                <circle cx="252" cy="10" r="4.5" fill="#22C35E" />
-              </svg>
-              <div class="mini-row"><span>Practice · Select · Guard · Sealed</span></div>
-            </div>
-          </article>
-
-          <article class="pillar-card" id="pcard-4">
-            <div>
-              <div class="pillar-top">
-                <span class="pillar-num">05</span>
-                <span class="pillar-tag">6 LIVE KINDS</span>
-              </div>
-              <h2 class="pillar-name">Native Nodes</h2>
-              <p class="pillar-desc">Checked JSON specs rendered into offline sandboxed HTML editors with pin comments and 12-version undo.</p>
-            </div>
-            <div class="pillar-mini">
-              <div class="mini-nodes">
-                <span class="mini-node-pill" style="border-color: var(--node-docs); color: var(--node-docs);">Docs</span>
-                <span class="mini-node-pill" style="border-color: var(--node-slides); color: var(--node-slides);">Slides</span>
-                <span class="mini-node-pill" style="border-color: var(--node-sheets); color: var(--node-sheets);">Sheets</span>
-                <span class="mini-node-pill" style="border-color: var(--node-analytics); color: var(--node-analytics);">Analytics</span>
-                <span class="mini-node-pill" style="border-color: var(--node-whiteboard); color: var(--node-whiteboard);">Whiteboard</span>
-                <span class="mini-node-pill" style="border-color: var(--node-clips); color: var(--node-clips);">Clips</span>
-              </div>
-            </div>
-          </article>
-        </section>
       </div>
 
-      <!-- MODE 2: NO DODAIOS ACCOUNT / NO PAID TIER / NO MARKUP (SCENE 02) -->
+      <!-- MODE 2: NO DODAIOS ACCOUNT / NO PAID TIER / NO MARKUP (scene_02_no_markup, 4.733s) -->
       <div class="mode-layer" id="mode-no-markup">
         <div class="nomarkup-wrap">
-          <div class="punch-line" id="punch-0">NO DODAIOS ACCOUNT</div>
-          <div class="punch-line" id="punch-1">NO PAID TIER</div>
-          <div class="punch-line punch-line--gold" id="punch-2">
-            <div class="highlight-bar highlight-bar--gold punch-hl" id="punch-hl"></div>
-            NO MARKUP
-          </div>
-          <div class="nomarkup-foot" id="nomarkup-foot">
-            <span class="const-caption__dot"></span>
-            <span>Your Plans · Your API Keys · Local Ollama · Apache-2.0</span>
+          <div class="punch-line" id="punch-0">No Dodaios account.</div>
+          <div class="punch-line" id="punch-1">No paid tier.</div>
+          <div class="punch-line" id="punch-2">
+            <span class="marker-solid">
+              <span class="marker-solid__base">No markup.</span>
+              <span class="marker-solid__overlay" id="markup-sweep" aria-hidden="true">No markup.</span>
+            </span>
           </div>
         </div>
       </div>
 
-      <!-- MODE 3: 8-SPOKE RADIAL CONSTELLATION (SCENE 05) -->
-      <div class="mode-layer" id="mode-constellation">
-        <div class="const-wrap" id="const-wrap">
-          <svg class="const-svg" viewBox="0 0 1920 1080" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <circle cx="960" cy="500" r="190" stroke="#222222" stroke-width="1.5" stroke-dasharray="6 8" />
-            <circle cx="960" cy="500" r="355" stroke="#1A1A1A" stroke-width="1.5" />
-            <g id="const-spokes"></g>
-            <g id="const-pulses"></g>
-          </svg>
+      <!-- MODE 3: SPOKE-FREE CONTEXT CLOUD (scene_05_constellation, 10.717s) -->
+      <div class="mode-layer is-active" id="mode-constellation">
+        <div class="cloud-stage">
+          <div id="cloud-links"></div>
 
-          <div class="const-hub" id="const-hub">
-            <div class="hub-logo-glow" data-dodaios-logo data-logo-size="164" data-logo-variant="gold-gradient"></div>
-          </div>
+          <div class="composer-anchor" id="composer-anchor">
+            <div class="composer-head">
+              <div data-dodaios-logo data-logo-size="44" data-logo-variant="flat-gold"></div>
+              <div class="composer-prompt-title">One workspace, your models</div>
+            </div>
 
-          <div id="const-nodes"></div>
+            <div class="composer-box">
+              <div class="composer-input-row" id="composer-input">
+                <span id="composer-text">Ask anything, @ to mention, / for actions</span>
+                <span class="composer-caret" id="composer-caret" style="opacity: 0"></span>
+              </div>
 
-          <div class="const-caption" id="const-caption">
-            <span class="const-caption__dot"></span>
-            <span>Official CLIs &middot; Your Sign-In &middot; Local Workspace</span>
+              <div class="composer-toolbar">
+                <div class="composer-tools-left">
+                  <span class="composer-plus">+</span>
+                  <span>Your models</span>
+                </div>
+                <div class="composer-tools-right">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#a3a3a3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="2" width="6" height="12" rx="3" />
+                    <path d="M5 10a7 7 0 0 0 14 0" />
+                    <line x1="12" y1="19" x2="12" y2="22" />
+                  </svg>
+                  <div class="composer-send">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0a0a0a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                      <polyline points="12 5 19 12 12 19" />
+                    </svg>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -548,188 +326,157 @@
       (function () {
         const MC = window.MotionClock;
 
-        const modePillars = document.getElementById("mode-pillars");
+        const modeParity = document.getElementById("mode-os-parity");
         const modeNoMarkup = document.getElementById("mode-no-markup");
         const modeConst = document.getElementById("mode-constellation");
 
-        const pillarsHub = document.getElementById("pillars-hub");
-        const pCards = [0, 1, 2, 3, 4].map((i) => document.getElementById("pcard-" + i));
-        const pSpokes = [0, 1, 2, 3, 4].map((i) => document.getElementById("spoke-" + i));
-        const pOrbits = [0, 1, 2, 3].map((i) => document.getElementById("orbit-" + i));
+        const parityItems = [0, 1, 2, 3].map((i) => document.getElementById("par-" + i));
+        const paritySeps = [0, 1, 2].map((i) => document.getElementById("sep-" + i));
 
         const punchEls = [0, 1, 2].map((i) => document.getElementById("punch-" + i));
-        const punchHl = document.getElementById("punch-hl");
-        const noMarkupFoot = document.getElementById("nomarkup-foot");
+        const markupSweepEl = document.getElementById("markup-sweep");
 
-        // Build 8-spoke constellation geometry (Scene 05)
-        const constLabels = [
-          "Voice",
-          "Agentic IDE",
-          "Team Threads",
-          "Verification",
-          "Memory Vault",
-          "Self-Improvement",
-          "Nodes",
-          "Trust",
+        const composerAnchorEl = document.getElementById("composer-anchor");
+        const composerInputEl = document.getElementById("composer-input");
+        const composerTextEl = document.getElementById("composer-text");
+        const composerCaretEl = document.getElementById("composer-caret");
+        const cloudLinksRoot = document.getElementById("cloud-links");
+
+        // 8 spacious, borderless, spoke-free links around the dead-center composer (70%+ open negative space)
+        const CLOUD_SPEC = [
+          { label: "Voice",            x: 310,  y: 205, color: "#FFD60A" },
+          { label: "Agentic IDE",      x: 960,  y: 168, color: "#3D8BFF" },
+          { label: "Team Threads",     x: 1585, y: 215, color: "#A371F7" },
+          { label: "Verification",     x: 245,  y: 520, color: "#22C35E" },
+          { label: "Memory Vault",     x: 1655, y: 525, color: "#FFD60A" },
+          { label: "Self-Improvement", x: 335,  y: 845, color: "#22C35E" },
+          { label: "Nodes",            x: 960,  y: 892, color: "hsl(26 92% 66%)" },
+          { label: "Trust",            x: 1575, y: 840, color: "#3D8BFF" },
         ];
-        const cx = 960;
-        const cy = 500;
-        const rx = 590;
-        const ry = 315;
-        const spokesGroup = document.getElementById("const-spokes");
-        const pulsesGroup = document.getElementById("const-pulses");
-        const nodesContainer = document.getElementById("const-nodes");
-        const constWrap = document.getElementById("const-wrap");
-        const constHub = document.getElementById("const-hub");
-        const constCaption = document.getElementById("const-caption");
 
-        const constItems = constLabels.map(function (label, idx) {
-          const angle = (-Math.PI / 2) + (idx * Math.PI * 2) / constLabels.length;
-          const nx = cx + Math.cos(angle) * rx;
-          const ny = cy + Math.sin(angle) * ry;
-
-          const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-          line.setAttribute("x1", nx.toFixed(1));
-          line.setAttribute("y1", ny.toFixed(1));
-          line.setAttribute("x2", String(cx));
-          line.setAttribute("y2", String(cy));
-          line.setAttribute("stroke", "#2C2C2C");
-          line.setAttribute("stroke-width", "2.2");
-          spokesGroup.appendChild(line);
-
-          const pulse = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-          pulse.setAttribute("r", "5.5");
-          pulse.setAttribute("fill", "#FFD60A");
-          pulse.setAttribute("opacity", "0");
-          pulsesGroup.appendChild(pulse);
-
+        const cloudLinkEls = CLOUD_SPEC.map(function (item) {
           const el = document.createElement("div");
-          el.className = "const-node";
-          el.style.left = nx.toFixed(1) + "px";
-          el.style.top = ny.toFixed(1) + "px";
-          el.innerHTML =
-            '<span class="const-node__dot"></span><span class="const-node__label">' +
-            label +
-            "</span>";
-          nodesContainer.appendChild(el);
+          el.className = "cloud-link";
+          el.style.left = "960px";
+          el.style.top = "540px";
+          el.style.opacity = "0";
 
-          return { nx: nx, ny: ny, line: line, pulse: pulse, el: el };
+          const dot = document.createElement("span");
+          dot.className = "cloud-link__dot";
+          dot.style.background = item.color;
+
+          const txt = document.createElement("span");
+          txt.className = "cloud-link__text";
+          txt.textContent = item.label;
+
+          el.appendChild(dot);
+          el.appendChild(txt);
+          cloudLinksRoot.appendChild(el);
+          return { el: el, spec: item };
         });
 
-        function renderPillars(t, dur) {
-          const hubP = MC.easeOutBack(MC.remap(t, 0.0, 0.55));
-          pillarsHub.style.opacity = MC.clamp01(MC.remap(t, 0.0, 0.35)).toFixed(3);
-          pillarsHub.style.transform =
-            "translate(-50%, -50%) scale(" + MC.lerp(0.84, 1.0, hubP).toFixed(4) + ")";
-
-          for (let i = 0; i < pOrbits.length; i++) {
-            const op = MC.EASE_SMOOTH(MC.remap(t, 0.25 + i * 0.14, 0.65 + i * 0.14));
-            pOrbits[i].style.opacity = op.toFixed(3);
-            pOrbits[i].style.transform =
-              "translate3d(0, " + MC.lerp(12, 0, op).toFixed(2) + "px, 0)";
-          }
-
-          // Sequential active focus across the 5 pillars after initial entrance
-          const sweepStart = Math.min(2.4, dur * 0.16);
-          const sweepSpan = Math.max(2.0, dur - sweepStart);
-          const activeIdx =
-            t >= sweepStart ? Math.min(4, Math.floor(((t - sweepStart) / sweepSpan) * 5)) : -1;
-
-          for (let i = 0; i < pCards.length; i++) {
-            const st = 0.45 + i * 0.22;
-            const p = MC.EASE_SMOOTH(MC.remap(t, st, st + 0.45));
-            const isFocus = i === activeIdx;
-            pCards[i].classList.toggle("is-focus", isFocus);
-            pCards[i].style.opacity = p.toFixed(3);
-            pCards[i].style.transform =
-              "translate3d(0, " +
-              MC.lerp(28, isFocus ? -4 : 0, p).toFixed(2) +
-              "px, 0)";
-            pSpokes[i].setAttribute("stroke", isFocus ? "#FFD60A" : p > 0.5 ? "#3D8BFF" : "#262626");
-            pSpokes[i].setAttribute("stroke-width", isFocus ? "3" : "2");
+        function renderOsParity(t, dur) {
+          const scale = dur / 3.5;
+          const times = [0.05, 0.60, 1.15, 1.85];
+          for (let i = 0; i < parityItems.length; i++) {
+            const st = times[i] * scale;
+            const p = MC.EASE_SMOOTH(MC.remap(t, st, st + 0.24));
+            parityItems[i].style.opacity = p.toFixed(3);
+            parityItems[i].style.transform =
+              "translate3d(0, " + MC.lerp(12, 0, p).toFixed(2) + "px, 0)";
+            if (i > 0) {
+              paritySeps[i - 1].style.opacity = p.toFixed(3);
+            }
           }
         }
 
         function renderNoMarkup(t, dur) {
-          const step = dur / 3.2;
+          const scale = dur / 4.733;
+          const starts = [0.05 * scale, 1.48 * scale, 2.85 * scale];
           for (let i = 0; i < punchEls.length; i++) {
-            const st = i * step;
-            const p = MC.easeOutBack(MC.remap(t, st, st + 0.28));
-            const op = MC.clamp01(MC.remap(t, st, st + 0.16));
+            const st = starts[i];
+            const p = MC.EASE_SMOOTH(MC.remap(t, st, st + 0.22));
+            const op = MC.clamp01(MC.remap(t, st, st + 0.12));
             punchEls[i].style.opacity = op.toFixed(3);
             punchEls[i].style.transform =
-              "scale(" +
-              MC.lerp(0.88, 1.0, p).toFixed(4) +
-              ") translate3d(0, " +
-              MC.lerp(22, 0, p).toFixed(2) +
-              "px, 0)";
+              "translate3d(0, " + MC.lerp(16, 0, p).toFixed(2) + "px, 0)";
           }
-          MC.applyHighlightBar(punchHl, t, step * 2 + 0.16, dur, 0.35, 0.25);
-          const footP = MC.EASE_SMOOTH(MC.remap(t, step * 2 + 0.25, step * 2 + 0.6));
-          noMarkupFoot.style.opacity = footP.toFixed(3);
+          // Crisp 233ms borderless flat #FFD60A marker sweep with synchronized #0A0A0A dark ink
+          MC.applyHighlightBar(markupSweepEl, t, 3.08 * scale, dur, 0.233, 0.2);
         }
 
         function renderConstellation(t, dur) {
-          const hubP = MC.easeOutBack(MC.remap(t, 0.0, 0.45));
-          constHub.style.opacity = MC.clamp01(MC.remap(t, 0.0, 0.25)).toFixed(3);
-          constHub.style.transform =
-            "translate(-50%, -50%) scale(" + MC.lerp(0.82, 1.0, hubP).toFixed(4) + ")";
+          const scale = dur / 10.717;
+          const outStart = 0.12 * scale;
+          const retractStart = 7.05 * scale;
+          const retractDur = 0.45 * scale;
+          const zoomStart = 7.45 * scale;
+          const zoomEnd = 8.05 * scale;
+          const typeStart = 8.10 * scale;
+          const typeEnd = 9.45 * scale;
 
-          const pulseStart = dur * 0.55;
-          const pulseP = MC.EASE_SMOOTH(MC.remap(t, pulseStart, pulseStart + 1.1));
+          // Center composer stays anchored cleanly, then scales smoothly 1.0x -> 1.35x
+          const compIn = MC.EASE_SMOOTH(MC.remap(t, 0.0, 0.25));
+          const zoomP = MC.EASE_SMOOTH(MC.remap(t, zoomStart, zoomEnd));
+          const compScale = MC.lerp(0.96, 1.0, compIn) * MC.lerp(1.0, 1.35, zoomP);
+          composerAnchorEl.style.opacity = compIn.toFixed(3);
+          composerAnchorEl.style.transform =
+            "translate(-50%, -50%) scale(" + compScale.toFixed(4) + ")";
 
-          for (let i = 0; i < constItems.length; i++) {
-            const item = constItems[i];
-            const st = 0.2 + i * 0.14;
-            const p = MC.EASE_SMOOTH(MC.remap(t, st, st + 0.4));
-            const lit = p > 0.7;
+          // 8 borderless links spring softly outward (650ms), hold calm, then retract behind composer (450ms)
+          const retractP = MC.easeInOutCubic(MC.remap(t, retractStart, retractStart + retractDur));
 
-            item.el.classList.toggle("is-lit", lit);
-            item.el.style.opacity = p.toFixed(3);
+          for (let i = 0; i < cloudLinkEls.length; i++) {
+            const item = cloudLinkEls[i];
+            const st = outStart + i * 0.045;
+            const springP = MC.EASE_SMOOTH(MC.remap(t, st, st + 0.65));
+            const spread = springP * (1 - retractP);
+
+            const curX = MC.lerp(960, item.spec.x, spread);
+            const curY = MC.lerp(540, item.spec.y, spread);
+            const opIn = MC.clamp01(MC.remap(t, st, st + 0.28));
+            const opOut = 1 - MC.clamp01(MC.remap(t, retractStart + retractDur * 0.45, retractStart + retractDur));
+            const op = opIn * opOut;
+
+            item.el.style.left = curX.toFixed(1) + "px";
+            item.el.style.top = curY.toFixed(1) + "px";
+            item.el.style.opacity = op.toFixed(3);
             item.el.style.transform =
-              "translate(-50%, -50%) scale(" + MC.lerp(0.86, 1.0, p).toFixed(4) + ")";
-            item.line.setAttribute("stroke", lit ? "#3D8BFF" : "#262626");
-            item.line.setAttribute("opacity", p.toFixed(3));
-
-            if (pulseP > 0 && pulseP < 1) {
-              const px = MC.lerp(item.nx, cx, pulseP);
-              const py = MC.lerp(item.ny, cy, pulseP);
-              item.pulse.setAttribute("cx", px.toFixed(1));
-              item.pulse.setAttribute("cy", py.toFixed(1));
-              item.pulse.setAttribute("opacity", Math.sin(pulseP * Math.PI).toFixed(3));
-            } else {
-              item.pulse.setAttribute("opacity", "0");
-            }
+              "translate(-50%, -50%) scale(" + MC.lerp(0.84, 1.0, spread).toFixed(4) + ")";
           }
 
-          const capP = MC.EASE_SMOOTH(MC.remap(t, dur * 0.52, dur * 0.62));
-          constCaption.style.opacity = capP.toFixed(3);
-          constCaption.style.transform =
-            "translateX(-50%) translate3d(0, " + MC.lerp(18, 0, capP).toFixed(2) + "px, 0)";
-
-          // Final 0.8s smooth zoom-fade handoff into Workflow 1
-          const outP = MC.EASE_SMOOTH(MC.remap(t, Math.max(0.5, dur - 0.8), dur));
-          constWrap.style.opacity = (1 - outP).toFixed(3);
-          constWrap.style.transform = "scale(" + MC.lerp(1.0, 1.14, outP).toFixed(4) + ")";
+          // Composer types "Three real workflows" before instant hard cut to scene_06
+          if (t < typeStart) {
+            composerInputEl.classList.remove("is-typed");
+            composerTextEl.textContent = "Ask anything, @ to mention, / for actions";
+            composerCaretEl.style.opacity = "0";
+          } else {
+            composerInputEl.classList.add("is-typed");
+            const phrase = "Three real workflows";
+            const typed = MC.typedSlice(phrase, t, typeStart, typeEnd);
+            composerTextEl.textContent = typed;
+            const isTyping = t >= typeStart && t <= typeEnd;
+            composerCaretEl.style.opacity = MC.caretVisible(t, isTyping) ? "1" : "0";
+          }
         }
 
         window.registerScene(function (t, duration, cfg) {
-          const mode = (cfg.mode || "pillars").toLowerCase();
-          const dur = Math.max(2.0, duration || 16.0);
+          const mode = (cfg.mode || "constellation").toLowerCase();
+          const dur = Math.max(2.0, duration || 10.717);
 
-          modePillars.classList.toggle("is-active", mode === "pillars");
+          modeParity.classList.toggle("is-active", mode === "os_parity");
           modeNoMarkup.classList.toggle("is-active", mode === "no_markup");
           modeConst.classList.toggle("is-active", mode === "constellation");
 
-          if (mode === "no_markup") {
+          if (mode === "os_parity") {
+            renderOsParity(t, dur);
+          } else if (mode === "no_markup") {
             renderNoMarkup(t, dur);
-          } else if (mode === "constellation") {
-            renderConstellation(t, dur);
           } else {
-            renderPillars(t, dur);
+            renderConstellation(t, dur);
           }
 
-          return "s0203:" + mode + ":" + t.toFixed(3);
+          return "s0205:" + mode + ":" + t.toFixed(3);
         });
       })();
     </script>

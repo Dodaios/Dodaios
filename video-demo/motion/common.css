@@ -1,6 +1,13 @@
-/* Dodaios Official Demo Video — Shared Design System & Local Bundled Typography
+/* Dodaios Official Demo Video — Flat Matte Editorial Design System
  * Zero external CDN dependencies: all fonts resolve strictly to Dodaios's local
- * frontend @fontsource packages inside the worktree.
+ * bundled @fontsource packages inside the worktree.
+ *
+ * Surface rules:
+ * - Mathematically flat matte #0A0A0A canvas (RGB std dev = 0.0)
+ * - Zero graph-paper grids, zero radial haze smudges, zero colored outer glows
+ * - Zero uppercase monospace pill-badge spam
+ * - Borderless flat marker sweeps (border: none, radius: 2px, 233ms L->R wipe)
+ * - Pixelify Sans restricted strictly to the DODAIOS wordmark in scene_24_sting.html
  */
 
 /* ---------- Local Bundled Fonts (Offline SIL OFL 1.1) ---------- */
@@ -22,6 +29,30 @@
   font-display: block;
   font-weight: 100 900;
   src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Inter Variable";
+  font-style: italic;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource-variable/inter/files/inter-latin-wght-italic.woff2")
+    format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Inter Variable";
+  font-style: italic;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("../../dodaios/ui/web/frontend/node_modules/@fontsource-variable/inter/files/inter-latin-ext-wght-italic.woff2")
     format("woff2-variations");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
     U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
@@ -91,30 +122,31 @@
     format("woff2");
 }
 
-/* ---------- Exact Dodaios Design Tokens (v4 Matte Black + Signal Gold) ---------- */
+/* ---------- Strict Matte Flat Surface Ladder & Brand Tokens ---------- */
 :root {
-  --stage-black: #000000;
   --bg: #0a0a0a;
-  --sidebar: #0f0f0f;
-  --card: #171717;
-  --popover: #1c1c1c;
-  --secondary: #1f1f1f;
-  --border: #262626;
-  --border-strong: #383838;
+  --surface-term: #0d0d0d;
+  --surface-1: #111111;
+  --surface-2: #141414;
+  --surface-3: #171717;
+  --surface-bar: #181818;
+  --surface-4: #1d1d1d;
+  --surface-5: #222222;
 
-  --fg: #fafafa;
+  --border: #262626;
+  --border-panel: #2a2a2a;
+  --border-strong: #383838;
+  --divider: #525252;
+
   --fg-strong: #ffffff;
-  --fg-secondary: #c2c2c2;
-  --muted: #ababab;
+  --fg: #fafafa;
+  --fg-body: #e5e5e5;
+  --fg-secondary: #d4d4d4;
+  --muted: #a3a3a3;
+  --faint: #8a8a8a;
 
   --accent: #3d8bff;
-  --accent-dim: rgba(61, 139, 255, 0.16);
   --gold: #ffd60a;
-  --gold-hi: #fff07a;
-  --gold-lo: #b8860b;
-  --gold-shadow: #6b4e00;
-  --gold-glow: rgba(255, 214, 10, 0.1);
-
   --success: #22c35e;
   --warning: #f59e0b;
   --destructive: #df3a3a;
@@ -127,6 +159,10 @@
   --node-analytics: hsl(352 88% 72%);
   --node-whiteboard: hsl(322 78% 73%);
   --node-clips: hsl(182 60% 54%);
+
+  /* Clean neutral drop shadows (zero colored outer glow) */
+  --shadow-soft: 0 14px 36px rgba(0, 0, 0, 0.55);
+  --shadow-elevated: 0 24px 64px rgba(0, 0, 0, 0.65);
 
   --font-sans: "Inter Variable", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
@@ -178,269 +214,150 @@ body.overlay-transparent {
   background: transparent;
 }
 
-/* Subtle engineering grid background texture */
-.bg-subtle-grid {
-  background-image:
-    radial-gradient(ellipse 65% 55% at 50% 45%, rgba(255, 214, 10, 0.045) 0%, transparent 72%),
-    linear-gradient(rgba(255, 255, 255, 0.022) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
-  background-size: 100% 100%, 64px 64px, 64px 64px;
-}
-
 .mono {
   font-family: var(--font-mono);
 }
 
-.pixel {
-  font-family: var(--font-pixel);
-}
-
-/* ---------- Reusable Broadcast Overlay Components (§1.4) ---------- */
-
-/* ChapterTag: top-left glass pill, x:40 y:36, 15px uppercase tracked JetBrains Mono */
-.chapter-tag {
-  position: absolute;
-  left: 40px;
-  top: 36px;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 18px;
-  border-radius: 10px;
-  background: rgba(23, 23, 23, 0.88);
-  border: 1px solid var(--border-strong);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+.shell-cmd {
   font-family: var(--font-mono);
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--fg);
-  z-index: 60;
-  will-change: transform, opacity;
+  font-variant-ligatures: none;
 }
 
-.chapter-tag__idx {
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.chapter-tag__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--gold);
-  box-shadow: 0 0 8px rgba(255, 214, 10, 0.7);
-}
-
-/* SpeedBadge: bottom-left x:40 y:970, h:56px, radius:14px, 1.5px #FFD60A rim */
+/* ---------- High-Contrast Off-White SpeedBadge (207x92px at x:64 y:944) ---------- */
 .speed-badge {
   position: absolute;
-  left: 40px;
-  top: 970px;
-  height: 56px;
-  padding: 0 22px 0 16px;
+  left: 64px;
+  top: 944px;
+  width: 207px;
+  height: 92px;
+  padding: 0 18px;
   border-radius: 14px;
-  background: rgba(23, 23, 23, 0.96);
-  border: 1.5px solid var(--gold);
-  box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.6),
-    0 0 22px rgba(255, 214, 10, 0.18);
+  background: #fafafa;
+  border: none;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  gap: 14px;
   z-index: 65;
   transform-origin: left bottom;
   will-change: transform, opacity;
 }
 
-.speed-badge.is-realtime {
-  border-color: var(--success);
-  box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.6),
-    0 0 20px rgba(34, 195, 94, 0.22);
-}
-
 .speed-badge__logo {
-  width: 30px;
-  height: 30px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .speed-badge__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-family: var(--font-sans);
-  font-size: 26px;
+  font-size: 38px;
   font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--fg-strong);
+  letter-spacing: -0.025em;
+  color: #0a0a0a;
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
 .speed-badge__glyph {
-  color: var(--gold);
-  margin-right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #0a0a0a;
 }
 
-.speed-badge.is-realtime .speed-badge__glyph {
-  color: var(--success);
+.speed-badge__text:empty {
+  display: none;
 }
 
-/* HighlightBar: translucent highlighter sweep via clip-path */
+/* ---------- Borderless Flat Highlighter Sweeps (border: none, radius: 2px) ---------- */
 .highlight-bar {
   position: absolute;
-  border-radius: 5px;
+  border: none;
+  border-radius: 2px;
   pointer-events: none;
   z-index: 50;
   will-change: clip-path, opacity;
 }
 
 .highlight-bar--gold {
-  background: rgba(255, 214, 10, 0.28);
-  border: 1px solid rgba(255, 214, 10, 0.55);
+  background: rgba(255, 214, 10, 0.22);
+}
+
+.highlight-bar--gold-solid {
+  background: #ffd60a;
 }
 
 .highlight-bar--blue {
-  background: rgba(61, 139, 255, 0.3);
-  border: 1px solid rgba(61, 139, 255, 0.6);
+  background: rgba(61, 139, 255, 0.26);
 }
 
 .highlight-bar--green {
-  background: rgba(34, 195, 94, 0.26);
-  border: 1px solid rgba(34, 195, 94, 0.55);
+  background: rgba(34, 195, 94, 0.28);
 }
 
 .highlight-bar--amber {
-  background: rgba(245, 158, 11, 0.26);
-  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.28);
 }
 
 .highlight-bar--red {
-  background: rgba(223, 58, 58, 0.3);
-  border: 1px solid rgba(223, 58, 58, 0.68);
+  background: rgba(223, 58, 58, 0.30);
 }
 
-/* CodePill: 22px bold JetBrains Mono, #171717 fill, 1.5px accent or gold rim */
-.code-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 18px;
-  border-radius: 8px;
-  background: var(--card);
-  border: 1.5px solid var(--accent);
-  color: var(--fg);
-  font-family: var(--font-mono);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  line-height: 1.15;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+/* Inline tight text-hugging borderless marker sweep */
+.marker-inline {
+  position: relative;
+  display: inline-block;
+  vertical-align: baseline;
+}
+
+.marker-inline__bg {
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: -1px;
+  bottom: -1px;
+  border: none;
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 0;
+  will-change: clip-path, opacity;
+}
+
+.marker-inline__text {
+  position: relative;
+  z-index: 1;
+}
+
+/* Solid gold marker with crisp dark-ink reveal synchronized to exact wipe edge */
+.marker-solid {
+  position: relative;
+  display: inline-block;
+  padding: 2px 10px;
+}
+
+.marker-solid__base {
+  position: relative;
+  z-index: 1;
+}
+
+.marker-solid__overlay {
+  position: absolute;
+  inset: 0;
+  padding: 2px 10px;
+  background: #ffd60a;
+  color: #0a0a0a;
+  border: none;
+  border-radius: 2px;
+  z-index: 2;
+  pointer-events: none;
   white-space: nowrap;
-  will-change: transform, opacity;
-}
-
-.code-pill--gold {
-  border-color: var(--gold);
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.45),
-    0 0 18px rgba(255, 214, 10, 0.12);
-}
-
-.code-pill--red {
-  border-color: var(--destructive);
-}
-
-.code-pill--amber {
-  border-color: var(--warning);
-}
-
-.code-pill--green {
-  border-color: var(--success);
-}
-
-.code-pill--muted {
-  border-color: var(--border-strong);
-  color: var(--fg-secondary);
-}
-
-.code-pill__dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-
-/* Compact status / maturity badge (BETA, Preview, Apache-2.0) */
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  font-family: var(--font-mono);
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  border: 1px solid var(--border-strong);
-  background: var(--card);
-  color: var(--fg);
-}
-
-.status-pill--beta,
-.status-pill--amber {
-  background: rgba(245, 158, 11, 0.16);
-  border-color: var(--warning);
-  color: #fbbf24;
-}
-
-.status-pill--gold {
-  background: rgba(255, 214, 10, 0.14);
-  border-color: var(--gold);
-  color: var(--gold);
-}
-
-.status-pill--blue {
-  background: rgba(61, 139, 255, 0.16);
-  border-color: var(--accent);
-  color: #7cb3ff;
-}
-
-.status-pill--green {
-  background: rgba(34, 195, 94, 0.16);
-  border-color: var(--success);
-  color: #4ade80;
-}
-
-.status-pill--red {
-  background: rgba(223, 58, 58, 0.18);
-  border-color: var(--destructive);
-  color: #f87171;
-}
-
-/* Bezel card surface */
-.bezel-card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
-}
-
-/* Signal gold wordmark gradient matching assets/brand/banner.html */
-.gold-wordmark {
-  font-family: var(--font-pixel);
-  font-weight: 700;
-  letter-spacing: 6px;
-  color: transparent;
-  background: linear-gradient(
-    180deg,
-    var(--gold-hi) 0%,
-    var(--gold) 50%,
-    var(--gold-lo) 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  filter: drop-shadow(0 6px 0 var(--gold-shadow))
-    drop-shadow(0 0 18px rgba(255, 214, 10, 0.45));
+  will-change: clip-path, opacity;
 }

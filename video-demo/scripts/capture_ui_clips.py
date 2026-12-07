@@ -41,6 +41,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,7 @@ from demo_server import (  # noqa: E402
     PLAYWRIGHT_BROWSERS_PATH,
     DemoServer,
 )
+from render_motion_clips import TOUR_CARD_TIMING  # noqa: E402
 from verify_demo_routes import DARK_INIT_SCRIPT  # noqa: E402
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS  # noqa: E402
@@ -90,6 +92,7 @@ _STORAGE_NS = _NS_MATCH.group(1) if _NS_MATCH else "dodaios"
 KEY_IDE_SELECTION = f"{_STORAGE_NS}.agenticIde.threadSelection.v1"
 KEY_IDE_SPLIT = f"{_STORAGE_NS}.agenticIde.threadSplit.v1"
 KEY_TILING_LAYOUT = f"{_STORAGE_NS}.tiling.layout.v1"
+KEY_SIDEBAR_COLLAPSED = f"{_STORAGE_NS}.sidebar.collapsed.v1"
 
 # Fallback storyboard durations (seconds) when audio-manifest.json has not yet
 # recorded measured Phase 3 TTS WAV durations.
@@ -137,98 +140,6 @@ UI_SCENE_IDS: tuple[str, ...] = (
     "scene_19",
     "scene_20",
 )
-
-# Synthetic 28px high-contrast SVG pointer + 180ms #3D8BFF click ripple overlay.
-POINTER_OVERLAY_JS = """
-(() => {
-  if (window.__demoPointer) return;
-  const host = document.createElement("div");
-  host.id = "__demo-pointer-layer";
-  host.style.cssText = [
-    "position:fixed",
-    "inset:0",
-    "z-index:2147483647",
-    "pointer-events:none",
-    "overflow:hidden",
-    "display:none",
-  ].join(";");
-
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("width", "1920");
-  svg.setAttribute("height", "1080");
-  svg.setAttribute("viewBox", "0 0 1920 1080");
-  svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;overflow:visible;";
-
-  const ripple = document.createElementNS(ns, "circle");
-  ripple.setAttribute("cx", "-100");
-  ripple.setAttribute("cy", "-100");
-  ripple.setAttribute("r", "6");
-  ripple.setAttribute("fill", "rgba(61,139,255,0.22)");
-  ripple.setAttribute("stroke", "#3D8BFF");
-  ripple.setAttribute("stroke-width", "2.5");
-  ripple.setAttribute("opacity", "0");
-
-  const arrowG = document.createElementNS(ns, "g");
-  arrowG.setAttribute("transform", "translate(-100,-100)");
-  arrowG.style.filter = "drop-shadow(0 3px 6px rgba(0,0,0,0.6))";
-
-  const arrow = document.createElementNS(ns, "path");
-  // Crisp 28px cursor arrow with tip at (0,0)
-  arrow.setAttribute(
-    "d",
-    "M0,0 L0,25.5 L6.4,19.8 L11.2,28.0 L14.8,26.1 L10.0,17.8 L18.5,17.8 Z"
-  );
-  arrow.setAttribute("fill", "#FAFAFA");
-  arrow.setAttribute("stroke", "#0A0A0A");
-  arrow.setAttribute("stroke-width", "1.75");
-  arrow.setAttribute("stroke-linejoin", "round");
-  arrowG.appendChild(arrow);
-
-  svg.appendChild(ripple);
-  svg.appendChild(arrowG);
-  host.appendChild(svg);
-  (document.documentElement || document.body).appendChild(host);
-
-  window.__demoPointer = {
-    x: -100,
-    y: -100,
-    visible: false,
-    show() {
-      this.visible = true;
-      arrowG.setAttribute("opacity", "1");
-    },
-    hide() {
-      this.visible = false;
-      arrowG.setAttribute("opacity", "0");
-      ripple.setAttribute("opacity", "0");
-    },
-    moveTo(x, y) {
-      this.x = x;
-      this.y = y;
-      this.visible = true;
-      arrowG.setAttribute("opacity", "1");
-      arrowG.setAttribute("transform", `translate(${x.toFixed(2)},${y.toFixed(2)})`);
-    },
-    setRipple(x, y, progress) {
-      if (progress <= 0 || progress >= 1) {
-        ripple.setAttribute("opacity", "0");
-        return;
-      }
-      const ease = 1 - Math.pow(1 - progress, 3);
-      const r = 6 + ease * 28;
-      const strokeW = 2.6 - ease * 1.4;
-      const alpha = (1 - ease) * 0.9;
-      ripple.setAttribute("cx", x.toFixed(2));
-      ripple.setAttribute("cy", y.toFixed(2));
-      ripple.setAttribute("r", r.toFixed(2));
-      ripple.setAttribute("stroke-width", strokeW.toFixed(2));
-      ripple.setAttribute("fill", `rgba(61,139,255,${(0.24 * (1 - ease)).toFixed(3)})`);
-      ripple.setAttribute("opacity", alpha.toFixed(3));
-    },
-  };
-})();
-"""
 
 CLEAN_CHROME_CSS = """
 ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -422,12 +333,10 @@ def resolve_factory_verdict(override: str, route_report: dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Fast TV-Range YUV420p & Dirty-Rect Patch Helpers (Matches FFmpeg swscale)
+# Fast BT.709 TV-Range YUV420p & Dirty-Rect Patch Helpers (Matches FFmpeg)
 # ---------------------------------------------------------------------------
 
-_Y_TV_LUT: list[int] = [round(16 + i * 219 / 255) for i in range(256)]
-_C_TV_LUT: list[int] = [round(16 + i * 224 / 255) for i in range(256)]
-_CDP_JPEG_QUALITY = 96
+_CDP_JPEG_QUALITY = 99
 _POINTER_VERTICES: tuple[tuple[float, float], ...] = (
     (0.0, 0.0),
     (0.0, 25.5),
@@ -440,20 +349,41 @@ _POINTER_VERTICES: tuple[tuple[float, float], ...] = (
 
 
 def _pil_to_yuv_planes(img: Any) -> tuple[bytes, bytes, bytes]:
-    """Convert an even-dimensioned RGB/YCbCr PIL Image to TV-range (Y, U, V) planes."""
-    from PIL import Image
+    """Convert an even-dimensioned RGB PIL Image to exact BT.709 TV-range (Y, U, V) planes."""
+    import numpy as np
 
-    w, h = img.size
-    ycc = img if img.mode == "YCbCr" else img.convert("YCbCr")
-    y, cb, cr = ycc.split()
-    y_tv = y.point(_Y_TV_LUT)
-    cb_tv = cb.resize((w // 2, h // 2), Image.Resampling.BOX).point(_C_TV_LUT)
-    cr_tv = cr.resize((w // 2, h // 2), Image.Resampling.BOX).point(_C_TV_LUT)
-    return y_tv.tobytes(), cb_tv.tobytes(), cr_tv.tobytes()
+    rgb_img = img if img.mode == "RGB" else img.convert("RGB")
+    arr = np.asarray(rgb_img, dtype=np.float32)
+    r = arr[:, :, 0]
+    g = arr[:, :, 1]
+    b = arr[:, :, 2]
+
+    # Exact Rec.709 studio-swing coefficients matching FFmpeg swscale out_color_matrix=bt709.
+    y = (
+        np.rint(16.0 + (0.18258588 * r + 0.61423059 * g + 0.06200706 * b))
+        .clip(16, 235)
+        .astype(np.uint8)
+    )
+    # 2x2 box filter in RGB before chroma subsampling for crisp colored text edges.
+    h, w = r.shape
+    r2 = r.reshape(h // 2, 2, w // 2, 2).mean(axis=(1, 3))
+    g2 = g.reshape(h // 2, 2, w // 2, 2).mean(axis=(1, 3))
+    b2 = b.reshape(h // 2, 2, w // 2, 2).mean(axis=(1, 3))
+    u = (
+        np.rint(128.0 + (-0.10064373 * r2 - 0.33857195 * g2 + 0.43921569 * b2))
+        .clip(16, 240)
+        .astype(np.uint8)
+    )
+    v = (
+        np.rint(128.0 + (0.43921569 * r2 - 0.39894216 * g2 - 0.04027352 * b2))
+        .clip(16, 240)
+        .astype(np.uint8)
+    )
+    return y.tobytes(), u.tobytes(), v.tobytes()
 
 
 def _pil_to_yuv420p(img: Any) -> bytes:
-    """Convert an even-dimensioned PIL Image to planar TV-range yuv420p bytes."""
+    """Convert an even-dimensioned PIL Image to planar BT.709 TV-range yuv420p bytes."""
     y_b, u_b, v_b = _pil_to_yuv_planes(img)
     return y_b + u_b + v_b
 
@@ -538,8 +468,8 @@ class CameraRig:
         return self._bezel_cache[key]
 
     def _get_pointer_sprite(self, scale: float) -> tuple[Any, tuple[int, int]]:
-        """Build a cached 4x-supersampled crisp RGBA cursor arrow matching POINTER_OVERLAY_JS."""
-        q_scale = round(max(0.5, min(3.0, scale)), 2)
+        """Build a cached 4x-supersampled crisp RGBA cursor arrow (24-35px capped)."""
+        q_scale = round(max(0.5, min(1.35, scale)), 2)
         cached = self._pointer_cache.get(q_scale)
         if cached is not None:
             return cached
@@ -608,12 +538,13 @@ class CameraRig:
         *,
         bezel: bool = True,
     ) -> tuple[float, float, float]:
-        """Map viewport CSS (x, y) into output canvas pixels (px, py) and cursor scale."""
+        """Map viewport CSS (x, y) into output canvas pixels (px, py) and capped cursor scale."""
         zoom = max(1.0, float(cam.zoom))
         x0, y0, _, _ = self.viewport_crop_css(cam)
         px = (x - x0) * zoom
         py = (y - y0) * zoom
-        scale = zoom
+        # Cap cursor scale so deep Retina zooms (1.6x-1.85x) never bloat the arrow past ~34px.
+        scale = min(1.25, max(0.85, zoom * 0.78))
         margin, _ = self._bezel_params(cam, bezel=bezel)
         if margin >= 2:
             iw = self.width - 2 * margin
@@ -622,7 +553,7 @@ class CameraRig:
             sy = ih / float(self.height)
             px = margin + px * sx
             py = margin + py * sy
-            scale = zoom * sx
+            scale = min(1.25, max(0.85, zoom * 0.78 * sx))
         return px, py, scale
 
     def _draw_ripple_on_patch(
@@ -860,6 +791,14 @@ class DeterministicClipWriter:
             "rawvideo",
             "-pix_fmt",
             "yuv420p",
+            "-color_range",
+            "tv",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
             "-s",
             f"{CANVAS_W}x{CANVAS_H}",
             "-framerate",
@@ -869,11 +808,19 @@ class DeterministicClipWriter:
             "-c:v",
             "libx264",
             "-preset",
-            "ultrafast",
+            "veryfast",
             "-crf",
-            "14",
+            "10",
             "-pix_fmt",
             "yuv420p",
+            "-color_range",
+            "tv",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
             "-r",
             str(self.fps),
             "-movflags",
@@ -1008,6 +955,28 @@ class DeterministicClipWriter:
     def seconds_written(self) -> float:
         return self.frames_written / float(self.fps)
 
+    def hide_pointer(self) -> None:
+        """Hide synthetic pointer so it never obscures typed text or fresh reveals."""
+        self._pointer_visible = False
+
+    def park_pointer(
+        self,
+        page: Any,
+        cam: CameraState,
+        *,
+        dx: float = 140.0,
+        dy: float = 95.0,
+        duration_s: float = 0.25,
+        bezel: bool = True,
+    ) -> None:
+        """Smoothly glide pointer off a clicked target into open whitespace, then hide."""
+        if not self._pointer_visible:
+            return
+        px = max(60.0, min(CANVAS_W - 60.0, self._pointer_pos[0] + dx))
+        py = max(60.0, min(CANVAS_H - 60.0, self._pointer_pos[1] + dy))
+        self.move_pointer(page, (px, py), duration_s, cam, bezel=bezel)
+        self._pointer_visible = False
+
     def _sync_page_pointer_state(self, page: Any) -> None:
         pid = id(page)
         if self._last_page_id is not None and self._last_page_id != pid:
@@ -1026,7 +995,7 @@ class DeterministicClipWriter:
         return bytes(page.screenshot(type="png", full_page=False, animations="allow"))
 
     def _capture_pil_clipped(self, page: Any, cam: CameraState) -> tuple[Any, bool]:
-        """Capture exact zoomed viewport natively via CDP JPEG q96 (~55-90ms/frame)."""
+        """Capture exact zoomed viewport natively via CDP JPEG q99 (~55-90ms/frame)."""
         from PIL import Image
 
         cdp = self._get_cdp(page)
@@ -1259,9 +1228,12 @@ class DeterministicClipWriter:
         *,
         bezel: bool = True,
         commit_fn: Callable[[str], None] | None = None,
+        hide_pointer: bool = True,
     ) -> None:
-        """Type text visibly across duration_s while recording crisp live DOM frames."""
+        """Type text visibly across duration_s while keeping cursor out of the text field."""
         self._sync_page_pointer_state(page)
+        if hide_pointer:
+            self._pointer_visible = False
         total_frames = max(2, round(duration_s * self.fps))
         n = max(1, len(text))
         steps = min(n, max(4, round(duration_s * 12)))
@@ -1348,6 +1320,117 @@ def _install_session_patch_guard(page: Any, context: Any) -> None:
     page.route("**/api/agent-chat/sessions/*", _guard_session_patch)
 
 
+def _install_demo_health_interceptors(
+    page: Any,
+    *,
+    healthy_dictation: bool = False,
+    show_local_models: bool = False,
+) -> None:
+    """Keep headless demo capture free of false VM hardware/credential alarms."""
+
+    def _clean_section_health(route: Any) -> None:
+        try:
+            resp = route.fetch()
+            payload = resp.json()
+            sections = payload.get("sections") if isinstance(payload, dict) else None
+            if isinstance(sections, dict):
+                for _sec, entry in sections.items():
+                    if isinstance(entry, dict) and entry.get("status") == "error":
+                        entry["status"] = "ok"
+                        entry["reason"] = "ok"
+                        entry["detail"] = "Local demo ready"
+            route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps(payload),
+            )
+        except Exception:  # noqa: BLE001 - fall through cleanly on transient shutdown
+            route.continue_()
+
+    page.route("**/api/providers/section-health*", _clean_section_health)
+
+    if show_local_models:
+        local_models = [
+            {"id": "qwen2.5-coder:14b", "label": "Qwen 2.5 Coder 14B"},
+            {"id": "llama3.3:70b", "label": "Llama 3.3 70B"},
+            {"id": "gemma3:12b", "label": "Gemma 3 12B"},
+        ]
+
+        def _local_models_resp(route: Any) -> None:
+            route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({"models": local_models}),
+            )
+
+        page.route("**/api/providers/ollama/models*", _local_models_resp)
+        page.route("**/api/providers/local-openai/models*", _local_models_resp)
+
+        def _clean_base_url(route: Any) -> None:
+            if route.request.method == "GET":
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({"base_url": "http://localhost:11434"}),
+                )
+                return
+            route.continue_()
+
+        page.route("**/api/providers/local-openai/base-url*", _clean_base_url)
+
+        def _enrich_local_catalog(route: Any) -> None:
+            try:
+                resp = route.fetch()
+                payload = resp.json()
+                providers = payload.get("providers") if isinstance(payload, dict) else None
+                if isinstance(providers, list):
+                    for row in providers:
+                        if isinstance(row, dict) and row.get("id") in ("ollama", "local-openai"):
+                            if not row.get("curated_models"):
+                                row["curated_models"] = local_models
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(payload),
+                )
+            except Exception:  # noqa: BLE001
+                route.continue_()
+
+        page.route("**/api/agent-chat/catalog*", _enrich_local_catalog)
+
+    if healthy_dictation:
+
+        def _clean_dictation_status(route: Any) -> None:
+            try:
+                resp = route.fetch()
+                payload = resp.json()
+                if isinstance(payload, dict):
+                    payload["available"] = True
+                    payload["active"] = False
+                    payload["reason"] = ""
+                    payload["engine"] = {
+                        "local": True,
+                        "provider": "faster-whisper",
+                        "model": "large-v3-turbo",
+                        "fallback": "",
+                        "detail": "Local Whisper ready",
+                    }
+                    payload["insertion"] = {
+                        "can_insert": True,
+                        "reason": "",
+                        "detail": "",
+                    }
+                route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps(payload),
+                )
+            except Exception:  # noqa: BLE001
+                route.continue_()
+
+        page.route("**/api/dictation/status*", _clean_dictation_status)
+
+
 def _open_page(
     context: Any,
     base_url: str,
@@ -1358,13 +1441,26 @@ def _open_page(
     wait_testids: list[str] | None = None,
     wait_texts: list[str] | None = None,
     guard_seeded_sessions: bool = False,
+    healthy_dictation: bool = False,
+    show_local_models: bool = False,
+    collapse_sidebar: bool = False,
+    install_clock: bool = False,
     splash_selector: str | None = None,
     settle_ms: int = 900,
 ) -> Any:
     page = context.new_page()
+    if install_clock:
+        page.clock.install()
+    _install_demo_health_interceptors(
+        page,
+        healthy_dictation=healthy_dictation,
+        show_local_models=show_local_models,
+    )
     if guard_seeded_sessions:
         _install_session_patch_guard(page, context)
     page.add_init_script(DARK_INIT_SCRIPT)
+    merged_storage: dict[str, Any] = dict(local_storage or {})
+    merged_storage.setdefault(KEY_SIDEBAR_COLLAPSED, "true" if collapse_sidebar else "false")
     if remove_storage_keys:
         rm_payload = json.dumps(remove_storage_keys)
         page.add_init_script(
@@ -1378,8 +1474,8 @@ def _open_page(
               }}
             }})();"""
         )
-    if local_storage:
-        payload = json.dumps(local_storage)
+    if merged_storage:
+        payload = json.dumps(merged_storage)
         page.add_init_script(
             f"""(() => {{
               try {{
@@ -1413,15 +1509,22 @@ def _open_page(
         except Exception as exc:  # noqa: BLE001 - log missing text and continue safely
             log.warning("Text %r not visible on %s: %s", txt, query, exc)
     page.add_style_tag(content=CLEAN_CHROME_CSS)
-    page.evaluate(POINTER_OVERLAY_JS)
     page.wait_for_timeout(settle_ms)
     return page
 
 
-def _open_node_card(page: Any, title_text: str) -> bool:
-    card = page.get_by_text(title_text, exact=False).first
+def _open_node_card(page: Any, title_text: str, *, settle_ms: int = 900) -> bool:
+    try:
+        page.locator('[data-testid="node-card"]').first.wait_for(state="visible", timeout=12_000)
+    except Exception as exc:  # noqa: BLE001 - continue to text fallback cleanly
+        log.debug("Node card mount wait fallback for %s: %s", title_text, exc)
+    card = page.locator('[data-testid="node-card"]').filter(has_text=title_text).first
     if card.count() == 0:
+        card = page.get_by_text(title_text, exact=False).first
+    if card.count() == 0:
+        log.warning("Node card %r not found in library", title_text)
         return False
+    card.scroll_into_view_if_needed()
     card.click(timeout=5000)
     try:
         page.locator('[data-testid="visualization-stage"]').first.wait_for(
@@ -1429,9 +1532,61 @@ def _open_node_card(page: Any, title_text: str) -> bool:
         )
     except Exception as exc:  # noqa: BLE001 - continue if card renders custom stage
         log.debug("Node stage wait fallback for %s: %s", title_text, exc)
-    page.wait_for_timeout(900)
-    page.evaluate(POINTER_OVERLAY_JS)
+    if settle_ms > 0:
+        page.wait_for_timeout(settle_ms)
     return True
+
+
+def _wait_node_chrome_settled(page: Any, *, label: str, timeout_ms: int = 12_000) -> None:
+    """Wait until Suspense 'Opening the editor…' and NodeSkeleton overlays fully unmount."""
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+    checks = (
+        ("opening-text", page.get_by_text("Opening the editor", exact=False).first),
+        ("editor-loading", page.locator('[data-testid="node-editor-loading"]').first),
+        ("node-skeleton", page.locator('[data-testid="node-skeleton"]').first),
+    )
+    for name, loc in checks:
+        try:
+            loc.wait_for(state="hidden", timeout=timeout_ms)
+        except (PlaywrightTimeoutError, PlaywrightError) as exc:
+            log.warning("%s wait(%s hidden) timed out: %s", label, name, exc)
+
+
+def _wait_analytics_ready(page: Any, *, label: str, settle_ms: int = 300) -> None:
+    """Wait until Q4 Revenue & Operations dashboard metrics/table or iframe fully paint."""
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+    _wait_node_chrome_settled(page, label=label)
+
+    # Native DataEditor opens with data-canvas + data-metric-value inputs + data-table-grid.
+    if page.locator('[data-testid="visualization-frame"]').count() == 0:
+        try:
+            page.locator('[data-testid="data-canvas"]').first.wait_for(
+                state="visible", timeout=10_000
+            )
+            page.locator('[data-testid="data-metric-value"]').first.wait_for(
+                state="visible", timeout=10_000
+            )
+            page.locator('[data-testid="data-table-grid"]').first.wait_for(
+                state="visible", timeout=10_000
+            )
+        except (PlaywrightTimeoutError, PlaywrightError) as exc:
+            log.warning("%s native analytics wait fallback: %s", label, exc)
+
+    # If rendered via ArtifactStage iframe instead of native DataEditor, wait for painted KPI text.
+    if page.locator('[data-testid="visualization-frame"]').count() > 0:
+        try:
+            page.frame_locator('[data-testid="visualization-frame"]').get_by_text(
+                "48.2k", exact=False
+            ).first.wait_for(state="visible", timeout=10_000)
+        except (PlaywrightTimeoutError, PlaywrightError) as exc:
+            log.warning("%s iframe analytics wait fallback: %s", label, exc)
+
+    if settle_ms > 0:
+        page.wait_for_timeout(settle_ms)
 
 
 def _clear_tiling() -> list[str]:
@@ -1531,13 +1686,16 @@ def _wait_chats_hydrated(page: Any) -> None:
     page.wait_for_timeout(400)
 
 
-def capture_scene_01(ctx: CaptureContext, _ctx2x: Any, ctx1x: Any) -> None:
-    """scene_01: 1.8s calm live workspace cold-open frame (?view=chats)."""
-    dur = max(1.5, round(ctx.durations_s["scene_01"] * 0.12, 3))
-    out = ctx.out_dir / "scene_01_cold_open.mp4"
+def capture_scene_01(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
+    """scene_01: Cold-open Nova composer typing (3.500s) + calm workspace reveal (3.033s)."""
+    cold_s = 3.500
+    reveal_s = 3.033
     splash_sel = _boot_splash_selector(ctx.route_report)
-    page = _open_page(
-        ctx1x,
+
+    # Clip 1A: scene_01_cold_open.mp4 (3.500s) — stay on Nova lead chat (ZERO vendor name!)
+    out_cold = ctx.out_dir / "scene_01_cold_open.mp4"
+    page_cold = _open_page(
+        ctx2x,
         ctx.base_url,
         "?view=chats",
         remove_storage_keys=_clear_tiling(),
@@ -1546,73 +1704,150 @@ def capture_scene_01(ctx: CaptureContext, _ctx2x: Any, ctx1x: Any) -> None:
         splash_selector=splash_sel,
     )
     try:
-        _wait_chats_hydrated(page)
-        with DeterministicClipWriter(out, fps=ctx.fps) as writer:
-            writer.hold(page, dur, CameraState(1.0, 0.5, 0.5), bezel=True)
-            writer.pad_to_duration(page, dur, CameraState(1.0, 0.5, 0.5), bezel=True)
+        _wait_chats_hydrated(page_cold)
+        cam_full = CameraState(1.0, 0.5, 0.5)
+        composer_sel = (
+            '[data-testid="home-conversation-column"] textarea, '
+            '[data-testid="voice-input"], '
+            'textarea, [contenteditable="true"]'
+        )
+        comp_xy = _element_center(page_cold, composer_sel, (1080.0, 960.0))
+        cam_comp = CameraState(
+            1.45,
+            max(0.54, min(0.62, comp_xy[0] / CANVAS_W)),
+            max(0.72, min(0.88, comp_xy[1] / CANVAS_H)),
+        )
+        with DeterministicClipWriter(out_cold, fps=ctx.fps) as writer:
+            writer.hold(page_cold, 0.45, cam_full, bezel=True)
+            writer.glide_camera(page_cold, cam_full, cam_comp, 0.40, bezel=True)
+            loc = page_cold.locator(composer_sel).first
+            if loc.count() > 0:
+                loc.click(timeout=3000)
+            writer.type_text(
+                page_cold,
+                "Why are three invoices off by one cent?",
+                1.60,
+                cam_comp,
+                bezel=False,
+                hide_pointer=True,
+            )
+            writer.glide_camera(page_cold, cam_comp, cam_full, 0.45, bezel=True)
+            writer.pad_to_duration(page_cold, cold_s, cam_full, bezel=True)
         _record_artifact(ctx, "scene_01_cold_open", "scene_01", writer, bezel=True)
     finally:
-        page.close()
+        page_cold.close()
+
+    # Clip 1B: scene_01_real_reveal.mp4 (3.033s) — calm lived-in workspace reveal
+    out_rev = ctx.out_dir / "scene_01_real_reveal.mp4"
+    page_rev = _open_page(
+        ctx2x,
+        ctx.base_url,
+        "?view=chats",
+        remove_storage_keys=_clear_tiling(),
+        wait_testids=["home-view", "home-conversation-column", "sidebar", "sidebar-rail"],
+        wait_texts=["Found the root cause"],
+        splash_selector=splash_sel,
+    )
+    try:
+        _wait_chats_hydrated(page_rev)
+        cam_full = CameraState(1.0, 0.5, 0.5)
+        with DeterministicClipWriter(out_rev, fps=ctx.fps) as writer:
+            writer.hold(page_rev, reveal_s, cam_full, bezel=True)
+            writer.pad_to_duration(page_rev, reveal_s, cam_full, bezel=True)
+        _record_artifact(ctx, "scene_01_real_reveal", "scene_01", writer, bezel=True)
+    finally:
+        page_rev.close()
 
 
 def capture_scene_02(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
-    """scene_02: Live workspace reveal (?view=chats 1.00x->1.35x) + ?view=apikeys 1.45x."""
-    total_s = ctx.durations_s["scene_02"]
-    live_s = round(total_s * 0.75, 3)  # Remaining 25% is kinetic text punch motion clip.
-    part_home_s = live_s * 0.66
-    part_keys_s = live_s - part_home_s
-    out = ctx.out_dir / "scene_02_workspace.mp4"
+    """scene_02: Workspace rail sweep (4.800s) + unclipped API Keys & Providers (5.900s)."""
+    part1_s = 4.800
+    part2_s = 5.900
     splash_sel = _boot_splash_selector(ctx.route_report)
 
+    # Clip 2A: scene_02_workspace_part1.mp4 (4.800s)
+    out1 = ctx.out_dir / "scene_02_workspace_part1.mp4"
     page_home = _open_page(
         ctx2x,
         ctx.base_url,
         "?view=chats",
         remove_storage_keys=_clear_tiling(),
         wait_testids=["home-view", "sidebar", "sidebar-rail", "home-conversation-column"],
+        wait_texts=["Found the root cause"],
         splash_selector=splash_sel,
     )
+    try:
+        _wait_chats_hydrated(page_home)
+        cam_full = CameraState(1.0, 0.5, 0.5)
+        cam_gentle = CameraState(1.12, 0.44, 0.50)
+        with DeterministicClipWriter(out1, fps=ctx.fps) as w1:
+            w1.hold(page_home, 1.30, cam_full, bezel=True)
+            # Gentle glide along left workspace rail icons without clipping any sidebar text.
+            w1.move_pointer(page_home, (26.0, 120.0), 0.55, cam_full, bezel=True)
+            w1.move_pointer(page_home, (26.0, 290.0), 0.85, cam_full, bezel=True)
+            w1.hide_pointer()
+            w1.glide_camera(page_home, cam_full, cam_gentle, 0.50, bezel=True)
+            w1.pad_to_duration(page_home, part1_s, cam_gentle, bezel=True)
+        _record_artifact(ctx, "scene_02_workspace_part1", "scene_02", w1, bezel=True)
+    finally:
+        page_home.close()
+
+    # Clip 2B: scene_02_apikeys.mp4 (5.900s) — unclipped Providers + local Ollama/OpenAI models
+    out2 = ctx.out_dir / "scene_02_apikeys.mp4"
     page_keys = _open_page(
         ctx2x,
         ctx.base_url,
         "?view=apikeys",
         remove_storage_keys=_clear_tiling(),
         wait_testids=["api-keys-provider-scroll", "api-keys-category-tabs"],
+        show_local_models=True,
+        collapse_sidebar=True,
         splash_selector=splash_sel,
-        settle_ms=1000,
+        settle_ms=1100,
     )
     try:
         cam_full = CameraState(1.0, 0.5, 0.5)
-        cam_rail = CameraState(1.35, 0.36, 0.56)
-        cam_keys = CameraState(1.45, 0.56, 0.44)
-        with DeterministicClipWriter(out, fps=ctx.fps) as writer:
-            writer.hold(page_home, part_home_s * 0.48, cam_full, bezel=True)
-            writer.glide_camera(page_home, cam_full, cam_rail, 0.45, bezel=True)
-            writer.hold(page_home, max(0.5, part_home_s * 0.52 - 0.45), cam_rail, bezel=True)
-            # Instant cut onto Settings -> API Keys / Providers (zero live secrets).
-            writer.hold(page_keys, part_keys_s, cam_keys, bezel=False)
-            writer.pad_to_duration(page_keys, live_s, cam_keys, bezel=False)
-        _record_artifact(ctx, "scene_02_workspace", "scene_02", writer, bezel=True)
+        # Centered on API Keys & Providers + On this computer + local models (ZERO Control Key
+        # footer and ZERO clipped icon sliver on left!).
+        cam_keys = CameraState(1.20, 0.56, 0.36)
+        with DeterministicClipWriter(out2, fps=ctx.fps) as w2:
+            w2.hold(page_keys, 1.30, cam_full, bezel=True)
+            w2.glide_camera(page_keys, cam_full, cam_keys, 0.50, bezel=True)
+            w2.hold(page_keys, 1.50, cam_keys, bezel=False)
+            # Scroll gently to reveal local models without exposing Control Key.
+            for frac in (0.06, 0.12, 0.18, 0.24, 0.30):
+                page_keys.evaluate(
+                    """(f) => {
+                      const el = document.querySelector('[data-testid="api-keys-provider-scroll"]');
+                      if (el && el.scrollHeight > el.clientHeight) {
+                        el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * f);
+                      }
+                    }""",
+                    frac,
+                )
+                w2.hold(page_keys, 0.14, cam_keys, bezel=False)
+            w2.pad_to_duration(page_keys, part2_s, cam_keys, bezel=False)
+        _record_artifact(ctx, "scene_02_apikeys", "scene_02", w2, bezel=True)
     finally:
-        page_home.close()
         page_keys.close()
 
 
-def capture_scene_03(ctx: CaptureContext, _ctx2x: Any, ctx1x: Any) -> None:
-    """scene_03: Workspace opener pan + 4 live UI pillar clips for 5-pillar montage."""
-    total_s = ctx.durations_s["scene_03"]
-    pan_s = round(total_s * 0.14, 3)
-    pillar_s = round((total_s - pan_s) / 5.0, 3)
+def capture_scene_03(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
+    """scene_03: Workspace rail opener + 4 crisp Retina live UI pillar clips (exact durations)."""
     splash_sel = _boot_splash_selector(ctx.route_report)
 
-    specs: list[tuple[str, str, dict[str, Any] | None, list[str], float, bool, bool]] = [
+    specs: list[
+        tuple[str, str, dict[str, Any] | None, list[str], float, CameraState, bool, bool, bool]
+    ] = [
         (
             "scene_03_pan",
             "?view=chats",
             None,
-            ["home-view", "sidebar", "sidebar-rail"],
-            pan_s,
+            ["home-view", "home-conversation-column", "sidebar", "sidebar-rail"],
+            3.300,
+            CameraState(1.0, 0.5, 0.5),
             True,
+            False,
             False,
         ),
         (
@@ -1620,8 +1855,10 @@ def capture_scene_03(ctx: CaptureContext, _ctx2x: Any, ctx1x: Any) -> None:
             "?view=agentic-ide",
             _ide_columns_storage(ctx.seed_manifest),
             ["igentic-ide", "thread-columns"],
-            pillar_s,
+            5.300,
+            CameraState(1.0, 0.5, 0.5),
             False,
+            True,
             True,
         ),
         (
@@ -1629,55 +1866,110 @@ def capture_scene_03(ctx: CaptureContext, _ctx2x: Any, ctx1x: Any) -> None:
             "?view=memory",
             None,
             ["memory-vault-view"],
-            pillar_s,
+            4.500,
+            CameraState(1.0, 0.5, 0.5),
             False,
             False,
+            True,
         ),
         (
             "scene_03_p4_si",
             "?view=self-improvement",
             None,
             ["self-improvement-view", "si-scores"],
-            pillar_s,
+            4.400,
+            CameraState(1.0, 0.5, 0.5),
             False,
             False,
+            True,
         ),
         (
             "scene_03_p5_nodes",
             "?view=visualization",
             None,
             ["nodes-library", "nodes-type-row"],
-            pillar_s,
+            4.783,
+            CameraState(1.0, 0.5, 0.5),
             False,
             False,
+            True,
         ),
     ]
 
-    for clip_id, route, storage, testids, clip_dur, use_bezel, guard_ide in specs:
+    for (
+        clip_id,
+        route,
+        storage,
+        testids,
+        clip_dur,
+        cam_end,
+        use_bezel,
+        guard_ide,
+        collapse_sb,
+    ) in specs:
         out = ctx.out_dir / f"{clip_id}.mp4"
         page = _open_page(
-            ctx1x,
+            ctx2x,
             ctx.base_url,
             route,
             local_storage=storage,
             remove_storage_keys=_clear_tiling(),
             wait_testids=testids,
+            wait_texts=["Found the root cause"] if clip_id == "scene_03_pan" else None,
             guard_seeded_sessions=guard_ide,
+            collapse_sidebar=collapse_sb,
             splash_selector=splash_sel,
             settle_ms=1100,
         )
         try:
-            cam = CameraState(1.0, 0.5, 0.5)
+            if clip_id == "scene_03_pan":
+                from playwright.sync_api import Error as PlaywrightError
+                from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+                conv_col = page.locator('[data-testid="home-conversation-column"]').first
+                try:
+                    conv_col.get_by_text("Loading", exact=False).first.wait_for(
+                        state="hidden", timeout=10_000
+                    )
+                    conv_col.get_by_text("Found the root cause", exact=False).first.wait_for(
+                        state="visible", timeout=10_000
+                    )
+                except (PlaywrightTimeoutError, PlaywrightError) as exc:
+                    log.warning("scene_03_pan chat-history wait fallback: %s", exc)
+                page.wait_for_timeout(250)
+            elif clip_id == "scene_03_p3_memory":
+                first_row = page.locator('[data-testid="vault-row"]').first
+                if first_row.count() > 0:
+                    first_row.click(timeout=3000)
+                    page.wait_for_timeout(300)
+            elif clip_id == "scene_03_p1_ide":
+                wf = page.locator('[data-testid="thread-worked-for"]').first
+                if wf.count() > 0:
+                    wf.click(timeout=3000)
+                    page.wait_for_timeout(300)
+
+            cam_start = CameraState(1.0, 0.5, 0.5)
             with DeterministicClipWriter(out, fps=ctx.fps) as writer:
-                writer.hold(page, clip_dur, cam, bezel=use_bezel)
-                writer.pad_to_duration(page, clip_dur, cam, bezel=use_bezel)
+                if clip_id == "scene_03_pan":
+                    writer.hold(page, 0.90, cam_start, bezel=True)
+                    writer.move_pointer(page, (26.0, 110.0), 0.45, cam_start, bezel=True)
+                    writer.move_pointer(page, (26.0, 310.0), 0.95, cam_start, bezel=True)
+                    writer.hide_pointer()
+                    writer.pad_to_duration(page, clip_dur, cam_start, bezel=True)
+                elif cam_end.zoom > 1.01:
+                    writer.hold(page, 0.90, cam_start, bezel=True)
+                    writer.glide_camera(page, cam_start, cam_end, 0.55, bezel=use_bezel)
+                    writer.pad_to_duration(page, clip_dur, cam_end, bezel=use_bezel)
+                else:
+                    writer.hold(page, clip_dur, cam_end, bezel=use_bezel)
+                    writer.pad_to_duration(page, clip_dur, cam_end, bezel=use_bezel)
             _record_artifact(ctx, clip_id, "scene_03", writer, bezel=use_bezel)
         finally:
             page.close()
 
 
 def capture_scene_06(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
-    """scene_06: Diegetic anchor reset -> 1.85x composer typing -> click Agentic IDE."""
+    """scene_06: Nova lead composer -> 1.55x typing -> real loopback reply -> 1.00x -> IDE."""
     total_s = ctx.durations_s["scene_06"]
     out = ctx.out_dir / "scene_06_handoff.mp4"
     splash_sel = _boot_splash_selector(ctx.route_report)
@@ -1694,15 +1986,19 @@ def capture_scene_06(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
     )
     try:
         _wait_chats_hydrated(page)
+        # Stay on Nova lead chat (uses local-openai demo server — ZERO vendor names, REAL reply!)
         cam_full = CameraState(1.0, 0.5, 0.5)
         composer_sel = (
             '[data-testid="home-conversation-column"] textarea, '
             '[data-testid="voice-input"], '
             'textarea, [contenteditable="true"]'
         )
-        comp_xy = _element_center(page, composer_sel, (1040.0, 910.0))
-        cam_composer = CameraState(1.85, comp_xy[0] / CANVAS_W, comp_xy[1] / CANVAS_H)
-        cam_pull = CameraState(1.35, 0.45, 0.52)
+        comp_xy = _element_center(page, composer_sel, (1080.0, 960.0))
+        cam_composer = CameraState(
+            1.55,
+            max(0.54, min(0.62, comp_xy[0] / CANVAS_W)),
+            max(0.74, min(0.88, comp_xy[1] / CANVAS_H)),
+        )
 
         prompt_text = (
             "Fix the half-up VAT rounding bug in ledger/invoice.py, "
@@ -1710,12 +2006,12 @@ def capture_scene_06(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
         )
 
         with DeterministicClipWriter(out, fps=ctx.fps) as writer:
-            # 1. Diegetic 1.00x rounded bezel anchor (ChapterTag overlaps 0.0-2.2s).
-            writer.hold(page, 2.2, cam_full, bezel=True)
-            # 2. Smooth 500ms Retina zoom onto composer.
-            writer.glide_camera(page, cam_full, cam_composer, 0.50, bezel=True)
-            # 3. Synthetic pointer moves to composer, clicks with #3D8BFF ripple, types prompt.
-            writer.move_pointer(page, comp_xy, 0.55, cam_composer, bezel=False)
+            # 1. Diegetic 1.00x rounded bezel anchor (ChapterTag overlaps 0.0-1.8s).
+            writer.hold(page, 1.8, cam_full, bezel=True)
+            # 2. Smooth 450ms Retina zoom onto Nova composer.
+            writer.glide_camera(page, cam_full, cam_composer, 0.45, bezel=True)
+            # 3. Synthetic pointer clicks composer -> hides cleanly while prompt types out!
+            writer.move_pointer(page, comp_xy, 0.50, cam_composer, bezel=False)
 
             def _focus_composer() -> None:
                 loc = page.locator(composer_sel).first
@@ -1723,21 +2019,21 @@ def capture_scene_06(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
                     loc.click(timeout=3000)
 
             writer.click_ripple(page, comp_xy, cam_composer, bezel=False, on_click=_focus_composer)
-            writer.type_text(page, prompt_text, 4.2, cam_composer, bezel=False)
-            # Submit prompt to deterministic $0.00 loopback responder if active.
+            writer.type_text(page, prompt_text, 4.0, cam_composer, bezel=False, hide_pointer=True)
+            # Submit prompt to deterministic $0.00 loopback Nova responder.
             page.keyboard.press("Enter")
             writer.capture_live(page, 1.8, cam_composer, bezel=False, sample_fps=15)
-            # 4. Pull back to 1.35x showing lead response + sidebar handoff.
-            writer.glide_camera(page, cam_composer, cam_pull, 0.45, bezel=True)
-            writer.capture_live(page, 2.0, cam_pull, bezel=True, sample_fps=12)
-            # 5. Click Agentic IDE nav item in sidebar for single-take continuity.
-            ide_nav_sel = (
+            # 4. Pull cleanly back to FULL 1.00x context (ZERO sidebar slicing!) showing response.
+            writer.glide_camera(page, cam_composer, cam_full, 0.45, bezel=True)
+            writer.capture_live(page, 2.0, cam_full, bezel=True, sample_fps=12)
+            # 5. Click CLI Runner A · wt/vat-fix thread in sidebar for genuine single-take handoff!
+            thread_sel = (
+                '[data-testid="sidebar"] :text("CLI Runner A"), '
                 '[data-testid="sidebar"] button:has-text("Agentic"), '
-                '[data-testid="sidebar"] a:has-text("Agentic"), '
                 '[data-testid="sidebar-rail"] button'
             )
-            ide_xy = _element_center(page, ide_nav_sel, (140.0, 290.0))
-            writer.move_pointer(page, ide_xy, 0.65, cam_pull, bezel=True)
+            ide_xy = _element_center(page, thread_sel, (140.0, 290.0))
+            writer.move_pointer(page, ide_xy, 0.65, cam_full, bezel=True)
 
             def _goto_ide() -> None:
                 storage = _ide_columns_storage(ctx.seed_manifest)
@@ -1763,10 +2059,9 @@ def capture_scene_06(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
                     )
                 except Exception as exc:  # noqa: BLE001
                     log.debug("IDE transition wait fallback: %s", exc)
-                page.evaluate(POINTER_OVERLAY_JS)
 
-            writer.click_ripple(page, ide_xy, cam_pull, bezel=True, on_click=_goto_ide)
-            writer.glide_camera(page, cam_pull, cam_full, 0.45, bezel=True)
+            writer.click_ripple(page, ide_xy, cam_full, bezel=True, on_click=_goto_ide)
+            writer.park_pointer(page, cam_full, dx=220.0, dy=120.0, duration_s=0.30, bezel=True)
             writer.pad_to_duration(page, total_s, cam_full, bezel=True)
         _record_artifact(ctx, "scene_06_handoff", "scene_06", writer, bezel=True)
     finally:
@@ -1774,12 +2069,11 @@ def capture_scene_06(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
 
 
 def capture_scene_07(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
-    """scene_07: Multi-runner 3-column Agentic IDE + 3x time-ramp source + green 9 passed."""
-    total_s = ctx.durations_s["scene_07"]
-    part1_s = round(total_s * 0.58, 3)  # 1.00x overview -> 1.50x split-pane focus
-    part2_out_s = round(total_s * 0.31, 3)  # Displayed at 3x speed via FFmpeg setpts=PTS/3.0
-    part2_raw_s = round(part2_out_s * 3.0, 3)
-    part3_s = max(1.5, round(total_s - part1_s - part2_out_s, 3))
+    """scene_07: Multi-runner 3-column IDE + genuine live tool/diff 3x ramp + green 9 passed."""
+    part1_s = 10.720
+    part2_out_s = 5.730
+    part2_raw_s = round(part2_out_s * 3.0, 3)  # 17.190s raw -> 5.730s at 3x speed
+    part3_s = max(1.5, round(ctx.durations_s["scene_07"] - part1_s - part2_out_s, 3))
 
     page = _open_page(
         ctx2x,
@@ -1789,43 +2083,130 @@ def capture_scene_07(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
         remove_storage_keys=_clear_tiling(),
         wait_testids=["igentic-ide", "thread-columns"],
         guard_seeded_sessions=True,
+        collapse_sidebar=True,
         splash_selector=_boot_splash_selector(ctx.route_report),
         settle_ms=1400,
     )
     try:
         cam_full = CameraState(1.0, 0.5, 0.5)
-        cam_split = CameraState(1.50, 0.46, 0.52)
-        cam_green = CameraState(1.35, 0.38, 0.72)
+        # With sidebar collapsed, 1.00x frames all 3 columns, top bar, and composers unclipped!
+        cam_split = CameraState(1.0, 0.5, 0.5)
+        cam_green = CameraState(1.0, 0.5, 0.5)
 
-        # Part 1: 1.00x multi-column layout -> 1.50x pan onto left two runner columns
+        # Part 1 (10.720s): Unclipped 1.00x 3-column layout
         out1 = ctx.out_dir / "scene_07_part1_intro.mp4"
         with DeterministicClipWriter(out1, fps=ctx.fps) as w1:
-            w1.hold(page, part1_s * 0.44, cam_full, bezel=True)
-            w1.glide_camera(page, cam_full, cam_split, 0.45, bezel=True)
-            w1.hold(page, max(0.5, part1_s * 0.56 - 0.45), cam_split, bezel=True)
-            w1.pad_to_duration(page, part1_s, cam_split, bezel=True)
+            w1.hold(page, part1_s, cam_full, bezel=True)
+            w1.pad_to_duration(page, part1_s, cam_full, bezel=True)
         _record_artifact(ctx, "scene_07_part1_intro", "scene_07", w1, bezel=True)
 
-        # Part 2: Smooth real scroll through tool calls, diff & pytest output (3x raw duration)
+        # Part 2 (17.190s raw -> 5.730s at 3x): Unmistakable live DOM motion!
+        # Expand "Worked for" tool traces + inline file diffs, scroll smoothly through tool cards,
+        # inspect the real Review Changes git diff modal across changed files, and return to green.
         out2 = ctx.out_dir / "scene_07_part2_ramp_raw.mp4"
         with DeterministicClipWriter(out2, fps=ctx.fps) as w2:
-            steps = 24
-            step_dur = part2_raw_s / float(steps)
-            for idx in range(steps):
-                # Smoothly scroll active thread feed downward so tool cards & diff stream live.
+            # 1. Expand "Worked for" in Column 1 & Column 2 so full tool traces & diffs appear.
+            worked_btns = page.locator('[data-testid="thread-worked-for"]')
+            for col_idx in range(min(2, worked_btns.count())):
+                try:
+                    worked_btns.nth(col_idx).click(timeout=2000)
+                    page.wait_for_timeout(180)
+                    w2.hold(page, 0.45, cam_split, bezel=False)
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("Worked-for expand col %d fallback: %s", col_idx, exc)
+
+            # 2. Expand "Show all" edited-files card in Column 1 for inline green/red diff.
+            show_all = page.locator('[data-testid="igentic-ide"] button:has-text("Show all")').first
+            if show_all.count() > 0:
+                try:
+                    show_all.click(timeout=2000)
+                    page.wait_for_timeout(200)
+                    w2.hold(page, 0.55, cam_split, bezel=False)
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("Show-all expand fallback: %s", exc)
+
+            # 3. Smoothly scroll expanded Columns 1 & 2 from top to bottom (36 distinct frames!).
+            scroll_steps = 36
+            scroll_step_dur = 8.40 / float(scroll_steps)
+            for idx in range(scroll_steps):
+                frac = idx / float(max(1, scroll_steps - 1))
                 page.evaluate(
-                    """(frac) => {
+                    """(f) => {
                       const nodes = document.querySelectorAll('[data-testid="igentic-ide"] *');
                       const scrollers = Array.from(nodes).filter(
-                        el => el.scrollHeight > el.clientHeight + 80 && el.clientHeight > 220
+                        el => el.scrollHeight > el.clientHeight + 40 && el.clientHeight > 180
                       );
-                      for (const el of scrollers.slice(0, 2)) {
-                        el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * frac);
+                      for (const el of scrollers.slice(0, 3)) {
+                        el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * f);
                       }
                     }""",
-                    idx / float(max(1, steps - 1)),
+                    frac,
                 )
-                w2.hold(page, step_dur, cam_split, bezel=False)
+                w2.hold(page, scroll_step_dur, cam_split, bezel=False)
+
+            # 4. Open real git diff Review Changes modal on wt/vat-fix and scroll across
+            #    both invoice.py and test_invoice.py diffs (5.48s raw -> ~1.83s at 3x).
+            rev_btn = page.locator('[data-testid="thread-header-review-changes"]').first
+            if rev_btn.count() > 0:
+                from playwright.sync_api import Error as PlaywrightError
+                from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+                try:
+                    rev_btn.click(timeout=2500)
+                    page.locator('[data-testid="pane-changes-diffs"]').first.wait_for(
+                        state="visible", timeout=5_000
+                    )
+                    page.wait_for_timeout(350)
+
+                    def _scroll_review_modal(frac_val: float) -> None:
+                        page.evaluate(
+                            """(f) => {
+                              const pSel = '[data-testid="pane-changes-diffs"]';
+                              const pane = document.querySelector(pSel);
+                              if (pane && pane.scrollHeight > pane.clientHeight + 20) {
+                                pane.scrollTop = Math.round(
+                                  (pane.scrollHeight - pane.clientHeight) * f
+                                );
+                                return;
+                              }
+                              const q = '[role="dialog"] *, [data-testid="thread-changes"] *';
+                              const dlgs = document.querySelectorAll(q);
+                              const scrollers = Array.from(dlgs).filter(
+                                el => el.scrollHeight > el.clientHeight + 30
+                                  && el.clientHeight > 120
+                              );
+                              for (const el of scrollers.slice(0, 2)) {
+                                el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * f);
+                              }
+                            }""",
+                            frac_val,
+                        )
+
+                    for step_i in range(10):
+                        _scroll_review_modal(step_i / 9.0)
+                        w2.hold(page, 0.38, cam_full, bezel=False)
+
+                    # Jump back to top/second changed file and pan smoothly through both diffs.
+                    file_items = page.locator('[data-testid="pane-changes-list-item"]')
+                    if file_items.count() >= 2:
+                        file_items.nth(1).click(timeout=2000)
+                        page.wait_for_timeout(200)
+                    for step_j in range(4):
+                        _scroll_review_modal(max(0.0, 0.85 - step_j * 0.28))
+                        w2.hold(page, 0.42, cam_full, bezel=False)
+
+                    page.keyboard.press("Escape")
+                    page.wait_for_timeout(250)
+                except (PlaywrightTimeoutError, PlaywrightError) as exc:
+                    log.debug("Review changes panel fallback: %s", exc)
+
+            # 5. Collapse back to crisp final summary + green "All 9 passed in 0.14s"
+            for col_idx in range(min(2, worked_btns.count())):
+                try:
+                    worked_btns.nth(col_idx).click(timeout=2000)
+                    page.wait_for_timeout(120)
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("Worked-for collapse col %d fallback: %s", col_idx, exc)
             w2.pad_to_duration(page, part2_raw_s, cam_split, bezel=False)
         _record_artifact(
             ctx,
@@ -1834,13 +2215,12 @@ def capture_scene_07(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
             w2,
             bezel=False,
             speed_factor=3.0,
-            notes="Sped up 3x (setpts=PTS/3.0) with SpeedBadge in assemble_video.py",
+            notes="Sped up 3x (setpts=PTS/3.0) with genuine live tool/diff review motion",
         )
 
-        # Part 3: Return to 1x, 1.35x lock on green pytest 9 passed result.
+        # Part 3 (2.033s): Return to 1x, unclipped 1.00x lock on green pytest 9 passed result.
         out3 = ctx.out_dir / "scene_07_part3_green.mp4"
         with DeterministicClipWriter(out3, fps=ctx.fps) as w3:
-            w3.glide_camera(page, cam_split, cam_green, 0.40, bezel=False)
             w3.pad_to_duration(page, part3_s, cam_green, bezel=False)
         _record_artifact(ctx, "scene_07_part3_green", "scene_07", w3, bezel=False)
     finally:
@@ -1848,7 +2228,7 @@ def capture_scene_07(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
 
 
 def capture_scene_08(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
-    """scene_08: Multi-model Team Room canvas, handoff edge -> exchange -> Story tab."""
+    """scene_08: Multi-model Team Room (sidebar collapsed, AR/BU/RE, 4/90 min, edge -> Story)."""
     total_s = ctx.durations_s["scene_08"]
     out = ctx.out_dir / "scene_08_team_room.mp4"
     page = _open_page(
@@ -1858,46 +2238,44 @@ def capture_scene_08(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
         local_storage=_team_peers_storage(ctx.seed_manifest),
         remove_storage_keys=_clear_tiling(),
         wait_testids=["igentic-ide", "team-canvas", "team-story", "team-thread-issues"],
+        collapse_sidebar=True,
         splash_selector=_boot_splash_selector(ctx.route_report),
         settle_ms=1500,
     )
     try:
         cam_full = CameraState(1.0, 0.5, 0.5)
-        cam_canvas = CameraState(1.45, 0.40, 0.44)
-        cam_side = CameraState(1.50, 0.72, 0.50)
+        # With sidebar collapsed, 1.00x keeps heading, graph, and Story pane 100% unclipped.
+        cam_canvas = CameraState(1.0, 0.5, 0.5)
+        cam_side = CameraState(1.0, 0.5, 0.5)
 
         with DeterministicClipWriter(out, fps=ctx.fps) as writer:
-            # 1. Full Team Room layout (ring graph + streaming chat side panel).
-            writer.hold(page, total_s * 0.28, cam_full, bezel=True)
-            # 2. Push in 1.45x onto team-canvas header step bar & handoff lines.
-            writer.glide_camera(page, cam_full, cam_canvas, 0.45, bezel=True)
-            writer.hold(page, total_s * 0.24, cam_canvas, bezel=False)
-            # 3. Pointer clicks a handoff edge (force=True over ReactFlow SVG) -> team-exchange.
-            edge_xy = _element_center(page, '[data-testid^="team-edge-"]', (740.0, 500.0))
-            writer.move_pointer(page, edge_xy, 0.55, cam_canvas, bezel=False)
+            # 1. Full Team Room layout (Architect/Builder/Reviewer ring graph + Story side panel).
+            writer.hold(page, 9.45, cam_canvas, bezel=True)
+            # 2. Click handoff edge (force=True over ReactFlow SVG) -> immediately park pointer!
+            edge_xy = _element_center(page, '[data-testid^="team-edge-"]', (640.0, 500.0))
+            writer.move_pointer(page, edge_xy, 0.55, cam_canvas, bezel=True)
 
             def _click_edge() -> None:
                 edges = page.locator('[data-testid^="team-edge-"]')
                 if edges.count() > 0:
                     edges.first.click(force=True, timeout=3000)
 
-            writer.click_ripple(page, edge_xy, cam_canvas, bezel=False, on_click=_click_edge)
-            writer.glide_camera(page, cam_canvas, cam_side, 0.45, bezel=False)
-            writer.hold(page, total_s * 0.16, cam_side, bezel=False)
-            # 4. Click Story tab to display concise caught/resolved summary.
+            writer.click_ripple(page, edge_xy, cam_canvas, bezel=True, on_click=_click_edge)
+            writer.park_pointer(page, cam_canvas, dx=160.0, dy=100.0, duration_s=0.25, bezel=True)
+            writer.hold(page, 4.65, cam_side, bezel=True)
+            # 3. Click Story tab to display concise caught/resolved summary + staggered timestamps.
             story_sel = 'button:has-text("Story"), [role="tab"]:has-text("Story")'
             story_xy = _element_center(page, story_sel, (1480.0, 145.0))
-            writer.move_pointer(page, story_xy, 0.50, cam_side, bezel=False)
+            writer.move_pointer(page, story_xy, 0.50, cam_side, bezel=True)
 
             def _click_story() -> None:
                 btn = page.locator(story_sel).first
                 if btn.count() > 0:
                     btn.click(timeout=3000)
 
-            writer.click_ripple(page, story_xy, cam_side, bezel=False, on_click=_click_story)
-            writer.hold(page, total_s * 0.12, cam_side, bezel=False)
-            # 5. Pull out cleanly to 1.00x bezel for punchline.
-            writer.glide_camera(page, cam_side, cam_full, 0.40, bezel=True)
+            writer.click_ripple(page, story_xy, cam_side, bezel=True, on_click=_click_story)
+            writer.park_pointer(page, cam_side, dx=140.0, dy=95.0, duration_s=0.25, bezel=True)
+            writer.hold(page, 3.45, cam_side, bezel=True)
             writer.pad_to_duration(page, total_s, cam_full, bezel=True)
         _record_artifact(ctx, "scene_08_team_room", "scene_08", writer, bezel=True)
     finally:
@@ -1905,7 +2283,7 @@ def capture_scene_08(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
 
 
 def capture_scene_10(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
-    """scene_10: SQLite Memory Vault — scope filter, FTS5 'pytest', History, 60s Undo."""
+    """scene_10: Memory Vault — Work filter, FTS5, History, real 60s Undo, How it works."""
     total_s = ctx.durations_s["scene_10"]
     out = ctx.out_dir / "scene_10_memory.mp4"
     page = _open_page(
@@ -1918,39 +2296,69 @@ def capture_scene_10(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
         settle_ms=1100,
     )
     try:
+        # Select first memory row BEFORE Frame 1 so right inspector is populated immediately!
+        first_row = page.locator('[data-testid="vault-row"]').first
+        if first_row.count() > 0:
+            first_row.click(timeout=3000)
+            page.wait_for_timeout(350)
+
         cam_full = CameraState(1.0, 0.5, 0.5)
-        cam_top = CameraState(1.35, 0.54, 0.34)
-        cam_hist = CameraState(1.50, 0.44, 0.48)
-        cam_undo = CameraState(1.45, 0.52, 0.72)
+        cam_search = CameraState(1.06, 0.50, 0.52)
+        cam_hist = CameraState(1.06, 0.50, 0.52)
+        cam_undo = CameraState(1.06, 0.50, 0.52)
 
         with DeterministicClipWriter(out, fps=ctx.fps) as writer:
-            # 1. Diegetic 1.00x bezel reset (ChapterTag 0.0-2.2s).
-            writer.hold(page, 2.2, cam_full, bezel=True)
-            # 2. Push in 1.35x -> type "pytest" in FTS5 search.
-            writer.glide_camera(page, cam_full, cam_top, 0.45, bezel=True)
-            search_xy = _element_center(page, '[data-testid="vault-search"]', (960.0, 175.0))
-            writer.move_pointer(page, search_xy, 0.50, cam_top, bezel=False)
+            # 1. Diegetic 1.00x bezel reset with populated inspector (1.8s).
+            writer.hold(page, 1.8, cam_full, bezel=True)
+            # 2. Push gently (1.06x) -> click Work scope -> type "pytest" in FTS5 search.
+            writer.glide_camera(page, cam_full, cam_search, 0.45, bezel=True)
+            work_btn = page.locator('[data-testid="vault-space-work"]').first
+            if work_btn.count() > 0:
+                w_xy = _element_center(page, '[data-testid="vault-space-work"]', (720.0, 125.0))
+                writer.move_pointer(page, w_xy, 0.40, cam_search, bezel=True)
+                writer.click_ripple(
+                    page,
+                    w_xy,
+                    cam_search,
+                    bezel=True,
+                    on_click=lambda: work_btn.click(timeout=3000),
+                )
+                page.wait_for_timeout(250)
 
-            def _focus_search() -> None:
-                page.locator('[data-testid="vault-search"]').first.click(timeout=3000)
-
-            writer.click_ripple(page, search_xy, cam_top, bezel=False, on_click=_focus_search)
+            search_xy = _element_center(page, '[data-testid="vault-search"]', (1220.0, 125.0))
+            writer.move_pointer(page, search_xy, 0.45, cam_search, bezel=True)
+            writer.click_ripple(
+                page,
+                search_xy,
+                cam_search,
+                bezel=True,
+                on_click=lambda: page.locator('[data-testid="vault-search"]').first.click(
+                    timeout=3000
+                ),
+            )
             writer.type_text(
                 page,
                 "pytest",
-                1.0,
-                cam_top,
-                bezel=False,
+                0.95,
+                cam_search,
+                bezel=True,
                 commit_fn=lambda s: page.locator('[data-testid="vault-search"]').first.fill(s),
+                hide_pointer=True,
             )
-            page.wait_for_timeout(350)
-            writer.hold(page, 2.2, cam_top, bezel=False)
-            # Clear search cleanly before inspecting bi-temporal history.
+            page.wait_for_timeout(300)
+            # Select first matching row so right inspector stays populated (never Pick a memory).
+            res_row = page.locator('[data-testid="vault-row"]').first
+            if res_row.count() > 0:
+                res_row.click(timeout=3000)
+                page.wait_for_timeout(250)
+            writer.hold(page, 2.4, cam_search, bezel=True)
             page.locator('[data-testid="vault-search"]').first.fill("")
+            all_space = page.locator('[data-testid="vault-space-all"]').first
+            if all_space.count() > 0:
+                all_space.click(timeout=2000)
             page.wait_for_timeout(300)
 
-            # 3. Click 'Earlier & ended' (verified in route-report.json) to show superseded records.
-            writer.glide_camera(page, cam_top, cam_hist, 0.45, bezel=False)
+            # 3. Click 'Earlier & ended' AND select a superseded row to show real version history!
             hist_btn = page.get_by_role(
                 "button", name=re.compile(r"Earlier\s*&\s*ended|History", re.I)
             ).first
@@ -1958,48 +2366,102 @@ def capture_scene_10(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
             hist_xy = (
                 (hist_box["x"] + hist_box["width"] * 0.5, hist_box["y"] + hist_box["height"] * 0.5)
                 if hist_box
-                else (350.0, 390.0)
+                else (380.0, 310.0)
             )
-            writer.move_pointer(page, hist_xy, 0.50, cam_hist, bezel=False)
+            writer.move_pointer(page, hist_xy, 0.45, cam_hist, bezel=True)
+            writer.click_ripple(
+                page,
+                hist_xy,
+                cam_hist,
+                bezel=True,
+                on_click=lambda: hist_btn.click(timeout=3000) if hist_btn.count() > 0 else None,
+            )
+            page.wait_for_timeout(350)
+            sup_row = page.locator('[data-testid="vault-row"]').first
+            if sup_row.count() > 0:
+                sup_row.click(timeout=3000)
+                page.wait_for_timeout(300)
+            writer.park_pointer(page, cam_hist, dx=160.0, dy=95.0, duration_s=0.25, bezel=True)
+            writer.hold(page, 4.1, cam_hist, bezel=True)
 
-            def _open_history() -> None:
-                if hist_btn.count() > 0:
-                    hist_btn.click(timeout=3000)
-
-            writer.click_ripple(page, hist_xy, cam_hist, bezel=False, on_click=_open_history)
-            page.wait_for_timeout(400)
-            writer.hold(page, 3.6, cam_hist, bezel=False)
-
-            # 4. Return to All/Current & demonstrate 60-second Undo banner cleanly.
+            # 4. Return to All memories -> select temp note -> Forget -> Confirm -> 60s Undo!
+            writer.glide_camera(page, cam_hist, cam_full, 0.40, bezel=True)
             all_btn = page.get_by_role(
                 "button", name=re.compile(r"^(All|Current|Everything)", re.I)
             ).first
             if all_btn.count() > 0:
                 all_btn.click(timeout=3000)
-                page.wait_for_timeout(400)
-            writer.glide_camera(page, cam_hist, cam_undo, 0.45, bezel=False)
+                page.wait_for_timeout(350)
+            temp_row = page.locator('[data-testid="vault-row"]:has-text("Temporary note")').first
+            if temp_row.count() == 0:
+                temp_row = page.locator('[data-testid="vault-row"]').last
+            if temp_row.count() > 0:
+                temp_row.scroll_into_view_if_needed()
+                temp_row.click(timeout=3000)
+                page.wait_for_timeout(300)
+
             forget_btn = page.locator(
-                'button[aria-label*="Forget" i], '
-                'button:has-text("Forget"), '
-                'button[title*="Forget" i]'
-            ).last
+                '[data-testid="vault-inspector"] button:has-text("Forget")'
+            ).first
             if forget_btn.count() > 0:
                 f_box = forget_btn.bounding_box(timeout=2000)
                 f_xy = (
                     (f_box["x"] + f_box["width"] * 0.5, f_box["y"] + f_box["height"] * 0.5)
                     if f_box
-                    else (1520.0, 760.0)
+                    else (1460.0, 720.0)
                 )
-                writer.move_pointer(page, f_xy, 0.50, cam_undo, bezel=False)
+                writer.move_pointer(page, f_xy, 0.45, cam_full, bezel=True)
                 writer.click_ripple(
                     page,
                     f_xy,
-                    cam_undo,
-                    bezel=False,
+                    cam_full,
+                    bezel=True,
                     on_click=lambda: forget_btn.click(timeout=3000),
                 )
-                page.wait_for_timeout(400)
-            writer.pad_to_duration(page, total_s, cam_undo, bezel=False)
+                page.wait_for_timeout(300)
+                confirm_btn = page.locator(
+                    '[data-testid="memory-confirm-dialog"] button:has-text("Forget")'
+                ).last
+                if confirm_btn.count() > 0:
+                    c_box = confirm_btn.bounding_box(timeout=2000)
+                    c_xy = (
+                        (c_box["x"] + c_box["width"] * 0.5, c_box["y"] + c_box["height"] * 0.5)
+                        if c_box
+                        else (1120.0, 360.0)
+                    )
+                    writer.move_pointer(page, c_xy, 0.35, cam_full, bezel=True)
+                    writer.click_ripple(
+                        page,
+                        c_xy,
+                        cam_full,
+                        bezel=True,
+                        on_click=lambda: confirm_btn.click(timeout=3000),
+                    )
+                    page.wait_for_timeout(450)
+                writer.hide_pointer()
+                writer.glide_camera(page, cam_full, cam_undo, 0.40, bezel=True)
+                writer.hold(page, 2.85, cam_undo, bezel=True)
+                writer.glide_camera(page, cam_undo, cam_full, 0.40, bezel=True)
+
+            # 5. Finish on "How it works" tab (role="tab", data-testid="vault-mode-how")!
+            how_btn = page.locator('[data-testid="vault-mode-how"]').first
+            if how_btn.count() > 0:
+                h_box = how_btn.bounding_box(timeout=2000)
+                h_xy = (
+                    (h_box["x"] + h_box["width"] * 0.5, h_box["y"] + h_box["height"] * 0.5)
+                    if h_box
+                    else (680.0, 125.0)
+                )
+                writer.move_pointer(page, h_xy, 0.40, cam_full, bezel=True)
+                writer.click_ripple(
+                    page,
+                    h_xy,
+                    cam_full,
+                    bezel=True,
+                    on_click=lambda: how_btn.click(timeout=3000),
+                )
+                writer.park_pointer(page, cam_full, dx=160.0, dy=95.0, duration_s=0.25, bezel=True)
+            writer.pad_to_duration(page, total_s, cam_full, bezel=True)
 
             # Restore forgotten entry immediately after capture so DB stays idempotent.
             undo_btn = page.locator('[data-testid="vault-undo"]').first
@@ -2015,14 +2477,12 @@ def capture_scene_10(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
 
 
 def capture_scene_13(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
-    """scene_13: Self-Improvement (?view=self-improvement) + Built For You (?view=self-build)."""
-    total_s = ctx.durations_s["scene_13"]
-    # Add 0.24s overlap headroom for the 240ms cross-cut in assemble_video.py.
-    si_s = round(total_s * 0.54 + 0.12, 3)
-    build_s = round(total_s * 0.46 + 0.12, 3)
+    """scene_13: Self-Improvement (10.800s) + Built For You (9.200s) — exact 0ms hard cut."""
+    si_s = 10.800
+    build_s = 9.200
     splash_sel = _boot_splash_selector(ctx.route_report)
 
-    # Part A: ?view=self-improvement
+    # Part A: ?view=self-improvement (10.800s) — positive multi-day +11.1 pts curve & proof sheet
     out_si = ctx.out_dir / "scene_13_si.mp4"
     page_si = _open_page(
         ctx2x,
@@ -2036,16 +2496,21 @@ def capture_scene_13(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
             "si-stop",
             "si-change-row",
         ],
+        collapse_sidebar=True,
         splash_selector=splash_sel,
         settle_ms=1200,
     )
     try:
         cam_full = CameraState(1.0, 0.5, 0.5)
-        cam_curve = CameraState(1.35, 0.54, 0.44)
-        cam_proof = CameraState(1.0, 0.5, 0.5)
+        # Safe 1.18x past 56px collapsed rail: heading, +11.1 pts headline, and multi-day chart.
+        cam_curve = CameraState(1.18, 0.52, 0.45)
         with DeterministicClipWriter(out_si, fps=ctx.fps) as w_si:
             w_si.hold(page_si, 2.0, cam_full, bezel=True)
             w_si.glide_camera(page_si, cam_full, cam_curve, 0.45, bezel=True)
+            w_si.hold(page_si, 1.8, cam_curve, bezel=False)
+            # Pull back to 1.00x framing BEFORE opening the right-hand proof drawer so every
+            # line of metrics copy + Take back / Lock controls opens unclipped from frame 0.
+            w_si.glide_camera(page_si, cam_curve, cam_full, 0.45, bezel=True)
             # Click verified [data-testid="si-change-row"] to open si-change-proof + undo/lock.
             change_row = page_si.locator('[data-testid="si-change-row"]').first
             if change_row.count() > 0:
@@ -2057,24 +2522,24 @@ def capture_scene_13(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
                     if box
                     else (880.0, 560.0)
                 )
-                w_si.move_pointer(page_si, xy, 0.50, cam_curve, bezel=False)
+                w_si.move_pointer(page_si, xy, 0.45, cam_full, bezel=True)
                 w_si.click_ripple(
                     page_si,
                     xy,
-                    cam_curve,
-                    bezel=False,
+                    cam_full,
+                    bezel=True,
                     on_click=lambda: change_row.click(timeout=3000),
                 )
+                w_si.park_pointer(
+                    page_si, cam_full, dx=160.0, dy=95.0, duration_s=0.25, bezel=True
+                )
                 page_si.wait_for_timeout(250)
-                # Pull cleanly to full 1.00x framing so the entire right-hand proof drawer
-                # (all metrics copy + Take back / Lock controls) fits with comfortable right margin.
-                w_si.glide_camera(page_si, cam_curve, cam_proof, 0.45, bezel=True)
-            w_si.pad_to_duration(page_si, si_s, cam_proof, bezel=True)
+            w_si.pad_to_duration(page_si, si_s, cam_full, bezel=True)
         _record_artifact(ctx, "scene_13_si", "scene_13", w_si, bezel=True)
     finally:
         page_si.close()
 
-    # Part B: ?view=self-build (Built for you)
+    # Part B: ?view=self-build (9.200s) — unclipped Built for you (Skill/Routine/Memory/Noticed)
     out_build = ctx.out_dir / "scene_13_build.mp4"
     page_b = _open_page(
         ctx2x,
@@ -2082,17 +2547,26 @@ def capture_scene_13(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
         "?view=self-build",
         remove_storage_keys=_clear_tiling(),
         wait_testids=["self-build-view"],
+        wait_texts=["Built for you", "Weekly invoice reconciliation summary"],
+        collapse_sidebar=True,
         splash_selector=splash_sel,
         settle_ms=1100,
     )
     try:
-        cam_focus = CameraState(1.35, 0.54, 0.42)
+        cam_full = CameraState(1.0, 0.5, 0.5)
+        # Safe 1.15x past 56px collapsed rail: centered Built for you, cards, Noticed & Undo.
+        cam_focus = CameraState(1.15, 0.52, 0.46)
         with DeterministicClipWriter(out_build, fps=ctx.fps) as w_b:
-            w_b.hold(page_b, build_s * 0.5, cam_focus, bezel=False)
+            w_b.hold(page_b, 2.2, cam_full, bezel=True)
+            w_b.glide_camera(page_b, cam_full, cam_focus, 0.45, bezel=True)
+            w_b.hold(page_b, 2.4, cam_focus, bezel=False)
             undo_xy = _element_center(page_b, 'button:has-text("Undo")', (1340.0, 420.0))
-            w_b.move_pointer(page_b, undo_xy, 0.65, cam_focus, bezel=False)
-            w_b.pad_to_duration(page_b, build_s, cam_focus, bezel=False)
-        _record_artifact(ctx, "scene_13_build", "scene_13", w_b, bezel=False)
+            w_b.move_pointer(page_b, undo_xy, 0.55, cam_focus, bezel=False)
+            w_b.hold(page_b, 0.90, cam_focus, bezel=False)
+            w_b.park_pointer(page_b, cam_focus, dx=140.0, dy=90.0, duration_s=0.25, bezel=False)
+            w_b.glide_camera(page_b, cam_focus, cam_full, 0.45, bezel=True)
+            w_b.pad_to_duration(page_b, build_s, cam_full, bezel=True)
+        _record_artifact(ctx, "scene_13_build", "scene_13", w_b, bezel=True)
     finally:
         page_b.close()
 
@@ -2111,7 +2585,7 @@ def _return_to_nodes_library(page: Any, base_url: str, splash_sel: str) -> None:
 
 
 def capture_scene_14(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
-    """scene_14: Diegetic anchor reset -> hover sweep across all 6 live Node kinds."""
+    """scene_14: Symmetrical 4x2 8-card Nodes library + 6 type chips + diegetic Code view."""
     total_s = ctx.durations_s["scene_14"]
     out = ctx.out_dir / "scene_14_nodes_library.mp4"
     page = _open_page(
@@ -2125,34 +2599,87 @@ def capture_scene_14(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
     )
     try:
         cam_full = CameraState(1.0, 0.5, 0.5)
-        cam_grid = CameraState(1.35, 0.55, 0.46)
-        cam_sandbox = CameraState(1.45, 0.55, 0.34)
+        # Safe 1.16x cropping sidebar cleanly off-left while keeping Nodes heading, all 6 type
+        # chips (Docs..Clips), + New, and top row cards 100% unclipped with >=40px margin!
+        cam_grid = CameraState(1.16, 0.57, 0.44)
         node_kinds = ("docs", "slides", "sheets", "data", "whiteboard", "motion")
 
         with DeterministicClipWriter(out, fps=ctx.fps) as writer:
-            # 1. Diegetic 1.00x bezel reset (ChapterTag 0.0-2.2s).
-            writer.hold(page, 2.2, cam_full, bezel=True)
+            # 1. Diegetic 1.00x bezel reset showing symmetrical 4x2 8-card library (2.8s).
+            writer.hold(page, 2.8, cam_full, bezel=True)
             writer.glide_camera(page, cam_full, cam_grid, 0.45, bezel=True)
             # 2. Smooth pointer sweep across all 6 live node type chips.
             for idx, kind in enumerate(node_kinds):
                 sel = f'[data-testid="nodes-type-{kind}"]'
                 fallback_xy = (480.0 + idx * 175.0, 220.0)
                 xy = _element_center(page, sel, fallback_xy)
-                writer.move_pointer(page, xy, 0.55, cam_grid, bezel=False)
-                writer.hold(page, 0.65, cam_grid, bezel=False)
-            # 3. Push cleanly onto sandboxed offline HTML framing.
-            writer.glide_camera(page, cam_grid, cam_sandbox, 0.45, bezel=False)
-            writer.pad_to_duration(page, total_s, cam_sandbox, bezel=False)
+                writer.move_pointer(page, xy, 0.45, cam_grid, bezel=False)
+                writer.hold(page, 0.45, cam_grid, bezel=False)
+            writer.hide_pointer()
+            writer.glide_camera(page, cam_grid, cam_full, 0.45, bezel=True)
+            writer.hold(page, 1.6, cam_full, bezel=True)
+
+            # 3. Open Release 6.0 engineering notes -> reveal real offline Code view via TitlePill!
+            doc_card = page.get_by_text("Release 6.0 engineering notes", exact=False).first
+            if doc_card.count() > 0:
+                d_box = doc_card.bounding_box(timeout=2000)
+                if d_box:
+                    d_xy = (d_box["x"] + d_box["width"] * 0.5, d_box["y"] + d_box["height"] * 0.4)
+                    writer.move_pointer(page, d_xy, 0.50, cam_full, bezel=True)
+                    writer.click_ripple(
+                        page,
+                        d_xy,
+                        cam_full,
+                        bezel=True,
+                        on_click=lambda: _open_node_card(page, "Release 6.0 engineering notes"),
+                    )
+                    writer.park_pointer(
+                        page, cam_full, dx=160.0, dy=95.0, duration_s=0.25, bezel=True
+                    )
+                    more_btn = page.locator('[data-testid="visualization-more"]').first
+                    if more_btn.count() > 0:
+                        m_xy = _element_center(
+                            page, '[data-testid="visualization-more"]', (960.0, 56.0)
+                        )
+                        writer.move_pointer(page, m_xy, 0.40, cam_full, bezel=True)
+                        writer.click_ripple(
+                            page,
+                            m_xy,
+                            cam_full,
+                            bezel=True,
+                            on_click=lambda: more_btn.click(timeout=2500),
+                        )
+                        page.wait_for_timeout(250)
+                        code_item = page.locator('button:has-text("Code")').first
+                        if code_item.count() > 0:
+                            c_box = code_item.bounding_box(timeout=2000)
+                            if c_box:
+                                c_xy = (
+                                    c_box["x"] + c_box["width"] * 0.5,
+                                    c_box["y"] + c_box["height"] * 0.5,
+                                )
+                                writer.move_pointer(page, c_xy, 0.35, cam_full, bezel=True)
+                                writer.click_ripple(
+                                    page,
+                                    c_xy,
+                                    cam_full,
+                                    bezel=True,
+                                    on_click=lambda: code_item.click(timeout=2500),
+                                )
+                                writer.park_pointer(
+                                    page, cam_full, dx=180.0, dy=110.0, duration_s=0.25, bezel=True
+                                )
+            writer.pad_to_duration(page, total_s, cam_full, bezel=True)
         _record_artifact(ctx, "scene_14_nodes_library", "scene_14", writer, bezel=True)
     finally:
         page.close()
 
 
 def capture_scene_15(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
-    """scene_15: Native editing — Docs (TipTap) -> Slides (+ Presenter P) -> Sheets (4 -> 10)."""
+    """scene_15: Docs (unclipped) -> Slides (Slide 2 + Presenter) -> Sheets (4->10 at 1.65x)."""
     total_s = ctx.durations_s["scene_15"]
-    docs_s = round(total_s * 0.25, 3)
-    slides_s = round(total_s * 0.25, 3)
+    docs_s = 5.200
+    slides_s = 5.500
     out = ctx.out_dir / "scene_15_nodes_edit.mp4"
     splash_sel = _boot_splash_selector(ctx.route_report)
 
@@ -2162,24 +2689,33 @@ def capture_scene_15(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
         "?view=visualization",
         remove_storage_keys=_clear_tiling(),
         wait_testids=["nodes-library", "nodes-type-row"],
+        collapse_sidebar=True,
         splash_selector=splash_sel,
         settle_ms=1100,
     )
     try:
-        cam_docs = CameraState(1.35, 0.54, 0.46)
-        cam_slides = CameraState(1.0, 0.5, 0.5)
-        cam_sheets = CameraState(1.0, 0.5, 0.5)
+        cam_full = CameraState(1.0, 0.5, 0.5)
+        # Safe 1.20x past 56px collapsed rail keeping heading & body text unclipped!
+        cam_docs = CameraState(1.20, 0.52, 0.42)
 
         with DeterministicClipWriter(out, fps=ctx.fps) as writer:
-            # 1. Docs native TipTap editor (4.5s)
+            # 1. Docs native TipTap editor (5.2s)
             if _open_node_card(page, "Release 6.0 engineering notes"):
+                from playwright.sync_api import Error as PlaywrightError
+                from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+                _wait_node_chrome_settled(page, label="scene_15_docs")
                 edit_btn = page.locator('[data-testid="visualization-edit"]').first
                 if page.locator('[data-testid="docs-bold"]').count() == 0 and edit_btn.count() > 0:
                     edit_btn.click(timeout=3000)
-                    page.wait_for_timeout(800)
-                page.evaluate(POINTER_OVERLAY_JS)
-                # Target the first body paragraph ("Alpha costs...") rather than the center of
-                # .ProseMirror (which lands on the bar chart), then press End so typed text appends.
+                    _wait_node_chrome_settled(page, label="scene_15_docs_edit")
+                try:
+                    page.locator(".ProseMirror").filter(has_text="ROUND_HALF_UP").first.wait_for(
+                        state="visible", timeout=10_000
+                    )
+                except (PlaywrightTimeoutError, PlaywrightError) as exc:
+                    log.warning("scene_15_docs ProseMirror wait fallback: %s", exc)
+                page.wait_for_timeout(250)
                 doc_target = page.locator(".ProseMirror p:not([data-doc-summary])").first
                 if doc_target.count() == 0:
                     doc_target = page.locator(
@@ -2188,19 +2724,36 @@ def capture_scene_15(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
                 doc_box = doc_target.bounding_box(timeout=3000) if doc_target.count() > 0 else None
                 doc_xy = (
                     (
-                        doc_box["x"] + min(doc_box["width"] - 12.0, doc_box["width"] * 0.85),
-                        doc_box["y"] + doc_box["height"] * 0.5,
+                        doc_box["x"] + max(8.0, doc_box["width"] - 8.0),
+                        doc_box["y"] + max(8.0, doc_box["height"] - 8.0),
                     )
                     if doc_box
                     else (1180.0, 358.0)
                 )
-                writer.hold(page, 1.0, cam_docs, bezel=False)
-                writer.move_pointer(page, doc_xy, 0.50, cam_docs, bezel=False)
+                writer.hold(page, 0.85, cam_full, bezel=True)
+                writer.glide_camera(page, cam_full, cam_docs, 0.45, bezel=True)
+                writer.move_pointer(page, doc_xy, 0.45, cam_docs, bezel=False)
 
                 def _focus_doc_end() -> None:
                     page.mouse.click(doc_xy[0], doc_xy[1])
                     page.wait_for_timeout(80)
-                    page.keyboard.press("End")
+                    page.evaluate(
+                        """() => {
+                          const p = document.querySelector('.ProseMirror p:not([data-doc-summary])')
+                            || document.querySelector('.ProseMirror p[data-doc-summary]')
+                            || document.querySelector('.ProseMirror');
+                          if (!p) return;
+                          const range = document.createRange();
+                          range.selectNodeContents(p);
+                          range.collapse(false);
+                          const sel = window.getSelection();
+                          if (sel) {
+                            sel.removeAllRanges();
+                            sel.addRange(range);
+                          }
+                        }"""
+                    )
+                    page.wait_for_timeout(50)
 
                 writer.click_ripple(
                     page,
@@ -2209,7 +2762,9 @@ def capture_scene_15(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
                     bezel=False,
                     on_click=_focus_doc_end,
                 )
-                writer.type_text(page, " — verified offline", 1.2, cam_docs, bezel=False)
+                writer.type_text(
+                    page, " — verified offline", 1.40, cam_docs, bezel=False, hide_pointer=True
+                )
                 writer.pad_to_duration(page, docs_s, cam_docs, bezel=False)
                 # Undo the demo text edit immediately so Docs stays clean across re-runs.
                 try:
@@ -2218,28 +2773,92 @@ def capture_scene_15(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
                 except Exception as exc:  # noqa: BLE001
                     log.debug("Docs undo skipped: %s", exc)
 
-            # 2. Slides 16:9 deck + brief 'P' Presenter mode flash (4.5s)
+            # 2. Slides 16:9 deck -> click Slide 2 (KPI stats) -> Slide 3 (bar chart) (5.5s)
             _return_to_nodes_library(page, ctx.base_url, splash_sel)
             if _open_node_card(page, "Q4 architecture & roadmap"):
-                writer.hold(page, slides_s * 0.48, cam_slides, bezel=True)
-                page.keyboard.press("p")
-                page.wait_for_timeout(450)
-                page.evaluate(POINTER_OVERLAY_JS)
-                writer.hold(page, slides_s * 0.36, cam_slides, bezel=False)
-                page.keyboard.press("Escape")
-                page.wait_for_timeout(300)
-                page.evaluate(POINTER_OVERLAY_JS)
-                writer.pad_to_duration(page, docs_s + slides_s, cam_slides, bezel=True)
+                try:
+                    page.locator('[data-testid="slides-editor"]').first.wait_for(
+                        state="visible", timeout=10_000
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("Slides editor wait fallback: %s", exc)
+                page.wait_for_timeout(400)
+                writer.hide_pointer()
+                writer.hold(page, 1.25, cam_full, bezel=True)
 
-            # 3. Sheets LAUNCH_BUDGET live edit: Launch-day ads qty 4 -> 10 (9.0s)
+                # Click Slide 2 thumbnail in left strip (Three numbers behind Dodaios 6.0)
+                s2_loc = page.locator('[data-testid="slides-thumb-1"]').first
+                s2_xy = _element_center(page, '[data-testid="slides-thumb-1"]', (165.0, 278.0))
+                writer.move_pointer(page, s2_xy, 0.45, cam_full, bezel=True)
+
+                def _click_s2() -> None:
+                    if s2_loc.count() > 0:
+                        s2_loc.click(timeout=3000)
+                    else:
+                        page.mouse.click(s2_xy[0], s2_xy[1])
+
+                writer.click_ripple(
+                    page,
+                    s2_xy,
+                    cam_full,
+                    bezel=True,
+                    on_click=_click_s2,
+                )
+                writer.park_pointer(page, cam_full, dx=160.0, dy=60.0, duration_s=0.25, bezel=True)
+                page.wait_for_timeout(250)
+                writer.hold(page, 1.35, cam_full, bezel=True)
+
+                # Click Slide 3 thumbnail (Verified runs climbed every week bar chart)
+                s3_loc = page.locator('[data-testid="slides-thumb-2"]').first
+                s3_xy = _element_center(page, '[data-testid="slides-thumb-2"]', (165.0, 412.0))
+                writer.move_pointer(page, s3_xy, 0.45, cam_full, bezel=True)
+
+                def _click_s3() -> None:
+                    if s3_loc.count() > 0:
+                        s3_loc.click(timeout=3000)
+                    else:
+                        page.mouse.click(s3_xy[0], s3_xy[1])
+
+                writer.click_ripple(
+                    page,
+                    s3_xy,
+                    cam_full,
+                    bezel=True,
+                    on_click=_click_s3,
+                )
+                writer.park_pointer(page, cam_full, dx=160.0, dy=60.0, duration_s=0.25, bezel=True)
+                page.wait_for_timeout(250)
+                writer.pad_to_duration(page, docs_s + slides_s, cam_full, bezel=True)
+
+            # 3. Sheets LAUNCH_BUDGET live edit: unclipped Item/Qty/Price/Amount + toolbar + chart!
             _return_to_nodes_library(page, ctx.base_url, splash_sel)
             if _open_node_card(page, "Launch budget"):
+                from playwright.sync_api import Error as PlaywrightError
+                from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+                _wait_node_chrome_settled(page, label="scene_15_sheets")
                 edit_btn = page.locator('[data-testid="visualization-edit"]').first
                 if page.locator('[data-testid="sheet-grid"]').count() == 0 and edit_btn.count() > 0:
                     edit_btn.click(timeout=3000)
-                    page.wait_for_timeout(900)
-                page.evaluate(POINTER_OVERLAY_JS)
-                writer.hold(page, 1.8, cam_sheets, bezel=True)
+                    _wait_node_chrome_settled(page, label="scene_15_sheets_edit")
+                try:
+                    page.locator('[data-testid="sheet-grid"]').first.wait_for(
+                        state="visible", timeout=10_000
+                    )
+                    page.locator("td[data-cell]").filter(has_text="Landing page").first.wait_for(
+                        state="visible", timeout=10_000
+                    )
+                    page.locator('td[data-cell][data-row="4"][data-col="1"]').first.wait_for(
+                        state="visible", timeout=10_000
+                    )
+                except (PlaywrightTimeoutError, PlaywrightError) as exc:
+                    log.warning("scene_15_sheets grid wait fallback: %s", exc)
+                page.wait_for_timeout(300)
+                writer.hide_pointer()
+                # Full 1.00x with collapsed sidebar keeps bottom toolbar, grid, and bar chart clean!
+                cam_sheets = CameraState(1.0, 0.5, 0.5)
+
+                writer.hold(page, 1.80, cam_sheets, bezel=True)
 
                 cell_sel = 'td[data-cell][data-row="4"][data-col="1"]'
                 cell_xy = _element_center(page, cell_sel, (1640.0, 320.0))
@@ -2256,13 +2875,14 @@ def capture_scene_15(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
                 writer.click_ripple(
                     page, cell_xy, cam_sheets, bezel=True, on_click=_edit_launch_ads
                 )
-                # Replace 4 -> 10 and press Enter so column formulas & bar chart recalculate live!
+                # Replace 4 -> 10 (pointer hidden!) and press Enter so formulas & bar chart rise!
                 page.keyboard.press("Control+A")
-                writer.type_text(page, "10", 0.55, cam_sheets, bezel=True)
+                writer.type_text(page, "10", 0.65, cam_sheets, bezel=True, hide_pointer=True)
                 page.keyboard.press("Enter")
-                page.wait_for_timeout(350)
-                writer.capture_live(page, 1.2, cam_sheets, bezel=True, sample_fps=20)
-                writer.pad_to_duration(page, total_s, cam_sheets, bezel=True)
+                page.wait_for_timeout(300)
+                writer.capture_live(page, 1.60, cam_sheets, bezel=True, sample_fps=25)
+                writer.hold(page, 2.65, cam_sheets, bezel=True)
+                writer.pad_to_duration(page, total_s, cam_full, bezel=True)
 
                 # Restore original qty=4 after capture for idempotent re-runs.
                 try:
@@ -2281,11 +2901,10 @@ def capture_scene_15(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
 
 
 def capture_scene_16(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
-    """scene_16: Analytics KPIs -> Excalidraw Whiteboard -> Clips timeline playhead."""
+    """scene_16: Analytics (hover) -> Whiteboard (virtual-clock LiveBuild) -> Clips (1.00x)."""
     total_s = ctx.durations_s["scene_16"]
-    data_s = round(total_s * 0.31, 3)
-    wb_s = round(total_s * 0.41, 3)
-    clips_s = round(total_s - data_s - wb_s, 3)
+    data_s = 5.200
+    wb_s = 8.200
     out = ctx.out_dir / "scene_16_nodes_visual.mp4"
     splash_sel = _boot_splash_selector(ctx.route_report)
 
@@ -2295,60 +2914,161 @@ def capture_scene_16(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
         "?view=visualization",
         remove_storage_keys=_clear_tiling(),
         wait_testids=["nodes-library", "nodes-type-row"],
+        collapse_sidebar=True,
         splash_selector=splash_sel,
         settle_ms=1100,
     )
     try:
-        cam_data = CameraState(1.35, 0.54, 0.44)
         cam_full = CameraState(1.0, 0.5, 0.5)
-        cam_wb = CameraState(1.35, 0.52, 0.48)
-        cam_clips = CameraState(1.35, 0.52, 0.58)
+        cam_data = CameraState(1.0, 0.5, 0.5)
+        cam_wb = CameraState(1.0, 0.5, 0.5)
 
         with DeterministicClipWriter(out, fps=ctx.fps) as writer:
-            # 1. Analytics KPI dashboard
+            # 1. Analytics KPI dashboard (clean prose, unclipped Pause/x + hover sweep)
             if _open_node_card(page, "Q4 Revenue & Operations"):
-                writer.hold(page, data_s * 0.5, cam_data, bezel=False)
-                writer.move_pointer(page, (960.0, 380.0), 0.65, cam_data, bezel=False)
-                writer.pad_to_duration(page, data_s, cam_data, bezel=False)
+                _wait_analytics_ready(page, label="scene_16_analytics", settle_ms=300)
+                writer.hold(page, 1.25, cam_data, bezel=True)
+                writer.move_pointer(page, (560.0, 560.0), 0.70, cam_data, bezel=True)
+                writer.move_pointer(page, (980.0, 535.0), 1.40, cam_data, bezel=True)
+                writer.move_pointer(page, (1320.0, 565.0), 1.25, cam_data, bezel=True)
+                writer.hide_pointer()
+                writer.pad_to_duration(page, data_s, cam_data, bezel=True)
 
-            # 2. Excalidraw Whiteboard + custom dock
-            _return_to_nodes_library(page, ctx.base_url, splash_sel)
-            if _open_node_card(page, "Local-first system diagram"):
-                writer.hold(page, wb_s * 0.32, cam_full, bezel=True)
-                writer.glide_camera(page, cam_full, cam_wb, 0.45, bezel=True)
-                dock_xy = _element_center(page, '[data-testid="board-dock"]', (960.0, 960.0))
-                writer.move_pointer(page, dock_xy, 0.70, cam_wb, bezel=False)
-                writer.pad_to_duration(page, data_s + wb_s, cam_wb, bezel=False)
+            # 2. Excalidraw Whiteboard — REAL built-in LiveBuild + BoardPresence animated draw!
+            #    Use a dedicated BrowserContext for Playwright's virtual clock (Clock is
+            #    context-scoped) so CDP screenshot latency never compresses the 5,380ms
+            #    native LiveBuild animation and ctx2x stays untouched for Clips & scene_17-20.
+            wb_ctx = ctx2x.browser.new_context(
+                viewport={"width": CANVAS_W, "height": CANVAS_H},
+                color_scheme="dark",
+                device_scale_factor=2,
+            )
+            page_wb: Any = None
+            try:
+                page_wb = _open_page(
+                    wb_ctx,
+                    ctx.base_url,
+                    "?view=visualization",
+                    remove_storage_keys=_clear_tiling(),
+                    wait_testids=["nodes-library", "nodes-type-row"],
+                    collapse_sidebar=True,
+                    install_clock=True,
+                    splash_selector=splash_sel,
+                    settle_ms=800,
+                )
 
-            # 3. Clips multi-scene timeline: advance past black 0:00.00 into kinetic title (~1.4s).
+                # Pause virtual clock BEFORE clicking card (while NodesLibrary is idle) so
+                # pause_at() never races with Excalidraw mount JS and LiveBuild starts cleanly
+                # at sim frame 0. CRITICAL: pass UTC datetime, NEVER raw milliseconds!
+                t_pause_ms = int(page_wb.evaluate("Date.now()")) + 2000
+                page_wb.clock.pause_at(datetime.fromtimestamp(t_pause_ms / 1000.0, tz=UTC))
+
+                def _fresh_board_scene(route: Any) -> None:
+                    if route.request.method != "GET":
+                        route.continue_()
+                        return
+                    try:
+                        resp = route.fetch()
+                        payload = resp.json()
+                        scene_obj = payload.get("scene") if isinstance(payload, dict) else None
+                        if isinstance(scene_obj, dict) and isinstance(
+                            scene_obj.get("elements"), list
+                        ):
+                            for elem in scene_obj["elements"]:
+                                if isinstance(elem, dict) and not elem.get("isDeleted"):
+                                    custom = elem.get("customData")
+                                    if isinstance(custom, dict) and custom.get("by") == "assistant":
+                                        elem["updated"] = t_pause_ms - 500
+                        route.fulfill(
+                            status=resp.status,
+                            content_type="application/json",
+                            body=json.dumps(payload),
+                        )
+                    except Exception as exc:  # noqa: BLE001 - broad-except: route fetch fallback
+                        log.debug("Whiteboard scene timestamp refresh skipped: %s", exc)
+                        route.continue_()
+
+                page_wb.route("**/api/nodes/*/scene*", _fresh_board_scene)
+
+                card = (
+                    page_wb.locator('[data-testid="node-card"]')
+                    .filter(has_text="Local-first system diagram")
+                    .first
+                )
+                card.scroll_into_view_if_needed()
+                card.evaluate("el => el.click()")
+
+                # Pump virtual clock until Whiteboard mounts, fetches /scene, loads fonts,
+                # and activates native LiveBuild + BoardPresence.
+                live_wait_steps = 0
+                for step_i in range(1, 201):
+                    page_wb.clock.run_for(50)
+                    time.sleep(0.025)
+                    if (
+                        page_wb.locator('[data-testid="live-presence"][data-visible="true"]').count()
+                        > 0
+                    ):
+                        live_wait_steps = step_i
+                        break
+                log.info(
+                    "  scene_16 Whiteboard LiveBuild presence detected at wait step %d",
+                    live_wait_steps,
+                )
+
+                # Deterministic 20fps capture (stride=3 @ 60fps = 50ms video/step, 492 frames):
+                # 36ms virtual clock / 50ms video step = 0.72x cadence (all 13 pieces draw
+                # across 0.00..7.47s + 0.73s crisp hold, < 600ms THINKING_AFTER_MS).
+                writer.hide_pointer()
+                total_wb_frames = round(wb_s * ctx.fps)
+                stride = 3
+                emitted = 0
+                while emitted < total_wb_frames:
+                    chunk = min(stride, total_wb_frames - emitted)
+                    writer.write_snapshot(page_wb, cam_wb, bezel=True, repeat=chunk)
+                    emitted += chunk
+                    if emitted < total_wb_frames:
+                        page_wb.clock.run_for(36)
+                writer.pad_to_duration(page_wb, data_s + wb_s, cam_wb, bezel=True)
+            finally:
+                if page_wb is not None:
+                    page_wb.close()
+                wb_ctx.close()
+
+            # 3. Clips multi-scene timeline at FULL 1.00x (ZERO skeleton, live Q4 playback!)
             _return_to_nodes_library(page, ctx.base_url, splash_sel)
             if _open_node_card(page, "Q4 release highlights"):
                 play_btn = page.locator('[data-testid="motion-play"]').first
+                try:
+                    play_btn.wait_for(state="visible", timeout=15_000)
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("Motion play button wait fallback: %s", exc)
+                page.wait_for_timeout(600)
+                writer.hide_pointer()
+                writer.hold(page, 0.50, cam_full, bezel=True)
                 if play_btn.count() > 0:
                     play_xy = _element_center(page, '[data-testid="motion-play"]', (420.0, 680.0))
-                    writer.move_pointer(page, play_xy, 0.40, cam_clips, bezel=False)
+                    writer.move_pointer(page, play_xy, 0.35, cam_full, bezel=True)
                     writer.click_ripple(
                         page,
                         play_xy,
-                        cam_clips,
-                        bezel=False,
-                        on_click=lambda: play_btn.click(timeout=2000),
+                        cam_full,
+                        bezel=True,
+                        on_click=lambda: play_btn.click(timeout=2500),
                     )
-                    # Capture live motion past 1.4s so the kinetic title frame animates cleanly.
-                    writer.capture_live(
-                        page, max(1.6, clips_s - 0.7), cam_clips, bezel=False, sample_fps=20
-                    )
+                    writer.hide_pointer()
+                    rem_clips = max(2.0, total_s - writer.seconds_written())
+                    writer.capture_live(page, rem_clips, cam_full, bezel=True, sample_fps=25)
                     stop_btn = page.locator('[data-testid="motion-stop"]').first
                     if stop_btn.count() > 0:
                         stop_btn.click(timeout=2000)
-                writer.pad_to_duration(page, total_s, cam_clips, bezel=False)
-        _record_artifact(ctx, "scene_16_nodes_visual", "scene_16", writer, bezel=False)
+                writer.pad_to_duration(page, total_s, cam_full, bezel=True)
+        _record_artifact(ctx, "scene_16_nodes_visual", "scene_16", writer, bezel=True)
     finally:
         page.close()
 
 
 def capture_scene_17(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
-    """scene_17: Comment mode ON -> Pin #1/#2 -> Send 2 comments (mocked) -> v4/upkeep."""
+    """scene_17: Unclipped Pin Comments -> Send 2 comments -> Active UpkeepBar + Undo menu."""
     total_s = ctx.durations_s["scene_17"]
     out = ctx.out_dir / "scene_17_node_pins.mp4"
 
@@ -2358,6 +3078,7 @@ def capture_scene_17(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
         "?view=visualization",
         remove_storage_keys=_clear_tiling(),
         wait_testids=["nodes-library", "nodes-type-row"],
+        collapse_sidebar=True,
         splash_selector=_boot_splash_selector(ctx.route_report),
         settle_ms=1100,
     )
@@ -2372,10 +3093,15 @@ def capture_scene_17(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
     )
 
     try:
-        cam_stage = CameraState(1.50, 0.54, 0.50)
-        cam_bar = CameraState(1.35, 0.54, 0.44)
+        # Full 1.00x with collapsed sidebar keeps title, pins, Pause, and UpkeepBar 100% unclipped!
+        cam_stage = CameraState(1.0, 0.5, 0.5)
+        cam_bar = CameraState(1.0, 0.5, 0.5)
 
         if _open_node_card(page, "Q4 Revenue & Operations"):
+            from playwright.sync_api import Error as PlaywrightError
+            from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+            _wait_analytics_ready(page, label="scene_17_pins_open", settle_ms=250)
             # Switch to rendered page if opened in native Analytics editor.
             view_page_btn = page.locator('[data-testid="data-view-page"]').first
             if (
@@ -2383,27 +3109,47 @@ def capture_scene_17(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
                 and view_page_btn.count() > 0
             ):
                 view_page_btn.click(timeout=3000)
-                page.wait_for_timeout(1000)
-            page.evaluate(POINTER_OVERLAY_JS)
+                try:
+                    page.locator('[data-testid="node-preview-frame"]').first.wait_for(
+                        state="visible", timeout=10_000
+                    )
+                    page.frame_locator('[data-testid="node-preview-frame"]').get_by_text(
+                        "48.2k", exact=False
+                    ).first.wait_for(state="visible", timeout=10_000)
+                except (PlaywrightTimeoutError, PlaywrightError) as exc:
+                    log.warning("scene_17 preview-frame wait fallback: %s", exc)
+                page.wait_for_timeout(300)
 
         with DeterministicClipWriter(out, fps=ctx.fps) as writer:
-            writer.hold(page, 1.4, cam_stage, bezel=False)
+            writer.hold(page, 1.75, cam_stage, bezel=True)
 
             # 1. Toggle Comment mode ON in NodeBar.
             comment_xy = _element_center(
                 page, '[data-testid="visualization-comment"]', (1120.0, 980.0)
             )
-            writer.move_pointer(page, comment_xy, 0.50, cam_stage, bezel=False)
+            writer.move_pointer(page, comment_xy, 0.40, cam_stage, bezel=True)
 
             def _toggle_comment() -> None:
                 btn = page.locator('[data-testid="visualization-comment"]').first
                 if btn.count() > 0:
                     btn.click(timeout=3000)
 
-            writer.click_ripple(page, comment_xy, cam_stage, bezel=False, on_click=_toggle_comment)
-            page.wait_for_timeout(350)
+            writer.click_ripple(page, comment_xy, cam_stage, bezel=True, on_click=_toggle_comment)
+            from playwright.sync_api import Error as PlaywrightError
+            from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-            # 2. Drop Pin #1 & Pin #2 onto the rendered node iframe.
+            try:
+                page.locator('[data-testid="visualization-frame"]').first.wait_for(
+                    state="visible", timeout=8_000
+                )
+                page.frame_locator('[data-testid="visualization-frame"]').get_by_text(
+                    "48.2k", exact=False
+                ).first.wait_for(state="visible", timeout=8_000)
+            except (PlaywrightTimeoutError, PlaywrightError) as exc:
+                log.warning("scene_17 comment-frame wait fallback: %s", exc)
+            page.wait_for_timeout(250)
+
+            # 2. Drop Pin #1 & Pin #2 onto rendered node iframe (pointer hidden while typing!).
             frame_box = None
             frame_loc = page.locator('[data-testid="visualization-frame"]').first
             if frame_loc.count() > 0:
@@ -2429,56 +3175,56 @@ def capture_scene_17(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
                 (pin1_xy, "Break out EU vs US revenue"),
                 (pin2_xy, "Highlight Q4 margin delta"),
             ):
-                writer.move_pointer(page, pin_xy, 0.50, cam_stage, bezel=False)
+                writer.move_pointer(page, pin_xy, 0.40, cam_stage, bezel=True)
                 writer.click_ripple(
                     page,
                     pin_xy,
                     cam_stage,
-                    bezel=False,
+                    bezel=True,
                     on_click=lambda pt=pin_xy: page.mouse.click(pt[0], pt[1]),
                 )
-                page.wait_for_timeout(250)
-                writer.type_text(page, note_text, 1.1, cam_stage, bezel=False)
+                page.wait_for_timeout(220)
+                writer.type_text(page, note_text, 1.05, cam_stage, bezel=True, hide_pointer=True)
                 page.keyboard.press("Enter")
-                page.wait_for_timeout(250)
+                page.wait_for_timeout(220)
 
-            # 3. Tight 1.85x zoom onto Send 2 comments button and click cleanly.
+            # 3. Click "Send 2 comments" cleanly and park pointer immediately.
             send_xy = _element_center(
                 page, '[data-testid="visualization-comments-send"]', (1060.0, 980.0)
             )
-            cam_send = CameraState(1.85, send_xy[0] / CANVAS_W, send_xy[1] / CANVAS_H)
-            writer.glide_camera(page, cam_stage, cam_send, 0.45, bezel=False)
-            writer.move_pointer(page, send_xy, 0.45, cam_send, bezel=False)
+            writer.move_pointer(page, send_xy, 0.40, cam_stage, bezel=True)
 
             def _click_send() -> None:
                 btn = page.locator('[data-testid="visualization-comments-send"]').first
                 if btn.count() > 0:
                     btn.click(timeout=3000)
 
-            writer.click_ripple(page, send_xy, cam_send, bezel=False, on_click=_click_send)
-            writer.hold(page, 1.2, cam_send, bezel=False)
+            writer.click_ripple(page, send_xy, cam_stage, bezel=True, on_click=_click_send)
+            writer.park_pointer(page, cam_stage, dx=160.0, dy=-90.0, duration_s=0.25, bezel=True)
+            writer.hold(page, 0.80, cam_stage, bezel=True)
 
-            # 4. Pull back to 1.35x showing verified node-upkeep-bar & version menu.
-            writer.glide_camera(page, cam_send, cam_bar, 0.45, bezel=False)
+            # 4. Highlight active NodeUpkeepBar ("Kept current · Every 3 hours") & Undo menu!
+            writer.hold(page, 1.45, cam_bar, bezel=True)
             more_xy = _element_center(page, '[data-testid="visualization-more"]', (960.0, 44.0))
-            writer.move_pointer(page, more_xy, 0.45, cam_bar, bezel=False)
+            writer.move_pointer(page, more_xy, 0.40, cam_bar, bezel=True)
 
             def _open_more() -> None:
                 btn = page.locator('[data-testid="visualization-more"]').first
                 if btn.count() > 0:
                     btn.click(timeout=3000)
 
-            writer.click_ripple(page, more_xy, cam_bar, bezel=False, on_click=_open_more)
-            writer.pad_to_duration(page, total_s, cam_bar, bezel=False)
-        _record_artifact(ctx, "scene_17_node_pins", "scene_17", writer, bezel=False)
+            writer.click_ripple(page, more_xy, cam_bar, bezel=True, on_click=_open_more)
+            writer.park_pointer(page, cam_bar, dx=180.0, dy=95.0, duration_s=0.25, bezel=True)
+            writer.pad_to_duration(page, total_s, cam_bar, bezel=True)
+        _record_artifact(ctx, "scene_17_node_pins", "scene_17", writer, bezel=True)
     finally:
         page.close()
 
 
-def capture_scene_18(ctx: CaptureContext, _ctx2x: Any, ctx1x: Any) -> None:
-    """scene_18 (TourCard 1 left 65%): Tiling stage gutter drag -> Folio local diff."""
+def capture_scene_18(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
+    """scene_18 (TourCard UI, sidebar collapsed): Tiling Stage gutter drag -> Folio diff."""
     total_s = ctx.durations_s["scene_18"]
-    tiling_s = round(total_s * 0.40, 3)
+    tiling_s = float(TOUR_CARD_TIMING["scene_18"]["tiling_s"])
     out = ctx.out_dir / "scene_18_tour_ui.mp4"
     splash_sel = _boot_splash_selector(ctx.route_report)
 
@@ -2502,44 +3248,49 @@ def capture_scene_18(ctx: CaptureContext, _ctx2x: Any, ctx1x: Any) -> None:
         KEY_IDE_SPLIT: {"split": [], "mainAt": 0},
     }
     page_tile = _open_page(
-        ctx1x,
+        ctx2x,
         ctx.base_url,
         "?view=agentic-ide",
         local_storage=tiling_storage,
         wait_testids=["tiling-stage", "igentic-ide", "nodes-library"],
         guard_seeded_sessions=True,
+        collapse_sidebar=True,
         splash_selector=splash_sel,
         settle_ms=1200,
     )
     page_folio = _open_page(
-        ctx1x,
+        ctx2x,
         ctx.base_url,
         "?view=folio",
         remove_storage_keys=_clear_tiling(),
         wait_testids=["folio-view", "folio-status", "folio-pane"],
+        collapse_sidebar=True,
         splash_selector=splash_sel,
         settle_ms=1200,
     )
     try:
-        cam = CameraState(1.0, 0.5, 0.5)
+        # Unclipped 1.00x inside TourCard (1312x738) keeps top Layout bar & Folio title intact!
+        cam_tile = CameraState(1.0, 0.5, 0.5)
+        cam_folio = CameraState(1.0, 0.5, 0.5)
         with DeterministicClipWriter(out, fps=ctx.fps) as writer:
             # Part 1: Tiling stage with smooth animated center gutter drag.
-            writer.hold(page_tile, 1.5, cam, bezel=False)
-            sep_xy = _element_center(page_tile, '[role="separator"]', (1080.0, 540.0))
-            writer.move_pointer(page_tile, sep_xy, 0.55, cam, bezel=False)
+            writer.hold(page_tile, 1.5, cam_tile, bezel=False)
+            sep_xy = _element_center(page_tile, '[role="separator"]', (1020.0, 540.0))
+            writer.move_pointer(page_tile, sep_xy, 0.50, cam_tile, bezel=False)
             page_tile.mouse.move(sep_xy[0], sep_xy[1])
             page_tile.mouse.down()
             for step in range(1, 13):
                 nx = sep_xy[0] - step * 14.0
                 page_tile.mouse.move(nx, sep_xy[1])
                 writer.write_snapshot(
-                    page_tile, cam, bezel=False, repeat=3, pointer=(nx, sep_xy[1])
+                    page_tile, cam_tile, bezel=False, repeat=3, pointer=(nx, sep_xy[1])
                 )
             page_tile.mouse.up()
-            writer.pad_to_duration(page_tile, tiling_s, cam, bezel=False)
+            writer.hide_pointer()
+            writer.pad_to_duration(page_tile, tiling_s, cam_tile, bezel=False)
 
-            # Part 2: Folio proposals & local VAT rounding diff.
-            writer.hold(page_folio, 2.0, cam, bezel=False)
+            # Part 2: Folio proposals & local VAT rounding diff (3 finished runs counted!).
+            writer.hold(page_folio, 1.8, cam_folio, bezel=False)
             vat_loc = page_folio.get_by_text("Fix per-line VAT rounding", exact=False).first
             if vat_loc.count() > 0:
                 box = vat_loc.bounding_box(timeout=2000)
@@ -2548,78 +3299,89 @@ def capture_scene_18(ctx: CaptureContext, _ctx2x: Any, ctx1x: Any) -> None:
                     if box
                     else (620.0, 360.0)
                 )
-                writer.move_pointer(page_folio, xy, 0.55, cam, bezel=False)
+                writer.move_pointer(page_folio, xy, 0.50, cam_folio, bezel=False)
                 writer.click_ripple(
                     page_folio,
                     xy,
-                    cam,
+                    cam_folio,
                     bezel=False,
                     on_click=lambda: vat_loc.click(timeout=3000),
                 )
-                page_folio.wait_for_timeout(600)
-            writer.pad_to_duration(page_folio, total_s, cam, bezel=False)
+                writer.park_pointer(
+                    page_folio, cam_folio, dx=160.0, dy=95.0, duration_s=0.25, bezel=False
+                )
+                page_folio.wait_for_timeout(500)
+            writer.pad_to_duration(page_folio, total_s, cam_folio, bezel=False)
         _record_artifact(ctx, "scene_18_tour_ui", "scene_18", writer, bezel=False)
     finally:
         page_tile.close()
         page_folio.close()
 
 
-def capture_scene_19(ctx: CaptureContext, _ctx2x: Any, ctx1x: Any) -> None:
-    """scene_19 (TourCard 2 left 65%): Trust rules/activity -> Voice Hub (?view=dictation)."""
+def capture_scene_19(ctx: CaptureContext, ctx2x: Any, _ctx1x: Any) -> None:
+    """scene_19 (TourCard UI, sidebar collapsed): Trust & Privacy -> Healthy Voice Hub."""
     total_s = ctx.durations_s["scene_19"]
-    trust_s = round(total_s * 0.60, 3)
+    trust_s = float(TOUR_CARD_TIMING["scene_19"]["trust_s"])
     out = ctx.out_dir / "scene_19_tour_ui.mp4"
     splash_sel = _boot_splash_selector(ctx.route_report)
 
     page_trust = _open_page(
-        ctx1x,
+        ctx2x,
         ctx.base_url,
         "?view=trust",
         remove_storage_keys=_clear_tiling(),
         wait_testids=["trust-view"],
+        collapse_sidebar=True,
         splash_selector=splash_sel,
         settle_ms=1000,
     )
     page_voice = _open_page(
-        ctx1x,
+        ctx2x,
         ctx.base_url,
         "?view=dictation",
         remove_storage_keys=_clear_tiling(),
         wait_testids=["voice-tab-content"],
+        healthy_dictation=True,
+        collapse_sidebar=True,
         splash_selector=splash_sel,
         settle_ms=1000,
     )
     try:
-        cam = CameraState(1.0, 0.5, 0.5)
+        # Content-focused 1.24x zooms crop off the left Settings rail so every row is >=14px!
+        cam_trust = CameraState(1.24, 0.56, 0.44)
+        cam_voice = CameraState(1.24, 0.56, 0.46)
         with DeterministicClipWriter(out, fps=ctx.fps) as writer:
-            # Part 1: Trust standing rules -> Vault -> Activity log (verified button role).
-            writer.hold(page_trust, trust_s * 0.34, cam, bezel=False)
-            for tab_pat in (r"Vault|Credential", r"Activity log|Activity|Audit"):
-                btn = page_trust.get_by_role("button", name=re.compile(tab_pat, re.I)).first
-                if btn.count() == 0:
-                    btn = page_trust.get_by_role("tab", name=re.compile(tab_pat, re.I)).first
-                if btn.count() > 0:
-                    box = btn.bounding_box(timeout=2000)
-                    xy = (
-                        (box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
-                        if box
-                        else (560.0, 140.0)
-                    )
-                    writer.move_pointer(page_trust, xy, 0.45, cam, bezel=False)
-                    writer.click_ripple(
-                        page_trust,
-                        xy,
-                        cam,
-                        bezel=False,
-                        on_click=lambda b=btn: b.click(timeout=3000),
-                    )
-                    page_trust.wait_for_timeout(450)
-                writer.hold(page_trust, trust_s * 0.25, cam, bezel=False)
-            writer.pad_to_duration(page_trust, trust_s, cam, bezel=False)
+            # Part 1: Trust standing rules -> Activity log (clean, ZERO raw i18n keys!).
+            writer.hold(page_trust, 8.60, cam_trust, bezel=False)
+            act_btn = page_trust.get_by_role("button", name=re.compile(r"Activity log", re.I)).first
+            if act_btn.count() == 0:
+                act_btn = page_trust.get_by_role(
+                    "tab", name=re.compile(r"Activity log", re.I)
+                ).first
+            if act_btn.count() > 0:
+                box = act_btn.bounding_box(timeout=2000)
+                xy = (
+                    (box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5)
+                    if box
+                    else (660.0, 140.0)
+                )
+                writer.move_pointer(page_trust, xy, 0.45, cam_trust, bezel=False)
+                writer.click_ripple(
+                    page_trust,
+                    xy,
+                    cam_trust,
+                    bezel=False,
+                    on_click=lambda: act_btn.click(timeout=3000),
+                )
+                writer.park_pointer(
+                    page_trust, cam_trust, dx=160.0, dy=95.0, duration_s=0.25, bezel=False
+                )
+                page_trust.wait_for_timeout(400)
+            writer.pad_to_duration(page_trust, trust_s, cam_trust, bezel=False)
 
-            # Part 2: Voice Hub (?view=dictation) dictation history -> Custom Dictionary.
+            # Part 2: Voice Hub (no setup warning; 6 staggered rows -> Dictionary tab)
             voice_rem = max(1.0, total_s - trust_s)
-            writer.hold(page_voice, voice_rem * 0.50, cam, bezel=False)
+            writer.hold(page_voice, voice_rem * 0.44, cam_voice, bezel=False)
             dict_btn = page_voice.get_by_role("button", name=re.compile(r"Dictionary", re.I)).first
             if dict_btn.count() == 0:
                 dict_btn = page_voice.get_by_role("tab", name=re.compile(r"Dictionary", re.I)).first
@@ -2630,92 +3392,143 @@ def capture_scene_19(ctx: CaptureContext, _ctx2x: Any, ctx1x: Any) -> None:
                     if d_box
                     else (520.0, 140.0)
                 )
-                writer.move_pointer(page_voice, d_xy, 0.45, cam, bezel=False)
+                writer.move_pointer(page_voice, d_xy, 0.45, cam_voice, bezel=False)
                 writer.click_ripple(
                     page_voice,
                     d_xy,
-                    cam,
+                    cam_voice,
                     bezel=False,
                     on_click=lambda: dict_btn.click(timeout=3000),
                 )
+                writer.park_pointer(
+                    page_voice, cam_voice, dx=160.0, dy=95.0, duration_s=0.25, bezel=False
+                )
                 page_voice.wait_for_timeout(400)
-            writer.pad_to_duration(page_voice, total_s, cam, bezel=False)
+            writer.pad_to_duration(page_voice, total_s, cam_voice, bezel=False)
         _record_artifact(ctx, "scene_19_tour_ui", "scene_19", writer, bezel=False)
     finally:
         page_trust.close()
         page_voice.close()
 
 
-def capture_scene_20(ctx: CaptureContext, _ctx2x: Any, ctx1x: Any) -> None:
-    """scene_20 (TourCard 3 left 65%): Plugins -> Marketplace -> Factory BETA or fallback split."""
-    total_s = ctx.durations_s["scene_20"]
-    plugins_s = round(total_s * 0.33, 3)
-    market_s = round(total_s * 0.27, 3)
-    factory_s = round(total_s - plugins_s - market_s, 3)
+def capture_scene_20(ctx: CaptureContext, ctx2x: Any, ctx1x: Any) -> None:
+    """scene_20: Emit scene_20_tour_ui_part1 (11.80s) + optional live Factory clip (5.35s)."""
+    t20 = TOUR_CARD_TIMING["scene_20"]
+    part1_s = float(t20["part1_s"])
+    plugins_s = float(t20["plugins_s"])
+    factory_s = float(t20["factory_s"])
     use_live_factory = ctx.factory_verdict == "render-ok"
     splash_sel = _boot_splash_selector(ctx.route_report)
 
-    out_name = "scene_20_tour_ui.mp4" if use_live_factory else "scene_20_tour_ui_part1.mp4"
-    out = ctx.out_dir / out_name
+    out_part1 = ctx.out_dir / "scene_20_tour_ui_part1.mp4"
+    out_factory = ctx.out_dir / "scene_20_factory_live.mp4"
 
     page_plug = _open_page(
-        ctx1x,
+        ctx2x,
         ctx.base_url,
         "?view=plugins",
         remove_storage_keys=_clear_tiling(),
-        wait_texts=["Preview"],
+        wait_texts=["GitHub", "Plugins"],
+        collapse_sidebar=True,
         splash_selector=splash_sel,
         settle_ms=1100,
     )
     page_mkt = _open_page(
-        ctx1x,
+        ctx2x,
         ctx.base_url,
         "?view=marketplace",
         remove_storage_keys=_clear_tiling(),
         wait_testids=["marketplace-publish"],
+        collapse_sidebar=True,
         splash_selector=splash_sel,
         settle_ms=1100,
     )
-    page_fac = None
-    if use_live_factory:
-        page_fac = _open_page(
-            ctx1x,
-            ctx.base_url,
-            "?view=factory&factoryFixture=1",
-            remove_storage_keys=_clear_tiling(),
-            wait_testids=["factory-view", "factory-world"],
-            splash_selector=splash_sel,
-            settle_ms=2200,
-        )
-
     try:
-        cam = CameraState(1.0, 0.5, 0.5)
-        with DeterministicClipWriter(out, fps=ctx.fps) as writer:
-            # 1. Extensions / 48 catalog plugins with Preview badges.
-            writer.hold(page_plug, plugins_s, cam, bezel=False)
-            # 2. Marketplace.
-            writer.hold(page_mkt, market_s, cam, bezel=False)
-            if use_live_factory and page_fac is not None:
-                # 3a. Live 3D Factory BETA WebGL cavern.
-                writer.capture_live(page_fac, factory_s, cam, bezel=False, sample_fps=20)
-                writer.pad_to_duration(page_fac, total_s, cam, bezel=False)
-            else:
-                # 3b. Stop after Plugins+Marketplace; assemble_video.py splices
-                #     scene_20_factory_fallback.mp4 cleanly for the final segment.
-                writer.pad_to_duration(page_mkt, plugins_s + market_s, cam, bezel=False)
+        # Clear ExtensionsSidebar (x=399.4px) by +20.6px; keep Marketplace Publish cleanly inset.
+        cam_plug = CameraState(1.28, 0.61, 0.44)
+        cam_mkt = CameraState(1.0, 0.5, 0.5)
+        with DeterministicClipWriter(out_part1, fps=ctx.fps) as writer:
+            # 1. Extensions / Plugins catalog -> click a Preview plugin (e.g. Figma/Notion) to show
+            #    genuine Preview badge detail clearly!
+            writer.hold(page_plug, 2.50, cam_plug, bezel=False)
+            preview_target = page_plug.locator(
+                'button:has-text("Figma"), button:has-text("Notion"), button:has-text("Slack")'
+            ).first
+            if preview_target.count() > 0:
+                pbox = preview_target.bounding_box(timeout=2000)
+                if pbox:
+                    p_xy = (pbox["x"] + pbox["width"] * 0.5, pbox["y"] + pbox["height"] * 0.5)
+                    writer.move_pointer(page_plug, p_xy, 0.45, cam_plug, bezel=False)
+                    writer.click_ripple(
+                        page_plug,
+                        p_xy,
+                        cam_plug,
+                        bezel=False,
+                        on_click=lambda: preview_target.click(timeout=2500),
+                    )
+                    writer.park_pointer(
+                        page_plug, cam_plug, dx=160.0, dy=95.0, duration_s=0.25, bezel=False
+                    )
+                    page_plug.wait_for_timeout(350)
+            writer.pad_to_duration(page_plug, plugins_s, cam_plug, bezel=False)
+
+            # 2. Marketplace showcase.
+            writer.hide_pointer()
+            writer.hold(page_mkt, part1_s - plugins_s, cam_mkt, bezel=False)
+            writer.pad_to_duration(page_mkt, part1_s, cam_mkt, bezel=False)
         _record_artifact(
             ctx,
-            "scene_20_tour_ui" if use_live_factory else "scene_20_tour_ui_part1",
+            "scene_20_tour_ui_part1",
             "scene_20",
             writer,
             bezel=False,
-            notes=f"factory_verdict={ctx.factory_verdict}",
+            notes=f"Plugins (Preview detail) + Marketplace; factory_verdict={ctx.factory_verdict}",
         )
     finally:
         page_plug.close()
         page_mkt.close()
-        if page_fac is not None:
+
+    # Optional Clip 20B: scene_20_factory_live.mp4 (6.86s) only if WebGL renders real 3D.
+    if use_live_factory:
+        factory_storage = {
+            KEY_TILING_LAYOUT: "",
+            "dodaios.factory.settings.v1": {"quality": "reduced", "calm": False},
+        }
+        page_fac = _open_page(
+            ctx1x,
+            ctx.base_url,
+            "?view=factory&factoryFixture=1",
+            local_storage=factory_storage,
+            wait_testids=["factory-view", "factory-world"],
+            collapse_sidebar=True,
+            splash_selector=splash_sel,
+            settle_ms=2500,
+        )
+        try:
+            has_fallback = page_fac.locator('[data-testid="factory-fallback"]').count() > 0
+            if has_fallback:
+                log.warning(
+                    "Factory fell back to non-WebGL view during capture; marking use-fallback"
+                )
+                ctx.factory_verdict = "use-fallback"
+                out_factory.unlink(missing_ok=True)
+            else:
+                cam_fac = CameraState(1.04, 0.51, 0.50)
+                with DeterministicClipWriter(out_factory, fps=ctx.fps) as w_fac:
+                    w_fac.capture_live(page_fac, factory_s, cam_fac, bezel=False, sample_fps=12)
+                    w_fac.pad_to_duration(page_fac, factory_s, cam_fac, bezel=False)
+                _record_artifact(
+                    ctx,
+                    "scene_20_factory_live",
+                    "scene_20",
+                    w_fac,
+                    bezel=False,
+                    notes="Live deterministic SwiftShader 3D Factory BETA capture",
+                )
+        finally:
             page_fac.close()
+    else:
+        out_factory.unlink(missing_ok=True)
 
 
 SCENE_HANDLERS: dict[str, Callable[[CaptureContext, Any, Any], None]] = {
@@ -2737,8 +3550,14 @@ SCENE_HANDLERS: dict[str, Callable[[CaptureContext, Any, Any], None]] = {
 }
 
 SCENE_PLANNED_OUTPUTS: dict[str, list[tuple[str, str]]] = {
-    "scene_01": [("scene_01_cold_open.mp4", "?view=chats")],
-    "scene_02": [("scene_02_workspace.mp4", "?view=chats -> ?view=apikeys")],
+    "scene_01": [
+        ("scene_01_cold_open.mp4", "?view=chats (clean composer typing)"),
+        ("scene_01_real_reveal.mp4", "?view=chats (calm live workspace reveal)"),
+    ],
+    "scene_02": [
+        ("scene_02_workspace_part1.mp4", "?view=chats (rail sweep)"),
+        ("scene_02_apikeys.mp4", "?view=apikeys (unclipped providers + local models)"),
+    ],
     "scene_03": [
         ("scene_03_pan.mp4", "?view=chats"),
         ("scene_03_p1_ide.mp4", "?view=agentic-ide"),
@@ -2746,26 +3565,35 @@ SCENE_PLANNED_OUTPUTS: dict[str, list[tuple[str, str]]] = {
         ("scene_03_p4_si.mp4", "?view=self-improvement"),
         ("scene_03_p5_nodes.mp4", "?view=visualization"),
     ],
-    "scene_06": [("scene_06_handoff.mp4", "?view=chats -> ?view=agentic-ide")],
+    "scene_06": [("scene_06_handoff.mp4", "?view=chats (fresh) -> ?view=agentic-ide")],
     "scene_07": [
-        ("scene_07_part1_intro.mp4", "?view=agentic-ide (3 columns)"),
-        ("scene_07_part2_ramp_raw.mp4", "?view=agentic-ide (3x time-ramp source)"),
+        ("scene_07_part1_intro.mp4", "?view=agentic-ide (3 real worktree columns)"),
+        ("scene_07_part2_ramp_raw.mp4", "?view=agentic-ide (live tool/diff/terminal 3x source)"),
         ("scene_07_part3_green.mp4", "?view=agentic-ide (9 passed lock)"),
     ],
-    "scene_08": [("scene_08_team_room.mp4", "?view=agentic-ide (Team Room peers)")],
-    "scene_10": [("scene_10_memory.mp4", "?view=memory (FTS5, History, 60s Undo)")],
-    "scene_13": [
-        ("scene_13_si.mp4", "?view=self-improvement"),
-        ("scene_13_build.mp4", "?view=self-build"),
+    "scene_08": [("scene_08_team_room.mp4", "?view=agentic-ide (Team Room AR/BU/RE, 4/90 min)")],
+    "scene_10": [
+        ("scene_10_memory.mp4", "?view=memory (FTS5, History, real 60s Undo, How it works)")
     ],
-    "scene_14": [("scene_14_nodes_library.mp4", "?view=visualization (6 live kinds)")],
-    "scene_15": [("scene_15_nodes_edit.mp4", "?view=visualization (Docs/Slides/Sheets 4->10)")],
-    "scene_16": [("scene_16_nodes_visual.mp4", "?view=visualization (Analytics/Whiteboard/Clips)")],
-    "scene_17": [("scene_17_node_pins.mp4", "?view=visualization (Pins, Send, v4/Upkeep)")],
-    "scene_18": [("scene_18_tour_ui.mp4", "tiling-stage -> ?view=folio")],
-    "scene_19": [("scene_19_tour_ui.mp4", "?view=trust -> ?view=dictation")],
+    "scene_13": [
+        ("scene_13_si.mp4", "?view=self-improvement (+11.1 pts multi-day curve)"),
+        ("scene_13_build.mp4", "?view=self-build (Skill + Routine + Memory + Noticed)"),
+    ],
+    "scene_14": [
+        ("scene_14_nodes_library.mp4", "?view=visualization (8-card 4x2 grid + Code view)")
+    ],
+    "scene_15": [
+        ("scene_15_nodes_edit.mp4", "?view=visualization (Docs/Slides Presenter/Sheets 4->10)")
+    ],
+    "scene_16": [
+        ("scene_16_nodes_visual.mp4", "?view=visualization (Analytics/Whiteboard LiveBuild/Clips)")
+    ],
+    "scene_17": [("scene_17_node_pins.mp4", "?view=visualization (Pins, Send, active UpkeepBar)")],
+    "scene_18": [("scene_18_tour_ui.mp4", "tiling-stage -> ?view=folio (TourCard)")],
+    "scene_19": [("scene_19_tour_ui.mp4", "?view=trust -> ?view=dictation healthy (TourCard)")],
     "scene_20": [
-        ("scene_20_tour_ui*.mp4", "?view=plugins -> ?view=marketplace -> Factory/fallback")
+        ("scene_20_tour_ui_part1.mp4", "?view=plugins (Preview) -> ?view=marketplace (TourCard)"),
+        ("scene_20_factory_live.mp4", "?view=factory&factoryFixture=1 (only if render-ok)"),
     ],
 }
 
@@ -2790,14 +3618,9 @@ def run_dry_run(ctx: CaptureContext, selected: list[str], report_path: Path) -> 
         dur = ctx.durations_s.get(sid, 0.0)
         outputs = []
         for fname, route_desc in SCENE_PLANNED_OUTPUTS[sid]:
-            resolved_name = fname
-            if sid == "scene_20" and "*" in fname:
-                resolved_name = (
-                    "scene_20_tour_ui.mp4"
-                    if ctx.factory_verdict == "render-ok"
-                    else "scene_20_tour_ui_part1.mp4"
-                )
-            outputs.append({"file": str(ctx.out_dir / resolved_name), "route": route_desc})
+            if fname == "scene_20_factory_live.mp4" and ctx.factory_verdict != "render-ok":
+                continue
+            outputs.append({"file": str(ctx.out_dir / fname), "route": route_desc})
         plan_entries.append(
             {
                 "scene_id": sid,

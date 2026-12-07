@@ -56,7 +56,10 @@ log = logging.getLogger("verify_demo_routes")
 OUT_DIR = Path("/tmp/dodaios-video-build/route-checks")  # noqa: S108
 
 _LEGACY_NAME_RE = re.compile(r"\bjarvis\b", re.IGNORECASE)
-_RAW_I18N_RE = re.compile(r"\bteam_threads\.[a-z0-9_.]+\b")
+_RAW_I18N_RE = re.compile(
+    r"\b(?:trust|team_threads|self_improvement|self_build|vault|voiceui|plugins_view|"
+    r"nodes|providers_page|ide_threads|living_pages|memory_trust)\.(?!db\b)[a-z0-9_.]+\b"
+)
 # Competitor names that must NEVER leak into seeded workflow screens.
 # Built-in provider/plugin catalog views (`apikeys`, `plugins`) are audited
 # separately because Dodaios ships those integrations in its catalog.
@@ -787,6 +790,14 @@ def verify_all_routes(port: int = DEFAULT_PORT, *, start_server: bool = False) -
             if act_btn.count() > 0:
                 act_btn.first.click()
                 page.wait_for_timeout(800)
+                act_audit = _visible_text_audit(page, route_name="trust_activity")
+                audit["raw_i18n_hits"] = sorted(
+                    set(audit["raw_i18n_hits"]) | set(act_audit["raw_i18n_hits"])
+                )
+                audit["legacy_name_hits"] += act_audit["legacy_name_hits"]
+                audit["competitor_hits"] = sorted(
+                    set(audit["competitor_hits"]) | set(act_audit["competitor_hits"])
+                )
                 audit["activity_screenshot"] = snap(page, "11b_trust_activity.png")
                 audit["activity_has_entries"] = "pytest" in page.inner_text("body").lower()
             audit["page_errors"] = errs
@@ -868,8 +879,9 @@ def verify_all_routes(port: int = DEFAULT_PORT, *, start_server: bool = False) -
             page.close()
 
             # --- 15. Factory BETA WebGL Probe (?view=factory&factoryFixture=1) ---
-            # Probe SwiftShader WebGL with bounded timeouts; if software GL stalls or
-            # drops below 15 FPS, cleanly fall back and verify factory-fallback UI.
+            # Probe SwiftShader WebGL with bounded timeouts; deterministic frame-stepped
+            # capture only needs SwiftShader to render non-blank 3D frames reliably without
+            # stalling (shot_ms < 5000ms), not real-time 60fps GPU speed.
             factory_storage = {
                 "jarvis.tiling.layout.v1": "",
                 "dodaios.factory.settings.v1": {"quality": "reduced", "calm": False},
@@ -881,8 +893,8 @@ def verify_all_routes(port: int = DEFAULT_PORT, *, start_server: bool = False) -
                 route_name="factory_beta",
                 local_storage=factory_storage,
                 wait_selectors=["factory-view"],
-                settle_ms=1800,
-                splash_timeout_ms=10_000,
+                settle_ms=2500,
+                splash_timeout_ms=12_000,
             )
             has_world = page.locator('[data-testid="factory-world"]').count() > 0
             has_fallback = page.locator('[data-testid="factory-fallback"]').count() > 0
@@ -896,7 +908,7 @@ def verify_all_routes(port: int = DEFAULT_PORT, *, start_server: bool = False) -
                 png_bytes = page.screenshot(
                     path=str(OUT_DIR / "15_factory_beta.png"),
                     full_page=False,
-                    timeout=10_000,
+                    timeout=20_000,
                 )
                 shot_ms = round((time.perf_counter() - t0) * 1000, 1)
                 img_stats = _is_non_blank_png(png_bytes)
@@ -912,11 +924,11 @@ def verify_all_routes(port: int = DEFAULT_PORT, *, start_server: bool = False) -
                             const dt = Math.max(1, performance.now() - start);
                             resolve(Math.round((frames * 1000 / dt) * 10) / 10);
                           };
-                          setTimeout(finish, 2200);
+                          setTimeout(finish, 2500);
                           function step(now) {
                             if (done) return;
                             frames++;
-                            if (now - start >= 1200) {
+                            if (now - start >= 1500) {
                               finish();
                             } else {
                               requestAnimationFrame(step);
@@ -939,7 +951,8 @@ def verify_all_routes(port: int = DEFAULT_PORT, *, start_server: bool = False) -
                     and not audit["splash_visible"]
                     and canvas_count > 0
                     and img_stats["non_blank"]
-                    and raf_fps >= 15.0
+                    and shot_ms < 5000.0
+                    and raf_fps >= 1.0
                 )
                 else "use-fallback"
             )

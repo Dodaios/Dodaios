@@ -3,11 +3,14 @@
 
 Drives every HTML/CSS/SVG template under ``video-demo/motion/`` through
 ``window.setVideoTime(frame / 60.0, durationSeconds, params)`` at exact
-``60.000 fps`` (``1920x1080``) with zero dropped frames and zero external
-network/CDN requests.
+``60.000 fps`` (``1920x1080``, BT.709 color tagging) with zero dropped frames
+and zero external network/CDN requests.
 
-All rendered previews, clips, and alpha overlays are written strictly outside
-the git worktree under ``/tmp/dodaios-video-build/``.
+Also renders static RGBA PNG title masks (``overlays/pillar_01.png``..``pillar_05.png``)
+and compact lossless ``qtrle`` alpha ``.mov`` overlays/TourCards.
+
+All rendered previews, clips, and overlays are written strictly outside the
+git worktree under ``/tmp/dodaios-video-build/``.
 """
 
 from __future__ import annotations
@@ -35,6 +38,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -47,9 +52,34 @@ HEIGHT = 1080
 DEFAULT_JPEG_QUALITY = 96
 FRAME_CACHE_MAX_ENTRIES = 16
 
-# Precomputed full-range -> TV-range BT.601 LUTs matching FFmpeg swscale yuv420p.
-_Y_TV_LUT: list[int] = [round(16 + i * 219 / 255) for i in range(256)]
-_C_TV_LUT: list[int] = [round(16 + i * 224 / 255) for i in range(256)]
+# Chapter-boundary breathers matching capture_ui_clips.py & assemble_video.py
+CHAPTER_BREATHERS_S: dict[str, float] = {
+    "scene_05": 0.80,
+    "scene_09": 0.70,
+    "scene_13": 0.80,
+    "scene_17": 0.70,
+    "scene_20": 0.80,
+}
+
+# Unified TourCard UI-cut & bullet-sweep timing table (synced to WAV pauses @ exact 60fps frames).
+# Imported by capture_ui_clips.py and assemble_video.py, and injected into tour_card.html.
+TOUR_CARD_TIMING: dict[str, dict[str, Any]] = {
+    "scene_18": {
+        "tiling_s": 5.900,  # 354/60f — sentence pause before "Use Folio..." (5.98s)
+        "bullets": ((2.95, 5.80), (5.90, 9.55), (9.70, 11.75), (11.95, 16.10)),
+    },
+    "scene_19": {
+        "trust_s": 12.200,  # 732/60f — sentence pause before "Voice Hub adds..." (12.37s)
+        "bullets": ((1.80, 5.45), (5.55, 12.10), (12.20, 14.30), (14.40, 16.55)),
+    },
+    "scene_20": {
+        "plugins_s": 7.000,  # 420/60f — clause pause before "and an open marketplace." (7.11s)
+        "part1_s": 11.800,  # 708/60f — sentence pause before "And yes, ... Factory beta." (12.06s)
+        "factory_s": 5.350,  # 321/60f — exact remainder to 17.150s (708 + 321 = 1029f)
+        "bullets": ((0.45, 6.90), (7.00, 8.65), (8.90, 11.70), (11.80, 16.95)),
+    },
+}
+DEFAULT_FACTORY_FALLBACK_AT_S = float(TOUR_CARD_TIMING["scene_20"]["part1_s"])
 
 DEFAULT_MANIFEST = REPO_ROOT / "video-demo" / "audio-manifest.json"
 DEFAULT_STORYBOARD = REPO_ROOT / "video-demo" / "storyboard.md"
@@ -58,6 +88,7 @@ DEFAULT_BUILD_ROOT = Path(tempfile.gettempdir()) / "dodaios-video-build"
 DEFAULT_PREVIEWS_DIR = DEFAULT_BUILD_ROOT / "motion-previews"
 DEFAULT_CLIPS_DIR = DEFAULT_BUILD_ROOT / "clips" / "motion"
 DEFAULT_OVERLAYS_DIR = DEFAULT_BUILD_ROOT / "overlays"
+DEFAULT_ROUTE_REPORT = DEFAULT_BUILD_ROOT / "route-checks" / "route-report.json"
 DEFAULT_PLAYWRIGHT_BROWSERS = "/opt/ms-playwright"
 
 SCENE_HEADING_RE = re.compile(r"^####\s+`(scene_\d+)`\s+—\s+(.+?)\s*$", re.MULTILINE)
@@ -65,10 +96,50 @@ SCENE_DUR_RE = re.compile(r"\*\*Duration:\*\*\s+`(\d+(?:\.\d+)?)s`")
 
 REQUIRED_FONT_FAMILIES = ("Inter Variable", "JetBrains Mono", "Pixelify Sans")
 
+# Runtime brand-hygiene gate for dynamic /tmp transcripts & template params.
+# Character classes prevent literal forbidden brand tokens from appearing in source.
+_FORBIDDEN_RENDER_BRAND_RE = re.compile(
+    r"\b(?:"
+    r"c[l]aude(?:-code)?|a[n]thropic|c[o]dex|c[u]rsor|w[i]ndsurf|c[o]pilot|"
+    r"a[i]der|c[l]ine|d[e]vin|o[p]encode|a[g]y|p[o]sthog|j[a]rvis"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _iter_param_strings(prefix: str, value: Any) -> list[tuple[str, str]]:
+    """Recursively collect (path, text) string leaves from template params."""
+    if isinstance(value, str):
+        return [(prefix, value)] if value else []
+    if isinstance(value, dict):
+        out: list[tuple[str, str]] = []
+        for k, v in value.items():
+            out.extend(_iter_param_strings(f"{prefix}.{k}" if prefix else str(k), v))
+        return out
+    if isinstance(value, (list, tuple)):
+        out = []
+        for idx, item in enumerate(value):
+            out.extend(_iter_param_strings(f"{prefix}[{idx}]", item))
+        return out
+    return []
+
+
+def _assert_render_params_brand_clean(clip_id: str, params: dict[str, Any]) -> None:
+    """Fail closed if any dynamic transcript or text param contains banned brand names."""
+    for key_path, text in _iter_param_strings("", params):
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            match = _FORBIDDEN_RENDER_BRAND_RE.search(line)
+            if match:
+                raise RuntimeError(
+                    f"{clip_id}: param {key_path!r} failed runtime brand-hygiene gate at line "
+                    f"{lineno} (matched {match.group(0)!r}); sanitize or fix source transcript "
+                    f"before rendering frames."
+                )
+
 
 @dataclass(frozen=True)
 class ClipSpec:
-    """Definition for a renderable motion clip or transparent overlay."""
+    """Definition for a renderable motion clip, alpha overlay, or static RGBA PNG mask."""
 
     clip_id: str
     template_rel: str
@@ -77,305 +148,262 @@ class ClipSpec:
     duration_scale: float = 1.0
     transparent: bool = False
     is_overlay: bool = False
+    is_static_png: bool = False
     transcript_name: str | None = None
+    optional_transcript: bool = False
     params: dict[str, Any] = field(default_factory=dict)
     preview_times: tuple[float, ...] = ()
     motion_fps: int = 60
 
 
 CLIP_REGISTRY: tuple[ClipSpec, ...] = (
+    # Chapter 1 — Hook
     ClipSpec(
         clip_id="scene_01_pain",
         template_rel="video-demo/motion/scenes/scene_01_pain.html",
-        scene_id="scene_01",
-        default_duration_s=15.0,
-        preview_times=(10.5, 13.6),
-        motion_fps=30,
+        scene_id=None,
+        default_duration_s=8.700,
+        preview_times=(0.4, 7.6),
+    ),
+    ClipSpec(
+        clip_id="scene_02_os_parity",
+        template_rel="video-demo/motion/scenes/scene_02_03_pillars.html",
+        scene_id=None,
+        default_duration_s=3.500,
+        params={"mode": "os_parity"},
+        preview_times=(2.8,),
     ),
     ClipSpec(
         clip_id="scene_02_no_markup",
         template_rel="video-demo/motion/scenes/scene_02_03_pillars.html",
         scene_id=None,
-        default_duration_s=4.0,
+        default_duration_s=4.733,
         params={"mode": "no_markup"},
-        preview_times=(3.4,),
+        preview_times=(3.9,),
     ),
     ClipSpec(
-        clip_id="scene_02_03_pillars",
-        template_rel="video-demo/motion/scenes/scene_02_03_pillars.html",
-        scene_id="scene_03",
-        default_duration_s=22.0,
-        params={"mode": "pillars"},
-        preview_times=(6.5,),
+        clip_id="scene_03_p2_verify",
+        template_rel="video-demo/motion/scenes/terminal_renderer.html",
+        scene_id=None,
+        default_duration_s=4.500,
+        transcript_name="rsi_report.txt",
+        params={"mode": "scene_03_p2_verify"},
+        preview_times=(3.6,),
     ),
     ClipSpec(
         clip_id="scene_04_arch",
         template_rel="video-demo/motion/scenes/scene_04_05_arch.html",
         scene_id="scene_04",
-        default_duration_s=17.0,
+        default_duration_s=19.617,
         params={"mode": "arch"},
-        preview_times=(14.5,),
-        motion_fps=30,
+        preview_times=(5.6, 11.4, 17.5),
     ),
     ClipSpec(
         clip_id="scene_05_constellation",
         template_rel="video-demo/motion/scenes/scene_02_03_pillars.html",
         scene_id="scene_05",
-        default_duration_s=10.0,
+        default_duration_s=10.717,
         params={"mode": "constellation"},
-        preview_times=(6.2,),
-        motion_fps=30,
+        preview_times=(4.0, 9.8),
     ),
+    # Chapter 2 — Verification
     ClipSpec(
         clip_id="scene_09_verify_rules",
         template_rel="video-demo/motion/scenes/scene_04_05_arch.html",
         scene_id=None,
-        default_duration_s=8.0,
+        default_duration_s=9.673,
         params={"mode": "verify_rules"},
-        preview_times=(5.5,),
+        preview_times=(9.0,),
     ),
     ClipSpec(
         clip_id="scene_09_rsi_report",
         template_rel="video-demo/motion/scenes/terminal_renderer.html",
         scene_id=None,
-        default_duration_s=12.0,
+        default_duration_s=14.510,
         transcript_name="rsi_report.txt",
         params={"mode": "rsi_report"},
-        preview_times=(7.5,),
+        preview_times=(9.8,),
     ),
+    # Chapter 3 — Measured Self-Improvement
     ClipSpec(
         clip_id="scene_11_rsi_kernel",
         template_rel="video-demo/motion/scenes/scene_04_05_arch.html",
         scene_id=None,
-        default_duration_s=9.0,
+        default_duration_s=11.202,
         params={"mode": "rsi_kernel"},
-        preview_times=(5.5,),
+        preview_times=(8.0,),
     ),
     ClipSpec(
         clip_id="scene_11_rsi_bench",
         template_rel="video-demo/motion/scenes/terminal_renderer.html",
         scene_id=None,
-        default_duration_s=10.0,
+        default_duration_s=12.631,
         transcript_name="rsi_bench.txt",
         params={"mode": "rsi_bench"},
-        preview_times=(6.5,),
+        preview_times=(8.2,),
     ),
     ClipSpec(
         clip_id="scene_12_rsi_night",
         template_rel="video-demo/motion/scenes/terminal_renderer.html",
         scene_id="scene_12",
-        default_duration_s=20.0,
+        default_duration_s=20.100,
         transcript_name="rsi_night.txt",
         params={"mode": "rsi_night"},
-        preview_times=(9.5, 17.8),
-        motion_fps=30,
+        preview_times=(9.0, 17.5),
     ),
+    # Chapter 5 — Quick Tour Cards & Factory Fallback Schematic
     ClipSpec(
         clip_id="scene_18_tour_card",
         template_rel="video-demo/motion/scenes/tour_card.html",
         scene_id="scene_18",
-        default_duration_s=15.0,
+        default_duration_s=16.267,
         transparent=True,
         params={"card": "scene_18", "transparent": True},
-        preview_times=(1.2, 12.5),
+        preview_times=(7.2,),
     ),
     ClipSpec(
         clip_id="scene_19_tour_card",
         template_rel="video-demo/motion/scenes/tour_card.html",
         scene_id="scene_19",
-        default_duration_s=15.0,
+        default_duration_s=16.700,
         transparent=True,
         params={"card": "scene_19", "transparent": True},
-        preview_times=(12.5,),
+        preview_times=(7.6,),
     ),
     ClipSpec(
         clip_id="scene_20_tour_card",
         template_rel="video-demo/motion/scenes/tour_card.html",
         scene_id="scene_20",
-        default_duration_s=15.0,
+        default_duration_s=17.150,
         transparent=True,
         params={"card": "scene_20", "transparent": True},
-        preview_times=(12.5,),
+        preview_times=(4.0, 13.5),
     ),
     ClipSpec(
         clip_id="scene_20_factory_fallback",
         template_rel="video-demo/motion/scenes/scene_20_factory_fallback.html",
         scene_id=None,
-        default_duration_s=6.0,
-        preview_times=(4.2,),
-        motion_fps=30,
+        default_duration_s=float(TOUR_CARD_TIMING["scene_20"]["factory_s"]),
+        transcript_name="system_status.txt",
+        optional_transcript=True,
+        preview_times=(4.8,),
     ),
+    # Chapter 6 — Install, Open Source CTA, Coda & Outro Sting
     ClipSpec(
         clip_id="scene_21_install",
         template_rel="video-demo/motion/scenes/terminal_renderer.html",
         scene_id="scene_21",
-        default_duration_s=16.0,
+        default_duration_s=15.783,
         params={"mode": "install"},
-        preview_times=(1.5, 14.5),
-        motion_fps=30,
+        preview_times=(2.8, 6.2, 10.6, 15.2),
     ),
     ClipSpec(
         clip_id="scene_22_cta_links",
         template_rel="video-demo/motion/scenes/scene_22_cta_links.html",
         scene_id="scene_22",
-        default_duration_s=15.0,
-        preview_times=(3.8, 12.0),
+        default_duration_s=14.733,
+        preview_times=(6.5, 11.2),
     ),
     ClipSpec(
         clip_id="scene_23_coda",
         template_rel="video-demo/motion/scenes/scene_23_coda.html",
         scene_id="scene_23",
-        default_duration_s=12.0,
-        preview_times=(3.5, 10.6),
+        default_duration_s=10.967,
+        preview_times=(3.5, 9.6),
     ),
     ClipSpec(
         clip_id="scene_24_sting",
         template_rel="video-demo/motion/scenes/scene_24_sting.html",
         scene_id="scene_24",
-        default_duration_s=2.0,
+        default_duration_s=2.000,
         preview_times=(1.0,),
     ),
-    # Reusable transparent overlay clips
-    ClipSpec(
-        clip_id="overlay_chapter_01",
-        template_rel="video-demo/motion/overlays/chapter_tag.html",
-        scene_id=None,
-        default_duration_s=2.4,
-        transparent=True,
-        is_overlay=True,
-        params={
-            "index": "01",
-            "label": "AGENTIC IDE & VERIFICATION",
-            "startT": 0.0,
-            "totalDur": 2.2,
-        },
-        preview_times=(1.0,),
-    ),
-    ClipSpec(
-        clip_id="overlay_chapter_02",
-        template_rel="video-demo/motion/overlays/chapter_tag.html",
-        scene_id=None,
-        default_duration_s=2.4,
-        transparent=True,
-        is_overlay=True,
-        params={
-            "index": "02",
-            "label": "MEMORY VAULT & SELF-IMPROVEMENT",
-            "startT": 0.0,
-            "totalDur": 2.2,
-        },
-    ),
-    ClipSpec(
-        clip_id="overlay_chapter_03",
-        template_rel="video-demo/motion/overlays/chapter_tag.html",
-        scene_id=None,
-        default_duration_s=2.4,
-        transparent=True,
-        is_overlay=True,
-        params={
-            "index": "03",
-            "label": "NODES — BEYOND CODE",
-            "startT": 0.0,
-            "totalDur": 2.2,
-        },
-    ),
-    ClipSpec(
-        clip_id="overlay_chapter_04",
-        template_rel="video-demo/motion/overlays/chapter_tag.html",
-        scene_id=None,
-        default_duration_s=2.4,
-        transparent=True,
-        is_overlay=True,
-        params={"index": "04", "label": "QUICK TOUR", "startT": 0.0, "totalDur": 2.2},
-    ),
-    ClipSpec(
-        clip_id="overlay_chapter_05",
-        template_rel="video-demo/motion/overlays/chapter_tag.html",
-        scene_id=None,
-        default_duration_s=2.4,
-        transparent=True,
-        is_overlay=True,
-        params={"index": "05", "label": "GET STARTED", "startT": 0.0, "totalDur": 2.2},
-    ),
+    # Active transparent overlay video (used by scene_07 at 10.72-17.30s)
     ClipSpec(
         clip_id="overlay_speed_x3",
         template_rel="video-demo/motion/overlays/speed_badge.html",
         scene_id=None,
-        default_duration_s=7.0,
+        default_duration_s=6.580,
         transparent=True,
         is_overlay=True,
-        params={"fastLabel": "x3", "startT": 0.0, "flipT": 5.8},
-        preview_times=(2.0, 6.1),
+        params={"fastLabel": "x3", "startT": 0.0, "flipT": 5.73},
+        preview_times=(2.0, 6.0),
     ),
+    # Static RGBA PNG title masks for scene_03's 5 real pillar beats
     ClipSpec(
-        clip_id="overlay_speed_x8",
-        template_rel="video-demo/motion/overlays/speed_badge.html",
+        clip_id="pillar_01",
+        template_rel="video-demo/motion/overlays/pillar_frame.html",
         scene_id=None,
-        default_duration_s=8.0,
+        default_duration_s=0.0,
         transparent=True,
         is_overlay=True,
-        params={"fastLabel": "x8", "startT": 0.0, "flipT": 6.8},
-    ),
-    ClipSpec(
-        clip_id="overlay_highlight_bar",
-        template_rel="video-demo/motion/overlays/highlight_bar.html",
-        scene_id=None,
-        default_duration_s=2.6,
-        transparent=True,
-        is_overlay=True,
+        is_static_png=True,
         params={
-            "bars": [
-                {
-                    "x": 420,
-                    "y": 420,
-                    "w": 680,
-                    "h": 54,
-                    "color": "gold",
-                    "startT": 0.0,
-                    "holdDur": 1.8,
-                },
-                {
-                    "x": 420,
-                    "y": 510,
-                    "w": 680,
-                    "h": 54,
-                    "color": "blue",
-                    "startT": 0.15,
-                    "holdDur": 1.8,
-                },
-                {
-                    "x": 420,
-                    "y": 600,
-                    "w": 680,
-                    "h": 54,
-                    "color": "red",
-                    "startT": 0.3,
-                    "holdDur": 1.8,
-                },
-            ]
+            "pillar": "pillar_01",
+            "title": "Agentic IDE & Team Threads",
+            "transparent": True,
         },
-        preview_times=(1.1,),
+        preview_times=(0.0,),
     ),
     ClipSpec(
-        clip_id="overlay_code_pill",
-        template_rel="video-demo/motion/overlays/code_pill.html",
+        clip_id="pillar_02",
+        template_rel="video-demo/motion/overlays/pillar_frame.html",
         scene_id=None,
-        default_duration_s=4.5,
+        default_duration_s=0.0,
         transparent=True,
         is_overlay=True,
+        is_static_png=True,
         params={
-            "x": 960,
-            "y": 952,
-            "align": "center",
-            "pills": [
-                {
-                    "text": "JSON spec -> normalize() -> Offline Sandboxed HTML (network off)",
-                    "variant": "gold",
-                    "dot": "#FFD60A",
-                }
-            ],
+            "pillar": "pillar_02",
+            "title": "Independent Run Verification",
+            "transparent": True,
         },
-        preview_times=(1.4,),
+        preview_times=(0.0,),
+    ),
+    ClipSpec(
+        clip_id="pillar_03",
+        template_rel="video-demo/motion/overlays/pillar_frame.html",
+        scene_id=None,
+        default_duration_s=0.0,
+        transparent=True,
+        is_overlay=True,
+        is_static_png=True,
+        params={
+            "pillar": "pillar_03",
+            "title": "SQLite Memory Vault",
+            "transparent": True,
+        },
+        preview_times=(0.0,),
+    ),
+    ClipSpec(
+        clip_id="pillar_04",
+        template_rel="video-demo/motion/overlays/pillar_frame.html",
+        scene_id=None,
+        default_duration_s=0.0,
+        transparent=True,
+        is_overlay=True,
+        is_static_png=True,
+        params={
+            "pillar": "pillar_04",
+            "title": "Measured Self-Improvement",
+            "transparent": True,
+        },
+        preview_times=(0.0,),
+    ),
+    ClipSpec(
+        clip_id="pillar_05",
+        template_rel="video-demo/motion/overlays/pillar_frame.html",
+        scene_id=None,
+        default_duration_s=0.0,
+        transparent=True,
+        is_overlay=True,
+        is_static_png=True,
+        params={
+            "pillar": "pillar_05",
+            "title": "Native Offline Nodes",
+            "transparent": True,
+        },
+        preview_times=(0.0,),
     ),
 )
 
@@ -414,7 +442,6 @@ def load_timing_context(
     if not isinstance(raw, dict):
         return durations, meta_by_scene
 
-    # Sting duration from music_and_sfx if present
     sting = raw.get("music_and_sfx", {}).get("sting_outro", {})
     if isinstance(sting, dict) and sting.get("duration_s"):
         durations["scene_24"] = float(sting["duration_s"])
@@ -435,10 +462,33 @@ def load_timing_context(
 
 
 def resolve_clip_duration(spec: ClipSpec, scene_durations: dict[str, float]) -> float:
-    """Resolve final duration in seconds for a clip specification."""
+    """Resolve exact 60fps-aligned duration in seconds (including chapter breathers)."""
+    if spec.is_static_png:
+        return 0.0
     if spec.scene_id and spec.scene_id in scene_durations:
-        return round(scene_durations[spec.scene_id] * spec.duration_scale, 3)
+        base_s = scene_durations[spec.scene_id] + CHAPTER_BREATHERS_S.get(spec.scene_id, 0.0)
+        n_frames = max(1, round(base_s * spec.duration_scale * FPS))
+        return round(n_frames / float(FPS), 3)
     return spec.default_duration_s
+
+
+def _detect_factory_fallback_at(
+    route_report_path: Path, explicit_fallback_at: float | None
+) -> float | None:
+    """Determine if scene_20 uses the Factory fallback schematic and at what timestamp."""
+    if explicit_fallback_at is not None:
+        return explicit_fallback_at if explicit_fallback_at > 0 else None
+    if not route_report_path.is_file():
+        return DEFAULT_FACTORY_FALLBACK_AT_S
+    try:
+        raw = json.loads(route_report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return DEFAULT_FACTORY_FALLBACK_AT_S
+    if isinstance(raw, dict):
+        verdict = str(raw.get("factory_verdict") or "").strip().lower()
+        if verdict in {"use-live", "live", "ok"}:
+            return None
+    return DEFAULT_FACTORY_FALLBACK_AT_S
 
 
 def build_clip_params(
@@ -446,19 +496,32 @@ def build_clip_params(
     duration_s: float,
     scene_meta: dict[str, dict[str, Any]],
     transcripts_dir: Path,
+    *,
+    route_report_path: Path = DEFAULT_ROUTE_REPORT,
+    factory_fallback_at: float | None = None,
 ) -> dict[str, Any]:
-    """Assemble runtime template params, including transcripts and manifest beat timings."""
+    """Assemble runtime template params, real transcripts, and manifest beat timings."""
     params: dict[str, Any] = dict(spec.params)
 
     if spec.transcript_name:
         transcript_path = transcripts_dir / spec.transcript_name
         if transcript_path.is_file():
             params["transcript"] = transcript_path.read_text(encoding="utf-8")
-        else:
+        elif not spec.optional_transcript:
             print(
                 f"  [warn] transcript missing at {transcript_path}; using embedded fallback",
                 file=sys.stderr,
             )
+
+    if spec.clip_id.endswith("_tour_card") and spec.scene_id in TOUR_CARD_TIMING:
+        params["bulletWindows"] = [
+            [float(a), float(b)] for a, b in TOUR_CARD_TIMING[spec.scene_id]["bullets"]
+        ]
+
+    if spec.clip_id == "scene_20_tour_card":
+        fb_at = _detect_factory_fallback_at(route_report_path, factory_fallback_at)
+        if fb_at is not None:
+            params["factoryFallbackAt"] = round(fb_at, 3)
 
     if spec.clip_id == "scene_23_coda":
         s23 = scene_meta.get("scene_23", {})
@@ -470,14 +533,14 @@ def build_clip_params(
             if isinstance(metrics.get("coda_beat_s"), (int, float)):
                 coda_beat_s = float(metrics["coda_beat_s"])
             elif isinstance(metrics.get("coda_pause_s"), (int, float)):
-                # Sweep highlight as the deliberate coda pause lands before the final 3 words
                 pause_s = float(metrics["coda_pause_s"])
-                coda_beat_s = max(duration_s * 0.68, duration_s - (pause_s + 1.9))
+                coda_beat_s = max(duration_s * 0.68, duration_s - (pause_s + 2.2))
         if coda_beat_s is None:
-            coda_beat_s = max(duration_s * 0.72, duration_s - 2.6)
+            coda_beat_s = max(duration_s * 0.69, duration_s - 3.2)
         params["coda_beat_s"] = round(coda_beat_s, 3)
-        params["slam_s"] = round(min(coda_beat_s - 2.6, duration_s * 0.458), 3)
+        params["slam_s"] = round(min(coda_beat_s - 2.3, duration_s * 0.46), 3)
 
+    _assert_render_params_brand_clean(spec.clip_id, params)
     return params
 
 
@@ -527,13 +590,16 @@ class LocalAssetServer:
 
 
 def _assert_local_fonts_loaded(page: Any, clip_id: str) -> list[str]:
-    """Wait for document.fonts and confirm bundled @fontsource families loaded cleanly."""
+    """Wait for document.fonts and confirm bundled @fontsource families (incl. italic) loaded."""
     loaded_families: list[str] = page.evaluate(
         """async () => {
             await document.fonts.ready;
-            // Force-load all 3 bundled families so even unused ones on a given scene are verified
             await Promise.all([
+                document.fonts.load('400 24px "Inter Variable"'),
                 document.fonts.load('600 24px "Inter Variable"'),
+                document.fonts.load('700 24px "Inter Variable"'),
+                document.fonts.load('italic 400 24px "Inter Variable"'),
+                document.fonts.load('500 24px "JetBrains Mono"'),
                 document.fonts.load('700 24px "JetBrains Mono"'),
                 document.fonts.load('700 48px "Pixelify Sans"'),
             ]);
@@ -567,22 +633,36 @@ def _open_template(page: Any, base_url: str, spec: ClipSpec, params: dict[str, A
     return fonts
 
 
-def _encoded_frame_to_yuv420p(image_bytes: bytes) -> bytes:
-    """Decode one unique opaque JPEG/PNG frame directly into TV-range 1920x1080 yuv420p."""
+def _encoded_frame_to_yuv420p_bt709(image_bytes: bytes) -> bytes:
+    """Decode one unique opaque PNG/JPEG frame into exact ITU-R BT.709 TV-range yuv420p."""
     from PIL import Image
 
     with Image.open(io.BytesIO(image_bytes)) as im:
-        if im.format == "JPEG":
-            im.draft("YCbCr", (WIDTH, HEIGHT))
-            im.load()
-        ycc = im if im.mode == "YCbCr" else im.convert("YCbCr")
-        if ycc.size != (WIDTH, HEIGHT):
-            ycc = ycc.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-        y, cb, cr = ycc.split()
-    y_tv = y.point(_Y_TV_LUT)
-    cb_tv = cb.resize((WIDTH // 2, HEIGHT // 2), Image.Resampling.BOX).point(_C_TV_LUT)
-    cr_tv = cr.resize((WIDTH // 2, HEIGHT // 2), Image.Resampling.BOX).point(_C_TV_LUT)
-    return y_tv.tobytes() + cb_tv.tobytes() + cr_tv.tobytes()
+        rgb_img = im if im.mode == "RGB" else im.convert("RGB")
+        if rgb_img.size != (WIDTH, HEIGHT):
+            rgb_img = rgb_img.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        rgb = np.asarray(rgb_img, dtype=np.float32)
+
+    r = rgb[:, :, 0]
+    g = rgb[:, :, 1]
+    b = rgb[:, :, 2]
+
+    # Exact ITU-R BT.709 limited-range (16..235 luma, 16..240 chroma)
+    y = np.rint(16.0 + 0.18258588 * r + 0.61423059 * g + 0.06200706 * b)
+    y_u8 = np.clip(y, 16, 235).astype(np.uint8)
+
+    # 2x2 box-averaged RGB before chroma projection (avoids 4:2:0 color aliasing)
+    rgb_half = rgb.reshape(HEIGHT // 2, 2, WIDTH // 2, 2, 3).mean(axis=(1, 3))
+    rh = rgb_half[:, :, 0]
+    gh = rgb_half[:, :, 1]
+    bh = rgb_half[:, :, 2]
+
+    cb = np.rint(128.0 - 0.10064373 * rh - 0.33857195 * gh + 0.43921569 * bh)
+    cr = np.rint(128.0 + 0.43921569 * rh - 0.39894216 * gh - 0.04027353 * bh)
+    cb_u8 = np.clip(cb, 16, 240).astype(np.uint8)
+    cr_u8 = np.clip(cr, 16, 240).astype(np.uint8)
+
+    return y_u8.tobytes() + cb_u8.tobytes() + cr_u8.tobytes()
 
 
 def _build_ffmpeg_command(
@@ -592,7 +672,7 @@ def _build_ffmpeg_command(
     *,
     ffmpeg_threads: int = 0,
 ) -> list[str]:
-    """Build exact 60.000fps FFmpeg command reading PNG (alpha) or yuv420p (opaque) from stdin."""
+    """Build exact 60.000fps BT.709 FFmpeg command reading PNG (alpha) or yuv420p (opaque)."""
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg not found on PATH")
@@ -623,6 +703,12 @@ def _build_ffmpeg_command(
                 "qtrle",
                 "-pix_fmt",
                 "argb",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-colorspace",
+                "bt709",
                 "-r",
                 str(FPS),
                 str(out_path),
@@ -639,15 +725,19 @@ def _build_ffmpeg_command(
                 "18",
                 "-b:v",
                 "0",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-colorspace",
+                "bt709",
                 "-r",
                 str(FPS),
                 str(out_path),
             ]
-        # Default: stream-copy lossless RGBA PNG packets directly into MOV (no re-encode).
         return [*base, "-c:v", "copy", str(out_path)]
 
-    # Opaque intermediate: pre-converted yuv420p raw frames -> visually-lossless ultrafast H.264
-    # (52+ dB PSNR, 5x faster than re-decoding repeated JPEGs through swscale + fast preset).
+    # Opaque intermediate: exact BT.709 TV-range yuv420p -> visually-lossless H.264
     return [
         ffmpeg_bin,
         "-y",
@@ -660,6 +750,14 @@ def _build_ffmpeg_command(
         "yuv420p",
         "-s",
         f"{WIDTH}x{HEIGHT}",
+        "-color_range",
+        "tv",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
         "-framerate",
         str(FPS),
         "-i",
@@ -670,9 +768,17 @@ def _build_ffmpeg_command(
         "-preset",
         "ultrafast",
         "-crf",
-        "14",
+        "12",
         "-pix_fmt",
         "yuv420p",
+        "-color_range",
+        "tv",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
         "-r",
         str(FPS),
         "-movflags",
@@ -685,6 +791,8 @@ def _output_path_for(
     spec: ClipSpec, clips_dir: Path, overlays_dir: Path, alpha_codec: str
 ) -> Path:
     base_dir = overlays_dir if spec.is_overlay else clips_dir
+    if spec.is_static_png:
+        return base_dir / f"{spec.clip_id}.png"
     if spec.transparent:
         ext = ".webm" if alpha_codec == "vp9" else ".mov"
     else:
@@ -697,15 +805,84 @@ def _capture_frame_cdp(
     *,
     transparent: bool,
     jpeg_quality: int,
-    force_png: bool,
+    use_png: bool,
 ) -> bytes:
-    """Capture a single 1920x1080 frame via CDP with minimal CPU compression overhead."""
-    if transparent or force_png:
+    """Capture a single 1920x1080 frame via CDP."""
+    if transparent or use_png:
         payload: dict[str, Any] = {"format": "png", "optimizeForSpeed": True}
     else:
         payload = {"format": "jpeg", "quality": jpeg_quality}
     resp = cdp.send("Page.captureScreenshot", payload)
     return base64.b64decode(resp["data"])
+
+
+def _check_alpha_pixels(png_path: Path, spec: ClipSpec) -> str:
+    """Verify exact RGBA cutout & surround pixels on transparent templates via Pillow."""
+    from PIL import Image
+
+    with Image.open(png_path) as img:
+        if img.mode != "RGBA":
+            raise RuntimeError(f"{png_path.name}: expected RGBA PNG, got {img.mode}")
+        if spec.clip_id.endswith("_tour_card"):
+            # Exact PROJECT.md cutout: x=36..1348, y=172..910 (center 692, 541); right rail opaque
+            center_a = img.getpixel((692, 541))[3]
+            rail_a = img.getpixel((1600, 500))[3]
+            if center_a != 0 or rail_a < 250:
+                raise RuntimeError(
+                    f"{png_path.name}: TourCard cutout alpha check failed "
+                    f"(center_alpha={center_a}, rail_alpha={rail_a})"
+                )
+            return f"RGBA cutout OK (viewport alpha={center_a}, rail alpha={rail_a})"
+        if spec.clip_id.startswith("pillar_"):
+            # Exact pillar mask cutout: x=112..1808, y=102..1056 (center 960, 580); top frame opaque
+            center_a = img.getpixel((960, 580))[3]
+            top_px = img.getpixel((960, 12))
+            if center_a != 0 or top_px[3] < 250:
+                raise RuntimeError(
+                    f"{png_path.name}: Pillar mask alpha check failed "
+                    f"(center_alpha={center_a}, top_px={top_px})"
+                )
+            return f"RGBA pillar mask OK (cutout alpha={center_a}, top={top_px[:3]})"
+        corner_a = img.getpixel((1900, 20))[3]
+        if corner_a != 0:
+            raise RuntimeError(
+                f"{png_path.name}: overlay background is not transparent (corner alpha={corner_a})"
+            )
+        return f"RGBA overlay OK (bg alpha={corner_a})"
+
+
+def render_static_png(
+    page: Any,
+    base_url: str,
+    spec: ClipSpec,
+    params: dict[str, Any],
+    out_path: Path,
+) -> dict[str, Any]:
+    """Render a static 1920x1080 RGBA PNG mask (e.g., overlays/pillar_01.png..pillar_05.png)."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    t0 = time.monotonic()
+    fonts = _open_template(page, base_url, spec, params)
+    page.evaluate(
+        "([t, dur, cfg]) => window.setVideoTime(t, dur, cfg)",
+        [0.0, 1.0, params],
+    )
+    page.screenshot(path=str(out_path), type="png", omit_background=spec.transparent)
+    if spec.transparent:
+        _check_alpha_pixels(out_path, spec)
+    elapsed = round(time.monotonic() - t0, 2)
+    return {
+        "clip_id": spec.clip_id,
+        "output": str(out_path),
+        "frames": 1,
+        "captured_frames": 1,
+        "reused_frames": 0,
+        "duration_s": 0.0,
+        "transparent": spec.transparent,
+        "static_png": True,
+        "fonts": fonts,
+        "elapsed_s": elapsed,
+        "size_bytes": out_path.stat().st_size,
+    }
 
 
 def render_clip_video(
@@ -719,11 +896,14 @@ def render_clip_video(
     *,
     cdp: Any = None,
     jpeg_quality: int = DEFAULT_JPEG_QUALITY,
-    force_png: bool = False,
+    use_png: bool = True,
     ffmpeg_threads: int = 0,
     motion_fps_override: int = 0,
 ) -> dict[str, Any]:
     """Step template at exact 60.000fps with DOM-hash static-frame reuse into FFmpeg."""
+    if spec.is_static_png:
+        return render_static_png(page, base_url, spec, params, out_path)
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     n_frames = max(1, round(duration_s * FPS))
     effective_motion_fps = motion_fps_override if motion_fps_override > 0 else spec.motion_fps
@@ -764,7 +944,6 @@ def render_clip_video(
     frames_written = 0
     seen_hashes: OrderedDict[str, None] = OrderedDict()
 
-    # Background pipe worker overlaps PIL YUV420p decode + FFmpeg stdin writes with CDP capture.
     work_q: queue.Queue[tuple[str, Any] | None] = queue.Queue(maxsize=6)
     writer_error: list[BaseException] = []
 
@@ -790,7 +969,9 @@ def render_clip_video(
                     last_payload = cur
                 elif kind == "raw":
                     cur_hash, raw_img, emit_n = payload
-                    cur = raw_img if spec.transparent else _encoded_frame_to_yuv420p(raw_img)
+                    cur = (
+                        raw_img if spec.transparent else _encoded_frame_to_yuv420p_bt709(raw_img)
+                    )
                     if cur_hash is not None:
                         frame_cache[str(cur_hash)] = cur
                         if len(frame_cache) > FRAME_CACHE_MAX_ENTRIES:
@@ -846,7 +1027,7 @@ def render_clip_video(
                         session,
                         transparent=spec.transparent,
                         jpeg_quality=jpeg_quality,
-                        force_png=force_png,
+                        use_png=use_png,
                     )
                     captured_frames += 1
                     reused_frames += emit_n - 1
@@ -869,7 +1050,7 @@ def render_clip_video(
                     session,
                     transparent=spec.transparent,
                     jpeg_quality=jpeg_quality,
-                    force_png=force_png,
+                    use_png=use_png,
                 )
                 captured_frames += 1
                 _enqueue(("raw", (None, raw_img, 1)))
@@ -929,32 +1110,6 @@ def render_clip_video(
     }
 
 
-def _check_alpha_pixels(png_path: Path, spec: ClipSpec) -> str:
-    """Sanity-check alpha channel presence on transparent templates via Pillow."""
-    from PIL import Image
-
-    with Image.open(png_path) as img:
-        if img.mode != "RGBA":
-            raise RuntimeError(f"{png_path.name}: expected RGBA PNG, got {img.mode}")
-        if spec.clip_id.endswith("_tour_card"):
-            # Left 65% cutout (638, 535) must be alpha=0; right rail (1560, 500) must be opaque
-            center_a = img.getpixel((638, 535))[3]
-            rail_a = img.getpixel((1560, 500))[3]
-            if center_a != 0 or rail_a < 250:
-                raise RuntimeError(
-                    f"{png_path.name}: TourCard cutout alpha check failed "
-                    f"(center_alpha={center_a}, rail_alpha={rail_a})"
-                )
-            return f"RGBA cutout OK (viewport alpha={center_a}, rail alpha={rail_a})"
-        # General transparent overlay: corner (1900, 20) should be transparent
-        corner_a = img.getpixel((1900, 20))[3]
-        if corner_a != 0:
-            raise RuntimeError(
-                f"{png_path.name}: overlay background is not transparent (corner alpha={corner_a})"
-            )
-        return f"RGBA overlay OK (bg alpha={corner_a})"
-
-
 def render_preview_stills(
     page: Any,
     base_url: str,
@@ -963,8 +1118,11 @@ def render_preview_stills(
     scene_meta: dict[str, dict[str, Any]],
     transcripts_dir: Path,
     previews_dir: Path,
+    *,
+    route_report_path: Path = DEFAULT_ROUTE_REPORT,
+    factory_fallback_at: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Render 1-2 hero keyframe PNGs per template into previews_dir for visual QA."""
+    """Render hero keyframe PNGs per template into previews_dir for visual QA."""
     previews_dir.mkdir(parents=True, exist_ok=True)
     results: list[dict[str, Any]] = []
 
@@ -972,14 +1130,21 @@ def render_preview_stills(
         if not spec.preview_times:
             continue
         duration_s = resolve_clip_duration(spec, scene_durations)
-        params = build_clip_params(spec, duration_s, scene_meta, transcripts_dir)
+        params = build_clip_params(
+            spec,
+            duration_s,
+            scene_meta,
+            transcripts_dir,
+            route_report_path=route_report_path,
+            factory_fallback_at=factory_fallback_at,
+        )
         fonts = _open_template(page, base_url, spec, params)
 
         for idx, raw_t in enumerate(spec.preview_times, start=1):
-            t_sec = min(raw_t, max(0.0, duration_s - 0.05))
+            t_sec = 0.0 if spec.is_static_png else min(raw_t, max(0.0, duration_s - 0.05))
             page.evaluate(
                 "([t, dur, cfg]) => window.setVideoTime(t, dur, cfg)",
-                [t_sec, duration_s, params],
+                [t_sec, max(1.0, duration_s), params],
             )
             suffix = f"_k{idx}" if len(spec.preview_times) > 1 else ""
             out_png = previews_dir / f"{spec.clip_id}{suffix}.png"
@@ -1036,7 +1201,7 @@ def _render_worker_batch(
     base_url: str,
     alpha_codec: str,
     jpeg_quality: int,
-    force_png: bool,
+    use_png: bool,
     ffmpeg_threads: int = 0,
     motion_fps_override: int = 0,
 ) -> list[dict[str, Any]]:
@@ -1052,11 +1217,15 @@ def _render_worker_batch(
             for clip_id, dur, params, out_path_str in work_items:
                 spec = CLIPS_BY_ID[clip_id]
                 out_path = Path(out_path_str)
-                print(
-                    f"Rendering {spec.clip_id} ({dur:.3f}s @ {FPS}fps = {round(dur * FPS)} frames) "
-                    f"-> {out_path}",
-                    flush=True,
-                )
+                if spec.is_static_png:
+                    print(f"Rendering static RGBA mask {spec.clip_id} -> {out_path}", flush=True)
+                else:
+                    n_f = round(dur * FPS)
+                    print(
+                        f"Rendering {spec.clip_id} ({dur:.3f}s @ {FPS}fps = {n_f} frames) "
+                        f"-> {out_path}",
+                        flush=True,
+                    )
                 info = render_clip_video(
                     page=page,
                     base_url=base_url,
@@ -1067,7 +1236,7 @@ def _render_worker_batch(
                     alpha_codec=alpha_codec,
                     cdp=cdp,
                     jpeg_quality=jpeg_quality,
-                    force_png=force_png,
+                    use_png=use_png,
                     ffmpeg_threads=ffmpeg_threads,
                     motion_fps_override=motion_fps_override,
                 )
@@ -1099,19 +1268,21 @@ def _partition_work_items(
     for item in sorted(items, key=lambda entry: entry[1], reverse=True):
         idx = min(range(jobs), key=loads.__getitem__)
         buckets[idx].append(item)
-        loads[idx] += item[1]
+        loads[idx] += max(0.5, item[1])
     return [b for b in buckets if b]
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Render Dodaios 1920x1080 60fps motion graphics and transparent overlays.",
+        description=(
+            "Render Dodaios 1920x1080 60fps BT.709 motion clips, alpha overlays & PNG masks."
+        ),
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument(
         "--list",
         action="store_true",
-        help="List all registered clips/overlays, resolved durations, and output paths.",
+        help="List all registered clips/overlays/masks, resolved durations, and output paths.",
     )
     mode.add_argument(
         "--dry-run",
@@ -1121,7 +1292,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     mode.add_argument(
         "--preview-stills",
         action="store_true",
-        help="Render 1-2 hero keyframe PNGs per template into motion-previews/ for visual QA.",
+        help="Render hero keyframe PNGs per template into previews-dir for visual QA.",
     )
     mode.add_argument(
         "--only",
@@ -1132,32 +1303,42 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     mode.add_argument(
         "--all",
         action="store_true",
-        help="Render all registered motion clips and transparent overlays at 60.000fps.",
+        help="Render all registered motion clips, alpha overlays, and pillar masks.",
     )
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--storyboard", type=Path, default=DEFAULT_STORYBOARD)
     parser.add_argument("--transcripts-dir", type=Path, default=DEFAULT_TRANSCRIPTS_DIR)
+    parser.add_argument("--route-report", type=Path, default=DEFAULT_ROUTE_REPORT)
     parser.add_argument("--previews-dir", type=Path, default=DEFAULT_PREVIEWS_DIR)
     parser.add_argument("--clips-dir", type=Path, default=DEFAULT_CLIPS_DIR)
     parser.add_argument("--overlays-dir", type=Path, default=DEFAULT_OVERLAYS_DIR)
     parser.add_argument(
+        "--factory-fallback-at",
+        type=float,
+        default=None,
+        help=(
+            "Timestamp (s) in scene_20_tour_card where Factory switches to fallback caption "
+            "(<= 0 disables; default: auto from route-report.json)."
+        ),
+    )
+    parser.add_argument(
         "--alpha-codec",
-        choices=("png", "qtrle", "vp9"),
-        default="png",
-        help="Video codec for transparent alpha overlays & TourCard frames (default: png in .mov).",
+        choices=("qtrle", "png", "vp9"),
+        default="qtrle",
+        help="Video codec for transparent alpha overlays & TourCards (default: qtrle in .mov).",
     )
     parser.add_argument(
         "--capture-format",
-        choices=("auto", "png"),
-        default="auto",
-        help="Frame capture mode: auto uses JPEG q96 for opaque clips and lossless PNG for alpha.",
+        choices=("png", "auto", "jpeg"),
+        default="png",
+        help="Frame capture mode: png (default, lossless zero-ringing) or jpeg.",
     )
     parser.add_argument(
         "--jpeg-quality",
         type=int,
         default=DEFAULT_JPEG_QUALITY,
         help=(
-            f"JPEG quality (1-100) for opaque clips in auto mode "
+            f"JPEG quality (75-100) for opaque clips when --capture-format=jpeg "
             f"(default: {DEFAULT_JPEG_QUALITY})."
         ),
     )
@@ -1166,13 +1347,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         choices=(0, 30, 60),
         default=0,
-        help="Animation stepping rate (0 = per-clip default; output is always exact 60.000fps).",
+        help="Animation stepping rate (0 = per-clip 60fps default; output is always 60.000fps).",
     )
     parser.add_argument(
         "--jobs",
         type=int,
         default=0,
         help="Parallel Chromium worker processes (0 = auto up to 2 on multi-clip renders).",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-render and overwrite existing outputs (always enabled; accepted for CLI parity).",
     )
     return parser.parse_args(argv)
 
@@ -1184,12 +1370,12 @@ def main(argv: list[str] | None = None) -> int:
     scene_durations, scene_meta = load_timing_context(args.manifest, args.storyboard)
 
     if args.list or args.dry_run:
-        print(f"Registered motion clips & overlays ({len(CLIP_REGISTRY)} total):")
+        print(f"Registered motion clips, overlays & masks ({len(CLIP_REGISTRY)} total):")
         for spec in CLIP_REGISTRY:
             dur = resolve_clip_duration(spec, scene_durations)
             out = _output_path_for(spec, args.clips_dir, args.overlays_dir, args.alpha_codec)
-            kind = "alpha" if spec.transparent else "opaque"
-            print(f"  {spec.clip_id:28s} {dur:6.2f}s  {kind:6s}  -> {out}")
+            kind = "png-mask" if spec.is_static_png else ("alpha" if spec.transparent else "opaque")
+            print(f"  {spec.clip_id:28s} {dur:6.3f}s  {kind:8s}  -> {out}")
         return 0
 
     if args.only:
@@ -1202,7 +1388,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         selected = list(CLIP_REGISTRY)
 
-    force_png = args.capture_format == "png"
+    use_png = args.capture_format != "jpeg"
     jpeg_quality = max(75, min(100, int(args.jpeg_quality)))
     motion_fps_override = int(args.motion_fps)
 
@@ -1222,6 +1408,8 @@ def main(argv: list[str] | None = None) -> int:
                         scene_meta=scene_meta,
                         transcripts_dir=args.transcripts_dir,
                         previews_dir=args.previews_dir,
+                        route_report_path=args.route_report,
+                        factory_fallback_at=args.factory_fallback_at,
                     )
                     print(f"Done: {len(previews)} preview PNGs written to {args.previews_dir}")
                     return 0
@@ -1232,7 +1420,14 @@ def main(argv: list[str] | None = None) -> int:
         work_items: list[tuple[str, float, dict[str, Any], str]] = []
         for spec in selected:
             dur = resolve_clip_duration(spec, scene_durations)
-            params = build_clip_params(spec, dur, scene_meta, args.transcripts_dir)
+            params = build_clip_params(
+                spec,
+                dur,
+                scene_meta,
+                args.transcripts_dir,
+                route_report_path=args.route_report,
+                factory_fallback_at=args.factory_fallback_at,
+            )
             out_path = _output_path_for(spec, args.clips_dir, args.overlays_dir, args.alpha_codec)
             work_items.append((spec.clip_id, dur, params, str(out_path)))
 
@@ -1249,7 +1444,7 @@ def main(argv: list[str] | None = None) -> int:
                 srv.base_url,
                 args.alpha_codec,
                 jpeg_quality,
-                force_png,
+                use_png,
                 ffmpeg_threads=0,
                 motion_fps_override=motion_fps_override,
             )
@@ -1270,7 +1465,7 @@ def main(argv: list[str] | None = None) -> int:
                         srv.base_url,
                         args.alpha_codec,
                         jpeg_quality,
-                        force_png,
+                        use_png,
                         per_worker_threads,
                         motion_fps_override,
                     )
@@ -1292,8 +1487,26 @@ def main(argv: list[str] | None = None) -> int:
 
         report_path = args.clips_dir / "render-manifest.json"
         report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-        print(f"Render summary written to {report_path}")
+        merged_by_id: dict[str, dict[str, Any]] = {}
+        if args.only and report_path.is_file():
+            try:
+                prev = json.loads(report_path.read_text(encoding="utf-8"))
+                if isinstance(prev, list):
+                    for entry in prev:
+                        if isinstance(entry, dict) and isinstance(entry.get("clip_id"), str):
+                            merged_by_id[entry["clip_id"]] = entry
+            except (OSError, ValueError) as exc:
+                print(
+                    f"  [warn] could not merge existing {report_path}: {exc}",
+                    file=sys.stderr,
+                )
+        for entry in summary:
+            merged_by_id[entry["clip_id"]] = entry
+        ordered_summary = [
+            merged_by_id[s.clip_id] for s in CLIP_REGISTRY if s.clip_id in merged_by_id
+        ]
+        report_path.write_text(json.dumps(ordered_summary, indent=2) + "\n", encoding="utf-8")
+        print(f"Render summary written to {report_path} ({len(ordered_summary)} entries)")
         return 0
 
 

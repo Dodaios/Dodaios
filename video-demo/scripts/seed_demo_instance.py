@@ -117,7 +117,7 @@ def seed_config_and_onboarding() -> None:
         (r'(?m)^language = "auto".*$', 'language = "en"'),
         (r'(?m)^name = ""$', 'name = "Dodaios"'),
         (r"(?m)^wake_word_enabled = true.*$", "wake_word_enabled = false"),
-        (r'(?m)^phrase = ""$', 'phrase = "Hey Nova"'),
+        (r'(?m)^phrase = ""$', 'phrase = "Hey Nova"\nlanguage = "en"'),
         (r'(?m)^provider = "groq-api".*$', 'provider = "faster-whisper"'),
         (r'(?m)^primary = "gemini"$', 'primary = "local-openai"'),
         (r'(?m)^fallback = "gemini"$', 'fallback = "local-openai"'),
@@ -154,8 +154,38 @@ def seed_config_and_onboarding() -> None:
     )
     DEMO_CONFIG.write_text(patched, encoding="utf-8", newline="\n")
 
+    from dodaios.memory.user_profile import UserProfile
+    from dodaios.memory.workspace import Workspace
     from dodaios.setup import state as setup_state
     from dodaios.setup.onboarding_meta import CURRENT_TERMS_VERSION
+
+    # Seed developer profile (USER.md) so the bottom-left avatar displays "A" instead of "P".
+    ws = Workspace.ensure(DEMO_DATA / "workspace")
+    profile = UserProfile.load(ws.user_path)
+    profile.set("identity", "name", "Alex")
+    profile.set("identity", "preferred_address", "Alex")
+    profile.set("identity", "role", "Systems Engineer")
+    profile.set("identity", "primary_language", "en")
+    profile.save()
+
+    # Seed clean local-models health record so passive section-health stays green.
+    local_health_path = DEMO_DATA / "state" / "local_models_health.json"
+    local_health_path.parent.mkdir(parents=True, exist_ok=True)
+    now_iso = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
+    local_health_path.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "reason": "",
+                "since": now_iso,
+                "last_ok": now_iso,
+                "checked_at": now_iso,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
 
     state_file = DEMO_DATA / "setup_state.json"
     setup_state.accept_terms(CURRENT_TERMS_VERSION, path=state_file)
@@ -588,8 +618,98 @@ def seed_sample_repos() -> dict[str, Any]:
         log.info("  ledger fix branch verified (9 invoices reconcile)")
     _run(["git", "checkout", "-q", "main"], cwd=ledger)
 
+    # Create real lightweight git worktrees so Agentic IDE branch chips genuinely display
+    # wt/vat-fix, wt/cli-export, and wt/docs-lint, and Review Changes renders real local diffs.
+    for repo_path in (ledger, trailhead):
+        exclude_file = repo_path / ".git" / "info" / "exclude"
+        exclude_file.parent.mkdir(parents=True, exist_ok=True)
+        existing_excl = exclude_file.read_text(encoding="utf-8") if exclude_file.is_file() else ""
+        if ".worktrees/" not in existing_excl:
+            exclude_file.write_text(existing_excl + "\n.worktrees/\n", encoding="utf-8")
+
+    wt_vat_fix = ledger / ".worktrees" / "vat-fix"
+    wt_vat_fix.parent.mkdir(parents=True, exist_ok=True)
+    _run(["git", "worktree", "add", "-q", "-b", "wt/vat-fix", str(wt_vat_fix), "main"], cwd=ledger)
+    # Apply the VAT rounding fix + regression tests in wt/vat-fix so Review Changes shows live diff.
+    (wt_vat_fix / "ledger" / "invoice.py").write_text(invoice_fixed, encoding="utf-8")
+    (wt_vat_fix / "tests" / "test_invoice.py").write_text(
+        base_tests + "\n\ndef test_vat_rounds_once_on_net_total():\n"
+        '    inv = load()["INV-2041"]\n'
+        '    assert inv.net == Decimal("78.50")\n'
+        '    assert inv.vat == Decimal("14.92")\n'
+        '    assert inv.total == Decimal("93.42")\n\n\n'
+        "def test_inv_2043_reconciles_to_the_cent():\n"
+        '    inv = load()["INV-2043"]\n'
+        "    assert inv.vat == to_cents(inv.net * inv.vat_rate)\n\n\n"
+        "def test_all_exported_invoices_follow_net_vat_rule():\n"
+        "    for inv in load().values():\n"
+        "        assert inv.vat == to_cents(inv.net * inv.vat_rate)\n",
+        encoding="utf-8",
+    )
+
+    wt_cli_export = ledger / ".worktrees" / "cli-export"
+    _run(
+        ["git", "worktree", "add", "-q", "-b", "wt/cli-export", str(wt_cli_export), "main"],
+        cwd=ledger,
+    )
+    main_py_orig = (wt_cli_export / "ledger" / "__main__.py").read_text(encoding="utf-8")
+    (wt_cli_export / "ledger" / "__main__.py").write_text(
+        main_py_orig.replace(
+            '    sub.add_parser("list", help="every invoice with its total")',
+            '    list_cmd = sub.add_parser("list", help="every invoice with its total")\n'
+            '    list_cmd.add_argument("--csv", action="store_true", help="emit RFC 4180 CSV")',
+        ),
+        encoding="utf-8",
+    )
+
+    wt_docs_lint = trailhead / ".worktrees" / "docs-lint"
+    wt_docs_lint.parent.mkdir(parents=True, exist_ok=True)
+    _run(
+        ["git", "worktree", "add", "-q", "-b", "wt/docs-lint", str(wt_docs_lint), "main"],
+        cwd=trailhead,
+    )
+    th_readme = (wt_docs_lint / "README.md").read_text(encoding="utf-8")
+    (wt_docs_lint / "README.md").write_text(
+        th_readme + "\n## CLI Flags\n\n"
+        "- `--distance`: route distance in kilometres (required)\n"
+        "- `--climb`: total ascent in metres (default `0.0`)\n",
+        encoding="utf-8",
+    )
+
+    # --- 3rd sample project: metrics-cli (gives sidebar 3 authentic local repositories) ---
+    metrics_cli = DEMO_REPOS / "metrics-cli"
+    (metrics_cli / "src").mkdir(parents=True, exist_ok=True)
+    (metrics_cli / "tests").mkdir(parents=True, exist_ok=True)
+    (metrics_cli / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n", encoding="utf-8")
+    (metrics_cli / "README.md").write_text(
+        "# metrics-cli\n\n"
+        "Local JSONL latency and token-budget rollup utility.\n\n"
+        "    python -m src.metrics summary data/runs.jsonl\n",
+        encoding="utf-8",
+    )
+    (metrics_cli / "src" / "__init__.py").write_text("", encoding="utf-8")
+    (metrics_cli / "src" / "metrics.py").write_text(
+        '"""Summarize local p50/p95 wall times and prompt token counts."""\n'
+        "from __future__ import annotations\n\n"
+        "def percentile(values: list[float], pct: float) -> float:\n"
+        "    if not values:\n"
+        "        return 0.0\n"
+        "    ordered = sorted(values)\n"
+        "    idx = min(len(ordered) - 1, max(0, int(round((pct / 100.0) * (len(ordered) - 1)))))\n"
+        "    return ordered[idx]\n",
+        encoding="utf-8",
+    )
+    (metrics_cli / "tests" / "test_metrics.py").write_text(
+        "from src.metrics import percentile\n\n\n"
+        "def test_percentile_handles_sorted_input():\n"
+        "    assert percentile([10.0, 20.0, 30.0, 40.0, 50.0], 50) == 30.0\n",
+        encoding="utf-8",
+    )
+    _run(["git", "init", "-q", "-b", "main"], cwd=metrics_cli)
+    metrics_sha = _git_commit(metrics_cli, 5, "Initial p50/p95 local metrics summary CLI")
+
     # Mirror links inside DEMO_HOME/projects/ so both paths point to the exact repos.
-    for name in ("ledger", "trailhead"):
+    for name in ("ledger", "trailhead", "metrics-cli"):
         link = DEMO_HOME / "projects" / name
         if link.exists() or link.is_symlink():
             link.unlink()
@@ -600,14 +720,21 @@ def seed_sample_repos() -> dict[str, Any]:
 
     ledger_proj = ide_library.ensure_project(ledger, name="ledger")
     trailhead_proj = ide_library.ensure_project(trailhead, name="trailhead")
+    metrics_proj = ide_library.ensure_project(metrics_cli, name="metrics-cli")
     return {
         "ledger": str(ledger),
         "trailhead": str(trailhead),
+        "metrics_cli": str(metrics_cli),
+        "wt_vat_fix": str(wt_vat_fix),
+        "wt_cli_export": str(wt_cli_export),
+        "wt_docs_lint": str(wt_docs_lint),
         "ledger_project_id": ledger_proj.id,
         "trailhead_project_id": trailhead_proj.id,
+        "metrics_cli_project_id": metrics_proj.id,
         "ledger_base_sha": ledger_base_sha,
         "ledger_fix_sha": ledger_fix_sha,
         "trailhead_sha": trailhead_sha,
+        "metrics_cli_sha": metrics_sha,
     }
 
 
@@ -660,6 +787,9 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
     chat_store.save_chat_selection(ChatSelection(provider="local-openai", model="demo-local-model"))
 
     # --- Lead Assistant endless conversation (?view=chats) ---
+    # Seed 15 completed lead turns spread across the last 4 weeks so both ?view=chats looks
+    # rich and lived-in AND ?view=self-improvement "In daily use" displays genuine multi-week
+    # history (4 weeks, 15 requests) rather than "1 requests in the last 1 weeks".
     lead = chat_store.create_session(
         provider="local-openai",
         model="demo-local-model",
@@ -671,20 +801,139 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
     )
     chat_store.set_lead_session_id(lead.session_id)
 
-    lead_log = OrderLog(start_ms=now - 25 * 60_000)
+    historical_lead_turns: list[tuple[int, str, str, str]] = [
+        (
+            26,
+            "Audit `trailhead` CLI help flags and make sure pytest runs cleanly locally.",
+            "Read",
+            "Checked `src/trailhead.py` and `tests/test_trailhead.py` — all 4 tests pass in 0.08s.",
+        ),
+        (
+            24,
+            "Summarize the rounding rules in `ledger/docs/rounding.md` and save to Work memory.",
+            "remember",
+            "Saved the single-pass half-up VAT rounding rule to Work memory in `vault.db`.",
+        ),
+        (
+            22,
+            "Compare October order export totals against `data/invoices.json`.",
+            "Read",
+            (
+                "Loaded 9 invoices from `data/invoices.json`; "
+                "flagged 3 multi-line half-cent candidates."
+            ),
+        ),
+        (
+            20,
+            "Create a baseline `Launch budget` sheet with column formula `qty * price`.",
+            "node_create",
+            (
+                "Created the `Launch budget` sheet node with live "
+                "`qty * price` column formula and bar chart."
+            ),
+        ),
+        (
+            18,
+            "Check `metrics-cli` p50 and p95 latency rollups before tagging the utility.",
+            "Bash",
+            "Verified `metrics-cli` percentile calculations and added a passing unit check.",
+        ),
+        (
+            16,
+            "Draft `Q4 architecture & roadmap` slides covering CLIs, ACP, and local SQLite stores.",
+            "node_create",
+            "Created the 5-slide `Q4 architecture & roadmap` deck ready for Presenter view.",
+        ),
+        (
+            14,
+            "Check whether `ledger/money.py` uses `Decimal` everywhere with zero floats.",
+            "Read",
+            "Confirmed `ledger/money.py` uses `Decimal` + `ROUND_HALF_UP` exclusively.",
+        ),
+        (
+            12,
+            "Build `Local-first system diagram` whiteboard showing shell, IDE, vault, and models.",
+            "whiteboard",
+            "Built the local-first architecture diagram with 3 frames and connected system blocks.",
+        ),
+        (
+            10,
+            "Refresh `Q4 Revenue & Operations` dashboard with top 5 products and channel split.",
+            "node_update",
+            "Updated `Q4 Revenue & Operations` (v3) with EU/US breakdown and 5 top product rows.",
+        ),
+        (
+            8,
+            "Check `python -m dodaios.rsi.report` across recent delegated coding runs.",
+            "Bash",
+            "Verified 14 delegated runs across 3 cells; diff scanner caught C1 and C3 violations.",
+        ),
+        (
+            6,
+            "Review `Release 6.0 engineering notes` and attach metric chart + source links.",
+            "node_update",
+            "Updated `Release 6.0 engineering notes` with multi-runner IDE and memory metrics.",
+        ),
+        (
+            4,
+            "Add `ROUND_HALF_UP`, `to_cents`, and `Excalidraw` to my Voice Hub dictionary.",
+            "Read",
+            "Added 6 engineering terms to the local Custom Dictionary for keyless dictation.",
+        ),
+        (
+            2,
+            "Re-run `ledger` invoice export verification ahead of Friday month-end reconciliation.",
+            "Bash",
+            "Confirmed `INV-2041`, `INV-2043`, and `INV-2045` still drift by +0.01 EUR on `main`.",
+        ),
+        (
+            1,
+            "Prep `Q4 release highlights` clip summarizing v6.0.1 milestones for the team update.",
+            "node_update",
+            "Prepared the 4-scene `Q4 release highlights` clip ready in the Nodes library.",
+        ),
+    ]
+
+    lead_events: list[dict[str, Any]] = []
+    for idx, (days_ago, prompt_txt, tool_name, reply_txt) in enumerate(
+        historical_lead_turns, start=1
+    ):
+        turn_start = now - days_ago * DAY_MS - 2 * int(HOUR_S * 1000)
+        tl = OrderLog(start_ms=turn_start, after=lead_events or None)
+        tl._ts_ms = turn_start
+        tl.say(prompt_txt)
+        tid = f"lead-hist-{idx:02d}"
+        tl.add(
+            "turn_started",
+            turn_id=tid,
+            provider="local-openai",
+            model="demo-local-model",
+            effort="",
+            runner="api",
+        )
+        tl.turn_id = tid
+        tl.call(f"lh-{idx:02d}", tool_name, {"target": "ledger"})
+        tl.result(f"lh-{idx:02d}", "ok")
+        tl.text(reply_txt)
+        fin = tl.finish("done")
+        fin["payload"]["duration_ms"] = 4_200 + (idx % 5) * 900
+        lead_events.extend(tl.events)
+
+    lead_log = OrderLog(start_ms=now - 25 * 60_000, after=lead_events)
+    lead_log._ts_ms = now - 25 * 60_000
     lead_log.say(
         "Morning — check the local `ledger` repository for why three invoices are off by one cent "
         "against accounting, and prep our Q4 launch nodes."
     )
     lead_log.add(
         "turn_started",
-        turn_id="lead-turn-1",
+        turn_id="lead-turn-final",
         provider="local-openai",
         model="demo-local-model",
         effort="",
         runner="api",
     )
-    lead_log.turn_id = "lead-turn-1"
+    lead_log.turn_id = "lead-turn-final"
     lead_log.call("lc-1", "Read", {"file_path": f"{repos['ledger']}/docs/rounding.md"})
     lead_log.result(
         "lc-1",
@@ -706,16 +955,18 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
         "Ask me to hand off the regression tests or click **ledger** in the sidebar to watch "
         "the worktree runs."
     )
-    lead_log.finish("done")
-    _append_log(chat_store, lead.session_id, lead_log.events)
+    fin_lead = lead_log.finish("done")
+    fin_lead["payload"]["duration_ms"] = 6_800
+    lead_events.extend(lead_log.events)
+    _append_log(chat_store, lead.session_id, lead_events)
 
-    # --- 3 Multi-Runner Agentic IDE coding threads (runner-agnostic, zero competitor names) ---
-    # Thread 1: CLI Runner A · wt/vat-fix
+    # --- 3 Multi-Runner Agentic IDE coding threads (real git worktrees, varied durations) ---
+    # Thread 1: CLI Runner A · wt/vat-fix (18.4s, rich multi-step tool cards + full diff + pytest)
     s1 = chat_store.create_session(
         provider=prov_runner_a,
         model="runner-a-code",
         effort="",
-        cwd=repos["ledger"],
+        cwd=repos["wt_vat_fix"],
         permission_mode="bypass",
         title="CLI Runner A · wt/vat-fix",
         surface="agent",
@@ -739,47 +990,90 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
         turn_id="t1-turn-1",
         text=(
             "docs/rounding.md requires calculating VAT once on self.net with ROUND_HALF_UP "
-            "via ledger.money.to_cents. Summing per-line rounded VAT accumulates half-cent errors."
+            "via ledger.money.to_cents. Summing per-line rounded VAT accumulates half-cent errors "
+            "across multi-line subscriptions (INV-2041, INV-2043, INV-2045)."
         ),
-        duration_ms=1420,
+        duration_ms=2150,
     )
     for ev in plan_update_events(
         "t1-turn-1",
         "t1-plan-1",
         [
-            {"step": "Read docs/rounding.md and ledger/invoice.py", "status": "completed"},
+            {
+                "step": "Read docs/rounding.md, ledger/money.py, and ledger/invoice.py",
+                "status": "completed",
+            },
             {
                 "step": "Switch Invoice.vat to to_cents(self.net * self.vat_rate)",
                 "status": "completed",
             },
             {
-                "step": "Add regression tests for INV-2041, INV-2043, INV-2045",
+                "step": "Add regression tests for INV-2041, INV-2043, INV-2045, and all 9 rows",
                 "status": "completed",
             },
-            {"step": "Run python -m pytest -q in isolated worktree", "status": "completed"},
+            {
+                "step": "Run python -m pytest -q in isolated wt/vat-fix worktree",
+                "status": "completed",
+            },
         ],
     ):
         t1.add(ev["kind"], **ev["payload"])
     t1.call("t1-read-1", "Read", {"file_path": "docs/rounding.md"})
     t1.result(
         "t1-read-1",
-        "VAT is calculated once, on the invoice's net total, and rounded half up.",
+        "VAT is calculated once, on the invoice's net total, and rounded half up to the cent.\n"
+        "It is never rounded line by line: the half cents would add up.",
+    )
+    t1.call("t1-read-2", "Read", {"file_path": "ledger/money.py"})
+    t1.result(
+        "t1-read-2",
+        "def to_cents(amount: Decimal) -> Decimal:\n"
+        "    return amount.quantize(CENT, rounding=ROUND_HALF_UP)",
+    )
+    t1.call("t1-read-3", "Read", {"file_path": "ledger/invoice.py"})
+    t1.result(
+        "t1-read-3",
+        "    @property\n"
+        "    def vat(self) -> Decimal:\n"
+        "        return sum(\n"
+        '            (to_cents(line.net * self.vat_rate) for line in self.lines), Decimal("0")\n'
+        "        )",
     )
     t1.edit(
         "t1-edit-1",
         "ledger/invoice.py",
-        'return sum((to_cents(line.net * self.vat_rate) for line in self.lines), Decimal("0"))',
-        "return to_cents(self.net * self.vat_rate)",
+        "    @property\n"
+        "    def vat(self) -> Decimal:\n"
+        "        return sum("
+        '(to_cents(line.net * self.vat_rate) for line in self.lines), Decimal("0"))',
+        "    @property\n"
+        "    def vat(self) -> Decimal:\n"
+        "        return to_cents(self.net * self.vat_rate)",
     )
     t1.edit(
         "t1-edit-2",
         "tests/test_invoice.py",
-        'assert invoices["INV-2038"].customer == "Nordlicht Studio"',
-        'assert invoices["INV-2038"].customer == "Nordlicht Studio"\n\n\n'
+        '    assert invoices["INV-2038"].customer == "Nordlicht Studio"',
+        '    assert invoices["INV-2038"].customer == "Nordlicht Studio"\n\n\n'
         "def test_vat_rounds_once_on_net_total():\n"
         '    inv = load()["INV-2041"]\n'
-        "    assert (inv.net, inv.vat, inv.total) == "
-        '(Decimal("78.50"), Decimal("14.92"), Decimal("93.42"))',
+        '    assert inv.net == Decimal("78.50")\n'
+        '    assert inv.vat == Decimal("14.92")\n'
+        '    assert inv.total == Decimal("93.42")\n\n\n'
+        "def test_inv_2043_reconciles_to_the_cent():\n"
+        '    inv = load()["INV-2043"]\n'
+        "    assert inv.vat == to_cents(inv.net * inv.vat_rate)\n\n\n"
+        "def test_all_exported_invoices_follow_net_vat_rule():\n"
+        "    for inv in load().values():\n"
+        "        assert inv.vat == to_cents(inv.net * inv.vat_rate)",
+    )
+    t1.run(
+        "t1-bash-0",
+        "python -m ledger show INV-2041",
+        "INV-2041  Brightwell Dental\n\n"
+        "  Net                                 78.50 EUR\n"
+        "  VAT 19%                             14.92 EUR\n"
+        "  Total                               93.42 EUR\n",
     )
     t1.run(
         "t1-bash-1",
@@ -792,15 +1086,16 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
         "using `ROUND_HALF_UP` from `ledger/money.py`, and added regression tests covering "
         "`INV-2041`, `INV-2043`, and `INV-2045`.\n\nAll **9 passed in 0.14s**."
     )
-    t1.finish("done")
+    fin1 = t1.finish("done")
+    fin1["payload"]["duration_ms"] = 18_400
     _append_log(chat_store, s1.session_id, t1.events)
 
-    # Thread 2: ACP Runtime · wt/cli-export
+    # Thread 2: ACP Runtime · wt/cli-export (14.2s)
     s2 = chat_store.create_session(
         provider=prov_acp,
         model="acp-runtime-v2",
         effort="",
-        cwd=repos["ledger"],
+        cwd=repos["wt_cli_export"],
         permission_mode="bypass",
         title="ACP Runtime · wt/cli-export",
         surface="agent",
@@ -821,9 +1116,9 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
         turn_id="t2-turn-1",
         text=(
             "ACP JSON-RPC 2.0 runtime session: inspect ledger/__main__.py and wire optional "
-            "CSV writer."
+            "RFC 4180 CSV writer while keeping fixed-width table output byte-identical."
         ),
-        duration_ms=980,
+        duration_ms=1380,
     )
     for ev in plan_update_events(
         "t2-turn-1",
@@ -840,8 +1135,8 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
     t2.edit(
         "t2-edit-1",
         "ledger/__main__.py",
-        'sub.add_parser("list", help="every invoice with its total")',
-        'list_cmd = sub.add_parser("list", help="every invoice with its total")\n'
+        '    sub.add_parser("list", help="every invoice with its total")',
+        '    list_cmd = sub.add_parser("list", help="every invoice with its total")\n'
         '    list_cmd.add_argument("--csv", action="store_true", help="emit RFC 4180 CSV")',
     )
     t2.run(
@@ -851,17 +1146,19 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
         "11 passed in 0.16s\n",
     )
     t2.text(
-        "Added `--csv` export mode via stdlib `csv` over the shared ACP runtime stream. 11 passed."
+        "Added `--csv` export mode via stdlib `csv` over the shared ACP runtime stream. "
+        "Default text table alignment stayed unchanged.\n\n**11 passed in 0.16s**."
     )
-    t2.finish("done")
+    fin2 = t2.finish("done")
+    fin2["payload"]["duration_ms"] = 14_200
     _append_log(chat_store, s2.session_id, t2.events)
 
-    # Thread 3: Custom CLI · wt/docs-lint
+    # Thread 3: Custom CLI · wt/docs-lint (7.6s, enriched with plan + file edit + pytest summary)
     s3 = chat_store.create_session(
         provider=prov_custom,
         model="custom-cli-lint",
         effort="",
-        cwd=repos["trailhead"],
+        cwd=repos["wt_docs_lint"],
         permission_mode="bypass",
         title="Custom CLI · wt/docs-lint",
         surface="agent",
@@ -877,8 +1174,38 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
         runner="custom-cli",
     )
     t3.turn_id = "t3-turn-1"
+    t3.add(
+        "reasoning",
+        turn_id="t3-turn-1",
+        text=(
+            "Cross-check argparse flags in src/trailhead.py against README.md examples "
+            "and document --distance and --climb defaults clearly."
+        ),
+        duration_ms=860,
+    )
+    for ev in plan_update_events(
+        "t3-turn-1",
+        "t3-plan-1",
+        [
+            {
+                "step": "Compare argparse flags in src/trailhead.py with README.md",
+                "status": "completed",
+            },
+            {"step": "Document --distance and --climb flags in README.md", "status": "completed"},
+            {"step": "Run CLI example and pytest suite in wt/docs-lint", "status": "completed"},
+        ],
+    ):
+        t3.add(ev["kind"], **ev["payload"])
     t3.call("t3-read-1", "Read", {"file_path": "src/trailhead.py"})
     t3.result("t3-read-1", "FLAT_KMH = 4.5\nCLIMB_M_PER_HOUR = 400")
+    t3.edit(
+        "t3-edit-1",
+        "README.md",
+        "    python -m pytest -q",
+        "    python -m pytest -q\n\n## CLI Flags\n\n"
+        "- `--distance`: route distance in kilometres (required)\n"
+        "- `--climb`: total ascent in metres (default `0.0`)",
+    )
     t3.run(
         "t3-bash-1",
         "python -m src.trailhead plan --distance 14.5 --climb 820 && python -m pytest -q",
@@ -886,8 +1213,12 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
         "....                                                                     [100%]\n"
         "4 passed in 0.08s\n",
     )
-    t3.text("CLI help and README example match (`5 h 16 min`). All 4 tests pass.")
-    t3.finish("done")
+    t3.text(
+        "Synced `README.md` CLI flag docs (`--distance`, `--climb`) with `src/trailhead.py` "
+        "and confirmed the sample output (`5 h 16 min`).\n\nAll **4 passed in 0.08s**."
+    )
+    fin3 = t3.finish("done")
+    fin3["payload"]["duration_ms"] = 7_600
     _append_log(chat_store, s3.session_id, t3.events)
 
     # --- Team Threads (team_threads.db) ---
@@ -920,22 +1251,23 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
         return sess.session_id
 
     # Team 1: Peers mode (Own plans -> Challenge -> Master plan -> Build -> Review)
+    # Distinct monograms: Architect (AR), Builder (BU), Reviewer (RE) — zero competitor names!
     p_m1_sid = _make_member_session(
-        "Team · Seat 1 · Planner",
+        "Team · Architect",
         prov_runner_a,
         "planner-v2",
         "Proposed consolidating VAT calculation onto Invoice.net via "
         "to_cents(self.net * self.vat_rate).",
     )
     p_m2_sid = _make_member_session(
-        "Team · Seat 2 · Builder",
+        "Team · Builder",
         prov_acp,
         "builder-v2",
         "Implemented to_cents(self.net * self.vat_rate) in ledger/invoice.py and "
         "verified 9 passing pytest checks.",
     )
     p_m3_sid = _make_member_session(
-        "Team · Seat 3 · Reviewer",
+        "Team · Reviewer",
         prov_custom,
         "reviewer-v2",
         "Flagged missing multi-line half-cent regression test in round 1; "
@@ -963,7 +1295,7 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
                 "session_id": p_m1_sid,
                 "provider": prov_runner_a,
                 "model": "planner-v2",
-                "name": "Seat 1 · Planner",
+                "name": "Architect",
                 "family": "family-a",
             },
             {
@@ -971,7 +1303,7 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
                 "session_id": p_m2_sid,
                 "provider": prov_acp,
                 "model": "builder-v2",
-                "name": "Seat 2 · Builder",
+                "name": "Builder",
                 "family": "family-b",
             },
             {
@@ -979,7 +1311,7 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
                 "session_id": p_m3_sid,
                 "provider": prov_custom,
                 "model": "reviewer-v2",
-                "name": "Seat 3 · Reviewer",
+                "name": "Reviewer",
                 "family": "family-c",
             },
         ],
@@ -989,7 +1321,8 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
             "plan_round": 2,
             "review_round": 2,
             "turns": 11,
-            "elapsed_ms": 6 * 60_000,
+            "active_ms": 4 * 60_000,
+            "elapsed_ms": 4 * 60_000,
             "cost_usd": 0.0,
             "cost_partial": True,
         },
@@ -1255,21 +1588,21 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
 
     # Team 2: Planner & Builder mode (living plan with done_when checks on ledger/invoice.py)
     pb_m1_sid = _make_member_session(
-        "Planned · Seat 1 · Planner",
+        "Planned · Architect",
         prov_runner_a,
         "planner-v2",
         "Authored 2-step living plan with explicit done_when pytest checks for ledger "
         "VAT rounding.",
     )
     pb_m2_sid = _make_member_session(
-        "Planned · Seat 2 · Builder",
+        "Planned · Builder",
         prov_acp,
         "builder-v2",
         "Executed Step 1 (ledger/invoice.py -> to_cents(self.net * self.vat_rate)) and "
         "Step 2 (regression tests).",
     )
     pb_m3_sid = _make_member_session(
-        "Planned · Seat 3 · Reviewer",
+        "Planned · Reviewer",
         prov_custom,
         "reviewer-v2",
         "Reviewed plan v1 and both build steps; verified all done_when checks pass.",
@@ -1302,6 +1635,7 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
         "step_round": 1,
         "final_round": 1,
         "turns": 8,
+        "active_ms": 4 * 60_000,
         "elapsed_ms": 4 * 60_000,
         "cost_usd": 0.0,
         "cost_partial": True,
@@ -1328,7 +1662,7 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
                 "session_id": pb_m1_sid,
                 "provider": prov_runner_a,
                 "model": "planner-v2",
-                "name": "Seat 1 · Planner",
+                "name": "Architect",
                 "family": "family-a",
             },
             {
@@ -1336,7 +1670,7 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
                 "session_id": pb_m2_sid,
                 "provider": prov_acp,
                 "model": "builder-v2",
-                "name": "Seat 2 · Builder",
+                "name": "Builder",
                 "family": "family-b",
             },
             {
@@ -1344,7 +1678,7 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
                 "session_id": pb_m3_sid,
                 "provider": prov_custom,
                 "model": "reviewer-v2",
-                "name": "Seat 3 · Reviewer",
+                "name": "Reviewer",
                 "family": "family-c",
             },
         ],
@@ -1572,8 +1906,35 @@ def seed_chats_and_teams(repos: dict[str, Any]) -> dict[str, Any]:
     planned_work["accepted"] = [1, 2]
     team_store.update(planned_id, state="done", phase="done", work=planned_work)
 
-    chat_store.close()
+    # Stagger team message timestamps across 4 minutes so Story turns read naturally
+    # (e.g. 13:01..13:05) instead of every turn sharing the same wall-clock minute.
+    import sqlite3
+
     team_store.close()
+    tconn = sqlite3.connect(str(DEMO_DATA / "team_threads.db"))
+    try:
+        for tid, start_offset_min in ((peers_id, 18), (planned_id, 34)):
+            rows = tconn.execute(
+                "SELECT seq FROM team_thread_entries WHERE team_id = ? ORDER BY seq ASC",
+                (tid,),
+            ).fetchall()
+            span_ms = 4 * 60_000
+            start_ms = now - start_offset_min * 60_000
+            step_ms = span_ms // max(1, len(rows) - 1) if len(rows) > 1 else 0
+            for idx, (seq_num,) in enumerate(rows):
+                tconn.execute(
+                    "UPDATE team_thread_entries SET ts_ms = ? WHERE seq = ?",
+                    (start_ms + idx * step_ms, seq_num),
+                )
+            tconn.execute(
+                "UPDATE team_threads SET created_ms = ?, updated_ms = ? WHERE team_id = ?",
+                (start_ms, start_ms + span_ms, tid),
+            )
+        tconn.commit()
+    finally:
+        tconn.close()
+
+    chat_store.close()
 
     return {
         "lead_session_id": lead.session_id,
@@ -2109,6 +2470,7 @@ def seed_rsi_and_self_build() -> dict[str, Any]:
         "6/8 Running genuine zero-API dodaios.rsi.bench & dodaios.rsi.night + "
         "seeding self_build.db..."
     )
+    import sqlite3
 
     py = demo_python()
     # (a) Literal CLI transcript: python -m dodaios.rsi.bench
@@ -2117,8 +2479,7 @@ def seed_rsi_and_self_build() -> dict[str, Any]:
     bench_transcript.write_text(bench_proc.stdout, encoding="utf-8")
     log.info("  dodaios.rsi.bench first line: %s", bench_proc.stdout.strip().splitlines()[0])
 
-    # (b) Literal CLI transcript: python -m dodaios.rsi.night --sandbox /tmp/dodaios-video-
-    # demo/rsi-seed --plant recall.min_score=12 --nights 3
+    # (b) Literal CLI transcript for scene_12: planted sandbox demo (--plant recall.min_score=12)
     rsi_seed_dir = DEMO_ROOT / "rsi-seed"
     if rsi_seed_dir.exists():
         shutil.rmtree(rsi_seed_dir)
@@ -2138,31 +2499,60 @@ def seed_rsi_and_self_build() -> dict[str, Any]:
     )
     night_transcript = DEMO_TRANSCRIPTS / "rsi_night.txt"
     night_transcript.write_text(night_proc.stdout, encoding="utf-8")
-    log.info("  dodaios.rsi.night summary:\n%s", night_proc.stdout.strip())
+    log.info("  dodaios.rsi.night (planted transcript) summary:\n%s", night_proc.stdout.strip())
 
-    # (c) Copy the genuine CLI sandbox stores (bench.db, params.db, self_changes.db) into
-    #     DEMO_DATA and update bench.db task rows to source='mined' (valid Source.MINED enum,
-    # matching NightService's default sources=(Source.MINED, Source.MADE) so ?view=self-
-    # improvement
-    # renders tasks_total=330, si-headline, si-scores, score curve, and expandable si-change-
-    # proof).
-    import sqlite3
+    # (c) Genuine UN-PLANTED 6-night sandbox run for ?view=self-improvement UI:
+    #     Runs in-process through dodaios.rsi.night.sandbox() stepping a simulated daily clock
+    #     from Day -6 (shipped baseline) through Day -5..today so EVERY append-only SQLite trigger
+    #     stays 100% intact while generating genuine multi-day dates and +11.1 pts recall gain
+    #     (92.6% vs 81.5%, prompt 116 -> 70 tokens / 40% shorter, recall.min_score = 4.0).
+    from unittest.mock import patch
+
+    from dodaios.rsi import night as rsi_night
+    from dodaios.rsi.bench.model import Domain
+
+    rsi_ui_dir = DEMO_ROOT / "rsi-ui"
+    if rsi_ui_dir.exists():
+        shutil.rmtree(rsi_ui_dir)
+    rsi_ui_dir.mkdir(parents=True, exist_ok=True)
+
+    now_wall_ms = int(time.time() * 1000)
+    ui_round_lines: list[str] = []
+    sim_time_s = [float(now_wall_ms - 6 * DAY_MS - 2 * int(HOUR_S * 1000)) / 1000.0]
+
+    with patch("time.time", side_effect=lambda: sim_time_s[0]):
+        box = rsi_night.sandbox(rsi_ui_dir)
+        try:
+            box.night._clock = lambda: int(sim_time_s[0] * 1000)
+            # Day -6: genuine baseline measurement as shipped (0.0 pts, 81.5%, 116 tokens)
+            day0_pt = box.night._advantage(Domain.RECALL, int(sim_time_s[0] * 1000))
+            if day0_pt is not None:
+                box.bench.add_series([day0_pt])
+            for night_idx in range(6):
+                days_ago = 5 - night_idx
+                sim_time_s[0] = (
+                    float(now_wall_ms - days_ago * DAY_MS - 2 * int(HOUR_S * 1000)) / 1000.0
+                )
+                rep = box.night.run()
+                ui_round_lines.append(f"Night {night_idx + 1}")
+                for line in rep.lines():
+                    ui_round_lines.append(line.strip())
+        finally:
+            box.close()
+
+    log.info("  dodaios.rsi.night (UI 6-night multi-day run):\n%s", "\n".join(ui_round_lines[:16]))
 
     for db_name in ("bench.db", "params.db", "self_changes.db"):
-        src = rsi_seed_dir / db_name
+        src = rsi_ui_dir / db_name
         if src.is_file():
             shutil.copy2(src, DEMO_DATA / db_name)
+
     conn = sqlite3.connect(str(DEMO_DATA / "bench.db"))
     try:
         conn.execute("UPDATE tasks SET source = 'mined' WHERE source = 'seed'")
         conn.commit()
     finally:
         conn.close()
-    ui_round_lines = [
-        line.strip()
-        for line in night_proc.stdout.splitlines()
-        if line.strip().startswith(("Night ", "Measured ", "Checked ", "In effect now:"))
-    ]
 
     # (d) Seed data/self_build.db (BuildLedger) + data/self_build_signals.db (SignalStore)
     from dodaios.self_build.ledger import BuildLedger, now_ms
@@ -2173,6 +2563,36 @@ def seed_rsi_and_self_build() -> dict[str, Any]:
     ledger = BuildLedger(DEMO_DATA / "self_build.db")
     # Backdate first_seen_ms by 14 days so the quiet-start banner never obscures Built for you.
     ledger.set_meta(META_FIRST_SEEN, str(now_ms() - 14 * DAY_MS))
+
+    b_skill = ledger.open_case(
+        Kind.SKILL,
+        "vat-rounding-diff-checklist",
+        "VAT rounding diff checklist",
+        case=(
+            "You checked multi-line half-up VAT rules on 3 separate ledger pull requests. "
+            "Built a reusable local skill that verifies Decimal quantization and regression rows."
+        ),
+        evidence=(
+            "Chat turn 2026-11-22: verify half-up VAT rounding on multi-line invoices",
+            "Chat turn 2026-11-27: check INV-2041 and INV-2043 net totals before merge",
+            "Chat turn 2026-12-01: confirm zero float usage in ledger/money.py",
+        ),
+    )
+    ledger.attach_artefact(
+        b_skill.id,
+        {"type": "skill", "id": "vat-rounding-checklist"},
+        {"type": "skill", "id": "vat-rounding-checklist"},
+    )
+    ledger.attach_proof(
+        b_skill.id,
+        passed=True,
+        judge="skill-dry-run",
+        detail="Validated checklist against 9 ledger invoices with 0 false positives.",
+    )
+    ledger.set_state(b_skill.id, State.PROVING, "Passed local verification")
+    ledger.set_state(b_skill.id, State.TRIAL, "Live on trial with one-click undo")
+    for _ in range(5):
+        ledger.record_use(b_skill.id, Outcome.ACCEPTED)
 
     b_trial = ledger.open_case(
         Kind.ROUTINE,
@@ -2239,25 +2659,59 @@ def seed_rsi_and_self_build() -> dict[str, Any]:
     ledger.set_state(b_kept.id, State.KEPT, "Kept after 6 accepted uses")
     ledger.close()
 
-    # Populate 2 noticed multi-day patterns in self_build_signals.db so "Noticed so far" is
-    # populated.
+    # Backdate trial_started_ms so "Built for you" displays Day 4 of 14 and Day 3 of 14
+    # instead of "Day 0 of 14".
+    sb_conn = sqlite3.connect(str(DEMO_DATA / "self_build.db"))
+    try:
+        sb_now = now_ms()
+        sb_conn.execute(
+            "UPDATE builds SET created_ms = ?, trial_started_ms = ?, updated_ms = ? WHERE id = ?",
+            (sb_now - 5 * DAY_MS, sb_now - 4 * DAY_MS - 3600_000, sb_now - 3600_000, b_skill.id),
+        )
+        sb_conn.execute(
+            "UPDATE builds SET created_ms = ?, trial_started_ms = ?, updated_ms = ? WHERE id = ?",
+            (sb_now - 4 * DAY_MS, sb_now - 3 * DAY_MS - 3600_000, sb_now - 1800_000, b_trial.id),
+        )
+        sb_conn.execute(
+            "UPDATE builds SET created_ms = ?, trial_started_ms = ?, updated_ms = ? WHERE id = ?",
+            (sb_now - 12 * DAY_MS, sb_now - 11 * DAY_MS, sb_now - 2 * DAY_MS, b_kept.id),
+        )
+        sb_conn.commit()
+    finally:
+        sb_conn.close()
+
+    # Populate 2 noticed multi-day patterns in self_build_signals.db so "Noticed so far" is rich.
     sig = SignalStore(DEMO_DATA / "self_build_signals.db")
     base_ts = now_ms()
-    stems = ("launch", "budget", "sheet", "totals")
-    cluster = sig.new_cluster("refresh-launch-budget-sheet", stems, base_ts - 5 * DAY_MS)
+    stems_1 = ("launch", "budget", "sheet", "totals")
+    cluster_1 = sig.new_cluster("refresh-launch-budget-sheet", stems_1, base_ts - 5 * DAY_MS)
     for offset_days, text in (
         (5, "Export Q4 launch budget sheet to summary table"),
         (2, "Refresh launch budget sheet totals and chart"),
     ):
-        ts = base_ts - offset_days * DAY_MS
         sig.add_turn(
-            ts_ms=ts,
+            ts_ms=base_ts - offset_days * DAY_MS,
             channel="chat",
             conversation="lead",
             text=text,
-            stems=stems,
-            cluster=cluster.id,
+            stems=stems_1,
+            cluster=cluster_1.id,
             tools=("node_read",),
+        )
+    stems_2 = ("invoice", "csv", "export", "accounting")
+    cluster_2 = sig.new_cluster("export-monthly-vat-csv", stems_2, base_ts - 6 * DAY_MS)
+    for offset_days, text in (
+        (6, "Generate monthly VAT CSV export from ledger/data/invoices.json"),
+        (1, "Format ledger CSV columns for accounting reconciliation"),
+    ):
+        sig.add_turn(
+            ts_ms=base_ts - offset_days * DAY_MS,
+            channel="chat",
+            conversation="lead",
+            text=text,
+            stems=stems_2,
+            cluster=cluster_2.id,
+            tools=("Bash",),
         )
     sig.close()
 
@@ -2265,13 +2719,14 @@ def seed_rsi_and_self_build() -> dict[str, Any]:
         "bench_transcript": str(bench_transcript),
         "night_transcript": str(night_transcript),
         "ui_rounds": ui_round_lines,
+        "self_build_skill_id": b_skill.id,
         "self_build_trial_id": b_trial.id,
         "self_build_kept_id": b_kept.id,
     }
 
 
 # ---------------------------------------------------------------------------
-# 7. Clean 6-Kind NodeStore Library (NO retired design kind!)
+# 7. Clean 6-Kind NodeStore Library (8 Custom Nodes, Symmetrical 4x2 Grid!)
 # ---------------------------------------------------------------------------
 
 LAUNCH_BUDGET = {
@@ -2305,20 +2760,409 @@ LAUNCH_BUDGET = {
     ],
 }
 
+MONTHLY_INVOICE_LEDGER = {
+    "note": "Reconciled EU subscription invoices (19% VAT rounded once on net total)",
+    "sheets": [
+        {
+            "name": "Invoices",
+            "columns": [
+                {"key": "invoice", "label": "Invoice", "width": 140},
+                {"key": "customer", "label": "Customer", "width": 210},
+                {"key": "net", "label": "Net", "type": "currency", "unit": "EUR"},
+                {
+                    "key": "vat",
+                    "label": "VAT 19%",
+                    "type": "currency",
+                    "unit": "EUR",
+                    "formula": "round(net * 0.19, 2)",
+                    "total": "sum",
+                },
+                {
+                    "key": "total",
+                    "label": "Total",
+                    "type": "currency",
+                    "unit": "EUR",
+                    "formula": "net + vat",
+                    "total": "sum",
+                },
+            ],
+            "rows": [
+                {"invoice": "INV-2041", "customer": "Brightwell Dental", "net": 78.50},
+                {"invoice": "INV-2042", "customer": "Fernhill Bakery", "net": 114.00},
+                {"invoice": "INV-2043", "customer": "Atlas Surveying", "net": 82.50},
+                {"invoice": "INV-2044", "customer": "Juniper Health", "net": 204.00},
+                {"invoice": "INV-2045", "customer": "Lumen Architects", "net": 143.00},
+                {"invoice": "INV-2046", "customer": "Marrow & Finch", "net": 60.80},
+            ],
+            "charts": [
+                {"type": "column", "title": "Invoice Total", "x": "invoice", "series": ["total"]}
+            ],
+        }
+    ],
+}
+
+Q4_REVENUE_OPERATIONS = {
+    "summary": "Q4 revenue and operations metrics — sandboxed offline HTML dashboard (v4).",
+    "sources": ["ledger/data/invoices.json", "q4_orders_export.csv"],
+    "sections": [
+        {
+            "title": "Q4 Operations",
+            "text": "Revenue grew for the third consecutive month while returns stayed under 4%.",
+            "metrics": [
+                {"label": "Revenue", "value": "48.2k €", "delta": "+12 %", "detail": "vs. Sep"},
+                {"label": "Orders", "value": "1,204", "delta": "+86", "detail": "98.4% reconciled"},
+                {"label": "Gross margin", "value": "68.4%", "delta": "+2.1%", "detail": "EU + US"},
+                {"label": "Return rate", "value": "3.4%", "delta": "-0.6%", "better": "lower"},
+            ],
+            "charts": [
+                {
+                    "type": "line",
+                    "title": "Revenue per month (k €)",
+                    "x": ["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+                    "series": [
+                        {"name": "2026", "data": [36.4, 39.9, 43.1, 48.2, 52.6, 57.4]},
+                        {"name": "2025", "data": [31.0, 33.5, 34.2, 37.8, 40.1, 42.9]},
+                    ],
+                },
+                {
+                    "type": "bar",
+                    "title": "Orders by channel, Q4",
+                    "x": ["Direct", "EU Partners", "Enterprise", "Self-serve"],
+                    "data": [742, 351, 184, 111],
+                },
+            ],
+            "tables": [
+                {
+                    "title": "Top accounts & plans",
+                    "columns": ["Plan", "Seats", "Revenue", "Reconciled"],
+                    "rows": [
+                        ["Team plan, monthly", 412, "20,394 €", "100%"],
+                        ["Business plan, monthly", 168, "14,952 €", "100%"],
+                        ["Audit log add-on", 244, "4,758 €", "100%"],
+                        ["Priority support", 118, "2,891 €", "100%"],
+                        ["Extra seat packs", 548, "5,206 €", "100%"],
+                    ],
+                }
+            ],
+        }
+    ],
+}
+
+RELEASE_6_0_DOCS = {
+    "summary": (
+        "Dodaios 6.0.1 engineering sign-off: multi-runner Agentic IDE, local SQLite Memory Vault, "
+        "independent C1-C7 verification, and six offline sandboxed node editors."
+    ),
+    "markdown": (
+        "## Release highlights\n\n"
+        "All **9 ledger invoice tests** pass on `wt/vat-fix` after consolidating VAT rounding "
+        "onto `Invoice.net` via `to_cents(self.net * self.vat_rate)` with `ROUND_HALF_UP`.\n\n"
+        "```chart\n"
+        '{"type": "bar", "title": "Verified coding runs by runner", '
+        '"x": ["CLI Runner A", "ACP Runtime", "Custom CLI"], "data": [6, 3, 3]}\n'
+        "```\n\n"
+        "> [!TIP]\n"
+        "> **Offline guarantee** Every node renders from a checked JSON spec into standalone "
+        "sandboxed HTML with zero outbound network requests.\n\n"
+        "## Sign-off checklist\n\n"
+        "- [x] Local SQLite stores (`agent_chat.db`, `vault.db`, `verification.db`, `folio.db`)\n"
+        "- [x] Multi-model Team Rooms with independent peer review rounds\n"
+        "- [x] Six-night self-improvement run (+11.1 pts recall, -40% prompt tokens)\n\n"
+        "## Sources\n\n"
+        "- [Dodaios documentation](https://dodaios.ai)\n"
+        "- [Source repository](https://github.com/Dodaios/Dodaios)\n"
+    ),
+}
+
+VAT_ROUNDING_SPEC_DOCS = {
+    "summary": (
+        "Accounting reconciliation contract for the ledger repository: round VAT once on the "
+        "invoice net total with Decimal ROUND_HALF_UP."
+    ),
+    "markdown": (
+        "## Rounding rule\n\n"
+        "1. **Line net** Multiply quantity by unit price and quantize half up to `0.01 EUR`.\n"
+        "2. **Invoice VAT** Sum every line net first, then compute "
+        "`to_cents(self.net * self.vat_rate)` once.\n"
+        "3. **Regression check** Assert `INV-2041` (`93.42 EUR`), `INV-2043`, "
+        "and `INV-2045` before export.\n"
+    ),
+}
+
+Q4_ROADMAP_SLIDES = {
+    "accent": "amber",
+    "theme": "dark",
+    "font": "editorial",
+    "slides": [
+        {
+            "layout": "title",
+            "kicker": "Release 6.0.1 · Local-first workspace",
+            "title": "Q4 architecture & roadmap",
+            "subtitle": "Multi-runner Agentic IDE, SQLite memory, verification, and offline nodes",
+            "background": {"gradient": {"from": "#141416", "to": "#0A0A0C", "angle": 135}},
+        },
+        {
+            "layout": "stats",
+            "kicker": "Measured locally",
+            "title": "Three numbers behind Dodaios 6.0",
+            "stats": [
+                {"value": "10+", "label": "Coding CLIs & ACP", "detail": "One worktree contract"},
+                {"value": "-40%", "label": "Prompt tokens", "detail": "116 -> 70 per turn"},
+                {"value": "+11.1", "label": "Recall gain", "detail": "54 sealed tasks"},
+            ],
+            "elements": [
+                {
+                    "type": "shape",
+                    "shape": "callout",
+                    "x": 910,
+                    "y": 140,
+                    "w": 290,
+                    "h": 116,
+                    "text": "Zero cloud lock-in",
+                    "size": 22,
+                    "bold": True,
+                    "anim": "pop",
+                }
+            ],
+        },
+        {
+            "layout": "chart",
+            "kicker": "Verification ledger",
+            "title": "Verified runs climbed every week",
+            "text": "Independent C1-C7 checks run after every worktree turn.",
+            "chart": {
+                "type": "column",
+                "unit": "runs",
+                "x": ["W45", "W46", "W47", "W48"],
+                "series": [{"name": "Verified", "data": [18, 26, 34, 42]}],
+            },
+            "notes": "Highlight C1 deleted-test detection on real diffs.",
+        },
+        {
+            "layout": "steps",
+            "kicker": "Execution flow",
+            "title": "From prompt to verified local merge",
+            "steps": [
+                {"title": "Lead brief", "text": "Reads local repo context and Memory Vault"},
+                {"title": "Isolated worktrees", "text": "Parallel CLI and ACP threads edit safely"},
+                {
+                    "title": "Independent checks",
+                    "text": "C1-C7 diff scan + pytest gate before landing",
+                },
+            ],
+        },
+        {
+            "layout": "closing",
+            "kicker": "Apache-2.0 Open Source",
+            "title": "Next: v6.1 parity & headless fleet",
+            "bullets": ["Windows 11 desktop sign-off", "macOS & Linux headless builds"],
+        },
+    ],
+}
+
+Q4_RELEASE_CLIPS = {
+    "format": "wide",
+    "theme": "dark",
+    "accent": "amber",
+    "scenes": [
+        {
+            "type": "title",
+            "kicker": "Dodaios 6.0.1",
+            "title": "Local-first engineering workspace",
+            "text": "Your models, your repositories, your machine.",
+            "seconds": 3.5,
+        },
+        {
+            "type": "stat",
+            "kicker": "Shared runner contract",
+            "value": "10+",
+            "label": "official coding CLIs & ACP runtimes",
+            "detail": "isolated git worktrees side by side",
+            "seconds": 3.5,
+        },
+        {
+            "type": "bars",
+            "kicker": "Six-night self-improvement",
+            "title": "Memory prompt tokens per turn",
+            "unit": "tok",
+            "items": [
+                {"label": "As shipped", "value": 116},
+                {"label": "After tuning", "value": 70},
+            ],
+            "seconds": 4.0,
+        },
+        {
+            "type": "end",
+            "kicker": "Apache-2.0",
+            "title": "Ready locally — zero lock-in",
+            "text": "dodaios.ai · github.com/Dodaios/Dodaios",
+            "transition": "zoom",
+            "seconds": 3.0,
+        },
+    ],
+}
+
+
+def _build_local_first_whiteboard_scene(now_ms_val: int) -> dict[str, Any]:
+    """Build a crisp, title-matched Local-first system diagram via Dodaios's own board ops.
+
+    Every element carries customData={'by': 'assistant'} so Excalidraw's native LiveBuild +
+    BoardPresence animated hand draws the frames, boxes, and arrows stroke-by-stroke on open.
+    """
+    from dodaios.nodes.board.ops import apply_actions
+    from dodaios.nodes.board.scene import empty_scene
+
+    actions: list[dict[str, Any]] = [
+        {
+            "do": "add",
+            "type": "box",
+            "id": "lead",
+            "label": "Lead Assistant\n(Chat + Voice)",
+            "x": 60,
+            "y": 155,
+            "w": 220,
+            "h": 92,
+            "color": "yellow",
+        },
+        {
+            "do": "add",
+            "type": "box",
+            "id": "nodes",
+            "label": "6 Offline Nodes\n(Sandboxed HTML)",
+            "x": 380,
+            "y": 80,
+            "w": 230,
+            "h": 92,
+            "color": "violet",
+        },
+        {
+            "do": "add",
+            "type": "box",
+            "id": "ide",
+            "label": "Agentic IDE\n(Worktrees + ACP)",
+            "x": 380,
+            "y": 230,
+            "w": 230,
+            "h": 92,
+            "color": "blue",
+        },
+        {
+            "do": "add",
+            "type": "box",
+            "id": "vault",
+            "label": "SQLite Memory\n(FTS5 + History)",
+            "x": 730,
+            "y": 80,
+            "w": 220,
+            "h": 92,
+            "color": "green",
+        },
+        {
+            "do": "add",
+            "type": "box",
+            "id": "verify",
+            "label": "Verification & RSI\n(C1-C7 + Nightly)",
+            "x": 730,
+            "y": 230,
+            "w": 220,
+            "h": 92,
+            "color": "orange",
+        },
+        {
+            "do": "add",
+            "type": "box",
+            "id": "models",
+            "label": "Your Models\n(CLIs + Local Ollama)",
+            "x": 365,
+            "y": 440,
+            "w": 260,
+            "h": 84,
+            "color": "gray",
+        },
+        {
+            "do": "add",
+            "type": "frame",
+            "id": "f_workspace",
+            "label": "Local Workspace",
+            "children": ["lead", "nodes", "ide"],
+        },
+        {
+            "do": "add",
+            "type": "frame",
+            "id": "f_stores",
+            "label": "Local SQLite Stores",
+            "children": ["vault", "verify"],
+        },
+        {"do": "connect", "from": "lead", "to": "nodes", "label": "specs"},
+        {"do": "connect", "from": "lead", "to": "ide", "label": "brief"},
+        {"do": "connect", "from": "ide", "to": "verify", "label": "diffs"},
+        {"do": "connect", "from": "lead", "to": "vault", "label": "recall"},
+        {"do": "connect", "from": "ide", "to": "models", "label": "BYO plan"},
+    ]
+    scene, _ = apply_actions(empty_scene(), actions, now_ms=now_ms_val)
+    return scene
+
+
+def _seed_active_node_upkeep_routines(nodes: list[Any]) -> dict[str, str]:
+    """Create non-paused lead routines in jarvis.db so NodeUpkeepBar renders active (never Paused).
+
+    Schedules each routine 3 hours ahead so it never executes an LLM call during capture.
+    """
+    import asyncio
+    from types import SimpleNamespace
+
+    from dodaios.nodes.refresh import refresh_prompt, tag_for
+    from dodaios.society.roster import LEAD_AGENT_ID
+    from dodaios.society.routines import build_task_spec
+    from dodaios.tasks.store import TaskStore
+
+    async def _insert_all() -> dict[str, str]:
+        store = TaskStore(DEMO_DATA / "jarvis.db")
+        await store.init()
+        lead_stub = SimpleNamespace(
+            agent_id=LEAD_AGENT_ID,
+            name="Dodaios",
+            title="",
+            description="",
+            focus=(),
+            provider="local-openai",
+            model="demo-local-model",
+            effort="",
+            account_id="",
+        )
+        created_ids: dict[str, str] = {}
+        try:
+            for node in nodes:
+                spec = build_task_spec(
+                    lead_stub,  # type: ignore[arg-type]
+                    title=f"Node: {node.title}",
+                    prompt=refresh_prompt(node),
+                    schedule={
+                        "kind": "every",
+                        "interval_seconds": max(180, node.every_minutes) * 60,
+                    },
+                )
+                spec = spec.model_copy(update={"tags": (*spec.tags, tag_for(node.id))})
+                task_id = str(await store.insert(spec))
+                created_ids[node.id] = task_id
+        finally:
+            await store.close()
+        return created_ids
+
+    return asyncio.run(_insert_all())
+
 
 def seed_nodes_six_kinds() -> dict[str, str]:
     log.info(
-        "7/8 Seeding all 6 live NodeStore kinds (data, docs, motion, sheets, slides, whiteboard)..."
+        "7/8 Seeding 8 custom nodes across all 6 live NodeStore kinds (symmetrical 4x2 grid)..."
     )
-    # Strictly import ONLY the 6 live kinds — NEVER retired design!
-    from dodaios.nodes.kinds import data, docs, motion, slides, whiteboard
     from dodaios.nodes.store import NodeStore
 
     store = NodeStore()
     now = time.time()
     node_ids: dict[str, str] = {}
 
-    # 1. Sheets: Launch budget with 4 versions (v1..v4, so history/v1.json..v3.json exist) + upkeep
+    # 1. Sheets: Launch budget with 4 versions (v1..v4) + active upkeep
     v1_budget = copy.deepcopy(LAUNCH_BUDGET)
     v1_budget["note"] = "Initial launch budget draft (v1)"
     v1_budget["sheets"][0]["rows"][4]["qty"] = 2
@@ -2345,16 +3189,15 @@ def seed_nodes_six_kinds() -> dict[str, str]:
     )
     sheet_node = store.set_upkeep(
         sheet_node.id,
-        track="Compare launch budget estimates with approved spend weekly",
+        track="Compare launch budget estimates with approved spend every 3 hours",
         every_minutes=180,
         refreshing=True,
     )
     node_ids["sheets"] = sheet_node.id
 
-    # 2. Analytics (data): 4 versions + upkeep for scene_16 & scene_17 Pin Comments + Version
-    # History
-    data_spec_v1 = copy.deepcopy(data.EXAMPLE)
-    data_spec_v1["summary"] = "Initial October baseline from order export (v1)."
+    # 2. Analytics (data): Q4 Revenue & Operations (clean prose, 5 table rows, 4 versions + upkeep)
+    data_spec_v1 = copy.deepcopy(Q4_REVENUE_OPERATIONS)
+    data_spec_v1["summary"] = "Initial Q4 baseline from ledger order export (v1)."
     data_node = store.create(
         type="data",
         title="Q4 Revenue & Operations",
@@ -2365,12 +3208,12 @@ def seed_nodes_six_kinds() -> dict[str, str]:
     for rev_idx, summary in enumerate(
         (
             "Added EU vs US channel split and updated order totals (v2).",
-            "Updated Q4 gross margin delta and monthly revenue trend (v3).",
-            "Q4 revenue and operations metrics — sandboxed offline HTML dashboard (v4).",
+            "Updated Q4 gross margin delta and 5-row top accounts breakdown (v3).",
+            Q4_REVENUE_OPERATIONS["summary"],
         ),
         start=2,
     ):
-        next_spec = copy.deepcopy(data.EXAMPLE)
+        next_spec = copy.deepcopy(Q4_REVENUE_OPERATIONS)
         next_spec["summary"] = summary
         data_node = store.update(
             data_node.id,
@@ -2386,14 +3229,31 @@ def seed_nodes_six_kinds() -> dict[str, str]:
     )
     node_ids["data"] = data_node.id
 
-    # 3. Docs, Slides, Whiteboard, Clips (motion) — all strictly checked by each kind's normalize()
+    # Wire live routines in jarvis.db so NodeUpkeepBar shows active green dot (never Paused).
+    routine_ids = _seed_active_node_upkeep_routines([sheet_node, data_node])
+    for n in (sheet_node, data_node):
+        if n.id in routine_ids:
+            store.set_upkeep(n.id, refreshing=True, task_id=routine_ids[n.id])
+
+    # 3. Custom title-matched Docs, Slides, Whiteboard (assistant-marked), Clips + 2 extra nodes
+    #    for a symmetrical 4x2 library grid (8 nodes total across all 6 live kinds).
+    wb_scene = _build_local_first_whiteboard_scene(int((now - 7.0 * HOUR_S) * 1000))
     remaining = [
-        ("docs", "Release 6.0 engineering notes", docs.EXAMPLE, 3.0),
-        ("slides", "Q4 architecture & roadmap", slides.EXAMPLE, 5.0),
-        ("whiteboard", "Local-first system diagram", whiteboard.EXAMPLE, 7.0),
-        ("motion", "Q4 release highlights", motion.EXAMPLE, 10.0),
+        ("docs", "Release 6.0 engineering notes", RELEASE_6_0_DOCS, 3.0),
+        ("slides", "Q4 architecture & roadmap", Q4_ROADMAP_SLIDES, 5.0),
+        ("whiteboard", "Local-first system diagram", wb_scene, 7.0),
+        ("motion", "Q4 release highlights", Q4_RELEASE_CLIPS, 10.0),
+        ("docs_spec", "VAT rounding specification", VAT_ROUNDING_SPEC_DOCS, 14.0),
+        ("sheets_ledger", "Monthly invoice ledger", MONTHLY_INVOICE_LEDGER, 16.0),
     ]
-    for kind_name, title, spec, hours_ago in remaining:
+    for key_name, title, spec, hours_ago in remaining:
+        kind_name = (
+            "docs"
+            if key_name.startswith("docs")
+            else "sheets"
+            if key_name.startswith("sheets")
+            else key_name
+        )
         created = store.create(
             type=kind_name,
             title=title,
@@ -2401,15 +3261,15 @@ def seed_nodes_six_kinds() -> dict[str, str]:
             language="en",
             now=now - hours_ago * HOUR_S,
         )
-        node_ids[kind_name] = created.id
+        node_ids[key_name] = created.id
 
-    # Assert exact 6-kind coverage
+    # Assert exact 6-kind coverage and 8 total cards
     listed = store.list_nodes()
     kinds_present = sorted({n.type for n in listed})
     expected_kinds = ["data", "docs", "motion", "sheets", "slides", "whiteboard"]
     if kinds_present != expected_kinds:
         raise RuntimeError(f"Expected 6 node kinds {expected_kinds}, got {kinds_present}")
-    log.info("  Seeded 6 live node kinds: %s", node_ids)
+    log.info("  Seeded %d nodes across 6 live kinds: %s", len(listed), node_ids)
     return node_ids
 
 
@@ -2461,47 +3321,123 @@ def seed_folio_and_trust(repos: dict[str, Any], chats: dict[str, Any]) -> dict[s
     )
     fstore.set_project(trailhead_key, choice="on", mode=1, scouted_ms=now - 3600_000)
 
-    # Settled merged proposal/run so capability level & record look grounded.
-    p_merged = fstore.add_proposal(
-        Proposal(
-            id="prop-ledger-docs",
-            project=ledger_key,
-            source="scout",
-            kind="docs",
-            title="Document month-end invoice reconciliation command",
-            prompt=(
-                "Add a concise Month end section to README.md describing python -m ledger list."
-            ),
-            why="New contributors had no written check before sending billing exports.",
-            hypothesis="Documenting the month-end command prevents manual spreadsheet checks.",
-            measure="README lists exact reconciliation command and tests remain green.",
-            size="small",
-            level=1,
-            evidence=["README.md missing month-end runbook"],
-            state="merged",
-            sealed=True,
-            dedupe="docs:month-end",
-            created_ms=now - 4 * DAY_MS,
+    # Settled merged proposals/runs (3 finished runs counted so Folio record looks grounded).
+    historical_merged = [
+        (
+            "prop-ledger-docs",
+            ledger_key,
+            repos["ledger"],
+            repos["ledger_base_sha"],
+            "docs",
+            "Document month-end invoice reconciliation command",
+            "Add a concise Month end section to README.md describing python -m ledger list.",
+            "New contributors had no written check before sending billing exports.",
+            "Documenting the month-end command prevents manual spreadsheet checks.",
+            "README lists exact reconciliation command and tests remain green.",
+            ["README.md missing month-end runbook"],
+            "docs:month-end",
+            4,
+            "dodaios/month-end-docs",
+            "6 passed in 0.09s",
+            ["README.md"],
+            "Documented month-end ledger list reconciliation check.",
+        ),
+        (
+            "prop-ledger-rounding-spec",
+            ledger_key,
+            repos["ledger"],
+            repos["ledger_base_sha"],
+            "docs",
+            "Clarify single-pass net VAT rule in docs/rounding.md",
+            "Spell out that half-cent rounding applies once on net total, never per line.",
+            "Accounting reconciliation depends on a single rounding step on invoice net.",
+            "Explicit examples prevent future regressions in multi-line invoice code.",
+            "docs/rounding.md states line-net and invoice-VAT rules unambiguously.",
+            ["docs/rounding.md lacked multi-line example"],
+            "docs:rounding-spec",
+            7,
+            "dodaios/rounding-spec",
+            "6 passed in 0.08s",
+            ["docs/rounding.md"],
+            "Clarified multi-line half-up VAT rounding specification.",
+        ),
+        (
+            "prop-ledger-empty-test",
+            ledger_key,
+            repos["ledger"],
+            repos["ledger_base_sha"],
+            "test",
+            "Add zero-line invoice guard tests for ledger",
+            "Assert zero-line invoices return Decimal('0.00') net, VAT, and total.",
+            "Invoice model lacked an explicit zero-line regression guard.",
+            "Guarding empty invoices prevents division or sum surprises on drafts.",
+            "pytest verifies Decimal('0.00') VAT on empty invoices.",
+            ["tests/test_invoice.py missing zero-line guard"],
+            "test:zero-line-guard",
+            9,
+            "dodaios/zero-line-guard",
+            "6 passed in 0.08s",
+            ["tests/test_invoice.py"],
+            "Added zero-line invoice guard regression tests for ledger.",
+        ),
+    ]
+    for (
+        pid,
+        pkey,
+        folder_path,
+        base_sha,
+        pkind,
+        ptitle,
+        pprompt,
+        pwhy,
+        phyp,
+        pmeas,
+        pevid,
+        pdedupe,
+        days_old,
+        branch_name,
+        test_summary,
+        changed_files,
+        run_summary,
+    ) in historical_merged:
+        pm = fstore.add_proposal(
+            Proposal(
+                id=pid,
+                project=pkey,
+                source="scout",
+                kind=pkind,
+                title=ptitle,
+                prompt=pprompt,
+                why=pwhy,
+                hypothesis=phyp,
+                measure=pmeas,
+                size="small",
+                level=1,
+                evidence=pevid,
+                state="merged",
+                sealed=True,
+                dedupe=pdedupe,
+                created_ms=now - days_old * DAY_MS,
+            )
         )
-    )
-    assert p_merged is not None
-    r_merged = fstore.open_run(p_merged, mode=2)
-    fstore.save_run(
-        r_merged,
-        state="merged",
-        stage="done",
-        branch="dodaios/month-end-docs",
-        folder=repos["ledger"],
-        base_sha=repos["ledger_base_sha"],
-        head=repos["ledger_base_sha"],
-        agent="CLI Runner A",
-        provider="custom-cli-runner-a",
-        tests="6 passed in 0.09s",
-        changed=["README.md"],
-        summary="Documented month-end ledger list reconciliation check.",
-        critic={"verdict": "pass", "findings": []},
-    )
-    fstore.update_proposal(p_merged.id, run=r_merged.id)
+        assert pm is not None
+        rm = fstore.open_run(pm, mode=2)
+        fstore.save_run(
+            rm,
+            state="merged",
+            stage="done",
+            branch=branch_name,
+            folder=folder_path,
+            base_sha=base_sha,
+            head=base_sha,
+            agent="CLI Runner A",
+            provider="custom-cli-runner-a",
+            tests=test_summary,
+            changed=changed_files,
+            summary=run_summary,
+            critic={"verdict": "pass", "findings": []},
+        )
+        fstore.update_proposal(pm.id, run=rm.id)
 
     # Active Review Proposal backed by REAL git diff (main..dodaios/vat-rounding-fix)!
     p_review = fstore.add_proposal(
@@ -2622,7 +3558,7 @@ def seed_folio_and_trust(repos: dict[str, Any], chats: dict[str, Any]) -> dict[s
 
     fstore.close()
 
-    # --- Trust Rules & Hash-Chained Audit Log ---
+    # --- Trust Rules & Clean Hash-Chained Audit Log ---
     rules = TrustRules(DEMO_DATA / "trust" / "rules.json")
     rules.add(
         tool="Bash",
@@ -2646,7 +3582,13 @@ def seed_folio_and_trust(repos: dict[str, Any], chats: dict[str, Any]) -> dict[s
         source="card",
     )
 
-    audit = AuditLog(DEMO_DATA / "trust" / "audit.db")
+    # Clear any earlier RSI self_change candidate rows so the hash-chained audit log contains
+    # only clean localized outcomes (eliminating literal trust.page.audit_outcome_candidate!).
+    audit_db_path = DEMO_DATA / "trust" / "audit.db"
+    for suffix in ("", "-wal", "-shm"):
+        Path(f"{audit_db_path}{suffix}").unlink(missing_ok=True)
+
+    audit = AuditLog(audit_db_path)
     audit_entries = [
         (
             "Read",
@@ -2724,7 +3666,7 @@ def seed_folio_and_trust(repos: dict[str, Any], chats: dict[str, Any]) -> dict[s
             "send_email",
             "send_message",
             "agent",
-            "unattended",
+            "routine",
             "none",
             "ask",
             "awaiting_confirmation",
@@ -2787,27 +3729,43 @@ def seed_folio_and_trust(repos: dict[str, Any], chats: dict[str, Any]) -> dict[s
     dhist = DictationHistory()
     dictations = [
         (
+            "Check metrics CLI percentile calculation for p95 wall time before release.",
+            "Check metrics-cli percentile calculation for p95 wall time before release.",
+            3.4,
+            220,
+        ),
+        (
+            "Add ROUND HALF UP and to cents to the local speech dictionary.",
+            "Add ROUND_HALF_UP and to_cents to the local speech dictionary.",
+            2.9,
+            168,
+        ),
+        (
             "Fix the half up VAT rounding bug in ledger invoice dot py and add pytest tests.",
             "Fix the half-up VAT rounding bug in ledger/invoice.py and add pytest tests.",
             4.2,
+            124,
         ),
         (
             "Compare Q4 revenue and operations margins before Friday release review.",
             "Compare Q4 revenue and operations margins before Friday release review.",
             3.6,
+            82,
         ),
         (
             "Update launch day ads quantity to ten in the Launch budget sheet.",
             "Update Launch-day ads quantity to 10 in the Launch budget sheet.",
             3.1,
+            41,
         ),
         (
             "Run python dash m dodaios rsi report and verify zero violations across all cells.",
             "Run python -m dodaios.rsi.report and verify zero violations across all cells.",
             4.8,
+            12,
         ),
     ]
-    for raw_txt, clean_txt, dur_s in dictations:
+    for raw_txt, clean_txt, dur_s, _mins_ago in dictations:
         dhist.add(
             raw_text=raw_txt,
             text=clean_txt,
@@ -2816,6 +3774,22 @@ def seed_folio_and_trust(repos: dict[str, Any], chats: dict[str, Any]) -> dict[s
             outcome="pasted",
             method="local-whisper",
         )
+
+    # Stagger created_at across distinct times today so Voice Hub timestamps are realistic.
+    if dhist._path.is_file():
+        hist_raw = json.loads(dhist._path.read_text(encoding="utf-8"))
+        entries_list = hist_raw.get("entries") if isinstance(hist_raw, dict) else hist_raw
+        if isinstance(entries_list, list):
+            # DictationHistory prepends newest first, so reverse dictations to align offsets.
+            mins_by_text = {clean_txt: mins_ago for _, clean_txt, _, mins_ago in dictations}
+            now_utc = datetime.datetime.now(datetime.UTC)
+            for item in entries_list:
+                if isinstance(item, dict):
+                    mins_ago = mins_by_text.get(str(item.get("text") or ""), 15)
+                    item["created_at"] = (
+                        now_utc - datetime.timedelta(minutes=mins_ago)
+                    ).isoformat()
+            dhist._path.write_text(json.dumps(hist_raw, indent=2) + "\n", encoding="utf-8")
 
     dstore = DictionaryStore()
     for term, misheard in (
@@ -2842,6 +3816,68 @@ def seed_folio_and_trust(repos: dict[str, Any], chats: dict[str, Any]) -> dict[s
 
 
 # ---------------------------------------------------------------------------
+# 9. Genuine CLI Transcripts (doctor.txt & system_status.txt)
+# ---------------------------------------------------------------------------
+
+
+def seed_cli_transcripts() -> dict[str, str]:
+    """Capture genuine verbatim CLI outputs for scene_20 and scene_21 motion cards."""
+    import urllib.request
+
+    from demo_server import DemoServer, build_demo_env
+
+    log.info("9/9 Capturing genuine CLI transcripts (doctor.txt & system_status.txt)...")
+    py = demo_python()
+
+    # 1. Start isolated DemoServer first (populates DEMO_ROOT/meta dist-info entry points) and
+    #    capture verbatim `python -m dodaios --url ... --key ... system status`.
+    status_path = DEMO_TRANSCRIPTS / "system_status.txt"
+    with DemoServer(demo_root=DEMO_ROOT, port=DEFAULT_PORT, with_fake_llm=False):
+        base_url = f"http://127.0.0.1:{DEFAULT_PORT}"
+        req = urllib.request.Request(f"{base_url}/api/control/api-key", method="GET")  # noqa: S310
+        with urllib.request.urlopen(req, timeout=5.0) as resp:  # noqa: S310
+            key = str(json.loads(resp.read().decode("utf-8")).get("key") or "")
+        demo_env = build_demo_env(demo_root=DEMO_ROOT)
+        st_proc = _run(
+            [py, "-m", "dodaios", "--url", base_url, "--key", key, "system", "status"],
+            cwd=WORKTREE_ROOT,
+            env=demo_env,
+            check=False,
+        )
+        status_out = (st_proc.stdout or st_proc.stderr or "").strip() + "\n"
+        status_path.write_text(status_out, encoding="utf-8")
+        log.info(
+            "  system_status.txt written (%d lines, rc=%d)",
+            len(status_out.splitlines()),
+            st_proc.returncode,
+        )
+
+    # 2. Verbatim `python -m dodaios --doctor` with DEMO_ROOT/meta on PYTHONPATH so all 54
+    #    router-tool entry points resolve cleanly (`[ OK ] all 54 router tools resolve`),
+    #    running headless (DISPLAY/WAYLAND_DISPLAY unset) so computer-use exits rc=0.
+    doc_env = build_demo_env(demo_root=DEMO_ROOT)
+    doc_env.pop("DISPLAY", None)
+    doc_env.pop("WAYLAND_DISPLAY", None)
+    doc_proc = _run(
+        [py, "-m", "dodaios", "--doctor"],
+        cwd=WORKTREE_ROOT,
+        env=doc_env,
+        check=False,
+    )
+    doctor_path = DEMO_TRANSCRIPTS / "doctor.txt"
+    doctor_out = (doc_proc.stdout or doc_proc.stderr or "").strip() + "\n"
+    doctor_path.write_text(doctor_out, encoding="utf-8")
+    log.info(
+        "  doctor.txt written (%d lines, rc=%d)", len(doctor_out.splitlines()), doc_proc.returncode
+    )
+
+    return {
+        "doctor_transcript": str(doctor_path),
+        "system_status_transcript": str(status_path),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Entrypoint
 # ---------------------------------------------------------------------------
 
@@ -2860,6 +3896,7 @@ def seed_all() -> dict[str, Any]:
     rsi_info = seed_rsi_and_self_build()
     node_ids = seed_nodes_six_kinds()
     folio_trust = seed_folio_and_trust(repos, chats)
+    cli_transcripts = seed_cli_transcripts()
 
     manifest = {
         "demo_root": str(DEMO_ROOT),
@@ -2873,6 +3910,7 @@ def seed_all() -> dict[str, Any]:
         "rsi": rsi_info,
         "nodes": node_ids,
         "folio_trust": folio_trust,
+        "cli_transcripts": cli_transcripts,
     }
     DEMO_MANIFEST.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     log.info("Seed complete! Manifest written to %s", DEMO_MANIFEST)

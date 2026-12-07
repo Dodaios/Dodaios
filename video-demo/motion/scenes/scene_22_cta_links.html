@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>Scene 22 — Apache-2.0 Open Source, OS Parity &amp; CTA Links</title>
+    <title>Scene 22 — Apache-2.0 Open Source, Platform Parity &amp; Links</title>
     <link rel="stylesheet" href="../common.css" />
     <style>
       .cta-stage {
@@ -10,334 +10,243 @@
         width: 1920px;
         height: 1080px;
         overflow: hidden;
-        background:
-          radial-gradient(ellipse 65% 50% at 50% 42%, rgba(255, 214, 10, 0.06), transparent 72%),
-          var(--bg);
+        background: #0a0a0a;
       }
 
-      .cta-phase {
+      .cta-beat {
         position: absolute;
         inset: 0;
-        padding: 64px 72px;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: #0a0a0a;
+      }
+
+      .cta-beat.is-active {
+        display: flex;
+      }
+
+      /* ========== BEAT 1 (0.00-7.68s): APACHE-2.0 + 3 UNBOXED HAIRLINE ROWS ========== */
+      .b1-wrap {
+        width: 1320px;
         display: flex;
         flex-direction: column;
-        justify-content: center;
+      }
+
+      .b1-headline {
+        font-family: var(--font-sans);
+        font-size: 64px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        line-height: 1.1;
+        color: #ffffff;
+        margin-bottom: 64px;
+      }
+
+      .b1-headline .marker-solid {
+        padding: 3px 14px;
+      }
+
+      .b1-headline .marker-solid__overlay {
+        padding: 3px 14px;
+      }
+
+      .spec-list {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .spec-row {
+        display: grid;
+        grid-template-columns: 310px 1fr;
+        gap: 32px;
+        align-items: baseline;
+        padding: 34px 0;
+        border-top: 1px solid #262626;
         will-change: transform, opacity;
       }
 
-      /* Phase 1: 3 Open-Source & Parity Cards */
-      .cta-head {
-        text-align: center;
-        margin-bottom: 54px;
+      .spec-row:last-child {
+        border-bottom: 1px solid #262626;
       }
 
-      .cta-eyebrow {
+      .spec-key {
+        font-family: var(--font-sans);
+        font-size: 28px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        color: #ffffff;
+      }
+
+      .spec-val {
+        font-family: var(--font-sans);
+        font-size: 26px;
+        font-weight: 400;
+        color: #c2c2c2;
+        line-height: 1.4;
+      }
+
+      .spec-mono {
         font-family: var(--font-mono);
-        font-size: 16px;
+        font-size: 22px;
+        color: #a3a3a3;
+      }
+
+      /* ========== BEAT 2 (7.68-14.733s): CLEAN NAME INPUT + UNBOXED LINKS ========== */
+      .b2-grid {
+        width: 1520px;
+        display: grid;
+        grid-template-columns: 1fr 1px 1fr;
+        gap: 84px;
+        align-items: center;
+      }
+
+      .b2-divider {
+        width: 1px;
+        height: 360px;
+        background: #262626;
+      }
+
+      .b2-left {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+
+      .b2-heading {
+        font-family: var(--font-sans);
+        font-size: 46px;
         font-weight: 700;
-        letter-spacing: 0.16em;
-        text-transform: uppercase;
-        color: var(--gold);
+        letter-spacing: -0.025em;
+        color: #ffffff;
+      }
+
+      .b2-sub {
+        font-family: var(--font-sans);
+        font-size: 22px;
+        color: #8a8a8a;
         margin-bottom: 12px;
       }
 
-      .cta-title {
-        font-size: 56px;
-        font-weight: 700;
-        letter-spacing: -0.025em;
-        color: var(--fg-strong);
-      }
-
-      .cards-3 {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 30px;
-      }
-
-      .cta-card {
-        background: var(--card);
-        border: 1.5px solid var(--border);
-        border-radius: 18px;
-        padding: 36px 34px;
+      /* Flat unadorned field — ZERO blue glow, ZERO pills */
+      .b2-input {
+        width: 540px;
+        height: 82px;
+        padding: 0 26px;
+        background: #141414;
+        border: 1px solid #2a2a2a;
+        border-radius: 10px;
         display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        min-height: 440px;
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
-      }
-
-      .cta-card--gold {
-        border-color: rgba(255, 214, 10, 0.52);
-        box-shadow:
-          0 24px 64px rgba(0, 0, 0, 0.6),
-          0 0 40px rgba(255, 214, 10, 0.1);
-      }
-
-      .cta-card-title-wrap {
-        position: relative;
-        display: inline-block;
-        margin: 22px 0 16px;
-      }
-
-      .cta-card-title {
-        position: relative;
-        z-index: 1;
-        font-size: 34px;
-        font-weight: 700;
-        letter-spacing: -0.02em;
-        color: var(--fg-strong);
-      }
-
-      .cta-card-hl {
-        position: absolute;
-        inset: -4px -10px;
-        z-index: 0;
-      }
-
-      .cta-card-body {
-        font-size: 21px;
-        line-height: 1.52;
-        color: var(--fg-secondary);
-      }
-
-      .os-chips {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 10px;
-        margin-top: 26px;
-        padding-top: 20px;
-        border-top: 1px solid var(--border);
-      }
-
-      .os-chip {
-        font-family: var(--font-mono);
-        font-size: 14px;
-        font-weight: 700;
-        padding: 7px 13px;
-        border-radius: 8px;
-        background: #101010;
-        border: 1px solid var(--border-strong);
-        color: var(--fg);
-      }
-
-      .os-chip--gold {
-        border-color: rgba(255, 214, 10, 0.5);
-        color: var(--gold);
-      }
-
-      /* Phase 2: Split "Name your assistant" + Links */
-      .split-2 {
-        display: grid;
-        grid-template-columns: 1fr 1.08fr;
-        gap: 40px;
-        align-items: stretch;
-        height: 700px;
-      }
-
-      .split-panel {
-        background: var(--card);
-        border: 1.5px solid var(--border-strong);
-        border-radius: 22px;
-        padding: 46px 48px;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        box-shadow: 0 28px 72px rgba(0, 0, 0, 0.62);
-      }
-
-      .split-panel--links {
-        border-color: rgba(255, 214, 10, 0.62);
-        background:
-          radial-gradient(ellipse 75% 60% at 50% 0%, rgba(255, 214, 10, 0.11), transparent 65%),
-          var(--card);
-      }
-
-      .name-input-box {
-        background: #0d0d0d;
-        border: 2px solid var(--accent);
-        border-radius: 14px;
-        padding: 24px 28px;
+        align-items: center;
         font-family: var(--font-sans);
         font-size: 34px;
         font-weight: 600;
-        color: var(--fg-strong);
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        box-shadow: 0 0 28px rgba(61, 139, 255, 0.16);
+        color: #ffffff;
       }
 
-      .input-caret {
+      .b2-caret {
         display: inline-block;
         width: 3px;
-        height: 36px;
-        background: var(--gold);
-        margin-left: 4px;
-        vertical-align: -5px;
+        height: 34px;
+        margin-left: 3px;
+        background: #fafafa;
       }
 
-      .link-card {
-        background: #0f0f0f;
-        border: 1.5px solid #2e2e2e;
-        border-radius: 14px;
-        padding: 24px 28px;
+      .b2-right {
         display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
+        flex-direction: column;
+        gap: 32px;
       }
 
-      .link-card--gold {
-        border-color: rgba(255, 214, 10, 0.55);
+      .b2-link-group {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
       }
 
-      .link-label {
+      .b2-link-label {
+        font-family: var(--font-sans);
+        font-size: 20px;
+        font-weight: 500;
+        color: #8a8a8a;
+      }
+
+      .b2-link-url {
         font-family: var(--font-mono);
-        font-size: 14px;
-        font-weight: 700;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-        color: var(--muted);
-        margin-bottom: 6px;
+        font-size: 38px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        color: #fafafa;
+        white-space: nowrap;
       }
 
-      .link-url {
-        font-family: var(--font-mono);
-        font-size: 30px;
-        font-weight: 700;
-        color: var(--fg-strong);
-      }
-
-      .link-url--gold {
-        color: var(--gold);
+      .b2-link-url--gold {
+        color: #ffd60a;
       }
     </style>
   </head>
   <body>
-    <div class="cta-stage bg-subtle-grid">
-      <!-- PHASE 1: APACHE-2.0, OS PARITY, YOUR MODELS -->
-      <section class="cta-phase" id="phase-cards">
-        <div class="cta-head">
-          <div class="cta-eyebrow">OPEN SOURCE &middot; ZERO LOCK-IN</div>
-          <h1 class="cta-title">Own Your Workspace. Keep Your Plans.</h1>
-        </div>
+    <div class="cta-stage">
+      <!-- BEAT 1 (0.00-7.68s) -->
+      <section class="cta-beat is-active" id="beat-1">
+        <div class="b1-wrap">
+          <h1 class="b1-headline">
+            <span class="marker-solid">
+              <span class="marker-solid__base">Apache-2.0</span>
+              <span class="marker-solid__overlay" id="apache-sweep" aria-hidden="true">Apache-2.0</span>
+            </span>
+            Open Source
+          </h1>
 
-        <div class="cards-3">
-          <article class="cta-card cta-card--gold" id="card-0">
-            <div>
-              <div><span class="status-pill status-pill--gold">LICENSE &amp; BUILDS</span></div>
-              <div class="cta-card-title-wrap">
-                <div class="highlight-bar highlight-bar--gold cta-card-hl" id="hl-apache"></div>
-                <h2 class="cta-card-title">Apache-2.0 Open Source</h2>
+          <div class="spec-list">
+            <div class="spec-row" id="srow-0">
+              <div class="spec-key">Windows 11</div>
+              <div class="spec-val">
+                Live desktop sign-off <span class="spec-mono">(.exe &middot; SHA-256)</span>
               </div>
-              <p class="cta-card-body">
-                No Dodaios account. No paid tier. No token markup. Prebuilt signed desktop installers with published SHA-256 checksums.
-              </p>
             </div>
-            <div class="os-chips">
-              <span class="os-chip os-chip--gold">.exe</span>
-              <span class="os-chip os-chip--gold">.dmg</span>
-              <span class="os-chip os-chip--gold">.AppImage</span>
-              <span class="os-chip">SHA-256</span>
-            </div>
-          </article>
 
-          <article class="cta-card" id="card-1">
-            <div>
-              <div><span class="status-pill status-pill--blue">CROSS-PLATFORM</span></div>
-              <div class="cta-card-title-wrap">
-                <h2 class="cta-card-title">Platform Parity</h2>
+            <div class="spec-row" id="srow-1">
+              <div class="spec-key">macOS &amp; Linux</div>
+              <div class="spec-val">
+                Test-covered desktop &amp; headless builds <span class="spec-mono">(.dmg &middot; .AppImage)</span>
               </div>
-              <p class="cta-card-body">
-                Live desktop sign-off on Windows 11, plus test-covered desktop and headless server builds on macOS and Linux.
-              </p>
             </div>
-            <div class="os-chips">
-              <span class="os-chip os-chip--gold">Windows 11</span>
-              <span class="os-chip">macOS</span>
-              <span class="os-chip">Linux</span>
-              <span class="os-chip">dodaios serve</span>
-            </div>
-          </article>
 
-          <article class="cta-card" id="card-2">
-            <div>
-              <div><span class="status-pill status-pill--green">OPEN CONTRACT</span></div>
-              <div class="cta-card-title-wrap">
-                <h2 class="cta-card-title">Your Models &middot; Your Machine</h2>
+            <div class="spec-row" id="srow-2">
+              <div class="spec-key">Your Models</div>
+              <div class="spec-val">
+                10+ official CLIs, ACP runtimes, 11 provider families &amp; local Ollama
               </div>
-              <p class="cta-card-body">
-                Bring the subscriptions, API keys, or local Ollama models you already use across 10 built-in CLIs, custom CLIs, and ACP runtimes.
-              </p>
             </div>
-            <div class="os-chips">
-              <span class="os-chip">10+ CLIs</span>
-              <span class="os-chip">ACP JSON-RPC 2.0</span>
-              <span class="os-chip">11 Providers</span>
-              <span class="os-chip">Ollama</span>
-            </div>
-          </article>
+          </div>
         </div>
       </section>
 
-      <!-- PHASE 2: NAME YOUR ASSISTANT + REPO & SITE LINKS -->
-      <section class="cta-phase" id="phase-links" style="opacity: 0">
-        <div class="split-2">
-          <div class="split-panel">
-            <div>
-              <span class="status-pill status-pill--blue">FIRST-RUN SETUP</span>
-              <h2 style="font-size: 42px; font-weight: 700; letter-spacing: -0.02em; color: var(--fg-strong); margin: 22px 0 14px;">
-                Name your assistant
-              </h2>
-              <p style="font-size: 21px; line-height: 1.5; color: var(--fg-secondary);">
-                Pick any name and any wake word. Connect the coding plans, API keys, or local models you already pay for — and stop being the copy-paste glue.
-              </p>
-            </div>
-
-            <div class="name-input-box">
-              <div><span id="typed-name"></span><span class="input-caret" id="name-caret"></span></div>
-              <span class="status-pill status-pill--gold">ANY WAKE WORD</span>
-            </div>
-
-            <div class="os-chips" style="margin-top: 0;">
-              <span class="os-chip">Local SQLite Files</span>
-              <span class="os-chip">OS Keyring Secrets</span>
-              <span class="os-chip">Apache-2.0</span>
+      <!-- BEAT 2 (7.68-14.733s): 0ms hard cut -->
+      <section class="cta-beat" id="beat-2">
+        <div class="b2-grid">
+          <div class="b2-left">
+            <h2 class="b2-heading">Name your assistant</h2>
+            <p class="b2-sub">Any name. Any wake word. Your models.</p>
+            <div class="b2-input">
+              <span id="typed-name"></span><span class="b2-caret" id="name-caret"></span>
             </div>
           </div>
 
-          <div class="split-panel split-panel--links">
-            <div style="display: flex; align-items: center; gap: 20px;">
-              <div data-dodaios-logo data-logo-size="76" data-logo-variant="gold-gradient"></div>
-              <div>
-                <div class="gold-wordmark" style="font-size: 56px; line-height: 1;">DODAIOS</div>
-                <div class="mono" style="font-size: 16px; color: var(--fg-secondary); margin-top: 6px;">
-                  Open-Source Local AI Workspace &middot; v6.0.1
-                </div>
-              </div>
+          <div class="b2-divider"></div>
+
+          <div class="b2-right">
+            <div data-dodaios-logo data-logo-size="44" data-logo-variant="flat-gold"></div>
+
+            <div class="b2-link-group">
+              <span class="b2-link-label">Source &amp; releases</span>
+              <span class="b2-link-url">github.com/Dodaios/Dodaios</span>
             </div>
 
-            <div style="display: flex; flex-direction: column; gap: 20px;">
-              <div class="link-card link-card--gold">
-                <div>
-                  <div class="link-label">Website &amp; Installers</div>
-                  <div class="link-url link-url--gold">dodaios.ai</div>
-                </div>
-                <span class="status-pill status-pill--gold">DOCS &amp; RELEASES</span>
-              </div>
-
-              <div class="link-card">
-                <div>
-                  <div class="link-label">Source Code (Apache-2.0)</div>
-                  <div class="link-url">github.com/Dodaios/Dodaios</div>
-                </div>
-                <span class="status-pill status-pill--blue">OPEN SOURCE</span>
-              </div>
-            </div>
-
-            <div class="mono" style="font-size: 16px; color: var(--muted); display: flex; justify-content: space-between;">
-              <span>Windows 11 &middot; macOS &middot; Linux &middot; Headless</span>
-              <span style="color: var(--gold);">No account &middot; No markup</span>
+            <div class="b2-link-group">
+              <span class="b2-link-label">Docs &amp; installers</span>
+              <span class="b2-link-url b2-link-url--gold">dodaios.ai</span>
             </div>
           </div>
         </div>
@@ -349,41 +258,37 @@
     <script>
       (function () {
         const MC = window.MotionClock;
-        const phaseCards = document.getElementById("phase-cards");
-        const phaseLinks = document.getElementById("phase-links");
-        const cards = [0, 1, 2].map((i) => document.getElementById("card-" + i));
-        const hlApache = document.getElementById("hl-apache");
+        const beat1 = document.getElementById("beat-1");
+        const beat2 = document.getElementById("beat-2");
+        const apacheSweep = document.getElementById("apache-sweep");
+        const rows = [0, 1, 2].map((i) => document.getElementById("srow-" + i));
         const typedNameEl = document.getElementById("typed-name");
         const nameCaretEl = document.getElementById("name-caret");
 
         window.registerScene(function (t, duration, cfg) {
-          const dur = Math.max(4.0, duration || 15.0);
-          const splitAt = cfg.splitAt != null ? Number(cfg.splitAt) : dur * 0.48;
+          const dur = Math.max(4.0, duration || 14.733);
+          const scale = dur / 14.733;
+          const splitAt = cfg.splitAt != null ? Number(cfg.splitAt) : 7.68 * scale;
 
-          if (t < splitAt) {
-            phaseCards.style.opacity = "1";
-            phaseLinks.style.opacity = "0";
-            for (let i = 0; i < cards.length; i++) {
-              const p = MC.EASE_SMOOTH(MC.remap(t, 0.1 + i * 0.25, 0.52 + i * 0.25));
-              cards[i].style.opacity = p.toFixed(3);
-              cards[i].style.transform =
-                "translate3d(0, " + MC.lerp(24, 0, p).toFixed(2) + "px, 0)";
+          const isBeat1 = t < splitAt;
+          beat1.classList.toggle("is-active", isBeat1);
+          beat2.classList.toggle("is-active", !isBeat1);
+
+          if (isBeat1) {
+            MC.applyHighlightBar(apacheSweep, t, 0.72 * scale, splitAt, 0.233, 0.2);
+            const rowStarts = [2.15 * scale, 4.15 * scale, 5.45 * scale];
+            for (let i = 0; i < rows.length; i++) {
+              const p = MC.EASE_SMOOTH(MC.remap(t, rowStarts[i], rowStarts[i] + 0.28));
+              rows[i].style.opacity = p.toFixed(3);
+              rows[i].style.transform =
+                "translate3d(0, " + MC.lerp(10, 0, p).toFixed(2) + "px, 0)";
             }
-            MC.applyHighlightBar(hlApache, t, 0.85, splitAt, 0.35, 0.25);
           } else {
-            // Instant crisp hard cut (0ms) matching storyboard §2 scene_22
-            phaseCards.style.opacity = "0";
-            const inP = MC.EASE_SMOOTH(MC.remap(t, splitAt, splitAt + 0.32));
-            phaseLinks.style.opacity = "1";
-            phaseLinks.style.transform =
-              "translate3d(0, " + MC.lerp(14, 0, inP).toFixed(2) + "px, 0)";
-
-            const sampleName = "Nova";
-            const localT = t - splitAt;
-            typedNameEl.textContent = MC.typedSlice(sampleName, localT, 0.45, 1.35);
-            nameCaretEl.style.opacity = MC.caretVisible(localT, localT >= 0.45 && localT <= 1.35)
-              ? "1"
-              : "0";
+            const lt = t - splitAt;
+            const name = "Nova";
+            typedNameEl.textContent = MC.typedSlice(name, lt, 0.35, 1.15);
+            const isTyping = lt >= 0.35 && lt <= 1.15;
+            nameCaretEl.style.opacity = MC.caretVisible(lt, isTyping) ? "1" : "0";
           }
 
           return "s22:" + t.toFixed(3);

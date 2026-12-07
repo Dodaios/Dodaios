@@ -10,6 +10,8 @@
 (function () {
   "use strict";
 
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
   function clamp01(v) {
     return v <= 0 ? 0 : v >= 1 ? 1 : v;
   }
@@ -81,7 +83,6 @@
     const n = fullText.length;
     if (n === 0) return "";
     const p = clamp01((t - startT) / Math.max(0.001, endT - startT));
-    // Slight deterministic cadence variation so typing feels tactile, not robotic
     const count = Math.min(n, Math.floor(p * n + 0.0001));
     return fullText.slice(0, count);
   }
@@ -92,14 +93,14 @@
     return Math.floor(t * 2.0) % 2 === 0;
   }
 
-  /* Shared HighlightBar geometry/clip-path helper matching storyboard §1.4:
-   * 350ms L->R sweep (cubic-bezier 0.16,1,0.3,1), hold, 250ms fade out.
+  /* Borderless flat marker sweep via clip-path:
+   * Default 233ms (14 frames @ 60fps) L->R wipe, hold, 200ms fade out.
    */
   function applyHighlightBar(el, t, startT, holdDur, sweepDur, fadeDur) {
     if (!el) return "off";
-    const sDur = sweepDur != null ? sweepDur : 0.35;
+    const sDur = sweepDur != null ? sweepDur : 0.233;
     const hDur = holdDur != null ? holdDur : 1.8;
-    const fDur = fadeDur != null ? fadeDur : 0.25;
+    const fDur = fadeDur != null ? fadeDur : 0.2;
     const endHold = startT + sDur + hDur;
     const endAll = endHold + fDur;
 
@@ -127,104 +128,94 @@
     return "fade:" + op;
   }
 
-  /* Shared ChapterTag 2.2s lifecycle helper (§1.4): 240ms in, 1.72s hold, 240ms out. */
-  function applyChapterTag(el, t, startT, totalDur) {
-    if (!el) return "off";
-    const dur = totalDur != null ? totalDur : 2.2;
-    const inDur = 0.24;
-    const outDur = 0.24;
-    const endT = startT + dur;
-    if (t < startT || t >= endT) {
-      el.style.opacity = "0";
-      el.style.transform = "translate3d(-14px, 0, 0)";
-      return "off";
+  function _createSvgIcon(kind) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", kind === "play" ? "32" : "34");
+    svg.setAttribute("height", kind === "play" ? "32" : "34");
+    svg.setAttribute("fill", "currentColor");
+    svg.setAttribute("aria-hidden", "true");
+    svg.style.display = "block";
+
+    if (kind === "play") {
+      const poly = document.createElementNS(SVG_NS, "polygon");
+      poly.setAttribute("points", "6,4 21,12 6,20");
+      svg.appendChild(poly);
+    } else {
+      const p1 = document.createElementNS(SVG_NS, "polygon");
+      p1.setAttribute("points", "2,4 12,12 2,20");
+      const p2 = document.createElementNS(SVG_NS, "polygon");
+      p2.setAttribute("points", "12,4 22,12 12,20");
+      svg.appendChild(p1);
+      svg.appendChild(p2);
     }
-    if (t < startT + inDur) {
-      const p = EASE_SMOOTH((t - startT) / inDur);
-      const dx = lerp(-14, 0, p).toFixed(2);
-      el.style.opacity = p.toFixed(3);
-      el.style.transform = "translate3d(" + dx + "px, 0, 0)";
-      return "in:" + dx;
-    }
-    if (t > endT - outDur) {
-      const p = EASE_SMOOTH((t - (endT - outDur)) / outDur);
-      const op = (1 - p).toFixed(3);
-      const dy = lerp(0, -8, p).toFixed(2);
-      el.style.opacity = op;
-      el.style.transform = "translate3d(0, " + dy + "px, 0)";
-      return "out:" + op;
-    }
-    el.style.opacity = "1";
-    el.style.transform = "translate3d(0, 0, 0)";
-    return "hold";
+    return svg;
   }
 
-  const ICON_FF_SVG =
-    '<svg viewBox="0 0 24 24" width="22" height="22" style="display:inline-block;vertical-align:-3px;" fill="currentColor" aria-hidden="true">' +
-    '<polygon points="2,5 12,12 2,19"/><polygon points="12,5 22,12 12,19"/></svg>';
-  const ICON_PLAY_SVG =
-    '<svg viewBox="0 0 24 24" width="20" height="20" style="display:inline-block;vertical-align:-3px;" fill="currentColor" aria-hidden="true">' +
-    '<polygon points="5,4 20,12 5,20"/></svg>';
+  function _setGlyphMode(glyphEl, mode) {
+    if (!glyphEl) return;
+    if (glyphEl.dataset.iconMode === mode) return;
+    glyphEl.dataset.iconMode = mode;
+    glyphEl.replaceChildren(_createSvgIcon(mode));
+  }
 
-  /* Shared SpeedBadge helper (§1.4):
-   * 200ms spring scale-in -> hold fastLabel (x3 / x8) -> flip at flipT to 1x (350ms) -> fade out (200ms).
+  /* High-contrast off-white SpeedBadge lifecycle:
+   * - 250ms (15 frames @ 60fps) clean ease-out entry
+   * - holds fastLabel (e.g. "x3" / "x8") with double-triangle FF glyph
+   * - at flipT flips crisply to plain #0A0A0A play triangle (NO "1x" text, NO green rim) for 650ms
+   * - exits smoothly over 220ms
    */
   function applySpeedBadge(el, glyphEl, textEl, t, opts) {
     if (!el) return "off";
     const startT = opts.startT;
     const flipT = opts.flipT;
-    const fastLabel = opts.fastLabel || "x8";
-    const inDur = 0.2;
-    const flipHold = 0.55;
-    const outDur = 0.22;
+    const fastLabel = opts.fastLabel || "x3";
+    const inDur = opts.inDur != null ? opts.inDur : 0.25;
+    const flipHold = opts.flipHold != null ? opts.flipHold : 0.65;
+    const outDur = opts.outDur != null ? opts.outDur : 0.22;
     const endT = flipT + flipHold + outDur;
 
     if (t < startT || t >= endT) {
       el.style.opacity = "0";
-      el.style.transform = "scale(0.84) translate3d(0, 10px, 0)";
-      el.classList.remove("is-realtime");
+      el.style.transform = "translate3d(0, 14px, 0) scale(0.94)";
       return "off";
     }
 
     if (t < startT + inDur) {
-      const p = easeOutBack((t - startT) / inDur);
-      const sc = lerp(0.82, 1.0, p).toFixed(4);
-      const op = clamp01((t - startT) / (inDur * 0.7)).toFixed(3);
-      el.classList.remove("is-realtime");
-      if (glyphEl) glyphEl.innerHTML = ICON_FF_SVG;
+      const p = EASE_SMOOTH((t - startT) / inDur);
+      const dy = lerp(14, 0, p).toFixed(2);
+      const sc = lerp(0.94, 1.0, p).toFixed(4);
+      const op = clamp01((t - startT) / (inDur * 0.65)).toFixed(3);
+      _setGlyphMode(glyphEl, "ff");
       if (textEl) textEl.textContent = fastLabel;
       el.style.opacity = op;
-      el.style.transform = "scale(" + sc + ") translate3d(0, 0, 0)";
+      el.style.transform = "translate3d(0, " + dy + "px, 0) scale(" + sc + ")";
       return "in:" + sc;
     }
 
     if (t < flipT) {
-      el.classList.remove("is-realtime");
-      if (glyphEl) glyphEl.innerHTML = ICON_FF_SVG;
+      _setGlyphMode(glyphEl, "ff");
       if (textEl) textEl.textContent = fastLabel;
       el.style.opacity = "1";
-      el.style.transform = "scale(1) translate3d(0, 0, 0)";
+      el.style.transform = "translate3d(0, 0, 0) scale(1)";
       return "fast:" + fastLabel;
     }
 
     if (t < flipT + flipHold) {
-      const fp = clamp01((t - flipT) / 0.22);
-      const bump = 1 + Math.sin(fp * Math.PI) * 0.06;
-      el.classList.add("is-realtime");
-      if (glyphEl) glyphEl.innerHTML = ICON_PLAY_SVG;
-      if (textEl) textEl.textContent = "1x";
+      _setGlyphMode(glyphEl, "play");
+      if (textEl) textEl.textContent = "";
       el.style.opacity = "1";
-      el.style.transform = "scale(" + bump.toFixed(4) + ") translate3d(0, 0, 0)";
-      return fp < 1 ? "flip:" + bump.toFixed(4) : "realtime";
+      el.style.transform = "translate3d(0, 0, 0) scale(1)";
+      return "play";
     }
 
-    const op = (1 - clamp01((t - (flipT + flipHold)) / outDur)).toFixed(3);
-    const dy = lerp(0, 8, 1 - Number(op)).toFixed(2);
-    el.classList.add("is-realtime");
-    if (glyphEl) glyphEl.innerHTML = ICON_PLAY_SVG;
-    if (textEl) textEl.textContent = "1x";
+    const fp = clamp01((t - (flipT + flipHold)) / outDur);
+    const op = (1 - fp).toFixed(3);
+    const dy = lerp(0, 10, EASE_SMOOTH(fp)).toFixed(2);
+    _setGlyphMode(glyphEl, "play");
+    if (textEl) textEl.textContent = "";
     el.style.opacity = op;
-    el.style.transform = "scale(0.96) translate3d(0, " + dy + "px, 0)";
+    el.style.transform = "translate3d(0, " + dy + "px, 0) scale(0.97)";
     return "out:" + op;
   }
 
@@ -306,12 +297,7 @@
     return (h1 >>> 0).toString(16) + ":" + (h2 >>> 0).toString(16) + ":" + snap.length;
   }
 
-  /* Step frame-by-frame in V8 until the DOM visual hash changes from prevHash.
-   * Leaves the page rendered at the first changed frame and reports how many
-   * consecutive static frames preceded it so the host can reuse cached bytes.
-   * Optional frameStep (default 1) steps animation curves at fps/frameStep and
-   * reports emitCount = min(frameStep, totalFrames - frame) for exact 60fps output.
-   */
+  /* Step frame-by-frame in V8 until the DOM visual hash changes from prevHash. */
   window.advanceUntilDomChange = function (
     startFrame,
     totalFrames,
@@ -352,7 +338,6 @@
     typedSlice: typedSlice,
     caretVisible: caretVisible,
     applyHighlightBar: applyHighlightBar,
-    applyChapterTag: applyChapterTag,
     applySpeedBadge: applySpeedBadge,
     parseQueryParams: parseQueryParams,
     domVisualHash: domVisualHash,
