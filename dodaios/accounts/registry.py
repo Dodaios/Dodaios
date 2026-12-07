@@ -239,18 +239,12 @@ class AccountRegistry:
             custom_services=cls._parse_custom_services(row.get("custom_services")),
         )
 
-    def _ensure_loaded(self) -> dict[str, ApprovedAccountRecord]:
-        if self._accounts is not None:
-            return self._accounts
-        raw = self._read_raw_registry()
-        stored_accounts = raw.get("accounts")
-        accounts_map = stored_accounts if isinstance(stored_accounts, dict) else {}
-        accounts = {
-            account_id_for_email(email): self._build_account_record(email, accounts_map)
-            for email in APPROVED_ACCOUNT_EMAILS
-        }
+    @staticmethod
+    def _load_agent_bindings(
+        raw: Mapping[str, Any], accounts: Mapping[str, ApprovedAccountRecord]
+    ) -> dict[str, str]:
         bindings = raw.get("agent_bindings")
-        self._agent_bindings = (
+        agent_bindings = (
             {
                 str(agent_id): str(acct_id)
                 for agent_id, acct_id in bindings.items()
@@ -264,38 +258,59 @@ class AccountRegistry:
         )
         # Reconcile legacy/hand-edited character_id vs agent_bindings 1-to-1.
         for rec in accounts.values():
-            if rec.character_id and rec.character_id not in self._agent_bindings:
-                if rec.id not in self._agent_bindings.values():
-                    self._agent_bindings[rec.character_id] = rec.id
-        for agent_id, acct_id in list(self._agent_bindings.items()):
+            if (
+                rec.character_id
+                and rec.character_id not in agent_bindings
+                and rec.id not in agent_bindings.values()
+            ):
+                agent_bindings[rec.character_id] = rec.id
+        for agent_id, acct_id in list(agent_bindings.items()):
             rec = accounts[acct_id]
             if rec.character_id is None:
                 rec.character_id = agent_id
+        return agent_bindings
 
+    @staticmethod
+    def _load_voice_account_id(
+        raw: Mapping[str, Any], accounts: Mapping[str, ApprovedAccountRecord]
+    ) -> str | None:
         raw_voice = raw.get("voice_account_id")
         voice_id = raw_voice if isinstance(raw_voice, str) and raw_voice in accounts else None
         if voice_id is None:
-            for rec in accounts.values():
-                if rec.voice_bound:
-                    voice_id = rec.id
-                    break
-        self._voice_account_id = voice_id
+            voice_id = next((rec.id for rec in accounts.values() if rec.voice_bound), None)
         for rec in accounts.values():
             rec.voice_bound = rec.id == voice_id
+        return voice_id
 
+    @staticmethod
+    def _load_chat_bindings(
+        raw: Mapping[str, Any], accounts: Mapping[str, ApprovedAccountRecord]
+    ) -> dict[str, str]:
         raw_chats = raw.get("chat_bindings")
-        self._chat_bindings = (
-            {
-                str(sid).strip(): str(acct_id)
-                for sid, acct_id in raw_chats.items()
-                if isinstance(sid, str)
-                and isinstance(acct_id, str)
-                and sid.strip()
-                and acct_id in accounts
-            }
-            if isinstance(raw_chats, dict)
-            else {}
-        )
+        if not isinstance(raw_chats, dict):
+            return {}
+        return {
+            str(sid).strip(): str(acct_id)
+            for sid, acct_id in raw_chats.items()
+            if isinstance(sid, str)
+            and isinstance(acct_id, str)
+            and sid.strip()
+            and acct_id in accounts
+        }
+
+    def _ensure_loaded(self) -> dict[str, ApprovedAccountRecord]:
+        if self._accounts is not None:
+            return self._accounts
+        raw = self._read_raw_registry()
+        stored_accounts = raw.get("accounts")
+        accounts_map = stored_accounts if isinstance(stored_accounts, dict) else {}
+        accounts = {
+            account_id_for_email(email): self._build_account_record(email, accounts_map)
+            for email in APPROVED_ACCOUNT_EMAILS
+        }
+        self._agent_bindings = self._load_agent_bindings(raw, accounts)
+        self._voice_account_id = self._load_voice_account_id(raw, accounts)
+        self._chat_bindings = self._load_chat_bindings(raw, accounts)
         self._accounts = accounts
         return accounts
 

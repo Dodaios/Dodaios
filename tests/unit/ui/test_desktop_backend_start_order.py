@@ -221,6 +221,13 @@ def test_desktop_voice_start_does_not_wait_for_brain_ready(monkeypatch, tmp_path
     )
     _install_fake_module(
         monkeypatch,
+        "dodaios.speech.wake_model_fetch",
+        resolve_wake_language=lambda _cfg: "en",
+        vosk_model_present=lambda _lang: True,
+        ensure_vosk_model=lambda _lang: None,
+    )
+    _install_fake_module(
+        monkeypatch,
         "dodaios.ui.web.server",
         WebServer=_FakeWebServer,
     )
@@ -310,7 +317,7 @@ def test_desktop_voice_start_does_not_wait_for_brain_ready(monkeypatch, tmp_path
 
     app = DesktopApp.__new__(DesktopApp)
     app.cfg = _cfg(tmp_path)
-    app.session_token = "test-session-token"
+    app.session_token = "test-session-token"  # noqa: S105
     app._backend_loop = None
     app._server = None
     app._shutdown_done = False

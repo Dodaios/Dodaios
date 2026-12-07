@@ -124,7 +124,7 @@ def skills_directive(*, compact: bool = False) -> str:
         if ctx is None:
             return ""
         return render_realtime_skills_directive(ctx.registry, compact=compact)
-    except Exception:  # noqa: BLE001 — a roster fault must never break a call
+    except Exception:  # noqa: BLE001  # broad-except: skills roster is optional and must not block a live call
         log.warning("live voice: skills roster unavailable", exc_info=True)
         return ""
 
@@ -159,7 +159,7 @@ def matched_skill_hint(text: str, *, language: str = "auto") -> str:
                     f"[Matched skill: {skill_name}] If the request asks for this workflow, "
                     f"call jarvis_run_skill (or run-skill) with skill_name={skill_name!r}."
                 )
-    except Exception:  # noqa: BLE001 — skill hint is advisory; never break a turn
+    except Exception:  # noqa: BLE001  # broad-except: matched skill hint is advisory and must not break a turn
         log.debug("live voice: matched skill hint unavailable", exc_info=True)
     return ""
 

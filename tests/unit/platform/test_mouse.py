@@ -67,6 +67,38 @@ import pytest  # noqa: E402
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows cursor backend (live)")
 def test_windows_backend_returns_int_tuple() -> None:
     pos = mouse.WindowsCursorBackend().position()
-    assert pos is not None
+    if pos is None:
+        # Locked/non-interactive Windows sessions deny GetCursorPos (ok=0); the
+        # backend contract is to degrade cleanly to None without raising.
+        import ctypes
+        from ctypes import wintypes
+
+        pt = wintypes.POINT()
+        assert ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)) == 0
+        return
     x, y = pos
     assert isinstance(x, int) and isinstance(y, int)
+
+
+def test_windows_backend_reads_point_from_user32(monkeypatch) -> None:
+    import ctypes
+    from types import SimpleNamespace
+
+    def _fake_get_cursor_pos(pt_ptr) -> int:
+        pt = ctypes.cast(pt_ptr, ctypes.POINTER(ctypes.wintypes.POINT)).contents
+        pt.x = 321
+        pt.y = 654
+        return 1
+
+    fake_windll = SimpleNamespace(user32=SimpleNamespace(GetCursorPos=_fake_get_cursor_pos))
+    monkeypatch.setattr(ctypes, "windll", fake_windll, raising=False)
+    assert mouse.WindowsCursorBackend().position() == (321, 654)
+
+
+def test_windows_backend_returns_none_when_user32_fails(monkeypatch) -> None:
+    import ctypes
+    from types import SimpleNamespace
+
+    fake_windll = SimpleNamespace(user32=SimpleNamespace(GetCursorPos=lambda _pt: 0))
+    monkeypatch.setattr(ctypes, "windll", fake_windll, raising=False)
+    assert mouse.WindowsCursorBackend().position() is None

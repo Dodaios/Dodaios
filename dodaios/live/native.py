@@ -111,6 +111,27 @@ def _declared_name(declaration: dict) -> str:
     return str(declaration.get("description", "")).split(": ", 1)[0]
 
 
+def _compact_reserved_to_budget(
+    session: list[dict],
+    reserved_by_name: dict[str, dict],
+    budget_chars: int,
+) -> tuple[list[dict], dict[str, dict]]:
+    """Shrink session and reserved declarations progressively until they fit ``budget_chars``."""
+    if len(json.dumps((*session, *reserved_by_name.values()))) > budget_chars:
+        session = [_compact(d) for d in session]
+        reserved_by_name = {
+            name: {**d, "description": f"{name}: Discover full schema if needed."}
+            for name, d in reserved_by_name.items()
+        }
+    if len(json.dumps((*session, *reserved_by_name.values()))) > budget_chars:
+        session = [{**d, "description": d["name"]} for d in session]
+    if len(json.dumps((*session, *reserved_by_name.values()))) > budget_chars:
+        reserved_by_name = {
+            name: {**d, "description": name} for name, d in reserved_by_name.items()
+        }
+    return session, reserved_by_name
+
+
 def _fit_declarations(
     declarations: list[dict],
     budget_chars: int,
@@ -142,18 +163,9 @@ def _fit_declarations(
     # Reserve all named and parity capabilities together before non-required tools.
     # Truncating the catalog one tool at a time lets large early declarations
     # starve later required tools.
-    if len(json.dumps((*session, *reserved_by_name.values()))) > budget_chars:
-        session = [_compact(d) for d in session]
-        reserved_by_name = {
-            name: {**d, "description": f"{name}: Discover full schema if needed."}
-            for name, d in reserved_by_name.items()
-        }
-    if len(json.dumps((*session, *reserved_by_name.values()))) > budget_chars:
-        session = [{**d, "description": d["name"]} for d in session]
-    if len(json.dumps((*session, *reserved_by_name.values()))) > budget_chars:
-        reserved_by_name = {
-            name: {**d, "description": name} for name, d in reserved_by_name.items()
-        }
+    session, reserved_by_name = _compact_reserved_to_budget(
+        session, reserved_by_name, budget_chars
+    )
     reserved_remaining = len(reserved_by_name)
     used = sum(len(json.dumps(d)) for d in session) + sum(
         len(json.dumps(d)) for d in reserved_by_name.values()
@@ -529,7 +541,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             if self._native_config is not None:
                 self._native_config = replace(self._native_config, tools=declarations)
             self._declared_tool_signature = signature
-        except Exception:
+        except Exception:  # noqa: BLE001  # broad-except: refreshing tool declarations must not abort an active call
             log.warning("Native voice tool declaration refresh failed", exc_info=True)
 
     async def _refuse_unless_duplex_ready(self) -> None:
@@ -732,6 +744,58 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             self._notify_ended()
             self._closed.set()
 
+    async def _handle_native_barge_in(self, event: Any) -> None:
+        self._hangup_suppress_output = False
+        # A barge-in into a report: the user heard its start and chose to
+        # talk. The report is in the model's context for follow-ups.
+        self._report_finished(delivered=True)
+        barge_in = event.type == "speech_started" and (self._speaking or self.playback_active)
+        self._speaking = False
+        self._thinking = False
+        if barge_in:
+            await self._interrupt_reply()
+        await self._emit_indicator({"type": "tts_cancel"})
+        if (
+            event.type == "speech_started"
+            and not self._closing
+            and not self._recovering
+            and (self._native_config is not None or self._declared_tool_signature is not None)
+        ):
+            await self._refresh_native_tool_declarations()
+
+    async def _record_native_usage(self, event: Any) -> None:
+        assert self._ledger is not None
+        usage = event.usage or {}
+        await asyncio.to_thread(
+            self._ledger.backend_usage,
+            self.session_id,
+            str(uuid4()),
+            self._active_model,
+            usage,
+        )
+        if self._bus is not None:
+            from dodaios.brain.cost import calculate_realtime_cost_usd
+            from dodaios.core.events import BrainTurnCompleted
+
+            await self._bus.publish(
+                BrainTurnCompleted(
+                    provider=self.active_provider,
+                    model=self._active_model,
+                    tokens_in=usage.get("input_total", 0),
+                    tokens_out=usage.get("output_total", 0),
+                    tokens_cached=usage.get("input_cached", 0),
+                    cost_usd=calculate_realtime_cost_usd(
+                        self._active_model,
+                        usage.get("input_text", 0),
+                        usage.get("output_text", 0),
+                        usage.get("input_audio", 0),
+                        usage.get("output_audio", 0),
+                    ),
+                    finish_reason="realtime_usage",
+                )
+            )
+        await self._send_json({"type": "live_backend_usage", "usage": event.usage})
+
     async def _native_event(self, event: Any) -> None:
         assert self._tools is not None and self._ledger is not None
         if event.type in {
@@ -755,23 +819,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             task = asyncio.create_task(self._call(event, self._tools.revision))
             self._track_job(task)
         elif event.type in {"interrupted", "speech_started"}:
-            self._hangup_suppress_output = False
-            # A barge-in into a report: the user heard its start and chose to
-            # talk. The report is in the model's context for follow-ups.
-            self._report_finished(delivered=True)
-            barge_in = event.type == "speech_started" and (self._speaking or self.playback_active)
-            self._speaking = False
-            self._thinking = False
-            if barge_in:
-                await self._interrupt_reply()
-            await self._emit_indicator({"type": "tts_cancel"})
-            if (
-                event.type == "speech_started"
-                and not self._closing
-                and not self._recovering
-                and (self._native_config is not None or self._declared_tool_signature is not None)
-            ):
-                await self._refresh_native_tool_declarations()
+            await self._handle_native_barge_in(event)
         elif event.type == "turn_complete":
             self._native_turn_complete = True
             self._report_finished(delivered=True)
@@ -779,36 +827,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             await self._note_turn_end()
             self._notify_pause()
         elif event.type == "usage":
-            usage = event.usage or {}
-            await asyncio.to_thread(
-                self._ledger.backend_usage,
-                self.session_id,
-                str(uuid4()),
-                self._active_model,
-                usage,
-            )
-            if self._bus is not None:
-                from dodaios.brain.cost import calculate_realtime_cost_usd
-                from dodaios.core.events import BrainTurnCompleted
-
-                await self._bus.publish(
-                    BrainTurnCompleted(
-                        provider=self.active_provider,
-                        model=self._active_model,
-                        tokens_in=usage.get("input_total", 0),
-                        tokens_out=usage.get("output_total", 0),
-                        tokens_cached=usage.get("input_cached", 0),
-                        cost_usd=calculate_realtime_cost_usd(
-                            self._active_model,
-                            usage.get("input_text", 0),
-                            usage.get("output_text", 0),
-                            usage.get("input_audio", 0),
-                            usage.get("output_audio", 0),
-                        ),
-                        finish_reason="realtime_usage",
-                    )
-                )
-            await self._send_json({"type": "live_backend_usage", "usage": event.usage})
+            await self._record_native_usage(event)
         elif event.type == "error":
             if not getattr(event, "recoverable", False):
                 raise RuntimeError("Native voice connection failed")

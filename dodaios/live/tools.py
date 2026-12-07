@@ -856,6 +856,93 @@ class LiveTools:
             )
         return result
 
+    async def _execute_end_call(self, revision: int) -> dict:
+        decision = self._hangup_confirmation.observe(self.user_text, revision)
+        if decision in {"request", "waiting"}:
+            question = hangup_confirmation_question(self.language)
+            if decision == "request" and callable(self.ask_hangup):
+                await self.ask_hangup(question)
+                self._hangup_confirmation.arm(revision)
+            return {
+                "success": False,
+                "executed": False,
+                "confirmation_required": True,
+                "question": question,
+                "next_step": "Dodaios asks this question. Wait for a separate explicit yes "
+                "and then call end_call again. Never confirm another action with this yes.",
+            }
+        if decision != "confirmed":
+            # Live 2026-10-01: after "Ja" to a pending approval the model
+            # called end_call instead of confirm_action and the call dropped.
+            refusal: dict = {
+                "success": False,
+                "executed": False,
+                "error": "The user did not ask to hang up. Stay on the call.",
+            }
+            if self._pending:
+                refusal["approval_ids"] = list(self._pending)
+                refusal["next_step"] = (
+                    "If the user approved, call confirm_action with the approval_id."
+                )
+            log.info("Live end_call refused: the user's turn holds no hang-up request")
+            return refusal
+        self.end_requested = True
+        return {"success": True, "status": "closing_voice"}
+
+    async def _execute_confirm_action(self, args: dict) -> dict:
+        approval_id = str(args.get("approval_id", ""))
+        if approval_id not in self._pending and len(self._pending) == 1:
+            # One open question, so the yes can only mean it; a voice
+            # model that mistypes the 36-character id must not void it.
+            approval_id = next(iter(self._pending))
+        pending = self._pending.get(approval_id)
+        if pending is None and approval_id in self._confirming:
+            # The same yes delivered twice: the first call is carrying it out.
+            return {
+                "success": False,
+                "executed": False,
+                "status": "already_running",
+                "error": "This approved action is already being carried out.",
+            }
+        if pending is None or self.revision <= pending[3] or not self._user_approved():
+            # Say why, or the model asks the same question again and again.
+            return {
+                "success": False,
+                "executed": False,
+                "error": "This action has not been explicitly approved.",
+                "reason": "no pending approval"
+                if pending is None
+                else "the user's latest words are not a plain yes",
+                "approval_ids": list(self._pending),
+                "next_step": "Ask for a plain yes or no, then call confirm_action again.",
+            }
+        trace, _, _, _ = self._pending.pop(approval_id)
+        from dodaios.core.model_selection import ModelSelection, use_operation_model
+
+        self._confirming.add(approval_id)
+        try:
+            if self.backend_model:
+                with use_operation_model(
+                    self.model_selection or ModelSelection("openai", self.backend_model)
+                ):
+                    result = await self.gateway.execute_confirmed(
+                        trace, self._request(trace)
+                    )
+            else:
+                result = await self.gateway.execute_confirmed(trace, self._request(trace))
+        finally:
+            self._confirming.discard(approval_id)
+        return self._result(result)
+
+    def _strip_tool_prefix(self, name: str) -> str:
+        if ":" not in name:
+            return name
+        prefix, suffix = name.split(":", 1)
+        if prefix.isidentifier() and suffix:
+            if suffix in self._names or suffix in _BUILTIN_TOOLS or suffix in _DIRECT_TOOLS:
+                return suffix
+        return name
+
     async def _execute(
         self, name: str, args: dict, revision: int, *, call_id: str = "",
     ) -> dict:
@@ -872,11 +959,7 @@ class LiveTools:
                 "status": "superseded",
                 "error": "The request changed before execution. Re-evaluate the latest user input.",
             }
-        if ":" in name:
-            prefix, suffix = name.split(":", 1)
-            if prefix.isidentifier() and suffix:
-                if suffix in self._names or suffix in _BUILTIN_TOOLS or suffix in _DIRECT_TOOLS:
-                    name = suffix
+        name = self._strip_tool_prefix(name)
         if name == "call_tool" and args.get("name") in _BUILTIN_TOOLS - {"call_tool"}:
             # Models wrap the session built-ins too. They are not catalog tools,
             # so the catalog lookup below answered "no longer available".
@@ -911,49 +994,7 @@ class LiveTools:
 
             return await said.live_start(str(args.get("phrase", "")), language=self.language)
         if name == "confirm_action":
-            approval_id = str(args.get("approval_id", ""))
-            if approval_id not in self._pending and len(self._pending) == 1:
-                # One open question, so the yes can only mean it; a voice
-                # model that mistypes the 36-character id must not void it.
-                approval_id = next(iter(self._pending))
-            pending = self._pending.get(approval_id)
-            if pending is None and approval_id in self._confirming:
-                # The same yes delivered twice: the first call is carrying it out.
-                return {
-                    "success": False,
-                    "executed": False,
-                    "status": "already_running",
-                    "error": "This approved action is already being carried out.",
-                }
-            if pending is None or self.revision <= pending[3] or not self._user_approved():
-                # Say why, or the model asks the same question again and again.
-                return {
-                    "success": False,
-                    "executed": False,
-                    "error": "This action has not been explicitly approved.",
-                    "reason": "no pending approval"
-                    if pending is None
-                    else "the user's latest words are not a plain yes",
-                    "approval_ids": list(self._pending),
-                    "next_step": "Ask for a plain yes or no, then call confirm_action again.",
-                }
-            trace, _, _, _ = self._pending.pop(approval_id)
-            from dodaios.core.model_selection import ModelSelection, use_operation_model
-
-            self._confirming.add(approval_id)
-            try:
-                if self.backend_model:
-                    with use_operation_model(
-                        self.model_selection or ModelSelection("openai", self.backend_model)
-                    ):
-                        result = await self.gateway.execute_confirmed(
-                            trace, self._request(trace)
-                        )
-                else:
-                    result = await self.gateway.execute_confirmed(trace, self._request(trace))
-            finally:
-                self._confirming.discard(approval_id)
-            return self._result(result)
+            return await self._execute_confirm_action(args)
         catalog = tuple(self.catalog())
         canonical = self._resolve_catalog_name(name, catalog)
         if name == "call_tool":
