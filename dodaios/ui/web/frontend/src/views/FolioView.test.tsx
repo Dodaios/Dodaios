@@ -505,8 +505,10 @@ describe("a run in review", () => {
     const pr = within(run).getByTestId("folio-pr");
     expect(pr.querySelector("a")?.getAttribute("href")).toBe("https://github.com/example/harbor-notes/pull/231");
     expect(pr.textContent).toContain("Pull request #231");
-    expect(within(pr).getByTestId("folio-pr-draft").textContent).toBe("draft");
-    expect(pr.textContent).toContain("Checks: passed");
+    expect(within(pr).getByTestId("folio-pr-draft").textContent).toBe("open");
+    const checks = within(pr).getByTestId("folio-pr-checks");
+    expect(checks.textContent).toContain("Checks: passed");
+    expect(checks.getAttribute("href")).toBe("https://github.com/example/harbor-notes/actions/runs/9001");
     // The approval stands before the summary.
     const text = run.textContent ?? "";
     expect(text.indexOf("Approve and merge")).toBeLessThan(text.indexOf("A second picture no longer replaces the first."));
@@ -812,7 +814,7 @@ describe("the pictures that explain the work", () => {
     expect(within(row).getByTestId("folio-agent").textContent).toBe("pilot");
     expect(within(row).getByTestId("folio-pr-badge").textContent).toContain("#231");
     const pane = openRow("review:r-paste");
-    expect(within(pane).getByTestId("folio-pr-badge").dataset.state).toBe("draft");
+    expect(within(pane).getByTestId("folio-pr-badge").dataset.state).toBe("open");
     expect(within(pane).getByTestId("folio-agent").textContent).toBe("pilot");
     // A merged run in the history shows its pull request as merged.
     const merged = openRow("past:run:r-dates");
