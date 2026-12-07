@@ -16,6 +16,7 @@ PAIRS = [
     ("dodaios.ui.icon_utils", "dodaios.desktop_shell.icon_utils"),
     ("dodaios.ui.msix_redirection", "dodaios.desktop_shell.msix_redirection"),
     ("dodaios.ui.foreground_grant", "dodaios.platform.foreground_grant"),
+    ("dodaios.ui.relauncher", "dodaios.desktop_shell.relauncher"),
 ]
 
 

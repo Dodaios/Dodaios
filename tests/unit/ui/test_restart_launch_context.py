@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dodaios.ui import relauncher
+from dodaios.desktop_shell import relauncher
 
 
 @pytest.fixture(autouse=True)

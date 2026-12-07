@@ -1092,7 +1092,7 @@ def _prepare_background_service(args):
     os.environ["JARVIS_VOICE"] = "0"
     after = getattr(args, "after_pid", None)
     if after:
-        from dodaios.ui.relauncher import wait_for_pid_exit
+        from dodaios.desktop_shell.relauncher import wait_for_pid_exit
 
         logger.info("background: waiting for the desktop app (pid={}) to exit", after)
         if not wait_for_pid_exit(int(after), timeout=bg.PARENT_EXIT_WAIT_S):
@@ -2322,7 +2322,7 @@ def _main(argv: list[str] | None = None) -> int:
 
     # From here on every desktop launch is written down — see the helper.
     if not args.headless:
-        from dodaios.ui.relauncher import (  # noqa: PLC0415
+        from dodaios.desktop_shell.relauncher import (  # noqa: PLC0415
             DESKTOP_SPAWN_ENV_VAR,
             remember_desktop_launch_args,
         )
@@ -2374,8 +2374,8 @@ def _main(argv: list[str] | None = None) -> int:
             from pathlib import Path as _Path
 
             import dodaios as _jarvis
+            from dodaios.desktop_shell.relauncher import detached_creationflags, fresh_user_env
             from dodaios.platform.deescalate import maybe_relaunch_unelevated
-            from dodaios.ui.relauncher import detached_creationflags, fresh_user_env
 
             _drop = maybe_relaunch_unelevated(
                 [sys.executable, "-m", "dodaios.ui.web.launcher", *_raw_argv],

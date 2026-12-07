@@ -7,9 +7,10 @@ tie the layer back to the UI. Every import form counts, at module level, inside 
 and under ``TYPE_CHECKING``, absolute or relative, and a file that cannot be read or parsed
 fails the test instead of being skipped. There is no list of allowed sites.
 
-The same holds for the app-icon, MSIX and foreground helpers, which live in
-``dodaios.desktop_shell`` and ``dodaios.platform``; ``dodaios.ui.icon_utils``,
-``dodaios.ui.msix_redirection`` and ``dodaios.ui.foreground_grant`` only re-export them.
+The same holds for the app-icon, MSIX and foreground helpers and the restart helper, which
+live in ``dodaios.desktop_shell`` and ``dodaios.platform``; ``dodaios.ui.icon_utils``,
+``dodaios.ui.msix_redirection``, ``dodaios.ui.foreground_grant`` and
+``dodaios.ui.relauncher`` only re-export them.
 """
 
 from __future__ import annotations
@@ -25,9 +26,10 @@ SHIMS = ("provider_spec", "provider_families")
 SPECS = tuple(f"dodaios.ui.web.{name}" for name in SHIMS)
 WEB = "dodaios.ui.web"
 UI = "dodaios.ui"
-#: The app-icon, MSIX and foreground helpers moved to ``dodaios.desktop_shell`` and
-#: ``dodaios.platform``; the modules of the same name in ui only re-export them.
-MOVED = ("icon_utils", "msix_redirection", "foreground_grant")
+#: The app-icon, MSIX and foreground helpers and the restart helper moved to
+#: ``dodaios.desktop_shell`` and ``dodaios.platform``; the modules of the same name in ui
+#: only re-export them.
+MOVED = ("icon_utils", "msix_redirection", "foreground_grant", "relauncher")
 MOVED_PATHS = tuple(f"{UI}.{name}" for name in MOVED)
 
 
@@ -324,6 +326,28 @@ _MOVED_FORMS: list[tuple[str, str, str]] = [
         "from dodaios.ui.icon_utils import project_icon_path\n",
         "from dodaios.ui.icon_utils",
     ),
+    (
+        "cli/x.py",
+        "def f():\n    from dodaios.ui.relauncher import finalize_pending_update\n",
+        "from dodaios.ui.relauncher",
+    ),
+    ("terminal/x.py", "import dodaios.ui.relauncher as r\n", "import dodaios.ui.relauncher"),
+    ("terminal/x.py", "from dodaios.ui import relauncher\n", "from dodaios.ui import relauncher"),
+    (
+        "cli/deep/x.py",
+        "from ...ui.relauncher import UPDATE_RESULT_FILENAME\n",
+        "from dodaios.ui.relauncher",
+    ),
+    (
+        "terminal/x.py",
+        "import importlib\nx = importlib.import_module('dodaios.ui.relauncher')\n",
+        "import_module(",
+    ),
+    (
+        "__main__.py",
+        "def f():\n    from dodaios.ui.relauncher import main\n",
+        "from dodaios.ui.relauncher",
+    ),
 ]
 
 
@@ -346,6 +370,8 @@ def test_the_real_places_of_the_moved_helpers_are_not_a_hit(tmp_path: Path) -> N
                 "from dodaios.desktop_shell.icon_utils import project_icon_path\n"
                 "from dodaios.desktop_shell import msix_redirection\n"
                 "from dodaios.platform.foreground_grant import allow_foreground\n"
+                "from dodaios.desktop_shell.relauncher import spawn_detached\n"
+                "from dodaios.desktop_shell import relauncher\n"
                 "text = 'dodaios.ui.icon_utils in a sentence'\n"
             ),
         },

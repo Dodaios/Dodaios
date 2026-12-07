@@ -2759,7 +2759,7 @@ class DesktopApp:
         An overlay style that needs a brand-new Tk root (e.g. bar → voice orb)
         cannot be applied live (BUG-031 — ``Tcl_AsyncDelete`` cross-thread
         abort). Instead of asking the user to close + reopen by hand, this
-        spawns a detached relauncher (``dodaios.ui.relauncher``) that waits for
+        spawns a detached relauncher (``dodaios.desktop_shell.relauncher``) that waits for
         THIS process to exit — releasing the single-instance mutex — and then
         starts a fresh launcher, and triggers a clean quit 0.8 s later (the same
         path as the tray "Quit": ``_user_requested_quit`` + ``window.destroy``).
@@ -2802,7 +2802,7 @@ class DesktopApp:
         """
         from loguru import logger
 
-        from dodaios.ui.relauncher import (
+        from dodaios.desktop_shell.relauncher import (
             desktop_launch_args,
             detached_creationflags,
             fresh_user_env,
@@ -2889,7 +2889,7 @@ class DesktopApp:
         """
         from loguru import logger
 
-        from dodaios.ui.relauncher import run_restart_quit_sequence
+        from dodaios.desktop_shell.relauncher import run_restart_quit_sequence
 
         window = getattr(self, "_window", None)
         if window is None and not self._detached_windows and not getattr(

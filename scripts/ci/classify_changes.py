@@ -217,6 +217,7 @@ _INSTALLER_FILES = {
 _UPDATER_PREFIXES = (
     "dodaios/core/installer_update",
     "dodaios/core/frozen",
+    "dodaios/desktop_shell/relauncher",
     "dodaios/ui/relauncher",
     "dodaios/ui/web/update_routes",
     "packaging/",

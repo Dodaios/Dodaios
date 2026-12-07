@@ -29,7 +29,8 @@ from dodaios.core.update_contract import (
     UpdateContract,
     read_update_contract,
 )
-from dodaios.ui import desktop_log, relauncher
+from dodaios.desktop_shell import relauncher
+from dodaios.ui import desktop_log
 from dodaios.ui.web import update_routes
 
 REPO = Path(__file__).resolve().parents[3]
@@ -858,7 +859,7 @@ if simulated != "native":
     sys.platform = simulated
 
 from dodaios.core.branding import LEGACY_PACKAGE_NAMES
-from dodaios.ui import relauncher
+from dodaios.desktop_shell import relauncher
 
 if preload == "skip":
     relauncher._load_modules_needed_after_update = lambda: None
