@@ -91,3 +91,18 @@ test("createControlServer enforces token auth and routes JSON requests", async (
     await srv.close();
   }
 });
+
+test("the application menu keeps every default entry except Electron's own zoom", () => {
+  const { appMenuTemplate, menuRoles, ZOOM_ROLES } = require("../app_menu.js");
+  for (const platform of ["win32", "darwin", "linux"]) {
+    const roles = menuRoles(appMenuTemplate(platform));
+    // Electron's zoom accelerators would zoom off the app's ladder whenever
+    // the page leaves Ctrl/Cmd + Plus alone; the page owns window zoom.
+    assert.deepEqual(roles.filter((role) => ZOOM_ROLES.has(role)), [], platform);
+    for (const kept of ["filemenu", "editmenu", "windowmenu", "reload", "toggledevtools", "togglefullscreen"]) {
+      assert.ok(roles.includes(kept), `${platform} lost ${kept}`);
+    }
+    // A Mac app without the app menu loses Cmd+Q and Hide.
+    assert.equal(roles.includes("appmenu"), platform === "darwin", platform);
+  }
+});
