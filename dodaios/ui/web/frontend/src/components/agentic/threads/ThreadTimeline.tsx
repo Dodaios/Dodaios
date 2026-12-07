@@ -1258,8 +1258,8 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
   }, []);
 
   // A file or folder the answers name opens beside the conversation, at the line they name.
-  const openPath = useCallback((path: string, line?: number) => {
-    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line));
+  const openPath = useCallback((path: string, line?: number, folders?: string[]) => {
+    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders));
   }, [folder]);
 
   return <ThreadFolder.Provider value={folder}><ChatPathOpener.Provider value={openPath}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1">
