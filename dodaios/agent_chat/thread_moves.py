@@ -346,14 +346,14 @@ async def carry_for_turn(
     runner: str,
     resume: str | None,
     *,
-    cwd: Path | str | None,
+    cwd: Path | str | None = None,
 ) -> str | None:
     """Bring the thread's conversation to the machine this turn runs on.
 
     Returns the conversation to resume: ``resume`` itself when it is where the
     turn runs (or got there now), ``None`` when the copy failed — the turn
     then opens a new conversation and the context handover carries the
-    thread.
+    thread. ``cwd`` is the thread's folder, the session's own when omitted.
     """
     session = handle.session
     source = str(getattr(session, "conversation_on", "") or "")
@@ -373,7 +373,7 @@ async def carry_for_turn(
         return resume
     from dodaios.agent_chat.runner_cli.base import _CARRIED_HOMES, _resolved_cwd
 
-    folder = _resolved_cwd(cwd)
+    folder = _resolved_cwd(cwd if cwd is not None else getattr(session, "cwd", None))
     home = _local_home(runner, str(getattr(session, "account_id", "") or ""))
     try:
         if source != HERE:
