@@ -125,9 +125,12 @@ describe("AccountsSetupView and 5-Account Setup Wizard", () => {
 
     render(<AccountsSetupView />);
     for (const email of APPROVED) {
-      await screen.findByText(email);
+      await screen.findByRole("heading", { name: email });
     }
-    expect(screen.getByText(/Signed in as demovedu1345@gmail.com/)).toBeDefined();
+    expect(screen.getByTestId("accounts-mismatch-banner").textContent).toContain(
+      "Signed in as demovedu1345@gmail.com",
+    );
+    expect(screen.getAllByText(/Signed in as demovedu1345@gmail.com/).length).toBeGreaterThanOrEqual(2);
 
     fireEvent.click(screen.getByTestId("launch-accounts-wizard"));
     await screen.findByTestId("accounts-setup-wizard");
@@ -162,6 +165,7 @@ describe("AccountsSetupView and 5-Account Setup Wizard", () => {
   });
 
   it("displays device codes on sequential sign-in and lets Agent bindings update without unhandled rejections", async () => {
+    let driveWaiting = false;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/accounts/chrome-profiles")) {
@@ -176,20 +180,36 @@ describe("AccountsSetupView and 5-Account Setup Wizard", () => {
       if (url === "/api/accounts/agents/jarvis/binding") {
         return new Response(JSON.stringify({ ok: true, binding: { agent_id: "jarvis", account_id: "demovedu1345-gmail-com", account_email: APPROVED[0] } }));
       }
+      if (url === "/api/settings/open-external") {
+        return new Response(JSON.stringify({ opened: true }));
+      }
       if (url.includes("/connect/start")) {
+        driveWaiting = true;
         return new Response(
           JSON.stringify({
             ok: true,
             kind: "device_code",
             user_code: "ABCD-1234",
             open_url: "https://example.com/device",
-            state: makeAccount(APPROVED[1], 1).services.gmail,
+            state: {
+              ...makeAccount(APPROVED[0], 0).services.google_drive,
+              status: "waiting_for_sign_in",
+              status_label: "Waiting for sign-in",
+            },
           }),
         );
       }
+      const accountsPayload = APPROVED.map(makeAccount);
+      if (driveWaiting) {
+        accountsPayload[0].services.google_drive = {
+          ...accountsPayload[0].services.google_drive,
+          status: "waiting_for_sign_in",
+          status_label: "Waiting for sign-in",
+        };
+      }
       return new Response(
         JSON.stringify({
-          accounts: APPROVED.map(makeAccount),
+          accounts: accountsPayload,
           summary: {
             total_approved: 5,
             selected_count: 1,

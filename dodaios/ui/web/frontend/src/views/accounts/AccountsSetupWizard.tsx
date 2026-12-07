@@ -156,11 +156,17 @@ export function AccountsSetupWizard({
     [queueItems],
   );
 
-  const mismatches = useMemo(
-    () =>
-      queueItems.filter(({ service }) => service.identity_mismatch),
-    [queueItems],
-  );
+  const mismatches = useMemo(() => {
+    const items: Array<{ account: ApprovedAccount; service: AccountServiceState }> = [];
+    for (const account of accounts) {
+      for (const service of Object.values(account.services)) {
+        if (service.identity_mismatch) {
+          items.push({ account, service });
+        }
+      }
+    }
+    return items;
+  }, [accounts]);
 
   async function handleDiscoverAutoMatch() {
     setBusyKey("discover");
