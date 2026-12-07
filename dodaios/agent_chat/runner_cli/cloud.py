@@ -186,6 +186,21 @@ def validate_cloud_target(value: str, surface: str, runner: str = "") -> str:
     return make_cloud_target(cloud_env_from_target(value))
 
 
+def handover_placement(computer_id: str | None, source_runner: str, target_runner: str) -> str:
+    """Where a thread runs once its context is handed from ``source_runner`` to ``target_runner``.
+
+    A provider cloud belongs to one provider: a Claude cloud session cannot
+    host a Codex turn. A cloud thread therefore moves to the target's own cloud
+    when the target has one (the environment id named the old provider's
+    environment and is dropped), and back to this computer when it has none.
+    A handover within one runner, or a thread on a machine, stays where it is.
+    """
+    current = (computer_id or "").strip()
+    if not is_cloud_target(current) or source_runner == target_runner:
+        return current
+    return CLOUD_TARGET if supports_cloud(target_runner) else ""
+
+
 def cloud_capability(runner: str) -> CloudCapability | None:
     """Return the cloud capability of ``runner``, or ``None`` when unsupported."""
     return RUNNER_CLOUD.get(runner)

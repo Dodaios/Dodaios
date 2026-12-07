@@ -103,7 +103,7 @@ def _detect_github_repo(cwd: Path) -> str:
     try:
         from dodaios.agentic_ide import github_link
 
-        return github_link.bound_repository(cwd) or github_link.remote_repository(cwd)
+        return github_link.folder_repository(cwd)
     except (OSError, ImportError) as exc:
         log.debug("github repo detection skipped for %s: %s", cwd, exc)
         return ""
@@ -907,6 +907,12 @@ async def run_async_cloud_turn(
     cloud_branch: str = "",
 ) -> tuple[str, str | None, str | None]:
     """Execute one turn against an async provider cloud CLI."""
+    if cloud_repo and not resume:
+        # A thread set up before the repository was renamed still names the old
+        # one; GitHub answers under both, but the cloud should see today's name.
+        from dodaios.agentic_ide import github_link
+
+        cloud_repo = await asyncio.to_thread(github_link.current_repository, cloud_repo)
     try:
         if runner == "claude-cli":
             return await _run_claude_cloud_turn(
