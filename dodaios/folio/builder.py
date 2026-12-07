@@ -5,7 +5,8 @@ A run turns one proposal into a change:
 1. a fresh worktree and a new branch ``dodaios/<topic>-<id>`` from the
    project's default branch; the person's checkout is never touched;
 2. a coding thread on a subscription CLI in that worktree, with the proposal's
-   prompt, the project's brief, what earlier runs taught and the rules;
+   prompt, the project's brief, what earlier runs taught and established, and
+   the rules;
 3. the :class:`~dodaios.folio.supervisor.Supervisor` keeps the agent going
    until its work is finished, and hands every "done" to the judge
    (:mod:`.checks`) and once to the critic (:mod:`.critic`);
@@ -40,7 +41,7 @@ from loguru import logger
 from dodaios.self_build.code import builder as code_builder
 from dodaios.self_build.code import commands, gitcmd
 
-from . import checks, critic
+from . import checks, critic, established
 from .context import BRANCH_PREFIX, META_HOLD_UNTIL, BuildError, Declined, Deps, Held
 from .github import CAN_PUSH, Pull
 from .store import Project, Proposal, Run, now_ms
@@ -159,6 +160,7 @@ def compose_prompt(
     lessons: list[str],
     known_checks: list[str],
     tests: list[str],
+    facts: list[str] | None = None,
 ) -> str:
     where = project.repo or project.name or Path(project.folder).name
     parts = [
@@ -193,6 +195,11 @@ def compose_prompt(
     if lessons:
         parts += ["", "## What earlier runs in this project taught"]
         parts += [f"- {lesson}" for lesson in lessons]
+    if facts:
+        # Not warnings: what runs that did not merge still showed. Kept apart so that a
+        # fact ("this exists already") is not read as something that went wrong.
+        parts += ["", "## What earlier runs in this project established"]
+        parts += [f"- {fact}" for fact in facts]
     if known_checks:
         parts += ["", "## Checks that proved earlier changes here (Dodaios runs them again)"]
         parts += [f"- {command}" for command in known_checks]
@@ -346,6 +353,7 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
         mode=run.mode,
         brief_text=brief.render(),
         lessons=store.recall(project.key, goal_of(proposal)),
+        facts=store.recall(project.key, goal_of(proposal), kind=established.KIND),
         known_checks=[c.command for c in store.checks(project.key, states=("active",))[:5]],
         tests=[commands.runnable(cmd) for cmd in tests],
     )
@@ -611,6 +619,7 @@ async def fail(deps: Deps, run: Run, proposal: Proposal, error: str) -> None:
         store.update_proposal(proposal.id, state="review")
         _note(deps, run, "note", deps.say("journal.failed", reason=lesson))
         return
+    established.record(store, run, proposal, end="failed")
     await cleanup(deps, run, force=True, remote=True)
     store.save_run(run, state="failed", stage="done", note=lesson)
     store.update_proposal(proposal.id, state="failed", note=lesson)
@@ -620,8 +629,9 @@ async def fail(deps: Deps, run: Run, proposal: Proposal, error: str) -> None:
 async def decline(deps: Deps, run: Run, proposal: Proposal, explanation: str) -> None:
     """The agent finished, changed nothing and said why: the run ends as ``declined``.
 
-    The proposal was wrong, not the run: the explanation is kept as the note
-    and as a lesson, the worktree and branch go, and the record counts it
+    The proposal was wrong, not the run: the explanation is kept as the note,
+    as a lesson and as what the run established (:mod:`.established`), the
+    worktree and branch go, and the record counts it
     against where the proposal came from (:mod:`.record`), not against the
     project's level.
     """
@@ -634,6 +644,11 @@ async def decline(deps: Deps, run: Run, proposal: Proposal, explanation: str) ->
     logger.info("folio: run {} declined by the coding agent", run.id)
     lesson = f"{proposal.title}: the coding agent changed nothing and said why: {explanation}"
     store.add_lesson(run.project, lesson, run=run.id)
+    # Looked up before the worktree goes: the files the explanation points at.
+    files = await asyncio.to_thread(
+        established.named_files, explanation, str(run.data.get("worktree") or "")
+    )
+    established.record(store, run, proposal, end="declined", explanation=explanation, files=files)
     await cleanup(deps, run, force=True, remote=True)
     store.save_run(run, state="declined", stage="done", note=explanation)
     store.update_proposal(proposal.id, state="declined", note=explanation[:300])
