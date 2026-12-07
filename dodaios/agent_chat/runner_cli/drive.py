@@ -207,18 +207,20 @@ def _note_lead_input(
     if record is None or record.session_id != session_id:
         return  # not a lead turn, or another chat's run started from inside one
     try:
-        record.planned(
-            lead_model_input(
-                runner=runner,
-                model=model,
-                effort=effort,
-                prompt=prompt,
-                identity=identity,
-                resume=resume,
-                tools="--mcp-config" in plan.argv,
-            ),
+        planned = lead_model_input(
+            runner=runner,
+            model=model,
+            effort=effort,
+            prompt=prompt,
+            identity=identity,
             resume=resume,
+            tools="--mcp-config" in plan.argv,
         )
+        # The lines under the message are the ones this CLI is handed.
+        from dodaios.memory.vault.attached import record_sent_prompt
+
+        record_sent_prompt(planned.system, planned.message, source="cli")
+        record.planned(planned, resume=resume)
     except Exception:  # noqa: BLE001 - the record is best effort, never the turn's problem
         log.debug("agent chat: lead turn input not recorded", exc_info=True)
 

@@ -11,6 +11,11 @@ Kinds (``payload`` keys in brackets):
 ``agent_message``      [IncomingMessage fields] — trusted internal sender, initially queued
 ``agent_message_status`` [message_id, status, turn_id, error] — durable delivery receipt
 ``user_message``       [text]                          — the person's turn
+``memories_used``      [turn_id, lines]                — the long-term memory lines
+                        that were in the prompt for this message, exactly as
+                        sent (``"- ..."``). ``lines`` is empty when the lookup
+                        attached nothing. Absent on messages from before this
+                        was recorded, and on turns that do not recall.
 ``turn_started``       [turn_id, provider, model, effort, runner]
 ``text_delta``         [turn_id, message_id, text]     — live only, never stored
 ``assistant_text``     [turn_id, message_id, text]     — the finished block
