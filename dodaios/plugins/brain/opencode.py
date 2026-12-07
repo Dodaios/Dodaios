@@ -46,7 +46,7 @@ from dodaios.core.protocols import BrainDelta, BrainRequest
 
 from .cli_prompt_context import (
     extract_reply_language_directive,
-    render_cli_standing_instructions,
+    render_cli_context,
     render_structured_prompt,
 )
 
@@ -175,7 +175,7 @@ def _build_cli_prompt(req: BrainRequest) -> str:
     for m in convo:
         speaker = "User" if m.role == "user" else "Assistant"
         lines.append(f"{speaker}: {m.content}")
-    prefs = render_cli_standing_instructions(req.system)
+    prefs = render_cli_context(req.system)
     if prefs:
         lines.extend(["", prefs])
     # The reply-language directive rides last so the answer follows the turn's

@@ -45,7 +45,7 @@ from dodaios.google_cli.resolver import GoogleCli, resolve_google_cli
 
 from .cli_prompt_context import (
     extract_reply_language_directive,
-    render_cli_standing_instructions,
+    render_cli_context,
     render_structured_prompt,
 )
 
@@ -113,7 +113,7 @@ def _build_cli_prompt(req: BrainRequest) -> str:
     instruction plus the last ~6 user/assistant turns for context.
     """
     lines: list[str] = [_CLI_SYSTEM, ""]
-    prefs = render_cli_standing_instructions(req.system)
+    prefs = render_cli_context(req.system)
     convo = [
         m
         for m in req.messages
