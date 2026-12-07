@@ -28,7 +28,7 @@ on:
       - "scripts/ci/app_zoom_input/**"
       - ".github/workflows/app-zoom-input.yml"
   push:
-    branches: ["main", "claude/**"]
+    branches: ["main"]
     paths:
       - "dodaios/ui/electron_shell/**"
       - "dodaios/ui/web/frontend/src/hooks/useAppZoom.ts"
