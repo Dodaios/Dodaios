@@ -89,7 +89,7 @@ _SOCIETY_SHUTDOWN_TIMEOUT_S = 22.0
 # compete with the wake-model load and the brain/MCP build for CPU and disk
 # (AP-26). A few seconds still lands it long before a realistic first wake
 # word, which is the entire point of warming.
-REALTIME_WARM_BOOT_DELAY_S = 5.0
+REALTIME_WARM_BOOT_DELAY_S = 1.5
 
 # Shared with the desktop shell's warm worker (``dodaios/ui/desktop_app.py``).
 # Both surfaces schedule onto ONE event loop in a desktop boot, so the task

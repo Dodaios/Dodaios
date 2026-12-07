@@ -117,7 +117,7 @@ _LOCK_ACQUIRE_TIMEOUT = 0.0
 #: Delay before the selected realtime transport is pre-opened in the
 #: background. Long enough to stay out of the brain/MCP build's CPU and disk
 #: window, far shorter than a user reaching for the wake word.
-_REALTIME_WARM_DELAY_S = 5.0
+_REALTIME_WARM_DELAY_S = 1.5
 
 #: How long the warm waits for voice to report itself usable before warming
 #: anyway. Voice never becoming usable is normal on a host with no microphone,
