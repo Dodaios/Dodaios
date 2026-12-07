@@ -561,6 +561,30 @@ SILENT_TURN_REMINDER_ENV: Final[str] = "CLAUDE_CODE_SILENT_TURN_REMINDER"
 TODO_TOOLS_ENV: Final[str] = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
 
 
+def _claude_settings_and_effort(
+    effort: str, identity: dodaios_harness.Identity | None
+) -> tuple[dict[str, Any], str]:
+    """Build session ``--settings`` dict and effective ``--effort`` for a Claude Code turn."""
+    settings: dict[str, Any] = {}
+    if effort == "ultracode":
+        # Claude Code's Ultracode is no ``--effort`` value of its own: it is
+        # the session-scoped ``ultracode`` setting (standing multi-agent
+        # workflow orchestration) on top of ``xhigh`` — the level the CLI's
+        # own ``/effort ultracode`` keeps. The CLI ignores the key on a model
+        # or account that cannot run workflows.
+        settings["ultracode"] = True
+        effort = "xhigh"
+    if identity is not None and not _REMOTE_PLANNING.get():
+        # An assistant's own file and shell tools never open the secret store:
+        # a hook refuses the call before it runs, in every permission mode
+        # (dodaios/credential_broker/vault_guard.py). Skipped during remote
+        # planning because hook_settings() embeds local-host executable paths.
+        from dodaios.credential_broker.vault_guard import hook_settings
+
+        settings.update(hook_settings())
+    return settings, effort
+
+
 def _plan_claude_code(
     *,
     prompt: str,
@@ -615,23 +639,7 @@ def _plan_claude_code(
         "--permission-mode",
         mode,
     ]
-    settings: dict[str, Any] = {}
-    if effort == "ultracode":
-        # Claude Code's Ultracode is no ``--effort`` value of its own: it is
-        # the session-scoped ``ultracode`` setting (standing multi-agent
-        # workflow orchestration) on top of ``xhigh`` — the level the CLI's
-        # own ``/effort ultracode`` keeps. The CLI ignores the key on a model
-        # or account that cannot run workflows.
-        settings["ultracode"] = True
-        effort = "xhigh"
-    if identity is not None and not _REMOTE_PLANNING.get():
-        # An assistant's own file and shell tools never open the secret store:
-        # a hook refuses the call before it runs, in every permission mode
-        # (dodaios/credential_broker/vault_guard.py). Skipped during remote
-        # planning because hook_settings() embeds local-host executable paths.
-        from dodaios.credential_broker.vault_guard import hook_settings
-
-        settings.update(hook_settings())
+    settings, effort = _claude_settings_and_effort(effort, identity)
     if settings:
         argv += ["--settings", _json_flag_value(prefix, json.dumps(settings))]
     if model:
