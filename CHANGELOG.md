@@ -18,6 +18,7 @@ versioning per [SemVer](https://semver.org/).
 
 ### Fixed
 
+- Subscription-CLI brains get the assistant's memory, and a lost agent-instructions file is logged (#2313)
 - Preserve active orders across mid-flight questions and honor voice bypass (#2308)
 - Google account calls keep captions, playback and the reported model in sync and recognize interim speech (#2305)
 - Desktop voice appshots stay available for agent handoffs (#2304)
