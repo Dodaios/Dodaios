@@ -214,7 +214,9 @@ def test_only_a_call_of_the_apps_own_server_is_ever_answered(tmp_path: Path) -> 
     served = _Served(lambda tool, args: "ANSWER", tmp_path)
     assert served.answer("mcp__dodaios__Grep", {"pattern": "x"})
     assert not served.answer("Grep", {"pattern": "x"})  # the CLI's own tool: the CLI runs it
-    assert not served.answer("mcp__dodaios__run_shell", {"command": "dir"})  # does more than read
+    # The shell is answered with the replay's own text (``replay_tools.NO_SHELL``); it never runs.
+    assert served.answer("mcp__dodaios__run_shell", {"command": "dir"})
+    assert not served.answer("mcp__dodaios__send_email", {"to": "x"})  # does more than read
 
 
 def test_without_a_server_answer_the_kit_request_is_the_move_and_refused(tmp_path: Path) -> None:
@@ -823,3 +825,45 @@ def test_the_kit_is_the_apps_answer_at_the_commit_and_writes_nothing(
     assert [p["path"] for p in kit["starting_points"]] == ["app/flicker.py"]
     assert "pytest -q" in kit["project_checks"]
     assert counted == [False]  # the glossary was read without raising a use counter
+
+
+# ----------------------------------------------------------- the lead's shell
+
+
+class ShellFirst(Briefs):
+    """A lead that reaches for the shell before it briefs, as the person's own turns often do."""
+
+    def __call__(self, lead: LeadInput, platform: Platform, serve: Any = None) -> Move:
+        found = serve("run_shell", {"command": "git log -5"}) if serve is not None else None
+        self.answers.append(found)
+        if found is None:
+            return Move(tool="run_shell", args={"command": "git log -5"}, model="opus")
+        return super().__call__(lead, platform, serve)
+
+
+def test_the_shell_is_answered_with_a_refusal_and_the_lead_goes_on_to_brief(
+    tmp_path: Path,
+) -> None:
+    lead = ShellFirst(Move(tool="delegate", args={"task": "Start in app/mod0.py"}, model="opus"))
+    found = brief_replay.run(_task(), _world(lead, tmp_path))
+    assert lead.answers[0] == (replay_tools.NO_SHELL, True)  # nothing ran: an error text
+    assert not found.void, found.detail
+    assert found.calls == 3  # the shell answer, the kit, the brief
+    assert found.detail.startswith("after the kit and 1 look-up")
+
+
+def test_the_shell_answer_is_paid_for_and_counts_against_the_replays_answers(
+    tmp_path: Path,
+) -> None:
+    budget = Budget(2)  # the replay itself and the shell answer; none left for the kit
+    lead = ShellFirst(Move(tool="delegate", args={"task": "Start in app/mod0.py"}, model="opus"))
+    found = brief_replay.run(_task(), _world(lead, tmp_path, budget=budget))
+    assert lead.answers[0] == (replay_tools.NO_SHELL, True)
+    assert budget.calls == 2
+    assert found.void.startswith("budget")
+
+
+def test_the_tool_server_and_the_first_move_replay_still_never_run_the_shell() -> None:
+    assert replay_tools.served("run_shell", {"command": "rm -rf /"})  # answered, never run
+    assert replay_tools.NO_SHELL.startswith("Not run")
+    assert not replay_tools.served("send_email", {})

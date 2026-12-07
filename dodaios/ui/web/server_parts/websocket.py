@@ -12,6 +12,13 @@ from loguru import logger
 from pydantic import ValidationError
 
 from dodaios import __version__
+from dodaios.channels.ws_schema import (
+    WSAudioLevel,
+    WSCommand,
+    WSMessageIn,
+    WSWelcome,
+    event_to_ws_envelope,
+)
 from dodaios.core.events import (
     ErrorOccurred,
     Event,
@@ -23,14 +30,6 @@ from dodaios.core.events import (
     TerminalSpawned,
 )
 from dodaios.terminal import get_shell
-
-from ..schema import (
-    WSAudioLevel,
-    WSCommand,
-    WSMessageIn,
-    WSWelcome,
-    event_to_ws_envelope,
-)
 
 if TYPE_CHECKING:
     pass
