@@ -816,7 +816,7 @@ def update_log_path() -> Path | None:
     """``<data dir>/update-install.log``, or ``None`` when it cannot be resolved."""
 
     try:
-        from dodaios.ui.desktop_log import desktop_log_path
+        from dodaios.desktop_shell.desktop_log import desktop_log_path
 
         return desktop_log_path().parent / UPDATE_LOG_FILE_NAME
     except Exception:  # noqa: BLE001 - diagnostics only: an unresolvable log path must never block the update
@@ -1244,9 +1244,9 @@ def main(
     )
 
     try:
-        from dodaios.ui.desktop_log import _install_desktop_log_sink, desktop_log_path
+        from dodaios.desktop_shell.desktop_log import desktop_log_path, install_desktop_log_sink
 
-        _install_desktop_log_sink(desktop_log_path())
+        install_desktop_log_sink(desktop_log_path())
         logging.getLogger(__name__).info("relauncher: start parent_pid=%s cwd=%s", pid, cwd)
     except Exception:  # noqa: BLE001, S110 — a mute helper is what we had before
         pass
@@ -1308,7 +1308,7 @@ _MODULES_NEEDED_AFTER_UPDATE = (
     "dodaios.core.frozen",
     "dodaios.core.instance",
     "dodaios.core.process_utils",
-    "dodaios.ui.native_dialog",
+    "dodaios.desktop_shell.native_dialog",
 )
 _MACOS_MODULES_NEEDED_AFTER_UPDATE = ("dodaios.setup.macos_app_bundle",)
 
@@ -1364,7 +1364,7 @@ def _report_restart_failure(old_pid: int, *, still_alive: bool) -> None:
         if standard_error_is_visible():
             print(message, file=sys.stderr, flush=True)
             return  # a readable stderr (terminal, pipe, test capture) is enough
-        from dodaios.ui.native_dialog import show_error_dialog
+        from dodaios.desktop_shell.native_dialog import show_error_dialog
 
         show_error_dialog(f"{PRODUCT_NAME} restart failed", message)
     except Exception:  # noqa: BLE001, S110 — a helper that cannot show a box stays quiet

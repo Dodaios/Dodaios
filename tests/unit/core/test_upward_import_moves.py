@@ -340,7 +340,7 @@ def test_wmi_start_errors_are_reported_not_raised(
 
 def test_service_log_sits_beside_the_desktop_log() -> None:
     from dodaios.core import background_service as bg
-    from dodaios.ui.desktop_log import desktop_log_path
+    from dodaios.desktop_shell.desktop_log import desktop_log_path
 
     assert bg.log_path() == desktop_log_path().with_name("jarvis_background.log")
     assert os.fspath(bg.log_path()).endswith("jarvis_background.log")

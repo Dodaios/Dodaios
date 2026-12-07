@@ -76,7 +76,6 @@
   "dodaios.assets -> dodaios.core [A: assets is a lower layer than core]",
   "dodaios.channels.web -> dodaios.ui [A: channels is a lower layer than ui]",
   "dodaios.cli.app_update -> dodaios.ui [A: cli is a lower layer than ui]",
-  "dodaios.desktop_shell.relauncher -> dodaios.ui [A: desktop_shell is a lower layer than ui]",
   "dodaios.marketplace.community_source -> dodaios.ui [A: marketplace is a lower layer than ui]",
   "dodaios.nodes.clip.export -> dodaios.ui [A: nodes is a lower layer than ui]",
   "dodaios.nodes.look -> dodaios.ui [A: nodes is a lower layer than ui]",

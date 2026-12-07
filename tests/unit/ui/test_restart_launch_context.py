@@ -87,7 +87,7 @@ def test_explicit_port_probe_never_uses_the_configured_instance_port(monkeypatch
 
 def test_helper_preserves_overrides_cwd_and_venv_without_repinning(monkeypatch, tmp_path):
     from dodaios.core import instance
-    from dodaios.ui import desktop_log
+    from dodaios.desktop_shell import desktop_log
 
     monkeypatch.setattr(
         instance,
@@ -101,7 +101,7 @@ def test_helper_preserves_overrides_cwd_and_venv_without_repinning(monkeypatch, 
     executable = str(tmp_path / ".venv" / "bin" / "python")
     monkeypatch.setattr(relauncher.sys, "executable", executable)
     monkeypatch.setattr(relauncher, "fresh_user_env", lambda: {"VIRTUAL_ENV": "preserved"})
-    monkeypatch.setattr(desktop_log, "_install_desktop_log_sink", lambda _: None)
+    monkeypatch.setattr(desktop_log, "install_desktop_log_sink", lambda _: None)
     spawned = []
     probes = []
     monkeypatch.setattr(relauncher, "_desktop_is_serving", lambda **kw: probes.append(kw) or True)

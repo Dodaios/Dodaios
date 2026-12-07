@@ -7,10 +7,11 @@ tie the layer back to the UI. Every import form counts, at module level, inside 
 and under ``TYPE_CHECKING``, absolute or relative, and a file that cannot be read or parsed
 fails the test instead of being skipped. There is no list of allowed sites.
 
-The same holds for the app-icon, MSIX and foreground helpers and the restart helper, which
-live in ``dodaios.desktop_shell`` and ``dodaios.platform``; ``dodaios.ui.icon_utils``,
-``dodaios.ui.msix_redirection``, ``dodaios.ui.foreground_grant`` and
-``dodaios.ui.relauncher`` only re-export them.
+The same holds for the app-icon, MSIX and foreground helpers, the restart helper, the
+desktop file log and the native dialogs, which live in ``dodaios.desktop_shell`` and
+``dodaios.platform``; ``dodaios.ui.icon_utils``, ``dodaios.ui.msix_redirection``,
+``dodaios.ui.foreground_grant``, ``dodaios.ui.relauncher``, ``dodaios.ui.desktop_log`` and
+``dodaios.ui.native_dialog`` only re-export them.
 """
 
 from __future__ import annotations
@@ -26,10 +27,18 @@ SHIMS = ("provider_spec", "provider_families")
 SPECS = tuple(f"dodaios.ui.web.{name}" for name in SHIMS)
 WEB = "dodaios.ui.web"
 UI = "dodaios.ui"
-#: The app-icon, MSIX and foreground helpers and the restart helper moved to
+#: The app-icon, MSIX and foreground helpers, the restart helper, the desktop file log and
+#: the native dialogs moved to
 #: ``dodaios.desktop_shell`` and ``dodaios.platform``; the modules of the same name in ui
 #: only re-export them.
-MOVED = ("icon_utils", "msix_redirection", "foreground_grant", "relauncher")
+MOVED = (
+    "icon_utils",
+    "msix_redirection",
+    "foreground_grant",
+    "relauncher",
+    "desktop_log",
+    "native_dialog",
+)
 MOVED_PATHS = tuple(f"{UI}.{name}" for name in MOVED)
 
 
@@ -348,6 +357,17 @@ _MOVED_FORMS: list[tuple[str, str, str]] = [
         "def f():\n    from dodaios.ui.relauncher import main\n",
         "from dodaios.ui.relauncher",
     ),
+    (
+        "terminal/x.py",
+        "def f():\n    from dodaios.ui.desktop_log import desktop_log_path\n",
+        "from dodaios.ui.desktop_log",
+    ),
+    ("cli/x.py", "from dodaios.ui import native_dialog\n", "from dodaios.ui import native_dialog"),
+    (
+        "cli/x.py",
+        "import dodaios.ui.native_dialog as d\n",
+        "import dodaios.ui.native_dialog",
+    ),
 ]
 
 
@@ -372,6 +392,8 @@ def test_the_real_places_of_the_moved_helpers_are_not_a_hit(tmp_path: Path) -> N
                 "from dodaios.platform.foreground_grant import allow_foreground\n"
                 "from dodaios.desktop_shell.relauncher import spawn_detached\n"
                 "from dodaios.desktop_shell import relauncher\n"
+                "from dodaios.desktop_shell.desktop_log import desktop_log_path\n"
+                "from dodaios.desktop_shell import native_dialog\n"
                 "text = 'dodaios.ui.icon_utils in a sentence'\n"
             ),
         },

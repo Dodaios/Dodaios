@@ -56,11 +56,15 @@ ORIGINS: dict[str, str] = {
     "dodaios/ui/msix_redirection.py": "dodaios/desktop_shell/msix_redirection.py",
     "dodaios/platform/foreground_grant.py": "dodaios/ui/foreground_grant.py",
     "dodaios/ui/foreground_grant.py": "dodaios/platform/foreground_grant.py",
-    # The restart helper moved out of ui; the old module re-exports it and stays
-    # runnable with ``-m``. A change to either half can break the callers of the other,
-    # so each is judged as both.
+    # The restart helper, the desktop file log and the native dialogs moved out of ui;
+    # the old modules re-export them (the relauncher stays runnable with ``-m``). A
+    # change to either half can break the callers of the other, so each is judged as both.
     "dodaios/desktop_shell/relauncher.py": "dodaios/ui/relauncher.py",
     "dodaios/ui/relauncher.py": "dodaios/desktop_shell/relauncher.py",
+    "dodaios/desktop_shell/desktop_log.py": "dodaios/ui/desktop_log.py",
+    "dodaios/ui/desktop_log.py": "dodaios/desktop_shell/desktop_log.py",
+    "dodaios/desktop_shell/native_dialog.py": "dodaios/ui/native_dialog.py",
+    "dodaios/ui/native_dialog.py": "dodaios/desktop_shell/native_dialog.py",
     # The plugin token store and its locks moved into core; the old modules re-export
     # them. A change to either half can break the callers of the other, so each is
     # judged as both.

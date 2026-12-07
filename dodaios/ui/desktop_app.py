@@ -289,13 +289,11 @@ class SingleInstanceError(RuntimeError):
 # ---------------------------------------------------------------------------
 
 
-# The file sink and its writer thread live in ``dodaios.ui.desktop_log`` so the
-# launcher can install them BEFORE this module (and the config graph it drags
-# in) is imported. Re-exported here: the names are part of this module's
-# surface for tests and for the crash hooks below.
-from dodaios.ui.desktop_log import (  # noqa: E402 — keep the section grouping
-    _AsyncLogWriter,  # noqa: F401 — re-exported for tests
-    _install_desktop_log_sink,
+# The file sink and its writer thread live in ``dodaios.desktop_shell.desktop_log``
+# so the launcher can install them BEFORE this module (and the config graph it
+# drags in) is imported. The crash hooks below use the sink installer.
+from dodaios.desktop_shell.desktop_log import (  # noqa: E402 — keep the section grouping
+    install_desktop_log_sink,
 )
 
 _CRASH_HOOKS_INSTALLED = False
@@ -1905,7 +1903,7 @@ class DesktopApp:
         # data/jarvis_desktop.log so every crash is visible. Idempotent:
         # calling add() with an identical sink would duplicate it, hence the
         # module-global guard.
-        _install_desktop_log_sink(DATA_DIR / "jarvis_desktop.log")
+        install_desktop_log_sink(DATA_DIR / "jarvis_desktop.log")
         # ...and the sink alone is not enough: it only records what someone
         # logs. A thread that dies on an exception reports to a stderr that
         # does not exist here, so the crash that matters most is the one the
