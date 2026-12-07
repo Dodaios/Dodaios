@@ -161,7 +161,8 @@ class CredentialsMixin(_HostBase):
 
         try:
             spec = self._credentials.spec(session_id, request_id)
-        except KeyError:
+        except KeyError:  # the field was forgotten with its chat
+            _s.log.debug("connect resume: field %s missing while remembering account", request_id)
             return
         if spec.kind not in (PLUGIN, CLI):
             return

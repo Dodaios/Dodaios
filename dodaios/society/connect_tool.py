@@ -123,7 +123,8 @@ def _account_service_state(account_email: str, target_id: str) -> tuple[bool, bo
         from dodaios.accounts import AccountRegistry
 
         acct = AccountRegistry().get_account(account_email)
-    except ValueError:
+    except ValueError as exc:
+        log.debug("society connect: unapproved account (%s)", type(exc).__name__)
         return True, False, False
     except (OSError, RuntimeError) as exc:
         log.debug("society connect: account check failed (%s)", type(exc).__name__)
@@ -172,6 +173,24 @@ def _parse_receipt(value: str) -> tuple[str, str]:
     return raw.lower(), ""
 
 
+def _check_managed_account(account_email: str, target_id: str) -> bool:
+    """Verify a managed account slot; return True if managed and verified, False if unmanaged."""
+    managed, verified, mismatch = _account_service_state(account_email, target_id)
+    if not managed:
+        return False
+    if mismatch:
+        raise CredentialError(
+            "Account identity mismatch. Sign in with the matching account.",
+            code="identity_mismatch",
+        )
+    if not verified:
+        raise CredentialError(
+            "Selected account is not verified yet. Finish signing in first.",
+            code="not_connected",
+        )
+    return True
+
+
 def connect_save(
     kind: str,
     target_id: str,
@@ -185,36 +204,10 @@ def connect_save(
         if receipt_status in ("declined", "cancelled", "failed", "mismatch", "identity_mismatch"):
             raise CredentialError("Connection was not completed.", code=receipt_status)
         if account_email:
-            managed, verified, mismatch = await asyncio.to_thread(
-                _account_service_state, account_email, target_id
-            )
-            if managed:
-                if mismatch:
-                    raise CredentialError(
-                        "Account identity mismatch. Sign in with the matching account.",
-                        code="identity_mismatch",
-                    )
-                if verified:
-                    return
-                raise CredentialError(
-                    "Selected account is not verified yet. Finish signing in first.",
-                    code="not_connected",
-                )
+            if await asyncio.to_thread(_check_managed_account, account_email, target_id):
+                return
         if expected_account:
-            managed, verified, mismatch = await asyncio.to_thread(
-                _account_service_state, expected_account, target_id
-            )
-            if managed:
-                if mismatch:
-                    raise CredentialError(
-                        "Account identity mismatch. Sign in with the matching account.",
-                        code="identity_mismatch",
-                    )
-                if not verified:
-                    raise CredentialError(
-                        "Selected account is not verified yet. Finish signing in first.",
-                        code="not_connected",
-                    )
+            await asyncio.to_thread(_check_managed_account, expected_account, target_id)
         if kind == CLI:
             from dodaios.clis.shared import get_active_registry
 

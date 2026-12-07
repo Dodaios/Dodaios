@@ -587,10 +587,14 @@ async def test_non_account_registry_plugin_respects_global_connect_on_scoped_ses
     slack_state["connected"] = False
     save = connect_save(PLUGIN, "slack", expected_account="krishnarawal156@gmail.com")
     with pytest.raises(CredentialError):
-        await save(json.dumps({"status": "connected", "account_email": "krishnarawal156@gmail.com"}))
+        await save(
+            json.dumps({"status": "connected", "account_email": "krishnarawal156@gmail.com"})
+        )
     slack_state["connected"] = True
     try:
-        await save(json.dumps({"status": "connected", "account_email": "krishnarawal156@gmail.com"}))
+        await save(
+            json.dumps({"status": "connected", "account_email": "krishnarawal156@gmail.com"})
+        )
     finally:
         remember_session_account(chat_env.session_id, None)
 
@@ -617,7 +621,9 @@ async def test_detached_http_cancel_during_submit_still_auto_resumes_once(
 
     rid = await chat_env.svc.open_credential_request(
         chat_env.session_id,
-        CredentialSpec.build("gmail", "Gmail", kind=PLUGIN, account_email="krishnarawal156@gmail.com"),
+        CredentialSpec.build(
+            "gmail", "Gmail", kind=PLUGIN, account_email="krishnarawal156@gmail.com"
+        ),
         slow_save,
     )
     chat_env.run.task.cancel()
@@ -646,7 +652,9 @@ async def test_same_turn_different_account_supersedes_and_redacts_progress(chat_
 
     rid_a = await chat_env.svc.open_credential_request(
         chat_env.session_id,
-        CredentialSpec.build("gmail", "Gmail", kind=PLUGIN, account_email="krishnarawal156@gmail.com"),
+        CredentialSpec.build(
+            "gmail", "Gmail", kind=PLUGIN, account_email="krishnarawal156@gmail.com"
+        ),
         lambda _v: None,
         renew=True,
     )
