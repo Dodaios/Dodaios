@@ -22,6 +22,7 @@ from typing import Any
 
 from tests.fakes.fake_tcc import FakeEventTap, FakeTCC
 
+_LEFT_MOUSE_DOWN, _RIGHT_MOUSE_DOWN = 1, 3
 _KEY_DOWN, _KEY_UP, _FLAGS_CHANGED = 10, 11, 12
 _DISABLED_BY_TIMEOUT, _DISABLED_BY_USER = 13, 14
 
@@ -59,6 +60,11 @@ class FakeQuartz:
         """A modifier flags change. ``True`` when the backend's callback ran."""
         return self._deliver(_FLAGS_CHANGED, 0, flags)
 
+    def deliver_primary_click(self, *, button: str = "left") -> bool:
+        """A left or right mouse-down event. ``True`` when the callback ran."""
+        event_type = _RIGHT_MOUSE_DOWN if button == "right" else _LEFT_MOUSE_DOWN
+        return self._deliver(event_type, 0, 0)
+
     def _deliver(self, event_type: int, keycode: int, flags: int) -> bool:
         if self.callback is None or not self.tap.receives_events:
             return False
@@ -71,6 +77,8 @@ class FakeQuartz:
 
     def _build(self) -> types.ModuleType:
         quartz = types.ModuleType("Quartz")
+        quartz.kCGEventLeftMouseDown = _LEFT_MOUSE_DOWN
+        quartz.kCGEventRightMouseDown = _RIGHT_MOUSE_DOWN
         quartz.kCGEventKeyDown = _KEY_DOWN
         quartz.kCGEventKeyUp = _KEY_UP
         quartz.kCGEventFlagsChanged = _FLAGS_CHANGED
