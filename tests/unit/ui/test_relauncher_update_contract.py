@@ -29,7 +29,7 @@ from dodaios.core.update_contract import (
     UpdateContract,
     read_update_contract,
 )
-from dodaios.ui import desktop_log, relauncher
+from dodaios.desktop_shell import desktop_log, relauncher
 from dodaios.ui.web import update_routes
 
 REPO = Path(__file__).resolve().parents[3]
@@ -529,7 +529,7 @@ def _run_main(
     monkeypatch.setattr(relauncher.sys, "platform", "linux")
     monkeypatch.setattr(relauncher.sys, "executable", "python")
     monkeypatch.setattr(relauncher, "fresh_user_env", lambda: {})
-    monkeypatch.setattr(desktop_log, "_install_desktop_log_sink", lambda _path: None)
+    monkeypatch.setattr(desktop_log, "install_desktop_log_sink", lambda _path: None)
     spawned: list[list[str]] = []
     rc = relauncher.main(
         ["123", str(root)],
@@ -858,7 +858,7 @@ if simulated != "native":
     sys.platform = simulated
 
 from dodaios.core.branding import LEGACY_PACKAGE_NAMES
-from dodaios.ui import relauncher
+from dodaios.desktop_shell import relauncher
 
 if preload == "skip":
     relauncher._load_modules_needed_after_update = lambda: None
@@ -960,7 +960,7 @@ def spawn(cmd, **_kwargs):
     # swapped on the ALREADY LOADED module, reached through sys.modules:
     # importing it here would load the very module this run checks for, and
     # the helper's own import statement still has to resolve it afterwards.
-    native_dialog = sys.modules.get("dodaios.ui.native_dialog")
+    native_dialog = sys.modules.get("dodaios.desktop_shell.native_dialog")
     if native_dialog is not None:
         native_dialog.show_error_dialog = lambda title, message: dialogs.append(title)
     return SimpleNamespace(pid=4321)
@@ -1085,7 +1085,7 @@ def test_no_package_module_is_imported_after_the_checkout_changed(
         "dodaios.core.frozen",
         "dodaios.core.instance",
         "dodaios.core.process_utils",
-        "dodaios.ui.native_dialog",
+        "dodaios.desktop_shell.native_dialog",
     } <= set(outcome["loaded_at_reset"])
 
     platform_name = REAL_PLATFORM if simulated == "native" else simulated
@@ -1120,7 +1120,7 @@ def test_the_guard_notices_a_module_that_was_not_loaded_in_time(tmp_path: Path) 
     """Without the up-front load, the failure report imports from the new tree."""
     outcome = _run_import_guard(tmp_path, "native", preload="skip")
 
-    assert "dodaios.ui.native_dialog" in outcome["late"] or (
+    assert "dodaios.desktop_shell.native_dialog" in outcome["late"] or (
         "dodaios.core.process_utils" in outcome["late"]
     )
     assert outcome["dialogs"] == []

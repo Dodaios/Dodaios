@@ -5,10 +5,12 @@ import { createContext, type ComponentType } from "react";
  * when the answer named one (`src/app.ts:42`).
  *
  * A thread provides it, so a path the agent wrote opens in the side panel.
+ * `folders` are the folders the same answer names in full, where a relative
+ * name is looked for when the thread's folder does not hold it.
  * Where nothing provides it (the Dodaios chat), paths stay plain text and
  * linked paths keep opening on the computer.
  */
-export const ChatPathOpener = createContext<((path: string, line?: number) => void) | null>(null);
+export const ChatPathOpener = createContext<((path: string, line?: number, folders?: string[]) => void) | null>(null);
 
 /**
  * The coloured file-type glyph a thread draws in front of a file an answer
