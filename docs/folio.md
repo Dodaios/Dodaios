@@ -200,6 +200,10 @@ such a turn as finished and the worktree holds no change, the run ends as
 
 - the agent's closing explanation is the run's note, a journal line and a
   lesson;
+- the same explanation is kept a second time as what the run *established*
+  ("this exists already", "the premise was wrong"), with the files it names
+  that are really in the project. A later proposal for the same finding is
+  not stored again ("What Folio keeps", below);
 - the worktree and the branch are removed, as for a failed run;
 - it does not count for the project's level, in either direction;
 - it counts against the source of the proposal (the record, below).
@@ -243,9 +247,9 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `runs` | branch, thread, checks, critic verdict, pull request |
 | `journal` | one dated line per step of a run |
 | `checks` | reusable checks |
-| `lessons` | what failed, declined, closed, rejected and corrected runs taught, and what a missed goal says |
+| `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
-| `goals` | the goals Folio set itself, open and settled, with baseline and result |
+| `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
 with the folder its change lived in. When that change is merged, the check
@@ -255,12 +259,38 @@ lint runner and holds no shell syntax. A check that keeps failing is archived.
 
 **Lessons** are found by words (SQLite FTS5 where the build has it) and put in
 front of the next agent that works on something similar in that project.
+There are two kinds, and the prompt lists them under two headings:
+
+- a **warning** says what went wrong ("What earlier runs in this project
+  taught");
+- an **established** entry says what a run that ended failed, closed, rejected
+  or declined still reached or showed ("What earlier runs in this project
+  established"). It is written without a model, only from what Folio holds
+  (`established.py`): the agent's closing explanation of a declined run; the
+  files that explanation names and that exist in the project; the commands
+  that passed when Folio ran them against the run's change; the count Folio
+  took itself before a researched experiment. A run with none of these leaves
+  a warning and no established entry. An entry names at most 6 files and 4
+  commands and quotes at most 500 characters of the explanation.
+
+**A finding that is settled is not proposed again.** The established entry of
+a declined run with an explanation carries the proposal's title. A later
+proposal in that project is dropped before it is stored when its title names
+the same finding: every path, number and identifier in the two titles is the
+same, and of the other words at least 3 are shared and those are at least 4 of
+every 5 the two titles hold together (`store.py`, `same_finding`). So "Add
+mul function" is the declined "Add a mul function" again, while the same
+sentence about another file or another issue number is not. An idea the person
+types in is never dropped this way. Only a declined run settles a finding: a
+check that passed on a failed or rejected change says nothing about whether
+the idea was right.
 
 **Runs from earlier versions.** When the file opens, a run an earlier version
 wrote down as failed because the agent changed nothing is read as declined.
 One written down as failed because the coding CLI kept failing is read as
 stopped: its proposal is offered again and its lesson is dropped (`store.py`,
-`_adopt_declined` and `_adopt_crashed`).
+`_adopt_declined` and `_adopt_crashed`). Lessons written before there were two
+kinds are warnings; nothing is derived for runs that ended before.
 
 ## The level
 
@@ -322,11 +352,60 @@ per project:
 
 A goal holds its metric, its target, the numbers it started from and a
 window counted in runs or proposals. Only what ends after the goal was opened
-counts. When the window is full the goal is settled as `met` or `missed`,
-with the numbers, and stays in the history. A goal's target is never changed
-after it was opened; the store has no call that could. A missed goal leaves a
-lesson. When more goals are asked for than two, the level goal comes first,
+counts. When more goals are asked for than two, the level goal comes first,
 then the sources, then the follow-up orders.
+
+**A goal is a bet.** From the moment it opens it also holds the four fields
+below. They are written once. Neither they nor the target can be written
+again: the store has one call that opens a goal and one that ends it, and
+`folio.db` itself refuses an update of what a goal asked for or of a goal that
+ended (two triggers on the `goals` table).
+
+| Field | Holds |
+| --- | --- |
+| `trigger` | Why the goal was opened: `{"kind", "runs", "proposals"}`. `kind` is the observation (`below_top_level`, `unwanted_proposals`, `many_follow_ups`); `runs` and `proposals` are the ids behind it: the runs the rule looked at, or the proposals that were declined or discarded. |
+| `prediction` | What Folio expects the goal's metric to be over its window: `{"value", "span", "so_far", "too_few", "needed"}`, read as "expects `value` of `span`; so far here `so_far.value` of `so_far.counted`" ("expects 3 of 5; so far here 4 of 9"). It comes from counts only, no model: the share in the record so far applied to the window and rounded to a whole run or proposal; for the median of follow-up orders, the median so far. The record is every counted run at that level, every decided proposal of that source, or every settled run of the project. With fewer than 3 (`needed`) in the record, `value` is `null` and `too_few` is true: too few to say. |
+| `guardrails` | Metrics that must not get worse while the goal is open: `[{"metric", "baseline"}]`, the baseline counted over the last `span` runs or proposals before the goal. |
+| `parents` | The goals or lessons the goal came from: `[{"kind": "goal" or "lesson", "id"}]`. Today only a goal that replaced another one names a parent. |
+
+Each kind of goal has one guardrail:
+
+| Goal | Guardrail | It fell when |
+| --- | --- | --- |
+| Reach level N+1 | `median_nudges`: the median of follow-up orders of the level-N runs | the median over the window is above the baseline |
+| Propose better work | `started_proposals`: how many of the source's decided proposals were started | fewer of the window's proposals were started than of the baseline's |
+| Need fewer follow-up orders | `clean_runs`: how many runs merged as built | fewer of the window's runs merged as built than of the baseline's |
+
+A guardrail is judged only when its baseline holds as many runs or proposals
+as the window, so that "2 of 5" is compared with "4 of 5" and never with
+"2 of 3". Otherwise it says `too_few` and does not count against the goal.
+
+A goal ends in one of five states. Each stores its numbers (`result`: the
+metric over the window and one reading per guardrail), the moment, and a
+`reason` with a `code`. An ended goal stays in the history and is never
+written again.
+
+| State | When | `reason.code` | Lesson |
+| --- | --- | --- | --- |
+| `met` | the window is full, the target was reached and no guardrail fell | `target_met` | no |
+| `met_at_a_cost` | the window is full and the target was reached, but a guardrail fell | `guardrail_fell`, with `guardrails`: the metrics that fell | no |
+| `missed` | the window is full and the target was not reached | `target_missed` | yes |
+| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), or the source is no longer one Folio answers for (`source_off`) | as named | no |
+| `superseded` | another goal replaced it: the project fell below the level the goal counts, so the goal for the level it is at now took its place | `level_fell`, with `by`: the id of the new goal | no |
+
+`given_up` and `superseded` leave no lesson: nothing was measured to the end.
+A project that is only inactive for a while keeps its goals open.
+
+What a goal is measured with is fixed in `goals.py` (`METRICS`, `measure`,
+`guard`). A goal names a metric and nothing more; no field of a goal changes
+how the metric is counted.
+
+`GET /api/folio` carries every goal with these fields next to the ones it had
+(`trigger`, `prediction`, `parents`, `reason`, and `guardrails` as
+`[{"metric", "baseline", "reading", "fell", "too_few"}]`, `reading` being the
+metric over the window so far or at the end). A goal from a `folio.db` written
+before this reads with the fields empty; the file is migrated in one step when
+it is opened and loses nothing.
 
 A goal changes nothing by itself. It is a measurement Folio commits to before
 the runs happen.
@@ -361,6 +440,10 @@ approve its own work.
 - Folio does not change its own rules. The thresholds above (3 in a row, 14
   days, 4 of 5, the goal targets) are fixed in code; a missed goal leaves a
   lesson and nothing else.
+- A goal's prediction is stored and shown, but not yet scored: nothing compares
+  predictions with results over many goals.
+- No setting switches a single source off. A `source` goal is given up when
+  its project is switched off or its source leaves the list Folio answers for.
 - A goal does not steer anything by itself. What acts on the record is the
   choice of the next run, the rest of a source, and the lessons a later
   coding agent and the idea step read. The scouts are plain Python and do not

@@ -74,7 +74,6 @@
   "dodaios.__main__ -> dodaios.ui [A: __main__ is a lower layer than ui]",
   "dodaios.agent_chat.remote_mcp -> dodaios.ui [A: agent_chat is a lower layer than ui]",
   "dodaios.assets -> dodaios.core [A: assets is a lower layer than core]",
-  "dodaios.channels.web -> dodaios.ui [A: channels is a lower layer than ui]",
   "dodaios.cli.app_update -> dodaios.ui [A: cli is a lower layer than ui]",
   "dodaios.nodes.clip.export -> dodaios.ui [A: nodes is a lower layer than ui]",
   "dodaios.nodes.look -> dodaios.ui [A: nodes is a lower layer than ui]",

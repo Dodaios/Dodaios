@@ -345,7 +345,10 @@
       "state": {
         "open": "进行中",
         "met": "已达成",
-        "missed": "未达成"
+        "missed": "未达成",
+        "met_at_a_cost": "已达成，但有代价",
+        "given_up": "已放弃",
+        "superseded": "已被取代"
       },
       "level": {
         "name": "达到第 {next} 级",
