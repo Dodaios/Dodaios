@@ -11,7 +11,9 @@ The same holds for the app-icon, MSIX and foreground helpers, the restart helper
 desktop file log and the native dialogs, which live in ``dodaios.desktop_shell`` and
 ``dodaios.platform``; ``dodaios.ui.icon_utils``, ``dodaios.ui.msix_redirection``,
 ``dodaios.ui.foreground_grant``, ``dodaios.ui.relauncher``, ``dodaios.ui.desktop_log`` and
-``dodaios.ui.native_dialog`` only re-export them.
+``dodaios.ui.native_dialog`` only re-export them. The look manifest, loader and
+installer live in ``dodaios.looks``; the modules of ``dodaios.ui.looks`` only
+re-export them.
 """
 
 from __future__ import annotations
@@ -28,9 +30,8 @@ SPECS = tuple(f"dodaios.ui.web.{name}" for name in SHIMS)
 WEB = "dodaios.ui.web"
 UI = "dodaios.ui"
 #: The app-icon, MSIX and foreground helpers, the restart helper, the desktop file log and
-#: the native dialogs moved to
-#: ``dodaios.desktop_shell`` and ``dodaios.platform``; the modules of the same name in ui
-#: only re-export them.
+#: the native dialogs moved to ``dodaios.desktop_shell`` and ``dodaios.platform``, the look
+#: modules to ``dodaios.looks``; the modules of the same name in ui only re-export them.
 MOVED = (
     "icon_utils",
     "msix_redirection",
@@ -38,6 +39,7 @@ MOVED = (
     "relauncher",
     "desktop_log",
     "native_dialog",
+    "looks",
 )
 MOVED_PATHS = tuple(f"{UI}.{name}" for name in MOVED)
 
@@ -368,6 +370,29 @@ _MOVED_FORMS: list[tuple[str, str, str]] = [
         "import dodaios.ui.native_dialog as d\n",
         "import dodaios.ui.native_dialog",
     ),
+    (
+        "marketplace/x.py",
+        "from dodaios.ui.looks.manifest import LOOK_ID_RE\n",
+        "from dodaios.ui.looks.manifest",
+    ),
+    (
+        "marketplace/x.py",
+        "def f():\n    from dodaios.ui.looks.install import allowed_url\n",
+        "from dodaios.ui.looks.install",
+    ),
+    ("marketplace/x.py", "from dodaios.ui.looks import loader\n", "from dodaios.ui.looks"),
+    ("marketplace/x.py", "from dodaios.ui import looks\n", "from dodaios.ui import looks"),
+    ("marketplace/x.py", "import dodaios.ui.looks.install\n", "import dodaios.ui.looks.install"),
+    (
+        "marketplace/x.py",
+        "from ..ui.looks.install import MAX_ARCHIVE_BYTES\n",
+        "from dodaios.ui.looks.install",
+    ),
+    (
+        "marketplace/x.py",
+        "import importlib\nx = importlib.import_module('dodaios.ui.looks.manifest')\n",
+        "import_module(",
+    ),
 ]
 
 
@@ -394,6 +419,8 @@ def test_the_real_places_of_the_moved_helpers_are_not_a_hit(tmp_path: Path) -> N
                 "from dodaios.desktop_shell import relauncher\n"
                 "from dodaios.desktop_shell.desktop_log import desktop_log_path\n"
                 "from dodaios.desktop_shell import native_dialog\n"
+                "from dodaios.looks.manifest import LOOK_ID_RE\n"
+                "from dodaios.looks import install, loader\n"
                 "text = 'dodaios.ui.icon_utils in a sentence'\n"
             ),
         },

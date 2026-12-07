@@ -116,7 +116,7 @@
     "pr": {
       "link": "拉取请求 #{number}",
       "draft": "草稿",
-      "ready": "可以合并",
+      "ready": "已开放待审查",
       "checks": "检查：{checks}",
       "check": {
         "success": "已通过",
