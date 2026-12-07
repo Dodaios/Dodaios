@@ -19,8 +19,8 @@ from pathlib import Path
 
 import pytest
 
-import dodaios.ui.relauncher as relauncher
-from dodaios.ui.relauncher import (
+import dodaios.desktop_shell.relauncher as relauncher
+from dodaios.desktop_shell.relauncher import (
     RELAUNCHER_FLAG,
     build_launch_command,
     frozen_self_command,

@@ -14,7 +14,7 @@ Why this exists at all: a desktop app launched once from a coding agent's or a
 CI shell inherits that shell's honest self-description — ``NO_COLOR=1``, an
 empty ``COLORTERM`` — and then hands it to every terminal it hosts, on every
 restart, indefinitely (the restart chain re-inherits it; see
-`dodaios.ui.relauncher.fresh_user_env`, which deliberately refreshes only the
+`dodaios.desktop_shell.relauncher.fresh_user_env`, which deliberately refreshes only the
 ``JARVIS__*`` namespace). The statement was true about that shell's pipe. It is
 false about a terminal pane, and every mainstream CLI colour library obeys it
 without asking, so the whole workspace comes up monochrome.
