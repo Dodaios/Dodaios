@@ -16,6 +16,7 @@ from dodaios.agent_chat import runner_cli, thread_moves
 from dodaios.agent_chat.service import AgentChatService
 from dodaios.agent_chat.store import AgentChatSession, AgentChatStore
 from dodaios.agentic_ide import remote
+from dodaios.computers.service import ComputerError
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.ui.web import agent_chat_routes
 
@@ -104,7 +105,7 @@ def test_picking_the_current_place_only_drops_a_waiting_move() -> None:
 class _Computers:
     def get(self, computer_id: str) -> Any:
         if computer_id not in {"vps-1", "vps-2"}:
-            raise KeyError(computer_id)
+            raise ComputerError("This computer does not exist.", status=404)
         return SimpleNamespace(id=computer_id, name=computer_id.upper())
 
 

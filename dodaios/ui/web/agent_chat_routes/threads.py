@@ -486,6 +486,25 @@ def _reset_acp_vendor_on_model_change(
             fields["vendor_session"] = ""
 
 
+async def _announce_move(
+    svc: Any, session_id: str, session: Any, current: Any, fields: dict[str, Any], runner: str
+) -> None:
+    """A thread that changed machine says so in its timeline (``thread_moved``)."""
+    if "computer_id" not in fields or fields["computer_id"] == current.computer_id:
+        return
+    from dodaios.agent_chat import thread_moves
+
+    await svc._emit(  # noqa: SLF001 — same package boundary
+        session_id,
+        thread_moves.moved_notice(
+            session,
+            to=session.computer_id,
+            conversation=thread_moves.conversation_after(fields, current),
+            runner=runner,
+        ),
+    )
+
+
 @router.patch("/sessions/{session_id}")
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
@@ -608,18 +627,7 @@ async def patch_session(
     changed = _session_updated_payload(session, fields)
     if changed:
         await svc._emit(session_id, make_event("session_updated", changed))  # noqa: SLF001 — same package boundary
-    if "computer_id" in fields and fields["computer_id"] != current.computer_id:
-        from dodaios.agent_chat import thread_moves
-
-        await svc._emit(  # noqa: SLF001 — same package boundary
-            session_id,
-            thread_moves.moved_notice(
-                session,
-                to=session.computer_id,
-                conversation=thread_moves.conversation_after(fields, current),
-                runner=runner,
-            ),
-        )
+    await _announce_move(svc, session_id, session, current, fields, runner)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
     return d

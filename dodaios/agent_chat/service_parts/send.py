@@ -1318,7 +1318,7 @@ class SendMixin(_HostBase):
 
         try:
             await thread_moves.apply_pending_move(self, session_id)
-        except Exception:  # noqa: BLE001 - the move waits on; the next turn makes it
+        except Exception:  # noqa: BLE001  # broad-except: the move waits on; the next send makes it
             _s.log.exception("agent chat: waiting move of %s failed", session_id)
 
     async def _send_turn_cleanup(

@@ -1,6 +1,7 @@
+import type { ReactElement } from "react";
 import { ArrowLeftRight, MoveRight } from "lucide-react";
-import { contextHandoverText } from "@/components/agentchat/contextHandover";
-import { MODEL_FALLBACK_EXHAUSTED_KIND, modelFallbackText } from "@/components/agentchat/modelFallback";
+import { contextHandoverText, isContextHandover } from "@/components/agentchat/contextHandover";
+import { isModelFallback, MODEL_FALLBACK_EXHAUSTED_KIND, modelFallbackText } from "@/components/agentchat/modelFallback";
 import type { NoticeItem } from "@/components/agentchat/reduce";
 import { useRunLocale } from "@/components/runs/format";
 import { fill, useT } from "@/i18n";
@@ -46,6 +47,14 @@ export function ClearedLine() {
 
 /** The `notice.kind` a move of the thread to another machine leaves (`thread_moves.py`). */
 export const THREAD_MOVED_KIND = "thread_moved";
+
+/** The one-line rendering of a notice about the thread itself (model, context, machine), or null. */
+export function quietNoticeLine(item: NoticeItem): ReactElement | null {
+  if (isModelFallback(item)) return <ModelFallbackLine item={item} />;
+  if (isContextHandover(item)) return <ContextHandoverLine item={item} />;
+  if (item.kind === THREAD_MOVED_KIND) return <ThreadMovedLine item={item} />;
+  return null;
+}
 
 const word = (value: unknown): string => (typeof value === "string" ? value : "");
 

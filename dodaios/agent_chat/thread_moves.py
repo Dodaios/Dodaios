@@ -178,11 +178,11 @@ def _describe(computer_id: str, runner: str = "") -> tuple[str, str]:
     if is_cloud_target(computer_id):
         cap = cloud_capability(runner)
         return "cloud", cap.label if cap is not None else ""
-    try:
-        from dodaios.computers.service import get_service
+    from dodaios.computers.service import ComputerError, get_service
 
+    try:
         return "computer", str(get_service().get(computer_id).name)
-    except Exception as exc:  # noqa: BLE001 - a removed computer still needs a word
+    except (ComputerError, OSError) as exc:  # a removed computer still needs a word
         log.info("thread move: no name for computer %s (%s)", computer_id, exc)
         return "computer", ""
 
@@ -207,13 +207,14 @@ def _target_problem(target: str, session: Any, runner: str) -> str:
         try:
             validate_cloud_target(target, str(getattr(session, "surface", "")), runner)
         except ValueError as exc:
+            log.info("thread move: cloud target %s no longer fits (%s)", target, exc)
             return str(exc)
         return ""
-    try:
-        from dodaios.computers.service import get_service
+    from dodaios.computers.service import ComputerError, get_service
 
+    try:
         get_service().get(target)
-    except Exception as exc:  # noqa: BLE001 - any failure means the computer is gone
+    except (ComputerError, OSError) as exc:  # the computer is gone or unreadable
         log.info("thread move: computer %s unavailable (%s)", target, exc)
         return "That computer is no longer connected."
     return ""
@@ -309,7 +310,7 @@ def _local_home(runner: str, account_id: str) -> Path | None:
         if account is None or account.platform != platform:
             account = agent_accounts.active_account(platform)
         return Path(account.config_dir).expanduser()
-    except Exception as exc:  # noqa: BLE001 - the CLI's own default home is the honest fallback
+    except (OSError, ValueError, KeyError) as exc:  # the CLI's default home is the fallback
         log.debug("thread move: no seat home for %s (%s)", runner, exc)
         return None
 
@@ -345,7 +346,7 @@ async def carry_for_turn(
     runner: str,
     resume: str | None,
     *,
-    cwd: Path,
+    cwd: Path | str | None,
 ) -> str | None:
     """Bring the thread's conversation to the machine this turn runs on.
 
@@ -370,13 +371,14 @@ async def carry_for_turn(
         # /clear), or another CLI that starts its own.
         _settle(handle, here_now)
         return resume
+    from dodaios.agent_chat.runner_cli.base import _CARRIED_HOMES, _resolved_cwd
+
+    folder = _resolved_cwd(cwd)
     home = _local_home(runner, str(getattr(session, "account_id", "") or ""))
     try:
         if source != HERE:
-            if not await _bring_here(runner, resume, source, cwd, home):
+            if not await _bring_here(runner, resume, source, folder, home):
                 raise LookupError(f"no conversation {resume} on that computer")
-            from dodaios.agent_chat.runner_cli.base import _CARRIED_HOMES
-
             # The seat may have been carried to before the thread left; the
             # copy that came back is newer than that.
             _CARRIED_HOMES.pop((runner, resume), None)
@@ -386,9 +388,9 @@ async def carry_for_turn(
             # The newest copy across this computer's seats goes up.
             seat_env = {_seat_variable(runner): str(home)} if home is not None else {}
             await asyncio.to_thread(_carry_thread_conversation, runner, resume, seat_env)
-            if not await _send_there(runner, resume, target, cwd, home):
+            if not await _send_there(runner, resume, target, folder, home):
                 raise LookupError(f"no conversation {resume} on this computer")
-    except Exception as exc:  # noqa: BLE001 - SSH, SFTP and file errors all end in a fresh start
+    except Exception as exc:  # noqa: BLE001  # broad-except: SSH, SFTP and file errors all start fresh
         log.warning(
             "agent chat %s: conversation %s could not come from %s: %s",
             getattr(session, "session_id", ""),
@@ -429,7 +431,7 @@ def _seat_variable(runner: str) -> str:
         from dodaios import agent_accounts
 
         return agent_accounts.env_var(_PLATFORMS[runner]) or ""
-    except Exception as exc:  # noqa: BLE001 - without it the native home is searched
+    except (KeyError, ValueError) as exc:  # without it the native home is searched
         log.debug("thread move: no seat variable for %s (%s)", runner, exc)
         return ""
 
