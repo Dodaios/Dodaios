@@ -74,6 +74,11 @@ ORIGINS: dict[str, str] = {
     "dodaios/ui/looks/loader.py": "dodaios/looks/loader.py",
     "dodaios/looks/install.py": "dodaios/ui/looks/install.py",
     "dodaios/ui/looks/install.py": "dodaios/looks/install.py",
+    # The WebSocket wire models moved next to the web channel; the old module re-exports
+    # them. A change to either half can break the callers of the other, so each is judged
+    # as both.
+    "dodaios/channels/ws_schema.py": "dodaios/ui/web/schema.py",
+    "dodaios/ui/web/schema.py": "dodaios/channels/ws_schema.py",
     # The plugin token store and its locks moved into core; the old modules re-export
     # them. A change to either half can break the callers of the other, so each is
     # judged as both.
