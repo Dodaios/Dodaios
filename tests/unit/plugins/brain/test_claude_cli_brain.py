@@ -252,3 +252,95 @@ def test_a_contract_too_long_for_one_command_line_travels_on_stdin() -> None:
     # A short contract keeps its dedicated flag.
     argv, _ = brain.build_invocation(_req(), cli_flags=frozenset({"--system-prompt"}))
     assert "--system-prompt" in argv
+
+
+def test_structured_system_prompt_preserves_multiturn_assistant_messages() -> None:
+    """When the system contract rides in --system-prompt, multi-turn assistant
+    history must still reach stdin with role framing rather than being dropped."""
+    req = BrainRequest(
+        messages=(
+            BrainMessage(role="user", content="Step 1"),
+            BrainMessage(role="assistant", content="Result 1"),
+            BrainMessage(role="user", content="Step 2"),
+        ),
+        system="RETURN JSON",
+        max_tokens=1000,
+        stream=True,
+    )
+    argv, payload = ClaudeCliBrain(structured_prompts=True).build_invocation(req)
+    assert "--system-prompt" in argv
+    assert "User: Step 1" in payload
+    assert "Assistant: Result 1" in payload
+    assert "User: Step 2" in payload
+
+
+class _FakeStdin:
+    def write(self, data: bytes) -> None:
+        del data
+
+    async def drain(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+
+class _FakeProc:
+    def __init__(self, stdout: bytes, stderr: bytes = b"", returncode: int = 0) -> None:
+        self.stdin = _FakeStdin()
+        self.pid = 9001
+        self.returncode = returncode
+        self._stdout = stdout
+        self._stderr = stderr
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        return self._stdout, self._stderr
+
+    def kill(self) -> None:
+        return None
+
+    async def wait(self) -> int:
+        return self.returncode
+
+
+@pytest.mark.asyncio
+async def test_complete_raises_on_nonzero_returncode_even_with_stdout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression guard for #6.5: CLI auth/quota/billing errors printed to
+    stdout with non-zero exit must raise (triggering fallback), never return
+    as an assistant reply."""
+    from dodaios.plugins.brain import claude_cli
+
+    monkeypatch.setattr(claude_cli, "_resolve_claude_binary", lambda: "claude")
+    monkeypatch.setattr(claude_cli, "_supported_flags", frozenset())
+
+    async def _fake_exec(*_args: object, **_kwargs: object) -> _FakeProc:
+        return _FakeProc(stdout=b"Error: Credit balance is too low", stderr=b"", returncode=1)
+
+    monkeypatch.setattr(claude_cli.asyncio, "create_subprocess_exec", _fake_exec)
+
+    brain = ClaudeCliBrain()
+    with pytest.raises(RuntimeError, match="exit status 1.*Credit balance is too low"):
+        async for _delta in brain.complete(_req()):
+            pass
+
+
+@pytest.mark.asyncio
+async def test_complete_yields_answer_on_zero_returncode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dodaios.plugins.brain import claude_cli
+
+    monkeypatch.setattr(claude_cli, "_resolve_claude_binary", lambda: "claude")
+    monkeypatch.setattr(claude_cli, "_supported_flags", frozenset())
+
+    async def _fake_exec(*_args: object, **_kwargs: object) -> _FakeProc:
+        return _FakeProc(stdout=b"All set.", stderr=b"", returncode=0)
+
+    monkeypatch.setattr(claude_cli.asyncio, "create_subprocess_exec", _fake_exec)
+
+    brain = ClaudeCliBrain()
+    deltas = [d async for d in brain.complete(_req())]
+    assert [d.content for d in deltas if d.content] == ["All set."]
+    assert any(d.finish_reason == "stop" for d in deltas)
