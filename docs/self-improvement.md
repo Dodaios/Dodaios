@@ -454,11 +454,25 @@ The runner (`dodaios/rsi/bench/lead_replay.py`) gives the lead's CLI what a turn
 gave it, with the change under test applied. `lead_cli.py` starts Claude Code,
 as described here; what differs on Codex follows below.
 
-**A lead on a CLI without a replay.** Replays exist for Claude Code and Codex.
-When the lead runs on another CLI, the round replays on a stand-in: the CLI,
-model and effort of the newest recorded turn on a CLI that has a replay
-(`lead_world._replayed_turn`). The stand-in must pass every check the lead's own
-CLI would (signed in to its plan, no key, its switches working). Both arms of a
+**The shell in a brief replay.** The lead often reaches for the app's shell
+(`run_shell`) before it briefs: half of the recorded Claude Code turns began with
+it. A brief replay never runs it. It answers with a fixed text
+(`replay_tools.NO_SHELL`): the shell is not available here, read the repository
+with Read, Ls, Glob and Grep. The answer counts as one of the replay's look-ups and
+is paid for like one. Before 2026-12-07 a shell call ended the replay as void, so
+the first real brief replay measured nothing; with the answer, the same task gave
+the first counted brief score. Both arms of a comparison get the same answer, so a
+pair stays fair; what the lead would have done with a real shell is not measured.
+
+**A lead on a CLI without a replay, or with a full plan.** Replays exist for
+Claude Code and Codex. When the lead runs on another CLI, or its own cannot be
+used tonight (it fails a check, or a usage window of its plan is 80 % full), the
+round replays on a stand-in: the CLI, model and effort of the newest recorded
+turn on another CLI that has a replay, passes every check the lead's own would
+(signed in to its plan, no key, its switches working) and has room in its plan
+(`lead_world._candidates`, `_ready`). On 2026-12-07 the lead ran on Antigravity
+and the Codex plan's week was 98 % used, so the round would have replayed
+nothing until it reset; it now replays on Claude Code. Both arms of a
 comparison run on it, so each pair stays on one model, and its results are kept
 apart from those of other platforms (the platform is part of the arm). What is
 learned this way applies to the lead on any CLI; that a change that helps on the
