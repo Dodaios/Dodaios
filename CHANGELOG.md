@@ -9,6 +9,10 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Raise filelock to 4.3.3 for its new security advisories. They stopped v6.1.0 before its installers were signed, so v6.1.0 was never offered as an update; this release carries everything listed under 6.1.0 (#2324)
+
 ---
 
 ## [6.1.0] — 2026-12-07
