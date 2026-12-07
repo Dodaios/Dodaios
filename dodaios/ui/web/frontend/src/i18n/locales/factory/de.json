@@ -116,7 +116,10 @@
       "hint": "Klicken zum Umsehen · W A S D gehen · Leertaste springen · Umschalt laufen · V Ansicht wechseln · Tab für das Handgerät",
       "hint_looking": "W A S D gehen · Leertaste springen · Umschalt laufen · V Ansicht wechseln · Tab für das Handgerät · Esc gibt den Zeiger frei",
       "view_first": "Erste Person",
-      "view_third": "Dritte Person"
+      "view_third": "Dritte Person",
+      "sound_on": "Ton an",
+      "sound_off": "Ton aus",
+      "workshops_nav": "Werke"
     },
     "prompt": {
       "alight": "An Halt {n} aussteigen",
@@ -196,7 +199,7 @@
       },
       "calm": "Weniger Kamerabewegung",
       "calm_note": "Kein Wippen beim Gehen und keine schwankenden Figuren; die Bahn wartet am ersten Halt.",
-      "sound_note": "Die Fabrik hat keinen Ton.",
+      "sound_note": "Optionale industrielle Klangkulisse; standardmäßig stummgeschaltet und im HUD umschaltbar.",
       "start_over": "Den Besuch neu beginnen"
     },
     "viewer": {
@@ -228,6 +231,24 @@
     "fallback": {
       "title": "Die Fabrik braucht 3D-Grafik",
       "body": "Dieser Computer oder dieses Fenster hat gerade keine 3D-Grafik. Deine Aufträge stehen weiterhin im Handgerät, und du kannst Agenten von dort antworten."
+    },
+    "workshops": {
+      "w01": "01 Syntaxgießerei",
+      "w02": "02 Code-Montage",
+      "w03": "03 App-Oberfläche",
+      "w04": "04 Glasdiagramm",
+      "w05": "05 Klangwalzwerk",
+      "w06": "06 Bilddruckerei",
+      "w07": "07 Filmwerk",
+      "w08": "08 3D-Modellwerk",
+      "w09": "09 Spielwelt",
+      "w10": "10 Endmontage"
+    },
+    "camera": {
+      "overview": "Überblick",
+      "walk": "Laufsteg",
+      "tram": "Werksbahn",
+      "follow": "Werkstück folgen"
     }
   }
 }

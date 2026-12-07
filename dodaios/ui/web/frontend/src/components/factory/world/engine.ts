@@ -1,6 +1,8 @@
 import {
-  ACESFilmicToneMapping, AmbientLight, BackSide, BufferAttribute, Color, DirectionalLight, FogExp2, HalfFloatType, HemisphereLight, Mesh, MeshBasicMaterial, PerspectiveCamera,
-  PMREMGenerator, PointLight, Scene, SphereGeometry, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Texture,
+  ACESFilmicToneMapping, AmbientLight, BackSide, BufferAttribute, Color, DirectionalLight,
+  Float32BufferAttribute, FogExp2, HalfFloatType, HemisphereLight, Mesh, MeshBasicMaterial,
+  PerspectiveCamera, PMREMGenerator, PointLight, Scene, SphereGeometry, SRGBColorSpace,
+  Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Object3D, type Texture,
 } from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
@@ -9,280 +11,256 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 
 import { releaseWebglContext } from "@/hooks/useWebglSurface";
 
-import { assignLines } from "../data/assign";
 import { recall, remember } from "../data/memory";
-import { evidenceOf, type FactoryOrder } from "../data/orders";
-import { LEVEL_1, LEVEL_2, NODE_X } from "../line/geometry";
-import { ProductionLine } from "../line/line";
+import type { FactoryOrder } from "../data/orders";
+import {
+  aggregateWorkshopActivity, routeOrderToWorkshops, WORKSHOP_IDS,
+  type OrderWorkshopRouting, type WorkshopId,
+} from "../data/workshopRouter";
 import type { Say } from "../line/plateArt";
-import { buildCavern, type Cavern } from "./cavern";
-import { Controls } from "./controls";
-import { lineFrame, planShaft, stopFrame, PLAZA_INSET, type ShaftPlan } from "./layout";
+import { FactoryParticleSystem } from "../vfx/particles";
+import { WeldingSparksSystem } from "../vfx/weldingSparks";
+import type { WorkshopModule } from "../workshops/types";
+import { buildW01SyntaxFoundry } from "../workshops/w01SyntaxFoundry";
+import { buildW02CodeAssembly } from "../workshops/w02CodeAssembly";
+import { buildW03AppSurface } from "../workshops/w03AppSurface";
+import { buildW04GlassDiagram } from "../workshops/w04GlassDiagram";
+import { buildW05SoundMill } from "../workshops/w05SoundMill";
+import { buildW06ImagePrint } from "../workshops/w06ImagePrint";
+import { buildW07FilmWorks } from "../workshops/w07FilmWorks";
+import { buildW08ModelWorks } from "../workshops/w08ModelWorks";
+import { buildW09GameWorld } from "../workshops/w09GameWorld";
+import { buildW10FinalAssembly, type W10FinalAssemblyModule } from "../workshops/w10FinalAssembly";
+import { CameraRig, type CameraMode } from "./cameraRig";
+import { buildCatwalkNetwork, type CatwalkNetwork } from "./catwalks";
+import { buildMegastructureChasm, type ChasmWorld } from "./chasm";
+import { batchStaticSceneMeshes, type StaticBatchResult } from "./drawBatcher";
+import { GlbKit } from "./glbKit";
 import { createMaterials, type FactoryMaterials } from "./materials";
+import { OrderFlowSystem } from "./orderFlow";
+import { FactoryPicker, type PickHit } from "./picking";
 import { Player, type ViewMode } from "./player";
-import { buildTram, type Tram } from "./tram";
-import { Walk, toWorld, type Frame } from "./walk";
-
-/**
- * The Factory's world: one renderer, one loop, and everything in the shaft.
- *
- * React mounts it into a host element and hands it the orders; the engine
- * owns the scene, the person, the tram and the lines, and tells React only
- * what the heads-up display needs (where the person is, what they can do).
- */
+import { buildConvergingRailNetwork, type RailNetwork } from "./railNetwork";
+import { FactorySoundscape } from "./soundscape";
+import { WORKSHOP_SITES } from "./topology";
+import { buildTenWorksTram, type TenWorksTram } from "./tram10";
+import { Walk } from "./walk";
 
 export type Quality = "high" | "balanced" | "reduced";
-
 interface QualitySpec {
-  lines: number;
-  pixelRatio: number;
-  bloom: boolean;
-  lights: number;
-  textures: number;
-  detail: 0 | 1 | 2;
-  antialias: boolean;
+  lines: number; pixelRatio: number; bloom: boolean; lights: number;
+  textures: number; detail: 0 | 1 | 2; antialias: boolean;
 }
-
 export const QUALITY: Record<Quality, QualitySpec> = {
-  high: { lines: 6, pixelRatio: 1.5, bloom: true, lights: 10, textures: 512, detail: 2, antialias: true },
-  balanced: { lines: 4, pixelRatio: 1.25, bloom: true, lights: 6, textures: 512, detail: 1, antialias: true },
-  reduced: { lines: 2, pixelRatio: 1, bloom: false, lights: 3, textures: 256, detail: 0, antialias: false },
+  high: { lines: 10, pixelRatio: 1.5, bloom: true, lights: 10, textures: 512, detail: 2, antialias: true },
+  balanced: { lines: 10, pixelRatio: 1.25, bloom: true, lights: 6, textures: 512, detail: 1, antialias: true },
+  reduced: { lines: 10, pixelRatio: 1, bloom: false, lights: 3, textures: 256, detail: 0, antialias: false },
 };
 
 export type PromptAction = "board" | "alight" | "alightNext" | "rideOn" | "call" | "open" | "talk" | "replay";
-
-export interface Prompt {
-  action: PromptAction;
-  key: "E" | "R" | "F";
-  /** The stop or thread the action is about. */
-  stop?: number;
-  sessionId?: string;
-}
-
+export interface Prompt { action: PromptAction; key: "E" | "R" | "F"; stop?: number; sessionId?: string }
 export interface HudState {
-  aboard: boolean;
-  view: ViewMode;
-  /** The stop whose platform or line the person is on, or null on the tram between stops. */
-  stop: number | null;
-  /** The level of the line: 0 platform and first machines, 1 inspection, 2 bench. */
-  level: 0 | 1 | 2;
-  /** The thread of the line the person is at. */
-  sessionId: string | null;
-  prompts: Prompt[];
-  /** On the tram, the person asked to get off: it happens at the next stop. */
-  gettingOff: boolean;
+  aboard: boolean; view: ViewMode; cameraMode: CameraMode; activeWorkshop: WorkshopId;
+  activeWorkshops: WorkshopId[]; soundEnabled: boolean; ready: boolean; stop: number | null;
+  level: 0 | 1 | 2; sessionId: string | null; prompts: Prompt[]; gettingOff: boolean;
   tram: { atStop: number | null; next: number; down: boolean; leavesIn: number | null };
-  /** The pointer is captured for looking around. */
   looking: boolean;
 }
-
 export interface EngineCallbacks {
   onHud: (state: HudState) => void;
   onOpen: (sessionId: string) => void;
   onTalk: (sessionId: string) => void;
+  onAnswer?: (sessionId: string) => void;
   onHandheld: () => void;
 }
-
-export interface EngineOptions {
-  quality: Quality;
-  say: Say;
-  /** Reduced motion: no staged swaying, no head bob, the tram starts at the first stop. */
-  still: boolean;
-  callbacks: EngineCallbacks;
-}
-
+export interface EngineOptions { quality: Quality; say: Say; still: boolean; callbacks: EngineCallbacks }
 export interface PerfReport {
-  frames: number;
-  averageMs: number;
-  p50Ms: number;
-  p95Ms: number;
-  p99Ms: number;
-  maxMs: number;
-  drawCalls: number;
-  triangles: number;
-  pixelRatio: number;
-  width: number;
-  height: number;
-  renderer: string;
+  frames: number; averageMs: number; p50Ms: number; p95Ms: number; p99Ms: number; maxMs: number;
+  drawCalls: number; triangles: number; pixelRatio: number; width: number; height: number; renderer: string;
 }
 
-const FOG = 0x180906;
-/** Frames are drawn no faster than this: a shell without vertical sync would otherwise draw hundreds a second. */
+const FOG = 0x170704;
 const MAX_FPS = 60;
+const FROZEN_HERO_TIME = 12.4;
+const CAMERA_CYCLE: readonly CameraMode[] = ["overview", "walk", "tram", "follow"];
 
-/** What the metal reflects: a dark cavern with a hot floor and a few lamps. */
 function buildEnvironment(renderer: WebGLRenderer): Texture {
-  const scene = new Scene();
+  const envScene = new Scene();
   const shell = new Mesh(new SphereGeometry(50, 24, 16), new MeshBasicMaterial({ side: BackSide, vertexColors: true }));
   const position = shell.geometry.getAttribute("position");
   const colours = new Float32Array(position.count * 3);
-  const top = new Color(0.02, 0.012, 0.01);
-  const middle = new Color(0.16, 0.06, 0.03);
-  const bottom = new Color(1.1, 0.36, 0.1);
-  const colour = new Color();
-  for (let index = 0; index < position.count; index += 1) {
-    const height = position.getY(index) / 50;
-    if (height > 0) colour.copy(middle).lerp(top, Math.min(1, height * 1.6));
-    else colour.copy(middle).lerp(bottom, Math.min(1, -height * 1.25) ** 1.6);
-    colours.set([colour.r, colour.g, colour.b], index * 3);
+  const top = new Color(0.14, 0.22, 0.34);
+  const middle = new Color(0.14, 0.055, 0.032);
+  const bottom = new Color(1.25, 0.36, 0.09);
+  const c = new Color();
+  for (let i = 0; i < position.count; i += 1) {
+    const h = position.getY(i) / 50;
+    if (h > 0) c.copy(middle).lerp(top, Math.min(1, h * 1.4));
+    else c.copy(middle).lerp(bottom, Math.min(1, -h * 1.2) ** 1.35);
+    colours.set([c.r, c.g, c.b], i * 3);
   }
   shell.geometry.setAttribute("color", new BufferAttribute(colours, 3));
-  scene.add(shell);
-  for (const [x, y, z] of [[20, 14, 8], [-16, 18, -20], [4, 22, 24]] as const) {
-    const lamp = new Mesh(new SphereGeometry(2.4, 8, 6), new MeshBasicMaterial({ color: new Color(2.6, 1.8, 1) }));
-    lamp.position.set(x, y, z);
-    scene.add(lamp);
+  envScene.add(shell);
+
+  const lamps: readonly [number, number, number, number, number, number][] = [
+    [10, 28, 22, 2.4, 3.0, 3.8], [-24, 26, -14, 2.4, 3.0, 3.8], [24, 26, -18, 2.4, 3.0, 3.8],
+    [22, 14, 12, 1.75, 1.32, 0.84], [-18, 15, -22, 1.65, 1.24, 0.78],
+    [0, -24, 0, 1.45, 0.44, 0.12],
+  ];
+  for (const [x, y, z, r, g, b] of lamps) {
+    const orb = new Mesh(new SphereGeometry(2.8, 8, 6), new MeshBasicMaterial({ color: new Color(r, g, b) }));
+    orb.position.set(x, y, z);
+    envScene.add(orb);
   }
-  const generator = new PMREMGenerator(renderer);
-  const target = generator.fromScene(scene, 0.04);
-  generator.dispose();
-  scene.traverse((node) => {
+  const gen = new PMREMGenerator(renderer);
+  const target = gen.fromScene(envScene, 0.04);
+  gen.dispose();
+  envScene.traverse((node) => {
     const mesh = node as Mesh;
-    if (mesh.geometry) mesh.geometry.dispose();
-    if (mesh.material) (mesh.material as MeshBasicMaterial).dispose();
+    mesh.geometry?.dispose();
+    if (mesh.material && !Array.isArray(mesh.material)) mesh.material.dispose();
   });
   return target.texture;
+}
+
+/**
+ * Guarantees every mesh whose material uses `vertexColors: true` (including
+ * excluded `OrderFlowSystem` sleds/cargo and custom workshop split meshes) has
+ * a matching-count RGB `color` attribute so WebGL2 never reads default black.
+ */
+function ensureVertexColorAttributes(root: Object3D): void {
+  root.traverse((obj) => {
+    if (!(obj instanceof Mesh)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    if (!mats.some((m) => m && m.vertexColors)) return;
+    const pos = obj.geometry.getAttribute("position");
+    if (!pos || pos.count === 0) return;
+    const col = obj.geometry.getAttribute("color");
+    if (!col || col.count !== pos.count) {
+      const ones = new Float32Array(pos.count * 3);
+      ones.fill(1);
+      obj.geometry.setAttribute("color", new Float32BufferAttribute(ones, 3));
+    }
+  });
 }
 
 export class FactoryEngine {
   private readonly renderer: WebGLRenderer;
   private readonly composer: EffectComposer | null;
+  private readonly bloomPass: UnrealBloomPass | null;
   private readonly scene = new Scene();
-  private readonly camera = new PerspectiveCamera(66, 1, 0.08, 900);
+  private readonly camera = new PerspectiveCamera(50, 1, 0.25, 420);
   private readonly materials: FactoryMaterials;
   private readonly environment: Texture;
+  private readonly kit = new GlbKit();
   private readonly walk = new Walk();
-  private readonly plan: ShaftPlan;
-  private readonly lines: ProductionLine[] = [];
-  private readonly stops: Frame[] = [];
-  private readonly cavern: Cavern;
-  private readonly tram: Tram;
   private readonly player: Player;
-  private readonly controls: Controls;
+  private readonly sound = new FactorySoundscape();
   private readonly lights: PointLight[] = [];
   private readonly lampSpots: Vector3[] = [];
   private readonly spec: QualitySpec;
   private readonly callbacks: EngineCallbacks;
   private readonly resize: ResizeObserver | null = null;
-  private readonly marker: HTMLDivElement;
   private readonly frameTimes: number[] = [];
-  private readonly scratch = new Vector3();
-  private readonly projected = new Vector3();
+  private readonly keyHandler: (e: KeyboardEvent) => void;
+
+  private chasm: ChasmWorld | null = null;
+  private rails: RailNetwork | null = null;
+  private catwalks: CatwalkNetwork | null = null;
+  private tram: TenWorksTram | null = null;
+  private orderFlow: OrderFlowSystem | null = null;
+  private sparks: WeldingSparksSystem | null = null;
+  private particles: FactoryParticleSystem | null = null;
+  private cameraRig: CameraRig | null = null;
+  private picker: FactoryPicker | null = null;
+  private staticBatch: StaticBatchResult | null = null;
+  private workshops: WorkshopModule[] = [];
+  private w10Hub: W10FinalAssemblyModule | null = null;
+
   private orders: FactoryOrder[] = [];
-  private assignment: (string | null)[];
+  private routings: OrderWorkshopRouting[] = [];
+  private say: Say;
   private followed: string | null;
-  private readonly shown: Set<string>;
+  private activeWorkshop: WorkshopId = "w10";
+  private ready = false;
+  private renderedOnce = false;
+  private frozen = false;
   private frame = 0;
   private last = 0;
   private time = 0;
   private awake = true;
   private disposed = false;
   private still: boolean;
+  private inputEnabled = true;
   private hudKey = "";
   private hudAt = 0;
   private lightsAt = 0;
-  private savedAt = 0;
-  private prompts: Prompt[] = [];
-  /** On the tram: the person asked to get off at the next stop. */
-  private gettingOff = false;
-  /** On the tram: the walking keys were let go since boarding, so a held key is no request to get off. */
-  private keysFree = false;
-  private bound = false;
   private discard = false;
-  /** How fast the lines run; above 1 only for checks that cannot wait out a full run. */
+  private prevOrderCount = 0;
+  private prevQuestionCount = 0;
+  private pendingOrderBind = false;
+  private ordersBoundOnce = false;
   rate = 1;
-  /** Frames per second at most. Raised only to measure what one frame really costs. */
   frameCap = MAX_FPS;
 
   constructor(private readonly host: HTMLElement, options: EngineOptions) {
     this.spec = QUALITY[options.quality];
     this.callbacks = options.callbacks;
     this.still = options.still;
+    this.say = options.say;
+
     this.renderer = new WebGLRenderer({ antialias: this.spec.antialias, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.spec.pixelRatio));
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.38;
-    // Counted per frame by hand: the glow passes would otherwise leave only their own last draw.
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.info.autoReset = false;
-    this.renderer.domElement.style.display = "block";
-    this.renderer.domElement.style.width = "100%";
-    this.renderer.domElement.style.height = "100%";
+    Object.assign(this.renderer.domElement.style, { display: "block", width: "100%", height: "100%" });
     host.appendChild(this.renderer.domElement);
 
     this.scene.background = new Color(FOG);
-    this.scene.fog = new FogExp2(FOG, 0.0056);
+    this.scene.fog = new FogExp2(FOG, 0.0052);
     this.environment = buildEnvironment(this.renderer);
     this.scene.environment = this.environment;
-    this.scene.add(new HemisphereLight(0x3a3240, 0xe05d22, 0.92));
-    this.scene.add(new AmbientLight(0x443532, 0.28));
-    // The furnace lights the shaft from below; a crisp cool fill from above shapes walkways and steel.
-    const furnace = new DirectionalLight(0xff7b33, 1.55);
-    furnace.position.set(30, -220, 40);
-    this.scene.add(furnace);
-    const roof = new DirectionalLight(0x9db8dc, 0.72);
-    roof.position.set(-40, 200, -30);
-    this.scene.add(roof);
+    this.scene.add(new HemisphereLight(0x7490b5, 0x5c1d09, 0.78));
+    this.scene.add(new AmbientLight(0x28262b, 0.24));
+
+    const abyssUp = new DirectionalLight(0xd94b14, 0.82);
+    abyssUp.position.set(24, -180, 32);
+    const steelRim = new DirectionalLight(0xc8e0ff, 1.48);
+    steelRim.position.set(-45, 160, -35);
+    this.scene.add(abyssUp, steelRim);
 
     this.materials = createMaterials(this.spec.textures);
-    this.plan = planShaft(this.spec.lines);
-    const memory = recall();
-    this.assignment = Array.from({ length: this.plan.lines }, (_, index) => memory.lines[index] ?? null);
-    this.followed = memory.followed;
-    this.shown = new Set(memory.shown);
-
-    const lineFrames: Frame[] = [];
-    for (let index = 0; index < this.plan.lines; index += 1) {
-      const stop = stopFrame(this.plan, index);
-      const frame = lineFrame(this.plan, index);
-      this.stops.push(stop);
-      lineFrames.push(frame);
-      const line = new ProductionLine(index, frame, stop, this.materials, this.walk, options.say);
-      this.lines.push(line);
-      this.scene.add(line.group, line.stopGroup);
-      this.lampSpots.push(...line.lamps);
-    }
-    this.cavern = buildCavern({ materials: this.materials, lineFrames, detail: this.spec.detail });
-    this.scene.add(this.cavern.group);
-    this.tram = buildTram(this.plan, this.materials);
-    this.scene.add(this.tram.group);
     this.player = new Player(this.materials);
+    this.player.figure.visible = false;
     this.scene.add(this.player.figure);
 
-    for (let index = 0; index < this.spec.lights; index += 1) {
-      const light = new PointLight(0xffca94, 0, 28, 1.7);
+    for (let i = 0; i < this.spec.lights; i += 1) {
+      const light = new PointLight(0xffd4a0, 0, 18, 2.0);
       this.lights.push(light);
       this.scene.add(light);
     }
 
     if (this.spec.bloom) {
-      // The scene is drawn into a multisampled target, so thin railings and grating stay calm in motion.
       const size = this.renderer.getDrawingBufferSize(new Vector2());
-      const target = new WebGLRenderTarget(Math.max(1, size.x), Math.max(1, size.y), { type: HalfFloatType, samples: this.spec.antialias ? 4 : 0 });
+      const target = new WebGLRenderTarget(Math.max(1, size.x), Math.max(1, size.y), {
+        type: HalfFloatType, samples: this.spec.antialias ? 4 : 0,
+      });
       this.composer = new EffectComposer(this.renderer, target);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.composer.addPass(new UnrealBloomPass(new Vector2(256, 256), 0.32, 0.45, 1.25));
+      const halfRes = new Vector2(Math.max(1, Math.floor(size.x / 2)), Math.max(1, Math.floor(size.y / 2)));
+      this.bloomPass = new UnrealBloomPass(halfRes, 0.18, 0.26, 1.48);
+      this.composer.addPass(this.bloomPass);
       this.composer.addPass(new OutputPass());
     } else {
       this.composer = null;
+      this.bloomPass = null;
     }
 
-    this.marker = document.createElement("div");
-    this.marker.setAttribute("data-testid", "factory-marker");
-    this.marker.className = "factory-marker";
-    this.marker.style.display = "none";
-    host.appendChild(this.marker);
-
-    this.controls = new Controls(host, this.renderer.domElement, {
-      interact: () => this.act("E"),
-      rideOn: () => this.act("R"),
-      replay: () => this.act("F"),
-      toggleView: () => { this.player.view = this.player.view === "first" ? "third" : "first"; this.emitHud(true); },
-      handheld: () => this.callbacks.onHandheld(),
-      lookChanged: () => this.emitHud(true),
-    });
-
-    this.startPerson(memory.person, memory.tram);
+    this.followed = recall().followed;
+    this.keyHandler = (e: KeyboardEvent) => this.onKeyDown(e);
+    window.addEventListener("keydown", this.keyHandler);
     if (typeof ResizeObserver !== "undefined") {
       this.resize = new ResizeObserver(() => this.fit());
       this.resize.observe(host);
@@ -290,102 +268,228 @@ export class FactoryEngine {
     this.fit();
     this.last = performance.now();
     this.frame = requestAnimationFrame(this.loop);
+    void this.initWorld();
   }
 
-  /** Where the person starts: where they left, or in the tram coming out of the portal. */
-  private startPerson(saved: ReturnType<typeof recall>["person"], tram: ReturnType<typeof recall>["tram"]): void {
-    if (tram) this.tram.restore(tram);
-    else if (this.still) this.tram.placeAtStop(0);
-    if (saved && !saved.aboard && this.walk.footing(saved.x, saved.y, saved.z)) {
-      this.player.place(saved.x, saved.y, saved.z, saved.yaw);
-      this.player.pitch = saved.pitch;
-      this.player.view = saved.view;
+  private async initWorld(): Promise<void> {
+    await this.kit.loadAll();
+    if (this.disposed) return;
+
+    const bgDetail = (this.spec.detail > 0 ? this.spec.detail - 1 : 0) as 0 | 1 | 2;
+    this.chasm = buildMegastructureChasm(this.kit, bgDetail);
+    this.rails = buildConvergingRailNetwork(this.kit, bgDetail);
+    this.catwalks = buildCatwalkNetwork(this.kit, this.walk);
+    this.tram = buildTenWorksTram(this.kit);
+    if (this.still) this.tram.placeAtStop(0);
+    this.scene.add(this.chasm.group, this.rails.group, this.catwalks.group, this.tram.group);
+    this.lampSpots.push(...this.chasm.lampSpots, ...this.rails.lampSpots);
+
+    const w10 = buildW10FinalAssembly(this.kit, WORKSHOP_SITES.w10, this.spec.detail);
+    this.w10Hub = w10;
+    this.workshops = [
+      buildW01SyntaxFoundry(this.kit, WORKSHOP_SITES.w01, this.spec.detail),
+      buildW02CodeAssembly(this.kit, WORKSHOP_SITES.w02, this.spec.detail),
+      buildW03AppSurface(this.kit, WORKSHOP_SITES.w03, this.spec.detail),
+      buildW04GlassDiagram(this.kit, WORKSHOP_SITES.w04, this.spec.detail),
+      buildW05SoundMill(this.kit, WORKSHOP_SITES.w05, this.spec.detail),
+      buildW06ImagePrint(this.kit, WORKSHOP_SITES.w06, this.spec.detail),
+      buildW07FilmWorks(this.kit, WORKSHOP_SITES.w07, this.spec.detail),
+      buildW08ModelWorks(this.kit, WORKSHOP_SITES.w08, this.spec.detail),
+      buildW09GameWorld(this.kit, WORKSHOP_SITES.w09, this.spec.detail),
+      w10,
+    ];
+
+    this.sparks = new WeldingSparksSystem();
+    this.particles = new FactoryParticleSystem();
+    this.scene.add(this.sparks.group, this.particles.group);
+
+    const pickRoots: Object3D[] = [];
+    for (const ws of this.workshops) {
+      this.scene.add(ws.group);
+      this.lampSpots.push(...ws.lampSpots);
+      pickRoots.push(...ws.pickables);
+      if (ws.id === "w04" && ws.sparkSpots?.[0]) this.sparks.setDynamicSite("w04_saw", { position: ws.sparkSpots[0], active: true, intensity: 1.0 });
+      if (ws.id === "w08" && ws.sparkSpots?.[0]) this.sparks.setDynamicSite("w08_stag", { position: ws.sparkSpots[0], active: true, intensity: 1.15 });
+      if (ws.id === "w10" && ws.sparkSpots?.[0]) this.sparks.setDynamicSite("w10_qa_alert", { position: ws.sparkSpots[0], active: false, intensity: 1.2 });
+      if (ws.id === "w06" && ws.tileOrigin) {
+        this.particles.setW06Origin(ws.tileOrigin, WORKSHOP_SITES.w06.yaw);
+        this.particles.setW06Active(true, 1.0);
+      }
+      if (ws.id === "w01" && ws.steamSpots?.[0]) this.particles.setSteamVent("w01_casting_pit", ws.steamSpots[0], 1.35);
+      if (ws.id === "w04" && ws.steamSpots?.[0]) this.particles.setSteamVent("w04_crucibles", ws.steamSpots[1] ?? ws.steamSpots[0], 1.15);
+      if (ws.id === "w05" && ws.steamSpots?.[0]) this.particles.setSteamVent("w05_wave_stamper", ws.steamSpots[0], 1.05);
+    }
+
+    this.orderFlow = new OrderFlowSystem(this.kit);
+    this.scene.add(this.orderFlow.group);
+
+    this.cameraRig = new CameraRig({
+      camera: this.camera, host: this.host, canvas: this.renderer.domElement,
+      walk: this.walk, player: this.player, tram: this.tram, orderFlow: this.orderFlow,
+      initialMode: "overview", onModeChange: () => this.emitHud(true),
+    });
+    this.cameraRig.setEnabled(this.inputEnabled);
+    if (this.followed) this.cameraRig.setFollowedOrder(this.followed);
+
+    this.picker = new FactoryPicker({
+      canvas: this.renderer.domElement, camera: this.camera, onPick: (hit) => this.handlePick(hit),
+    });
+    this.picker.setEnabled(this.inputEnabled);
+    this.picker.setTargets([...pickRoots, ...this.orderFlow.getClickableRoots()]);
+
+    const excludeRoots: Object3D[] = [
+      this.player.figure, this.tram.car, this.orderFlow.group, this.sparks.group, this.particles.group,
+    ];
+    for (const name of [
+      "w10_approval_beacon_bulb", "w10_delivery_energy_ring",
+      "w10_qa_lantern_test", "w10_qa_lantern_types", "w10_qa_lantern_lint", "w10_qa_lantern_build", "w10_qa_lantern_gate",
+    ]) {
+      const node = w10.group.getObjectByName(name);
+      if (node) excludeRoots.push(node);
+    }
+
+    ensureVertexColorAttributes(this.scene);
+    this.staticBatch = batchStaticSceneMeshes(this.scene, (t) => this.stepForBatch(t), excludeRoots);
+    this.scene.add(this.staticBatch.group);
+
+    this.ready = true;
+    this.bindOrdersToScene();
+    const now = performance.now();
+    this.stepScene(0, now);
+    this.placeLights(now, true);
+    this.emitHud(true);
+    if (this.frozen) this.auditRenderNow();
+  }
+
+  private handlePick(hit: PickHit): void {
+    if (hit.kind === "approval") {
+      const asking = this.orders.find((o) => o.question !== null);
+      if (asking && this.callbacks.onAnswer) this.callbacks.onAnswer(asking.session_id);
+      else this.callbacks.onHandheld();
       return;
     }
-    this.player.board(this.tram);
-    this.tram.setPassenger(true);
-    this.keysFree = false;
-    if (saved) {
-      this.player.view = saved.view;
-      this.player.yaw = saved.yaw;
-      this.player.pitch = saved.pitch;
+    if (hit.kind === "order" && hit.sessionId) { this.callbacks.onOpen(hit.sessionId); return; }
+    if (hit.kind === "hub_cube") {
+      const first = this.orders.find((o) => o.state === "delivered") ?? this.orders[0];
+      if (first) this.callbacks.onOpen(first.session_id);
       return;
     }
-    // A first arrival: look out of the open side, ahead and a little down into the shaft.
-    this.player.yaw = this.tram.heading() - Math.PI / 2 - 0.85;
-    this.player.pitch = -0.12;
+    if (hit.workshopId) this.focusWorkshop(hit.workshopId);
   }
 
-  setAwake(awake: boolean): void {
-    this.awake = awake;
-    if (awake) this.last = performance.now();
+  private onKeyDown(e: KeyboardEvent): void {
+    if (!this.inputEnabled || this.disposed) return;
+    const el = e.target as HTMLElement | null;
+    if (el && typeof el.closest === "function" && el.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.code === "Tab") { e.preventDefault(); this.callbacks.onHandheld(); return; }
+    if (e.code === "KeyV" && !e.repeat && this.cameraRig) {
+      e.preventDefault();
+      this.setCameraMode(CAMERA_CYCLE[(CAMERA_CYCLE.indexOf(this.cameraRig.getMode()) + 1) % CAMERA_CYCLE.length]);
+      return;
+    }
+    if (e.code === "KeyM" && !e.repeat) this.setSoundEnabled(!this.sound.enabled);
   }
 
-  setStill(still: boolean): void {
-    this.still = still;
-  }
+  setAwake(awake: boolean): void { this.awake = awake; if (awake) this.last = performance.now(); }
+  setStill(still: boolean): void { this.still = still; if (still && this.sound.enabled) this.sound.setEnabled(false); }
+  setSay(say: Say): void { this.say = say; this.bindOrdersToScene(); }
+  followedId(): string | null { return this.followed; }
+  getCameraMode(): CameraMode { return this.cameraRig?.getMode() ?? "overview"; }
+  isSoundEnabled(): boolean { return this.sound.enabled; }
+  callTram(stop: number): void { this.tram?.callTo(stop); }
+  ordersNow(): FactoryOrder[] { return this.orders; }
+  abandon(): void { this.discard = true; }
 
   setInputEnabled(enabled: boolean): void {
-    this.controls.setEnabled(enabled);
-  }
-
-  setSay(say: Say): void {
-    for (const line of this.lines) line.setSay(say);
+    this.inputEnabled = enabled;
+    this.cameraRig?.setEnabled(enabled);
+    this.picker?.setEnabled(enabled);
   }
 
   setFollowed(sessionId: string | null): void {
     this.followed = sessionId;
+    this.cameraRig?.setFollowedOrder(sessionId);
+    if (sessionId && this.cameraRig?.getMode() === "follow") this.cameraRig.followOrder(sessionId);
   }
 
-  followedId(): string | null {
-    return this.followed;
+  setCameraMode(mode: CameraMode): void {
+    if (!this.cameraRig) return;
+    if (mode === "follow" && !this.followed && this.orders[0]) {
+      this.followed = this.orders[0].session_id;
+      this.cameraRig.setFollowedOrder(this.followed);
+    }
+    this.cameraRig.setMode(mode);
+    this.tram?.setPassenger(mode === "tram");
+    this.emitHud(true);
   }
 
-  /** The stop of a thread's line, for "where is it" on the handheld; null when it has no line. */
+  focusWorkshop(id: WorkshopId): void {
+    this.activeWorkshop = id;
+    this.cameraRig?.focusWorkshop(id);
+    this.emitHud(true);
+  }
+
+  setSoundEnabled(on: boolean): void {
+    this.sound.setEnabled(on && !this.still);
+    this.emitHud(true);
+  }
+
   stopOf(sessionId: string): number | null {
-    const index = this.assignment.indexOf(sessionId);
-    return index < 0 ? null : index;
-  }
-
-  callTram(stop: number): void {
-    this.tram.callTo(stop);
+    const routing = this.routings.find((r) => r.sessionId === sessionId);
+    return routing ? WORKSHOP_IDS.indexOf(routing.primaryWorkshop) : null;
   }
 
   replay(sessionId: string): void {
-    const index = this.assignment.indexOf(sessionId);
-    if (index >= 0) this.lines[index].replay();
+    const routing = this.routings.find((r) => r.sessionId === sessionId);
+    if (routing) this.focusWorkshop(routing.primaryWorkshop);
   }
 
-  /** New readings of the orders: keep each line's thread, place new ones, drop gone ones. */
   setOrders(orders: FactoryOrder[]): void {
     this.orders = orders;
-    const pinned = new Set<number>();
-    const here = this.hereStop();
-    if (here !== null) pinned.add(here);
-    if (this.followed) {
-      const followed = this.assignment.indexOf(this.followed);
-      if (followed >= 0) pinned.add(followed);
+    this.routings = orders.map((o) => routeOrderToWorkshops(o));
+    if (!this.followed && orders[0]) {
+      this.followed = orders[0].session_id;
+      this.cameraRig?.setFollowedOrder(this.followed);
     }
-    this.assignment = assignLines(this.assignment, orders, this.lines.length, pinned);
-    const byId = new Map(orders.map((order) => [order.session_id, order]));
-    const memory = recall();
-    const now = Date.now();
-    this.lines.forEach((line, index) => {
-      const sessionId = this.assignment[index];
-      const order = sessionId ? byId.get(sessionId) ?? null : null;
-      const evidence = order ? evidenceOf(order) : null;
-      const remembered = evidence ? memory.carriers[evidence.orderId] ?? null : null;
-      // An order placed moments ago starts at the first machine; an older one is put where its evidence has it.
-      const fresh = this.bound && order?.order !== null && order?.order !== undefined && now - order.order.started_ms < 45_000;
-      line.bind(order, fresh ? "fresh" : "settle", remembered);
-    });
-    this.bound = true;
+    const questions = orders.filter((o) => o.question !== null).length;
+    if (questions > this.prevQuestionCount) this.sound.playApprovalPulse();
+    else if (orders.length > this.prevOrderCount) this.sound.playForgePour();
+    this.prevOrderCount = orders.length;
+    this.prevQuestionCount = questions;
+    if (this.frozen && this.ordersBoundOnce) {
+      this.pendingOrderBind = true;
+    } else {
+      this.bindOrdersToScene();
+    }
+    if (!this.frozen) this.emitHud(true);
   }
 
-  private hereStop(): number | null {
-    const tag = this.player.footing?.tag ?? "";
-    const match = /^(?:line|stop):(\d+)/.exec(tag);
-    return match ? Number(match[1]) : null;
+  private matchWorkshopOrders(wsId: WorkshopId, byId: Map<string, FactoryOrder>) {
+    const routings = wsId === "w10" ? this.routings : this.routings.filter((r) => r.activeWorkshops.includes(wsId));
+    const orders = routings.map((r) => byId.get(r.sessionId)).filter((o): o is FactoryOrder => o !== undefined);
+    return { orders, routings };
+  }
+
+  private bindOrdersToScene(): void {
+    if (!this.ready) return;
+    if (this.orders.length > 0) this.ordersBoundOnce = true;
+    this.pendingOrderBind = false;
+    this.orderFlow?.setOrders(this.orders);
+    const byId = new Map(this.orders.map((o) => [o.session_id, o]));
+    for (const ws of this.workshops) {
+      const matched = this.matchWorkshopOrders(ws.id, byId);
+      ws.bindOrders(matched.orders, matched.routings, this.say);
+    }
+    if (this.w10Hub && this.sparks) {
+      const hasFail = Object.values(this.w10Hub.getQaState()).includes("fail");
+      this.sparks.setSiteActive("w10_qa_alert", hasFail, hasFail ? 1.35 : 0);
+    }
+    if (this.picker && this.orderFlow) {
+      const roots: Object3D[] = [];
+      for (const ws of this.workshops) roots.push(...ws.pickables);
+      roots.push(...this.orderFlow.getClickableRoots());
+      this.picker.setTargets(roots);
+    }
   }
 
   private fit(): void {
@@ -393,6 +497,10 @@ export class FactoryEngine {
     const height = Math.max(1, this.host.clientHeight);
     this.renderer.setSize(width, height, false);
     this.composer?.setSize(width, height);
+    if (this.bloomPass) {
+      const buf = this.renderer.getDrawingBufferSize(new Vector2());
+      this.bloomPass.setSize(Math.max(1, Math.floor(buf.x / 2)), Math.max(1, Math.floor(buf.y / 2)));
+    }
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
   }
@@ -400,7 +508,7 @@ export class FactoryEngine {
   private readonly loop = (now: number): void => {
     if (this.disposed) return;
     this.frame = requestAnimationFrame(this.loop);
-    if (!this.awake) {
+    if (!this.awake || this.frozen) {
       this.last = now;
       return;
     }
@@ -411,217 +519,81 @@ export class FactoryEngine {
     this.time += dt;
     this.frameTimes.push(elapsed);
     if (this.frameTimes.length > 1800) this.frameTimes.shift();
-    this.update(dt, now);
+    this.stepScene(dt, now);
+    this.renderFrame(dt);
+  };
+
+  private stepForBatch(time: number): void {
+    for (const ws of this.workshops) {
+      ws.update({ time, dt: 0.016, still: false, activity: 0.85, orders: [], routings: [] });
+    }
+  }
+
+  private stepScene(dt: number, now: number): void {
+    const simTime = this.frozen ? FROZEN_HERO_TIME : this.time;
+    const isStill = this.still || this.frozen;
+    this.tram?.update(dt, isStill);
+    this.cameraRig?.update(dt, isStill);
+    this.chasm?.update(simTime, isStill);
+    this.orderFlow?.update(simTime, isStill);
+    this.sparks?.update(simTime);
+    this.particles?.update(simTime);
+
+    const activityMap = aggregateWorkshopActivity(this.orders);
+    const byId = new Map(this.orders.map((o) => [o.session_id, o]));
+    for (const ws of this.workshops) {
+      const matched = this.matchWorkshopOrders(ws.id, byId);
+      ws.update({
+        time: simTime, dt: dt * this.rate, still: isStill,
+        activity: Math.max(0.25, activityMap[ws.id].intensity),
+        orders: matched.orders, routings: matched.routings,
+      });
+    }
+    this.staticBatch?.syncDynamic();
+    if (!this.frozen) {
+      this.placeLights(now, false);
+      this.emitHud(false);
+    }
+  }
+
+  private renderFrame(dt: number): void {
     this.renderer.info.reset();
     if (this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
-  };
-
-  private update(dt: number, now: number): void {
-    const input = this.controls.read();
-    // On the tram a walking key means "let me off": at once at a stop, else at the next one.
-    const walking = input.forward !== 0 || input.strafe !== 0;
-    if (this.player.aboard && walking && this.keysFree) this.gettingOff = true;
-    if (!walking) this.keysFree = true;
-    this.tram.update(dt);
-    if (this.player.aboard && this.gettingOff && this.tram.atStop() !== null) this.getOff(this.tram.atStop() ?? 0);
-    this.player.update(dt, input, this.walk, this.tram, this.still);
-    this.player.applyCamera(this.camera, this.still, (x, y, z) => this.walk.footing(x, y, z, 6)?.y ?? null);
-    this.cavern.update(this.time, this.still);
-
-    const feet = this.player.position;
-    const wall = Date.now();
-    for (const line of this.lines) {
-      const local = this.localIn(line.frame, feet);
-      const near = Math.abs(local.x - 34) < 70 && Math.abs(local.z) < 40 && Math.abs(local.y - 6) < 22;
-      line.update({ dt: dt * this.rate, time: this.time, now: wall, still: this.still, person: near ? { ...local } : null });
-    }
-    this.findPrompts();
-    this.placeLights(now);
-    this.placeMarker();
-    this.emitHud(false);
-    if (!this.discard && now - this.savedAt > 2500) {
-      this.savedAt = now;
-      this.save();
-    }
+    this.renderedOnce = true;
   }
 
-  private readonly local = { x: 0, y: 0, z: 0 };
-
-  private localIn(frame: Frame, point: Vector3): { x: number; y: number; z: number } {
-    const dx = point.x - frame.x;
-    const dz = point.z - frame.z;
-    const cos = Math.cos(frame.yaw);
-    const sin = Math.sin(frame.yaw);
-    this.local.x = dx * cos - dz * sin;
-    this.local.z = dx * sin + dz * cos;
-    this.local.y = point.y - frame.y;
-    return this.local;
-  }
-
-  /** What the person can do from where they stand. */
-  private findPrompts(): void {
-    const prompts: Prompt[] = [];
-    const docked = this.tram.atStop();
-    if (this.player.aboard) {
-      if (docked !== null) prompts.push({ action: "alight", key: "E", stop: docked }, { action: "rideOn", key: "R", stop: docked });
-      else if (!this.gettingOff) prompts.push({ action: "alightNext", key: "E", stop: this.tram.nextStop() });
-      this.prompts = prompts;
-      return;
-    }
-    const feet = this.player.position;
-    for (let index = 0; index < this.lines.length; index += 1) {
-      const line = this.lines[index];
-      const order = line.currentOrder();
-      const atStop = this.localIn(this.stops[index], feet);
-      if (Math.abs(atStop.y) < 0.8 && atStop.x < -(PLAZA_INSET - 4.2) && Math.abs(atStop.z) < 3.4) {
-        prompts.push(docked === index ? { action: "board", key: "E", stop: index } : { action: "call", key: "E", stop: index });
-        break;
-      }
-      const at = this.localIn(line.frame, feet);
-      if (Math.abs(at.z) > 9 || at.x < 0 || at.x > 75) continue;
-      if (order && line.benchDocked() && Math.abs(at.y - LEVEL_2) < 0.8 && Math.abs(at.x - 60.7) < 2.4) {
-        prompts.push({ action: "open", key: "E", sessionId: order.session_id });
-      }
-      const operator = line.operatorWorld(this.scratch);
-      if (order && operator && operator.distanceTo(feet) < 2.8 && !prompts.some((prompt) => prompt.key === "E")) {
-        prompts.push({ action: "talk", key: "E", sessionId: order.session_id });
-      }
-      if (order && Math.abs(at.y) < 0.8 && Math.abs(at.x - (NODE_X.cast + 1.4)) < 2.2) {
-        prompts.push({ action: "replay", key: "F", sessionId: order.session_id });
-      }
-      break;
-    }
-    this.prompts = prompts;
-  }
-
-  /** Step off the tram onto the platform of a stop. */
-  private getOff(stop: number): void {
-    this.gettingOff = false;
-    const at = toWorld(this.stops[stop], -(PLAZA_INSET - 3.4), 0, 0.4);
-    this.player.alight(at.x, at.y, at.z);
-    this.player.yaw = this.stops[stop].yaw - Math.PI / 2;
-    this.player.pitch = 0;
-    this.tram.setPassenger(false);
-    this.arriveAt(stop);
-  }
-
-  /** Do what a key stands for right now. */
-  act(key: "E" | "R" | "F"): void {
-    const prompt = this.prompts.find((entry) => entry.key === key);
-    if (!prompt) return;
-    switch (prompt.action) {
-      case "alight":
-        this.getOff(prompt.stop ?? 0);
-        break;
-      case "alightNext":
-        this.gettingOff = true;
-        break;
-      case "board":
-        this.player.board(this.tram);
-        this.tram.setPassenger(true);
-        this.keysFree = false;
-        break;
-      case "rideOn":
-        this.tram.rideOn();
-        break;
-      case "call":
-        this.tram.callTo(prompt.stop ?? 0);
-        break;
-      case "open":
-        if (prompt.sessionId) {
-          this.controls.release();
-          this.callbacks.onOpen(prompt.sessionId);
-        }
-        break;
-      case "talk":
-        if (prompt.sessionId) {
-          this.controls.release();
-          this.callbacks.onTalk(prompt.sessionId);
-        }
-        break;
-      default:
-        if (prompt.sessionId) this.replay(prompt.sessionId);
-    }
-    this.emitHud(true);
-  }
-
-  /** Stepping off at a stop: follow its order, and show its recorded run once. */
-  private arriveAt(stop: number): void {
-    const line = this.lines[stop];
-    const order = line.currentOrder();
-    const evidence = order ? evidenceOf(order) : null;
-    if (!order || !evidence) return;
-    this.followed = order.session_id;
-    if (this.shown.has(evidence.orderId)) return;
-    this.shown.add(evidence.orderId);
-    line.replay();
-  }
-
-  private placeLights(now: number): void {
-    if (now - this.lightsAt < 350) return;
+  private placeLights(now: number, force: boolean): void {
+    if (!force && now - this.lightsAt < 250) return;
     this.lightsAt = now;
     const eye = this.camera.position;
     const nearest = [...this.lampSpots].sort((a, b) => a.distanceToSquared(eye) - b.distanceToSquared(eye));
-    this.lights.forEach((light, index) => {
-      const spot = nearest[index];
-      if (!spot) {
-        light.intensity = 0;
-        return;
-      }
+    this.lights.forEach((light, i) => {
+      const spot = nearest[i];
+      if (!spot) { light.intensity = 0; return; }
       light.position.copy(spot);
-      light.intensity = 105;
+      light.intensity = 12;
     });
-  }
-
-  /** A marker over the followed order's sled, pinned to the screen's edge when it is out of view. */
-  private placeMarker(): void {
-    const index = this.followed ? this.assignment.indexOf(this.followed) : -1;
-    const at = index >= 0 ? this.lines[index].sledWorld(this.scratch) : null;
-    if (!at) {
-      this.marker.style.display = "none";
-      return;
-    }
-    const distance = at.distanceTo(this.camera.position);
-    this.projected.copy(at).project(this.camera);
-    const behind = this.projected.z > 1;
-    let x = this.projected.x * (behind ? -1 : 1);
-    let y = this.projected.y * (behind ? -1 : 1);
-    const edge = behind || Math.abs(x) > 0.94 || Math.abs(y) > 0.9;
-    if (edge) {
-      const scale = 0.92 / Math.max(Math.abs(x), Math.abs(y), 0.001);
-      x *= scale;
-      y *= scale;
-    }
-    // Close by, the sled itself is in view: the marker would only cover its plate.
-    this.marker.style.display = distance < 7 ? "none" : "block";
-    this.marker.style.left = `${(x * 0.5 + 0.5) * 100}%`;
-    this.marker.style.top = `${(-y * 0.5 + 0.5) * 100}%`;
-    this.marker.dataset.edge = edge ? "1" : "0";
-    this.marker.textContent = `${Math.round(distance)} m`;
-    const order = this.lines[index].currentOrder();
-    if (order) this.marker.style.setProperty("--factory-hue", String(Math.round(this.lines[index].hueOf(order) * 360)));
   }
 
   private emitHud(force: boolean): void {
     const now = performance.now();
     if (!force && now - this.hudAt < 180) return;
     this.hudAt = now;
-    const stop = this.player.aboard ? this.tram.atStop() : this.hereStop();
-    const order = stop !== null ? this.lines[stop]?.currentOrder() ?? null : null;
-    const height = stop !== null && !this.player.aboard ? this.player.position.y - this.stops[stop].y : 0;
-    const level: 0 | 1 | 2 = height > (LEVEL_1 + LEVEL_2) / 2 ? 2 : height > LEVEL_1 / 2 ? 1 : 0;
-    const leaves = this.tram.leavesIn();
+    const activity = aggregateWorkshopActivity(this.orders);
+    const activeWorkshops = WORKSHOP_IDS.filter((id) => activity[id].orders.length > 0);
+    const mode = this.getCameraMode();
+    const tramState = this.tram
+      ? {
+          atStop: this.tram.atStop(), next: this.tram.nextStop(), down: this.tram.headingDown(),
+          leavesIn: this.tram.leavesIn() === null ? null : Math.ceil(this.tram.leavesIn() as number),
+        }
+      : { atStop: null, next: 0, down: false, leavesIn: null };
     const state: HudState = {
-      aboard: this.player.aboard,
-      view: this.player.view,
-      stop,
-      level,
-      sessionId: order?.session_id ?? null,
-      prompts: this.prompts,
-      gettingOff: this.player.aboard && this.gettingOff,
-      tram: { atStop: this.tram.atStop(), next: this.tram.nextStop(), down: this.tram.headingDown(), leavesIn: leaves === null ? null : Math.ceil(leaves) },
-      looking: this.controls.looking(),
+      aboard: mode === "tram", view: this.player.view, cameraMode: mode,
+      activeWorkshop: this.activeWorkshop, activeWorkshops, soundEnabled: this.sound.enabled,
+      ready: this.ready, stop: tramState.atStop, level: 0, sessionId: this.followed,
+      prompts: [], gettingOff: false, tram: tramState, looking: false,
     };
     const key = JSON.stringify(state);
     if (key === this.hudKey) return;
@@ -629,31 +601,63 @@ export class FactoryEngine {
     this.callbacks.onHud(state);
   }
 
-  private save(): void {
-    const memory = recall();
-    const carriers = { ...memory.carriers };
-    for (const line of this.lines) {
-      const carrier = line.currentCarrier();
-      if (carrier) carriers[carrier.orderId] = { ...carrier };
+  // === Playwright Audit & Automated Verification API ===
+
+  auditReady(): boolean { return this.ready && this.renderedOnce; }
+  auditNudgeCamera(dYaw: number, dPitch: number): void { this.cameraRig?.auditNudgeCamera(dYaw, dPitch); }
+  auditSetFrozen(frozen: boolean): void {
+    this.frozen = frozen;
+    this.last = performance.now();
+    if (frozen) this.time = FROZEN_HERO_TIME;
+    else if (this.pendingOrderBind) this.bindOrdersToScene();
+    this.stepScene(0, this.last);
+  }
+  auditSetAngle(presetId: string): boolean {
+    if (!this.cameraRig) return false;
+    const ok = this.cameraRig.auditSetAngle(presetId);
+    if (ok) {
+      const now = performance.now();
+      this.stepScene(0, now);
+      this.placeLights(now, true);
     }
-    const feet = this.player.position;
-    const person = this.player.grounded || this.player.aboard
-      ? {
-          x: feet.x, y: feet.y, z: feet.z, yaw: this.player.yaw, pitch: this.player.pitch, view: this.player.view,
-          aboard: this.player.aboard,
-        }
-      : memory.person;
-    remember({
-      lines: [...this.assignment],
-      carriers,
-      shown: [...this.shown],
-      followed: this.followed,
-      person,
-      tram: this.tram.snapshot(),
+    return ok;
+  }
+  auditRenderNow(): void { this.stepScene(0, performance.now()); this.renderFrame(0); }
+
+  auditCoplanarCollisions(): number {
+    let collisions = 0;
+    const planes = new Map<string, number>();
+    this.scene.traverse((obj) => {
+      const mesh = obj as Mesh;
+      if (!mesh.isMesh || !mesh.visible || mesh.name.startsWith("instanced")) return;
+      const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      if (!mat || mat.transparent) return;
+      const geo = mesh.geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const bb = geo.boundingBox;
+      if (!bb || (bb.max.y - bb.min.y > 0.01 && bb.max.x - bb.min.x > 0.01 && bb.max.z - bb.min.z > 0.01)) return;
+      const wp = mesh.getWorldPosition(new Vector3());
+      const key = `${Math.round(wp.x * 20)}:${Math.round(wp.y * 200)}:${Math.round(wp.z * 20)}`;
+      const seen = planes.get(key) ?? 0;
+      if (seen > 0) collisions += 1;
+      planes.set(key, seen + 1);
     });
+    return collisions;
   }
 
-  /** Frame times since the world started (or since the last call with `reset`). */
+  auditWalkCheck(): boolean {
+    this.setCameraMode("walk");
+    const footing = this.walk.groundBelow(0, 3.0, 15.2, 6.0);
+    return footing ? this.walk.step(0, footing.y, 15.2, 0.8, 15.2, footing.patch) !== null : false;
+  }
+
+  auditOpenFirstOrder(): boolean {
+    const target = this.orders[0];
+    if (!target) return false;
+    this.callbacks.onOpen(target.session_id);
+    return true;
+  }
+
   perf(reset = false): PerfReport {
     const sorted = [...this.frameTimes].sort((a, b) => a - b);
     const at = (share: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0;
@@ -661,57 +665,50 @@ export class FactoryEngine {
     const gl = this.renderer.getContext();
     const info = gl.getExtension("WEBGL_debug_renderer_info");
     const report: PerfReport = {
-      frames: sorted.length,
-      averageMs: sorted.length ? sum / sorted.length : 0,
+      frames: sorted.length, averageMs: sorted.length ? sum / sorted.length : 0,
       p50Ms: at(0.5), p95Ms: at(0.95), p99Ms: at(0.99), maxMs: sorted[sorted.length - 1] ?? 0,
-      drawCalls: this.renderer.info.render.calls,
-      triangles: this.renderer.info.render.triangles,
-      pixelRatio: this.renderer.getPixelRatio(),
-      width: this.host.clientWidth,
-      height: this.host.clientHeight,
+      drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles,
+      pixelRatio: this.renderer.getPixelRatio(), width: this.host.clientWidth, height: this.host.clientHeight,
       renderer: info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "",
     };
     if (reset) this.frameTimes.length = 0;
     return report;
   }
 
-  /** The orders as the lines hold them now, for checks from outside. */
   describe(): { stop: number; sessionId: string | null; node: string | null; operation: string | null }[] {
-    return this.lines.map((line, index) => ({
-      stop: index,
-      sessionId: line.currentOrder()?.session_id ?? null,
-      node: line.currentCarrier()?.node ?? null,
-      operation: line.currentCarrier()?.operation ?? null,
-    }));
-  }
-
-  ordersNow(): FactoryOrder[] {
-    return this.orders;
-  }
-
-  /** Leave without remembering anything: the person asked to start over. */
-  abandon(): void {
-    this.discard = true;
+    return WORKSHOP_IDS.map((id, index) => {
+      const r = this.routings.find((entry) => entry.primaryWorkshop === id) ?? null;
+      return { stop: index, sessionId: r?.sessionId ?? null, node: id, operation: r?.deliverableKind ?? null };
+    });
   }
 
   dispose(): void {
     if (this.disposed) return;
-    if (!this.discard) this.save();
+    if (!this.discard) remember({ ...recall(), followed: this.followed });
     this.disposed = true;
     cancelAnimationFrame(this.frame);
+    window.removeEventListener("keydown", this.keyHandler);
     this.resize?.disconnect();
-    this.controls.dispose();
-    for (const line of this.lines) line.dispose();
-    this.cavern.dispose();
-    this.tram.dispose();
+    this.picker?.dispose();
+    this.cameraRig?.dispose();
+    this.sound.dispose();
+    this.staticBatch?.dispose();
+    this.staticBatch = null;
+    for (const ws of this.workshops) ws.dispose();
+    this.orderFlow?.dispose();
+    this.sparks?.dispose();
+    this.particles?.dispose();
+    this.tram?.dispose();
+    this.catwalks?.dispose();
+    this.rails?.dispose();
+    this.chasm?.dispose();
     this.player.dispose();
+    this.kit.dispose();
     this.materials.dispose();
     this.environment.dispose();
     this.composer?.dispose();
     this.renderer.dispose();
-    // Hand the context back: a page has few, and the canvas leaves with this world.
     releaseWebglContext(this.renderer.domElement);
-    this.marker.remove();
     this.renderer.domElement.remove();
   }
 }
