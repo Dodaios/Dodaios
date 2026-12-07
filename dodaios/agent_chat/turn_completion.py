@@ -16,6 +16,7 @@ import time
 from typing import Any
 
 from dodaios.brain.loop_control import ToolRecord
+from dodaios.core.mcp_names import TOOLS_SERVER_NAMES
 
 from .events import make_event
 from .questions import CANCELLED, MAX_ASKS_PER_TURN, for_agent
@@ -69,6 +70,16 @@ _READS = frozenset(
         "society_ask_user",
     }
 )
+
+
+def _canonical_tool_name(raw: Any) -> str:
+    """Normalize MCP tool names across double- and single-underscore runner prefixes."""
+    name = str(raw or "").rsplit("__", 1)[-1].lower()
+    for server in TOOLS_SERVER_NAMES:
+        for prefix in (f"mcp_{server}_", f"{server}_"):
+            if name.startswith(prefix) and len(name) > len(prefix):
+                return name[len(prefix) :]
+    return name
 
 
 def offer_instead_of_action(request: str, response: str) -> bool:
@@ -189,7 +200,7 @@ class TurnCompletion:
                 }})
                 return
         elif kind == "tool_call":
-            name = str(payload.get("name") or "").rsplit("__", 1)[-1].lower()
+            name = _canonical_tool_name(payload.get("name"))
             self.calls[str(payload.get("call_id") or "")] = (name, payload.get("input") or {})
             if name in (CREDENTIAL_TOOL, LOGIN_TOOL):
                 self.credential_asked = True

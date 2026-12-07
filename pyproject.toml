@@ -227,7 +227,7 @@ dependencies = [
     # speed extra is optional and pulled source-only httptools on Windows ARM64.
     "uvicorn>=0.32",
     "websockets>=13",
-    "filelock>=4.2.1",  # security floor: advisories fixed in 4.2.1
+    "filelock>=4.3.0",  # security floor: advisories fixed in 4.3.0
     "jsonschema>=4.23",
     "packaging>=24.0",
     # Skill-System + MCP (Phase 1c). The loaders already parse frontmatter via
