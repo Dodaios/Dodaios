@@ -882,3 +882,74 @@ def test_at_most_forty_files_are_kept_and_a_file_named_again_moves_to_the_end() 
     assert mentions[-1] == {"path": "img_20.png", "at_ms": log.events[-1]["ts_ms"]}
     assert mentions[0]["path"] == "img_10.png"
     assert "img_9.png" not in {mention["path"] for mention in mentions}
+
+
+# ------------------------------------------------- every runner's editing tools
+
+# The shapes are those of real calls in thread logs (2026-12-07), one per runner.
+RUNNER_EDITS = [
+    ("antigravity", "edit_file", {"Path": "src/app.py"}, ["src/app.py"], False),
+    ("antigravity", "write_to_file", {"TargetFile": "notes/plan.md"}, ["notes/plan.md"], False),
+    ("antigravity", "replace_file_content", {"TargetFile": "src/a.py"}, ["src/a.py"], False),
+    (
+        "grok-build",
+        "search_replace",
+        {"file_path": "run.bat", "old_string": "a", "new_string": "b"},
+        ["run.bat"],
+        True,
+    ),
+    (
+        "opencode",
+        "edit",
+        {"filePath": "tests/test_x.py", "oldString": "1", "newString": "2"},
+        ["tests/test_x.py"],
+        True,
+    ),
+    (
+        "codex",
+        "Edit",
+        {"changes": [{"path": "a.py", "kind": "update"}, {"path": "b.py", "kind": "add"}]},
+        ["a.py", "b.py"],
+        False,
+    ),
+    ("claude", "Write", {"file_path": "new.txt", "content": "hi"}, ["new.txt"], True),
+]
+
+
+@pytest.mark.parametrize(("runner", "name", "tool_input", "paths", "carried"), RUNNER_EDITS)
+def test_every_runners_file_edit_is_a_revision_of_each_file_it_names(
+    runner: str, name: str, tool_input: dict[str, Any], paths: list[str], carried: bool
+) -> None:
+    assert is_diff_tool(name), runner
+    log = _open_turn()
+    log.call("call-1", name, tool_input)
+    log.result("call-1", "done")
+    snap = _fold(log.events)
+    assert snap["revisions"] == len(paths)
+    assert [revision["path"] for revision in reversed(snap["changed"])] == paths
+    # A call that names only the file says so: its lines must come from Git.
+    assert {revision["named_only"] for revision in snap["changed"]} == {not carried}
+    # The first file keeps the call's own id.
+    first_id = "r-" + hashlib.sha256(f"{SID}:call-1".encode()).hexdigest()[:6]
+    assert snap["changed"][-1]["id"] == first_id
+    assert len({revision["id"] for revision in snap["changed"]}) == len(paths)
+
+
+def test_a_patch_names_all_of_its_files() -> None:
+    patch = (
+        "*** Begin Patch\n*** Update File: a.py\n@@\n-x\n+y\n"
+        "*** Add File: b.py\n+z\n*** End Patch"
+    )
+    log = _open_turn()
+    log.call("call-1", "apply_patch", {"input": patch})
+    log.result("call-1", "done")
+    snap = _fold(log.events)
+    assert [revision["path"] for revision in reversed(snap["changed"])] == ["a.py", "b.py"]
+    assert diff_path("apply_patch", {"input": patch}) == "a.py"
+
+
+@pytest.mark.parametrize(
+    "name", ["read_file", "view_file", "grep_search", "run_command", "list_dir"]
+)
+def test_reading_tools_of_those_runners_change_nothing(name: str) -> None:
+    assert not is_diff_tool(name)

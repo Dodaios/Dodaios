@@ -457,7 +457,7 @@ def inspect(folder: str | Path) -> RepoInfo:
 def _detect_github_repo(root: Path) -> str:
     from dodaios.agentic_ide import github_link
 
-    return github_link.bound_repository(root) or github_link.remote_repository(root)
+    return github_link.folder_repository(root)
 
 
 def brief(folder: str | Path) -> dict[str, Any] | None:
