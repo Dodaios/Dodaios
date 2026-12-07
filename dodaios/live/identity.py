@@ -34,6 +34,9 @@ def _identity(config: Any, *, include_memory: bool = True) -> str:
     return identity + _instructions(config) + memory + _initiative(config)
 
 
+live_identity = _identity
+
+
 def _initiative(config: Any) -> str:
     """The initiative rule and the dated plans it may draw on; ``""`` on a fault.
 

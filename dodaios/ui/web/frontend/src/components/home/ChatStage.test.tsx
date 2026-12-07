@@ -199,6 +199,39 @@ describe("ChatStage (agent chat)", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ["openai-live", "gpt-live-1", "idle"],
+    ["gemini-live", "gemini-live-2.5-flash-native-audio", "error"],
+  ] as const)("shows the connected %s model until the call ends", (provider, model, end) => {
+    const { setVoice } = useEventStore.getState();
+    setVoice("connecting");
+    render(<ChatStage />);
+    const brain = within(screen.getByTestId("composer-brain"));
+    const chatLabel = brain.getByTestId("composer-model").textContent;
+    act(() => setVoice("listening", { provider, model }));
+    expect(brain.getByRole("status").textContent).toBe(model);
+    act(() => setVoice("speaking"));
+    expect(brain.getByRole("status").textContent).toBe(model);
+    act(() => setVoice(end));
+    expect(brain.getByTestId("composer-model").textContent).toBe(chatLabel);
+    act(() => setVoice("idle"));
+  });
+
+  it("reads a desktop call's model from its runtime snapshot", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({
+        session_active: true, active_provider: "openai-realtime", active_model: "gpt-realtime",
+        active_session_provider: "gemini-live", active_session_model: "gemini-live-active",
+      }),
+    }));
+    useEventStore.getState().setVoice("listening");
+    render(<ChatStage />);
+    const brain = within(screen.getByTestId("composer-brain"));
+    expect(await brain.findByText("gemini-live-active")).toBeTruthy();
+    act(() => useEventStore.getState().setVoice("idle"));
+    expect(brain.getByTestId("composer-model")).toBeTruthy();
+  });
+
   it("opens on a short greeting over the quiet composer when there is nothing yet", () => {
     render(<ChatStage />);
     expect(screen.getByTestId("chat-stage").getAttribute("data-empty")).toBe("true");
@@ -682,6 +715,19 @@ describe("ChatStage (agent chat)", () => {
     const setPlan = vi.fn(async () => {});
     useAgentChatStore.setState((s) => ({ setPlan, draft: { ...s.draft, permissionMode: "plan" } }) as never);
     render(<ChatStage />);
+    await waitFor(() => expect(setPlan).toHaveBeenCalledWith(false));
+  });
+
+  it("leaves Plan only once the seat's ladder has arrived", async () => {
+    // #2103: leaving Plan before the catalog sent a mode the Jarvis ladder
+    // refuses, and that refusal then failed every message.
+    const setPlan = vi.fn(async () => {});
+    const bare = { ...CATALOG, providers: CATALOG.providers.map((p) => ({ ...p, permission_modes: [] })) };
+    useAgentChatStore.setState((s) => ({ setPlan, catalog: bare, draft: { ...s.draft, permissionMode: "plan" } }) as never);
+    render(<ChatStage />);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(setPlan).not.toHaveBeenCalled();
+    act(() => useAgentChatStore.setState({ catalog: CATALOG }));
     await waitFor(() => expect(setPlan).toHaveBeenCalledWith(false));
   });
 

@@ -14,6 +14,7 @@ import logging
 from typing import Any, Final
 
 from dodaios.core.events import AnnouncementRequested
+from dodaios.core.turn_language import normalize_any_language_tag, validate_output_language
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +27,19 @@ RETRY_S: Final[float] = 2.0
 ATTEMPTS: Final[int] = 90
 
 _pending: set[asyncio.Task] = set()
+
+
+def report_for_call(text: str, report: str | None, language: str, source_language: object) -> str:
+    """Render a foreign announcement in the call's language before it reaches speech."""
+    if report and report.strip():
+        return report
+    if language:
+        source = normalize_any_language_tag(source_language)
+        if source not in {"unknown", language} or validate_output_language(
+            text, resolved_language=language,
+        ).should_block:
+            return text
+    return ""
 
 
 def settle_call_playback(session: Any, delivered: bool) -> None:

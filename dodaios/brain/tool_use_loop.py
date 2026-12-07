@@ -57,6 +57,7 @@ from dodaios.core.protocols import (
 )
 from dodaios.core.tool_read_only import allows_read
 from dodaios.core.turn_language import TURN_LANGUAGE, resolve_output_language
+from dodaios.i18n.locales import phrase_locale
 from dodaios.i18n import catalog as i18n_catalog
 from dodaios.safety.tool_executor import VOICE_CONFIRM_SENTINEL, ToolExecutor
 from dodaios.trust.expectations import schema_for
@@ -1394,10 +1395,16 @@ class ToolUseLoop(_GuardsMixin):
         # read that follows an action starts only once that action is done.
         st.round_calls = list(agg.tool_calls)
         st.prefetched = {}
-        st.round_lang = resolve_output_language(
-            st.reply_language, "unknown", st.user_utterance,
-            conversation_language=st.conversation_language,
-        )
+        turn_lang = TURN_LANGUAGE.get()
+        if turn_lang and not (
+            str(st.reply_language or "").strip().lower() not in ("", "auto", "unknown")
+        ):
+            st.round_lang = phrase_locale(turn_lang)
+        else:
+            st.round_lang = resolve_output_language(
+                st.reply_language, "unknown", st.user_utterance,
+                conversation_language=st.conversation_language,
+            )
         st.why = agg.text or ""
 
         for call_index, tc in enumerate(st.round_calls):

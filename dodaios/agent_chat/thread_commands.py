@@ -40,6 +40,7 @@ __all__ = [
     "CommandOutcome",
     "ParsedCommand",
     "execute",
+    "handover_suggestion",
     "handles",
     "parse",
     "suggestions_for",
@@ -65,9 +66,7 @@ _MODEL_RUNNERS: Final[frozenset[str]] = frozenset(
 )
 
 #: Coding-thread runners that accept reasoning effort.
-_EFFORT_RUNNERS: Final[frozenset[str]] = frozenset(
-    {"codex-cli", "agy-cli", "grok-cli", "opencode-cli"}
-)
+_EFFORT_RUNNERS: Final[frozenset[str]] = frozenset({"codex-cli", "agy-cli", "grok-cli"})
 
 #: Coding-thread runners that support a ``plan`` permission mode.
 _PLAN_RUNNERS: Final[frozenset[str]] = frozenset(
@@ -154,7 +153,24 @@ def _canonical_name(name: str) -> str:
         return "model"
     if name == "title":
         return "rename"
+    if name == "handoff":
+        return "handover"
     return name
+
+
+def handover_suggestion() -> Any:
+    """The ``/handover`` row offered on every coding-thread runner."""
+    from dodaios.agent_chat.typeahead import GROUP_CLI, Suggestion
+
+    return Suggestion(
+        value="handover",
+        label="handover",
+        hint="Hand over this thread's context to another agent/model or a fresh session",
+        kind="command",
+        group=GROUP_CLI,
+        argument_hint="[agent or model]",
+        aliases=("handoff",),
+    )
 
 
 def _cursor_command_file(name: str, cwd: str | Path | None) -> Path | None:
@@ -230,6 +246,7 @@ def suggestions_for(runner: str) -> list[Any]:
             aliases=(*clear_row.aliases, "new-chat", "newchat"),
         )
     rows.append(clear_row)
+    rows.append(handover_suggestion())
 
     if runner in _MODEL_RUNNERS:
         rows.append(
@@ -347,12 +364,16 @@ def handles(session: Any, runner: str, text: str, attachments: Any = None) -> bo
     """Whether this module owns ``text`` on ``session``/``runner``."""
     if getattr(session, "surface", "") != "agent" or attachments:
         return False
-    if runner in _CLAUDE_NATIVE or runner not in _SUPPORTED_RUNNERS:
-        return False
     parsed = parse(text)
     if parsed is None:
         return False
-    if _runner_allows(runner, _canonical_name(parsed.name)):
+    canonical = _canonical_name(parsed.name)
+    # ``/handover`` works uniformly across every coding-thread runner, Claude Code included.
+    if canonical == "handover":
+        return True
+    if runner in _CLAUDE_NATIVE or runner not in _SUPPORTED_RUNNERS:
+        return False
+    if _runner_allows(runner, canonical):
         return True
     if runner == "codex-cli" and parsed.name.startswith("prompts:"):
         return True
@@ -571,6 +592,121 @@ async def _exec_provider_specific(
     return CommandOutcome(handled=False)
 
 
+def _models_for_row(row: Any) -> list[tuple[str, str]]:
+    from dodaios.agent_chat import model_lists
+    from dodaios.agent_chat.catalog import claude_code_models
+
+    base = claude_code_models() if row.id == "claude-api" else row.curated_models
+    models: list[tuple[str, str]] = [(m.id, m.label) for m in base]
+    for entry in model_lists.recall(row.runner) or []:
+        eid = str(entry.get("id") or "")
+        if eid:
+            models.append((eid, str(entry.get("label") or eid)))
+    return models
+
+
+def _resolve_handover_target(raw: str) -> tuple[str, str] | None:
+    """Resolve a ``/handover <target>`` argument into ``(provider_id, model_id)``."""
+    from dodaios.agent_chat.catalog import rows_for
+
+    needle = " ".join((raw or "").split()).strip()
+    if not needle:
+        return None
+    low = needle.lower()
+    rows = rows_for("agent")
+
+    first, _, rest = needle.partition(" ")
+    first_low = first.lower()
+    for row in rows:
+        if first_low in {row.id.lower(), row.agent.lower(), row.label.lower()}:
+            return row.id, rest.strip() or row.default_model
+
+    partial_model: tuple[str, str] | None = None
+    partial_provider: tuple[str, str] | None = None
+    for row in rows:
+        for mid, label in _models_for_row(row):
+            if low in {mid.lower(), label.lower()}:
+                return row.id, mid
+            if partial_model is None and (low in mid.lower() or low in label.lower()):
+                partial_model = (row.id, mid)
+        if partial_provider is None and (low in row.id.lower() or low in row.label.lower()):
+            partial_provider = (row.id, row.default_model)
+    return partial_model or partial_provider
+
+
+async def _exec_handover(service: Any, session: Any, runner: str, args: str) -> CommandOutcome:
+    from dodaios.agent_chat import context_handover
+    from dodaios.agent_chat.effort import normalize_effort
+    from dodaios.agent_chat.permissions import PLAN_MODES, ladder_key
+    from dodaios.agent_chat.service import resolve_runner
+
+    sid = session.session_id
+    if service.is_running(sid):
+        await _emit_notice(service, sid, "Wait for the running turn to finish before handing over.")
+        return CommandOutcome(handled=True)
+
+    target_spec = args.strip()
+    if not target_spec:
+        service.store.update_session(sid, vendor_session="")
+        await _emit_session_patch(service, sid, {"vendor_session": ""})
+        label = context_handover.seat_label(session.provider, session.model)
+        await _emit_notice(
+            service,
+            sid,
+            f"Fresh context handover armed on {label}. "
+            "Your next message starts a fresh session with this thread's context.",
+        )
+        return CommandOutcome(handled=True)
+
+    resolved = _resolve_handover_target(target_spec)
+    if resolved is None:
+        await _emit_notice(
+            service,
+            sid,
+            f"No matching agent or model found for '{target_spec}'. "
+            "Pick one from the model menu or try e.g. /handover antigravity "
+            "or /handover gemini-4-neon.",
+        )
+        return CommandOutcome(handled=True)
+
+    target_provider, target_model = resolved
+    target_runner = resolve_runner(target_provider, surface="agent")
+    before_ladder = ladder_key("agent", runner)
+    after_ladder = ladder_key("agent", target_runner)
+    permission = normalize_permission(after_ladder, session.permission_mode, source=before_ladder)
+    build = (
+        normalize_permission(after_ladder, session.build_mode, source=before_ladder)
+        if getattr(session, "build_mode", "")
+        else ""
+    )
+    if permission not in PLAN_MODES or build in PLAN_MODES:
+        build = ""
+    effort = (
+        normalize_effort(target_provider, session.effort)
+        if target_provider == session.provider
+        else ""
+    )
+    fields: dict[str, Any] = {
+        "provider": target_provider,
+        "model": target_model,
+        "effort": effort,
+        "permission_mode": permission,
+        "build_mode": build,
+        "vendor_session": "",
+    }
+    if target_provider != session.provider:
+        fields["account_id"] = ""
+    service.store.update_session(sid, **fields)
+    await _emit_session_patch(service, sid, {**fields, "vendor_session": ""})
+    label = context_handover.seat_label(target_provider, target_model)
+    await _emit_notice(
+        service,
+        sid,
+        f"Switched to {label} — context handover armed for your next message.",
+    )
+    return CommandOutcome(handled=True)
+
+
 async def execute(
     service: Any,
     session: Any,
@@ -584,6 +720,8 @@ async def execute(
     parsed = parse(text)
     assert parsed is not None
     cmd, args = _canonical_name(parsed.name), parsed.args
+    if cmd == "handover":
+        return await _exec_handover(service, session, runner, args)
     if cmd == "model":
         return await _exec_model(service, session, args)
     if cmd == "effort":

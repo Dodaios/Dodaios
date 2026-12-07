@@ -37,7 +37,15 @@ import { invalidateAgentChatSessions } from "@/lib/agentChatApi";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { PANE_ACTIVITY_EVENT } from "@/store/workspacePanes";
 import { WSAudioLevel, WSEventEnvelope, WSWelcome } from "@/schema/ws";
-import { useI18nStore, hydrateUiLanguage, hydrateReplyLanguage, isUiLanguage, translate, fill } from "@/i18n";
+import {
+  useI18nStore,
+  hydrateUiLanguage,
+  hydrateReplyLanguage,
+  hydrateSttLanguage,
+  normalizeUiLanguage,
+  translate,
+  fill,
+} from "@/i18n";
 import { backendMessage } from "@/lib/backendMessage";
 import { hydrateUiTheme } from "@/hooks/useTheme";
 import { announceDictationSettings } from "@/hooks/usePromptMode";
@@ -685,8 +693,9 @@ export function useWebSocket(): void {
         // so receiving the broadcast does not echo a PUT back.
         if (env.event_name === "UiLanguageChanged") {
           const p = env.payload as { language?: string };
-          if (isUiLanguage(p.language)) {
-            useI18nStore.getState().setUi(p.language, { push: false });
+          const norm = normalizeUiLanguage(p.language);
+          if (norm) {
+            useI18nStore.getState().setUi(norm, { push: false });
           }
         }
 
@@ -716,6 +725,7 @@ export function useWebSocket(): void {
           const keys = Array.isArray(p.changed_keys) ? (p.changed_keys as string[]) : [];
           if (keys.includes("ui.language")) void hydrateUiLanguage();
           if (keys.includes("brain.reply_language")) void hydrateReplyLanguage();
+          if (keys.includes("stt.language")) void hydrateSttLanguage();
           if (keys.includes("ui.theme")) void hydrateUiTheme();
           // Relayed for cards that own a config value nothing else tracks (the
           // per-provider realtime model/voice pins). Each listener filters the

@@ -11,12 +11,14 @@
  * orb button, the call window). A look that does not say `look:ready` within
  * `READY_TIMEOUT_MS` is reported through `onFail`, and the orb comes back.
  */
-import { useEffect, useRef } from "react";
+import { type CSSProperties, useEffect, useRef } from "react";
+import { useUiLanguage } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { readVoiceInputLevel } from "@/lib/voiceInputLevel";
 import { voiceOutputLevelRef } from "@/lib/voiceOutputLevel";
 import { useDocumentVisible } from "@/hooks/useDocumentVisible";
-import type { Look } from "@/lib/looksApi";
+import { useLookSettings } from "@/store/looks";
+import type { Look, LookSettingValues } from "@/lib/looksApi";
 import type { VoiceState } from "@/store/events";
 
 export const LOOK_FORMAT = "dodaios-look/1";
@@ -32,11 +34,13 @@ export function LookFrame({
   state,
   onFail,
   className,
+  style,
 }: {
   look: Look;
   state: VoiceState;
   onFail: () => void;
   className?: string;
+  style?: CSSProperties;
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const readyRef = useRef(false);
@@ -44,6 +48,12 @@ export function LookFrame({
   const onFailRef = useRef(onFail);
   onFailRef.current = onFail;
   const visible = useDocumentVisible();
+  const locale = useUiLanguage();
+  const { values: settings } = useLookSettings(look);
+  const localeRef = useRef<string>(locale);
+  localeRef.current = locale;
+  const settingsRef = useRef<LookSettingValues>(settings);
+  settingsRef.current = settings;
 
   const post = (message: Record<string, unknown>) => {
     // The frame's origin is opaque, so "*" is the only target that reaches it;
@@ -65,6 +75,8 @@ export function LookFrame({
         format: LOOK_FORMAT,
         state: stateRef.current,
         reducedMotion: reducedMotion(),
+        locale: localeRef.current,
+        settings: settingsRef.current,
       });
     };
     window.addEventListener("message", onMessage);
@@ -81,6 +93,14 @@ export function LookFrame({
     stateRef.current = state;
     if (readyRef.current) post({ type: "look:state", state });
   }, [state]);
+
+  useEffect(() => {
+    if (readyRef.current) post({ type: "look:locale", locale });
+  }, [locale]);
+
+  useEffect(() => {
+    if (readyRef.current) post({ type: "look:settings", settings });
+  }, [settings]);
 
   // Audio levels, about 30 times a second while a conversation runs.
   useEffect(() => {
@@ -110,7 +130,7 @@ export function LookFrame({
       tabIndex={-1}
       aria-hidden
       className={cn("pointer-events-none block border-0 bg-transparent", className)}
-      style={{ colorScheme: "normal" }}
+      style={{ colorScheme: "normal", ...style }}
     />
   );
 }

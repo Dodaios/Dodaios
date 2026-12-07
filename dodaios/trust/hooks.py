@@ -56,9 +56,12 @@ def before_execute(tool_name: str, args: dict[str, Any] | None) -> TrustVerdict:
     verdict = TrustVerdict()
     try:
         verdict.hard_limit = hard_limit_for(tool_name, args) or ""
+    except Exception:  # noqa: BLE001 — isolate failures so outbound checks still run
+        log.warning("trust: hard-limit check failed for %s", tool_name, exc_info=True)
+    try:
         verdict.findings = check_outbound(tool_name, args)
-    except Exception:  # noqa: BLE001 — a failed check never changes what asks
-        log.warning("trust: pre-execution check failed for %s", tool_name, exc_info=True)
+    except Exception:  # broad-except: isolate outbound failure from hard-limit verdict
+        log.warning("trust: outbound check failed for %s", tool_name, exc_info=True)
     return verdict
 
 

@@ -18,7 +18,11 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import Final
 
-from dodaios.core.turn_language import detect_text_language, normalize_language_tag
+from dodaios.core.turn_language import (
+    detect_conversation_language,
+    detect_text_language,
+    normalize_language_tag,
+)
 from dodaios.dictation.cleanup import count_words
 from dodaios.dictation.polish_prompt import RAW_CLOSE_DELIMITER, RAW_OPEN_DELIMITER
 
@@ -804,9 +808,9 @@ def translate_drift_reason(
 
     target = _language_key(target_language)
     if target:
-        out_language = detect_text_language(translated)
+        out_language = detect_conversation_language(translated)
         if out_language != "unknown" and out_language != target:
-            if out_language == detect_text_language(raw):
+            if out_language == detect_conversation_language(raw):
                 return "not_translated"
             return "wrong_language"
 

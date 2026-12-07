@@ -14,21 +14,26 @@ import { cn } from "@/lib/utils";
  * line, a note) sits under the row's text at the row's own inset.
  */
 
-/** The page: a centred reading column with a title. */
+/** The page: a centred reading column with a title and optional right-aligned action. */
 export function SettingsPage({
   title,
   description,
+  actions,
   children,
 }: {
   title: string;
   description?: string;
+  actions?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <div className="mx-auto w-full max-w-3xl px-6 pb-20 pt-10 sm:px-10">
-      <header className="mb-8">
-        <h1 className="font-display text-2xl font-semibold text-foreground-strong">{title}</h1>
-        {description && <p className="mt-1.5 text-base text-muted-foreground">{description}</p>}
+      <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="font-display text-2xl font-semibold text-foreground-strong">{title}</h1>
+          {description && <p className="mt-1.5 text-base text-muted-foreground">{description}</p>}
+        </div>
+        {actions && <div className="flex shrink-0 items-center gap-2 pt-0.5">{actions}</div>}
       </header>
       <div className="space-y-10">{children}</div>
     </div>

@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "Ideias e desenvolvimento",
     "subtitle": "O que {name} propõe e constrói nos seus projetos de código. Aqui decide o que pode correr e o que é integrado.",
-    "loading": "A carregar o Folio",
+    "loading": "A carregar o Ideias e desenvolvimento",
     "error": {
-      "unavailable": "O Folio ainda não está a funcionar nesta aplicação. Reinicie a aplicação. Se esta mensagem continuar, o registo da aplicação diz porquê.",
-      "load": "Não foi possível carregar o Folio ({detail}). Verifique se a aplicação está a funcionar e tente de novo.",
+      "unavailable": "O Ideias e desenvolvimento ainda não está a funcionar nesta aplicação. Reinicie a aplicação. Se esta mensagem continuar, o registo da aplicação diz porquê.",
+      "load": "Não foi possível carregar o Ideias e desenvolvimento ({detail}). Verifique se a aplicação está a funcionar e tente de novo.",
       "retry": "Tentar de novo"
     },
     "status": {
@@ -262,6 +262,41 @@
       "more": "Mostrar {n} entradas mais antigas",
       "declined": "O agente não alterou nada e explicou porquê:"
     },
+    "visual": {
+      "agent": "O agente de código que o construiu",
+      "kind": "Tipo de trabalho",
+      "effort": "Esforço",
+      "level": "Risco",
+      "level_ok": "Dentro do nível {now} do projeto",
+      "level_above": "Acima do nível {now} do projeto: pergunta-lhe sempre primeiro",
+      "source": "Ideia de",
+      "experiment": "A experiência",
+      "holds": "Se se confirmar",
+      "holds_text": "Então vale a pena construir uma correção, e a próxima proposta diz qual.",
+      "refuted": "Se não se confirmar",
+      "refuted_text": "Então nada é alterado; o que se aprendeu fica guardado como lição.",
+      "path": "O que acontece quando manda construir",
+      "step_copy": "É preparada uma cópia limpa do projeto",
+      "step_code": "{agent} escreve a alteração",
+      "step_code_any": "Um agente de código escreve a alteração",
+      "step_check": "Correm os testes e as verificações",
+      "step_critic": "Um crítico lê a alteração face à ordem",
+      "step_pr": "Um pull request espera por si",
+      "step_branch": "Um ramo local espera por si",
+      "step_main": "É integrado em main sozinho",
+      "path_waits": "Nada chega a main antes de o aprovar.",
+      "path_main": "Neste modo o trabalho terminado vai para main sozinho. Vê-o no histórico.",
+      "watching": "A acompanhar os seus projetos",
+      "paused": "Em pausa",
+      "open_pr": "Abrir no GitHub",
+      "status_title": "O que o Ideias e desenvolvimento fez por último",
+      "pr": {
+        "draft": "rascunho",
+        "open": "aberto",
+        "merged": "integrado",
+        "closed": "fechado"
+      }
+    },
     "inbox": {
       "label": "Trabalho em {project}",
       "needs": "Precisa de si",
@@ -366,6 +401,23 @@
         "merged": "integradas: {n}"
       },
       "rest": "Em repouso desde {since}: as suas últimas {n} propostas foram recusadas ou descartadas (recusadas: {declined}, descartadas: {discarded}). Até {until} {name} não começa nenhuma das suas propostas sozinho. Mesmo assim, você pode aprová-las."
+    },
+    "research": {
+      "scope": "A delimitar a questão",
+      "title": "Investigações",
+      "inspect": "A verificar o projeto",
+      "sources": "A ler fontes",
+      "compare": "A comparar abordagens",
+      "verify": "A verificar as evidências",
+      "ready": "A aguardar desenvolvimento",
+      "building": "A acompanhar o desenvolvimento",
+      "closed": "Investigação encerrada",
+      "measured": "Impacto medido",
+      "unknown": "Evidência inconclusiva",
+      "references": "Evidências",
+      "unread": "Fontes que não foi possível ler",
+      "capacity": "A investigação aguarda recursos disponíveis.",
+      "retry": "A investigação será retomada mais tarde."
     }
   }
 }

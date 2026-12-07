@@ -82,6 +82,7 @@ export type ProposalState =
   | "closed"
   /** The coding agent changed nothing and said why. */
   | "declined"
+  | "superseded"
   | "discarded";
 
 export interface FolioProposal {
@@ -152,6 +153,8 @@ export interface FolioRun {
   /** The coding agent's chat session; "" when there is none to open. */
   thread: string;
   provider: string;
+  /** The coding CLI's id ("codex", "claude-code"), for its mark; empty on runs from before it was sent. */
+  agent_id: string;
   /** How often the assistant had to push the agent on. */
   nudges: number;
   tests: string;
@@ -283,7 +286,26 @@ export interface FolioStatus {
   seat: string;
 }
 
+export interface Investigation {
+  id: string;
+  project: string;
+  question: string;
+  state: string;
+  why: string;
+  finding: string;
+  next: string;
+  review: string;
+  revision: string;
+  proposal: string;
+  options: string[];
+  references: {ref: string; quote: string}[];
+  unread: string[];
+  result: {before: number; after: number; improved: boolean; path: string; head: string} | null;
+}
+
 export interface FolioOverview {
+  investigations?: Investigation[];
+  research_wait?: string;
   paused: boolean;
   /** The person has not confirmed the choice of projects yet. */
   first_visit: boolean;
@@ -474,6 +496,7 @@ function normalizeRun(raw: Partial<FolioRun>): FolioRun {
       : null,
     thread: text(raw.thread),
     provider: text(raw.provider),
+    agent_id: text(raw.agent_id),
     nudges: count(raw.nudges),
     tests: text(raw.tests),
     changed: list<unknown>(raw.changed).map(text).filter(Boolean),
@@ -579,6 +602,15 @@ export function normalizeOverview(raw: unknown): FolioOverview {
   const status = (data.status ?? {}) as Partial<FolioStatus>;
   return {
     paused: Boolean(data.paused),
+    investigations: list<Partial<Investigation>>(data.investigations).map((row) => ({
+      id: text(row.id), project: text(row.project), question: text(row.question), state: text(row.state),
+      why: text(row.why), finding: text(row.finding), review: text(row.review), next: text(row.next),
+      proposal: text(row.proposal), revision: text(row.revision),
+      options: list<string>(row.options).map(text), unread: list<string>(row.unread).map(text),
+      references: list<Investigation["references"][number]>(row.references).map((r) => ({ ref: text(r.ref), quote: text(r.quote) })),
+      result: row.result ?? null,
+    })),
+    research_wait: text(data.research_wait),
     first_visit: Boolean(data.first_visit),
     syncing: Boolean(data.syncing),
     status: {

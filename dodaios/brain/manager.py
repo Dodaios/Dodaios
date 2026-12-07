@@ -1,4 +1,4 @@
-﻿"""BrainManager: Intent-Router + Smart-Fallback + Pipeline-Adapter.
+"""BrainManager: Intent-Router + Smart-Fallback + Pipeline-Adapter.
 
 Architecture:
 
@@ -3957,11 +3957,15 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             "reply-language switched to %r via deterministic voice gate (persisted=%s)",
             lang, persisted,
         )
-        if persisted:
-            if lang == "auto":
-                return i18n_catalog.t("brain.lang_switch_confirm_auto", self._resolve_turn_lang())
-            return i18n_catalog.pick(_LANG_SWITCH_CONFIRM, lang)
-        return i18n_catalog.pick(_LANG_SWITCH_CONFIRM_SESSION, lang)
+        suffix = "" if persisted else "_session"
+        if lang == "auto":
+            key = f"brain.lang_switch_confirm_auto{suffix}"
+            return i18n_catalog.t(key, self._resolve_turn_lang())
+        if lang not in SUPPORTED_LOCALES:
+            key = f"brain.lang_switch_confirm_named{suffix}"
+            return i18n_catalog.t(key, DEFAULT_LOCALE, language=_REPLY_LANG_NAMES.get(lang, lang))
+        table = _LANG_SWITCH_CONFIRM if persisted else _LANG_SWITCH_CONFIRM_SESSION
+        return i18n_catalog.pick(table, lang)
 
     def _detect_subagent_switch_intent(self, text: str) -> str | None:
         """Strict gate-based sub-agent (Heavy-Task worker) provider switch.
@@ -4305,18 +4309,8 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
                         ", ".join(wanted) or "the request",
                     )
                     return None
-                # Detect user language from text heuristic (simple: if latin
-                # chars + german umlaut present → DE, else EN).
-                _de_markers = re.search(r"[äöüÄÖÜß]|(?:bitte|kannst|schick|trag|sende)", t, re.I)
-                if _de_markers:
-                    return (
-                        "Das kann ich noch nicht. Mir fehlt dafür ein Werkzeug — "
-                        "wenn du mir verrätst welches MCP oder welche Integration "
-                        "zuständig wäre, kann ich's lernen."
-                    )
-                return (
-                    "I can't do that yet. I don't have a registered tool for it. "
-                    "Tell me which MCP or integration should handle it and I can learn."
+                return i18n_catalog.t(
+                    "brain.unsupported_intent", _turn_phrase_language(self, t)
                 )
         except Exception:  # noqa: BLE001 — registry error must not crash generate()
             log.debug("_check_unsupported_intent: registry error", exc_info=True)
@@ -5840,7 +5834,11 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
                 # this subscriber fires on every SAFE-tier config write.
                 cfg = await _asyncio.to_thread(load_config)
                 raw = getattr(cfg.brain, "reply_language", "auto")
-                self.set_reply_language(normalize_reply_language(raw))
+                norm = normalize_reply_language(raw)
+                self.set_reply_language(norm)
+                brain_cfg = getattr(getattr(self, "_config", None), "brain", None)
+                if brain_cfg is not None:
+                    brain_cfg.reply_language = norm
             except Exception:  # noqa: BLE001 — survive without a live switch
                 log.warning("reply-language hot-reload failed", exc_info=True)
 

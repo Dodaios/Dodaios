@@ -79,10 +79,12 @@ operator-managed connection until there is a protected in-app setup path.
    revoke the credential in the issuing service's account. Removing Dodaios's
    local copy does not revoke a credential at the service.
 
-Provider-card deletion is fail-closed: if Dodaios cannot verify that the
-operating system's credential store removed the value, the app reports a
-failure. Unlock the credential store and retry instead of assuming the value
-is gone.
+Provider-card deletion is fail-closed. It removes the value from the
+operating system's credential store, from Dodaios's local file fallback, from
+the project `.env` file and from the running app's environment. If any of
+these cannot be verified, the app reports a failure. Unlock the credential
+store, check that `.env` can be written, and retry instead of assuming the
+value is gone.
 
 Three current exceptions matter:
 
@@ -93,9 +95,10 @@ Three current exceptions matter:
 - **The Control API key** cannot be removed. Dodaios creates one on first boot.
   You can replace it with a valid value or regenerate it. Either action
   immediately invalidates the previous key for future authentication.
-- A credential supplied outside the app by an operator can still appear as
-  configured after you remove an app-stored copy. Clear it through the same
-  deployment mechanism and restart Dodaios.
+- A credential that an operator sets as a host environment variable is
+  cleared only for the running app and appears as configured again after a
+  restart. Clear it through the same deployment mechanism and restart
+  Dodaios.
 
 ## Shared Provider Credentials
 
@@ -128,7 +131,8 @@ The normal path is:
 For normal secret lookup, the source order is the operating-system credential
 store, an environment variable, the project `.env` file, and then Dodaios's
 local file fallback. Environment variables and `.env` are compatibility inputs;
-an in-app save never writes to either one.
+an in-app save never writes to either one. Deleting a slot in the app does
+remove that key's line from `.env`.
 
 If no usable operating-system store exists, or it is locked when you save,
 Dodaios uses `credentials.json` in its data directory. The file is restricted to
@@ -220,8 +224,8 @@ billable provider request.
 | What you see | What it usually means | What to do |
 |---|---|---|
 | **Save failed** or **Keyring write failed** | Dodaios could not complete a verified write to the platform store or local fallback | Check that Dodaios can write to its data directory, unlock the operating-system credential store, and save again in the same protected field. |
-| **Deletion could not be verified** | The credential store is locked, unavailable, or retained a copy | Unlock it and retry. Revoke the credential at the issuing service if access must stop immediately. |
-| A removed credential still shows as configured | A shared provider key, environment or `.env` value, or external CLI login still supplies access | Check the card's shared-key state. Clear or disconnect the original source, restart Dodaios when the source is external, and check again. |
+| **Deletion could not be verified** | The credential store is locked, unavailable, or retained a copy, or the project `.env` file could not be rewritten | Unlock it and retry. Revoke the credential at the issuing service if access must stop immediately. |
+| A removed credential still shows as configured | A shared provider key, a host environment variable (after a restart), or an external CLI login still supplies access | Check the card's shared-key state. Clear or disconnect the original source, restart Dodaios when the source is external, and check again. |
 | A saved provider says **Key invalid**, **Out of credits**, or **Rate limited** | Storage worked, but the provider rejected the account or request | Check the official provider account, replace or fund the credential, or activate a ready provider from another compatible family. |
 | A plugin says **Reconnect**, an MCP server reports incomplete credentials, or a CLI fails validation | Access expired, required authentication is missing, or the external tool rejected it | Reconnect through that feature's protected flow. The MCP screen has no protected credential form, so do not copy a literal value into `mcp.json`. |
 

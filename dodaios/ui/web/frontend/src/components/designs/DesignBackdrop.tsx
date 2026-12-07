@@ -21,18 +21,67 @@ const SPEED_FACTOR: Record<DesignBackground["speed"], number> = { slow: 1, mediu
 function tune(hex: string, dark: boolean, style: DesignBackground["style"]): string {
   const [h, s, l] = rgbToHsl(hexToRgb(hex));
   let light: number;
-  if (dark) light = style === "stars" ? Math.max(l, 70) : Math.min(l, 48);
-  else light = style === "stars" ? Math.min(Math.max(l, 35), 60) : Math.max(l, 82);
+  if (dark) {
+    if (style === "snow") light = Math.max(l, 78);
+    else if (style === "stars") light = Math.max(l, 70);
+    else light = Math.min(l, 48);
+  } else {
+    if (style === "snow") light = Math.min(Math.max(l, 52), 72);
+    else if (style === "stars") light = Math.min(Math.max(l, 35), 60);
+    else light = Math.max(l, 82);
+  }
   return `hsl(${h.toFixed(1)} ${s.toFixed(1)}% ${light.toFixed(1)}%)`;
 }
 
-/** A fixed pseudo-random sequence, so the stars stand still across renders. */
+/** A fixed pseudo-random sequence, so the stars and snow stand still across renders. */
 function seeded(seed: number): () => number {
   let x = seed;
   return () => {
     x = (x * 1664525 + 1013904223) % 4294967296;
     return x / 4294967296;
   };
+}
+
+interface SnowLayerSpec {
+  cols: number;
+  rows: number;
+  minCore: number;
+  maxCore: number;
+  feather: number;
+}
+
+const SNOW_LAYERS: readonly SnowLayerSpec[] = [
+  { cols: 4, rows: 4, minCore: 0.65, maxCore: 1.1, feather: 1.9 },
+  { cols: 4, rows: 3, minCore: 1.1, maxCore: 1.75, feather: 1.7 },
+  { cols: 3, rows: 3, minCore: 1.65, maxCore: 2.5, feather: 1.55 },
+];
+
+/**
+ * Three seamless repeating tiles of soft snowflakes (far, mid, near).
+ *
+ * Stratified cells keep flakes balanced across the tile with generous padding
+ * away from the edges so no radial circle is ever clipped at a tile seam.
+ */
+function buildSnowLayers(colors: readonly string[], contained: boolean): string[] {
+  const rand = seeded(19);
+  const scale = contained ? 0.65 : 1;
+  return SNOW_LAYERS.map((spec, layer) => {
+    const flakes: string[] = [];
+    for (let row = 0; row < spec.rows; row += 1) {
+      for (let col = 0; col < spec.cols; col += 1) {
+        const x = (((col + 0.16 + rand() * 0.68) / spec.cols) * 100).toFixed(2);
+        const y = (((row + 0.16 + rand() * 0.68) / spec.rows) * 100).toFixed(2);
+        const core = (spec.minCore + rand() * (spec.maxCore - spec.minCore)) * scale;
+        const outer = core * spec.feather;
+        const color = colors[(flakes.length + layer) % Math.max(1, colors.length)] ?? "hsl(208 100% 96%)";
+        const edge = color.replace(/\)$/, " / 0)");
+        flakes.push(
+          `radial-gradient(circle at ${x}% ${y}%, ${color} 0px, ${color} ${core.toFixed(2)}px, ${edge} ${outer.toFixed(2)}px)`,
+        );
+      }
+    }
+    return flakes.join(", ");
+  });
 }
 
 interface Props {
@@ -65,6 +114,10 @@ export function DesignBackdrop({ background, dark, contained = false, still = fa
         return `${x}cqw ${y}cqh ${(Number(size) * 3).toFixed(1)}px ${size}px ${color}`;
       }).join(", "),
     );
+  }, [style, colors, contained]);
+  const snowLayers = useMemo(() => {
+    if (style !== "snow") return [];
+    return buildSnowLayers(colors, contained);
   }, [style, colors, contained]);
 
   if (style === "none" || colors.length === 0 || strength <= 0) return null;
@@ -113,6 +166,10 @@ export function DesignBackdrop({ background, dark, contained = false, still = fa
       {style === "stars" &&
         starLayers.map((shadow, i) => (
           <span key={i} className={`design-stars design-stars-${i}`} style={{ boxShadow: shadow }} />
+        ))}
+      {style === "snow" &&
+        snowLayers.map((image, i) => (
+          <span key={i} className={`design-snow design-snow-${i}`} style={{ backgroundImage: image }} />
         ))}
     </div>
   );

@@ -520,6 +520,47 @@ def github_repositories(refresh: bool = Query(False)) -> dict:
     }
 
 
+@router.get("/github/branches", summary="Remote branches of a GitHub repository")
+def github_repository_branches(
+    repo: str = Query(..., min_length=3, max_length=200),
+    refresh: bool = Query(False),
+) -> dict:
+    """List remote branches for ``owner/name`` without requiring a local clone."""
+    clean = repo.strip()
+    if not github_link.REPO_RE.match(clean):
+        raise HTTPException(status_code=400, detail=f"Invalid GitHub repository: {clean!r}")
+    cred = github_link.credential()
+    if cred is None:
+        return {
+            "connected": False,
+            "repo": clean,
+            "default_branch": "",
+            "branches": [],
+            "reason": "",
+        }
+    try:
+        default_branch, branches = github_link.list_branches(cred, clean, refresh=refresh)
+    except (github_link.GitHubError, ValueError) as exc:
+        logger.debug("github branches lookup failed for {}: {}", clean, exc)
+        code = getattr(exc, "code", "")
+        return {
+            "connected": code != "not_connected",
+            "repo": clean,
+            "default_branch": "",
+            "branches": [],
+            "reason": _GITHUB_REASONS.get(
+                code, "Could not list branches for this GitHub repository."
+            ),
+        }
+    return {
+        "connected": True,
+        "repo": clean,
+        "default_branch": default_branch,
+        "branches": branches,
+        "reason": "",
+    }
+
+
 #: What the person reads when GitHub could not be asked, by ``GitHubError.code``.
 _GITHUB_REASONS: dict[str, str] = {
     "not_connected": "The GitHub connection has expired. Connect GitHub again.",

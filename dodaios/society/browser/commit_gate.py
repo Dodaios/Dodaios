@@ -54,7 +54,9 @@ _DISMISS: Final[re.Pattern[str]] = re.compile(
     r"^(cancel|close|back|no|not now|never mind|dismiss|skip|go back|keep (my )?"
     r"(subscription|membership|plan)|"
     r"abbrechen|schließen|zurück|nein|nicht jetzt|später|überspringen|"  # i18n-allow
-    r"abo behalten|mitgliedschaft behalten)$",  # i18n-allow: page labels
+    r"abo behalten|mitgliedschaft behalten|"  # i18n-allow: page labels
+    r"cancelar|cerrar|fechar|volver|voltar|não|"  # i18n-allow
+    r"ahora no|agora não|omitir|ignorar|saltar)$",  # i18n-allow
     re.I,
 )
 
@@ -68,7 +70,9 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
         "close_account",
         re.compile(
             r"\b(close|delete|deactivate|terminate|cancel) (my |your |the )?account\b|"
-            r"\b(konto|account) (löschen|schließen|kündigen|deaktivieren)\b",  # i18n-allow
+            r"\b(konto|account) (löschen|schließen|kündigen|deaktivieren)\b|"  # i18n-allow
+            r"\b(eliminar|borrar|cerrar|desactivar|apagar|encerrar) "  # i18n-allow
+            r"(mi |tu |la |a |a minha )?c(uenta|onta)\b",  # i18n-allow
             re.I,
         ),
     ),
@@ -77,8 +81,9 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
         # consent screen) always asks.
         "authorize",
         re.compile(
-            r"^(authorize|authorise|grant access|allow access)\b|"
-            r"\b(autorisieren|zugriff (erlauben|gewähren))\b",  # i18n-allow: page labels
+            r"^(authorize|authorise|grant access|allow access|autorizar)\b|"  # i18n-allow
+            r"\b(autorisieren|zugriff (erlauben|gewähren)|"  # i18n-allow: page labels
+            r"(permitir|conceder) (el |o )?ac(ceso|esso))\b",  # i18n-allow
             re.I,
         ),
     ),
@@ -86,10 +91,11 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
         # Before "send": a money transfer always asks, a message by mode.
         "transfer",
         re.compile(
-            r"^(transfer|wire)\b|\bsend (money|payment|funds)\b|"
+            r"^(transfer|wire|transferir)\b|\bsend (money|payment|funds)\b|"  # i18n-allow
             r"\bconfirm (the )?(transfer|payment)\b|"
             r"\b(überweisen|überweisung (ausführen|bestätigen|absenden)|"  # i18n-allow
-            r"geld senden)\b",  # i18n-allow: page labels
+            r"geld senden|enviar (dinero|dinheiro|pago|pagamento)|"  # i18n-allow: page labels
+            r"confirmar (la |a )?(transferencia|transferência|pago|pagamento))\b",  # i18n-allow
             re.I,
         ),
     ),
@@ -99,16 +105,23 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
             r"\b(cancel|end|terminate|stop)\b.{0,30}\b(subscription|membership|plan|trial|"
             r"order|booking|reservation|contract|renewal|auto-?renew\w*)\b|^unsubscribe\b|"
             r"\b(kündigen|kündigung|abbestellen|stornieren|abo beenden|"  # i18n-allow
-            r"mitgliedschaft beenden)\b",  # i18n-allow: page labels
+            r"mitgliedschaft beenden|"  # i18n-allow: page labels
+            r"(cancelar|anular)\b.{0,30}\b(suscripción|suscripcion|"  # i18n-allow
+            r"subscrição|subscricao|membresía|pedido|encomenda|reserva|"  # i18n-allow
+            r"contrato|plan|plano))\b",  # i18n-allow
             re.I,
         ),
     ),
     (
         "buy",
         re.compile(
-            r"^(buy|purchase|pay|subscribe|upgrade|donate|checkout|order)\b|"
+            r"^(buy|purchase|pay|subscribe|upgrade|donate|checkout|order|"
+            r"comprar|pagar|suscribirse|subscrever|donar|doar|"  # i18n-allow
+            r"finalizar compra|hacer pedido)\b|"  # i18n-allow
             r"\b(place (your |the |my )?order|complete (your |the |my )?(purchase|order)|"
-            r"buy now|pay now|order now|start (your |my )?(free )?trial)\b|"
+            r"buy now|pay now|order now|start (your |my )?(free )?trial|"
+            r"comprar ahora|comprar agora|pagar ahora|pagar agora|"  # i18n-allow
+            r"realizar pedido|finalizar encomenda)\b|"  # i18n-allow
             r"\b(kaufen|bezahlen|zahlungspflichtig|kostenpflichtig|bestellen|"  # i18n-allow
             r"abonnieren|spenden)\b",  # i18n-allow: page labels
             re.I,
@@ -116,12 +129,12 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ),
     (
         "book",
-        re.compile(r"^(book|reserve)\b|\b(buchen|reservieren)\b", re.I),  # i18n-allow
+        re.compile(r"^(book|reserve|reservar)\b|\b(buchen|reservieren)\b", re.I),  # i18n-allow
     ),
     (
         "send",
         re.compile(
-            r"^(send|submit|reply)\b|"
+            r"^(send|submit|reply|enviar|responder)\b|"  # i18n-allow
             r"\b(senden|absenden|abschicken|antworten)\b",  # i18n-allow
             re.I,
         ),
@@ -129,14 +142,16 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     (
         "publish",
         re.compile(
-            r"^(post|publish|tweet|share)\b|\b(posten|veröffentlichen|teilen)\b",  # i18n-allow
+            r"^(post|publish|tweet|share|publicar|compartir|partilhar)\b|"  # i18n-allow
+            r"\b(posten|veröffentlichen|teilen)\b",  # i18n-allow
             re.I,
         ),
     ),
     (
         "delete",
         re.compile(
-            r"^(delete|remove|erase|deactivate)\b|"
+            r"^(delete|remove|erase|deactivate|eliminar|borrar|"  # i18n-allow
+            r"apagar|remover|desactivar|desativar)\b|"  # i18n-allow
             r"\b(löschen|entfernen|deaktivieren)\b",  # i18n-allow
             re.I,
         ),
@@ -144,7 +159,8 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     (
         "accept",
         re.compile(
-            r"^(accept|agree|i agree|sign up|register|create (an |my )?account)\b|"
+            r"^(accept|agree|i agree|sign up|register|create (an |my )?account|"
+            r"aceptar|aceitar|registrarse|registar|crear cuenta|criar conta)\b|"  # i18n-allow
             r"\b(akzeptieren|zustimmen|registrieren|konto erstellen)\b",  # i18n-allow
             re.I,
         ),
@@ -154,18 +170,20 @@ _KINDS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
 #: A plain yes: it commits only what the dialog around it is about. "Next" and
 #: "Continue" are steps of a form and never ask; its last step has a label of
 #: its own.
-_AFFIRM: Final[re.Pattern[str]] = re.compile(r"^(yes|ok|okay|ja)\b", re.I)  # i18n-allow
+_AFFIRM: Final[re.Pattern[str]] = re.compile(r"^(yes|ok|okay|ja|sí|si|sim)\b", re.I)  # i18n-allow
 #: "Confirm" is a commit by its own meaning, with or without a dialog.
 _CONFIRM: Final[re.Pattern[str]] = re.compile(
-    r"^(confirm|bestätigen)\b|\bbestätigen$", re.I  # i18n-allow
+    r"^(confirm|confirmar|bestätigen)\b|\bbestätigen$", re.I  # i18n-allow
 )
 #: A cookie or consent banner is answered by the worker itself (``consent_walls.py``).
 _CONSENT: Final[re.Pattern[str]] = re.compile(
-    r"cookie|consent|datenschutz|privacy", re.I  # i18n-allow
+    r"cookie|consent|datenschutz|privacy|privacidad|privacidade|"  # i18n-allow
+    r"consentimiento|consentimento",  # i18n-allow
+    re.I,
 )
 #: A search field's Enter looks something up; it commits nothing.
 _SEARCH: Final[re.Pattern[str]] = re.compile(
-    r"search|such|find|filter|query|\bq\b", re.I  # i18n-allow
+    r"search|such|find|filter|query|buscar|procurar|pesquisar|\bq\b", re.I  # i18n-allow
 )
 
 _LABEL_CHARS: Final[int] = 80

@@ -14,7 +14,15 @@ from uuid import UUID, uuid4
 from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES
 from dodaios.control.cancel import CancelToken
 from dodaios.core.protocols import SupervisorToolGateway, SupervisorToolRequest, ToolResult
+from dodaios.core.voice_handoff import (
+    InflightVoiceWork,
+    record_post_hangup_result,
+    record_tool_executed,
+    track_inflight_work,
+)
+from dodaios.core.voice_tool_context import voice_tool_scope
 from dodaios.core.work_board import BOARD_SOURCES, board_section
+from dodaios.live.brief_retry import current_voice_request
 from dodaios.live.coordination import NAMED_TOOLS
 from dodaios.live.state import LiveLedger
 from dodaios.live.tasks import BackgroundTask, TaskBoard
@@ -469,6 +477,18 @@ class LiveTools:
             obsolete_on_new_request=not self._is_background_action(name, args),
         )
         work.add_done_callback(lambda done: self._task_settled(task, done))
+        track_inflight_work(
+            self.session_id,
+            InflightVoiceWork(
+                work_id=task.task_id,
+                tool=task.tool,
+                summary=task.summary,
+                request_text=task.request_text,
+                language=self.language,
+                future=work,
+                obsolete_on_new_request=task.obsolete_on_new_request,
+            ),
+        )
         log.info(
             "Live tool %s keeps running as background %s (%s)",
             task.tool, task.task_id,
@@ -697,7 +717,15 @@ class LiveTools:
                 # Record the new model call ID without performing another effect.
                 result = {**replay_result, "reused_receipt": True}
             else:
-                result = await self._execute(name, args, revision, call_id=call_id)
+                operation_token = self.cancel_token
+                guard = current_voice_request.set(
+                    lambda: revision == self.revision and not operation_token.is_cancelled()
+                )
+                try:
+                    with voice_tool_scope(self.session_id, request=self.request_text):
+                        result = await self._execute(name, args, revision, call_id=call_id)
+                finally:
+                    current_voice_request.reset(guard)
         except asyncio.CancelledError:
             # Leave the claim uncertain: a cancelled request may already have acted.
             raise
@@ -719,6 +747,19 @@ class LiveTools:
             receipt["output"] = {k: v for k, v in receipt["output"].items() if k != "_image"}
         take_images(receipt)
         await asyncio.to_thread(self.ledger.finish, self.session_id, call_id, receipt)
+        resolved = self._effect_of(name, args)
+        if (
+            resolved[0] not in _CONTROL_TOOLS
+            and resolved[0] not in {"discover_tools", "task_status"}
+            and result.get("executed") is not False
+            and result.get("status") not in {"superseded", "cancelled"}
+        ):
+            record_tool_executed(
+                self.session_id,
+                resolved[0],
+                summary=self._task_summary(*resolved),
+                succeeded=bool(result.get("success")),
+            )
         return result
 
     async def _execute(
@@ -1134,6 +1175,25 @@ class LiveTools:
 
         get_store().clear_scope("live:" + self.session_id)
         self.accepting = False
+        for approval_id, (_trace, pending_name, pending_args, _rev) in tuple(self._pending.items()):
+            record_post_hangup_result(
+                self.session_id,
+                InflightVoiceWork(
+                    work_id=f"approval:{approval_id}",
+                    tool=pending_name,
+                    summary=self._task_summary(pending_name, pending_args),
+                    request_text=self.request_text,
+                    language=self.language,
+                    settled=True,
+                    status="needs_approval",
+                    result={
+                        "confirmation_required": True,
+                        "tool": pending_name,
+                        "arguments": pending_args,
+                    },
+                    requires_followup=True,
+                ),
+            )
         await self._cancel_confirmations("voice_session_closed")
 
     async def _cancel_confirmations(self, reason: str) -> None:

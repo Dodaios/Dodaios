@@ -183,3 +183,106 @@ def test_builtin_example_is_valid() -> None:
     # The example must not load anything from the network.
     assert "http://" not in html and "https://" not in html
     assert "look:ready" in html
+
+
+def test_declarative_settings_parse_and_serialize() -> None:
+    manifest = parse_manifest(
+        _manifest(
+            settings=[
+                {
+                    "key": "ring1_speed",
+                    "type": "range",
+                    "label": "Ring 1 speed",
+                    "labels": {"de": "Ring 1 Geschwindigkeit"},
+                    "group": "Rings",
+                    "groups": {"de": "Ringe"},
+                    "min": 0,
+                    "max": 3,
+                    "step": 0.1,
+                    "default": 1.2,
+                },
+                {
+                    "key": "core_color",
+                    "type": "color",
+                    "label": "Core color",
+                    "default": "#38BDF8",
+                },
+                {
+                    "key": "pulsate",
+                    "type": "boolean",
+                    "label": "Pulsate",
+                    "default": True,
+                },
+                {
+                    "key": "preset",
+                    "type": "select",
+                    "label": "Preset",
+                    "options": [
+                        {"value": "calm", "label": "Calm", "labels": {"de": "Ruhig"}},
+                        {"value": "vivid", "label": "Vivid"},
+                    ],
+                    "default": "calm",
+                },
+            ]
+        )
+    )
+    public = manifest.to_public()["settings"]
+    assert len(public) == 4
+    assert public[0]["key"] == "ring1_speed"
+    assert public[0]["labels"] == {"de": "Ring 1 Geschwindigkeit"}
+    assert public[0]["groups"] == {"de": "Ringe"}
+    assert public[1]["default"] == "#38bdf8"
+    assert public[2]["default"] is True
+    assert public[3]["options"][0]["labels"] == {"de": "Ruhig"}
+
+
+@pytest.mark.parametrize(
+    "bad_settings",
+    [
+        "not-a-list",
+        ["not-an-object"],
+        [{"key": "BadKey", "type": "boolean", "label": "X", "default": True}],
+        [
+            {"key": "dup", "type": "boolean", "label": "A", "default": True},
+            {"key": "dup", "type": "boolean", "label": "B", "default": False},
+        ],
+        [{"key": "k", "type": "unknown", "label": "X", "default": 1}],
+        [{"key": "k", "type": "boolean", "label": "X", "default": True, "extra": 1}],
+        [{"key": "k", "type": "range", "label": "X", "min": 5, "max": 5, "default": 5}],
+        [{"key": "k", "type": "range", "label": "X", "min": 0, "max": 1, "step": 0, "default": 0}],
+        [{"key": "k", "type": "range", "label": "X", "min": 0, "max": 1, "default": 2}],
+        [{"key": "k", "type": "range", "label": "X", "min": 0, "max": 1, "default": True}],
+        [{"key": "k", "type": "color", "label": "X", "default": "blue"}],
+        [{"key": "k", "type": "boolean", "label": "X", "default": "yes"}],
+        [
+            {
+                "key": "k",
+                "type": "select",
+                "label": "X",
+                "options": [{"value": "only", "label": "Only"}],
+                "default": "only",
+            }
+        ],
+        [
+            {
+                "key": "k",
+                "type": "select",
+                "label": "X",
+                "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}],
+                "default": "c",
+            }
+        ],
+        [
+            {
+                "key": "k",
+                "type": "boolean",
+                "label": "X",
+                "labels": {"bad_locale!": "X"},
+                "default": True,
+            }
+        ],
+    ],
+)
+def test_bad_declarative_settings_are_rejected(bad_settings: object) -> None:
+    with pytest.raises(LookManifestError):
+        parse_manifest(_manifest(settings=bad_settings))

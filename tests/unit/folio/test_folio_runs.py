@@ -100,6 +100,10 @@ async def test_mode_2_runs_by_itself_and_stops_at_an_open_pull_request(
     assert "Add a mul function" in world.thread.sent[0]
     assert "never enable auto-merge" in world.thread.sent[0]
     assert run.data["tests"], "the judge ran the repository's tests"
+    # The page names the coding agent and its CLI id, so it can draw the agent's mark.
+    sent = next(r for r in (await world.folio.overview())["runs"] if r["id"] == run.id)
+    assert sent["agent_id"] == run.data["provider"] and sent["agent_id"]
+    assert sent["provider"]
 
     # A repository rule switched auto-merge on, with passing checks: Folio switches it off
     # again and the pull request stays open, not a draft.

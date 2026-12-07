@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "创意与实现",
     "subtitle": "{name} 在你的代码项目里提议和构建的工作。什么可以运行、什么可以合并，由你在这里决定。",
-    "loading": "正在加载 Folio",
+    "loading": "正在加载 创意与实现",
     "error": {
-      "unavailable": "Folio 还没有在这个应用里运行。请重启应用。如果这条消息仍然出现，应用日志里写着原因。",
-      "load": "无法加载 Folio（{detail}）。请确认应用正在运行，然后重试。",
+      "unavailable": "创意与实现 还没有在这个应用里运行。请重启应用。如果这条消息仍然出现，应用日志里写着原因。",
+      "load": "无法加载 创意与实现（{detail}）。请确认应用正在运行，然后重试。",
       "retry": "重试"
     },
     "status": {
@@ -262,6 +262,41 @@
       "more": "显示更早的 {n} 条",
       "declined": "代理没有做任何改动，并说明了原因："
     },
+    "visual": {
+      "agent": "构建它的编码代理",
+      "kind": "工作类型",
+      "effort": "工作量",
+      "level": "风险",
+      "level_ok": "在项目第 {now} 级以内",
+      "level_above": "高于项目第 {now} 级：总会先问你",
+      "source": "想法来自",
+      "experiment": "这个实验",
+      "holds": "如果成立",
+      "holds_text": "那么值得构建修复，下一个提议会说明是哪个。",
+      "refuted": "如果不成立",
+      "refuted_text": "那么什么都不改；学到的东西会记为教训。",
+      "path": "让它构建后会发生什么",
+      "step_copy": "建立一份干净的项目副本",
+      "step_code": "{agent} 编写这项改动",
+      "step_code_any": "一个编码代理编写这项改动",
+      "step_check": "运行测试和检查",
+      "step_critic": "评审者对照指令审阅改动",
+      "step_pr": "一个拉取请求等你处理",
+      "step_branch": "一个本地分支等你处理",
+      "step_main": "自动合并到 main",
+      "path_waits": "在你批准之前，没有任何东西进入 main。",
+      "path_main": "在这个模式下，完成的工作会自动进入 main。你可以在历史记录里看到。",
+      "watching": "正在关注你的项目",
+      "paused": "已暂停",
+      "open_pr": "在 GitHub 上打开",
+      "status_title": "创意与实现 最近做了什么",
+      "pr": {
+        "draft": "草稿",
+        "open": "打开",
+        "merged": "已合并",
+        "closed": "已关闭"
+      }
+    },
     "inbox": {
       "label": "{project} 中的工作",
       "needs": "需要你处理",
@@ -366,6 +401,23 @@
         "merged": "已合并：{n}"
       },
       "rest": "自 {since} 起休整：它最近的 {n} 项提议都被谢绝或丢弃（谢绝：{declined}，丢弃：{discarded}）。在 {until} 之前，{name} 不会自行开始它的任何提议。你仍然可以批准它们。"
+    },
+    "research": {
+      "scope": "确定研究问题",
+      "title": "研究",
+      "inspect": "检查项目现状",
+      "sources": "阅读来源",
+      "compare": "比较方案",
+      "verify": "核验证据",
+      "ready": "等待开发空位",
+      "building": "跟进开发",
+      "closed": "研究已结束",
+      "measured": "已衡量效果",
+      "unknown": "证据尚不充分",
+      "references": "证据",
+      "unread": "未能读取的来源",
+      "capacity": "研究正在等待空闲资源。",
+      "retry": "研究稍后将重试。"
     }
   }
 }

@@ -69,11 +69,13 @@ async def _subscription_seat(cfg: Any) -> tuple[str, str, str] | None:
     try:
         from dodaios.brain.task_seats import subscription_seat_off_loop
         from dodaios.core.model_selection import worker_selection
-    except Exception:  # noqa: BLE001 — no selection layer: no subscription seat
+    except Exception:  # broad-except: no selection layer means no subscription seat
+        log.debug("routine seat: subscription selection layer unavailable", exc_info=True)
         return None
     try:
         selection = worker_selection(cfg)
-    except Exception:  # noqa: BLE001 — unreadable config reads as no seat
+    except Exception:  # broad-except: unreadable config reads as no seat
+        log.warning("routine seat: failed to read worker selection from config", exc_info=True)
         return None
     if selection is None or not selection.provider:
         return None
@@ -139,7 +141,12 @@ async def _seat_for_run(runtime: Any, agent: Any, task_id: str) -> tuple[str, st
             spec = await task_store.get_spec(task_id)
             if spec is not None:
                 pinned = routine_seat(spec)
-    except Exception:  # noqa: BLE001 — an unreadable spec falls back to the live seat
+    except Exception:  # broad-except: an unreadable spec falls back to the live seat
+        log.warning(
+            "routine seat: could not read pinned seat for %s; falling back to live seat",
+            task_id,
+            exc_info=True,
+        )
         pinned = {"provider": "", "model": "", "effort": "", "account_id": ""}
     if pinned["provider"]:
         return pinned["provider"], pinned["model"], pinned["effort"], pinned["account_id"]
@@ -283,13 +290,66 @@ def _left_runtime(agent: Any, run_runtime: str) -> str:
     return owner if owner != "jarvis" and not run_runtime else ""
 
 
+_SKILL_PROMPT_PREFIX = "It is time for the '"
+_SKILL_INSTRUCTIONS_MARKER = "' instructions:\n"
+
+
+def _routine_language_sample(bare_prompt: str) -> str:
+    """Strip the scheduled-skill English wrapper so language detection reads the skill body."""
+    if bare_prompt.startswith(_SKILL_PROMPT_PREFIX) and _SKILL_INSTRUCTIONS_MARKER in bare_prompt:
+        body = bare_prompt.split(_SKILL_INSTRUCTIONS_MARKER, 1)[1].strip()
+        if body:
+            return body
+    return bare_prompt
+
+
+def _resolve_routine_output_language(cfg: Any, bare_prompt: str, title: str = "") -> str:
+    """Resolve the routine's reply language before English boilerplate is prepended.
+
+    Under ``reply_language="auto"``, returns a non-English language detected
+    from the bare routine prompt (or scheduled skill body) so the English
+    routine framing does not flip German/Portuguese/French/etc. routines to
+    English. Explicit ``brain.reply_language`` pins are returned directly.
+    """
+    from dodaios.core.turn_language import (
+        normalize_any_language_tag,
+        resolve_conversation_language,
+    )
+    from dodaios.i18n.locales import LANGUAGE_NAMES
+
+    raw_pin = str(
+        getattr(getattr(cfg, "brain", None), "reply_language", "auto") or "auto"
+    ).strip().lower()
+    explicit_pin = (
+        raw_pin not in ("", "auto", "unknown")
+        and normalize_any_language_tag(raw_pin) in LANGUAGE_NAMES
+    )
+    sample = _routine_language_sample(bare_prompt)
+    resolved = resolve_conversation_language(raw_pin, "", sample)
+    if resolved == "unknown" and title:
+        resolved = resolve_conversation_language(raw_pin, "", title)
+    if resolved == "unknown":
+        return ""
+    if explicit_pin or resolved != "en":
+        return resolved
+    return ""
+
+
+def _routine_send_kwargs(output_language: str) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {"direct_user": False, "routine_run": True}
+    if output_language:
+        kwargs["output_language"] = output_language
+    return kwargs
+
+
 async def _routine_title(task_store: Any, task_id: str) -> str:
     """The routine's name without its ``[agent:<name>]`` prefix, or ""."""
     if task_store is None:
         return ""
     try:
         row = await task_store.get(task_id)
-    except Exception:  # noqa: BLE001 — the run goes on without a name
+    except Exception:  # broad-except: the run goes on without a name
+        log.warning("routine: could not read title for %s", task_id, exc_info=True)
         return ""
     raw = str((row or {}).get("title") or "").strip()
     if raw.startswith("[agent:") and "]" in raw:
@@ -413,6 +473,7 @@ async def run_owned_routine(
     # as a message of its own when it finishes (``_report_result``).
     title = next((line.strip() for line in task.splitlines() if line.strip()), task_id)
     routine_title = await _routine_title(task_store, task_id)
+    output_language = _resolve_routine_output_language(cfg, task, routine_title)
     from dodaios.agent_chat.proactive_checks import quiet_routine, run_context
 
     # A quiet lead routine (the "needs you" check, a check-in, a living page's
@@ -456,7 +517,7 @@ async def run_owned_routine(
         origin = "trigger" if "lead-trigger" in tags else "routine"
         with autonomy_origin(origin, task_id=task_id, agent_id=agent.agent_id):
             turn_id = await service.send(
-                session.session_id, task, direct_user=False, routine_run=True
+                session.session_id, task, **_routine_send_kwargs(output_language)
             )
         while True:
             if cancel_token is not None and cancel_token.is_cancelled():

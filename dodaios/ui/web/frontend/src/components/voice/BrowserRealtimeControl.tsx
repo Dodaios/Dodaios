@@ -352,13 +352,12 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
           if (status === "audio_ready") {
             connected = true;
             initialNativeStartPending.current = false;
-            setState("connected");
             const provider =
               typeof payload.provider === "string" ? payload.provider : "";
-            if (provider) setEffectiveProvider(provider);
+            setEffectiveProvider(provider);
             setState("connected");
             setNotice("");
-            setVoice("listening");
+            setVoice("listening", { provider, model: typeof payload.model === "string" ? payload.model : "" });
           } else if (status === "provider_fallback") {
             // The call just moved to a DIFFERENT provider family — which can
             // mean different billing. Saying nothing here is an AP-22
@@ -636,7 +635,7 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
   }, [state, callSurface]);
 
   useEffect(() => {
-    if (!callSurface) void stop();
+    if (!callSurface && clientRef.current) void stop();
   }, [stop, callSurface]);
 
   // This document owns the call: an automatic reload (a rebuilt bundle) would
@@ -659,7 +658,10 @@ export function BrowserRealtimeControl({ controlOnly = false }: { controlOnly?: 
       clientRef.current = null;
       setBrowserVoiceInputOwnership(false);
       setBrowserVoiceOutputOwnership(false);
-      if (client) void client.disconnect();
+      if (client) {
+        useEventStore.getState().setVoice("idle");
+        void client.disconnect();
+      }
     },
     [],
   );

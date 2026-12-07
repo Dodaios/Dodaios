@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 # that depends on this one at the same version and re-declares its extras and
 # [project.scripts] (scripts/ci/build_distributions.py).
 name = "dodaios"
-version = "5.7.0"
+version = "6.1.0"
 description = "All your coding agents in one chat. Open source, installed on your own machine."
 requires-python = ">=3.11,<3.15"
 readme = "README.md"
@@ -186,8 +186,12 @@ dependencies = [
     # Dependabot alerts) affects every release through 12.3.0 and is fixed in
     # 13.0.0. Never resolve lower (Dependabot Pillow alerts).
     "pillow>=13.0.0",
-    "opentelemetry-api>=1.45.1",  # security floor (OSV alert)
-    "opentelemetry-sdk>=1.28",
+    # Ceiling <1.46: opentelemetry-api 1.46.0 made every get_logger() parameter
+    # after `name` keyword-only, breaking fastapi 0.165.1's native ASGI
+    # telemetry middleware (_logs.get_logger("fastapi", __version__, provider,
+    # schema_url=...)) on every HTTP request. Lift once FastAPI adapts.
+    "opentelemetry-api>=1.45.1,<1.46",  # security floor (OSV alert)
+    "opentelemetry-sdk>=1.28,<1.46",
     "prometheus-client>=0.21",
     "httpx>=0.27",
     # 9.14.4 newly requires Brotli, which has no Windows ARM64 wheel. 9.14.3
@@ -223,7 +227,7 @@ dependencies = [
     # speed extra is optional and pulled source-only httptools on Windows ARM64.
     "uvicorn>=0.32",
     "websockets>=13",
-    "filelock>=4.2.1",  # security floor: advisories fixed in 4.2.1
+    "filelock>=4.3.0",  # security floor: advisories fixed in 4.3.0
     "jsonschema>=4.23",
     "packaging>=24.0",
     # Skill-System + MCP (Phase 1c). The loaders already parse frontmatter via

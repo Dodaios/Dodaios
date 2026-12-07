@@ -60,8 +60,8 @@ describe("folio strings", () => {
       }
     });
 
-    it(`${lang}: the main dictionary names the section "Folio"`, () => {
-      expect((main.nav as Tree).folio).toBe("Folio");
+    it(`${lang}: the main dictionary names the section consistently`, () => {
+      expect((main.nav as Tree).folio).toBe((chunk.folio as Tree).title);
     });
   }
 
@@ -86,7 +86,7 @@ describe("folio strings", () => {
     // `{name}` is filled by the resolver; every other placeholder by the page (`fill`).
     const known = new Set([
       "name", "detail", "when", "what", "seat", "n", "total", "project", "commits", "threads", "days", "repo", "now",
-      "merged", "settled", "clean", "number", "checks", "level", "provider", "trigger", "passes", "fails", "origin", "lessons", "open", "done",
+      "merged", "settled", "clean", "number", "checks", "level", "provider", "trigger", "passes", "fails", "origin", "lessons", "open", "done", "agent",
       // Goals and the record: every number is a count that the page fills in.
       "next", "target", "span", "source", "value", "counted", "recent", "before", "of", "needed", "since", "until",
       "declined", "discarded",

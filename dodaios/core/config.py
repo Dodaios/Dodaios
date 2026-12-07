@@ -30,6 +30,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from .ack_brain_config import AckBrainConfig
 from .branding import KEYRING_SERVICE_NAME, LEGACY_KEYRING_SERVICE_NAMES
 from .env_prefix import accepted_names
+from .google_auth_config import GoogleAuthConfig
 from .identity_boot import resolve_config_file
 from .instance import current_instance, data_dir_source, resolve_data_dir
 from .live_config import LiveConfig
@@ -2088,7 +2089,6 @@ class VoiceConfig(BaseModel):
     pipeline``). ``extra="allow"`` is mandatory — a self-mod or drift-guard
     write of an unknown future key must NOT block boot (AP-16).
     """
-
     model_config = ConfigDict(extra="allow")
 
     # Realtime tool exposure (ADR-0035, 2026-08-19). "hybrid" (default): the
@@ -2130,7 +2130,6 @@ class SpeechConfig(BaseModel):
     TOML path: [speech]
     Attribute path: JarvisConfig.speech
     """
-
     model_config = ConfigDict(extra="allow")
 
     # Voice-call silence window: how long a call waits in silence before
@@ -2608,7 +2607,6 @@ class MissionsConfig(BaseModel):
     """``[missions]``: ``paid_api_fallback`` (OFF) lets a mission use the user's API key within the
     ``missions/capacity.py`` caps. Settings-only, never an agent (``self_mod/forbidden.py``).
     """
-
     model_config = ConfigDict(extra="allow")
 
     paid_api_fallback: bool = False
@@ -2620,7 +2618,6 @@ class GlmCodingPlanConfig(BaseModel):
     ``base_url`` differs for mainland-China accounts; empty model ids send no override.
     The API key is NOT here: credential store ``zai_api_key`` (AP-12).
     """
-
     model_config = ConfigDict(extra="allow")
 
     base_url: str = Field(
@@ -2746,26 +2743,6 @@ class AgenticIdeConfig(BaseModel):
         if not text or not text[0].isalpha():
             return "auto"
         return text if text.replace("-", "").replace("_", "").isalnum() else "auto"
-
-
-class GoogleAuthConfig(BaseModel):
-    """Google credential routing: AI Studio vs Vertex express mode (``core.google_genai``).
-
-    Newer AI Studio keys also start with ``AQ.``, so ``auto`` probes an ambiguous key once per
-    process; ``always``/``never`` force the route. The ``vertex_*`` fields are the FULL Vertex
-    path (a Cloud project, ADC); it excludes express mode (``genai.Client`` refuses ``api_key``
-    with ``project``), so a ``vertex_project`` selects it and empty keeps the express key.
-    """
-
-    model_config = ConfigDict(extra="allow")
-
-    vertex_mode: Literal["auto", "always", "never"] = "auto"
-    vertex_project: str | None = None
-    vertex_location: str = "global"
-    #: Region for the Live socket (``global`` opens none). Empty = ``vertex_location`` if a region.
-    vertex_realtime_location: str | None = None
-    #: Service-account JSON (exported as ``GOOGLE_APPLICATION_CREDENTIALS``); None = ambient ADC.
-    service_account_path: str | None = None
 
 
 #: Voices the local voice engine can load today (ADR-0037). Pocket TTS is the
@@ -4338,7 +4315,7 @@ def set_secret(key: str, value: str) -> bool:
         # raises even though _ensure_keyring_backend saw a viable backend. Degrade
         # to the 0600 file store and retry once, so in-app key save never 500s and
         # the credential actually persists (recoverable in-app, AGENTS.md).
-        if _install_file_cred_backend(f"keyring write failed: {exc!r}"):
+        if _install_file_cred_backend(f"keyring write failed: {type(exc).__name__}"):
             try:
                 import keyring
 

@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "Ideas & Implementation",
     "subtitle": "What {name} proposes and builds in your coding projects. You decide here what may run and what is merged.",
-    "loading": "Loading Folio",
+    "loading": "Loading Ideas & Implementation",
     "error": {
-      "unavailable": "Folio is not running in this app yet. Restart the app. If this message stays, the app log says why.",
-      "load": "Folio could not be loaded ({detail}). Check that the app is running, then try again.",
+      "unavailable": "Ideas & Implementation is not running in this app yet. Restart the app. If this message stays, the app log says why.",
+      "load": "Ideas & Implementation could not be loaded ({detail}). Check that the app is running, then try again.",
       "retry": "Try again"
     },
     "status": {
@@ -262,6 +262,41 @@
       "more": "Show {n} older entries",
       "declined": "The agent changed nothing and said why:"
     },
+    "visual": {
+      "agent": "The coding agent that built it",
+      "kind": "Kind of work",
+      "effort": "Effort",
+      "level": "Risk",
+      "level_ok": "Within the project's level {now}",
+      "level_above": "Above the project's level {now}: it always asks you first",
+      "source": "Idea from",
+      "experiment": "The experiment",
+      "holds": "If it holds",
+      "holds_text": "Then it is worth building a fix, and the next proposal says which.",
+      "refuted": "If it does not hold",
+      "refuted_text": "Then nothing is changed; what was learned is kept as a lesson.",
+      "path": "What happens when you build it",
+      "step_copy": "A clean copy of the project is set up",
+      "step_code": "{agent} writes the change",
+      "step_code_any": "A coding agent writes the change",
+      "step_check": "Tests and checks run",
+      "step_critic": "A critic reads the change against the order",
+      "step_pr": "A pull request waits for you",
+      "step_branch": "A local branch waits for you",
+      "step_main": "It is merged into main by itself",
+      "path_waits": "Nothing reaches main before you have approved it.",
+      "path_main": "In this mode finished work goes into main by itself. You can follow it in the history.",
+      "watching": "Watching your projects",
+      "paused": "Paused",
+      "open_pr": "Open on GitHub",
+      "status_title": "What Ideas & Implementation did last",
+      "pr": {
+        "draft": "draft",
+        "open": "open",
+        "merged": "merged",
+        "closed": "closed"
+      }
+    },
     "inbox": {
       "label": "Work in {project}",
       "needs": "Needs you",
@@ -366,6 +401,23 @@
         "merged": "merged: {n}"
       },
       "rest": "Resting since {since}: its last {n} proposals were declined or discarded (declined: {declined}, discarded: {discarded}). Until {until} {name} starts none of its proposals by itself. You can still approve them."
+    },
+    "research": {
+      "scope": "Scoping the question",
+      "title": "Investigations",
+      "inspect": "Checking the project",
+      "sources": "Reading sources",
+      "compare": "Comparing approaches",
+      "verify": "Checking the evidence",
+      "ready": "Ready for a build slot",
+      "building": "Following the build",
+      "closed": "Investigation closed",
+      "measured": "Impact measured",
+      "unknown": "Evidence inconclusive",
+      "references": "Evidence",
+      "unread": "Sources that could not be read",
+      "capacity": "Research is waiting for free capacity.",
+      "retry": "Research will retry when capacity returns."
     }
   }
 }

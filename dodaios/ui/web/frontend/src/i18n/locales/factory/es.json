@@ -96,6 +96,10 @@
     },
     "hud": {
       "title": "Fábrica",
+      "beta_badge": "BETA",
+      "beta_title": "BETA · En construcción",
+      "beta_body": "Esta fábrica 3D está en plena construcción y aún no funciona del todo. Los controles, la física y el apartado visual siguen en desarrollo.",
+      "beta_dismiss": "Entendido",
       "exit": "Salir",
       "handheld": "Terminal de mano",
       "fixture": "Pedidos de muestra",
@@ -109,8 +113,8 @@
         "bench": "Sala del banco"
       },
       "hint_aboard": "Vas en el tranvía de la fábrica · W A S D o E: bajar en la próxima parada · arrastra para mirar · Tab para el dispositivo",
-      "hint": "Haz clic para mirar alrededor · W A S D para caminar · Mayús para correr · V para cambiar la vista · Tab para el terminal de mano",
-      "hint_looking": "W A S D para caminar · Mayús para correr · V para cambiar la vista · Tab para el terminal de mano · Esc libera el puntero",
+      "hint": "Haz clic para mirar alrededor · W A S D para caminar · Espacio para saltar · Mayús para correr · V para cambiar la vista · Tab para el terminal de mano",
+      "hint_looking": "W A S D para caminar · Espacio para saltar · Mayús para correr · V para cambiar la vista · Tab para el terminal de mano · Esc libera el puntero",
       "view_first": "Primera persona",
       "view_third": "Tercera persona"
     },

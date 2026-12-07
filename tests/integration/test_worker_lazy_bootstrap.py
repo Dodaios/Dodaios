@@ -83,7 +83,7 @@ async def test_execute_returns_honest_failure_when_manager_none() -> None:
     )
     assert result.success is False
     assert result.error is not None
-    assert "Der Hintergrund-Worker ist noch nicht bereit" in result.error  # i18n-allow (matches production error text)
+    assert "not ready yet" in result.error.lower()
 
 
 @pytest.mark.asyncio

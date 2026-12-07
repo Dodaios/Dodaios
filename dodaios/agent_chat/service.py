@@ -639,7 +639,10 @@ def _current_task() -> asyncio.Task[Any] | None:
 
 
 class _Running:
-    __slots__ = ("asks", "task", "cancel", "turn_id", "setup_task", "ready", "detached", "finished")
+    __slots__ = (
+        "asks", "task", "cancel", "turn_id", "setup_task", "ready", "detached", "finished",
+        "has_output",
+    )
 
     def __init__(self, turn_id: str, cancel: asyncio.Event) -> None:
         self.turn_id = turn_id
@@ -654,6 +657,15 @@ class _Running:
         self.detached = False
         #: The turn's ``turn_finished`` is published; only its cleanup runs.
         self.finished = False
+        self.has_output = False
+
+    def is_output(self, event: dict[str, Any]) -> bool:
+        """Runner activity on this turn, including output that only streams live."""
+        return event["payload"].get("turn_id") == self.turn_id and event["kind"] in {
+            "text_delta", "assistant_text", "reasoning_started", "reasoning_delta", "reasoning",
+            "tool_call", "tool_result", "subagent_started", "approval_required",
+            "question_required",
+        }
 
 
 class AgentChatService(

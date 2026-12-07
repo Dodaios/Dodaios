@@ -1,0 +1,107 @@
+"use strict";
+
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
+
+// Announce the native desktop shell synchronously before page scripts mount.
+contextBridge.exposeInMainWorld("__JARVIS_EMBEDDED_DESKTOP", true);
+contextBridge.exposeInMainWorld("__DODAIOS_SHELL", "electron");
+contextBridge.exposeInMainWorld("__DODAIOS_NATIVE_TEXT_MENU", true);
+
+function markElectronShell() {
+  if (document.documentElement) {
+    document.documentElement.dataset.dodaiosShell = "electron";
+  }
+}
+if (document.documentElement) {
+  markElectronShell();
+} else {
+  window.addEventListener("DOMContentLoaded", markElectronShell, { once: true });
+}
+
+// Native drag-and-drop path resolution: resolve OS file paths via Electron's
+// sandbox-safe webUtils.getPathForFile and dispatch the exact `jarvis-native-drop`
+// CustomEvent that Dodaios's frontend (`src/lib/nativeDrop.ts`) listens for.
+window.addEventListener(
+  "drop",
+  (event) => {
+    const files = event.dataTransfer && event.dataTransfer.files;
+    if (!files || files.length === 0) return;
+    const paths = [];
+    const names = [];
+    for (const file of Array.from(files)) {
+      try {
+        const resolved = webUtils.getPathForFile(file);
+        if (resolved) {
+          paths.push(resolved);
+          names.push(file.name || "");
+        }
+      } catch {
+        // Non-file drop payload; ignore gracefully.
+      }
+    }
+    if (paths.length > 0) {
+      queueMicrotask(() => {
+        window.dispatchEvent(
+          new CustomEvent("jarvis-native-drop", { detail: { paths, names } }),
+        );
+      });
+    }
+  },
+  true,
+);
+
+contextBridge.exposeInMainWorld("dodaiosDesktop", {
+  shell: "electron",
+  startFileDrag: (filePath) => {
+    if (typeof filePath !== "string" || !filePath) return false;
+    ipcRenderer.send("dodaios:desktop:start-drag", filePath);
+    return true;
+  },
+  windowCommand: (action, view = null) =>
+    ipcRenderer.invoke("dodaios:desktop:window-command", { action, view }),
+  setZoom: (factor, view = null) =>
+    ipcRenderer.invoke("dodaios:desktop:set-zoom", { factor, view }),
+  openExternal: (url) =>
+    ipcRenderer.invoke("dodaios:desktop:open-external", { url }),
+});
+
+contextBridge.exposeInMainWorld("dodaiosBrowser", {
+  ensureSurface: (surfaceId, options = {}) =>
+    ipcRenderer.invoke("dodaios:browser:ensure", { surfaceId, ...options }),
+  setBounds: (surfaceId, bounds, options = {}) =>
+    ipcRenderer.invoke("dodaios:browser:set-bounds", { surfaceId, bounds, ...options }),
+  setVisible: (surfaceId, visible) =>
+    ipcRenderer.invoke("dodaios:browser:set-visible", { surfaceId, visible }),
+  setOccluded: (surfaceId, occluded) =>
+    ipcRenderer.invoke("dodaios:browser:set-occluded", { surfaceId, occluded }),
+  navigate: (surfaceId, url) =>
+    ipcRenderer.invoke("dodaios:browser:navigate", { surfaceId, url }),
+  newTab: (surfaceId, url = "") =>
+    ipcRenderer.invoke("dodaios:browser:new-tab", { surfaceId, url }),
+  switchTab: (surfaceId, tabId) =>
+    ipcRenderer.invoke("dodaios:browser:switch-tab", { surfaceId, tabId }),
+  closeTab: (surfaceId, tabId) =>
+    ipcRenderer.invoke("dodaios:browser:close-tab", { surfaceId, tabId }),
+  action: (surfaceId, op, args = {}) =>
+    ipcRenderer.invoke("dodaios:browser:action", { surfaceId, op, args }),
+  captureSnapshot: (surfaceId) =>
+    ipcRenderer.invoke("dodaios:browser:capture-snapshot", { surfaceId }),
+  getState: (surfaceId) =>
+    ipcRenderer.invoke("dodaios:browser:get-state", { surfaceId }),
+  getCdpTarget: (surfaceId) =>
+    ipcRenderer.invoke("dodaios:browser:get-cdp-target", { surfaceId }),
+  destroySurface: (surfaceId) =>
+    ipcRenderer.invoke("dodaios:browser:destroy", { surfaceId }),
+  onState: (listener) => {
+    if (typeof listener !== "function") return () => {};
+    const wrapped = (_event, state) => listener(state);
+    ipcRenderer.on("dodaios:browser:state", wrapped);
+    return () => ipcRenderer.removeListener("dodaios:browser:state", wrapped);
+  },
+  onShortcut: (listener) => {
+    if (typeof listener !== "function") return () => {};
+    const wrapped = (_event, payload) => listener(payload);
+    ipcRenderer.on("dodaios:browser:shortcut", wrapped);
+    return () => ipcRenderer.removeListener("dodaios:browser:shortcut", wrapped);
+  },
+});

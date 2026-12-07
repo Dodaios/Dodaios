@@ -28,10 +28,11 @@ import importlib
 import logging
 import random
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Final
+from uuid import uuid4
 
 from dodaios.core.delegated_work import DelegatedWork, collect_delegated_work
 from dodaios.core.protocols import current_chat_turn
@@ -180,6 +181,81 @@ class ParkedWorkBoard:
         log.info(
             "agent chat %s: turn %s handed its seat over; %d delegate(s) continue",
             session_id, handle.turn_id, len(parked.names()),
+        )
+        return parked
+
+    def _attach_late_voice_work(
+        self,
+        session_id: str,
+        call_prefix: str,
+        label: str,
+        fresh: list[DelegatedWork],
+    ) -> ParkedWork | None:
+        for item in self._parked.get(session_id, ()):
+            if (
+                not item.reported
+                and item.turn_id.startswith(call_prefix)
+                and (not label or item.request == label)
+            ):
+                for work in fresh:
+                    item.gate.add(work)
+                log.info(
+                    "agent chat %s: attached %d late voice delegate(s) to %s",
+                    session_id, len(fresh), item.turn_id,
+                )
+                return item
+        return None
+
+    def carry_voice_work(
+        self,
+        session_id: str,
+        call_id: str,
+        works: Sequence[DelegatedWork],
+        *,
+        request: str = "",
+        original: str = "",
+    ) -> ParkedWork | None:
+        """Adopt delegated work spawned during a voice call so the chat follows up on it."""
+        session = self._service.store.get_session(session_id)
+        if session is None or not self.parks(session):
+            return None
+        existing_keys = {key for item in self._parked.get(session_id, ()) for key in item.gate.work}
+        fresh = [work for work in works if work.key and work.key not in existing_keys]
+        if not fresh:
+            return None
+
+        label = _short(request) or ", ".join(work.name for work in fresh if work.name)
+        call_prefix = f"voice:{call_id[:16]}:" if call_id else "voice:"
+        existing = self._attach_late_voice_work(session_id, call_prefix, label, fresh)
+        if existing is not None:
+            return existing
+
+        prompt_request = (
+            original.strip()
+            or request.strip()
+            or f"Task started during voice call ({label or 'background work'})"
+        )
+        turn_id = f"{call_prefix}{uuid4().hex[:8]}"
+        gate = DelegationWait(_stub(turn_id, session_id))
+        gate.detached = True
+        gate.original = prompt_request
+        for work in fresh:
+            gate.add(work)
+        parked = ParkedWork(
+            turn_id=turn_id,
+            request=label or "Voice call task",
+            original=prompt_request,
+            gate=gate,
+        )
+        self._parked.setdefault(session_id, []).append(parked)
+        gate.on_change = lambda: self._save_parked(session_id, parked)
+        self._save_parked(session_id, parked)
+        parked.task = asyncio.create_task(
+            self._carry(session_id, parked), name=f"voice-parked-{turn_id[:12]}"
+        )
+        log.info(
+            "agent chat %s: adopted %d delegate(s) from voice call %s (%s)",
+            session_id, len(fresh), call_id, ", ".join(parked.names()),
         )
         return parked
 

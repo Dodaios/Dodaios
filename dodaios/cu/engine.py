@@ -216,18 +216,12 @@ _JUDGE_SYSTEM = (
     "* When done:false, state briefly in proof what is still missing."
 )
 
-_LANGUAGE_NAMES = {
-    "de": "German",
-    "en": "English",
-    "es": "Spanish",
-    "pt": "European Portuguese",
-}
-
-
 def _proof_language_directive(output_language: str | None) -> str:
     """Judge directive: write ``proof`` in the user's turn language."""
-    lang = (output_language or "").strip().lower()
-    name = _LANGUAGE_NAMES.get(lang)
+    from dodaios.i18n.locales import LANGUAGE_NAMES
+
+    lang = (output_language or "").strip().lower().replace("_", "-").split("-", 1)[0]
+    name = LANGUAGE_NAMES.get(lang)
     if not name:
         return ""
     return (

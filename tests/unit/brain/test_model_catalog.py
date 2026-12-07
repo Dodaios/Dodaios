@@ -830,8 +830,7 @@ class TestRealtimeCatalog:
 
         ids = [m.id for m in REALTIME_MODELS["gemini-live"]]
         # Matches _MODEL in dodaios/plugins/realtime/gemini_live.py.
-        assert ids[0] == "gemini-3.1-flash-live-preview"
-        assert len(ids) == len(set(ids))
+        assert ids == ["gemini-4-live", "gemini-3.8-live"]
 
     def test_vertex_live_models_lead_with_the_hardcoded_default(self) -> None:
         from dodaios.brain.model_catalog import REALTIME_MODELS

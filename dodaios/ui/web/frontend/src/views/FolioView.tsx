@@ -22,7 +22,6 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Pause, Play } from "lucide-react";
 import { fill, useLocaleChunk, useT } from "@/i18n";
 import { FolioIcon } from "@/components/icons/sectionIcons";
-import { PageHeader } from "@/components/layout/PageHeader";
 import { useRunLocale } from "@/components/runs/format";
 import { Button } from "@/components/ui/button";
 import { useFolio, useFolioActions, type FolioActions } from "@/hooks/useFolio";
@@ -30,9 +29,10 @@ import { FolioApiError, folioApi, type FolioOverview, type FolioProject } from "
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { InboxList, type Learned } from "./folio/Inbox";
+import { ResearchDetail } from "./folio/Research";
 import { GoalsDetail, KnowledgeDetail } from "./folio/Learning";
 import { ProjectChoice, ReadingProjects } from "./folio/ProjectChoice";
-import { ProjectHead } from "./folio/ProjectHead";
+import { Blocked, ProjectHead } from "./folio/ProjectHead";
 import { OwnIdea, ProposalDetail } from "./folio/Proposals";
 import { LearnedDetail, PastDetail } from "./folio/Records";
 import { ReviewDetail, WorkDetail } from "./folio/Runs";
@@ -100,53 +100,63 @@ function Masthead({
   const locale = useRunLocale();
   const pauseError = actions.error("pause");
   const { status } = data;
+  // What Folio did last, in full: the tooltip of the status, and read out to screen readers.
+  const detail = [
+    data.paused
+      ? t("folio.pause.banner")
+      : status.at_ms
+        ? fill(t("folio.status.last"), { when: relativeTime(status.at_ms, locale) })
+        : t("folio.status.never"),
+    status.note,
+    status.running && fill(t("folio.status.running"), { what: status.running }),
+    status.seat && fill(t("folio.status.seat"), { seat: status.seat }),
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <div className="flex flex-col gap-2 pb-4">
-      <PageHeader
-        className="pb-0"
-        icon={<FolioIcon />}
-        title={t("folio.title")}
-        description={t("folio.subtitle")}
-        actions={
-          bare ? undefined : (
-            <>
-              <Button type="button" variant="ghost" data-testid="folio-projects-open" onClick={onProjects}>
-                {t("folio.projects.open")}
-              </Button>
-              <Button
-                type="button"
-                variant={data.paused ? "default" : "outline"}
-                disabled={actions.busy("pause")}
-                aria-pressed={data.paused}
-                data-testid={data.paused ? "folio-resume" : "folio-pause"}
-                onClick={() => void actions.run("pause", () => folioApi.pause(!data.paused))}
-              >
-                {data.paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
-                {t(data.paused ? "folio.pause.resume" : "folio.pause.stop")}
-              </Button>
-            </>
-          )
-        }
-      />
-      {!bare && pauseError && <ErrorLine className="text-right">{pauseError}</ErrorLine>}
-      {!bare && (
-        <p className="flex items-start gap-2 text-body text-muted-foreground" data-testid="folio-status" data-paused={data.paused ? "true" : "false"}>
-          <span aria-hidden="true" className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", data.paused ? "bg-warning" : "bg-success")} />
-          <span>
-            {data.paused ? (
-              <span className="font-medium text-foreground">{t("folio.pause.banner")}</span>
-            ) : status.at_ms ? (
-              fill(t("folio.status.last"), { when: relativeTime(status.at_ms, locale) })
-            ) : (
-              t("folio.status.never")
+    <header className="flex flex-col gap-2 pb-5 pt-6" data-testid="section-header">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <span aria-hidden="true" className="flex h-9 w-9 items-center justify-center rounded-lg bg-secondary text-foreground [&>svg]:h-5 [&>svg]:w-5">
+          <FolioIcon />
+        </span>
+        <h1 className="text-page font-semibold text-foreground-strong">{t("folio.title")}</h1>
+        {!bare && (
+          <p
+            className={cn(
+              "inline-flex items-center gap-2 rounded-full px-3 py-1 text-body font-medium",
+              data.paused ? "bg-warning/[0.12] text-warning" : "bg-success/[0.12] text-success",
             )}
-            {status.note && <> {status.note}</>}
-            {status.running && <> {fill(t("folio.status.running"), { what: status.running })}</>}
-            {status.seat && <> {fill(t("folio.status.seat"), { seat: status.seat })}</>}
-          </span>
-        </p>
-      )}
-    </div>
+            title={detail}
+            data-testid="folio-status"
+            data-paused={data.paused ? "true" : "false"}
+          >
+            <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", data.paused ? "bg-warning" : "bg-success motion-safe:animate-pulse")} />
+            {t(data.paused ? "folio.visual.paused" : "folio.visual.watching")}
+            <span className="sr-only">{detail}</span>
+          </p>
+        )}
+        {!bare && (
+          <div className="ml-auto flex items-center gap-2">
+            <Button type="button" variant="ghost" data-testid="folio-projects-open" onClick={onProjects}>
+              {t("folio.projects.open")}
+            </Button>
+            <Button
+              type="button"
+              variant={data.paused ? "default" : "outline"}
+              disabled={actions.busy("pause")}
+              aria-pressed={data.paused}
+              data-testid={data.paused ? "folio-resume" : "folio-pause"}
+              onClick={() => void actions.run("pause", () => folioApi.pause(!data.paused))}
+            >
+              {data.paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+              {t(data.paused ? "folio.pause.resume" : "folio.pause.stop")}
+            </Button>
+          </div>
+        )}
+      </div>
+      {bare && <p className="text-reading text-muted-foreground">{t("folio.subtitle")}</p>}
+      {!bare && pauseError && <ErrorLine className="text-right">{pauseError}</ErrorLine>}
+    </header>
   );
 }
 
@@ -192,8 +202,8 @@ function Projects({
 
   return (
     <>
-      <nav aria-label={t("folio.spine.label")} className="shrink-0 px-8">
-        <div role="tablist" className="flex flex-wrap items-center gap-x-6 border-b border-border">
+      <nav aria-label={t("folio.spine.label")} className="flex shrink-0 flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-border px-8 pb-2">
+        <div role="tablist" className="-mb-2 flex flex-wrap items-center gap-x-6">
           {enabled.map((project) => {
             const waiting = waitingFor(data, project.key);
             const on = project.key === current.key;
@@ -226,7 +236,13 @@ function Projects({
             );
           })}
         </div>
+        <ProjectHead project={current} actions={actions} />
       </nav>
+      {current.blocked && (
+        <div className="shrink-0 px-8 pt-3">
+          <Blocked data-testid="folio-blocked" title={t("folio.blocked.title")} reason={current.blocked} />
+        </div>
+      )}
       <ProjectPage key={current.key} data={data} project={current} actions={actions} />
     </>
   );
@@ -281,9 +297,6 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" role="tabpanel" data-testid="folio-project" data-project={project.key}>
-      <div className="shrink-0 border-b border-border px-8">
-        <ProjectHead project={project} actions={actions} />
-      </div>
       <div
         ref={ref}
         className={cn("grid min-h-0 flex-1", narrow ? "grid-cols-1" : "grid-cols-[minmax(300px,380px)_minmax(0,1fr)]")}
@@ -291,6 +304,9 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
       >
         {showList && (
           <div className={cn("min-h-0 overflow-y-auto px-5", !narrow && "border-r border-border")}>
+            {data.research_wait && !data.paused && (
+              <p className="px-3 pt-3 text-meta text-muted-foreground">{t(`folio.research.${data.research_wait}`)}</p>
+            )}
             <InboxList
               list={list}
               project={project}
@@ -324,7 +340,7 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
                 }}
               />
             ) : current ? (
-              <Detail item={current} project={project} actions={actions} locale={locale} titles={page.titles} learned={learned} />
+              <Detail item={current} project={project} actions={actions} locale={locale} titles={page.titles} learned={learned} seat={data.status.seat} />
             ) : (
               <p className="px-8 py-6 text-reading text-muted-foreground">{t("folio.inbox.select")}</p>
             )}
@@ -342,6 +358,7 @@ function Detail({
   locale,
   titles,
   learned,
+  seat,
 }: {
   item: InboxItem;
   project: FolioProject;
@@ -349,14 +366,18 @@ function Detail({
   locale: string;
   titles: ReadonlyMap<string, string>;
   learned: Learned;
+  /** The coding agent Folio would start now, as the status names it. */
+  seat: string;
 }) {
   switch (item.type) {
+    case "research":
+      return <ResearchDetail item={item.investigation} repo={project.repo} />;
     case "review":
       return <ReviewDetail key={item.key} run={item.run} title={titles.get(item.run.proposal) ?? ""} actions={actions} locale={locale} />;
     case "work":
       return <WorkDetail key={item.key} run={item.run} title={titles.get(item.run.proposal) ?? ""} actions={actions} locale={locale} />;
     case "proposal":
-      return <ProposalDetail key={item.key} proposal={item.proposal} project={project} actions={actions} locale={locale} />;
+      return <ProposalDetail key={item.key} proposal={item.proposal} project={project} actions={actions} locale={locale} agent={seat} />;
     case "past":
       return <PastDetail key={item.key} run={item.run} proposal={item.proposal} titles={titles} locale={locale} />;
     case "goals":

@@ -388,6 +388,8 @@ def launcher_script(
     if pid_file:
         lines.append(pid_record(host, pid_file).rstrip("\n"))
     for key, value in (env or {}).items():
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            raise ValueError(f"Invalid environment variable name: {key!r}")
         lines.append(f"export {key}={shlex.quote(value)}")
     if host.windows:
         lines.append(_NO_PATH_CONVERSION)
@@ -472,8 +474,18 @@ async def upload_text(
     try:
         async with session.conn.start_sftp_client() as sftp:
             if folder:
-                await sftp.makedirs(folder, exist_ok=True)
-            async with sftp.open(remote, "wb") as handle:
+                dir_attrs = (
+                    asyncssh.SFTPAttrs(permissions=0o700) if private and not host.windows else None
+                )
+                if dir_attrs is not None:
+                    await sftp.makedirs(folder, attrs=dir_attrs, exist_ok=True)
+                else:
+                    await sftp.makedirs(folder, exist_ok=True)
+            file_attrs = (
+                asyncssh.SFTPAttrs(permissions=0o600) if private and not host.windows else None
+            )
+            open_kwargs: dict[str, object] = {"attrs": file_attrs} if file_attrs is not None else {}
+            async with sftp.open(remote, "wb", **open_kwargs) as handle:
                 await handle.write(text.encode("utf-8"))
             if private and not host.windows:
                 await sftp.chmod(remote, 0o600)

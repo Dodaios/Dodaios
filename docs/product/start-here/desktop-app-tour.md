@@ -30,7 +30,12 @@ and the row says so while voice starts, fails, or is in use. Text can work
 while voice warms. The magnifier at the top right searches your coding chats.
 Select the title beside it for **New team thread**, **Dodaios Live**, and
 **Connect project**. The house on the icon rail brings you back to your chats
-from any page.
+from any page, and shows the chat list again if you had hidden it.
+
+Above the conversation with your assistant, its pet and name stand at the top
+centre. Select them, or the panel button at the right end of the top bar, to
+open the assistant's panel on the right, with the tabs **Activity** and
+**Library**. The panel starts closed.
 
 Below the assistant the sidebar lists your coding chats: **Pinned** while you
 have pinned one, **Projects** with their chats, and the **Terminals** group. Select the assistant to
@@ -50,6 +55,13 @@ Drag the sidebar divider to resize the list. Dragged shut, or hidden with the
 button at the left of the top bar, only the icon rail remains: hover for
 labels, and press the same button to bring the list back.
 
+Some pages take the whole window, so the sidebar is not there: Agents, Docs,
+Memory, Factory, the Plugins, MCPs and Skills pages, and Settings. On those
+pages the button at the left of the top bar is **Home** and brings you back to
+your chats with the list showing. The arrows beside it are **Go back** and
+**Go forward**. One **Go back** leaves Settings, whichever Settings pages you
+opened.
+
 The top bar provides **Restart** and, when available, an update action. Restart
 needs confirmation and warns about active missions. Unlike navigation, it can
 interrupt voice or terminal panes while they reconnect or resume.
@@ -58,7 +70,9 @@ interrupt voice or terminal panes while they reconnect or resume.
 
 | Cue | Meaning | Where it leads |
 |---|---|---|
-| Spinner beside the assistant name | App or voice is warming | Use text, or wait for **Ready** before speaking |
+| Small spinner on the assistant's face | App or voice is warming | Use text, or wait until the spinner is gone before speaking |
+| Spinner at the end of the assistant's row | The assistant is working on a reply | Wait, or open the conversation to follow it |
+| Dot at the end of the assistant's row | Something arrived in the conversation while you were on another page | Select the row to read it |
 | Red dot on **API Keys** | A configured provider is failing | Open its tab, then test or replace it |
 | Amber dot on **Skills, Plugins & MCPs** | A plugin needs reconnection | Open its **Plugins** tab and notice |
 | Amber dot inside an API Keys tab | The selected capability still needs setup | Connect one suitable provider for that category |

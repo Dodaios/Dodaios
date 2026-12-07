@@ -17,6 +17,7 @@ _PROBE_INPUTS = {
         "bestätigt, dass der Sprachtest funktioniert."  # i18n-allow
     ),
     "es": "Responde con una frase corta que confirme que la prueba de voz funciona.",
+    "pt": "Responde com uma frase curta a confirmar que o teste de voz funciona.",  # i18n-allow
 }
 
 _PROBE_INSTRUCTIONS = {
@@ -26,6 +27,10 @@ _PROBE_INSTRUCTIONS = {
         "keinen Code und keine Listen."  # i18n-allow
     ),
     "es": "Responde brevemente en español. No uses herramientas, código ni listas.",
+    "pt": (  # i18n-allow: runtime voice probe
+        "Responde brevemente em português europeu. Não uses ferramentas, "  # i18n-allow
+        "código nem listas."  # i18n-allow
+    ),
 }
 
 
@@ -42,7 +47,8 @@ async def probe_voice_roundtrip(
     protocol/model switch that yields text but no audible response cannot be
     persisted as successful.
     """
-    expected = language if language in _PROBE_INPUTS else "en"
+    norm = str(language or "").strip().lower().replace("_", "-").split("-", 1)[0]
+    expected = norm if norm in _PROBE_INPUTS else "en"
 
     # Import through the plugin loader boundary rather than creating another
     # websocket implementation whose event semantics could drift.

@@ -27,7 +27,7 @@ from dodaios.agentic_ide.github_checks import checks as aggregate
 from dodaios.agentic_ide.github_link import GitHubError
 
 _PULL_FIELDS: Final[str] = """
-      id number url state isDraft headRefOid
+      id number url state isDraft headRefOid mergeCommit { oid }
       autoMergeRequest { enabledAt }
       commits(last: 1) { nodes { commit { oid statusCheckRollup {
         state contexts(first: 100) {
@@ -124,6 +124,8 @@ class Pull:
     passed: int = 0
     total: int = 0
 
+    merge_oid: str = ""
+
     @property
     def passing(self) -> bool:
         return self.checks == "passing"
@@ -205,6 +207,7 @@ def _pull(node: dict[str, Any]) -> Pull:
         draft=bool(node.get("isDraft")),
         auto_merge=bool(node.get("autoMergeRequest")),
         head_oid=_text(node, "headRefOid"),
+        merge_oid=_text(node.get("mergeCommit") or {}, "oid"),
         **_head_checks(node),
     )
 

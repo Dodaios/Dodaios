@@ -4,78 +4,18 @@
 import type { ProviderHealth } from "./providerHealth";
 import { createHistoryRequests } from "@/lib/historyRequests";
 import type { CuratedModel, ModelSpeed } from "@/lib/curatedModel";
-
-export type { CuratedModel, ModelSpeed };
-
-export interface PermissionModeOption {
-  id: string;
-  label: string;
-  description: string;
-}
-
-export interface AgentChatProvider {
-  id: string;
-  label: string;
-  /** Brand family for ProviderLogo. */
-  family: string;
-  /**
-   * Which runner answers on this machine: "api" / "brain", or a vendor CLI —
-   * "claude-cli" | "codex-cli" | "agy-cli" | "grok-cli" | "opencode-cli" |
-   * "kimi-cli" | "glm-cli" | "dsh-cli" | "cursor-cli" | "devin-cli"
-   * (dodaios/agent_chat/runner_cli.py).
-   */
-  runner: string;
-  models_source: "live" | "curated";
-  curated_models: CuratedModel[];
-  /** "" = the runner's own default. */
-  default_model: string;
-  keyless: boolean;
-  /** Credential presence for an API seat without an Agents status row. */
-  api_key_set?: boolean;
-  native_resume: boolean;
-  /** Ascending ladder; "" means "provider default". */
-  effort_levels: string[];
-  default_effort: string;
-  /** The ladder this provider's runner offers; a "plan" entry powers the Build | Plan switch. */
-  permission_modes: PermissionModeOption[];
-  default_permission_mode: string;
-  /** null for the API runner; else whether the vendor binary is on PATH. */
-  cli_installed: boolean | null;
-  /** Whether this CLI has a login. Absent when the app cannot tell. */
-  signed_in?: boolean;
-  /**
-   * The Agentic IDE's registry key for the CLI this row runs ("claude",
-   * "opencode", "glm", …) — "" on an API row, absent on an older backend.
-   * The mark the row wears is that entry's (`AgentMark`), so the chat's
-   * picker and the IDE's pane picker draw one CLI the same way.
-   */
-  agent?: string;
-  /** The provider id of the product this CLI was merged into; "" or absent = still current. */
-  successor?: string;
-  /**
-   * The characters that open the composer's typeahead on this seat — a
-   * subset of "/", "@", "$" decided by the runner (dodaios/agent_chat/typeahead.py).
-   * Absent on an older backend: then nothing opens.
-   */
-  typeahead?: string[];
-  /**
-   * Whether this runner writes sub-agent transcripts on disk that the thread
-   * polls via `/sessions/{id}/subagents` (Codex, Antigravity, OpenCode, Grok).
-   */
-  subagent_discovery?: boolean;
-  /**
-   * The agents' surface only (`surface=society`): whether the API Keys page
-   * has this provider on for the agents. Absent elsewhere and on an older
-   * backend: on.
-   */
-  enabled?: boolean;
-  /**
-   * The models the API Keys page hid for this provider, on every surface;
-   * every model picker leaves them out (`offeredModels`). Absent on an older
-   * backend: nothing hidden.
-   */
-  hidden_models?: string[];
-}
+import type {
+  AgentChatProvider,
+  ContextHandoverCapability,
+  PermissionModeOption,
+} from "./agentChatCatalogTypes";
+export type {
+  AgentChatProvider,
+  ContextHandoverCapability,
+  CuratedModel,
+  ModelSpeed,
+  PermissionModeOption,
+};
 
 export interface AgentChatCatalog {
   providers: AgentChatProvider[];
@@ -90,6 +30,8 @@ export interface AgentChatCatalog {
    * only, since edits sent to it would be dropped without a word.
    */
   plan_review?: boolean;
+  /** Portable context handover across coding-agent runners and models. */
+  context_handover?: boolean;
 }
 
 export interface ChatSelection {
@@ -139,17 +81,8 @@ export async function fetchVoiceChat(): Promise<VoiceChatBinding> {
 }
 
 /**
- * Where a session lives: the front page's typed chat (`jarvis` — the same
- * assistant as the microphone, on a keyboard) or a coding session listed by
- * the Agentic IDE (`agent`). Each surface asks the backend for its own list
- * and catalog, so they never mix in a sidebar. Mirrors `SURFACES` in
- * `dodaios/agent_chat/store.py` (a parity test reads this union).
- */
-/**
- * Where a person is typing. Each surface is its own session list, socket
- * and draft, and the backend keeps one turn recipe per name
- * (``dodaios/agent_chat/surface_kits.py``): the front page, the coding
- * agents, and the Local models section's setup assistant.
+ * Where a person is typing (front page, Agentic IDE, local-models, society, side).
+ * Mirrors `SURFACES` in `dodaios/agent_chat/store.py` (checked by a parity test).
  */
 export type AgentChatSurface = "jarvis" | "agent" | "local-models" | "society" | "side";
 
@@ -172,7 +105,7 @@ export interface AgentChatSession {
   surface?: AgentChatSurface;
   account_id?: string;
   /** A coding thread's placement: the computer its turns run on; empty = this one. */
-  computer_id?: string;
+  computer_id?: string; cloud_repo?: string; cloud_branch?: string;
   vendor_session: string | null;
   created_ms: number;
   updated_ms: number;
@@ -574,7 +507,7 @@ export interface CreateSessionInput {
   title?: string;
   surface?: AgentChatSurface;
   /** A coding thread's placement; empty or absent = this computer. */
-  computer_id?: string;
+  computer_id?: string; cloud_repo?: string; cloud_branch?: string;
   /** Continue an existing Claude Code / Codex session (a uuid). */
   vendor_session?: string;
 }
@@ -593,7 +526,7 @@ export async function createAgentChatSession(input: CreateSessionInput): Promise
 }
 
 export type PatchSessionInput = Partial<
-  Pick<AgentChatSession, "title" | "provider" | "model" | "effort" | "speed" | "cwd" | "permission_mode" | "build_mode" | "computer_id">
+  Pick<AgentChatSession, "title" | "provider" | "model" | "effort" | "speed" | "cwd" | "permission_mode" | "build_mode" | "computer_id" | "cloud_repo" | "cloud_branch">
 >;
 
 export async function patchAgentChatSession(

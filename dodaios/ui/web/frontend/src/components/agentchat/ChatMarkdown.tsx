@@ -1,7 +1,7 @@
 import { Children, createContext, lazy, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { translate } from "@/i18n";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { openExternalUrl } from "@/lib/openExternal";
 import { openLocalPath } from "@/lib/openLocalPath";
@@ -160,11 +160,12 @@ const MARKDOWN_COMPONENTS: Components = {
       && mediaKind(String(child.properties?.src ?? "")) === "page");
     return page ? <div {...props}>{children}</div> : <p {...props}>{children}</p>;
   },
-  img: function ChatImage({ src = "", alt = translate("chat_media.image_fallback") }) {
+  img: function ChatImage({ src = "", alt = "" }) {
+    const t = useT();
     const openBeside = useContext(ChatPathOpener);
     const local = localPathFromChatHref(src);
     if (local) return <a href={src} title={local} onClick={event => openLocal(event, src, alt || local, openBeside)}>{alt || local}</a>;
-    return <MediaPreview src={src} label={alt || translate("chat_media.image_fallback")} kind={mediaKind(src) ?? "image"} />;
+    return <MediaPreview src={src} label={alt || t("chat_media.image_fallback")} kind={mediaKind(src) ?? "image"} />;
   },
   a: function MediaLink({ href = "", children }) {
     const imageKeys = useContext(ImageKeysContext);

@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "Ideen & Umsetzung",
     "subtitle": "Was {name} in deinen Coding-Projekten vorschlägt und baut. Hier entscheidest du, was laufen darf und was zusammengeführt wird.",
-    "loading": "Folio wird geladen",
+    "loading": "Ideen & Umsetzung wird geladen",
     "error": {
-      "unavailable": "Folio läuft in dieser App noch nicht. Starte die App neu. Bleibt diese Meldung, steht der Grund im App-Protokoll.",
-      "load": "Folio konnte nicht geladen werden ({detail}). Prüfe, ob die App läuft, und versuche es dann erneut.",
+      "unavailable": "Ideen & Umsetzung läuft in dieser App noch nicht. Starte die App neu. Bleibt diese Meldung, steht der Grund im App-Protokoll.",
+      "load": "Ideen & Umsetzung konnte nicht geladen werden ({detail}). Prüfe, ob die App läuft, und versuche es dann erneut.",
       "retry": "Erneut versuchen"
     },
     "status": {
@@ -262,6 +262,41 @@
       "more": "{n} ältere Einträge zeigen",
       "declined": "Der Agent hat nichts geändert und gesagt, warum:"
     },
+    "visual": {
+      "agent": "Der Coding-Agent, der es gebaut hat",
+      "kind": "Art der Arbeit",
+      "effort": "Aufwand",
+      "level": "Risiko",
+      "level_ok": "Innerhalb der Projektstufe {now}",
+      "level_above": "Über der Projektstufe {now}: fragt dich immer zuerst",
+      "source": "Idee von",
+      "experiment": "Das Experiment",
+      "holds": "Wenn es stimmt",
+      "holds_text": "Dann lohnt sich ein Fix, und der nächste Vorschlag sagt, welcher.",
+      "refuted": "Wenn es nicht stimmt",
+      "refuted_text": "Dann wird nichts geändert; was dabei gelernt wurde, bleibt als Lehre.",
+      "path": "Was passiert, wenn du es bauen lässt",
+      "step_copy": "Eine saubere Kopie des Projekts wird angelegt",
+      "step_code": "{agent} schreibt die Änderung",
+      "step_code_any": "Ein Coding-Agent schreibt die Änderung",
+      "step_check": "Tests und Prüfungen laufen",
+      "step_critic": "Ein Kritiker prüft die Änderung gegen den Auftrag",
+      "step_pr": "Ein Pull Request wartet auf dich",
+      "step_branch": "Ein lokaler Branch wartet auf dich",
+      "step_main": "Es wird von selbst in main zusammengeführt",
+      "path_waits": "Nichts kommt in main, bevor du es freigegeben hast.",
+      "path_main": "In diesem Modus geht fertige Arbeit von selbst nach main. Du siehst es im Verlauf.",
+      "watching": "Beobachtet deine Projekte",
+      "paused": "Pausiert",
+      "open_pr": "Auf GitHub öffnen",
+      "status_title": "Was Ideen & Umsetzung zuletzt getan hat",
+      "pr": {
+        "draft": "Entwurf",
+        "open": "offen",
+        "merged": "zusammengeführt",
+        "closed": "geschlossen"
+      }
+    },
     "inbox": {
       "label": "Arbeit in {project}",
       "needs": "Wartet auf dich",
@@ -366,6 +401,23 @@
         "merged": "zusammengeführt: {n}"
       },
       "rest": "Ruht seit {since}: Ihre letzten {n} Vorschläge wurden abgelehnt oder verworfen (abgelehnt: {declined}, verworfen: {discarded}). Bis {until} beginnt {name} keinen ihrer Vorschläge von selbst. Du kannst sie trotzdem freigeben."
+    },
+    "research": {
+      "scope": "Fragestellung eingrenzen",
+      "title": "Untersuchungen",
+      "inspect": "Projektstand prüfen",
+      "sources": "Quellen lesen",
+      "compare": "Ansätze vergleichen",
+      "verify": "Belege gegenprüfen",
+      "ready": "Wartet auf einen Bauplatz",
+      "building": "Umsetzung verfolgen",
+      "closed": "Untersuchung abgeschlossen",
+      "measured": "Wirkung gemessen",
+      "unknown": "Belege reichen noch nicht aus",
+      "references": "Belege",
+      "unread": "Nicht lesbare Quellen",
+      "capacity": "Die Recherche wartet auf freie Kapazität.",
+      "retry": "Die Recherche versucht es später erneut."
     }
   }
 }

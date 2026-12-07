@@ -19,14 +19,15 @@ from dodaios.core.paths import user_data_dir
 from dodaios.core.runtime_refs import get_supervisor_tool_gateway
 from dodaios.core.tool_budget import VOICE_TOOL_BUDGET_S
 from dodaios.cu.direct import COMPUTER_CONTROL_RULES
+from dodaios.live.announcements import report_for_call
 from dodaios.live.coordination import (
-    LANGUAGE_RULE_AUTO,
     NAMED_TOOLS,
     ON_SCREEN_RULE,
     TEAM_TALK_RULE,
     WORK_STATUS_RULE,
     WORKSPACE_INSPECTION_RULE,
     conversation_rules,
+    spoken_language_rule,
 )
 from dodaios.live.identity import _identity, _memory, recall_memory
 from dodaios.live.product import PRODUCT_BRIEF
@@ -238,11 +239,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             # was handed another provider's model id. Empty = adapter default.
             model = getattr(settings, "model", "") or ""
             self._active_model = model
-            language_rule = (
-                LANGUAGE_RULE_AUTO
-                if getattr(self._config.brain, "reply_language", "auto") == "auto"
-                else f"Speak {self._language}. "
-            )
+            language_rule = spoken_language_rule(self._conversation_language)
             cfg = RealtimeSessionConfig(
                 model=model,
                 language=self._language,
@@ -305,7 +302,6 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             )
             self._active_model = getattr(self._connection, "model", "") or model
             from dodaios.core.events import (
-                RealtimeSessionReady,
                 VoiceSessionStarted,
                 VoiceTurnStarted,
             )
@@ -324,19 +320,11 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                         turn_id=self._archive_turn_id,
                     )
                 )
-                await self._bus.publish(
-                    RealtimeSessionReady(
-                        session_id=self.session_id,
-                        provider=self.active_provider,
-                        model=self._active_model,
-                        language=self._language,
-                        surface=self._surface,
-                    )
-                )
             rate = int(self._provider.input_sample_rate)
             self._resampler = StreamingPcm16Resampler(int(message.get("sample_rate", 48000)), rate)
             if self._shares_desktop_voice:
                 register(self)
+            await self._publish_native_ready()
             self._pump_task = asyncio.create_task(self._pump(), name="native-live-events")
             await self._take_startup_input(message)
             self._watch_input_mute()
@@ -347,7 +335,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                         getattr(getattr(self._config, "ui", None), "sound_effects", True)
                     ),
                     "provider": self.active_provider,
-                    "model": model,
+                    "model": self._active_model,
                     "input_sample_rate": rate,
                     "output_sample_rate": self._provider.output_sample_rate,
                     "language": self._language,
@@ -483,6 +471,20 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     log.debug("Native audio send failed; closing transport", exc_info=True)
                     await self._connection.close()
 
+    async def _publish_native_ready(self) -> None:
+        from dodaios.core.events import RealtimeSessionReady
+
+        if self._bus is not None:
+            await self._bus.publish(
+                RealtimeSessionReady(
+                    session_id=self.session_id,
+                    provider=self.active_provider,
+                    model=self._active_model,
+                    language=self._language,
+                    surface=self._surface,
+                )
+            )
+
     async def _open_replacement(self, history: list[dict]) -> None:
         assert self._native_config is not None
         native_history = tuple(
@@ -497,6 +499,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             + self._sent_memory,
         )
         self._connection = await self._provider.open_session(cfg)
+        self._active_model = getattr(self._connection, "model", "") or cfg.model
         await self._send_json(
             {
                 "type": "audio_ready",
@@ -509,6 +512,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 "reconnected": True,
             }
         )
+
+        await self._publish_native_ready()
 
     async def _request_native_response(self, language: str, text: str, revision: int) -> None:
         # The turn's language is decided once (``turn_language``); a provider
@@ -688,18 +693,10 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     self._resume_needs_input = False
                     self._tools.accept_new_input()
                     self._reconnect_attempts = 0
-                from dodaios.core.turn_language import resolve_output_language
-
-                self._language = resolve_output_language(
-                    getattr(self._config.brain, "reply_language", "auto"),
-                    "auto",
-                    text,
-                    conversation_language=self._language,
-                )
-                self._tools.language = self._language
+                self._update_user_language(text)
                 if not getattr(self._connection, "creates_responses_automatically", True):
                     task = asyncio.create_task(self._request_native_response(
-                        self._language, text, self._tools.revision,
+                        self._conversation_language or self._language, text, self._tools.revision,
                     ))
                     self._control_tasks.add(task)
                     task.add_done_callback(self._control_tasks.discard)
@@ -745,6 +742,15 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 deadline_s=_TOOL_DEADLINE_S,
             )
             if self._closing:
+                from dodaios.live.chat_handoff import handoff_tool_result_to_chat
+
+                handoff_tool_result_to_chat(
+                    self,
+                    str(event.call_id or uuid4()),
+                    event.tool_name,
+                    event.tool_args or {},
+                    result,
+                )
                 return
             result = await self._send_tool_images(result)
             self._native_turn_complete = False
@@ -800,7 +806,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             return False
         return await self._submit_report(
             "[Application event, not the user speaking]\n"
-            + report_prompt(task, result, language=self._language),
+            + report_prompt(task, result, language=self._conversation_language),
             {"task_report": True},
         )
 
@@ -822,6 +828,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             self._native_turn_complete = False
             if self._tools is not None:
                 self._tools.user_text = str(message.get("text", ""))
+                self._update_user_language(self._tools.user_text)
                 self._tools.revision += 1
                 if not self._recovering:
                     self._resume_needs_input = False
@@ -836,21 +843,9 @@ class NativeLiveVoiceSession(LiveVoiceSession):
     ) -> bool:
         if not self.is_active:
             return False
-        if str(report or "").strip():
-            # The model reasons over the agent's full report before speaking
-            # (``report_prompt``); refused mid-turn so the caller retries at
-            # the next pause instead of talking over anyone.
-            if not self._report_floor(kwargs):
-                return False
-            from dodaios.realtime.report_prompt import report_update_prompt
-
-            text = report_update_prompt(
-                text,
-                str(report),
-                language=str(kwargs.get("language") or self._language),
-                kind=str(kwargs.get("spoken_kind") or "completion"),
-            )
-            return await self._submit_report(text, kwargs)
+        report = report_for_call(text, report, self._conversation_language, kwargs.get("language"))
+        if report:
+            return await self._deliver_report(text, report, kwargs)
         await self._connection.send_text(text)
         return True
 
@@ -892,6 +887,9 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         self._stop_watching_input_mute()
         self._clear_media_levels()
         self._closing = True
+        from dodaios.live.chat_handoff import flush_undelivered_tasks_to_chat
+
+        flush_undelivered_tasks_to_chat(self)
         self._task_reports.clear()
         await self._publish_phase("idle")
         self._hangup_reason = reason

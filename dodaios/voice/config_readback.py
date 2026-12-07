@@ -40,8 +40,9 @@ _ERROR_KIND_TO_OUTCOME: dict[str, str] = {
 
 
 def _lang(language: str | None) -> str:
-    code = str(language or "").strip().lower()
-    return code if code in _SUPPORTED else _DEFAULT
+    from dodaios.i18n.locales import phrase_locale  # noqa: PLC0415
+
+    return phrase_locale(language)
 
 
 def _value_for_speech(value: Any, lang: str) -> str:
@@ -62,7 +63,7 @@ def _label(description: str) -> str:
 
 
 def config_readback(
-    *, success: bool, output: Any, language: str | Literal["de", "en", "es", "pt"] = "de"
+    *, success: bool, output: Any, language: str | Literal["de", "en", "es", "pt"] = _DEFAULT
 ) -> str | None:
     """The honest spoken line for a ``set_config_value`` result, or ``None``.
 

@@ -16,7 +16,10 @@ Dodaios itself, tuned for a voice assistant.
    all voice engines) and every typed turn on Dodaios' own chat (the `jarvis`
    surface kit's `turn_completed` hook) is filed per conversation. Society
    agent chats never feed this loop, and routine or agent-injected chat turns
-   (`direct_user = false`) are ignored.
+   (`direct_user = false`) are ignored. A live call is archived as one row,
+   but its event carries each utterance with the reply that followed
+   (`VoiceTurnCompleted.learning_turns`, built in `dodaios/live/recording.py`),
+   and the loop files them one by one.
 2. **Filter (free).** A deterministic filter (`signals.py`, English, German
    and Spanish) marks the few turns in which the user talks about themselves,
    states a preference, corrects Dodaios, or names a plan, goal or deadline.
@@ -32,13 +35,19 @@ Dodaios itself, tuned for a voice assistant.
    tool set (`BrainSupervisorToolGateway._voice_tools`; the router stays a
    pure dispatcher, ADR-0011) and the session instructions carry
    `REMEMBER_DIRECTIVE` plus the learned snapshot, so a call both sees what
-   earlier conversations saved and saves a new request before it ends. As a
+   earlier conversations saved and saves a new request before it ends. The
+   live sessions declare `remember` and `memory-search` as functions of their
+   own (`_DIRECT_TOOLS` in `dodaios/live/tools.py`), also when the rest of the
+   catalog is found on demand. As a
    free fallback the loop finds the request in the user's own words, without
    a model: at the start of a turn ("remember that X") or after what it
    points at ("I want short reports. Remember that."), where the sentence
    before it becomes the entry. A request the tool already saved is not
-   filed twice (the turn named the tool, or a tool save in the last six
-   hours covers it). Only a bare "remember that" with nothing before it in
+   filed twice: the turn named the tool and its call succeeded, or a tool save
+   in the last six hours covers it. A `remember` call that failed does not
+   count, in chat (its result must confirm the write) or in a live call (the
+   receipt is kept per utterance), so the fallback still saves the request.
+   Only a bare "remember that" with nothing before it in
    the turn is reviewed right away with the turn before it.
 4. **Review (one small call per conversation).** When a call ends
    (`VoiceSessionEnded`), the conversation has been quiet for

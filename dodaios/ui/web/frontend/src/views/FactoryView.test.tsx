@@ -45,6 +45,11 @@ describe("Factory without 3D graphics", () => {
     render(<FactoryView />);
     await waitFor(() => expect(screen.getByTestId("factory-fallback")).toBeTruthy(), { timeout: 8000 });
     expect(screen.queryByTestId("factory-world")).toBeNull();
+    expect(screen.getByTestId("factory-beta-badge")).toBeTruthy();
+    expect(screen.getByTestId("factory-beta-banner")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("factory-beta-dismiss"));
+    expect(screen.queryByTestId("factory-beta-banner")).toBeNull();
+    expect(screen.getByTestId("factory-beta-badge")).toBeTruthy();
 
     // The question reaches the person as a notice, and the handheld opens on it.
     await waitFor(() => expect(screen.getByTestId("factory-question-toast")).toBeTruthy(), { timeout: 8000 });

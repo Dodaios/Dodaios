@@ -37,3 +37,38 @@ export async function forkAgentChatSession(
   invalidateAgentChatSessions();
   return session;
 }
+
+export interface HandoverSessionInput {
+  provider: string;
+  model?: string;
+  effort?: string | null;
+  speed?: string;
+  mode?: "in_place" | "new_thread";
+  worktree?: boolean;
+  name?: string;
+  title?: string;
+  prompt?: string;
+  send_now?: boolean;
+}
+
+export interface HandoverSessionResult extends AgentChatSession {
+  turn_id?: string;
+  source_session_id?: string;
+}
+
+/** Hand a coding thread's context over to another agent/model or a fresh session. */
+export async function handoverAgentChatSession(
+  sessionId: string,
+  input: HandoverSessionInput,
+): Promise<HandoverSessionResult> {
+  const session = await json<HandoverSessionResult>(
+    await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/handover`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+    "handover-failed",
+  );
+  invalidateAgentChatSessions();
+  return session;
+}

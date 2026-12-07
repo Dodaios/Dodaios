@@ -1196,16 +1196,19 @@ class _DelegateRunMixin(_HostBase):
         # the generate() call below, so a late hand-off is the same as none.
         self._note_skill_for_delegate(turn_state.user_text)
         try:
-            reply = (
-                await asyncio.wait_for(
-                    self._dispatch_brain_turn(
-                        turn_state.user_text,
-                        output_language=turn_language,
-                    ),
-                    timeout=_s._DELEGATE_TIMEOUT_S,
-                )
-                or ""
-            ).strip()
+            from dodaios.core.voice_tool_context import voice_tool_scope
+
+            with voice_tool_scope(self.session_id, request=turn_state.user_text):
+                reply = (
+                    await asyncio.wait_for(
+                        self._dispatch_brain_turn(
+                            turn_state.user_text,
+                            output_language=turn_language,
+                        ),
+                        timeout=_s._DELEGATE_TIMEOUT_S,
+                    )
+                    or ""
+                ).strip()
             brain_chain_failed = bool(
                 getattr(self._brain, "_last_turn_all_failed", False)
             )

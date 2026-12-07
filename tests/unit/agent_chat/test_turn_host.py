@@ -1667,3 +1667,181 @@ async def test_spawn_kills_an_unattached_orphan_for_the_same_session_before_star
         second.detach()
     finally:
         await _stop(host, task)
+
+
+def test_non_host_process_does_not_seal_turns_owned_by_live_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A CLI/script/test opening the live DB must not seal the running app's turns."""
+    from dodaios.agent_chat.service_parts import restore as restore_mod
+
+    db = tmp_path / "agent_chat.db"
+    store = AgentChatStore(db)
+    agent_chat = store.create_session(
+        provider="antigravity",
+        model="gemini-4-neon",
+        effort="high",
+        cwd=str(tmp_path),
+        surface="agent",
+    )
+    jarvis_chat = store.create_session(
+        provider="claude-api", model="m", effort="medium", cwd=str(tmp_path), surface="jarvis"
+    )
+    store.append_event(
+        agent_chat.session_id,
+        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-agent"}},
+    )
+    store.append_event(
+        jarvis_chat.session_id,
+        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-jarvis"}},
+    )
+    Path(f"{db}.owner.json").write_text(
+        json.dumps(
+            {
+                "pid": 999_991,
+                "create_time": 1234.0,
+                "turn_host_state": str(tmp_path / "turn_host.json"),
+                "turn_host_spool": str(tmp_path / "spool"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    host_mode.reset()
+    monkeypatch.setattr(
+        restore_mod, "_pid_matches_live_process", lambda pid, created: pid == 999_991
+    )
+
+    svc = AgentChatService(AgentChatStore(db))
+    try:
+        open_ids = {turn_id for _sid, turn_id, _s, _l in store.open_turns()}
+        assert open_ids == {"t-agent", "t-jarvis"}
+    finally:
+        svc.store.close()
+        store.close()
+
+
+def test_non_host_process_preserves_agent_turns_when_recorded_turn_host_is_alive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After an app crash while turn_host still runs, a non-host process leaves agent turns open."""
+    from dodaios.agent_chat.service_parts import restore as restore_mod
+
+    db = tmp_path / "agent_chat.db"
+    store = AgentChatStore(db)
+    agent_chat = store.create_session(
+        provider="antigravity",
+        model="gemini-4-neon",
+        effort="high",
+        cwd=str(tmp_path),
+        surface="agent",
+    )
+    jarvis_chat = store.create_session(
+        provider="claude-api", model="m", effort="medium", cwd=str(tmp_path), surface="jarvis"
+    )
+    store.append_event(
+        agent_chat.session_id,
+        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-agent"}},
+    )
+    store.append_event(
+        jarvis_chat.session_id,
+        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-jarvis"}},
+    )
+    state_file = tmp_path / "turn_host.json"
+    state_file.write_text(json.dumps({"pid": 4242, "port": 55555}), encoding="utf-8")
+    Path(f"{db}.owner.json").write_text(
+        json.dumps(
+            {
+                "pid": 999_992,
+                "create_time": 1234.0,
+                "turn_host_state": str(state_file),
+                "turn_host_spool": str(tmp_path / "spool"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    host_mode.reset()
+    monkeypatch.setattr(restore_mod, "_pid_matches_live_process", lambda pid, created: False)
+    monkeypatch.setattr(
+        turn_host_client, "_host_alive", lambda state: bool(state and state.get("pid") == 4242)
+    )
+
+    svc = AgentChatService(AgentChatStore(db))
+    try:
+        open_ids = {turn_id for _sid, turn_id, _s, _l in store.open_turns()}
+        # Hosted agent turn stays open for the next real app start; jarvis turn is sealed.
+        assert open_ids == {"t-agent"}
+        jarvis_end = store.list_events(jarvis_chat.session_id)[-1]
+        assert jarvis_end["kind"] == "turn_finished"
+        assert jarvis_end["payload"]["status"] == "error"
+    finally:
+        svc.store.close()
+        store.close()
+
+
+def test_non_host_process_seals_turns_when_owner_and_turn_host_are_both_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When both the recorded app and its turn host are dead, truly orphaned turns are sealed."""
+    from dodaios.agent_chat.service_parts import restore as restore_mod
+
+    db = tmp_path / "agent_chat.db"
+    store = AgentChatStore(db)
+    agent_chat = store.create_session(
+        provider="antigravity",
+        model="gemini-4-neon",
+        effort="high",
+        cwd=str(tmp_path),
+        surface="agent",
+    )
+    store.append_event(
+        agent_chat.session_id,
+        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-dead"}},
+    )
+    Path(f"{db}.owner.json").write_text(
+        json.dumps(
+            {
+                "pid": 999_993,
+                "create_time": 1234.0,
+                "turn_host_state": str(tmp_path / "missing_turn_host.json"),
+                "turn_host_spool": str(tmp_path / "empty_spool"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    host_mode.reset()
+    monkeypatch.setattr(restore_mod, "_pid_matches_live_process", lambda pid, created: False)
+    monkeypatch.setattr(turn_host_client, "_host_alive", lambda state: False)
+
+    svc = AgentChatService(AgentChatStore(db))
+    try:
+        assert store.open_turns() == []
+        end = store.list_events(agent_chat.session_id)[-1]
+        assert end["kind"] == "turn_finished"
+        assert end["payload"]["status"] == "error"
+    finally:
+        svc.store.close()
+        store.close()
+
+
+def test_host_mode_service_records_db_owner_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app_host_mode: Any
+) -> None:
+    """A real app process records its PID and turn-host paths next to the DB."""
+    import os
+
+    db = tmp_path / "agent_chat.db"
+    state_file = tmp_path / "turn_host.json"
+    spool = tmp_path / "spool"
+    monkeypatch.setattr(turn_host_client, "_state_path", lambda: state_file)
+    monkeypatch.setattr(turn_host_client, "spool_dir", lambda: spool)
+
+    svc = AgentChatService(AgentChatStore(db))
+    try:
+        owner_file = Path(f"{db}.owner.json")
+        assert owner_file.exists()
+        data = json.loads(owner_file.read_text(encoding="utf-8"))
+        assert data["pid"] == os.getpid()
+        assert data["turn_host_state"] == str(state_file)
+        assert data["turn_host_spool"] == str(spool)
+    finally:
+        svc.store.close()

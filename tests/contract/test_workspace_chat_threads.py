@@ -105,6 +105,10 @@ class Rig:
 
 @pytest.fixture
 async def rig(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from dodaios.agent_chat import launch_models
+    from dodaios.agent_chat import service as chat_service
     from dodaios.agentic_ide import activity
     from dodaios.agentic_ide import session as session_mod
     from dodaios.society import coding_threads
@@ -117,9 +121,12 @@ async def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(chat_threads, "SETTLE_S", 0.01)
 
     async def installed() -> dict[str, bool]:
-        return {}
+        return {"claude": True, "codex": True}
 
     monkeypatch.setattr(coding_threads, "_installed_clis", installed)
+    monkeypatch.setattr(launch_models, "live_catalog", AsyncMock(return_value={}))
+    monkeypatch.setattr(launch_models, "check_launch_login", lambda row: None)
+    monkeypatch.setattr(chat_service, "_claude_cli_installed", lambda: True)
     jobs.set_ledger(jobs.JobLedger(tmp_path / "jobs.db"))
     registry = Registry(pty_manager=FakePtyManager())
     folder = tmp_path / "Personal Jarvis"
@@ -184,7 +191,9 @@ def test_the_tool_offers_the_mode_and_names_chat_the_default():
     assert "default" in mode["description"]
     assert "chat threads" in WorkspaceOrchestrationTool.description
     # What the person names about the agent goes through the same call.
-    assert {"model", "effort"} <= set(WorkspaceOrchestrationTool.schema["properties"])
+    properties = WorkspaceOrchestrationTool.schema["properties"]
+    assert {"model", "effort", "speed"} <= set(properties)
+    assert "speed" in properties["agents"]["items"]["properties"]
 
 
 async def test_a_new_agent_opens_as_a_chat_thread_not_a_pane(rig: Rig):
@@ -518,16 +527,73 @@ async def test_a_spoken_request_brings_the_thread_forward_in_chat(rig: Rig):
     assert "thread:" + shown.target_id == result["agents"][0]["terminal_id"]
 
 
-async def test_a_failed_turn_is_reported_as_failed(rig: Rig):
+async def test_a_failed_turn_is_reported_as_failed(rig: Rig, app_chat):
     rig.service.hold = asyncio.Event()
     result = await create(rig)
     sid = result["agents"][0]["terminal_id"].removeprefix("thread:")
-    rig.service.steps[sid] = [["error"]]
+    [receipt] = result["deliveries"]
+    assert receipt["status"] == "accepted"
+    job = jobs.get_ledger().get(receipt["job_id"])
+    assert (await jobs.refresh(job)).state == "queued"
+    board = await rig.orchestrator.run({"action": "status"})
+    assert board["threads"][0]["state"] == "starting"
+    reason = "The selected model is not supported on this account."
+
+    async def reject(handle):
+        raise ValueError(reason)
+
+    rig.service.steps[sid] = [[reject]]
     rig.service.hold.set()
     await rig.settle()
 
     [report] = rig.results()
-    assert "failed" in report.text and "the CLI crashed" in report.report
+    assert "failed" in report.text and reason in report.report
+    board = await rig.orchestrator.run({"action": "status"})
+    [row] = board["threads"]
+    assert row["state"] == "needs_attention" and reason in row["error"]
+    assert any("chat thread" in name for name in board["needs_you"])
+    observed = await rig.orchestrator.run({"action": "observe", "terminal_id": row["terminal_id"]})
+    assert observed["state"] == "needs_attention" and reason in observed["error"]
+    # A later successful turn must not overwrite this job's startup error,
+    # including when its first evidence read happens after a restart.
+    await rig.service.send(sid, "Try the corrected selection")
+    await rig.settle()
+    _as_from_an_earlier_boot(job.id)
+    finished = await jobs.refresh(jobs.get_ledger().get(job.id))
+    assert finished.state == "failed" and reason in finished.error
+
+
+async def test_an_already_rejected_first_turn_is_reported_in_the_creation_receipt(
+    rig: Rig, monkeypatch
+):
+    send = rig.service.send
+
+    async def rejected(session_id, *args, **kwargs):
+        rig.service.steps[session_id] = [["error"]]
+        turn_id = await send(session_id, *args, **kwargs)
+        await rig.service._running[session_id].task
+        return turn_id
+
+    monkeypatch.setattr(rig.service, "send", rejected)
+    result = await create(rig)
+    assert result["status"] == "created" and result["success"] is False
+    [receipt] = result["deliveries"]
+    assert receipt["status"] == "accepted" and receipt["turn_status"] == "failed"
+    assert "the CLI crashed" in receipt["error"]
+    await rig.settle()
+
+
+async def test_a_job_read_after_a_later_rejection_keeps_its_own_success(rig: Rig, app_chat):
+    result = await create(rig)
+    await rig.settle()
+    [receipt] = result["deliveries"]
+    sid = result["agents"][0]["terminal_id"].removeprefix("thread:")
+    rig.service.steps[sid] = [["error"]]
+    await rig.service.send(sid, "Run a different task")
+    await rig.settle()
+    _as_from_an_earlier_boot(receipt["job_id"])
+    job = await jobs.refresh(jobs.get_ledger().get(receipt["job_id"]))
+    assert job.state == "done" and job.summary == "done"
 
 
 async def test_a_question_is_reported_and_a_turn_the_person_takes_over_is_theirs(rig: Rig):
@@ -1265,13 +1331,16 @@ async def test_after_a_restart_the_wait_sees_a_carried_turn_move(rig: Rig, app_c
 
     first = await work.probe()
     [thread] = rig.threads()
+    turn_id = result["deliveries"][0]["turn_id"]
     rig.service.store.append_event(
-        thread.session_id, make_event("assistant_text", {"text": "still at it"})
+        thread.session_id, make_event("assistant_text", {"turn_id": turn_id, "text": "still at it"})
     )
     second = await work.probe()
 
     assert first["status"] == second["status"] == "running"
     assert first["progress"] != second["progress"]
+    board = await rig.orchestrator.run({"action": "status"})
+    assert board["threads"][0]["state"] == "busy"
     rig.service.hold.set()
     await rig.settle()
 

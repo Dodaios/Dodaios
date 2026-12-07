@@ -14,6 +14,10 @@ Endpoints (mounted by the WebServer in ``_build_app()``):
     GET  /api/voice/voices  → the voices the CURRENT voice path can speak with
                               (realtime provider or classic TTS) and the one
                               in use; PUT picks one.
+    GET  /api/voice/gemini/options → the choices for calls on a Google
+                              subscription (voice, interruptions, speed,
+                              thinking model, own rules); PUT saves them.
+    GET  /api/voice/gemini/models  → the thinking models the Google account lists.
 
 The click path is deliberately the SAME one the call hotkey and the chats
 "Speak in this conversation" button take — ``SpeechPipeline.request_voice_session``
@@ -85,7 +89,9 @@ def _browser_call(request: Request, pipeline: Any) -> bool:
     if bool(getattr(state, "native_file_actions", False)):
         return False
     cfg = getattr(state, "config", None) or getattr(state, "cfg", None)
-    return cfg is not None
+    from dodaios.core.google_access import subscription_selected
+
+    return cfg is not None and not subscription_selected(cfg)
 
 
 @router.get("/state")
@@ -145,7 +151,7 @@ async def voice_state(request: Request) -> dict[str, Any]:
 
 
 @router.post("/call")
-async def voice_call() -> dict[str, Any]:
+async def voice_call(request: Request) -> dict[str, Any]:
     """Start a voice conversation — functionally the wake word, by click.
 
     ``armed`` is ``False`` when the pipeline refused — that is an answer, not
@@ -153,6 +159,11 @@ async def voice_call() -> dict[str, Any]:
     ``dodaios.speech.start_refusal``, so the control can say what actually
     stopped the start. ``reason`` is ``""`` when the call was armed.
     """
+    from dodaios.core.google_access import subscription_selected
+    from dodaios.ui.web.surface_security import is_loopback_request
+
+    if subscription_selected(_config(request)) and not is_loopback_request(request.scope):
+        raise HTTPException(status_code=403, detail="google-voice-local-only")
     pipeline = _pipeline()
     if pipeline is None or not hasattr(pipeline, "start_voice_session"):
         raise HTTPException(status_code=503, detail="voice-pipeline-unavailable")
@@ -199,6 +210,83 @@ async def voice_hangup() -> dict[str, Any]:
 def _config(request: Request) -> Any:
     state = request.app.state
     return getattr(state, "config", None) or getattr(state, "cfg", None)
+
+
+@router.get("/gemini/access")
+def gemini_voice_access(request: Request) -> dict[str, Any]:
+    """Return saved access. Reading settings does not touch Google or open a call."""
+    from dodaios.core.google_access import access_mode, client_path
+
+    return {"mode": access_mode(_config(request)), "installed": bool(client_path())}
+
+
+class GeminiCallOptions(BaseModel):
+    """The person's choices for calls on their Google subscription."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    voice: str = Field(default="", max_length=40)
+    interruptions: bool = False
+    speed: float = Field(default=1.0, ge=0.5, le=3.0)
+    thinking_model: str = Field(default="", max_length=120)
+    instructions: str = Field(default="", max_length=4000)
+
+
+def _gemini_options(config: Any) -> dict[str, Any]:
+    from dataclasses import asdict
+
+    from dodaios.core.google_access import (
+        FAST_THINKING_MODEL,
+        SPEED_RANGE,
+        VOICES,
+        call_options,
+    )
+
+    return {
+        "options": asdict(call_options(config)),
+        "voices": list(VOICES),
+        "speed_range": list(SPEED_RANGE),
+        "default_thinking_model": FAST_THINKING_MODEL,
+    }
+
+
+@router.get("/gemini/options")
+def gemini_voice_options(request: Request) -> dict[str, Any]:
+    """What a subscription call may be set to, and what is saved. Reads settings only."""
+    return _gemini_options(_config(request))
+
+
+@router.put("/gemini/options")
+def set_gemini_voice_options(body: GeminiCallOptions, request: Request) -> dict[str, Any]:
+    """Save the subscription call choices; the next call starts with them."""
+    from dodaios.core.google_access import clean_call_options, set_call_options
+
+    chosen = clean_call_options(
+        body.voice, body.interruptions, body.speed, body.thinking_model, body.instructions,
+    )
+    if chosen.voice != body.voice.strip() or chosen.thinking_model != body.thinking_model.strip():
+        raise HTTPException(status_code=400, detail="unknown-voice-or-model")
+    try:
+        set_call_options(chosen)
+    except (OSError, ValueError) as exc:
+        log.warning("Gemini call options not saved (%s)", type(exc).__name__)
+        raise HTTPException(status_code=500, detail="settings-not-saved") from exc
+    google = getattr(_config(request), "google", None)
+    if google is not None:
+        google.live_voice = chosen.voice
+        google.live_interruptions = chosen.interruptions
+        google.live_speed = chosen.speed
+        google.live_thinking_model = chosen.thinking_model
+        google.live_instructions = chosen.instructions
+    return _gemini_options(_config(request))
+
+
+@router.get("/gemini/models")
+async def gemini_thinking_models() -> dict[str, Any]:
+    """The thinking models the signed-in Google account lists, from its own client."""
+    from dodaios.live.google_access import client_models
+
+    return {"models": list(await client_models())}
 
 
 @router.post("/warm")

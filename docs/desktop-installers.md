@@ -386,6 +386,19 @@ fails the bundle check and rolls back. A contract may name a `rollback_hook`: a
 tracked script of the new release that runs when its install failed, before
 the checkout returns to the previous revision.
 
+The helper records how the update ended in `.jarvis-update-result.json` in the
+checkout, and `GET /api/update/status` returns it as `last_result`. When the
+new release is not installed, `failure_stage` names the step that failed:
+`checkout` (the reset to the new revision), `installer` (the new release's
+installer) or `bundle` (its UI bundle is incomplete). `rolled_back` is a
+separate answer: it is true only when the checkout was reset to the previous
+revision, that revision's installer ran and its UI bundle is complete.
+Otherwise the transcript
+`update-install.log` ends with `ROLLBACK INCOMPLETE`, and the top bar says
+that the previous version could not be restored completely instead of
+reporting a rollback. A result written by an older helper has no
+`failure_stage`.
+
 Re-running the one-line installer over an existing install downloads first
 (a fetch only writes inside `.git`), then stops every app running out of that
 install right before it resets the checkout, and again before it rebuilds the

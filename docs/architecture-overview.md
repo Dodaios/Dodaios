@@ -80,6 +80,15 @@ L0 OS/Hardware     Win32, CUDA, Mic/Speakers, global-hotkeys
 
 **Dependency rule (strict):** higher layers reach lower layers **only via protocols** (`dodaios/core/protocols.py`). Lateral communication is **only** via typed events on `EventBus` (`dodaios/core/bus.py`) with `frozen=True` dataclasses carrying `trace_id` + `timestamp_ns`. Subscriber exceptions are swallowed in `_safe_dispatch` — they must never propagate.
 
+### Package boundaries and recent module moves
+
+The packages listed in `INTERFACE_PACKAGES` (`scripts/ci/check_package_interfaces.py`) declare their interface in `__all__`, and two gates keep the rest from getting worse: `package-interfaces` allows no new import of another package's private module or name, and `layers` allows no new import of a higher layer from a lower one (docs/ci-pipeline.md, "Known failures: the ratchet"). What existed before is listed in their baselines, some imports of `dodaios.ui` from lower packages included. The recent moves:
+
+- **`dodaios/providers/`** (`catalog.py`, `families.py`, `polish_families.py`): canonical home for the provider catalogue, provider family grouping, and dictation polish families (moved out of `dodaios/ui/web/provider_spec.py`, `dodaios/ui/web/provider_families.py`, and `dodaios/dictation/polish_client.py`). The old UI modules remain thin re-export shims, and `dodaios.ui` no longer lazily exports `PROVIDERS`.
+- **`dodaios/desktop_shell/`** (`icon_utils.py`, `msix_redirection.py`) and **`dodaios/platform/foreground_grant.py`**: canonical home for app-icon, shortcut, MSIX redirection, and foreground-grant helpers (moved out of `dodaios/ui/`, which retains thin re-export shims).
+- **`dodaios/core/`**: imports no higher package (the plugin token store lives in `core`).
+- **Import guard:** packages below `dodaios.ui` must import directly from `dodaios.providers.*`, `dodaios.desktop_shell.*`, and `dodaios.platform.*`, never through the `dodaios.ui.*` compatibility shims (`tests/unit/ci/test_no_provider_spec_below_ui.py`).
+
 ### Plugin system (structural, not nominal)
 
 Plugins live under `dodaios/plugins/<group>/<name>.py`, register via `pyproject.toml` `[project.entry-points."dodaios.<group>"]`, and **must not import from `dodaios.*`** inside the plugin module — only structural compatibility with the protocol (registry at `dodaios/core/registry.py`). After editing entry-points: `pip install -e . --no-deps`.
@@ -320,29 +329,15 @@ This project has an auto-memory at `~/.claude/projects/<your-claude-project-dir>
 
 The personal memory vault is the long-term memory tier (ADR-0044, `dodaios/memory/vault/`): one SQLite file, written through the `remember` tool and read by recall. The Knowledge Wiki and its Obsidian vault are retired; the old folder (`[wiki_integration].vault_root`, default `wiki/obsidian-vault/`) is only read once, by the vault's legacy import.
 
-Realtime and chat memory use a durable two-stage path. A recall-biased extractor
-reviews a turn only when the user explicitly asked to keep it (the brain
-acknowledged the save) or when the user starts a backfill; the automatic review
-of every turn, the end-of-call sweep and the periodic auto-backfill were removed
-on 2026-09-30 because they billed paid keys around the clock. Every model call
-the wiki makes on its own bills only what background work may bill
-(`dodaios/brain/background_policy.py`) and passes the runaway guard in
-`dodaios/memory/wiki/background_guard.py` (backoff plus a daily cap on the number
-of calls, default 200). Candidates carry an exact user-turn
-ID plus a bounded, secret-redacted user-only evidence excerpt in
-`data/jarvis.db`; assistant text can resolve a reference but is never evidence.
-The body-aware consolidator is the binding cleanliness gate: it compares that
-evidence with complete related pages, then chooses ADD, UPDATE, NOOP, or
-INVALIDATE through the guarded AtomicWriter. Same-target candidates are
-serialized, token-capped batches are bisected, transient edit conflicts remain
-pending, and successful pages receive deterministic session/turn provenance.
-Topic questions cannot become user-interest claims without an explicit
-self-disclosure, even when a provider proposes one. Stage 2 also rejects new
-numeric values absent from the candidate, exact evidence, or existing page.
-An explicit remember/note/add-to-wiki request makes its supported fact binding:
-a NOOP is valid only for an unchanged duplicate or unsupported evidence; the
-control command itself is never stored as knowledge.
-`POST /api/wiki/backfill` safely re-reviews recent persisted Realtime sessions
-under policy-v3 review keys without draining unrelated journal rows.
+Voice and chat share one memory path (ADR-0044, `docs/dodaios-learning.md`).
+Both read the same vault: the memories that match the current message are
+added per turn through `turn_block` in `dodaios/memory/vault/runtime.py`, each
+lookup with a 150 ms budget (`brain/manager_parts/prompt.py`,
+`realtime/session.py::_voice_memory_recall`, `live/identity.py::recall_memory`).
+Both write the same way: the conversation model saves an explicit request
+with the `remember` tool, and `memory-search` reads on request. The learning
+loop (`dodaios/memory/learning/loop.py`) files voice and chat turns per
+conversation. `tests/integration/test_voice_chat_memory_parity.py` holds the
+two sides together.
 
 The legacy Curator-Merger is soft-disabled since 2026-05-17 (`[memory.legacy_curator] enabled = false`, gated in `dodaios/brain/factory.py`). The `data/workspace/` snapshot stays on disk and ~35 reader sites keep rendering it — but no new writes land there. The hard cut (refactor the readers, delete `dodaios/memory/curator/`) remains open.

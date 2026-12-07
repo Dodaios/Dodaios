@@ -9,14 +9,14 @@ import { useVoiceReadiness } from "@/hooks/useVoiceReadiness";
 import { useVoiceEngineDisplay } from "@/hooks/useVoiceEngineDisplay";
 import { usePromptMode } from "@/hooks/usePromptMode";
 import { fetchVoiceComposerSession, submitVoiceComposer } from "@/lib/voiceApi";
-import { fill, useT } from "@/i18n";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { attachFilePasteBridge } from "@/lib/editActions";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 
 /** One voice bar; typing and files enter the existing call. */
 export function VoiceComposer({ hint, onExit }: { hint: string; onExit?: () => void }) {
   const t = useT();
-  const assistantName = useEventStore((s) => s.assistantName);
   const setActiveSection = useEventStore((s) => s.setActiveSection);
   const pushToast = useEventStore((s) => s.pushToast);
   const { connected } = useVoiceReadiness();
@@ -118,15 +118,16 @@ export function VoiceComposer({ hint, onExit }: { hint: string; onExit?: () => v
 
   return (
     <div className="flex flex-col gap-1.5" data-testid="voice-composer" data-active={active || undefined}>
-      <div data-tour="voice-bar"
-        className={cn("rounded-[22px] border border-border bg-card px-2.5 py-2.5 shadow-rim",
+      <div data-tour="voice-bar" data-winter-composer="true"
+        className={cn("relative rounded-[22px] border border-border bg-card px-2.5 py-2.5 shadow-rim",
           files.dragging && "border-primary")}>
+        <WinterComposerHat size="sm" />
         <div className="flex items-center gap-1">
           {onExit && (
             <button type="button" onClick={() => active ? inputRef.current?.focus() : onExit()}
               data-testid="voice-mode-exit"
-              aria-label={active ? t("agent_chat.input_placeholder") : t("assistant_chat.voice_exit")}
-              title={active ? t("agent_chat.input_placeholder") : fill(t("assistant_chat.voice_exit_hint"), { name: assistantName })}
+              aria-label={active ? t("agent_chat.placeholder") : t("assistant_chat.voice_exit")}
+              title={active ? t("agent_chat.placeholder") : t("assistant_chat.voice_exit_hint")}
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <Keyboard className="h-4 w-4" aria-hidden />
             </button>
@@ -136,7 +137,7 @@ export function VoiceComposer({ hint, onExit }: { hint: string; onExit?: () => v
             onChange={(event) => setValue(event.target.value)}
             onKeyDown={onInputKeyDown}
             onPaste={(event) => { if (composerSession) files.onPaste(event); }}
-            placeholder={hint} aria-label={t("agent_chat.input_placeholder")}
+            placeholder={hint} aria-label={t("agent_chat.placeholder")}
             data-testid="voice-input"
             className="h-8 min-w-0 flex-1 bg-transparent px-1.5 text-reading text-foreground placeholder:text-muted-foreground focus:outline-none" />
           <input ref={fileInputRef} type="file" multiple className="sr-only" tabIndex={-1}

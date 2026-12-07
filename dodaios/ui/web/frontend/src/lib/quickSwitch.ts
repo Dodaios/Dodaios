@@ -47,8 +47,18 @@ import {
 import { SECTION_LABELS, type SectionId } from "@/store/events";
 import type { HomeSurface } from "@/lib/homeSurface";
 
+import { uiDictionary } from "@/i18n";
+
 type LocaleTree = Record<string, unknown>;
-const LOCALES: readonly LocaleTree[] = [en, de, es];
+function activeLocales(): readonly LocaleTree[] {
+  const list: LocaleTree[] = [en, de, es];
+  const pt = uiDictionary("pt");
+  if (pt !== en) list.push(pt);
+  const zh = uiDictionary("zh");
+  if (zh !== en) list.push(zh);
+  return list;
+}
+const HAS_CJK = /\p{Script=Han}/u;
 
 export interface QuickSwitchEntry {
   /** Stable React key and test id. */
@@ -216,9 +226,9 @@ function atPath(tree: LocaleTree, path: string): unknown {
 
 /** Every word this entry answers to, normalized, across all locales. */
 export function entryTerms(item: QuickSwitchEntry, activeLabel: string): string[] {
-  const localized = LOCALES.map((tree) => atPath(tree, item.labelKey)).filter(
-    (value): value is string => typeof value === "string",
-  );
+  const localized = activeLocales()
+    .map((tree) => atPath(tree, item.labelKey))
+    .filter((value): value is string => typeof value === "string");
   const terms = [activeLabel, item.fallbackLabel, SECTION_LABELS[item.section], ...localized, ...item.aliases];
   return [...new Set(terms.map(normalizeQuery).filter(Boolean))];
 }
@@ -233,6 +243,8 @@ function initialsMatch(term: string, needle: string): boolean {
   return initials.length > 1 && initials.startsWith(needle);
 }
 
+const EXACT_MATCH = 100;
+
 /**
  * How well one term matches the query: 0 means not at all.
  *
@@ -242,12 +254,12 @@ function initialsMatch(term: string, needle: string): boolean {
  */
 export function scoreTerm(term: string, needle: string): number {
   if (!needle) return 0;
-  if (term === needle) return 100;
+  if (term === needle) return EXACT_MATCH;
   if (term.startsWith(needle)) return 80;
   if (term.split(/[\s\-_.&/]+/).some((word) => word.startsWith(needle))) return 60;
   if (initialsMatch(term, needle)) return 50;
-  // Mid-word hits only from four letters on: "ide" must not find "providers".
-  if (needle.length >= 4 && term.includes(needle)) return 40;
+  // Mid-word hits only from four letters on (or 2+ CJK characters): "ide" must not find "providers".
+  if ((needle.length >= 4 || (HAS_CJK.test(needle) && needle.length >= 2)) && term.includes(needle)) return 40;
   return 0;
 }
 
@@ -303,22 +315,26 @@ export function rankQuickSwitch(
 ): RankedEntry[] {
   const needle = normalizeQuery(query);
   if (!needle) return [];
+  const allowCrossLocale = needle.length > SHORT_QUERY || HAS_CJK.test(needle);
   const rows: (RankedEntry & { score: number })[] = [];
   for (const item of entries) {
     const label = labelFor(item);
     const prefix = labelStartsWith(label, needle);
-    const score =
-      needle.length > SHORT_QUERY
-        ? Math.max(0, ...entryTerms(item, label).map((term) => scoreTerm(term, needle)))
-        : 0;
+    const score = allowCrossLocale
+      ? Math.max(0, ...entryTerms(item, label).map((term) => scoreTerm(term, needle)))
+      : 0;
     if (prefix || score > 0) rows.push({ entry: item, label, prefix, score });
   }
   // Rows reached through another name (a German query for Settings) rank by how
   // well that name matched before the alphabet: an exact other-language name
   // beats one that merely contains the query (the German Game settings label).
+  // Keep the index order when the visible name exists. Otherwise an exact
+  // alias or translation (e.g. "IDE") takes priority over a partial name.
+  const hasExactName = rows.some(({ label }) => normalizeQuery(label) === needle);
   return rows
     .sort(
       (a, b) =>
+        (hasExactName ? 0 : Number(b.score === EXACT_MATCH) - Number(a.score === EXACT_MATCH)) ||
         (a.prefix === b.prefix && !a.prefix ? b.score - a.score : 0) ||
         compareMatches(a, b) ||
         Number(Boolean(a.entry.parentLabelKey)) - Number(Boolean(b.entry.parentLabelKey)),
@@ -340,9 +356,10 @@ export function strongSettingsMatches<T extends { label: string; detail?: string
 ): T[] {
   const needle = normalizeQuery(query);
   if (!needle) return [];
+  const allowDeep = needle.length > SHORT_QUERY || HAS_CJK.test(needle);
   return matches
     .filter((match) =>
-      needle.length <= SHORT_QUERY
+      !allowDeep
         ? labelStartsWith(match.label, needle)
         : [match.label, match.detail ?? ""].some((text) => scoreTerm(normalizeQuery(text), needle) >= 60),
     )

@@ -35,8 +35,6 @@ import {
 } from "@/lib/agenticIdeApi";
 import {
   ambiguousEntryKeys,
-  compareMatches,
-  labelStartsWith,
   normalizeQuery,
   SHORT_QUERY,
   rankQuickSwitch,
@@ -196,16 +194,12 @@ export function QuickSwitchList({
   // A label two rows share names its area up front, e.g. "Voice › API Keys"
   // beside the API Keys page itself — and the alphabet follows what is SHOWN,
   // so that row sorts under "V…", where the eye looks for it.
-  const ranked = rankQuickSwitch(query, labelFor)
-    .map((row) => {
-      const area = row.entry.parentLabelKey ? label(row.entry.parentLabelKey, "") : "";
-      const shown = area && ambiguous.has(row.entry.key) ? `${area} › ${row.label}` : row.label;
-      return { ...row, area, shown, prefix: labelStartsWith(shown, normalizeQuery(query)) };
-    })
-    // One or two letters list only what visibly starts with them: "a" must not
-    // show "Voice › API Keys" just because the tab underneath is "API Keys".
-    .filter((row) => row.prefix || normalizeQuery(query).length > SHORT_QUERY)
-    .sort((a, b) => compareMatches({ ...a, label: a.shown }, { ...b, label: b.shown }));
+  const areaFor = (item: QuickSwitchEntry) => item.parentLabelKey ? label(item.parentLabelKey, "") : "";
+  const ranked = rankQuickSwitch(query, (item) => {
+    const name = labelFor(item);
+    const area = ambiguous.has(item.key) ? areaFor(item) : "";
+    return area ? `${area} › ${name}` : name;
+  }).filter((row) => row.prefix || normalizeQuery(query).length > SHORT_QUERY);
   const settingsMatches = useMemo(
     () => strongSettingsMatches(query, searchSettingsOptions(language, query, t)),
     [query, language, t],
@@ -287,7 +281,7 @@ export function QuickSwitchList({
       </Command.Empty>
       {ranked.length > 0 && (
         <Command.Group heading={t("quick_switch.group_sections")} className={GROUP}>
-          {ranked.map(({ entry: item, label: text, area, shown }) => {
+          {ranked.map(({ entry: item, label: shown }) => {
             const here = item.section === activeSection && !item.surface;
             return (
               <ResultRow
@@ -296,7 +290,7 @@ export function QuickSwitchList({
                 testId={`quick-switch-${item.key}`}
                 icon={item.icon}
                 label={shown}
-                detail={here ? t("quick_switch.current") : shown === text ? area : ""}
+                detail={here ? t("quick_switch.current") : ambiguous.has(item.key) ? "" : areaFor(item)}
                 size={size}
                 onSelect={() => go(item)}
               />

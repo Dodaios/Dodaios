@@ -223,6 +223,109 @@ def _note_lead_input(
         log.debug("agent chat: lead turn input not recorded", exc_info=True)
 
 
+async def _turn_model_ladder(
+    runner: str, session: Any, placement: Any, handle: Any
+) -> list[str] | tuple[str, ...] | None:
+    """Check the selected coding-thread model against the launching account's catalog."""
+    model_ladder: list[str] | tuple[str, ...] | None = None
+    if runner == "codex-cli" and placement is None:
+        models = await asyncio.to_thread(
+            _rc.read_codex_models, required_model=session.model
+        )
+        if session.model and (
+            models is None or not any(row["id"] == session.model for row in models)
+        ):
+            if models is not None and getattr(session, "surface", "") == "agent":
+                raise CliUnavailable(
+                    f"The selected runner does not offer {session.model!r} for this "
+                    "account. Select an available model in the thread."
+                )
+            log.warning(
+                "agent chat %s: model %r is not in the Codex catalog; passing it on",
+                handle.turn_id,
+                session.model,
+            )
+        for row in models or []:
+            if row["id"] == session.model:
+                model_ladder = list(row.get("efforts", []))
+                break
+    if runner == "claude-cli":
+        from dodaios.agent_chat.catalog import claude_model_efforts
+
+        # Claude Code folds a level the model lacks on its own (Opus
+        # 4.6 runs ``--effort xhigh`` as high); fold it here first so
+        # the flag, the note below and the composer name one level.
+        model_ladder = claude_model_efforts(session.model)
+    if runner == "agy-cli" and placement is None:
+        # A chat can start before the model picker has loaded its catalog.
+        # Resolve the installed CLI's effort ladder off the event loop so
+        # newly available models keep the required model/effort pairing.
+        models = await asyncio.to_thread(_rc.read_agy_models_for_turn, session.model)
+        if session.model and getattr(session, "surface", "") == "agent":
+            from dodaios.agent_chat.runner_cli.agy import agy_lists
+
+            if _rc._agy_catalog_is_live() and not agy_lists(models, session.model):
+                raise CliUnavailable(
+                    f"The selected runner does not offer {session.model!r} for this "
+                    "account. Select an available model in the thread."
+                )
+    return model_ladder
+
+
+async def _maybe_run_async_cloud_turn(
+    handle: TurnHandle,
+    *,
+    runner: str,
+    prompt: str,
+    cwd: Path,
+    effort: str,
+    resume: str | None,
+    computer_id: str,
+) -> tuple[bool, str, _Outcome | None]:
+    """Run an async provider-cloud turn or report ``(cloud_mode, cloud_env, None)``."""
+    from dodaios.agent_chat.runner_cli.cloud import (
+        cloud_capability,
+        cloud_env_from_target,
+        is_cloud_target,
+    )
+
+    if not is_cloud_target(computer_id):
+        return False, "", None
+    cloud_env = cloud_env_from_target(computer_id)
+    cap = cloud_capability(runner)
+    if cap is None:
+        msg = f"Provider cloud execution is not supported by {runner}."
+        return True, cloud_env, _Outcome("error", msg, {}, None, None)
+    if cap.mode not in ("session", "task"):
+        return True, cloud_env, None
+    from dodaios.agent_chat.runner_cli.cloud_runner import run_async_cloud_turn
+
+    cloud_effort = effort
+    if runner == "claude-cli" and handle.session.model:
+        from dodaios.agent_chat.catalog import claude_model_efforts
+
+        session_provider = str(getattr(handle.session, "provider", "") or "claude-api")
+        session_effort = str(getattr(handle.session, "effort", effort) or effort)
+        cloud_effort = effort_for_model(
+            session_provider,
+            session_effort,
+            claude_model_efforts(handle.session.model),
+        )
+    status, err, sid = await run_async_cloud_turn(
+        handle,
+        runner=runner,
+        prompt=prompt,
+        cwd=cwd,
+        model=handle.session.model,
+        effort=cloud_effort,
+        resume=resume,
+        cloud_env=cloud_env,
+        cloud_repo=str(getattr(handle.session, "cloud_repo", "") or ""),
+        cloud_branch=str(getattr(handle.session, "cloud_branch", "") or ""),
+    )
+    return True, cloud_env, _Outcome(status, err, {}, None, sid)
+
+
 async def _run_cli_once(
     handle: TurnHandle,
     user_text: str,
@@ -241,6 +344,17 @@ async def _run_cli_once(
     # The picked model's own levels when the catalog knows them (``None`` =
     # the provider ladder applies); see ``effort_for_model``.
     model_ladder: list[str] | tuple[str, ...] | None = None
+    cloud_mode, cloud_env, cloud_outcome = await _maybe_run_async_cloud_turn(
+        handle,
+        runner=runner,
+        prompt=user_text,
+        cwd=cwd,
+        effort=effort,
+        resume=resume,
+        computer_id=str(getattr(session, "computer_id", "") or ""),
+    )
+    if cloud_outcome is not None:
+        return cloud_outcome
     # ``None`` = an external agent runtime, planned asynchronously (runner_acp).
     planner = _PLANNERS.get(runner)
     vendor_session: str | None = None
@@ -274,36 +388,7 @@ async def _run_cli_once(
             cwd=cwd,
             ignore_user_config=identity is not None or bool(getattr(handle, "gateway_only", False)),
         ):
-            if runner == "codex-cli" and placement is None:
-                models = await asyncio.to_thread(
-                    _rc.read_codex_models, required_model=session.model
-                )
-                if session.model and (
-                    models is None or not any(row["id"] == session.model for row in models)
-                ):
-                    # Pass it through: Codex itself reports an invalid model,
-                    # as it does in a terminal.
-                    log.warning(
-                        "agent chat %s: model %r is not in the Codex catalog; passing it on",
-                        handle.turn_id,
-                        session.model,
-                    )
-                for row in models or []:
-                    if row["id"] == session.model:
-                        model_ladder = list(row.get("efforts", []))
-                        break
-            if runner == "claude-cli":
-                from dodaios.agent_chat.catalog import claude_model_efforts
-
-                # Claude Code folds a level the model lacks on its own (Opus
-                # 4.6 runs ``--effort xhigh`` as high); fold it here first so
-                # the flag, the note below and the composer name one level.
-                model_ladder = claude_model_efforts(session.model)
-            if runner == "agy-cli" and placement is None:
-                # A chat can start before the model picker has loaded its catalog.
-                # Resolve the installed CLI's effort ladder off the event loop so
-                # newly available models keep the required model/effort pairing.
-                await asyncio.to_thread(_rc.read_agy_models_for_turn, session.model)
+            model_ladder = await _turn_model_ladder(runner, session, placement, handle)
             plan: CliPlan
             if planner is None:
                 from dodaios.agent_chat.runner_acp import plan_runtime_turn
@@ -346,6 +431,8 @@ async def _run_cli_once(
                 custom_kwargs: dict[str, Any] = (
                     {"provider": session.provider, "session_id": session.session_id}
                     if runner == "custom-cli"
+                    else {"cloud": cloud_mode, "cloud_env": cloud_env}
+                    if runner == "agy-cli" and cloud_mode
                     else {}
                 )
                 plan = planner(
