@@ -99,6 +99,8 @@ class Cell:
     nudges: tuple[int, ...] = ()
     #: The ids of those runs, in the same order.
     runs: tuple[str, ...] = ()
+    #: When each of those runs came to its end, in the same order.
+    ended_ms: tuple[int, ...] = ()
 
     @property
     def settled(self) -> int:
@@ -148,11 +150,13 @@ class Cell:
             "last": self.last(),
         }
 
-    def last(self) -> list[dict[str, str]]:
-        """Its last :data:`LAST_RUNS` settled runs, the newest first: id and outcome."""
+    def last(self) -> list[dict[str, Any]]:
+        """Its last :data:`LAST_RUNS` settled runs, the newest first: id, outcome, when it ended."""
         return [
-            {"id": run, "outcome": ended}
-            for run, ended in zip(self.runs[:LAST_RUNS], self.outcomes, strict=False)
+            {"id": run, "outcome": ended, "at_ms": at}
+            for run, ended, at in zip(
+                self.runs[:LAST_RUNS], self.outcomes, self.ended_ms, strict=False
+            )
         ]
 
 
@@ -171,6 +175,7 @@ def cells(runs: list[Run], proposals: dict[str, Proposal]) -> dict[CellKey, Cell
             outcomes=tuple(outcome(run) for run in found),
             nudges=tuple(nudges_of(run) for run in found),
             runs=tuple(run.id for run in found),
+            ended_ms=tuple(run.updated_ms for run in found),
         )
         for key, found in ended.items()
     }

@@ -205,6 +205,8 @@ export type CellOutcome = "clean" | "corrected" | "closed" | "failed" | "decline
 export interface FolioCellRun {
   id: string;
   outcome: CellOutcome;
+  /** When the run came to its end; 0 when the backend does not say. */
+  at_ms: number;
 }
 
 /**
@@ -634,7 +636,7 @@ function normalizeLast(raw: unknown): FolioCellRun[] {
   return list<Partial<FolioCellRun>>(raw)
     .filter((run) => text(run?.id) !== "" && CELL_OUTCOMES.includes(run.outcome as CellOutcome))
     .slice(0, CELL_LAST_RUNS)
-    .map((run) => ({ id: text(run.id), outcome: run.outcome as CellOutcome }));
+    .map((run) => ({ id: text(run.id), outcome: run.outcome as CellOutcome, at_ms: count(run.at_ms) }));
 }
 
 function normalizeCell(raw: Partial<FolioCell>): FolioCell {

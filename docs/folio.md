@@ -328,18 +328,42 @@ Per **source** of proposals (issue, scout, idea, team talk, the person) the
 record counts what was started, declined by the agent, discarded by the
 person and merged. `GET /api/folio` carries all of it as `record`, per
 project that is switched on. Each cell also names its last 5 settled runs,
-the newest first, as `last` (`id`, `outcome`).
+the newest first, as `last` (`id`, `outcome`, `at_ms`: when the run ended).
 
-**The competence map.** The page draws the cells as a grid
-(`views/folio/CompetenceMap.tsx`): a row per kind of work, a column per level
-1 to 4. A square shows one of six states, each with its own shape and word as
-well as a colour: no run yet, too few runs for a verdict (with "x of n"),
-learning, mastered, losing ground, resting. Inside it the last 5 runs are five
-marks, the oldest first; a mark opens its run in the reading pane when the
-page holds that run. Two sources that share a kind and a level share a square
-and keep one line each; the page adds nothing up. The selected square says its
-counts in sentences below the map. The arrow keys move through the grid, and
-in a narrow pane the map scrolls inside its own frame.
+**The page of a project** (`views/FolioView.tsx`, `views/folio/Inbox.tsx`) is
+one column, at every width. From the top: a field for an idea of the person's
+own (Enter sends it; the first line is the title, the whole text the order), a
+row of pills with the kinds of work that occur in the project (one is on at a
+time and filters every section), then the sections in a fixed order: *Needs
+you* (work to review, proposals to approve), *Pull requests* (runs in work),
+*Ideas* (research, proposals that wait for a coding agent), *History* and
+*Learned* (goals, kinds of work, a source that rests, lessons, checks). A
+section is one bordered list of rows and shows 6 of them; "View all" shows
+the rest.
+
+A row is one button: an icon whose shape and colour say its state, a title on
+one line, and a quiet line of at most three facts that ends with the row's
+time. Inside a section the newest row stands first, by that time. A check
+carries no time in the contract and stands last.
+
+A click on a row whose run has a coding thread opens that thread in the
+Agentic IDE; in the desktop app its pull request opens beside it, in the side
+panel's browser tab (`openRunThread` in `views/folio/Runs.tsx`). Outside the
+desktop app there is no side browser, so only the thread opens. Work that
+waits for review is the exception: its row opens its detail on the page,
+because approving, asking for changes and rejecting are done there; the detail
+links to the thread. Every other row opens its detail over the list, with a
+link back to the list.
+
+**What it knows** is a row per cell under *Learned*
+(`views/folio/CellRecord.tsx`): an icon for one of six states, each with its
+own shape and word as well as a colour (no run yet, too few runs for a verdict
+with "x of n", learning, mastered, losing ground, resting), the title ("Fix ·
+level 1 work", with the source where two sources share a kind and a level),
+the number of runs, and at the right its last 5 runs as five small marks, the
+oldest first. The row opens the cell's detail: the counts and the learning
+progress in sentences, the last runs by name with a link to each run the page
+holds, the legend of the shapes, and where the project's proposals come from.
 
 "Losing ground" and "resting" are shown only when the backend reports them
 for a cell, as `standing: "losing"` or `standing: "resting"`. `record.py` does

@@ -116,7 +116,6 @@
     "pr": {
       "link": "Pull-Request #{number}",
       "draft": "Entwurf",
-      "ready": "offen zur Prüfung",
       "checks": "Prüfungen: {checks}",
       "check": {
         "success": "bestanden",
@@ -203,17 +202,12 @@
       "sent": "{name} liest das Projekt. Neue Vorschläge erscheinen hier."
     },
     "idea": {
-      "open": "Eigene Idee hinzufügen",
-      "title_label": "Was soll getan werden?",
-      "title_placeholder": "Eine Zeile, zum Beispiel: Der Export-Knopf tut bei einer leeren Liste nichts",
-      "prompt_label": "Der Auftrag an den Coding-Agenten",
-      "prompt_placeholder": "Sag, was danach anders sein soll. Einfache Worte genügen.",
-      "send": "Vorschlag hinzufügen",
-      "cancel": "Abbrechen",
-      "missing": "Schreib eine Zeile als Titel und ein paar Worte als Auftrag."
+      "label": "Deine Idee für dieses Projekt",
+      "placeholder": "Beschreibe eine Idee für dieses Projekt…",
+      "added": "Deine Idee steht auf der Liste.",
+      "send": "Idee hinzufügen"
     },
     "building": {
-      "title": "In Arbeit",
       "empty": "Nichts wird gebaut. Ein freigegebener Vorschlag beginnt in wenigen Minuten.",
       "empty_paused": "Nichts wird gebaut. Alles ist angehalten."
     },
@@ -340,7 +334,6 @@
     "chronicle": {
       "title": "Verlauf",
       "empty": "Abgeschlossene und aufgegebene Arbeit wird hier vermerkt, die neueste zuerst.",
-      "more": "{n} ältere Einträge zeigen",
       "declined": "Der Agent hat nichts geändert und gesagt, warum:"
     },
     "visual": {
@@ -381,18 +374,17 @@
     "inbox": {
       "label": "Arbeit in {project}",
       "needs": "Wartet auf dich",
-      "next": "Als Nächstes",
       "learned": "Gelernt",
-      "learned_row": "Prüfungen und Lehren",
-      "learned_meta": "{checks} Prüfungen, {lessons} Lehren",
-      "review_meta": "Wartet auf deine Prüfung",
       "local_branch": "Lokaler Branch",
-      "queued_meta": "Freigegeben, wartet auf einen Coding-Agenten",
       "needs_empty": "Gerade wartet nichts auf dich.",
-      "select": "Wähle links einen Eintrag, um ihn hier zu lesen.",
       "back": "Alle Einträge",
-      "goals_meta": "{open} offen, {done} bewertet",
-      "record_meta": "{n} abgeschlossene Läufe gezählt"
+      "work": "Pull Requests",
+      "ideas": "Ideen",
+      "kinds": "Art der Arbeit",
+      "all_kinds": "Alle",
+      "view_all": "Alle anzeigen",
+      "view_fewer": "Weniger anzeigen",
+      "kind_empty": "Von dieser Art von Arbeit gibt es hier noch nichts."
     },
     "outcome": {
       "merged": "zusammengeführt",
@@ -456,8 +448,6 @@
     },
     "record": {
       "title": "Was es über seine Arbeit weiß",
-      "cells": "Nach Art der Arbeit",
-      "empty": "Hier ist noch kein Lauf zu Ende gegangen, also gibt es nichts zu zählen.",
       "run_one": "1 Lauf",
       "runs": "{n} Läufe",
       "outcome": {
@@ -475,42 +465,6 @@
       },
       "nudges": "Folgeaufträge pro Lauf, Median: {value}",
       "mastered_title": "Mindestens vier der letzten fünf Läufe wurden unverändert zusammengeführt. {name} beginnt zuerst andere Arten von Arbeit.",
-      "map": {
-        "label": "Die Kompetenzkarte: Arten von Arbeit nach Stufe",
-        "about": "Ein Feld je Art von Arbeit und Stufe. Die Marken in einem Feld sind seine letzten fünf Läufe, der älteste zuerst; eine Marke öffnet ihren Lauf.",
-        "kind": "Art der Arbeit",
-        "level": "Stufe {level}",
-        "state": {
-          "unknown": "Noch kein Lauf",
-          "too_few": "Zu wenige Läufe",
-          "learning": "Lernt",
-          "mastered": "Beherrscht",
-          "losing": "Lässt nach",
-          "resting": "Ruht"
-        },
-        "few": "Zu wenige: {settled} von {needed}",
-        "mark": {
-          "clean": "Unverändert zusammengeführt",
-          "corrected": "Nach deiner Änderung zusammengeführt",
-          "closed": "Geschlossen oder abgelehnt",
-          "failed": "Gescheitert",
-          "declined": "Vom Agenten abgelehnt"
-        },
-        "open_run": "Lauf {n} von {total}, {what}: öffnen",
-        "name": "{what}, Stufe {level}: {detail}",
-        "said": "{what}. {counted}. {detail}",
-        "said_source": "{source}: {what}. {counted}. {detail}",
-        "legend_states": "Was ein Feld sagt",
-        "legend_marks": "Wie ein Lauf endete",
-        "detail": "Das gewählte Feld in Sätzen",
-        "unknown": "Bei dieser Art von Arbeit ist auf dieser Stufe noch kein Lauf zu Ende gegangen.",
-        "last_one": "Der letzte Lauf",
-        "last": "Die letzten {n} Läufe, der neueste zuerst",
-        "standing": {
-          "losing": "Lässt nach: Die jüngsten Läufe gingen schlechter aus als die davor.",
-          "resting": "Ruht: {name} beginnt diese Arbeit vorerst nicht von sich aus."
-        }
-      },
       "sources": "Woher die Vorschläge kommen",
       "sources_empty": "Hier wurde noch kein Vorschlag geschrieben.",
       "source": {
@@ -519,7 +473,32 @@
         "discarded": "von dir verworfen: {n}",
         "merged": "zusammengeführt: {n}"
       },
-      "rest": "Ruht seit {since}: Ihre letzten {n} Vorschläge wurden abgelehnt oder verworfen (abgelehnt: {declined}, verworfen: {discarded}). Bis {until} beginnt {name} keinen ihrer Vorschläge von selbst. Du kannst sie trotzdem freigeben."
+      "rest": "Ruht seit {since}: Ihre letzten {n} Vorschläge wurden abgelehnt oder verworfen (abgelehnt: {declined}, verworfen: {discarded}). Bis {until} beginnt {name} keinen ihrer Vorschläge von selbst. Du kannst sie trotzdem freigeben.",
+      "state": {
+        "unknown": "Noch kein Lauf",
+        "too_few": "Zu wenige Läufe",
+        "learning": "Lernt",
+        "mastered": "Beherrscht",
+        "losing": "Lässt nach",
+        "resting": "Ruht"
+      },
+      "state_few": "Zu wenige Läufe: {settled} von {needed}",
+      "mark": {
+        "clean": "Unverändert zusammengeführt",
+        "corrected": "Nach deiner Änderung zusammengeführt",
+        "closed": "Geschlossen oder abgelehnt",
+        "failed": "Gescheitert",
+        "declined": "Vom Agenten abgelehnt"
+      },
+      "marks": "Die letzten Läufe, der älteste zuerst: {what}",
+      "standing": {
+        "losing": "Lässt nach: Die jüngsten Läufe gingen schlechter aus als die davor.",
+        "resting": "Ruht: {name} beginnt diese Arbeit vorerst nicht von sich aus."
+      },
+      "last_one": "Der letzte Lauf",
+      "last": "Die letzten {n} Läufe, der neueste zuerst",
+      "legend_states": "Was die Formen sagen",
+      "legend_marks": "Wie ein Lauf endete"
     },
     "research": {
       "scope": "Fragestellung eingrenzen",
@@ -537,6 +516,23 @@
       "unread": "Nicht lesbare Quellen",
       "capacity": "Die Recherche wartet auf freie Kapazität.",
       "retry": "Die Recherche versucht es später erneut."
+    },
+    "row": {
+      "pr": "#{number}",
+      "created": "erstellt {when}",
+      "updated": "aktualisiert {when}",
+      "state": {
+        "open": "Offen",
+        "pending": "Prüfungen laufen noch",
+        "failing": "Prüfungen gescheitert",
+        "building": "In Arbeit",
+        "merged": "Zusammengeführt",
+        "failed": "Gescheitert",
+        "idea": "Idee",
+        "queued": "Freigegeben",
+        "check": "Prüfung",
+        "lesson": "Lektion"
+      }
     }
   }
 }

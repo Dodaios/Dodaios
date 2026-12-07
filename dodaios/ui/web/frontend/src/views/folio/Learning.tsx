@@ -4,18 +4,17 @@
  *
  * The goals it set itself: each one a sentence that can be counted, the numbers
  * it started from, how far it is ("2 of 5 runs so far"), and the result once
- * the runs are in. And what it knows about its work: the competence map (a
- * square per kind of work and level, `CompetenceMap.tsx`), and below it which
- * sources of proposals are rested. Every number is a count, "x of n"; no percentage is
+ * the runs are in. And where its proposals come from: per source what became
+ * of them, and which sources are rested. What it knows about each kind of work
+ * is in `CellRecord.tsx`. Every number is a count, "x of n"; no percentage is
  * ever shown, and with too few runs the page says so.
  *
  * Entries are separated by space and a hairline, never boxed.
  */
 import { fill, useT } from "@/i18n";
 import { Badge } from "@/components/ui/badge";
-import type { FolioGoal, FolioRecord, FolioSourceRecord } from "@/lib/folioApi";
-import { CompetenceMap, type OpenableRuns } from "./CompetenceMap";
-import { Block, DetailHead, PANE, joinFacts } from "./parts";
+import type { FolioGoal, FolioSourceRecord } from "@/lib/folioApi";
+import { DetailHead, PANE, joinFacts } from "./parts";
 import { inkDay, word, type Translate } from "./words";
 
 /** A list of entries: each one a few lines, a hairline between them. */
@@ -133,47 +132,36 @@ function SourceEntry({ source, locale }: { source: FolioSourceRecord; locale: st
   );
 }
 
-export function KnowledgeDetail({
-  record,
-  locale,
-  runs,
-  onOpenRun,
-}: {
-  record: FolioRecord | undefined;
-  locale: string;
-  /** The settled runs the page holds, by id, with the title of their work: a mark on the map opens one. */
-  runs?: OpenableRuns;
-  onOpenRun?: (id: string) => void;
-}) {
+/** Where the proposals come from: per source what was started, declined, discarded and merged, and whether it rests. */
+export function SourcesDetail({ sources, locale }: { sources: FolioSourceRecord[]; locale: string }) {
   const t = useT();
-  const cells = record?.cells ?? [];
-  const sources = record?.sources ?? [];
   return (
-    <article className={PANE} data-testid="folio-record">
-      <DetailHead title={t("folio.record.title")} />
-      <Block title={t("folio.record.cells")}>
-        <div className="flex flex-col gap-3">
-          {cells.length === 0 && (
-            <p className="text-muted-foreground" data-testid="folio-record-empty">
-              {t("folio.record.empty")}
-            </p>
-          )}
-          <CompetenceMap cells={cells} locale={locale} runs={runs} onOpenRun={onOpenRun} />
-        </div>
-      </Block>
-      <Block title={t("folio.record.sources")}>
-        {sources.length === 0 ? (
-          <p className="text-muted-foreground" data-testid="folio-sources-empty">
-            {t("folio.record.sources_empty")}
-          </p>
-        ) : (
-          <ul className={LIST}>
-            {sources.map((source) => (
-              <SourceEntry key={source.source} source={source} locale={locale} />
-            ))}
-          </ul>
-        )}
-      </Block>
+    <article className={PANE} data-testid="folio-sources">
+      <DetailHead title={t("folio.record.sources")} />
+      {sources.length === 0 ? (
+        <p className="text-reading text-muted-foreground" data-testid="folio-sources-empty">
+          {t("folio.record.sources_empty")}
+        </p>
+      ) : (
+        <ul className={LIST}>
+          {sources.map((source) => (
+            <SourceEntry key={source.source} source={source} locale={locale} />
+          ))}
+        </ul>
+      )}
     </article>
   );
+}
+
+/** A goal's name and its line of progress or result, for its row in the list. */
+export function goalRow(t: Translate, goal: FolioGoal, locale: string): { title: string; line: string } {
+  const key = `folio.goals.${goal.kind}`;
+  const now = goalValues(t, goal, goal.progress, locale);
+  const progressKey = goal.kind === "nudges" && goal.progress.counted === 0 ? "progress_none" : "progress";
+  const said = (name: string) => {
+    const text = t(`${key}.${name}`);
+    // A kind of goal this build has no words for reads as a goal, never as a key.
+    return text === `${key}.${name}` ? "" : fill(text, now);
+  };
+  return { title: said("name") || t("folio.goals.title"), line: said(goal.state === "open" ? progressKey : "result") };
 }

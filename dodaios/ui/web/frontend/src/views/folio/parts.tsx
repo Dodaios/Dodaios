@@ -117,5 +117,8 @@ export function DetailHead({
   );
 }
 
-/** The reading pane's column: a reading measure, generous space between parts. */
-export const PANE = "mx-auto flex w-full max-w-[880px] flex-col gap-8 px-8 py-6 [container-type:inline-size]";
+/** The page's one column: the list and every detail share its measure. */
+export const COLUMN = "mx-auto w-full max-w-[800px] px-6";
+
+/** A detail in that column: generous space between its parts. */
+export const PANE = `${COLUMN} flex flex-col gap-8 py-6 [container-type:inline-size]`;

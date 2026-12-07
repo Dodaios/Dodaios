@@ -1,10 +1,11 @@
 /**
  * Folio: the first visit asks which projects to look after and shows why the
- * assistant chose the ones it did; after that a project's page shows its mode,
- * its level with the counts behind it, the proposals with the critic's
- * objection, the work in hand with its journal, and the work that waits for
- * review, on GitHub or as a diff of a local branch. Every action reaches its
- * route, and a failure is said beside the control, never in a toast.
+ * assistant chose the ones it did; after that a project's page is one column:
+ * a field for an idea, the kinds of work as a filter, and sections of rows
+ * (what needs the person, the pull requests in work, the ideas, the history,
+ * what it learned). A row whose run has a coding thread leads to that thread;
+ * every other row opens its detail over the list, with a way back. Every action
+ * reaches its route, and a failure is said beside the control, never in a toast.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -14,7 +15,9 @@ import { FolioView } from "@/views/FolioView";
 import { loadLocaleChunk, setUiLanguage } from "@/i18n";
 import type { FolioOverview } from "@/lib/folioApi";
 import { useEventStore } from "@/store/events";
+import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeThreadsStore } from "@/store/ideThreads";
+import { useIdeBrowserLinkStore } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { folioKeys } from "@/hooks/useFolio";
 import { firstVisitOverview, localDiff, readingOverview, workingOverview } from "@/views/folio/testFixtures";
 
@@ -117,15 +120,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** The keys of the rows of the list, in list order. */
-const rowKeys = () => screen.getAllByTestId("folio-row").map((row) => row.dataset.key);
+/** Back on the list, with every section shown whole. */
+function wholeList(): void {
+  const back = screen.queryByTestId("folio-back");
+  if (back) fireEvent.click(back);
+  for (const more of screen.queryAllByTestId("folio-view-all")) {
+    if (more.getAttribute("aria-expanded") !== "true") fireEvent.click(more);
+  }
+}
 
-/** Opens a row of the list and returns the reading pane. */
-function openRow(key: string): HTMLElement {
+/** The keys of the rows of the whole list, in list order. */
+const rowKeys = () => {
+  wholeList();
+  return screen.queryAllByTestId("folio-row").map((row) => row.dataset.key);
+};
+
+/** The keys of the rows of one section as it stands. */
+const groupKeys = (id: string) => within(screen.getByTestId(`folio-group-${id}`)).getAllByTestId("folio-row").map((row) => row.dataset.key);
+
+/** A row of the list by its key, from wherever the page stands. */
+function rowOf(key: string): HTMLElement {
+  wholeList();
   const row = screen.getAllByTestId("folio-row").find((r) => r.dataset.key === key);
   if (!row) throw new Error(`no row ${key}; rows: ${rowKeys().join(", ")}`);
-  fireEvent.click(row);
+  return row;
+}
+
+/** Opens a row of the list and returns its detail, which stands over the list. */
+function openRow(key: string): HTMLElement {
+  fireEvent.click(rowOf(key));
   return screen.getByTestId("folio-pane");
+}
+
+/** The coding thread the Agentic IDE shows. */
+const threadOpen = () => useIdeThreadsStore.getState().selection?.sessionId;
+
+/** A run with a coding thread leads there on a click; without one its row opens its detail here. */
+function withoutThreads(): void {
+  for (const run of state.runs) run.thread = "";
 }
 
 /** The mode that is on in a mode switch (`folio-modes`), as its number. */
@@ -272,26 +304,161 @@ describe("a project's page", () => {
     expect(screen.getByTestId("folio-status").textContent).toContain("In work now: Search finds notes with accents.");
   });
 
-  it("lists the work grouped by what the person does with it, and opens the first entry", async () => {
+  it("is one column of sections, each a list of rows, and opens nothing by itself", async () => {
     renderView();
     await screen.findByTestId("folio-project");
-    expect(rowKeys()).toEqual([
-      "review:r-paste",
-      "proposal:p-mic",
-      "proposal:p-sync",
-      "proposal:p-export",
-      "work:r-search",
-      "past:run:r-dates",
-      "past:run:r-cache",
-      "past:proposal:p-theme",
-      "goals",
-      "record",
-      "learned",
+    // The idea field stands first, then the kinds, then the sections.
+    const page = screen.getByTestId("folio-project");
+    const order = ["folio-idea-form", "folio-kinds", "folio-inbox"].map((id) => within(page).getByTestId(id));
+    expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(order[1].compareDocumentPosition(order[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId("folio-pane")).toBeNull();
+    expect(within(screen.getByTestId("folio-inbox")).getAllByRole("heading").map((h) => h.textContent)).toEqual([
+      "Needs you",
+      "Pull requests",
+      "Ideas",
+      "History",
+      "Learned",
     ]);
-    expect(within(screen.getByTestId("folio-group-needs")).getAllByTestId("folio-row")).toHaveLength(3);
-    // The first entry is open: the work that waits for review.
-    expect(within(screen.getByTestId("folio-pane")).getByTestId("folio-run-review").dataset.run).toBe("r-paste");
-    expect(screen.getAllByTestId("folio-row")[0].getAttribute("aria-current")).toBe("true");
+    expect(groupKeys("needs")).toEqual(["review:r-paste", "proposal:p-mic", "proposal:p-sync"]);
+    expect(groupKeys("work")).toEqual(["work:r-search"]);
+    expect(groupKeys("ideas")).toEqual(["proposal:p-export"]);
+    expect(groupKeys("past")).toEqual(["past:run:r-dates", "past:run:r-cache", "past:proposal:p-theme"]);
+    // A section shows six rows; "View all" shows the rest and folds them away again.
+    expect(groupKeys("learned")).toHaveLength(6);
+    const more = within(screen.getByTestId("folio-group-learned")).getByTestId("folio-view-all");
+    expect(more.textContent).toBe("View all");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(more);
+    // The newest first, whatever it is; the checks, which carry no time, stand last.
+    expect(groupKeys("learned")).toEqual([
+      "goal:g-source",
+      "cell:scout:fix:1",
+      "source:idea",
+      "goal:g-level",
+      "goal:g-nudges",
+      "cell:scout:prototype:3",
+      "lesson:l-1",
+      "lesson:l-2",
+      "goal:g-first",
+      "check:c-tests",
+      "check:c-lock",
+    ]);
+    fireEvent.click(within(screen.getByTestId("folio-group-learned")).getByTestId("folio-view-all"));
+    expect(groupKeys("learned")).toHaveLength(6);
+    // A section that fits has no such link.
+    expect(within(screen.getByTestId("folio-group-past")).queryByTestId("folio-view-all")).toBeNull();
+  });
+
+  it("a row is one button: an icon for its state, a title, a line of facts, at most one small sign", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    for (const row of screen.getAllByTestId("folio-row")) {
+      expect(row.tagName).toBe("BUTTON");
+      expect(row.querySelectorAll("button, a")).toHaveLength(0);
+      expect(within(row).getByTestId("folio-row-icon").querySelector("svg")).toBeTruthy();
+      expect(within(row).getByTestId("folio-row-title").textContent).not.toBe("");
+      expect(within(row).queryAllByTestId("folio-row-aside").length).toBeLessThanOrEqual(1);
+      expect(row.textContent).not.toContain("%");
+    }
+    const review = rowOf("review:r-paste");
+    expect(within(review).getByTestId("folio-row-title").textContent).toBe("Open: Pasting a picture keeps its file name");
+    const meta = within(review).getByTestId("folio-row-meta").textContent ?? "";
+    // Three facts at most, and the last one is the time the section is sorted by.
+    expect(meta.split(" \u00b7 ")).toEqual(["#231", "Fix", "updated 35 minutes ago"]);
+    expect(within(review).queryByTestId("folio-row-aside")).toBeNull();
+    for (const row of screen.getAllByTestId("folio-row")) {
+      const facts = (within(row).getByTestId("folio-row-meta").textContent ?? "").split(" \u00b7 ");
+      expect(facts.length).toBeLessThanOrEqual(3);
+      if (row.dataset.type !== "check") expect(facts[facts.length - 1]).toMatch(/^(created|updated) /);
+    }
+    // A run in work without a pull request says that it is a local branch.
+    expect(within(rowOf("work:r-search")).getByTestId("folio-row-meta").textContent).toContain("Local branch");
+    expect(within(rowOf("proposal:p-mic")).getByTestId("folio-row-meta").textContent).toBe("Fix \u00b7 created 50 minutes ago");
+  });
+
+  it("the kinds of work in the project filter every section, one at a time", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    const pills = () => screen.getAllByTestId("folio-kind");
+    expect(pills()[0].dataset.kind).toBe("all");
+    expect(pills()[0].getAttribute("aria-pressed")).toBe("true");
+    // Only kinds that occur here, and no count on any of them.
+    const kinds = pills().slice(1).map((pill) => pill.dataset.kind!);
+    expect(kinds).toContain("fix");
+    expect(new Set(kinds).size).toBe(kinds.length);
+    for (const pill of pills()) expect(pill.textContent).not.toMatch(/\d/);
+    const everything = rowKeys();
+
+    fireEvent.click(pills().find((pill) => pill.dataset.kind === "fix")!);
+    expect(pills().filter((pill) => pill.getAttribute("aria-pressed") === "true").map((pill) => pill.dataset.kind)).toEqual(["fix"]);
+    const fixes = rowKeys();
+    expect(fixes).toContain("review:r-paste");
+    expect(fixes).toContain("cell:scout:fix:1");
+    expect(fixes).not.toContain("cell:scout:prototype:3");
+    expect(fixes).not.toContain("proposal:p-sync");
+    expect(fixes.length).toBeLessThan(everything.length);
+    for (const key of fixes) expect(everything).toContain(key);
+
+    fireEvent.click(pills()[0]);
+    expect(rowKeys()).toEqual(everything);
+  });
+
+  it("opens a detail over the list at every width, and comes back to the row it left", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    const pane = openRow("proposal:p-sync");
+    expect(within(pane).getByTestId("folio-proposal").dataset.proposal).toBe("p-sync");
+    // The list gives way to the detail: nothing stands beside it.
+    expect(screen.queryByTestId("folio-inbox")).toBeNull();
+    expect(screen.queryByTestId("folio-idea-form")).toBeNull();
+    fireEvent.click(within(pane).getByTestId("folio-back"));
+    expect(screen.queryByTestId("folio-pane")).toBeNull();
+    expect(document.activeElement).toBe(screen.getAllByTestId("folio-row").find((row) => row.dataset.key === "proposal:p-sync"));
+  });
+
+  it("a row whose run has a coding thread leads to that thread", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    // In work, on a local branch: its thread.
+    fireEvent.click(rowOf("work:r-search"));
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+    expect(threadOpen()).toBe("thread-search");
+    expect(screen.queryByTestId("folio-pane")).toBeNull();
+    // A merged run: its thread. Outside the desktop app there is no side browser, and no window is opened for the pull request.
+    useEventStore.setState({ activeSection: "folio" });
+    fireEvent.click(rowOf("past:run:r-dates"));
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+    expect(threadOpen()).toBe("thread-dates");
+    expect(useIdeBrowserLinkStore.getState().pending).toBeNull();
+    // Work that waits for review opens here, where it is approved; its thread is one click further.
+    useEventStore.setState({ activeSection: "folio" });
+    const review = openRow("review:r-paste");
+    expect(within(review).getByTestId("folio-approve")).toBeTruthy();
+    fireEvent.click(within(review).getByTestId("folio-open-thread"));
+    expect(threadOpen()).toBe("thread-paste");
+    useEventStore.setState({ activeSection: "folio" });
+  });
+
+  it("in the desktop app the run's pull request opens beside its thread, in the side panel's browser", async () => {
+    vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+    try {
+      renderView();
+      await screen.findByTestId("folio-project");
+      fireEvent.click(rowOf("past:run:r-dates"));
+      expect(threadOpen()).toBe("thread-dates");
+      expect(useIdeBrowserLinkStore.getState().pending?.url).toBe(state.runs.find((run) => run.id === "r-dates")!.pr!.url);
+      expect(useIdeSidePanelStore.getState().tabs).toContain("browser");
+      // A run on a local branch has no pull request to show: its thread alone.
+      useIdeBrowserLinkStore.setState({ pending: null });
+      useEventStore.setState({ activeSection: "folio" });
+      fireEvent.click(rowOf("work:r-search"));
+      expect(threadOpen()).toBe("thread-search");
+      expect(useIdeBrowserLinkStore.getState().pending).toBeNull();
+    } finally {
+      useIdeBrowserLinkStore.setState({ pending: null });
+      useEventStore.setState({ activeSection: "folio" });
+    }
   });
 
   it("changes the mode in its switch, where every mode says what it means", async () => {
@@ -378,9 +545,11 @@ describe("proposals", () => {
     await screen.findByTestId("folio-project");
     fireEvent.click(within(openRow("proposal:p-mic")).getByTestId("folio-seal"));
     await waitFor(() => expect(writes()).toEqual(["POST /api/folio/proposals/p-mic/seal"]));
-    // It moves from "Needs you" to "Up next" and stays open in the pane.
-    await waitFor(() => expect(within(screen.getByTestId("folio-group-next")).getAllByTestId("folio-row").map((r) => r.dataset.key)).toContain("proposal:p-mic"));
-    expect(within(screen.getByTestId("folio-pane")).getByTestId("folio-sealed")).toBeTruthy();
+    // It stays open, approved, and in the list it has moved from "Needs you" to the ideas.
+    expect(await within(screen.getByTestId("folio-pane")).findByTestId("folio-sealed")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("folio-back"));
+    expect(groupKeys("ideas")).toContain("proposal:p-mic");
+    expect(groupKeys("needs")).not.toContain("proposal:p-mic");
   });
 
   it("says a failed approval beside the control, never in a toast", async () => {
@@ -411,44 +580,63 @@ describe("proposals", () => {
     renderView();
     await screen.findByTestId("folio-project");
     // Level 3 work still needs the person; the fix comes next by itself.
-    expect(within(screen.getByTestId("folio-group-needs")).getAllByTestId("folio-row").map((r) => r.dataset.key)).toEqual([
-      "review:r-paste",
-      "proposal:p-sync",
-    ]);
+    expect(groupKeys("needs")).toEqual(["review:r-paste", "proposal:p-sync"]);
+    expect(groupKeys("ideas")).toContain("proposal:p-mic");
     const mic = openRow("proposal:p-mic");
     expect(within(mic).getByTestId("folio-starts-itself")).toBeTruthy();
     expect(within(mic).queryByTestId("folio-seal")).toBeNull();
     expect(within(openRow("proposal:p-sync")).getByTestId("folio-seal")).toBeTruthy();
   });
 
-  it("adds the person's own idea and asks for new work", async () => {
+  it("adds the person's own idea from the field at the top and asks for new work", async () => {
     renderView();
-    fireEvent.click(await screen.findByTestId("folio-idea-open"));
-    // An empty form is not sent.
-    fireEvent.click(screen.getByTestId("folio-idea-send"));
-    expect(within(screen.getByTestId("folio-idea-form")).getByRole("alert").textContent).toContain("Write a line for the title");
+    const field = (await screen.findByTestId("folio-idea-text")) as HTMLTextAreaElement;
+    expect(field.getAttribute("placeholder")).toBe("Describe an idea for this project\u2026");
+    // An empty field is not sent.
+    expect((screen.getByTestId("folio-idea-send") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.submit(screen.getByTestId("folio-idea-form"));
     expect(writes()).toEqual([]);
-    fireEvent.change(screen.getByTestId("folio-idea-title"), { target: { value: "Dark mode for the export" } });
-    fireEvent.change(screen.getByTestId("folio-idea-prompt"), { target: { value: "The exported page follows the theme." } });
-    fireEvent.click(screen.getByTestId("folio-idea-send"));
+    // Shift+Enter starts a new line; Enter sends. The first line is the title, the whole text the order.
+    fireEvent.change(field, { target: { value: "Dark mode for the export\nThe exported page follows the theme." } });
+    fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+    expect(writes()).toEqual([]);
+    fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() =>
       expect(calls).toContainEqual({
         url: "/api/folio/proposals",
         method: "POST",
-        body: { project: "harbor-notes", title: "Dark mode for the export", prompt: "The exported page follows the theme." },
+        body: {
+          project: "harbor-notes",
+          title: "Dark mode for the export",
+          prompt: "Dark mode for the export\nThe exported page follows the theme.",
+        },
       }),
     );
-    await waitFor(() => expect(screen.queryByTestId("folio-idea-form")).toBeNull());
-    await waitFor(() => expect(rowKeys()).toContain("proposal:p-own"));
+    expect((await screen.findByTestId("folio-idea-added")).getAttribute("role")).toBe("status");
+    expect(field.value).toBe("");
+    await waitFor(() => expect(groupKeys("needs")).toContain("proposal:p-own"));
 
     fireEvent.click(screen.getByTestId("folio-scout"));
     expect((await screen.findByTestId("folio-scout-sent")).textContent).toContain("Nova is reading the project.");
     expect(calls).toContainEqual({ url: "/api/folio/scout", method: "POST", body: { project: "harbor-notes" } });
   });
+
+  it("says a failed idea under the field, never in a toast", async () => {
+    failing = { "/api/folio/proposals": [500, "The idea could not be saved."] };
+    renderView();
+    const field = await screen.findByTestId("folio-idea-text");
+    fireEvent.change(field, { target: { value: "Dark mode for the export" } });
+    fireEvent.click(screen.getByTestId("folio-idea-send"));
+    expect((await screen.findByRole("alert")).textContent).toBe("The idea could not be saved.");
+    expect((field as HTMLTextAreaElement).value).toBe("Dark mode for the export");
+    expect(useEventStore.getState().toasts).toEqual([]);
+  });
 });
 
 describe("work in hand", () => {
   it("shows where the run stands in the loop and its journal, with the nudges", async () => {
+    // A run whose coding thread is not there yet opens here.
+    withoutThreads();
     renderView();
     await screen.findByTestId("folio-project");
     const run = within(openRow("work:r-search")).getByTestId("folio-run-building");
@@ -473,25 +661,35 @@ describe("work in hand", () => {
     expect(lines[0].textContent).toContain("A clean copy of the project is ready.");
   });
 
-  it("stops a run and opens the agent's thread in the Agentic IDE", async () => {
+  it("stops a run that has no coding thread yet", async () => {
+    withoutThreads();
     renderView();
     await screen.findByTestId("folio-project");
     const run = within(openRow("work:r-search")).getByTestId("folio-run-building");
-    fireEvent.click(within(run).getByTestId("folio-open-thread"));
+    expect(within(run).queryByTestId("folio-open-thread")).toBeNull();
+    fireEvent.click(within(run).getByTestId("folio-stop"));
+    await waitFor(() => expect(writes()).toEqual(["POST /api/folio/runs/r-search/stop"]));
+    // Its row has left the work in hand, so the detail gives way to the list.
+    await waitFor(() => expect(screen.queryByTestId("folio-pane")).toBeNull());
+    expect(rowKeys()).not.toContain("work:r-search");
+    expect(rowKeys()).toContain("past:run:r-search");
+  });
+
+  it("opens the agent's thread in the Agentic IDE from the row", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    fireEvent.click(rowOf("work:r-search"));
     expect(useEventStore.getState().activeSection).toBe("agentic-ide");
     expect(useIdeThreadsStore.getState().layout).toBe("threads");
     useEventStore.setState({ activeSection: "folio" });
-    fireEvent.click(within(screen.getByTestId("folio-pane")).getByTestId("folio-stop"));
-    await waitFor(() => expect(writes()).toEqual(["POST /api/folio/runs/r-search/stop"]));
-    await waitFor(() => expect(rowKeys()).not.toContain("work:r-search"));
-    expect(rowKeys()).toContain("past:run:r-search");
   });
 });
 
 describe("a run in review", () => {
   it("on GitHub shows the decision first, then the summary, the tests, the files, the critic and the pull request", async () => {
     renderView();
-    const run = within(await screen.findByTestId("folio-pane")).getByTestId("folio-run-review");
+    await screen.findByTestId("folio-project");
+    const run = within(openRow("review:r-paste")).getByTestId("folio-run-review");
     expect(run.dataset.host).toBe("github");
     expect(run.textContent).toContain("Pasting a picture keeps its file name");
     expect(run.textContent).toContain("A second picture no longer replaces the first.");
@@ -518,11 +716,15 @@ describe("a run in review", () => {
   });
 
   it("approves, which merges", async () => {
+    withoutThreads();
     renderView();
-    const run = within(await screen.findByTestId("folio-pane")).getByTestId("folio-run-review");
+    await screen.findByTestId("folio-project");
+    const run = within(openRow("review:r-paste")).getByTestId("folio-run-review");
     fireEvent.click(within(run).getByTestId("folio-approve"));
     await waitFor(() => expect(writes()).toEqual(["POST /api/folio/runs/r-paste/approve"]));
-    await waitFor(() => expect(rowKeys()).toContain("past:run:r-paste"));
+    // Decided: the detail gives way to the list, and the work stands in the history.
+    await waitFor(() => expect(screen.queryByTestId("folio-pane")).toBeNull());
+    expect(groupKeys("past")).toContain("past:run:r-paste");
     const merged = within(openRow("past:run:r-paste")).getByTestId("folio-chronicle-entry");
     expect(merged.dataset.outcome).toBe("merged");
     expect(merged.textContent).toContain("Pasting a picture keeps its file name");
@@ -530,7 +732,8 @@ describe("a run in review", () => {
 
   it("sends a request for changes as an order to the coding agent", async () => {
     renderView();
-    const run = within(await screen.findByTestId("folio-pane")).getByTestId("folio-run-review");
+    await screen.findByTestId("folio-project");
+    const run = within(openRow("review:r-paste")).getByTestId("folio-run-review");
     fireEvent.click(within(run).getByTestId("folio-changes-open"));
     fireEvent.change(within(run).getByTestId("folio-changes-text"), { target: { value: "Use the date, not a counter." } });
     fireEvent.click(within(run).getByTestId("folio-changes-send"));
@@ -546,7 +749,8 @@ describe("a run in review", () => {
 
   it("rejects only after the person has confirmed it", async () => {
     renderView();
-    const run = within(await screen.findByTestId("folio-pane")).getByTestId("folio-run-review");
+    await screen.findByTestId("folio-project");
+    const run = within(openRow("review:r-paste")).getByTestId("folio-run-review");
     fireEvent.click(within(run).getByTestId("folio-reject-open"));
     expect(within(run).getByTestId("folio-reject-confirm").textContent).toContain(
       "The pull request is closed and its branch is deleted.",
@@ -564,7 +768,7 @@ describe("a run in review", () => {
     expect(page.dataset.project).toBe("tide-table");
     // Mode 2 on a local project stops at a branch, and its switch says so.
     expect(screen.getByTestId("folio-mode-2").getAttribute("title")).toContain("stops at a local branch");
-    const run = within(screen.getByTestId("folio-pane")).getByTestId("folio-run-review");
+    const run = within(openRow("review:r-units")).getByTestId("folio-run-review");
     expect(run.dataset.host).toBe("local");
     expect(within(run).getByTestId("folio-local-note").textContent).toContain("folio/height-in-feet");
     expect(within(run).queryByTestId("folio-pr")).toBeNull();
@@ -597,14 +801,14 @@ describe("a run in review", () => {
 
 describe("the history, the checks and the lessons", () => {
   it("keeps failed attempts visible, struck through, with their note", async () => {
+    withoutThreads();
     renderView();
     await screen.findByTestId("folio-project");
     // Newest first.
-    expect(within(screen.getByTestId("folio-group-past")).getAllByTestId("folio-row").map((r) => r.dataset.key)).toEqual([
-      "past:run:r-dates",
-      "past:run:r-cache",
-      "past:proposal:p-theme",
-    ]);
+    expect(groupKeys("past")).toEqual(["past:run:r-dates", "past:run:r-cache", "past:proposal:p-theme"]);
+    // In the row the state is the icon and a word in the line of facts.
+    expect(within(rowOf("past:run:r-cache")).getByTestId("folio-row-title").textContent).toBe("Failed: Cache the rendered preview");
+    expect(within(rowOf("past:run:r-dates")).getByTestId("folio-row-title").textContent).toBe("Merged: Sort notes by the day they were written");
     const merged = within(openRow("past:run:r-dates")).getByTestId("folio-chronicle-entry");
     expect(merged.dataset.outcome).toBe("merged");
     expect(merged.querySelector("s")).toBeNull();
@@ -628,14 +832,10 @@ describe("the history, the checks and the lessons", () => {
       updated_ms: Date.now() - 60_000,
     });
     state.proposals.push({ ...tried, id: "p-notes", title: "Work through the 4 open notes in checks.py", state: "declined", run: "r-notes" });
+    withoutThreads();
     renderView();
     await screen.findByTestId("folio-project");
-    expect(within(screen.getByTestId("folio-group-past")).getAllByTestId("folio-row").map((r) => r.dataset.key)).toEqual([
-      "past:run:r-notes",
-      "past:run:r-dates",
-      "past:run:r-cache",
-      "past:proposal:p-theme",
-    ]);
+    expect(groupKeys("past")).toEqual(["past:run:r-notes", "past:run:r-dates", "past:run:r-cache", "past:proposal:p-theme"]);
     const declined = within(openRow("past:run:r-notes")).getByTestId("folio-chronicle-entry");
     expect(declined.dataset.outcome).toBe("declined");
     expect(declined.querySelector("s")).toBeNull();
@@ -651,7 +851,14 @@ describe("the history, the checks and the lessons", () => {
   it("lists the reusable checks with their tally, and the lessons", async () => {
     renderView();
     await screen.findByTestId("folio-project");
-    const section = within(openRow("learned")).getByTestId("folio-checks");
+    // Each check and each lesson is a row of its own under what it learned.
+    const check = rowOf("check:c-tests");
+    expect(within(check).getByTestId("folio-row-title").textContent).toBe("Check: The tests were run, not only written");
+    expect(within(check).getByTestId("folio-row-meta").textContent).toBe("passed 6, failed 1");
+    expect(within(rowOf("check:c-lock")).getByTestId("folio-row-meta").textContent).toContain("passed");
+    expect(within(rowOf("lesson:l-1")).getByTestId("folio-row-title").textContent).toMatch(/^Lesson: ./);
+    expect(within(openRow("lesson:l-1")).getAllByTestId("folio-lesson")).toHaveLength(2);
+    const section = within(openRow("check:c-tests")).getByTestId("folio-checks");
     const checks = within(section).getAllByTestId("folio-check");
     expect(checks).toHaveLength(2);
     expect(checks[0].textContent).toContain("The tests were run, not only written");
@@ -664,21 +871,42 @@ describe("the history, the checks and the lessons", () => {
 });
 
 describe("the goals it set itself and what it knows about its work", () => {
-  it("lists them under what it learned, with the counts in the row", async () => {
+  it("lists them as rows under what it learned, with the counts in words", async () => {
     renderView();
     await screen.findByTestId("folio-project");
-    const learned = within(screen.getByTestId("folio-group-learned")).getAllByTestId("folio-row");
-    expect(learned.map((row) => row.dataset.key)).toEqual(["goals", "record", "learned"]);
-    expect(learned[0].textContent).toContain("Goals Nova set itself");
-    expect(learned[0].textContent).toContain("2 open, 2 judged");
-    expect(learned[1].textContent).toContain("What it knows about its work");
-    expect(learned[1].textContent).toContain("9 finished runs counted");
+    const goal = rowOf("goal:g-level");
+    expect(within(goal).getByTestId("folio-row-title").textContent).toBe("Open: Reach level 3");
+    expect(within(goal).getByTestId("folio-row-meta").textContent).toMatch(/^2 of 5 runs so far, 1 of them merged unchanged\. \u00b7 created /);
+    expect(within(rowOf("goal:g-nudges")).getByTestId("folio-row-meta").textContent).toMatch(/^The median over 5 runs was 1\. \u00b7 updated /);
+    expect(within(rowOf("goal:g-first")).getByTestId("folio-row-meta").textContent).toMatch(/^2 of 5 runs were merged unchanged\. \u00b7 updated /);
+    // What it knows: one row for each kind of work and level, its last five runs as five small marks.
+    const fix = rowOf("cell:scout:fix:1");
+    expect(within(fix).getByTestId("folio-row-title").textContent).toBe("Fix \u00b7 level 1 work");
+    expect(within(fix).getByTestId("folio-row-meta").textContent).toBe("Learning \u00b7 8 runs \u00b7 updated 2 days ago");
+    const marks = within(fix).getByTestId("folio-cell-marks");
+    expect(marks.getAttribute("role")).toBe("img");
+    expect(within(marks).getAllByTestId("folio-cell-mark").map((mark) => mark.dataset.outcome)).toEqual([
+      "declined",
+      "clean",
+      "corrected",
+      "clean",
+      "clean",
+    ]);
+    expect(marks.getAttribute("aria-label")).toMatch(/^Its last runs, the oldest first: /);
+    // One run so far: one mark, four empty places, and no claim about getting better.
+    const prototype = rowOf("cell:scout:prototype:3");
+    expect(within(prototype).getAllByTestId("folio-cell-mark")).toHaveLength(1);
+    expect(within(prototype).getAllByTestId("folio-cell-slot")).toHaveLength(4);
+    expect(within(prototype).getByTestId("folio-row-meta").textContent).toBe("Too few runs: 1 of 8 \u00b7 updated 4 days ago");
+    // No legend on the page, and no percentage anywhere.
+    expect(screen.queryByTestId("folio-cell-legend")).toBeNull();
+    expect(screen.getByTestId("folio-group-learned").textContent).not.toContain("%");
   });
 
   it("shows each goal as a sentence with its baseline, its progress in counts and its result", async () => {
     renderView();
     await screen.findByTestId("folio-project");
-    const section = within(openRow("goals")).getByTestId("folio-goals");
+    const section = within(openRow("goal:g-level")).getByTestId("folio-goals");
     expect(within(section).getByRole("heading", { name: "Goals Nova set itself" })).toBeTruthy();
     const goals = within(section).getAllByTestId("folio-goal");
     // The open goals first, then the settled ones, the newest first.
@@ -720,7 +948,7 @@ describe("the goals it set itself and what it knows about its work", () => {
     Object.assign(open, { state: "open", settled_ms: 0, progress: { counted: 0, value: 0 } });
     renderView();
     await screen.findByTestId("folio-project");
-    const pane = openRow("goals");
+    const pane = openRow("goal:g-nudges");
     const goal = within(pane).getAllByTestId("folio-goal").find((entry) => entry.dataset.goal === "g-nudges")!;
     expect(within(goal).getByTestId("folio-goal-progress").textContent).toBe("0 of 5 runs so far.");
     open.progress = { counted: 2, value: 1.5 };
@@ -734,20 +962,9 @@ describe("the goals it set itself and what it knows about its work", () => {
   it("counts how the runs of each kind of work ended, and says the learning progress in counts", async () => {
     renderView();
     await screen.findByTestId("folio-project");
-    const section = within(openRow("record")).getByTestId("folio-record");
-    expect(within(section).getByRole("heading", { name: "What it knows about its work" })).toBeTruthy();
-    // The record is a map: a square per kind of work and level, two of them with runs.
-    const squares = within(section).getAllByTestId("folio-map-cell");
-    expect(squares).toHaveLength(24);
-    const filled = squares.filter((square) => square.dataset.state !== "unknown");
-    expect(filled.map((square) => `${square.dataset.kind}:${square.dataset.level}:${square.dataset.state}`)).toEqual([
-      "fix:1:learning",
-      "prototype:3:too_few",
-    ]);
-    // The first square with a run is selected, and says its counts in sentences.
-    const first = within(section).getByTestId("folio-cell");
-    expect(first.textContent).toContain("Fix");
-    expect(first.textContent).toContain("level 1 work");
+    const first = within(openRow("cell:scout:fix:1")).getByTestId("folio-cell");
+    expect(within(first).getByRole("heading", { name: "Fix \u00b7 level 1 work" })).toBeTruthy();
+    expect(first.textContent).toContain("What it knows about its work");
     expect(first.textContent).toContain("found while reading the code");
     expect(within(first).getByTestId("folio-cell-counts").textContent).toBe(
       "8 runs: 5 merged unchanged, 2 merged after you changed it, 1 declined by the agent",
@@ -757,40 +974,55 @@ describe("the goals it set itself and what it knows about its work", () => {
     );
     expect(first.textContent).toContain("follow-up orders per run, median: 1");
     expect(within(first).getByTestId("folio-cell-state").textContent).toBe("Learning");
+    // The legend of the states and the marks is here, in the detail.
+    expect(within(first).getByTestId("folio-cell-legend").textContent).toContain("Mastered");
     // With too few runs the page says so, with the number of runs, and claims nothing.
-    expect(within(filled[1]).getByTestId("folio-map-state").textContent).toBe("Too few: 1 of 8");
-    fireEvent.click(filled[1]);
-    const second = within(section).getByTestId("folio-cell");
+    const second = within(openRow("cell:scout:prototype:3")).getByTestId("folio-cell");
+    expect(within(second).getByTestId("folio-cell-state").textContent).toBe("Too few runs: 1 of 8");
     expect(within(second).getByTestId("folio-cell-counts").textContent).toBe("1 run: 1 failed");
     const few = within(second).getByTestId("folio-cell-progress");
     expect(few.dataset.verdict).toBe("too_few");
     expect(few.textContent).toBe("Too few runs to say whether it is getting better: 1 of the 8 needed.");
-    expect(section.textContent).not.toContain("%");
+    expect(second.textContent).not.toContain("%");
   });
 
-  it("a mark on the map opens its run in the reading pane", async () => {
+  it("a kind of work names its last runs, and each one the page holds opens", async () => {
     renderView();
     await screen.findByTestId("folio-project");
-    const section = within(openRow("record")).getByTestId("folio-record");
-    const marks = within(section).getAllByTestId("folio-map-mark");
-    // Five marks for the fix square, one for the prototype; the page holds two of those runs.
-    expect(marks).toHaveLength(6);
-    expect(marks.filter((mark) => mark.tagName === "BUTTON").map((mark) => mark.dataset.run)).toEqual(["r-dates", "r-cache"]);
-    fireEvent.click(marks.find((mark) => mark.dataset.run === "r-cache")!);
+    const lines = within(openRow("cell:scout:fix:1")).getAllByTestId("folio-cell-run");
+    // Five runs, the newest first; the page holds one of them.
+    expect(lines).toHaveLength(5);
+    expect(lines.map((line) => line.dataset.outcome)).toEqual(["clean", "clean", "corrected", "clean", "declined"]);
+    expect(lines.map((line) => line.querySelectorAll("button").length)).toEqual([1, 0, 0, 0, 0]);
+    // A run with a coding thread leads to that thread.
+    fireEvent.click(within(lines[0]).getByRole("button", { name: /Sort notes by the day they were written/ }));
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+    expect(threadOpen()).toBe("thread-dates");
+    useEventStore.setState({ activeSection: "folio" });
+    // One without a thread opens its entry of the history, here.
+    state.runs.find((run) => run.id === "r-cache")!.thread = "";
+    await client.invalidateQueries({ queryKey: folioKeys.all });
+    await waitFor(() => {
+      fireEvent.click(rowOf("past:run:r-cache"));
+      expect(screen.getByTestId("folio-pane")).toBeTruthy();
+    });
+    const [failed] = within(openRow("cell:scout:prototype:3")).getAllByTestId("folio-cell-run");
+    fireEvent.click(within(failed).getByRole("button", { name: /Cache the rendered preview/ }));
     const entry = within(screen.getByTestId("folio-pane")).getByTestId("folio-chronicle-entry");
     expect(entry.dataset.outcome).toBe("failed");
     expect(entry.textContent).toContain("Cache the rendered preview");
-    expect(screen.getAllByTestId("folio-row").find((row) => row.dataset.key === "past:run:r-cache")!.getAttribute("aria-current")).toBe("true");
-    // The same run by name, below the map.
-    const lines = within(openRow("record")).getAllByTestId("folio-cell-run");
-    fireEvent.click(within(lines[0]).getByRole("button", { name: /Sort notes by the day they were written/ }));
-    expect(within(screen.getByTestId("folio-pane")).getByTestId("folio-chronicle-entry").dataset.outcome).toBe("merged");
   });
 
   it("says that a source rests, since when and why, with the counts", async () => {
     renderView();
     await screen.findByTestId("folio-project");
-    const section = within(openRow("record")).getByTestId("folio-record");
+    // A source is a row; one that rests says so first.
+    const row = rowOf("source:idea");
+    expect(within(row).getByTestId("folio-row-title").textContent).toMatch(/^Resting: ./);
+    expect(within(row).getByTestId("folio-row-meta").textContent).toMatch(/^Resting \u00b7 updated /);
+    // A source that does not rest is no row; it stands with the others in the detail.
+    expect(rowKeys()).not.toContain("source:scout");
+    const section = within(openRow("source:idea")).getByTestId("folio-sources");
     const sources = within(section).getAllByTestId("folio-source");
     expect(sources.map((source) => `${source.dataset.source}:${source.dataset.rested}`)).toEqual(["idea:true", "scout:false"]);
     const counts = within(sources[0]).getByTestId("folio-source-counts").textContent;
@@ -821,37 +1053,48 @@ describe("the goals it set itself and what it knows about its work", () => {
     Object.assign(state.record[0].cells[0], { mastered: true });
     renderView();
     await screen.findByTestId("folio-project");
-    const record = openRow("record");
-    const square = within(record).getAllByTestId("folio-map-cell")[0];
-    expect(square.dataset.state).toBe("mastered");
-    expect(within(square).getByTestId("folio-map-state").textContent).toBe("Mastered");
-    const said = within(within(record).getByTestId("folio-cell")).getByTestId("folio-cell-state");
+    const row = rowOf("cell:scout:fix:1");
+    expect(within(row).getByTestId("folio-row-icon").querySelector("[data-glyph]")?.getAttribute("data-glyph")).toBe("mastered");
+    expect(within(row).getByTestId("folio-row-meta").textContent).toMatch(/^Mastered \u00b7 /);
+    const said = within(within(openRow("cell:scout:fix:1")).getByTestId("folio-cell")).getByTestId("folio-cell-state");
     expect(said.textContent).toBe("Mastered");
-    expect(said.getAttribute("title")).toContain("Nova starts other kinds of work first.");
+    expect(within(screen.getByTestId("folio-pane")).getByTestId("folio-cell").textContent).toContain("Nova starts other kinds of work first.");
   });
 
-  it("a project without a settled run says that there is nothing to count yet", async () => {
+  it("says when a kind of work is being lost or is resting, as the backend sends it", async () => {
+    Object.assign(state.record[0].cells[0], { standing: "losing" });
+    Object.assign(state.record[0].cells[1], { standing: "resting" });
+    renderView();
+    await screen.findByTestId("folio-project");
+    const states = ["cell:scout:fix:1", "cell:scout:prototype:3"].map(
+      (key) => within(rowOf(key)).getByTestId("folio-row-icon").querySelector("[data-glyph]")?.getAttribute("data-glyph"),
+    );
+    expect(states).toEqual(["losing", "resting"]);
+    expect(within(openRow("cell:scout:fix:1")).getByTestId("folio-cell-standing").textContent).not.toBe("");
+  });
+
+  it("a project without a settled run has no such rows, and its section is not shown", async () => {
     renderView();
     await screen.findByTestId("folio-project");
     fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
-    expect(within(openRow("goals")).getByTestId("folio-goals-empty").textContent).toContain("No goal yet.");
-    const record = openRow("record");
-    expect(within(record).getByTestId("folio-record-empty").textContent).toContain("No run has come to an end here yet");
-    expect(within(record).getByTestId("folio-sources-empty")).toBeTruthy();
-    // The map is there all the same, every square still unknown.
-    const squares = within(record).getAllByTestId("folio-map-cell");
-    expect(squares).toHaveLength(24);
-    expect(new Set(squares.map((square) => square.dataset.state))).toEqual(new Set(["unknown"]));
+    expect(screen.getByTestId("folio-project").dataset.project).toBe("tide-table");
+    expect(rowKeys().filter((key) => /^(goal|cell|source):/.test(key ?? ""))).toEqual([]);
+    expect(screen.queryByTestId("folio-group-learned")).toBeNull();
+    expect(screen.queryByTestId("folio-group-ideas")).toBeNull();
   });
 });
 
 describe("the pictures that explain the work", () => {
-  it("shows who built a run and its pull request, in the row and in the pane", async () => {
+  it("names a run's pull request in the row, and shows who built it in the detail", async () => {
+    withoutThreads();
     renderView();
     await screen.findByTestId("folio-project");
-    const row = screen.getAllByTestId("folio-row").find((r) => r.dataset.key === "review:r-paste")!;
-    expect(within(row).getByTestId("folio-agent").textContent).toBe("pilot");
-    expect(within(row).getByTestId("folio-pr-badge").textContent).toContain("#231");
+    const row = rowOf("review:r-paste");
+    expect(within(row).getByTestId("folio-row-meta").textContent).toContain("#231");
+    expect(within(row).getByTestId("folio-row-meta").textContent).not.toContain("pilot");
+    // No badge and no chip in a row.
+    expect(within(row).queryByTestId("folio-pr-badge")).toBeNull();
+    expect(within(row).queryByTestId("folio-agent")).toBeNull();
     const pane = openRow("review:r-paste");
     expect(within(pane).getByTestId("folio-pr-badge").dataset.state).toBe("open");
     expect(within(pane).getByTestId("folio-agent").textContent).toBe("pilot");
@@ -906,6 +1149,7 @@ describe("every word on the page is a word", () => {
     const found = new Set<string>(rawKeys());
     for (const key of rowKeys()) {
       const pane = openRow(key!);
+      for (const raw of rawKeys()) found.add(raw);
       for (const toggle of within(pane).queryAllByTestId("folio-prompt-toggle")) fireEvent.click(toggle);
       const changes = within(pane).queryByTestId("folio-changes-open");
       if (changes) fireEvent.click(changes);
@@ -918,15 +1162,21 @@ describe("every word on the page is a word", () => {
   }
 
   it("on the working page, with every entry opened, in every project", async () => {
+    withoutThreads();
     renderView();
     await screen.findByTestId("folio-project");
     expect(readEveryRow()).toEqual([]);
-    fireEvent.click(screen.getByTestId("folio-idea-open"));
-    fireEvent.click(screen.getByTestId("folio-idea-send"));
-    expect(rawKeys()).toEqual([]);
+    wholeList();
+    for (const pill of screen.getAllByTestId("folio-kind")) {
+      fireEvent.click(pill);
+      expect(rawKeys()).toEqual([]);
+    }
+    fireEvent.click(screen.getByTestId("folio-scout"));
+    await screen.findByTestId("folio-scout-sent");
     expect(rawKeys()).toEqual([]);
 
     fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
+    openRow("review:r-units");
     await screen.findByTestId("folio-diff");
     expect(readEveryRow()).toEqual([]);
 
@@ -960,15 +1210,11 @@ describe("every word on the page is a word", () => {
     renderView();
     await screen.findByTestId("folio-project");
     expect(screen.getByTestId("folio-proposals-empty").textContent).toContain("as soon as work can run here again");
-    // The only entries are what was learned, and each says what will appear there.
-    expect(rowKeys()).toEqual(["goals", "record", "learned"]);
-    expect(within(openRow("goals")).getByTestId("folio-goals-empty")).toBeTruthy();
-    expect(rawKeys()).toEqual([]);
-    expect(within(openRow("record")).getByTestId("folio-record-empty")).toBeTruthy();
-    expect(rawKeys()).toEqual([]);
-    openRow("learned");
-    expect(screen.getByTestId("folio-checks-empty")).toBeTruthy();
-    expect(screen.getByTestId("folio-lessons-empty")).toBeTruthy();
+    // Nothing to list yet: the one section says when the first proposals come, and the field stands above it.
+    expect(rowKeys()).toEqual([]);
+    expect(within(screen.getByTestId("folio-inbox")).getAllByRole("heading").map((h) => h.textContent)).toEqual(["Needs you"]);
+    expect(screen.getByTestId("folio-idea-form")).toBeTruthy();
+    expect(screen.queryByTestId("folio-kinds")).toBeNull();
     expect(rawKeys()).toEqual([]);
   });
 
@@ -1012,15 +1258,19 @@ describe("every word on the page is a word", () => {
         needs_seal: false,
       })),
     ];
+    withoutThreads();
     renderView();
     await screen.findByTestId("folio-project");
+    // Five ways a run ends and four ways a proposal is dropped; a section shows six until it is asked for all.
+    expect(groupKeys("past")).toHaveLength(6);
+    expect(groupKeys("work")).toHaveLength(6);
     expect(rowKeys().filter((key) => key?.startsWith("work:"))).toHaveLength(stages.length);
     expect(rowKeys().filter((key) => key?.startsWith("proposal:"))).toHaveLength(kinds.length);
-    // Five ways a run ends and four ways a proposal is dropped; the first eight are shown.
-    expect(rowKeys().filter((key) => key?.startsWith("past:"))).toHaveLength(8);
-    fireEvent.click(screen.getByTestId("folio-past-more"));
     expect(rowKeys().filter((key) => key?.startsWith("past:"))).toHaveLength(9);
     expect(readEveryRow()).toEqual([]);
+    // Every kind of work has its pill.
+    wholeList();
+    expect(screen.getAllByTestId("folio-kind").map((pill) => pill.dataset.kind)).toEqual(["all", ...kinds]);
     // A line that says why a run was chosen is shown, and needs no label of its kind.
     const coding = openRow("work:r-stage-coding");
     expect(coding.textContent).toContain("A choice line.");
@@ -1067,26 +1317,28 @@ describe("every word on the page is a word", () => {
     );
     renderView();
     await screen.findByTestId("folio-project");
-    const goals = openRow("goals");
+    const goals = openRow("goal:g-level-open-0");
     expect(within(goals).getAllByTestId("folio-goal")).toHaveLength(18);
     expect(rawKeys()).toEqual([]);
     expect(within(goals).getByTestId("folio-goals").textContent).not.toMatch(/\{\w+\}/);
-    const record = openRow("record");
-    const squares = within(record).getAllByTestId("folio-map-cell").filter((square) => square.dataset.state !== "unknown");
-    expect(squares.map((square) => square.dataset.state)).toEqual(["mastered", "learning", "learning", "learning"]);
-    for (const square of squares) {
-      fireEvent.click(square);
+    const cells = rowKeys().filter((key) => key?.startsWith("cell:"));
+    expect(cells).toHaveLength(4);
+    const states = cells.map((key) => within(rowOf(key!)).getByTestId("folio-row-icon").querySelector("[data-glyph]")?.getAttribute("data-glyph"));
+    expect(states).toEqual(["mastered", "learning", "learning", "learning"]);
+    for (const key of cells) {
+      const detail = within(openRow(key!)).getByTestId("folio-cell");
       expect(rawKeys()).toEqual([]);
+      expect(detail.textContent).not.toMatch(/\{\w+\}/);
+      expect(within(detail).getByTestId("folio-cell-counts").textContent).toBe(
+        "15 runs: 3 merged unchanged, 3 merged after you changed it, 3 closed or rejected, 3 failed, 3 declined by the agent",
+      );
     }
-    fireEvent.click(squares[0]);
-    expect(within(record).getAllByTestId("folio-rest")).toHaveLength(5);
-    expect(within(record).getAllByTestId("folio-cell-counts")[0].textContent).toBe(
-      "15 runs: 3 merged unchanged, 3 merged after you changed it, 3 closed or rejected, 3 failed, 3 declined by the agent",
-    );
+    expect(within(openRow("source:signal")).getAllByTestId("folio-rest")).toHaveLength(5);
     expect(rawKeys()).toEqual([]);
     // Every placeholder was filled, in the rows too.
-    expect(within(record).getByTestId("folio-record").textContent).not.toMatch(/\{\w+\}/);
+    wholeList();
     expect(screen.getByTestId("folio-group-learned").textContent).not.toMatch(/\{\w+\}/);
+    expect(rawKeys()).toEqual([]);
   });
 });
 

@@ -116,7 +116,6 @@
     "pr": {
       "link": "Pull request #{number}",
       "draft": "rascunho",
-      "ready": "aberto para revisão",
       "checks": "Verificações: {checks}",
       "check": {
         "success": "passaram",
@@ -203,17 +202,12 @@
       "sent": "{name} está a ler o projeto. As propostas novas aparecem aqui."
     },
     "idea": {
-      "open": "Acrescentar a minha ideia",
-      "title_label": "O que deve ser feito?",
-      "title_placeholder": "Uma linha, por exemplo: o botão de exportar não faz nada com uma lista vazia",
-      "prompt_label": "A ordem para o agente de código",
-      "prompt_placeholder": "Diga o que deve ficar diferente depois. Palavras simples chegam.",
-      "send": "Acrescentar a proposta",
-      "cancel": "Cancelar",
-      "missing": "Escreva uma linha para o título e algumas palavras para a ordem."
+      "label": "A sua ideia para este projeto",
+      "placeholder": "Descreva uma ideia para este projeto…",
+      "added": "A sua ideia está na lista.",
+      "send": "Adicionar a ideia"
     },
     "building": {
-      "title": "Em curso",
       "empty": "Nada está a ser construído. Uma proposta aprovada começa dentro de minutos.",
       "empty_paused": "Nada está a ser construído. Está tudo em pausa."
     },
@@ -340,7 +334,6 @@
     "chronicle": {
       "title": "Histórico",
       "empty": "O trabalho terminado e o abandonado ficam registados aqui, o mais recente primeiro.",
-      "more": "Mostrar {n} entradas mais antigas",
       "declined": "O agente não alterou nada e explicou porquê:"
     },
     "visual": {
@@ -381,18 +374,17 @@
     "inbox": {
       "label": "Trabalho em {project}",
       "needs": "Precisa de si",
-      "next": "A seguir",
       "learned": "Aprendido",
-      "learned_row": "Verificações e lições",
-      "learned_meta": "{checks} verificações, {lessons} lições",
-      "review_meta": "Espera pela sua revisão",
       "local_branch": "Ramo local",
-      "queued_meta": "Aprovada, à espera de um agente de código",
       "needs_empty": "Neste momento nada precisa de si.",
-      "select": "Escolha uma entrada à esquerda para a ler aqui.",
       "back": "Todas as entradas",
-      "goals_meta": "{open} em aberto, {done} avaliados",
-      "record_meta": "{n} execuções terminadas contadas"
+      "work": "Pull requests",
+      "ideas": "Ideias",
+      "kinds": "Tipo de trabalho",
+      "all_kinds": "Tudo",
+      "view_all": "Ver tudo",
+      "view_fewer": "Ver menos",
+      "kind_empty": "Ainda não há nada deste tipo de trabalho aqui."
     },
     "outcome": {
       "merged": "integrado",
@@ -456,8 +448,6 @@
     },
     "record": {
       "title": "O que sabe sobre o seu próprio trabalho",
-      "cells": "Por tipo de trabalho",
-      "empty": "Ainda não terminou aqui nenhuma execução, por isso não há nada para contar.",
       "run_one": "1 execução",
       "runs": "{n} execuções",
       "outcome": {
@@ -475,42 +465,6 @@
       },
       "nudges": "ordens de seguimento por execução, mediana: {value}",
       "mastered_title": "Pelo menos quatro das suas últimas cinco execuções foram integradas sem alterações. {name} começa primeiro outros tipos de trabalho.",
-      "map": {
-        "label": "O mapa de competências: tipos de trabalho por nível",
-        "about": "Um quadrado por tipo de trabalho e nível. As marcas de um quadrado são as suas últimas cinco execuções, a mais antiga primeiro; uma marca abre a sua execução.",
-        "kind": "Tipo de trabalho",
-        "level": "Nível {level}",
-        "state": {
-          "unknown": "Ainda sem execuções",
-          "too_few": "Execuções a menos",
-          "learning": "A aprender",
-          "mastered": "Dominado",
-          "losing": "A perder terreno",
-          "resting": "Em pausa"
-        },
-        "few": "A menos: {settled} de {needed}",
-        "mark": {
-          "clean": "Integrada sem alterações",
-          "corrected": "Integrada depois de a alterar",
-          "closed": "Fechada ou rejeitada",
-          "failed": "Falhada",
-          "declined": "Recusada pelo agente"
-        },
-        "open_run": "Execução {n} de {total}, {what}: abrir",
-        "name": "{what}, nível {level}: {detail}",
-        "said": "{what}. {counted}. {detail}",
-        "said_source": "{source}: {what}. {counted}. {detail}",
-        "legend_states": "O que diz um quadrado",
-        "legend_marks": "Como terminou uma execução",
-        "detail": "O quadrado escolhido, em frases",
-        "unknown": "Ainda não terminou nenhuma execução deste tipo de trabalho neste nível.",
-        "last_one": "A sua última execução",
-        "last": "As suas últimas {n} execuções, a mais recente primeiro",
-        "standing": {
-          "losing": "A perder terreno: as execuções recentes correram pior do que as anteriores.",
-          "resting": "Em pausa: por agora {name} não começa este trabalho por si."
-        }
-      },
       "sources": "De onde vêm as propostas",
       "sources_empty": "Ainda não foi escrita aqui nenhuma proposta.",
       "source": {
@@ -519,7 +473,32 @@
         "discarded": "descartadas por si: {n}",
         "merged": "integradas: {n}"
       },
-      "rest": "Em repouso desde {since}: as suas últimas {n} propostas foram recusadas ou descartadas (recusadas: {declined}, descartadas: {discarded}). Até {until} {name} não começa nenhuma das suas propostas sozinho. Mesmo assim, você pode aprová-las."
+      "rest": "Em repouso desde {since}: as suas últimas {n} propostas foram recusadas ou descartadas (recusadas: {declined}, descartadas: {discarded}). Até {until} {name} não começa nenhuma das suas propostas sozinho. Mesmo assim, você pode aprová-las.",
+      "state": {
+        "unknown": "Ainda sem execuções",
+        "too_few": "Execuções a menos",
+        "learning": "A aprender",
+        "mastered": "Dominado",
+        "losing": "A perder terreno",
+        "resting": "Em pausa"
+      },
+      "state_few": "Execuções a menos: {settled} de {needed}",
+      "mark": {
+        "clean": "Integrada sem alterações",
+        "corrected": "Integrada depois de a alterar",
+        "closed": "Fechada ou rejeitada",
+        "failed": "Falhada",
+        "declined": "Recusada pelo agente"
+      },
+      "marks": "As últimas execuções, a mais antiga primeiro: {what}",
+      "standing": {
+        "losing": "A perder terreno: as execuções recentes correram pior do que as anteriores.",
+        "resting": "Em pausa: por agora {name} não começa este trabalho por si."
+      },
+      "last_one": "A sua última execução",
+      "last": "As suas últimas {n} execuções, a mais recente primeiro",
+      "legend_states": "O que dizem as formas",
+      "legend_marks": "Como terminou uma execução"
     },
     "research": {
       "scope": "A delimitar a questão",
@@ -537,6 +516,23 @@
       "unread": "Fontes que não foi possível ler",
       "capacity": "A investigação aguarda recursos disponíveis.",
       "retry": "A investigação será retomada mais tarde."
+    },
+    "row": {
+      "pr": "#{number}",
+      "created": "criada {when}",
+      "updated": "atualizada {when}",
+      "state": {
+        "open": "Aberto",
+        "pending": "Verificações a decorrer",
+        "failing": "Verificações falhadas",
+        "building": "Em curso",
+        "merged": "Integrado",
+        "failed": "Falhado",
+        "idea": "Ideia",
+        "queued": "Aprovada",
+        "check": "Verificação",
+        "lesson": "Lição"
+      }
     }
   }
 }
