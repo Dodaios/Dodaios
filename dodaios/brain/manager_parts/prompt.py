@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -48,6 +50,56 @@ else:
 
 class _PromptMixin(_HostBase):
     """Reply-language handling and system-prompt assembly."""
+
+    @staticmethod
+    def _insert_before_reply_language(system_prompt: str, extra: str) -> str:
+        """Insert ``extra`` immediately before the trailing ``REPLY LANGUAGE`` block.
+
+        Keeping ``REPLY LANGUAGE`` last preserves recency salience and ensures
+        ``cli_prompt_context.extract_reply_language_directive`` slices only the
+        language directive instead of dragging tool docs or recall into CLI prompts.
+        """
+        extra_clean = (extra or "").strip()
+        if not extra_clean:
+            return system_prompt
+        marker = "\n\nREPLY LANGUAGE"
+        idx = system_prompt.rfind(marker)
+        if idx != -1:
+            return f"{system_prompt[:idx]}\n\n{extra_clean}{system_prompt[idx:]}"
+        if system_prompt.startswith("REPLY LANGUAGE"):
+            return f"{extra_clean}\n\n{system_prompt}"
+        if not system_prompt:
+            return extra_clean
+        return f"{system_prompt}\n\n{extra_clean}"
+
+    @contextmanager
+    def _isolated_task_turn(self, prompt: str) -> Iterator[None]:
+        """Isolate per-turn state, history budget, and language for scheduled tasks.
+
+        Prevents unattended tasks from inheriting a prior voice turn's
+        ``_evidence_directive_last``, ``_active_turn_identity_last``,
+        ``_turn_detected_lang``, or live ``self._history`` budget, and never
+        writes task state back onto the voice session's fallbacks.
+        """
+        reply_lang = getattr(self, "_reply_language", "auto")
+        task_lang = (
+            reply_lang
+            if reply_lang in _REPLY_LANG_NAMES
+            else resolve_conversation_language(
+                reply_lang, None, prompt, conversation_language=""
+            )
+        )
+        brain_token = _m._BRAIN_TURN_STATE.set(_m._BrainTurnState(self))
+        skill_token = _m._SKILL_TURN_STATE.set(_m._SkillTurnState(self))
+        history_token = _TURN_HISTORY_OVERRIDE.set(())
+        lang_token = TURN_LANGUAGE.set(task_lang)
+        try:
+            yield
+        finally:
+            TURN_LANGUAGE.reset(lang_token)
+            _TURN_HISTORY_OVERRIDE.reset(history_token)
+            _m._SKILL_TURN_STATE.reset(skill_token)
+            _m._BRAIN_TURN_STATE.reset(brain_token)
 
     @property
     def reply_language(self) -> str:
@@ -413,7 +465,7 @@ class _PromptMixin(_HostBase):
             try:
                 parts.append(self._user_profile.render_for_prompt())
             except Exception:  # noqa: BLE001
-                pass
+                log.warning("user profile block unavailable this turn", exc_info=True)
 
         # What Jarvis learned across earlier calls and chats (the background
         # review loop in dodaios/memory/learning). A cached snapshot that only
@@ -433,7 +485,7 @@ class _PromptMixin(_HostBase):
                 if people_block:
                     parts.append(people_block)
             except Exception:  # noqa: BLE001
-                pass
+                log.warning("people block unavailable this turn", exc_info=True)
 
         # Chunk B (contacts): compact name-index of the user-curated contact
         # book (names + relationship only; e-mails/phones/address fetched on
@@ -448,7 +500,7 @@ class _PromptMixin(_HostBase):
                 if contacts_block:
                     parts.append(contacts_block)
             except Exception:  # noqa: BLE001
-                pass
+                log.warning("contacts block unavailable this turn", exc_info=True)
 
         if self._core_memory is not None:
             # Mandatory: re-read BEFORE rendering. Otherwise the LLM only sees
@@ -457,7 +509,7 @@ class _PromptMixin(_HostBase):
             try:
                 self._core_memory.reload()
             except Exception:  # noqa: BLE001
-                pass
+                log.warning("core memory reload failed; using cached facts", exc_info=True)
             cm = self._core_memory.render_system_prompt_block()
             # A safety cap only (the 2500-character cost cap was retired): cut,
             # and mark the cut, only when the block really is longer.
@@ -653,6 +705,7 @@ class _PromptMixin(_HostBase):
 
             return is_pointing_intent(user_text)
         except Exception:  # noqa: BLE001 — gate must never block a turn
+            log.debug("pointer intent check skipped", exc_info=True)
             return False
 
     def _start_pointer_task(self, user_text: str, is_smalltalk_turn: bool):
@@ -777,4 +830,5 @@ class _PromptMixin(_HostBase):
 
             return focus_context_block()
         except Exception:  # noqa: BLE001 - feature absent or mid-reload
+            log.debug("agentic focus block unavailable", exc_info=True)
             return ""

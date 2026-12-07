@@ -15,9 +15,12 @@ wake phrase ("micron") still yields a proper name ("Micron").
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
+
+log = logging.getLogger(__name__)
 
 # NOTE: there is no longer a "PERSONA_BASELINE_NAME". The persona files
 # (SOUL.md / DODAIOS_PERSONA.md) were made name-neutral on 2026-06-29, so the
@@ -58,6 +61,11 @@ def resolve_assistant_name(config: Any) -> str:
 
             core = phrase_core(phrase)
         except Exception:  # noqa: BLE001 — never break name resolution on import/parse
+            log.warning(
+                "assistant name resolution failed for wake phrase %r; using default",
+                phrase,
+                exc_info=True,
+            )
             core = []
         if core:
             return " ".join(tok.capitalize() for tok in core)

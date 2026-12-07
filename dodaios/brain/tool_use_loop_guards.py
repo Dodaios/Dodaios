@@ -16,7 +16,7 @@ from uuid import UUID
 
 from dodaios.brain.loop_control import ToolRecord
 from dodaios.brain.streaming import StreamingAggregate
-from dodaios.core.protocols import BrainMessage, Tool
+from dodaios.core.protocols import BrainMessage, ImageBlock, Tool
 
 
 class _Step(enum.Enum):
@@ -64,6 +64,7 @@ class _RunState:
     meta_debug_ack: str | None = None
     unknown_tool_requested: bool = False
     round_calls: list[dict[str, Any]] = field(default_factory=list)
+    round_images: list[ImageBlock] = field(default_factory=list)
     prefetched: dict[int, tuple[str, asyncio.Task[Any]]] = field(default_factory=dict)
     round_lang: str = ""
     why: str = ""

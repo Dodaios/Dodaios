@@ -203,6 +203,7 @@ def public_fact_search_directive(
             requires_public_fact_grounding=True,
         )
     except Exception:  # noqa: BLE001 — a routing guard must never break a turn
+        log.warning("public-fact gate turn planning failed; skipping search mandate", exc_info=True)
         return None
     if not plan.requires_public_fact_grounding:
         return None
@@ -368,6 +369,10 @@ def hosted_fresh_fact_query(
             requires_public_fact_grounding=False,
         )
     except Exception:  # noqa: BLE001 — a routing guard must never break a turn
+        log.warning(
+            "hosted fresh-fact turn planning failed; skipping search prefetch",
+            exc_info=True,
+        )
         return None
     if not plan.requires_public_fact_grounding:
         return None

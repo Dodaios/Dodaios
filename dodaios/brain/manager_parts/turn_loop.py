@@ -1430,8 +1430,8 @@ class _TurnLoopMixin(_TurnChainMixin):
         if use_history:
             self._history.append(BrainMessage(role="user", content=user_text))
             self._history.append(BrainMessage(role="assistant", content=response_text))
-            if len(self._history) > 40:
-                self._history = self._history[-40:]
+            if len(self._history) > self._HISTORY_MAX:
+                self._history = self._history[-self._HISTORY_MAX:]
 
         await self._publish_response_generated(
             trace_id=trace_uuid,

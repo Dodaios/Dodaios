@@ -30,6 +30,7 @@ Cache strategy: singleton cache, invalidated on ``ConfigReloaded`` event
 """
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -63,6 +64,38 @@ def _get_registry() -> BrainProviderRegistry:
     if _registry is None:
         _registry = BrainProviderRegistry()
     return _registry
+
+
+def _supports_structured_prompts(registry: Any, provider: str) -> bool:
+    """True when ``provider`` accepts ``structured_prompts`` on construction.
+
+    Signature probe, never a provider-name list (AP-21): API brains honor
+    ``req.system`` natively without the parameter, while subscription-CLI
+    brains replace ``req.system`` with a short conversational wrapper unless
+    ``structured_prompts=True`` is passed.
+    """
+    get_class = getattr(registry, "get_class", None)
+    if not callable(get_class):
+        return False
+    try:
+        cls = get_class(provider)
+        return "structured_prompts" in inspect.signature(cls).parameters
+    except Exception:  # noqa: BLE001  # broad-except: non-inspectable test fake or unloadable plugin
+        log.debug(
+            "resolver: could not inspect structured_prompts for %s",
+            provider,
+            exc_info=True,
+        )
+        return False
+
+
+def _instantiate_structured(provider: str, model: str | None) -> Brain:
+    """Instantiate ``provider`` with ``structured_prompts=True`` when supported."""
+    registry = _get_registry()
+    kwargs: dict[str, Any] = {"model": model} if model else {}
+    if _supports_structured_prompts(registry, provider):
+        kwargs["structured_prompts"] = True
+    return registry.instantiate(provider, **kwargs)
 
 
 def _ensure_bus_subscription(bus: EventBus | None) -> None:
@@ -128,9 +161,7 @@ def resolve_frontier_brain(
         if cached is not None:
             return cached
         try:
-            brain = _get_registry().instantiate(
-                provider, **({"model": model} if model else {}),
-            )
+            brain = _instantiate_structured(provider, model)
         except Exception as exc:  # noqa: BLE001
             last_err = exc
             log.info(
@@ -185,9 +216,7 @@ def frontier_brain_candidates(
         brain = _cache.get(cache_key)
         if brain is None:
             try:
-                brain = _get_registry().instantiate(
-                    provider, **({"model": model} if model else {}),
-                )
+                brain = _instantiate_structured(provider, model)
             except Exception as exc:  # noqa: BLE001
                 log.info(
                     "frontier_brain_candidates: %s/%s not instantiable (%s)",
@@ -266,9 +295,7 @@ def resolve_quality_brain(
         if cached is not None:
             return cached
         try:
-            brain = _get_registry().instantiate(
-                provider, **({"model": model} if model else {}),
-            )
+            brain = _instantiate_structured(provider, model)
         except Exception as exc:  # noqa: BLE001
             log.info(
                 "resolve_quality_brain: %s/%s not instantiable (%s)",
@@ -355,9 +382,7 @@ def resolve_tool_model_brain(
     if cached is not None:
         return cached
     try:
-        brain = _get_registry().instantiate(
-            provider, **({"model": model} if model else {}),
-        )
+        brain = _instantiate_structured(provider, model)
     except Exception as exc:  # noqa: BLE001 - a caller must degrade, not crash
         log.info(
             "resolve_tool_model_brain: %s/%s not instantiable (%s)",
@@ -402,9 +427,7 @@ def resolve_vision_brain(
         brain = _cache.get(cache_key)
         if brain is None:
             try:
-                brain = _get_registry().instantiate(
-                    provider, **({"model": model} if model else {}),
-                )
+                brain = _instantiate_structured(provider, model)
             except Exception as exc:  # noqa: BLE001
                 log.info(
                     "resolve_vision_brain: %s/%s not instantiable (%s)",
@@ -820,8 +843,6 @@ def resolve_browser_brain(
     An agent's background memory work resolves its seat here too
     (``dodaios/society/seat_brain.py``).
     """
-    import inspect
-
     from dodaios.agent_chat.catalog import PROVIDER_ROWS
 
     registry = _get_registry()

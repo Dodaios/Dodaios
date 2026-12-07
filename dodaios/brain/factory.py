@@ -1701,8 +1701,8 @@ def _flash_preferences_provider(jcfg: Any) -> Any:
         try:
             return agent_instructions.render_for_flash(jcfg)
         except Exception:  # noqa: BLE001 — never break the flash call on a prefs fault
+            log.warning("flash standing instructions unavailable this turn", exc_info=True)
             return ""
-
     return _provide
 
 

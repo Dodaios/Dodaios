@@ -13,6 +13,7 @@ Flow:
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import re
@@ -1354,26 +1355,72 @@ class ToolUseLoop(_GuardsMixin):
             except Exception as exc:  # noqa: BLE001 — emitter must never block tool execution
                 log.warning("ack_emitter failed: %s", exc)
 
+    @staticmethod
+    def _tool_use_part(tc: dict[str, Any]) -> dict[str, Any]:
+        tool_use_part: dict[str, Any] = {
+            "type": "tool_use",
+            "id": tc.get("id", f"call_{uuid4().hex[:8]}"),
+            "name": tc.get("name", ""),
+            "input": tc.get("input", {}),
+        }
+        # Gemini 3 thinking models require their functionCall
+        # thought_signature back VERBATIM when the call is replayed
+        # in history (400 INVALID_ARGUMENT otherwise). Providers that
+        # never emit the key are unaffected.
+        if tc.get("thought_signature"):
+            tool_use_part["thought_signature"] = tc["thought_signature"]
+        return tool_use_part
+
+    @classmethod
+    def _anthropic_assistant_blocks(
+        cls, agg: StreamingAggregate, blocks: list[Any]
+    ) -> list[dict[str, Any]]:
+        """Rebuild Anthropic adaptive-thinking content blocks verbatim for active calls."""
+        active_ids = {tc.get("id") for tc in agg.tool_calls if tc.get("id")}
+        out: list[dict[str, Any]] = []
+        seen_ids: set[Any] = set()
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                bid = block.get("id")
+                if active_ids and bid not in active_ids:
+                    continue
+                seen_ids.add(bid)
+            out.append(copy.deepcopy(block))
+        if agg.text and not any(b.get("type") == "text" for b in out):
+            out.append({"type": "text", "text": agg.text})
+        has_tool_use = any(b.get("type") == "tool_use" for b in out)
+        for tc in agg.tool_calls:
+            tc_id = tc.get("id")
+            if (tc_id and tc_id in seen_ids) or (not tc_id and has_tool_use):
+                continue
+            out.append(cls._tool_use_part(tc))
+        return out
+
     def _append_assistant_turn(self, st: _RunState, agg: StreamingAggregate) -> None:
         """Add the assistant turn with its tool calls to the message history."""
         # (for providers that expect role=assistant with tool_calls)
-        assistant_content: list[dict[str, Any]] = []
-        if agg.text:
-            assistant_content.append({"type": "text", "text": agg.text})
-        for tc in agg.tool_calls:
-            tool_use_part: dict[str, Any] = {
-                "type": "tool_use",
-                "id": tc.get("id", f"call_{uuid4().hex[:8]}"),
-                "name": tc.get("name", ""),
-                "input": tc.get("input", {}),
-            }
-            # Gemini 3 thinking models require their functionCall
-            # thought_signature back VERBATIM when the call is replayed
-            # in history (400 INVALID_ARGUMENT otherwise). Providers that
-            # never emit the key are unaffected.
-            if tc.get("thought_signature"):
-                tool_use_part["thought_signature"] = tc["thought_signature"]
-            assistant_content.append(tool_use_part)
+        anthropic_blocks = next(
+            (
+                tc.get("_anthropic_blocks")
+                for tc in agg.tool_calls
+                if isinstance(tc.get("_anthropic_blocks"), list)
+                and tc.get("_anthropic_blocks")
+            ),
+            None,
+        )
+        if anthropic_blocks is not None:
+            # Adaptive-thinking Anthropic models require their signed
+            # thinking/redacted_thinking + tool_use blocks back verbatim on
+            # subsequent rounds (HTTP 400 otherwise).
+            assistant_content = self._anthropic_assistant_blocks(agg, anthropic_blocks)
+        else:
+            assistant_content = []
+            if agg.text:
+                assistant_content.append({"type": "text", "text": agg.text})
+            for tc in agg.tool_calls:
+                assistant_content.append(self._tool_use_part(tc))
         st.messages.append(BrainMessage(
             role="assistant",
             content=assistant_content if assistant_content else agg.text,
@@ -1394,6 +1441,7 @@ class ToolUseLoop(_GuardsMixin):
         # ``_start_read_run``); everything else keeps model order, and a
         # read that follows an action starts only once that action is done.
         st.round_calls = list(agg.tool_calls)
+        st.round_images = []
         st.prefetched = {}
         turn_lang = TURN_LANGUAGE.get()
         if turn_lang and not (
@@ -1410,6 +1458,10 @@ class ToolUseLoop(_GuardsMixin):
         for call_index, tc in enumerate(st.round_calls):
             if await self._run_tool_call(st, call_index, tc) is _Step.RETURN:
                 return _Step.RETURN
+        # Flush buffered tool images ONCE after all tool results of this round
+        # are appended so parallel tool_result/functionResponse blocks stay
+        # contiguous across OpenAI, Gemini, and Anthropic (HTTP 400 otherwise).
+        self._flush_round_images(st)
         return _Step.PROCEED
 
     def _exec_tool(
@@ -1547,7 +1599,7 @@ class ToolUseLoop(_GuardsMixin):
         # Append tool result as a new message. Cap it centrally so no
         # tool can flood the brain's context with an unbounded raw payload
         # (the actual image artifacts still ride separately as a user-role
-        # message below, so clipping this text never blinds vision).
+        # message after the round finishes, so clipping this text never blinds vision).
         st.messages.append(BrainMessage(
             role="tool",
             content=[{
@@ -1575,19 +1627,16 @@ class ToolUseLoop(_GuardsMixin):
         # round-trip) does not count as a stall.
         st.progress()
 
-        # Wave 2 (vision-on-demand): if the tool returned image
-        # artifact(s), feed them back as a user-role message so a
-        # vision-capable provider can actually see them on the next
-        # iteration. A tool-role message becomes a Gemini functionResponse
-        # (no image support), so the image MUST ride on a user message.
-        # Gated on a real execution — the refusal/guard branches above
-        # leave result=None, so this only fires for tools that ran.
+        # Wave 2 (vision-on-demand): collect image artifact(s) returned by
+        # this call; ``_execute_round`` flushes them ONCE as a user-role
+        # message after every tool result of the round has been appended.
+        # Gated on a real execution — refusal/guard branches leave result=None.
         if result is not None:
             self._feed_back_images(st, result)
         return _Step.PROCEED
 
     def _feed_back_images(self, st: _RunState, result: Any) -> None:
-        """Hand a tool's image artifacts to the model on a user-role message."""
+        """Buffer a tool's image artifacts to flush once after the round's tool results."""
         _img_blocks = _images_from_artifacts(
             getattr(result, "artifacts", ()) or ()
         )
@@ -1599,11 +1648,17 @@ class ToolUseLoop(_GuardsMixin):
                 mime=picture["mime"], data_b64=picture["data"],
             ))
         if _img_blocks:
+            st.round_images.extend(_img_blocks)
+
+    def _flush_round_images(self, st: _RunState) -> None:
+        """Append all images buffered during the round on a single user message."""
+        if st.round_images:
             st.messages.append(BrainMessage(
                 role="user",
                 content="(Tool screenshot — describe or use it as needed.)",
-                images=tuple(_img_blocks),
+                images=tuple(st.round_images),
             ))
+            st.round_images.clear()
 
     async def _execute_allowed(
         self,

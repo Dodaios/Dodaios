@@ -60,6 +60,7 @@ def _augment_with_preferences(
     try:
         extra = (provider() or "").strip()
     except Exception:  # noqa: BLE001 — a prefs read fault must not mute the ack
+        log.warning("ack standing preferences unavailable; using base prompt", exc_info=True)
         return base_prompt
     return f"{base_prompt}\n\n{extra}" if extra else base_prompt
 
