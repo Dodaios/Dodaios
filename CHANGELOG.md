@@ -9,6 +9,10 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [6.1.0] — 2026-12-07
+
 ### Added
 
 - Continue in-flight and spawned tasks in Dodaios chat when a voice call hangs up (#2311)
