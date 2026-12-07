@@ -86,6 +86,10 @@ class CloudCapability:
     supports_diff: bool = False
     supports_model: bool = True
     supports_effort: bool = True
+    #: A cloud session can come to this computer with its conversation: the
+    #: CLI's teleport checks out the session's branch here and resumes it
+    #: (``dodaios.agent_chat.thread_moves``).
+    continues_locally: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -114,6 +118,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_diff=False,
         supports_model=True,
         supports_effort=True,
+        continues_locally=True,
     ),
     # Neither ``codex cloud exec`` nor the WHAM ``/backend-api/wham/tasks`` API
     # accepts per-task model or reasoning-effort selection; Codex Cloud always

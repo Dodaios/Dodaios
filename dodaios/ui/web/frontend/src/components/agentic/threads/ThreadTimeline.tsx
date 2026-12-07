@@ -10,7 +10,7 @@ import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, STEER_PREFIX, waitsOnCard, type NoticeItem, type SetupStep, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
 import { isContextHandover } from "@/components/agentchat/contextHandover";
 import { isModelFallback } from "@/components/agentchat/modelFallback";
-import { ClearedLine, ContextHandoverLine, ModelFallbackLine } from "./ThreadNoticeLines";
+import { ClearedLine, ContextHandoverLine, ModelFallbackLine, THREAD_MOVED_KIND, ThreadMovedLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
@@ -1151,6 +1151,7 @@ function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTur
   if (item.type === "notice") {
     if (isModelFallback(item)) return <ModelFallbackLine item={item} />;
     if (isContextHandover(item)) return <ContextHandoverLine item={item} />;
+    if (item.kind === THREAD_MOVED_KIND) return <ThreadMovedLine item={item} />;
     if (item.kind === ASIDE_ASKED) return <AsideCard item={item} />;
     if (item.kind === CONVERSATION_CLEARED) return <ClearedLine />;
     return <p data-testid={item.kind === "thread_command" && item.text.includes("\n") ? "thread-command-notice" : undefined} className={item.kind === "thread_command" && item.text.includes("\n") ? "overflow-x-auto whitespace-pre-wrap rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 font-mono text-xs leading-5 text-foreground/90" : "text-center text-xs text-muted-foreground"}>{item.agentName ? `${item.agentName}: ` : ""}{item.text}</p>;

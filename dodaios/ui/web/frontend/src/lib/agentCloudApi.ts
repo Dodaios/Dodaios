@@ -15,6 +15,8 @@ export interface CloudCapability {
   supports_diff: boolean;
   supports_model?: boolean;
   supports_effort?: boolean;
+  /** A cloud session can come to this computer with its branch and conversation (teleport). */
+  continues_locally?: boolean;
 }
 
 export interface CloudEnvironmentOption {

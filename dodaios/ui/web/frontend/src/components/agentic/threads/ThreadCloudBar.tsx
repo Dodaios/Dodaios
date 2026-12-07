@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Cloud, Copy, Download, ExternalLink, FileDiff, Loader2, RefreshCw } from "lucide-react";
+import { Cloud, Copy, Download, ExternalLink, FileDiff, Laptop, Loader2, RefreshCw } from "lucide-react";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import {
   applySessionCloudResult,
@@ -37,16 +37,21 @@ function statusPillClass(state: string): string {
 /**
  * Compact action bar above the composer for async provider-cloud threads
  * (Claude Cloud, Codex Cloud, Devin Cloud): auto-polls status, open in web,
- * inspect diff, apply locally or copy the CLI teleport command.
+ * inspect diff, apply locally or copy the CLI teleport command. A cloud whose
+ * session can come to this computer (`continues_locally`) offers that first:
+ * the thread moves here and its next message continues the session there.
  */
 export function ThreadCloudBar({
   session,
   cloud,
   running = false,
+  onContinueHere,
 }: {
   session: AgentChatSession;
   cloud: CloudCapability;
   running?: boolean;
+  /** Move the thread to this computer (the machine picker's "this computer"). */
+  onContinueHere?: () => void;
 }) {
   const t = useT();
   const pushToast = useEventStore((state) => state.pushToast);
@@ -108,6 +113,8 @@ export function ThreadCloudBar({
   const statusLabel = taskRunning ? t("common.running") : statusText;
   const canDiff = cloud.supports_diff && !taskRunning && (status?.can_diff ?? cloud.mode !== "task");
   const canApply = cloud.supports_apply && !taskRunning && (status?.can_apply ?? cloud.mode !== "task");
+  // While the agent works the move waits for its answer (the picker shows it).
+  const continuesHere = Boolean(cloud.continues_locally && onContinueHere);
 
   const toggleDiff = async () => {
     if (diffOpen) {
@@ -178,6 +185,14 @@ export function ThreadCloudBar({
           )}
         </div>
         <div className="flex items-center gap-1.5">
+          {continuesHere && (
+            <button type="button" onClick={() => onContinueHere?.()} disabled={busy !== "" || Boolean(session.pending_move)}
+              data-testid="thread-cloud-continue-here" title={t("ide_threads.cloud_continue_here_title")}
+              className="inline-flex h-6 items-center gap-1 rounded-md bg-accent/15 px-2 text-xs font-medium text-accent transition-colors hover:bg-accent/25 disabled:opacity-50">
+              <Laptop className="h-3 w-3" aria-hidden />
+              <span>{t("ide_threads.cloud_continue_here")}</span>
+            </button>
+          )}
           {cloud.mode === "task" && (
             <button type="button" onClick={() => void loadStatus(true)} disabled={busy !== "" || taskRunning}
               data-testid="thread-cloud-refresh"
@@ -197,17 +212,22 @@ export function ThreadCloudBar({
           {cloud.supports_apply && (
             <button type="button" onClick={() => void applyOrTeleport()} disabled={busy !== "" || !canApply}
               data-testid="thread-cloud-apply"
-              className="inline-flex h-6 items-center gap-1 rounded-md bg-accent/15 px-2 text-xs font-medium text-accent transition-colors hover:bg-accent/25 disabled:opacity-50">
+              aria-label={continuesHere ? t("ide_threads.cloud_copy_teleport") : undefined}
+              title={continuesHere ? t("ide_threads.cloud_copy_teleport") : undefined}
+              className={cn("inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors disabled:opacity-50",
+                continuesHere
+                  ? "text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  : "bg-accent/15 text-accent hover:bg-accent/25")}>
               {busy === "apply"
                 ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
                 : cloud.mode === "task"
                   ? <Download className="h-3 w-3" aria-hidden />
                   : <Copy className="h-3 w-3" aria-hidden />}
-              <span>
+              {!continuesHere && <span>
                 {cloud.mode === "task"
                   ? t("ide_threads.cloud_apply_local")
                   : t("ide_threads.cloud_copy_teleport")}
-              </span>
+              </span>}
             </button>
           )}
           {webUrl && (

@@ -400,10 +400,48 @@ runner names:
 | `devin-cli` | `session` | Provider default | The first cloud prompt opens a session. Follow-ups pass its ID with `-r`. |
 
 All other CLI runners and ACP runtimes report `cloud_capability() -> None` and
-omit cloud targets from the picker. A thread moves to another computer or
-to the cloud only while no turn runs (409 otherwise), and it starts a new
-conversation there. Selecting a different cloud repository or branch also
-starts a new conversation. Reopening the same thread keeps its cloud task.
+omit cloud targets from the picker. Selecting a different cloud repository
+or branch starts a new conversation. Reopening the same thread keeps its
+cloud task.
+
+### Moving a thread between machines
+
+`dodaios/agent_chat/thread_moves.py` decides what a move keeps. The picker
+works at any time:
+
+- **While a turn runs**, the pick is stored as `Session.pending_move`
+  (`"here"` for this computer, otherwise the target `computer_id`) instead of
+  being refused. The chip shows a clock and the waiting target. The move is
+  made when the turn ends (`_send_turn_cleanup`, and the restored-turn path in
+  `restore.py`), or at the next send if the app restarted in between. A pick
+  of the current place cancels a waiting move. A target that is gone by then
+  drops the move with a notice.
+- **Between this computer and an SSH computer** (and between two SSH
+  computers) a runner whose conversation lives in a file
+  (`CONVERSATION_FILES`: `claude-cli` and `codex-cli`) keeps its
+  conversation id. `Session.conversation_on` records where the file still
+  is. Right before the next turn, `carry_for_turn` pulls the file here or
+  pushes it to the target with `remote.pull_conversation` /
+  `remote.push_conversation`, into the account's seat home and the remote
+  project folder (`remote.remote_folder_of`, the same mapping as the code
+  copy). If the copy fails, the turn starts a new conversation with the
+  context handover summary and a `carry_failed` notice names the source.
+- **From a provider cloud to this computer**, a runner whose capability sets
+  `continues_locally` stores `vendor_session = "teleport:<cloud id>"`. Its
+  next local turn runs with `--teleport <id>`: the CLI checks the git state,
+  fetches the cloud session, checks out its branch and continues the same
+  conversation; the stream's first line names the local id, which replaces
+  the marker. `ThreadCloudBar.tsx` offers this as "Continue here".
+  Teleport needs a clean working tree in the same repository and the
+  subscription sign-in the cloud session ran under.
+- **Every other move** (into a provider cloud, or a runner without a
+  conversation file) starts a new conversation there; the first turn gets
+  the context handover summary of the thread so far. A provider cloud cannot
+  adopt a local conversation, so this direction is one-way by design.
+
+Each move leaves a `thread_moved` notice in the timeline
+(`ThreadNoticeLines.tsx`): where the thread runs now and whether the agent
+kept its conversation, continues the cloud one, or starts fresh.
 
 For async cloud threads (`mode` `"session"` or `"task"`), `ThreadCloudBar.tsx`
 renders a compact action bar above the composer to open the session in the

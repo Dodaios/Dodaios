@@ -530,6 +530,7 @@ class RestoreMixin(_HostBase):
             finally:
                 if self._running.get(session_id) is run:
                     self._running.pop(session_id, None)
+                await self._make_waiting_move(session_id)
                 for aid in self.pending_approvals(session_id):
                     fut = self._approvals.pop(aid, None)
                     self._approval_session.pop(aid, None)

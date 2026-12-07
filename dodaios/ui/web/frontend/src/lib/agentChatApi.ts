@@ -106,6 +106,13 @@ export interface AgentChatSession {
   account_id?: string;
   /** A coding thread's placement: the computer its turns run on; empty = this one. */
   computer_id?: string; cloud_repo?: string; cloud_branch?: string;
+  /**
+   * A move picked while a turn ran, made when it ends (`thread_moves.py`):
+   * "here" for this computer, a computer id or a cloud target. Empty = none.
+   */
+  pending_move?: string;
+  /** Where the CLI's conversation still is after a move ("here" or a computer id); empty = where the thread runs. */
+  conversation_on?: string;
   vendor_session: string | null;
   created_ms: number;
   updated_ms: number;
