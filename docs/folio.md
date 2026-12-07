@@ -200,6 +200,10 @@ such a turn as finished and the worktree holds no change, the run ends as
 
 - the agent's closing explanation is the run's note, a journal line and a
   lesson;
+- the same explanation is kept a second time as what the run *established*
+  ("this exists already", "the premise was wrong"), with the files it names
+  that are really in the project. A later proposal for the same finding is
+  not stored again ("What Folio keeps", below);
 - the worktree and the branch are removed, as for a failed run;
 - it does not count for the project's level, in either direction;
 - it counts against the source of the proposal (the record, below).
@@ -243,7 +247,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `runs` | branch, thread, checks, critic verdict, pull request |
 | `journal` | one dated line per step of a run |
 | `checks` | reusable checks |
-| `lessons` | what failed, declined, closed, rejected and corrected runs taught, and what a missed goal says |
+| `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and settled, with baseline and result |
 
@@ -255,12 +259,38 @@ lint runner and holds no shell syntax. A check that keeps failing is archived.
 
 **Lessons** are found by words (SQLite FTS5 where the build has it) and put in
 front of the next agent that works on something similar in that project.
+There are two kinds, and the prompt lists them under two headings:
+
+- a **warning** says what went wrong ("What earlier runs in this project
+  taught");
+- an **established** entry says what a run that ended failed, closed, rejected
+  or declined still reached or showed ("What earlier runs in this project
+  established"). It is written without a model, only from what Folio holds
+  (`established.py`): the agent's closing explanation of a declined run; the
+  files that explanation names and that exist in the project; the commands
+  that passed when Folio ran them against the run's change; the count Folio
+  took itself before a researched experiment. A run with none of these leaves
+  a warning and no established entry. An entry names at most 6 files and 4
+  commands and quotes at most 500 characters of the explanation.
+
+**A finding that is settled is not proposed again.** The established entry of
+a declined run with an explanation carries the proposal's title. A later
+proposal in that project is dropped before it is stored when its title names
+the same finding: every path, number and identifier in the two titles is the
+same, and of the other words at least 3 are shared and those are at least 4 of
+every 5 the two titles hold together (`store.py`, `same_finding`). So "Add
+mul function" is the declined "Add a mul function" again, while the same
+sentence about another file or another issue number is not. An idea the person
+types in is never dropped this way. Only a declined run settles a finding: a
+check that passed on a failed or rejected change says nothing about whether
+the idea was right.
 
 **Runs from earlier versions.** When the file opens, a run an earlier version
 wrote down as failed because the agent changed nothing is read as declined.
 One written down as failed because the coding CLI kept failing is read as
 stopped: its proposal is offered again and its lesson is dropped (`store.py`,
-`_adopt_declined` and `_adopt_crashed`).
+`_adopt_declined` and `_adopt_crashed`). Lessons written before there were two
+kinds are warnings; nothing is derived for runs that ended before.
 
 ## The level
 

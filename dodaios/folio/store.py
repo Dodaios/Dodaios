@@ -7,7 +7,7 @@
 | ``runs`` | one coding run per started proposal: branch, thread, checks, pull request |
 | ``journal`` | what happened to a run, one dated line per step (never changed) |
 | ``checks`` | commands that proved a change before, reused for a later change in that area |
-| ``lessons`` | what a run that did not merge as built taught, found by words (FTS5 if built in) |
+| ``lessons`` | what a run that did not merge as built taught and what it still established |
 | ``rests`` | a source of proposals Folio starts nothing from for a while, with the counts |
 | ``goals`` | the measurable goals Folio set itself, open and settled, with their numbers |
 | ``meta`` | single values: paused, the first visit, holds |
@@ -113,7 +113,9 @@ CREATE TABLE IF NOT EXISTS lessons (
     project TEXT NOT NULL,
     run     TEXT NOT NULL DEFAULT '',
     ts_ms   INTEGER NOT NULL,
-    text    TEXT NOT NULL
+    text    TEXT NOT NULL,
+    kind    TEXT NOT NULL DEFAULT 'warning',
+    finding TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS rests (
     project   TEXT NOT NULL,
@@ -161,6 +163,23 @@ CREATE TABLE IF NOT EXISTS meta (
 _FTS: Final[str] = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS lessons_fts USING fts5(text, project UNINDEXED)"
 )
+
+#: A lesson is a ``warning`` (what went wrong) or ``established`` (what a run that did not
+#: merge still reached or showed).
+LESSON_KINDS: Final[tuple[str, ...]] = ("warning", "established")
+#: Columns a ``folio.db`` from before the second kind lacks. Each is added by name when it
+#: is missing, so this step has no number and no place in an order of steps.
+_LESSON_ADDED: Final[dict[str, str]] = {
+    "kind": "TEXT NOT NULL DEFAULT 'warning'",
+    "finding": "TEXT NOT NULL DEFAULT ''",
+}
+#: An established entry also names the files and checks behind it, so it may be longer.
+_LESSON_CHARS: Final[dict[str, int]] = {"warning": 600, "established": 900}
+#: Two titles name the same finding when they share at least this many plain words ...
+SAME_FINDING_WORDS: Final[int] = 3
+#: ... and those are at least 4 of every 5 words the two hold together. Lower, and a
+#: proposal about something else in the same area would be dropped without anyone seeing it.
+SAME_FINDING_SHARE: Final[tuple[int, int]] = (4, 5)
 
 _PROPOSAL_COLS: Final[str] = (
     "id, project, source, kind, title, why, prompt, hypothesis, measure, objection, size,"
@@ -359,9 +378,17 @@ class FolioStore:
             self._fts = True
         except sqlite3.OperationalError:  # this SQLite has no FTS5: lessons are matched by LIKE
             self._fts = False
+        self._add_lesson_columns()
         self._adopt_declined()
         self._adopt_crashed()
         self._conn.commit()
+
+    def _add_lesson_columns(self) -> None:
+        """A file from before lessons had a kind gets the columns; its lessons are warnings."""
+        have = {str(row[1]) for row in self._conn.execute("PRAGMA table_info(lessons)")}
+        for name, declared in _LESSON_ADDED.items():
+            if name not in have:
+                self._conn.execute(f"ALTER TABLE lessons ADD COLUMN {name} {declared}")
 
     def _adopt_declined(self) -> None:
         """Before ``declined`` existed, a run whose agent changed nothing was written down as
@@ -546,8 +573,12 @@ class FolioStore:
         )
 
     def add_proposal(self, proposal: Proposal) -> Proposal | None:
-        """Store a new proposal; ``None`` when this project already had it (``dedupe``)."""
+        """Store a new proposal; ``None`` when this project already had it (``dedupe``),
+        or when a declined run already settled its finding (:meth:`settled`). What the
+        person typed in is never dropped for the second reason."""
         with self._lock, self._conn:
+            if proposal.source != "person" and self.settled(proposal.project, proposal.title):
+                return None
             return self._insert_proposal(proposal)
 
     def _insert_proposal(self, proposal: Proposal) -> Proposal | None:
@@ -1087,14 +1118,21 @@ class FolioStore:
 
     # ------------------------------------------------------------ lessons
 
-    def add_lesson(self, project: str, text: str, *, run: str = "") -> None:
-        text = " ".join(text.split())[:600]
+    def add_lesson(
+        self, project: str, text: str, *, run: str = "", kind: str = "warning", finding: str = ""
+    ) -> None:
+        """Keep a lesson. ``kind`` is one of :data:`LESSON_KINDS`; ``finding`` is the title of
+        the proposal an established entry settles (no later proposal for it is stored)."""
+        if kind not in LESSON_KINDS:
+            raise ValueError(f"unknown lesson kind: {kind}")
+        text = " ".join(text.split())[: _LESSON_CHARS[kind]]
         if not text:
             return
         with self._lock:
             cursor = self._conn.execute(
-                "INSERT INTO lessons (project, run, ts_ms, text) VALUES (?, ?, ?, ?)",
-                (project, run, now_ms(), text),
+                "INSERT INTO lessons (project, run, ts_ms, text, kind, finding)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (project, run, now_ms(), text, kind, " ".join(finding.split())[:200]),
             )
             if self._fts:
                 self._conn.execute(
@@ -1103,21 +1141,40 @@ class FolioStore:
                 )
             self._conn.commit()
 
-    def lessons(self, project: str = "", limit: int = 30) -> list[dict[str, Any]]:
-        clause = " WHERE project = ?" if project else ""
-        args: tuple[Any, ...] = (project, limit) if project else (limit,)
+    def lessons(
+        self, project: str = "", limit: int = 30, *, kind: str = ""
+    ) -> list[dict[str, Any]]:
+        """The newest lessons, of both kinds unless ``kind`` names one."""
+        where: list[str] = []
+        args: list[Any] = []
+        if project:
+            where.append("project = ?")
+            args.append(project)
+        if kind:
+            where.append("kind = ?")
+            args.append(kind)
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT id, project, text, ts_ms FROM lessons{clause} ORDER BY id DESC LIMIT ?",  # noqa: S608 - fixed clause, bound values
-                args,
+                f"SELECT id, project, text, ts_ms, kind FROM lessons{clause}"  # noqa: S608 - fixed clause, bound values
+                " ORDER BY id DESC LIMIT ?",
+                (*args, limit),
             ).fetchall()
         return [
-            {"id": str(r[0]), "project": str(r[1]), "text": str(r[2]), "ts_ms": int(r[3])}
+            {
+                "id": str(r[0]),
+                "project": str(r[1]),
+                "text": str(r[2]),
+                "ts_ms": int(r[3]),
+                "kind": str(r[4]),
+            }
             for r in rows
         ]
 
-    def recall(self, project: str, words: str, limit: int = 4) -> list[str]:
-        """Lessons of ``project`` that share words with ``words``, best match first."""
+    def recall(
+        self, project: str, words: str, limit: int = 4, *, kind: str = "warning"
+    ) -> list[str]:
+        """Lessons of one ``kind`` in ``project`` that share words with ``words``, best first."""
         terms = [w for w in _terms(words) if len(w) > 3][:12]
         if not terms:
             return []
@@ -1126,20 +1183,71 @@ class FolioStore:
                 query = " OR ".join(f'"{t}"' for t in terms)
                 try:
                     rows = self._conn.execute(
-                        "SELECT text FROM lessons_fts WHERE lessons_fts MATCH ? AND project = ?"
-                        " ORDER BY rank LIMIT ?",
-                        (query, project, int(limit)),
+                        "SELECT lessons_fts.text FROM lessons_fts"
+                        " JOIN lessons ON lessons.id = lessons_fts.rowid"
+                        " WHERE lessons_fts MATCH ? AND lessons_fts.project = ?"
+                        " AND lessons.kind = ? ORDER BY lessons_fts.rank LIMIT ?",
+                        (query, project, kind, int(limit)),
                     ).fetchall()
                     return [str(r[0]) for r in rows]
                 except sqlite3.OperationalError:  # an odd token broke the match query: use LIKE
                     pass
             likes = " OR ".join("text LIKE ?" for _ in terms)
             rows = self._conn.execute(
-                f"SELECT text FROM lessons WHERE project = ? AND ({likes})"  # noqa: S608 - fixed clause, bound values
+                f"SELECT text FROM lessons WHERE project = ? AND kind = ? AND ({likes})"  # noqa: S608 - fixed clause, bound values
                 " ORDER BY id DESC LIMIT ?",
-                (project, *[f"%{t}%" for t in terms], int(limit)),
+                (project, kind, *[f"%{t}%" for t in terms], int(limit)),
             ).fetchall()
         return [str(r[0]) for r in rows]
+
+    def settled(self, project: str, title: str) -> str:
+        """The established entry that already answers a proposal with this title, or ``""``.
+
+        Only an entry that carries a finding counts: a run its agent declined with an
+        explanation (the thing exists already, the premise was wrong).
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT finding, text FROM lessons WHERE project = ? AND kind = 'established'"
+                " AND finding != '' ORDER BY id DESC",
+                (project,),
+            ).fetchall()
+        return next((str(text) for finding, text in rows if same_finding(str(finding), title)), "")
+
+
+_EDGES: Final[str] = ".,;:!?()[]{}<>\"'`*"
+_NAME_MARKS: Final[str] = "/\\._#"
+
+
+def _finding_words(title: str) -> tuple[set[str], set[str]]:
+    """``(names, plain words)`` of a title. A name identifies one thing: a path, a number,
+    an identifier (the word holds a digit or one of :data:`_NAME_MARKS`)."""
+    names: set[str] = set()
+    plain: set[str] = set()
+    for raw in title.lower().split():
+        word = raw.strip(_EDGES)
+        if any(char.isdigit() or char in _NAME_MARKS for char in word):
+            names.add(word)
+        elif len(word) > 2:
+            plain.add(word)
+    return names, plain
+
+
+def same_finding(one: str, other: str) -> bool:
+    """Do two proposal titles name the same finding, also when worded a little differently?
+
+    Every path, number and identifier must be the same in both: "tests for a.py" is never
+    "tests for b.py", and issue #12 is never issue #13. Of the plain words,
+    :data:`SAME_FINDING_WORDS` must be shared, and the shared ones must be
+    :data:`SAME_FINDING_SHARE` of all the plain words the two titles hold together.
+    """
+    names, plain = _finding_words(one)
+    other_names, other_plain = _finding_words(other)
+    if names != other_names:
+        return False
+    shared, every = len(plain & other_plain), len(plain | other_plain)
+    part, whole = SAME_FINDING_SHARE
+    return shared >= SAME_FINDING_WORDS and shared * whole >= every * part
 
 
 def _terms(text: str) -> list[str]:
