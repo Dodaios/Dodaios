@@ -4,7 +4,7 @@ A look is an optional visual that takes the voice orb's place in the app: an
 animation that reacts to what Dodaios does (listening, thinking, speaking) and
 to how loud the microphone and the voice are. Looks come from the Community
 Marketplace; Dodaios ships one example, **Pulse Ring**
-(`dodaios/ui/looks/builtin/pulse-ring`).
+(`dodaios/looks/builtin/pulse-ring`).
 
 A look can only draw. It runs in a sandboxed frame with no network, no access
 to the app's API, no cookies and no storage. The app sends it the voice state
@@ -22,7 +22,7 @@ pulse-ring/
   ...            scripts, styles, images, 3D models the page loads
 ```
 
-`look.json` (format `dodaios-look/1`, checked by `dodaios/ui/looks/manifest.py`):
+`look.json` (format `dodaios-look/1`, checked by `dodaios/looks/manifest.py`):
 
 | Field | Required | Rule |
 |-------|----------|------|
@@ -39,7 +39,7 @@ pulse-ring/
 | `homepage` | no | an `https://` link |
 | `settings` | no | up to 32 declarative controls (`range`, `color`, `boolean`, `select`) rendered and persisted by Dodaios |
 
-Limits of the whole pack (`dodaios/ui/looks/loader.py`):
+Limits of the whole pack (`dodaios/looks/loader.py`):
 
 - at most 64 MB unpacked and 300 files (`look.json` at most 32 KB);
 - file kinds: html, js, mjs, css, json, txt, md, png, jpg, jpeg, webp, svg,
@@ -110,7 +110,7 @@ The look only needs to fill its viewport (`100%` width and height) and react to
 
 ## Where looks live
 
-- built-in: `dodaios/ui/looks/builtin/<id>/`
+- built-in: `dodaios/looks/builtin/<id>/`
 - installed: `<DATA_DIR>/looks/<id>/`
 
 A built-in look wins over an installed one with the same id.
@@ -169,7 +169,7 @@ top folder). The registry's `index.json` lists it under `looks`:
 | `title`, `description`, `publisher`, `version`, `license`, `attribution`, `source_url` | shown on the entry's page |
 
 Installing (`POST /api/marketplace/community/install/<name>`,
-`dodaios/ui/looks/install.py`) downloads over https from those hosts only,
+`dodaios/looks/install.py`) downloads over https from those hosts only,
 checks the SHA-256, refuses links, unsafe names, more than 300 files or more
 than 64 MB unpacked, checks the pack like a built-in one and moves it into
 `<DATA_DIR>/looks/<id>` with one rename. A name a built-in look owns is
@@ -179,7 +179,7 @@ alone; the rest of the index stays.
 
 ## Making a look
 
-1. Copy `dodaios/ui/looks/builtin/pulse-ring` and rename the folder.
+1. Copy `dodaios/looks/builtin/pulse-ring` and rename the folder.
 2. Set your own `id`, `name`, `author` and `license` in `look.json`.
 3. Draw in `index.html`: canvas, WebGL or SVG. Libraries such as Three.js go
    into the pack as files.
