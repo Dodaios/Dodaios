@@ -523,6 +523,7 @@ class GrokBuildDirectWorker:
             yield ClaudeResult(
                 subtype="error_during_execution",
                 is_error=True,
+                timed_out=True,
                 session_id=session_id,
                 duration_ms=duration_ms,
                 result=timeout_message,
