@@ -56,6 +56,15 @@ ORIGINS: dict[str, str] = {
     "dodaios/ui/msix_redirection.py": "dodaios/desktop_shell/msix_redirection.py",
     "dodaios/platform/foreground_grant.py": "dodaios/ui/foreground_grant.py",
     "dodaios/ui/foreground_grant.py": "dodaios/platform/foreground_grant.py",
+    # The look manifest, loader and installer moved out of ui; the old modules re-export
+    # them. A change to either half can break the callers of the other, so each is judged
+    # as both.
+    "dodaios/looks/manifest.py": "dodaios/ui/looks/manifest.py",
+    "dodaios/ui/looks/manifest.py": "dodaios/looks/manifest.py",
+    "dodaios/looks/loader.py": "dodaios/ui/looks/loader.py",
+    "dodaios/ui/looks/loader.py": "dodaios/looks/loader.py",
+    "dodaios/looks/install.py": "dodaios/ui/looks/install.py",
+    "dodaios/ui/looks/install.py": "dodaios/looks/install.py",
     # The plugin token store and its locks moved into core; the old modules re-export
     # them. A change to either half can break the callers of the other, so each is
     # judged as both.
