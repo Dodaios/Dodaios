@@ -3,12 +3,47 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+
+_SCHEMA_LOCK = threading.Lock()
+_INITIALIZED_DBS: set[tuple[str, int, int]] = set()
+_SCHEMA_SQL = """
+    CREATE TABLE IF NOT EXISTS live_operations (
+        session_id TEXT NOT NULL, call_id TEXT NOT NULL,
+        tool TEXT NOT NULL, arguments TEXT NOT NULL, revision INTEGER NOT NULL,
+        status TEXT NOT NULL, result TEXT, updated REAL NOT NULL,
+        PRIMARY KEY(session_id, call_id));
+    CREATE TABLE IF NOT EXISTS live_transcripts (
+        session_id TEXT NOT NULL, event_id TEXT NOT NULL, role TEXT NOT NULL,
+        delta TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
+        PRIMARY KEY(session_id, event_id));
+    CREATE TABLE IF NOT EXISTS live_usage (
+        session_id TEXT PRIMARY KEY, seconds REAL NOT NULL,
+        finalized INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS live_backend_usage (
+        session_id TEXT NOT NULL, response_id TEXT PRIMARY KEY,
+        model TEXT NOT NULL, usage TEXT NOT NULL);
+"""
+
+
+def _db_file_key(path: Path | str) -> tuple[str, int, int] | None:
+    raw = str(path)
+    if raw == ":memory:" or raw.startswith("file::memory:"):
+        return None
+    try:
+        resolved = Path(path).resolve()
+        st = os.stat(resolved)
+    except OSError:  # new or inaccessible DB file; run schema initialization
+        return None
+    if st.st_size <= 0:
+        return None
+    return (str(resolved), st.st_dev, st.st_ino)
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,25 +61,27 @@ class LiveLedger:
 
     def __init__(self, path: Path | str) -> None:
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False)
-        with self._db:
-            self._db.executescript("""
-                CREATE TABLE IF NOT EXISTS live_operations (
-                    session_id TEXT NOT NULL, call_id TEXT NOT NULL,
-                    tool TEXT NOT NULL, arguments TEXT NOT NULL, revision INTEGER NOT NULL,
-                    status TEXT NOT NULL, result TEXT, updated REAL NOT NULL,
-                    PRIMARY KEY(session_id, call_id));
-                CREATE TABLE IF NOT EXISTS live_transcripts (
-                    session_id TEXT NOT NULL, event_id TEXT NOT NULL, role TEXT NOT NULL,
-                    delta TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
-                    PRIMARY KEY(session_id, event_id));
-                CREATE TABLE IF NOT EXISTS live_usage (
-                    session_id TEXT PRIMARY KEY, seconds REAL NOT NULL,
-                    finalized INTEGER NOT NULL DEFAULT 0);
-                CREATE TABLE IF NOT EXISTS live_backend_usage (
-                    session_id TEXT NOT NULL, response_id TEXT PRIMARY KEY,
-                    model TEXT NOT NULL, usage TEXT NOT NULL);
-            """)
+        raw_path = str(path)
+        is_disk = raw_path != ":memory:" and not raw_path.startswith("file::memory:")
+        existing_key = _db_file_key(path) if is_disk else None
+        with _SCHEMA_LOCK:
+            already_initialized = existing_key is not None and existing_key in _INITIALIZED_DBS
+        self._db = sqlite3.connect(raw_path, check_same_thread=False)
+        if already_initialized:
+            return
+        with _SCHEMA_LOCK:
+            if is_disk:
+                try:
+                    self._db.execute("PRAGMA journal_mode=WAL")
+                    self._db.execute("PRAGMA synchronous=NORMAL")
+                except sqlite3.OperationalError:  # read-only FS keeps default journal mode
+                    pass
+            with self._db:
+                self._db.executescript(_SCHEMA_SQL)
+            if is_disk:
+                fresh_key = _db_file_key(path)
+                if fresh_key is not None:
+                    _INITIALIZED_DBS.add(fresh_key)
 
     def claim(
         self, session: str, call: str, tool: str, arguments: dict, revision: int,

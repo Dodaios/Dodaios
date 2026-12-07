@@ -29,6 +29,7 @@ import { FolioApiError, folioApi, type FolioOverview, type FolioProject } from "
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { InboxList, type Learned } from "./folio/Inbox";
+import { CharterPage } from "./folio/Charter";
 import { ResearchDetail } from "./folio/Research";
 import { GoalsDetail, KnowledgeDetail } from "./folio/Learning";
 import { ProjectChoice, ReadingProjects } from "./folio/ProjectChoice";
@@ -176,6 +177,8 @@ function Projects({
   onProjects: () => void;
 }) {
   const t = useT();
+  // The project whose charter is open in place of its list and reading pane.
+  const [charter, setCharter] = useState<string | null>(null);
   const enabled = data.projects.filter((project) => project.enabled);
   if (enabled.length === 0 && data.syncing && data.projects.length === 0) {
     return (
@@ -236,14 +239,23 @@ function Projects({
             );
           })}
         </div>
-        <ProjectHead project={current} actions={actions} />
+        <ProjectHead
+          project={current}
+          actions={actions}
+          charterOpen={charter === current.key}
+          onCharter={() => setCharter(charter === current.key ? null : current.key)}
+        />
       </nav>
       {current.blocked && (
         <div className="shrink-0 px-8 pt-3">
           <Blocked data-testid="folio-blocked" title={t("folio.blocked.title")} reason={current.blocked} />
         </div>
       )}
-      <ProjectPage key={current.key} data={data} project={current} actions={actions} />
+      {charter === current.key ? (
+        <CharterPage key={current.key} project={current} actions={actions} onBack={() => setCharter(null)} />
+      ) : (
+        <ProjectPage key={current.key} data={data} project={current} actions={actions} />
+      )}
     </>
   );
 }

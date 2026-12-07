@@ -260,20 +260,6 @@ async def get_voice_mode(request: Request) -> dict[str, object]:
     from dodaios.realtime.factory import realtime_browser_audio
 
     cfg = getattr(request.app.state, "config", None) or getattr(request.app.state, "cfg", None)
-    # Cross-family (AP-22): resolved via the SAME ordering the realtime
-    # session factory uses, so this never disagrees with what a call would
-    # actually build. External-login adapters may need a bounded CLI status
-    # probe; keep that subprocess off the event loop so a settings poll cannot
-    # punch a hole in live audio playback.
-    prov = await asyncio.to_thread(_realtime_available_provider, cfg)
-    realtime_available = prov is not None
-    realtime_availability_pending = False
-    requires_webrtc_offer = await asyncio.to_thread(_realtime_requires_webrtc_offer, cfg)
-    # Capability, not a provider id (AP-21): the surface must not call a start
-    # attempt dead while the backend is still inside a budget it declared.
-    handshake_budget_s = await asyncio.to_thread(_realtime_handshake_budget_s, cfg)
-    # Without a pin the answer follows the first credential-ready provider,
-    # which reads credentials — off the loop like the lookups above.
     desktop_renderer = None
     if request.query_params.get("surface") == "desktop":
         desktop_app = getattr(request.app.state, "desktop_app", None)
@@ -286,9 +272,20 @@ async def get_voice_mode(request: Request) -> dict[str, object]:
                     "Embedded audio renderer probe failed (%s); using provider default.",
                     type(exc).__name__,
                 )
-    browser_audio = await asyncio.to_thread(
-        realtime_browser_audio, cfg, desktop_renderer=desktop_renderer
+
+    def _probe_voice_mode() -> tuple[str | None, bool, float, bool]:
+        # Cross-family (AP-22): batch all synchronous probes into one worker-thread hop.
+        return (
+            _realtime_available_provider(cfg),
+            _realtime_requires_webrtc_offer(cfg),
+            _realtime_handshake_budget_s(cfg),
+            realtime_browser_audio(cfg, desktop_renderer=desktop_renderer),
+        )
+    prov, requires_webrtc_offer, handshake_budget_s, browser_audio = await asyncio.to_thread(
+        _probe_voice_mode
     )
+    realtime_available = prov is not None
+    realtime_availability_pending = False
     transport_offer_ready = (
         None if browser_audio else await _realtime_transport_offer_ready(requires_webrtc_offer)
     )
