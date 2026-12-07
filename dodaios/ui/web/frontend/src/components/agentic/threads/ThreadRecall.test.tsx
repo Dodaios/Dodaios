@@ -1,10 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatCatalog, AgentChatEvent, AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { forgetHeldFiles } from "@/components/agentchat/useChatAttachments";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeThreadsStore } from "@/store/ideThreads";
 
 const api = vi.hoisted(() => ({
   fetchAgentChatCatalog: vi.fn(),
@@ -26,8 +23,19 @@ vi.mock("@/lib/chatLibraryApi", async (importOriginal) => ({
   fetchProjectLaunchers: vi.fn().mockResolvedValue({ file_manager: true, editors: [], remote_url: null, remote_label: null }),
 }));
 
-import { ThreadView } from "./ThreadView";
-import { useThreadChatStore } from "./threadModel";
+vi.resetModules();
+const { forgetHeldFiles } = await import("@/components/agentchat/useChatAttachments");
+const { useIdeProjectsStore } = await import("@/store/ideProjects");
+const { useIdeThreadsStore } = await import("@/store/ideThreads");
+const { ThreadView } = await import("./ThreadView");
+const { useThreadChatStore } = await import("./threadModel");
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agentChatApi");
+  vi.doUnmock("@/lib/gitApi");
+  vi.doUnmock("@/lib/chatLibraryApi");
+  vi.resetModules();
+});
 
 /**
  * Escape takes a message back while the agent has not started on it: the turn

@@ -1,19 +1,28 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PromptHistoryButton } from "./PromptHistoryButton";
-
-vi.mock("@/lib/agenticIdeApi", () => ({
+vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
   fetchPromptHistory: vi.fn(),
 }));
-vi.mock("@/lib/clipboard", () => ({
+vi.mock("@/lib/clipboard", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/clipboard")>()),
   robustCopy: vi.fn(),
 }));
 
+vi.resetModules();
+const { PromptHistoryButton } = await import("./PromptHistoryButton");
 const { fetchPromptHistory } = await import("@/lib/agenticIdeApi");
 const { robustCopy } = await import("@/lib/clipboard");
 const fetchMock = fetchPromptHistory as unknown as ReturnType<typeof vi.fn>;
 const copyMock = robustCopy as unknown as ReturnType<typeof vi.fn>;
+
+afterEach(cleanup);
+afterAll(() => {
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.doUnmock("@/lib/clipboard");
+  vi.resetModules();
+});
 
 const olderText = "## First task\nReview the terminal transport.";
 const newerText = "## Second task\nAdd regression coverage and report the result.";

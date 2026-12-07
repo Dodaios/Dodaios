@@ -7,9 +7,11 @@
  * three — it could not be moved into, it never explained itself, and there was
  * nothing to press.
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PaneRecap } from "./PaneRecap";
+
+afterEach(cleanup);
 
 const BASE = {
   name: "Mika",

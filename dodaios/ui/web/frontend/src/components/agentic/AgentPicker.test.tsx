@@ -1,8 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-import { AgentPickerMenu, offersAgentChoice } from "./AgentPicker";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 /*
  * The install dialog embeds a real xterm pane, and xterm needs a canvas and a
@@ -16,7 +14,14 @@ vi.mock("../workspace/WorkspaceTerminal", () => ({
   ),
 }));
 
+vi.resetModules();
+const { AgentPickerMenu, offersAgentChoice } = await import("./AgentPicker");
+
 afterEach(cleanup);
+afterAll(() => {
+  vi.doUnmock("../workspace/WorkspaceTerminal");
+  vi.resetModules();
+});
 
 function PickerHarness({ onPick = vi.fn() }: { onPick?: (agent: string) => void }) {
   const [open, setOpen] = useState(false);

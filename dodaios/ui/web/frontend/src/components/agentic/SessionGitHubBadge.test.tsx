@@ -1,12 +1,22 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { openExternalUrl } from "@/lib/openExternal";
-import { GitHubStatusBadge } from "./SessionGitHubBadge";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionGitHubStatus } from "./useSessionGitHub";
-import { PANE_BRAND, PANE_CHROME } from "./terminalThemes";
 
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn().mockResolvedValue(true) }));
+vi.mock("@/lib/openExternal", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/openExternal")>()),
+  openExternalUrl: vi.fn().mockResolvedValue(true),
+}));
+
+vi.resetModules();
+const { openExternalUrl } = await import("@/lib/openExternal");
+const { GitHubStatusBadge } = await import("./SessionGitHubBadge");
+const { PANE_BRAND, PANE_CHROME } = await import("./terminalThemes");
+
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 function status(extra: Partial<SessionGitHubStatus> = {}): SessionGitHubStatus {
   return {

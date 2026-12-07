@@ -1,13 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspacePaneRow } from "@/lib/agenticIdeApi";
-import { useIdeChatStore } from "@/store/ideChat";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { usePaneRecapsStore } from "@/store/paneRecaps";
-import { usePaneReviewsStore } from "@/store/paneReviews";
-import { useThreadTerminalsStore } from "@/store/threadTerminals";
-import { resetWorkspacePanesPoll, useWorkspacePanesStore } from "@/store/workspacePanes";
-import { PaneColumn } from "./PaneColumn";
 
 // The live terminal is tested on its own; here only what it is told matters.
 vi.mock("../AgenticTerminal", () => ({
@@ -19,6 +12,20 @@ vi.mock("../AgenticTerminal", () => ({
     </div>
   ),
 }));
+
+vi.resetModules();
+const { useIdeChatStore } = await import("@/store/ideChat");
+const { useIdeThreadsStore } = await import("@/store/ideThreads");
+const { usePaneRecapsStore } = await import("@/store/paneRecaps");
+const { usePaneReviewsStore } = await import("@/store/paneReviews");
+const { useThreadTerminalsStore } = await import("@/store/threadTerminals");
+const { resetWorkspacePanesPoll, useWorkspacePanesStore } = await import("@/store/workspacePanes");
+const { PaneColumn } = await import("./PaneColumn");
+
+afterAll(() => {
+  vi.doUnmock("../AgenticTerminal");
+  vi.resetModules();
+});
 
 const row = (overrides: Partial<WorkspacePaneRow> = {}): WorkspacePaneRow => ({
   workspace_id: "w1", workspace_name: "GitHub", folder: "/code/app", workspace_active: false,

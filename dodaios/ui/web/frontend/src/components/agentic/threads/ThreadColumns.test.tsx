@@ -1,9 +1,6 @@
-import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { ThreadColumns } from "./ThreadColumns";
-import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, setDraggedThread, useThreadChat } from "./threadModel";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Each column shows which thread its own store would open; the real view is tested on its own.
 vi.mock("./ThreadView", () => ({
@@ -17,6 +14,17 @@ vi.mock("./PaneColumn", () => ({
   PaneColumn: ({ pane, onScreen }: { pane: { name: string }; onScreen: boolean }) =>
     <div data-testid="pane" data-name={pane.name} data-on-screen={String(onScreen)} />,
 }));
+
+vi.resetModules();
+const { useIdeThreadsStore } = await import("@/store/ideThreads");
+const { ThreadColumns } = await import("./ThreadColumns");
+const { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, setDraggedThread, useThreadChat } = await import("./threadModel");
+
+afterAll(() => {
+  vi.doUnmock("./ThreadView");
+  vi.doUnmock("./PaneColumn");
+  vi.resetModules();
+});
 
 /** A drag that carries a thread, the way a sidebar row starts one. */
 function threadDrag(sessionId: string, projectId: string) {
@@ -61,7 +69,10 @@ describe("ThreadColumns", () => {
     localStorage.clear();
     useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, pane: null, split: [], mainAt: 0 });
   });
-  afterEach(() => setDraggedThread(null));
+  afterEach(() => {
+    cleanup();
+    setDraggedThread(null);
+  });
 
   it("shows a terminal agent over the main thread, which stays mounted underneath", () => {
     useIdeThreadsStore.setState({ split: [{ sessionId: "s2", projectId: "p1" }], mainAt: 0 });

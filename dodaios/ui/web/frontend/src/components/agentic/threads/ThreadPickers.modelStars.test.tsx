@@ -1,12 +1,19 @@
 import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useAgentRailPreferences } from "@/components/agentchat/agentRailPreferences";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CuratedModel } from "@/lib/agentChatApi";
-import { modelAccessFamily } from "@/lib/modelAccess";
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
-import { AgentModelPicker } from "./ThreadPickers";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+vi.mock("@/i18n", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/i18n")>()),
+  useT: () => (key: string) => key,
+}));
+
+vi.resetModules();
+const { useAgentRailPreferences } = await import("@/components/agentchat/agentRailPreferences");
+const { modelAccessFamily } = await import("@/lib/modelAccess");
+const { AgentModelPicker } = await import("./ThreadPickers");
+
+const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -17,6 +24,12 @@ afterEach(() => {
   cleanup();
   useAgentRailPreferences.setState({ favoritesOnly: false, favorites: [], hidden: [] });
   window.localStorage.clear();
+  HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+  vi.restoreAllMocks();
+});
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
 });
 
 const model = (id: string, label: string): CuratedModel => ({ id, label, vendor: id.split("-")[0] });

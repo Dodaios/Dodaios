@@ -1,7 +1,6 @@
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { useIdeProjectsStore } from "@/store/ideProjects";
 
 const fetchIdeProjects = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
@@ -9,7 +8,14 @@ vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
   fetchIdeProjects,
 }));
 
-import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
+vi.resetModules();
+const { useIdeProjectsStore } = await import("@/store/ideProjects");
+const { useIdeProjectsFeed } = await import("./useIdeProjectsFeed");
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.resetModules();
+});
 
 function Feed() {
   useIdeProjectsFeed();

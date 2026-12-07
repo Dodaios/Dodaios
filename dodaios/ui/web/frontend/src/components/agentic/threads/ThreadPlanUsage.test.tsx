@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountUsage, AgentAccountsResponse } from "@/lib/agentAccountsApi";
 
 const api = vi.hoisted(() => ({ fetchAgentAccounts: vi.fn(), fetchAgentUsage: vi.fn() }));
@@ -11,7 +11,14 @@ vi.mock("@/store/tiling", async (importOriginal) => ({
   isSectionOnScreen: () => true,
 }));
 
-import { ThreadPlanUsage } from "./ThreadPlanUsage";
+vi.resetModules();
+const { ThreadPlanUsage } = await import("./ThreadPlanUsage");
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agentAccountsApi");
+  vi.doUnmock("@/store/tiling");
+  vi.resetModules();
+});
 
 function account(id: string, email: string) {
   return { id, platform: "claude", label: id, config_dir: `/seats/${id}`, builtin: id === "default",

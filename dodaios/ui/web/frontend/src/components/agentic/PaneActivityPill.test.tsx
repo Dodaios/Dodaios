@@ -7,9 +7,11 @@
  * those apart is the entire feature, so the tests are about the distinctions
  * rather than about the markup.
  */
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 import { PaneActivityPill, durationLabel, paneActivityState } from "./PaneActivityPill";
+
+afterEach(cleanup);
 
 /** The clock the tests read, so nothing here races the wall. */
 const NOW_MS = 1_700_000_000_000;

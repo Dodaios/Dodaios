@@ -1,13 +1,23 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ProjectConnectDialog } from "./ProjectConnectDialog";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   fetchFolders: vi.fn(), fetchRecents: vi.fn(), fetchNativePickerSupport: vi.fn(),
   searchFolders: vi.fn(), createFolder: vi.fn(), forgetRecent: vi.fn(),
   openNativePicker: vi.fn(), resolveDroppedFolder: vi.fn(),
 }));
-vi.mock("@/lib/agenticIdeApi", () => api);
+vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
+  ...api,
+}));
+
+vi.resetModules();
+const { ProjectConnectDialog } = await import("./ProjectConnectDialog");
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.resetModules();
+});
 
 const folder = { name: "notes", path: "/code/notes", is_project: false, is_repo: false };
 const listing = (path: string | null = null) => ({ path, parent: path ? "/code" : null, entries: path ? [] : [folder], error: null });

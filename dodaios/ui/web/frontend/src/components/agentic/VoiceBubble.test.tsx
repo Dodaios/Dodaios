@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The store the bubble reads, as one mutable object a test can rewrite between
@@ -16,19 +16,22 @@ const { pendingVoiceBatches, paneNotifications, storeState } = vi.hoisted(() => 
   storeState: {} as Record<string, unknown>,
 }));
 
-vi.mock("@/store/events", () => ({
+vi.mock("@/store/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/store/events")>()),
   useEventStore: (selector: (s: Record<string, unknown>) => unknown) =>
     selector(storeState),
 }));
 
-vi.mock("@/lib/voiceApi", () => ({
+vi.mock("@/lib/voiceApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/voiceApi")>()),
   requestVoiceCall: vi.fn(async () => ({ armed: true })),
   requestVoiceHangup: vi.fn(async () => ({ stopped: true })),
   fetchSpeakerMute: vi.fn(async () => ({ muted: false, volume: 0.8, revision: 0 })),
   toggleSpeakerMute: vi.fn(async () => ({ muted: true, volume: 0.8, revision: 1 })),
 }));
 
-vi.mock("@/lib/agenticIdeApi", () => ({
+vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
   attachToTerminal: vi.fn(async (name: string, payload: { files?: File[] }) => {
     const files = payload.files?.map((file) => file.name) ?? [];
     pendingVoiceBatches.set("batch-1", { batch_id: "batch-1", files });
@@ -61,12 +64,24 @@ vi.mock("@/lib/agenticIdeApi", () => ({
   })),
 }));
 
-vi.mock("@/lib/sound", () => ({ playDropConfirm: vi.fn() }));
+vi.mock("@/lib/sound", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/sound")>()),
+  playDropConfirm: vi.fn(),
+}));
 
-import { VoiceBubble } from "./VoiceBubble";
-import { resetDismissedNotices } from "./VoiceBubbleNotice";
-import * as api from "@/lib/voiceApi";
-import * as ideApi from "@/lib/agenticIdeApi";
+vi.resetModules();
+const { VoiceBubble } = await import("./VoiceBubble");
+const { resetDismissedNotices } = await import("./VoiceBubbleNotice");
+const api = await import("@/lib/voiceApi");
+const ideApi = await import("@/lib/agenticIdeApi");
+
+afterAll(() => {
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("@/lib/voiceApi");
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.doUnmock("@/lib/sound");
+  vi.resetModules();
+});
 
 const pushToast = vi.fn();
 const onClose = vi.fn();

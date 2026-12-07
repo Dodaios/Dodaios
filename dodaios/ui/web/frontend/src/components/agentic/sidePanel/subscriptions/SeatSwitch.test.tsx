@@ -1,18 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import {
-  fetchAgentAccounts,
-  fetchAgentUsage,
-  fetchAutoSwitch,
-  fetchModelFallback,
-  switchSeat,
-  updateAutoSwitch,
-  updateModelFallback,
-  type AgentAccount,
-  type AutoSwitchState,
-} from "@/lib/agentAccountsApi";
-import { useEventStore } from "@/store/events";
-import { SubscriptionsTab } from "./SubscriptionsTab";
+import type { AgentAccount, AutoSwitchState } from "@/lib/agentAccountsApi";
 
 vi.mock("@/lib/agentAccountsApi", async () => {
   const actual = await vi.importActual<typeof import("@/lib/agentAccountsApi")>("@/lib/agentAccountsApi");
@@ -26,6 +14,24 @@ vi.mock("@/lib/agentAccountsApi", async () => {
     updateAutoSwitch: vi.fn(),
     updateModelFallback: vi.fn(),
   };
+});
+
+vi.resetModules();
+const {
+  fetchAgentAccounts,
+  fetchAgentUsage,
+  fetchAutoSwitch,
+  fetchModelFallback,
+  switchSeat,
+  updateAutoSwitch,
+  updateModelFallback,
+} = await import("@/lib/agentAccountsApi");
+const { useEventStore } = await import("@/store/events");
+const { SubscriptionsTab } = await import("./SubscriptionsTab");
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agentAccountsApi");
+  vi.resetModules();
 });
 
 function account(id: string, extra: Partial<AgentAccount> = {}): AgentAccount {

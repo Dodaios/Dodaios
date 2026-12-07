@@ -1,9 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentChatApiError, type AgentChatCatalog, type AgentChatEvent, type AgentChatSession } from "@/lib/agentChatApi";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentChatCatalog, AgentChatEvent, AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeThreadsStore } from "@/store/ideThreads";
 
 const api = vi.hoisted(() => ({
   fetchAgentChatCatalog: vi.fn(),
@@ -26,9 +24,20 @@ vi.mock("@/lib/chatLibraryApi", async (importOriginal) => ({
   fetchProjectLaunchers: vi.fn().mockResolvedValue({ file_manager: true, editors: [], remote_url: null, remote_label: null }),
 }));
 
-import { usePlanDrafts } from "@/components/agentchat/planReview/planDraft";
-import { ThreadView } from "./ThreadView";
-import { useThreadChatStore } from "./threadModel";
+vi.resetModules();
+const { AgentChatApiError } = await import("@/lib/agentChatApi");
+const { useIdeProjectsStore } = await import("@/store/ideProjects");
+const { useIdeThreadsStore } = await import("@/store/ideThreads");
+const { usePlanDrafts } = await import("@/components/agentchat/planReview/planDraft");
+const { ThreadView } = await import("./ThreadView");
+const { useThreadChatStore } = await import("./threadModel");
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agentChatApi");
+  vi.doUnmock("@/lib/gitApi");
+  vi.doUnmock("@/lib/chatLibraryApi");
+  vi.resetModules();
+});
 
 class FakeSocket {
   onopen: (() => void) | null = null;

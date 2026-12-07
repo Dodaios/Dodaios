@@ -1,9 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EMPTY_TIMELINE, reduceEvents } from "@/components/agentchat/reduce";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatCatalog, AgentChatSession } from "@/lib/agentChatApi";
-import { formatTimestamp } from "@/lib/conversationMarkdown";
-import { useEventStore } from "@/store/events";
 
 vi.mock("../PaneChangesDialog", () => ({ PaneChangesDialog: () => null }));
 vi.mock("../useSessionGitHub", async (importOriginal) => ({
@@ -16,15 +13,28 @@ vi.mock("../usePaneDoneGate", async (importOriginal) => ({
 }));
 // The desktop app writes the file itself; a browser takes a download.
 const shell = vi.hoisted(() => ({ native: true }));
-vi.mock("@/hooks/useCapabilities", () => {
+vi.mock("@/hooks/useCapabilities", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useCapabilities")>();
   const caps = () => ({ native_file_actions: shell.native, platform: "darwin" as const });
-  return { loadCapabilities: () => Promise.resolve(caps()), useCapabilities: () => ({ data: caps() }) };
+  return { ...actual, loadCapabilities: () => Promise.resolve(caps()), useCapabilities: () => ({ data: caps() }) };
 });
 
-import { ThreadHeader } from "./ThreadHeader";
-import { INTERNAL_MARKS, LOADED_EVENTS, STAMPED_MS, THREAD_EVENTS, THREAD_TITLE, expectedMarkdown } from "./exportThread.fixture";
-import { useRecalledMessages } from "./recalledMessages";
-import { useThreadChatStore } from "./threadModel";
+vi.resetModules();
+const { EMPTY_TIMELINE, reduceEvents } = await import("@/components/agentchat/reduce");
+const { formatTimestamp } = await import("@/lib/conversationMarkdown");
+const { useEventStore } = await import("@/store/events");
+const { ThreadHeader } = await import("./ThreadHeader");
+const { INTERNAL_MARKS, LOADED_EVENTS, STAMPED_MS, THREAD_EVENTS, THREAD_TITLE, expectedMarkdown } = await import("./exportThread.fixture");
+const { useRecalledMessages } = await import("./recalledMessages");
+const { useThreadChatStore } = await import("./threadModel");
+
+afterAll(() => {
+  vi.doUnmock("../PaneChangesDialog");
+  vi.doUnmock("../useSessionGitHub");
+  vi.doUnmock("../usePaneDoneGate");
+  vi.doUnmock("@/hooks/useCapabilities");
+  vi.resetModules();
+});
 
 const SESSION = {
   session_id: "s1",

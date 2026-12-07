@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { IdeHotkeyMenu } from "./IdeHotkeyMenu";
 import type { IdeHotkeyAction } from "./ideHotkeys";
+
+afterEach(cleanup);
 
 const AGENTS = [{ name: "claude", label: "Claude Code" }, { name: "codex", label: "Codex" }];
 

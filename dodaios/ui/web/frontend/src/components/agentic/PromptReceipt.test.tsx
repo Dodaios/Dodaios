@@ -1,11 +1,5 @@
-import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  PromptReceipt,
-  agoLabel,
-  RECEIPT_LEAVE_GRACE_MS,
-  RECEIPT_VISIBLE_MS,
-} from "./PromptReceipt";
+import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
  * The receipt exists because a delivered prompt is routinely invisible: the
@@ -19,12 +13,25 @@ import {
  * started, and it does not disappear on its own.
  */
 
-vi.mock("@/lib/agenticIdeApi", () => ({
+vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
   fetchLastPrompt: vi.fn(),
 }));
 
+vi.resetModules();
+const {
+  PromptReceipt,
+  agoLabel,
+  RECEIPT_LEAVE_GRACE_MS,
+  RECEIPT_VISIBLE_MS,
+} = await import("./PromptReceipt");
 const { fetchLastPrompt } = await import("@/lib/agenticIdeApi");
 const fetchMock = fetchLastPrompt as unknown as ReturnType<typeof vi.fn>;
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.resetModules();
+});
 
 const DELIVERED_AT = 1_700_000_000;
 
@@ -53,6 +60,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.useRealTimers();
 });
 

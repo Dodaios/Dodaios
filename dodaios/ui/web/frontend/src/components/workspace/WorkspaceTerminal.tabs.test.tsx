@@ -1,7 +1,5 @@
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { WorkspaceTerminal } from "./WorkspaceTerminal";
-import { resetConnectBudgetForTests } from "@/lib/connectBudget";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const terminal = vi.hoisted(() => ({ focus: vi.fn(), dispose: vi.fn(), fit: vi.fn() }));
 vi.mock("@xterm/xterm", () => ({
@@ -15,7 +13,24 @@ vi.mock("@xterm/xterm", () => ({
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit = terminal.fit; } }));
 vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
 vi.mock("../agentic/terminalNewline", () => ({ installNewlineBridge: () => () => {} }));
-vi.mock("@/lib/terminalFont", () => ({ TERMINAL_FONT_STACK: "monospace", syncTerminalFont: () => () => {} }));
+vi.mock("@/lib/terminalFont", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/terminalFont")>()),
+  TERMINAL_FONT_STACK: "monospace",
+  syncTerminalFont: () => () => {},
+}));
+
+vi.resetModules();
+const { WorkspaceTerminal } = await import("./WorkspaceTerminal");
+const { resetConnectBudgetForTests } = await import("@/lib/connectBudget");
+
+afterAll(() => {
+  vi.doUnmock("@xterm/xterm");
+  vi.doUnmock("@xterm/addon-fit");
+  vi.doUnmock("@xterm/addon-web-links");
+  vi.doUnmock("../agentic/terminalNewline");
+  vi.doUnmock("@/lib/terminalFont");
+  vi.resetModules();
+});
 
 class Socket {
   static OPEN = 1;

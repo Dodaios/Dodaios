@@ -1,13 +1,21 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 
-import { EffortPicker } from "./ThreadPickers";
+vi.mock("@/i18n", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/i18n")>()),
+  useT: () => (key: string) => key,
+}));
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+vi.resetModules();
+const { EffortPicker } = await import("./ThreadPickers");
 
 afterEach(cleanup);
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const ladder = ["low", "medium", "high"];
 

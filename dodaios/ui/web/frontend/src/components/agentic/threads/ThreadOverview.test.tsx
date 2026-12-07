@@ -1,10 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EMPTY_TIMELINE, reduceEvents, type TimelineItem } from "@/components/agentchat/reduce";
-import { useIdeSidePanelStore } from "@/store/ideSidePanel";
-import { useSideFileStore } from "@/store/sideFile";
-import { useThreadSubagentsStore } from "@/store/threadSubagents";
-import { useThreadTerminalsStore } from "@/store/threadTerminals";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TimelineItem } from "@/components/agentchat/reduce";
 import type { PaneChanges } from "../paneChangesApi";
 import type { SessionGitHubStatus } from "../useSessionGitHub";
 
@@ -27,7 +23,20 @@ vi.mock("@/components/agentic/sidePanel/browser/ideBrowserLinks", async (importO
   openLinkInIdeBrowser: mocks.openLink,
 }));
 
-import { OVERVIEW_FILES_SHOWN, OVERVIEW_LINKS_SHOWN, OVERVIEW_REQUESTS_SHOWN, OVERVIEW_TASKS_SHOWN, ThreadOverview } from "./ThreadOverview";
+vi.resetModules();
+const { EMPTY_TIMELINE, reduceEvents } = await import("@/components/agentchat/reduce");
+const { useIdeSidePanelStore } = await import("@/store/ideSidePanel");
+const { useSideFileStore } = await import("@/store/sideFile");
+const { useThreadSubagentsStore } = await import("@/store/threadSubagents");
+const { useThreadTerminalsStore } = await import("@/store/threadTerminals");
+const { OVERVIEW_FILES_SHOWN, OVERVIEW_LINKS_SHOWN, OVERVIEW_REQUESTS_SHOWN, OVERVIEW_TASKS_SHOWN, ThreadOverview } = await import("./ThreadOverview");
+
+afterAll(() => {
+  vi.doUnmock("../useSessionGitHub");
+  vi.doUnmock("../paneChangesApi");
+  vi.doUnmock("@/components/agentic/sidePanel/browser/ideBrowserLinks");
+  vi.resetModules();
+});
 
 function github(overrides: Partial<SessionGitHubStatus> = {}): SessionGitHubStatus {
   return {

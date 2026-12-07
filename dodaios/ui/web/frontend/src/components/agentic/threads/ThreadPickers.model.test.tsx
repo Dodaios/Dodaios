@@ -1,13 +1,21 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 
-import { AgentModelPicker } from "./ThreadPickers";
+vi.mock("@/i18n", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/i18n")>()),
+  useT: () => (key: string) => key,
+}));
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+vi.resetModules();
+const { AgentModelPicker } = await import("./ThreadPickers");
 
 afterEach(cleanup);
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const providers = [
   { id: "openai-codex", agent: "codex", label: "OpenAI Codex", connected: true, curated_models: [{ id: "gpt-6.2-astra", label: "GPT-6.2 Astra" }] },

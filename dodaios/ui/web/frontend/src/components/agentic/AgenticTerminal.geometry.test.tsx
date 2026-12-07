@@ -1,6 +1,6 @@
 import { act, cleanup, render } from "@testing-library/react";
 import type { Terminal } from "@xterm/xterm";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const harness = vi.hoisted(() => ({
   terminal: null as Terminal | null,
@@ -61,7 +61,19 @@ vi.mock("./paneFileDrag", () => ({
 }));
 vi.mock("@/lib/editActions", () => ({ attachTerminalBridge() {} }));
 
-import { AgenticTerminal } from "./AgenticTerminal";
+vi.resetModules();
+const { AgenticTerminal } = await import("./AgenticTerminal");
+
+afterAll(() => {
+  vi.doUnmock("@xterm/xterm");
+  vi.doUnmock("@xterm/addon-fit");
+  vi.doUnmock("./terminalRenderer");
+  vi.doUnmock("@/lib/terminalFont");
+  vi.doUnmock("./paneSocket");
+  vi.doUnmock("./paneFileDrag");
+  vi.doUnmock("@/lib/editActions");
+  vi.resetModules();
+});
 
 function flush(term: Terminal, text = ""): Promise<void> {
   return new Promise((resolve) => term.write(text, resolve));

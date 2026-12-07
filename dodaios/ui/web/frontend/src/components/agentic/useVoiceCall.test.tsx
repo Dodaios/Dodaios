@@ -4,10 +4,7 @@
  * serve`) that says so hands the call to this browser (issue #399).
  */
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import { useEventStore } from "@/store/events";
-import { useVoiceCall } from "./useVoiceCall";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fakes = vi.hoisted(() => ({
   requestVoiceCall: vi.fn(),
@@ -17,18 +14,34 @@ const fakes = vi.hoisted(() => ({
   stopBrowserVoiceCall: vi.fn(),
 }));
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+vi.mock("@/i18n", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/i18n")>()),
+  useT: () => (key: string) => key,
+}));
 
-vi.mock("@/lib/voiceApi", () => ({
+vi.mock("@/lib/voiceApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/voiceApi")>()),
   requestVoiceCall: () => fakes.requestVoiceCall(),
   requestVoiceHangup: () => fakes.requestVoiceHangup(),
   fetchVoiceRuntimeState: () => fakes.fetchVoiceRuntimeState(),
 }));
 
-vi.mock("@/lib/browserVoiceCall", () => ({
+vi.mock("@/lib/browserVoiceCall", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/browserVoiceCall")>()),
   startBrowserVoiceCall: () => fakes.startBrowserVoiceCall(),
   stopBrowserVoiceCall: () => fakes.stopBrowserVoiceCall(),
 }));
+
+vi.resetModules();
+const { useEventStore } = await import("@/store/events");
+const { useVoiceCall } = await import("./useVoiceCall");
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/lib/voiceApi");
+  vi.doUnmock("@/lib/browserVoiceCall");
+  vi.resetModules();
+});
 
 const toast = vi.fn();
 

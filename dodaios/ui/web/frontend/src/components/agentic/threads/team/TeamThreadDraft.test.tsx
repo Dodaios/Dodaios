@@ -1,8 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { TeamThreadDraft } from "./TeamThreadDraft";
 
 vi.mock("@/i18n", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/i18n")>()),
@@ -30,6 +29,16 @@ vi.mock("@/components/ui/combobox", () => ({
     </div>)}
   </div>,
 }));
+
+vi.resetModules();
+const { TeamThreadDraft } = await import("./TeamThreadDraft");
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/components/ui/select");
+  vi.doUnmock("@/components/ui/combobox");
+  vi.resetModules();
+});
 
 const project: IdeProject = { id: "p1", name: "shop", path: "/work/shop" } as IdeProject;
 

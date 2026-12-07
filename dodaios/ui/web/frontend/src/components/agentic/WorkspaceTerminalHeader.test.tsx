@@ -1,8 +1,10 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceTerminalHeader } from "./WorkspaceTerminalHeader";
 import { PANE_BRAND, PANE_CHROME, PANE_TILE, themeFor } from "./terminalThemes";
 import codexLogo from "@/assets/agents/codex.svg?url";
+
+afterEach(cleanup);
 
 const BASE = { name: "Dana", agent: "codex", displayName: "Codex", appearance: "dark" as const, status: "live" as const };
 

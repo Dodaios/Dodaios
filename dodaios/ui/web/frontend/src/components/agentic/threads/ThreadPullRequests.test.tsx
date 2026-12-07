@@ -1,14 +1,27 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionGitHubStatus } from "../useSessionGitHub";
-import { ThreadPullRequests, cardPosition, pullRequestsOf } from "./ThreadPullRequests";
 
 const github = vi.hoisted(() => ({ status: null as SessionGitHubStatus | null }));
-vi.mock("../useSessionGitHub", () => ({ useThreadGitHub: () => ({ status: github.status, pending: false }) }));
+vi.mock("../useSessionGitHub", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../useSessionGitHub")>()),
+  useThreadGitHub: () => ({ status: github.status, pending: false }),
+}));
 const opened = vi.hoisted(() => vi.fn());
-vi.mock("@/components/agentic/sidePanel/browser/ideBrowserLinks", () => ({ openLinkInIdeBrowser: opened }));
+vi.mock("@/components/agentic/sidePanel/browser/ideBrowserLinks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/agentic/sidePanel/browser/ideBrowserLinks")>()),
+  openLinkInIdeBrowser: opened,
+}));
+
+vi.resetModules();
+const { ThreadPullRequests, cardPosition, pullRequestsOf } = await import("./ThreadPullRequests");
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); github.status = null; });
+afterAll(() => {
+  vi.doUnmock("../useSessionGitHub");
+  vi.doUnmock("@/components/agentic/sidePanel/browser/ideBrowserLinks");
+  vi.resetModules();
+});
 
 function branch(number: number | null, state: SessionGitHubStatus["state"], extra: Partial<SessionGitHubStatus> = {}): SessionGitHubStatus {
   return {

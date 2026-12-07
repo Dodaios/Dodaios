@@ -1,11 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { useEventStore } from "@/store/events";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { useThreadChatStore } from "./threadModel";
-import { resetLauncherCacheForTests } from "../projectLaunchers";
 
 const api = vi.hoisted(() => ({
   deleteProject: vi.fn(),
@@ -36,7 +31,21 @@ vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
   useTeamThreads: () => ({ data: [] }),
 }));
 
-import { ThreadTree } from "./ThreadTree";
+vi.resetModules();
+const { useEventStore } = await import("@/store/events");
+const { useIdeProjectsStore } = await import("@/store/ideProjects");
+const { useIdeThreadsStore } = await import("@/store/ideThreads");
+const { useThreadChatStore } = await import("./threadModel");
+const { resetLauncherCacheForTests } = await import("../projectLaunchers");
+const { ThreadTree } = await import("./ThreadTree");
+
+afterAll(() => {
+  vi.doUnmock("@/lib/chatLibraryApi");
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.doUnmock("@/lib/agentChatApi");
+  vi.doUnmock("@/lib/teamThreadsApi");
+  vi.resetModules();
+});
 
 function folder(id: string, name: string, extra: Partial<IdeProject> = {}): IdeProject {
   return { id, path: `/work/${id}`, name, color: null, pinned: false, archived: false, scratch: false,

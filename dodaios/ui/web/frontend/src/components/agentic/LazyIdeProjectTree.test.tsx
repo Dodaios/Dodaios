@@ -1,15 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { LazyIdeProjectTree } from "./LazyIdeProjectTree";
-import { useEventStore } from "@/store/events";
-import { useIdeThreadsStore } from "@/store/ideThreads";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
 
 const load = vi.hoisted(() => {
   let release!: () => void;
   const ready = new Promise<void>((resolve) => { release = resolve; });
   return { modules: 0, broken: false, ready, release };
 });
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, translate: (key: string) => key }));
+vi.mock("@/i18n", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/i18n")>()),
+  useT: () => (key: string) => key,
+  translate: (key: string) => key,
+}));
 vi.mock("./threads/ThreadTree", async () => {
   load.modules += 1;
   await load.ready;
@@ -18,7 +19,18 @@ vi.mock("./threads/ThreadTree", async () => {
     return <input aria-label="List filter" />;
   } };
 });
+
+vi.resetModules();
+const { LazyIdeProjectTree } = await import("./LazyIdeProjectTree");
+const { useEventStore } = await import("@/store/events");
+const { useIdeThreadsStore } = await import("@/store/ideThreads");
+
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("./threads/ThreadTree");
+  vi.resetModules();
+});
 
 it("defers the list's code, keeps its instance through every page and layout, and contains a failed list", async () => {
   expect(load.modules).toBe(0);

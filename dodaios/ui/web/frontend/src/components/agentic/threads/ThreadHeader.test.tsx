@@ -1,9 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
-import { useIdeSidePanelStore } from "@/store/ideSidePanel";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { useNavSidebarStore } from "@/store/navSidebar";
 
 vi.mock("../PaneChangesDialog", () => ({
   PaneChangesDialog: ({ open, folder, title }: { open: boolean; folder: string; title: string }) =>
@@ -20,8 +17,19 @@ vi.mock("../usePaneDoneGate", async (importOriginal) => ({
   usePaneDoneGate: () => badges.gate,
 }));
 
-import { ThreadHeader } from "./ThreadHeader";
-import { useThreadChatStore } from "./threadModel";
+vi.resetModules();
+const { useIdeSidePanelStore } = await import("@/store/ideSidePanel");
+const { useIdeThreadsStore } = await import("@/store/ideThreads");
+const { useNavSidebarStore } = await import("@/store/navSidebar");
+const { ThreadHeader } = await import("./ThreadHeader");
+const { useThreadChatStore } = await import("./threadModel");
+
+afterAll(() => {
+  vi.doUnmock("../PaneChangesDialog");
+  vi.doUnmock("../useSessionGitHub");
+  vi.doUnmock("../usePaneDoneGate");
+  vi.resetModules();
+});
 
 const SESSION = {
   session_id: "s1",
@@ -40,7 +48,11 @@ describe("ThreadHeader", () => {
     badges.github = { status: null, pending: false };
     badges.gate = null;
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it("offers the grid pane's controls for the open thread", () => {
     render(<ThreadHeader session={SESSION} projectId="p1" folder="/repo" workspaceId="w1" />);
