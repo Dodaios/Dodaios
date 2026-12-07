@@ -132,13 +132,13 @@ SELF_INPUT_SUPPRESSED_EVENTS: frozenset[str] = frozenset(
     }
 )
 
-#: Push-to-talk events whose modifier-only combos fire only while held alone
-#: (``backends/solo_hold.py``). Each needs three consumers: ``<name>_early``
-#: (the key went down alone: start at once, on approval), ``<name>_abandon``
-#: (a key joined or the key went up inside the window: take the early start
-#: back without a trace) and ``<name>_cancel`` (a key joined after the press
-#: was confirmed: discard the recording instead of letting the release submit
-#: it). ``<name>_press`` is the confirmation.
+#: Push-to-talk events whose modifier-only combos must start alone
+#: (``backends/solo_hold.py``). ``<name>_early`` starts at once when the chord
+#: goes down alone, ``<name>_abandon`` takes that early start back without a
+#: trace when another key or click joins (or the chord goes up) inside the
+#: confirmation window, and ``<name>_press`` confirms the dictation — after
+#: which other keys and mouse clicks leave the recording running until
+#: ``<name>_release``.
 SOLO_HOLD_EVENTS: frozenset[str] = frozenset({"dictate"})
 
 
@@ -924,13 +924,13 @@ class HotkeyTrigger:
                 pass
 
     def _solo_hold_cancels(self) -> dict[str, SoloHoldHooks]:
-        """Modifier-only hold keys that must fire only while held alone.
+        """Modifier-only hold keys that must start alone before confirming.
 
-        Maps each such normalized combo to its ``<name>_cancel`` /
-        ``<name>_early`` / ``<name>_abandon`` handlers. Only
-        the events in ``SOLO_HOLD_EVENTS`` are gated, and only when every combo
-        of the binding is modifiers alone: ``cmd`` is also the first key of
-        every Command shortcut, ``cmd+d`` is not (see ``backends/solo_hold.py``).
+        Maps each such normalized combo to its ``SoloHoldHooks`` handlers. Only
+        the events in ``SOLO_HOLD_EVENTS`` are gated, and only when the combo
+        is modifiers alone: ``cmd`` is also the first key of every Command
+        shortcut, ``cmd+d`` is not (see ``backends/solo_hold.py``). Once the
+        hold is confirmed, other keys and clicks no longer cancel it.
         """
         cancels: dict[str, SoloHoldHooks] = {}
         for event_name, combos in self._bindings_cfg.items():
