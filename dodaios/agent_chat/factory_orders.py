@@ -96,20 +96,34 @@ ARTIFACT_KINDS: Final[dict[str, str]] = {
 
 # ---------------------------------------------------------------- revisions
 
-# The twin of ``isDiffTool`` in ``src/components/agentchat/toolDiff.ts``.
+# The twin of ``isDiffTool`` in ``src/components/agentchat/toolDiff.ts``. Every
+# runner's own names, measured on real thread logs (2026-12-07): ``edit_file``,
+# ``write_to_file`` and ``replace_file_content`` (Antigravity, also seen from
+# Codex and Gemini), ``search_replace`` (Grok Build).
 _MEMORY_TOOL: Final = re.compile(
     r"^(society_wiki_note|society_memory|society_memory_recall|remember)$", re.I
 )
 _DIFF_TOOL: Final = re.compile(
     r"^(edit|multi_?edit|write|create_?file|write_?file|apply_?patch|"
-    r"str_replace(_based_edit_tool)?|notebook_?edit|update_?file|patch_?file)$",
+    r"str_replace(_based_edit_tool)?|notebook_?edit|update_?file|patch_?file|"
+    r"edit_?file|write_?to_?file|(multi_?)?replace_?file_?content|search_?replace)$",
     re.I,
 )
 _PATCH_START: Final = re.compile(r"^\s*(\*\*\* |--- |diff --git|@@)", re.M)
 _PATCH_ENVELOPE: Final = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.M)
 _PATCH_UNIFIED: Final = re.compile(r"^\+\+\+ (?:b/)?(.+)$", re.M)
 _PATCH_KEYS: Final[tuple[str, ...]] = ("patch", "input", "diff", "content_patch")
-_PATH_KEYS: Final[tuple[str, ...]] = ("file_path", "path", "notebook_path", "filename", "file")
+_PATH_KEYS: Final[tuple[str, ...]] = (
+    "file_path", "path", "notebook_path", "filename", "file",
+    # OpenCode (``filePath``), Antigravity (``TargetFile``, ``Path``).
+    "filePath", "TargetFile", "Path", "target_file",
+)
+#: Where an editing call carries the change itself; without one it names only the file.
+_CHANGE_KEYS: Final[tuple[str, ...]] = (
+    *_PATCH_KEYS, "edits", "old_string", "new_string", "old_str", "new_str", "old_source",
+    "new_source", "old_text", "new_text", "oldString", "newString", "content", "file_text",
+    "text", "source",
+)
 
 
 def is_diff_tool(name: Any) -> bool:
@@ -118,10 +132,10 @@ def is_diff_tool(name: Any) -> bool:
     return bool(_MEMORY_TOOL.match(raw) or _DIFF_TOOL.match(raw))
 
 
-def _patch_path(patch: str) -> str:
-    """The first file a patch text names, or ""."""
-    found = _PATCH_ENVELOPE.search(patch) or _PATCH_UNIFIED.search(patch)
-    return found.group(1).strip() if found else ""
+def _patch_paths(patch: str) -> list[str]:
+    """The files a patch text names, in order."""
+    found = _PATCH_ENVELOPE.findall(patch) or _PATCH_UNIFIED.findall(patch)
+    return list(dict.fromkeys(name.strip() for name in found if name.strip()))
 
 
 def _output_dict(output: Any) -> dict[str, Any] | None:
@@ -144,21 +158,52 @@ def diff_path(name: Any, tool_input: Any, output: Any = None) -> str:
     the patch text; the first one stands for the call. Every other editing
     tool names the file in one input field.
     """
+    paths = diff_paths(name, tool_input, output)
+    return paths[0] if paths else ""
+
+
+def diff_paths(name: Any, tool_input: Any, output: Any = None) -> list[str]:
+    """Every file an editing tool call names, in order.
+
+    A patch can name several files, and Codex reports one call's files as a
+    ``changes`` list (``[{"path": ..., "kind": "update"}]``).
+    """
     if _MEMORY_TOOL.match(str(name or "").strip()):
         result = _output_dict(output)
         path = result.get("path") if result else None
-        return path.strip() if isinstance(path, str) else ""
+        return [path.strip()] if isinstance(path, str) and path.strip() else []
     if isinstance(tool_input, str):
-        return _patch_path(tool_input)
+        return _patch_paths(tool_input)
     if not isinstance(tool_input, dict):
-        return ""
+        return []
     patch = next((tool_input[k] for k in _PATCH_KEYS if isinstance(tool_input.get(k), str)), "")
-    if patch and _PATCH_START.search(patch):
-        found = _patch_path(patch)
-        if found:
-            return found
+    found = _patch_paths(patch) if patch and _PATCH_START.search(patch) else []
+    found = found or _change_list_paths(tool_input.get("changes"))
+    if found:
+        return found
     path = next((tool_input[k] for k in _PATH_KEYS if isinstance(tool_input.get(k), str)), "")
-    return str(path).strip()
+    return [str(path).strip()] if str(path).strip() else []
+
+
+def _change_list_paths(changes: Any) -> list[str]:
+    """The files of a Codex change list (``[{"path": ..., "kind": ...}]``), in order."""
+    if not isinstance(changes, list):
+        return []
+    listed = [entry.get("path") for entry in changes if isinstance(entry, dict)]
+    return list(dict.fromkeys(p.strip() for p in listed if isinstance(p, str) and p.strip()))
+
+
+def carries_change(tool_input: Any) -> bool:
+    """Whether an editing call holds the change itself, not only the file's name.
+
+    Antigravity's ``edit_file`` and Codex's ``changes`` name the file and
+    nothing else: what changed in it is only on the disk.
+    """
+    if isinstance(tool_input, str):
+        return bool(tool_input.strip())
+    if not isinstance(tool_input, dict):
+        return False
+    return any(tool_input.get(key) is not None for key in _CHANGE_KEYS)
 
 
 def cap_input(value: Any, _depth: int = 0) -> Any:
@@ -751,15 +796,25 @@ class OrderTracker:
             self._add_revision(call_id, call, payload.get("output"), ts_ms)
 
     def _add_revision(self, call_id: str, call: dict[str, Any], output: Any, ts_ms: int) -> None:
+        # One revision per file: a patch or a Codex change list can touch several.
+        paths = diff_paths(call["name"], call["input"], output) or [""]
+        for index, path in enumerate(paths[:MAX_PATHS]):
+            self._add_file_revision(call_id, call, path, index, ts_ms)
+
+    def _add_file_revision(
+        self, call_id: str, call: dict[str, Any], path: str, index: int, ts_ms: int
+    ) -> None:
         self._revisions += 1
-        path = diff_path(call["name"], call["input"], output)
         revision = {
-            "id": short_id("r", self.session_id, call_id),
+            # The first file keeps the call's own id, so an id read before stays valid.
+            "id": short_id("r", self.session_id, call_id if index == 0 else f"{call_id}:{index}"),
             "number": self._revisions,
             "call_id": call_id,
             "tool": call["name"],
             "input": call["input"],
             "path": path,
+            # Without the change in the call, its lines are read from Git by the route.
+            "named_only": not carries_change(call["input"]),
             "at_ms": ts_ms,
             "by_subagent": call["by_subagent"],
         }
