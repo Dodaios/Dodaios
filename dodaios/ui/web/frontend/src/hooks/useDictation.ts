@@ -297,6 +297,8 @@ export interface DictationSettings {
   paste_delay_ms: number;
   paste_delay_after_ms: number;
   restore_clipboard: boolean;
+  /** Play a short cue when recording starts and stops. */
+  sound: boolean;
   remove_fillers: boolean;
   /** Break a long dictation into paragraphs at long pauses and new topics. */
   auto_paragraphs: boolean;
@@ -509,6 +511,8 @@ export function useDictation() {
   const [wordingProvider, setWordingProvider] =
     useState<DictationWordingProvider | null>(null);
   const [custom, setCustom] = useState<DictationCustom | null>(null);
+  // The app-wide sound switch; off silences the dictation cue too.
+  const [soundMaster, setSoundMaster] = useState(true);
   const [entries, setEntries] = useState<DictationEntry[]>([]);
   const [stats, setStats] = useState<DictationStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -560,8 +564,10 @@ export function useDictation() {
         choices: DictationChoices;
         custom?: DictationCustom;
         wording_provider?: DictationWordingProvider;
+        sound_effects_master?: boolean;
       }>(await fetch("/api/dictation/settings"));
       setSettings(data.settings);
+      setSoundMaster(data.sound_effects_master !== false);
       setChoices(data.choices);
       setCustom(data.custom ?? null);
       setWordingProvider(data.wording_provider ?? null);
@@ -709,6 +715,7 @@ export function useDictation() {
     choices,
     wordingProvider,
     custom,
+    soundMaster,
     entries,
     stats,
     loading,

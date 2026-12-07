@@ -89,6 +89,9 @@ class SpeechPipelineHostState:
     _dictation_beside_call: bool
     _dictation_cfg: Any
     _dictation_completion_published: bool
+    _dictation_cue_owed: bool
+    _dictation_delivery: Any
+    _dictation_cue_tasks: set[asyncio.Task[None]]
     _dictation_discard_requested: bool
     _dictation_handover_task: asyncio.Task[None] | None
     _dictation_language_readings: collections.deque[Any]
@@ -252,6 +255,23 @@ class SpeechPipelineHostState:
         raise NotImplementedError
 
     def _dictation_blocks_activation(self) -> bool:
+        raise NotImplementedError
+
+    def _dictation_cue(self, kind: str) -> None:
+        raise NotImplementedError
+
+    async def _in_app_delivery_missed(self, wait: Any | None) -> bool:
+        raise NotImplementedError
+
+    def _note_recording_end(self, ended_by: str, seconds: float, *, discarded: bool) -> None:
+        raise NotImplementedError
+
+    def _open_delivery_wait(
+        self, target: str, resolved_target: str, text: str, hung_up: bool
+    ) -> Any | None:
+        raise NotImplementedError
+
+    def _resolve_dictation_target(self, target: str) -> str:
         raise NotImplementedError
 
     def _dictation_protected_terms(self) -> tuple[str, ...]:
