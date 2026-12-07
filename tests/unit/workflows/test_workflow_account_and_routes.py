@@ -204,7 +204,11 @@ async def test_tool_executor_scopes_execute_and_execute_confirmed(
     token_store.save("gmail", Tokens(access="tok-scoped"), account=acct)
 
     bus = EventBus()
-    executor = ToolExecutor(bus, RiskTierEvaluator(SafetyConfig()), ApprovalWorkflow(bus))
+    executor = ToolExecutor(
+        bus,
+        RiskTierEvaluator(SafetyConfig(approval_mode="ask")),
+        ApprovalWorkflow(bus),
+    )
 
     safe_tool = _CaptureTool()
     res = await executor.execute(

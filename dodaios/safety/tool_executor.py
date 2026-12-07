@@ -107,6 +107,28 @@ def _session_id_from_snapshot(snapshot: dict[str, Any]) -> str:
     return ref
 
 
+def _populate_account_context(
+    snap: dict[str, Any], acct_email: str, chrome_dir: str, agent_id: str
+) -> None:
+    """Fill missing ``account_email`` / ``chrome_profile_dir`` from AccountRegistry."""
+    from dodaios.accounts import AccountRegistry
+
+    reg = AccountRegistry()
+    if acct_email:
+        if not chrome_dir:
+            acct = reg.get_account(acct_email)
+            if acct.get("chrome_profile_dir"):
+                snap["chrome_profile_dir"] = acct["chrome_profile_dir"]
+        return
+    if not agent_id:
+        return
+    ctx = reg.resolve_agent_account_context(agent_id)
+    if ctx.account_email:
+        snap["account_email"] = ctx.account_email
+    if ctx.chrome_profile_dir and not chrome_dir:
+        snap["chrome_profile_dir"] = ctx.chrome_profile_dir
+
+
 def _resolve_account_snapshot(config_snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
     """Populate ``account_email`` and ``chrome_profile_dir`` on a copy when bound."""
     if not config_snapshot:
@@ -115,29 +137,19 @@ def _resolve_account_snapshot(config_snapshot: dict[str, Any] | None) -> dict[st
     chrome_dir = str(config_snapshot.get("chrome_profile_dir") or "").strip()
     if acct_email and chrome_dir:
         return config_snapshot
-    agent_id = _agent_id_from_snapshot(config_snapshot) if not acct_email else ""
-    session_id = _session_id_from_snapshot(config_snapshot) if not acct_email else ""
     try:
-        from dodaios.accounts import AccountRegistry, session_account_for
+        from dodaios.accounts import session_account_for
 
         snap = dict(config_snapshot)
-        if not acct_email and session_id:
-            acct_email = session_account_for(session_id) or ""
+        if not acct_email:
+            session_id = _session_id_from_snapshot(config_snapshot)
+            acct_email = (session_account_for(session_id) or "") if session_id else ""
             if acct_email:
                 snap["account_email"] = acct_email
+        agent_id = _agent_id_from_snapshot(config_snapshot) if not acct_email else ""
         if not acct_email and not agent_id:
             return snap if snap != config_snapshot else config_snapshot
-        reg = AccountRegistry()
-        if not acct_email and agent_id:
-            ctx = reg.resolve_agent_account_context(agent_id)
-            if ctx.account_email:
-                snap["account_email"] = ctx.account_email
-            if ctx.chrome_profile_dir and not chrome_dir:
-                snap["chrome_profile_dir"] = ctx.chrome_profile_dir
-        elif acct_email and not chrome_dir:
-            acct = reg.get_account(acct_email)
-            if acct.get("chrome_profile_dir"):
-                snap["chrome_profile_dir"] = acct["chrome_profile_dir"]
+        _populate_account_context(snap, acct_email, chrome_dir, agent_id)
         return snap
     except (OSError, ValueError, RuntimeError) as exc:
         log.debug("tool executor: account context unavailable (%s)", type(exc).__name__)
