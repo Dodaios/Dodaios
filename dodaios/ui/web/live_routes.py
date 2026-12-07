@@ -188,6 +188,9 @@ async def save_live_profile(body: LiveConfig, request: Request) -> dict:
     await asyncio.to_thread(set_live_profile, body.model_dump())
     cfg.live = body
     cfg.brain.realtime = BrainTierConfig(provider=body.provider_id, model=effective.model)
+    from dodaios.speech.call_warmup import schedule_selected_transport_warm
+
+    schedule_selected_transport_warm(cfg)
     return {"profile": body.model_dump(), "applies": "next_call"}
 
 
