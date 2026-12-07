@@ -12,6 +12,9 @@ versioning per [SemVer](https://semver.org/).
 ### Fixed
 
 - Raise filelock to 4.3.3 for its new security advisories. They stopped v6.1.0 before its installers were signed, so v6.1.0 was never offered as an update; this release carries everything listed under 6.1.0 (#2324)
+- Fix reliability, language and caching bugs in memory, society, missions and skills (#2318)
+- Align the CLI, API, remote and pane runners of agent chat and workspaces (#2322)
+- CLI brains get the same prompt as the other brains, and a passing CLI error clears when the turn completes (#2323)
 
 ---
 
