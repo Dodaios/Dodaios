@@ -505,7 +505,17 @@ function record(now: number): FolioRecord[] {
 
 /** The goals it set itself: two open, one met and one missed in the history. */
 function goals(now: number): FolioGoal[] {
-  const base = { project: "harbor-notes", unit: "runs" as const, state: "open" as const, settled_ms: 0 };
+  const base = {
+    project: "harbor-notes",
+    unit: "runs" as const,
+    state: "open" as const,
+    settled_ms: 0,
+    trigger: { kind: "", runs: [], proposals: [] },
+    prediction: null,
+    guardrails: [],
+    parents: [],
+    reason: { code: "", guardrails: [], by: "" },
+  };
   return [
     {
       ...base,

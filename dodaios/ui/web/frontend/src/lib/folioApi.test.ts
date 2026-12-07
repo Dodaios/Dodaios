@@ -200,6 +200,12 @@ describe("normalizeOverview", () => {
         progress: { counted: 2, value: 0 },
         opened_ms: 0,
         settled_ms: 0,
+        // An older backend sends no bet: the goal reads with it empty.
+        trigger: { kind: "", runs: [], proposals: [] },
+        prediction: null,
+        guardrails: [],
+        parents: [],
+        reason: { code: "", guardrails: [], by: "" },
       },
     ]);
   });
@@ -245,6 +251,56 @@ describe("normalizeOverview", () => {
         ],
       },
     ]);
+  });
+
+  it("reads a goal as a bet: trigger, prediction, guardrails, parents and how it ended", () => {
+    const [cost, early, odd] = normalizeOverview({
+      goals: [
+        {
+          id: "g",
+          project: "kiln",
+          kind: "nudges",
+          state: "met_at_a_cost",
+          progress: { counted: 5, value: 1, guardrails: [] },
+          trigger: { kind: "many_follow_ups", runs: ["r1", "r2", 3], proposals: null },
+          prediction: { value: 3, span: 5, so_far: { counted: 9, value: 3 }, too_few: false, needed: 3 },
+          guardrails: [
+            { metric: "clean_runs", baseline: { counted: 5, value: 4 }, reading: { counted: 5, value: 2 }, fell: true, too_few: false },
+            { baseline: { counted: 5, value: 4 } },
+          ],
+          parents: [{ kind: "lesson", id: "17" }, { kind: "goal", id: "f" }, { kind: "goal" }],
+          reason: { code: "guardrail_fell", guardrails: ["clean_runs"] },
+        },
+        {
+          id: "h",
+          project: "kiln",
+          kind: "level",
+          state: "superseded",
+          prediction: { value: null, span: 5, so_far: { counted: 1, value: 1 }, too_few: true, needed: 3 },
+          reason: { code: "level_fell", by: "n" },
+        },
+        // A state this page does not know reads as open; a prediction without a number says too few.
+        { id: "i", project: "kiln", kind: "source", state: "paused", prediction: { span: 4, so_far: {} }, reason: "?" },
+      ],
+    }).goals;
+    expect(cost.state).toBe("met_at_a_cost");
+    expect(cost.progress).toEqual({ counted: 5, value: 1 });
+    expect(cost.trigger).toEqual({ kind: "many_follow_ups", runs: ["r1", "r2"], proposals: [] });
+    expect(cost.prediction).toEqual({ value: 3, span: 5, so_far: { counted: 9, value: 3 }, too_few: false, needed: 3 });
+    expect(cost.guardrails).toEqual([
+      { metric: "clean_runs", baseline: { counted: 5, value: 4 }, reading: { counted: 5, value: 2 }, fell: true, too_few: false },
+    ]);
+    expect(cost.parents).toEqual([
+      { kind: "lesson", id: "17" },
+      { kind: "goal", id: "f" },
+    ]);
+    expect(cost.reason).toEqual({ code: "guardrail_fell", guardrails: ["clean_runs"], by: "" });
+    expect(early.state).toBe("superseded");
+    expect(early.prediction).toEqual({ value: null, span: 5, so_far: { counted: 1, value: 1 }, too_few: true, needed: 3 });
+    expect(early.reason).toEqual({ code: "level_fell", guardrails: [], by: "n" });
+    expect(odd.state).toBe("open");
+    expect(odd.prediction).toEqual({ value: null, span: 4, so_far: { counted: 0, value: 0 }, too_few: true, needed: 0 });
+    expect(odd.reason).toEqual({ code: "", guardrails: [], by: "" });
   });
 
   it("reads the first answer, sent before the project library has been read", () => {

@@ -207,6 +207,8 @@ class _Reads:
         self._task, self._world, self._files = task, world, files
         self.kits = 0
         self.looks = 0
+        #: Shell calls answered with ``replay_tools.NO_SHELL`` (they count as looks too).
+        self.shells = 0
         #: A look-up reached outside the repository (it was not answered).
         self.outside = ""
         #: Why the budget refused an answer ("" while none was refused).
@@ -224,6 +226,11 @@ class _Reads:
             if found is None:
                 self.outside = tool
                 return None  # outside the repository: the move
+        elif tool == replay_tools.SHELL:
+            # Nothing runs: the lead is told to read the repository instead. Both arms
+            # of a comparison get the same answer, so a pair stays fair.
+            found = (replay_tools.NO_SHELL, True)
+            self.shells += 1
         else:
             return None
         why = self._world.budget.take()  # the answer makes the CLI ask the model again

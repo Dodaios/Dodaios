@@ -248,7 +248,12 @@ export interface FolioRecord {
 
 /** `level`: reach the next level. `source`: propose better work. `nudges`: need fewer follow-up orders. */
 export type GoalKind = "level" | "source" | "nudges";
-export type GoalState = "open" | "met" | "missed";
+/**
+ * `open`, then one end: `met`, `met_at_a_cost` (the target was reached while a guardrail fell),
+ * `missed`, `given_up` (its window can no longer be filled) or `superseded` (another goal
+ * replaced it).
+ */
+export type GoalState = "open" | "met" | "met_at_a_cost" | "missed" | "given_up" | "superseded";
 
 /** How much of a goal's window is in (`counted`) and what its metric stands at (`value`). */
 export interface FolioGoalNumbers {
@@ -256,7 +261,66 @@ export interface FolioGoalNumbers {
   value: number;
 }
 
-/** A measurable goal the assistant set itself. Its target never changes after it was opened. */
+/** Why a goal was opened: the kind of observation and the runs or proposals behind it. */
+export interface FolioGoalTrigger {
+  /** `below_top_level`, `unwanted_proposals`, `many_follow_ups`; "" for a goal from before. */
+  kind: string;
+  runs: string[];
+  proposals: string[];
+}
+
+/**
+ * What the assistant expected when it opened the goal, from counts only: "expects `value` of
+ * `span`; so far here `so_far.value` of `so_far.counted`". Written once, never changed.
+ */
+export interface FolioGoalPrediction {
+  /** The goal's metric expected over its window; null when `too_few`. */
+  value: number | null;
+  span: number;
+  /** The record it was counted from. */
+  so_far: FolioGoalNumbers;
+  /** The record held fewer than `needed`: too few to say. */
+  too_few: boolean;
+  needed: number;
+}
+
+/** A metric that must not get worse while the goal is open. */
+export interface FolioGoalGuardrail {
+  /** `clean_runs`, `started_proposals` (must not fall) or `median_nudges` (must not rise). */
+  metric: string;
+  /** What it stood at over the last `span` before the goal. */
+  baseline: FolioGoalNumbers;
+  /** What it stands at over the goal's window; for a goal that ended, what it ended at. */
+  reading: FolioGoalNumbers;
+  /** The window is full and the metric is worse than its baseline. */
+  fell: boolean;
+  /** The baseline held fewer than the window, so the guardrail is not judged. */
+  too_few: boolean;
+}
+
+/** A goal or a lesson a goal came from. */
+export interface FolioGoalParent {
+  kind: "goal" | "lesson";
+  id: string;
+}
+
+/** Why a goal ended. `code` is "" while it is open and for a goal from before. */
+export interface FolioGoalReason {
+  /**
+   * `target_met`, `target_missed`, `guardrail_fell`, `project_off`, `project_gone`,
+   * `source_off`, `level_fell`.
+   */
+  code: string;
+  /** With `guardrail_fell`: the metrics that fell. */
+  guardrails: string[];
+  /** With `level_fell`: the id of the goal that replaced this one. */
+  by: string;
+}
+
+/**
+ * A measurable goal the assistant set itself, held as a bet. Its target, prediction and
+ * guardrails never change after it was opened.
+ */
 export interface FolioGoal {
   id: string;
   project: string;
@@ -274,6 +338,12 @@ export interface FolioGoal {
   progress: FolioGoalNumbers;
   opened_ms: number;
   settled_ms: number;
+  trigger: FolioGoalTrigger;
+  /** Null for a goal from before goals held a prediction. */
+  prediction: FolioGoalPrediction | null;
+  guardrails: FolioGoalGuardrail[];
+  parents: FolioGoalParent[];
+  reason: FolioGoalReason;
 }
 
 export type CapabilityState = "current" | "stale";
@@ -625,6 +695,47 @@ function normalizeNumbers(raw: unknown): FolioGoalNumbers {
 }
 
 const GOAL_KINDS: readonly string[] = ["level", "source", "nudges"];
+const GOAL_STATES: readonly string[] = ["open", "met", "met_at_a_cost", "missed", "given_up", "superseded"];
+
+function fields(raw: unknown): Record<string, unknown> {
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+}
+
+function texts(raw: unknown): string[] {
+  return list<unknown>(raw)
+    .map((item) => text(item))
+    .filter(Boolean);
+}
+
+function normalizePrediction(raw: unknown): FolioGoalPrediction | null {
+  const said = fields(raw);
+  if (!("so_far" in said)) return null;
+  const value = typeof said.value === "number" && Number.isFinite(said.value) ? said.value : null;
+  return {
+    value,
+    span: count(said.span),
+    so_far: normalizeNumbers(said.so_far),
+    // A prediction without a value is never shown as an expected 0.
+    too_few: said.too_few === true || value === null,
+    needed: count(said.needed),
+  };
+}
+
+function normalizeGuardrail(raw: unknown): FolioGoalGuardrail {
+  const rail = fields(raw);
+  return {
+    metric: text(rail.metric),
+    baseline: normalizeNumbers(rail.baseline),
+    reading: normalizeNumbers(rail.reading),
+    fell: rail.fell === true,
+    too_few: rail.too_few === true,
+  };
+}
+
+function normalizeParent(raw: unknown): FolioGoalParent {
+  const parent = fields(raw);
+  return { kind: parent.kind === "lesson" ? "lesson" : "goal", id: text(parent.id) };
+}
 
 function normalizeGoal(raw: Partial<FolioGoal>): FolioGoal {
   return {
@@ -636,10 +747,27 @@ function normalizeGoal(raw: Partial<FolioGoal>): FolioGoal {
     span: count(raw.span),
     unit: raw.unit === "proposals" ? "proposals" : "runs",
     baseline: normalizeNumbers(raw.baseline),
-    state: raw.state === "met" || raw.state === "missed" ? raw.state : "open",
+    state: GOAL_STATES.includes(text(raw.state)) ? (raw.state as GoalState) : "open",
     progress: normalizeNumbers(raw.progress),
     opened_ms: count(raw.opened_ms),
     settled_ms: count(raw.settled_ms),
+    trigger: {
+      kind: text(fields(raw.trigger).kind),
+      runs: texts(fields(raw.trigger).runs),
+      proposals: texts(fields(raw.trigger).proposals),
+    },
+    prediction: normalizePrediction(raw.prediction),
+    guardrails: list<unknown>(raw.guardrails)
+      .map(normalizeGuardrail)
+      .filter((rail) => rail.metric),
+    parents: list<unknown>(raw.parents)
+      .map(normalizeParent)
+      .filter((parent) => parent.id),
+    reason: {
+      code: text(fields(raw.reason).code),
+      guardrails: texts(fields(raw.reason).guardrails),
+      by: text(fields(raw.reason).by),
+    },
   };
 }
 

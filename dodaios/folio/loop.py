@@ -38,6 +38,7 @@ from . import (
     capabilities,
     capability,
     capacity,
+    charter,
     checks,
     critic,
     explore,
@@ -249,12 +250,23 @@ class Folio:
         """Blocking: count what the settled runs say, for every project Folio looks after."""
         stamp = now_ms()
         changed = False
-        for project in self.store.projects():
-            if project.enabled and not project.blocked:
+        for project in self.store.projects(include_gone=True):
+            if project.gone or project.choice == "off":
+                changed = self._give_up(project, stamp) or changed
+            elif project.enabled and not project.blocked:
                 changed = self._learn(project, stamp) or changed
         if changed:
             self.changed()
         return changed
+
+    def _give_up(self, project: Project, stamp: int) -> bool:
+        """Blocking: a project that is gone or switched off fills no window any more, so its
+        open goals end as given up. True when one did."""
+        if not self.store.goals(project.key, states=("open",), limit=1):
+            return False
+        runs, proposals = self._facts(project.key)
+        code = "project_gone" if project.gone else "project_off"
+        return goals.give_up(self.store, project.key, runs, proposals, code, stamp)
 
     # ------------------------------------------------------------ projects
 
@@ -440,14 +452,21 @@ class Folio:
         waiting = self.store.proposals(project=project.key, states=("proposed", "queued"))
 
         async def step() -> None:
-            # A round of the capability map takes the place of this pass's research step.
-            if await self._capabilities.step(project, self._research.ask):
-                return
-            await self._research.step(
+            # One model step per pass: a round of the capability map, or else research.
+            if not await self._capabilities.step(project, self._research.ask):
+                await self._research.step(
+                    project,
+                    self._asked.get(project.key, []),
+                    room=MAX_OPEN_PROPOSALS - len(waiting),
+                    team=team,
+                )
+            # In the same slot, after either: the charter this project lacks, or an
+            # amendment that is due.
+            await charter.step(
+                self.store.path,
                 project,
-                self._asked.get(project.key, []),
-                room=MAX_OPEN_PROPOSALS - len(waiting),
-                team=team,
+                self.deps.config(),
+                occupied_seats=self._research.occupied_seats,
             )
 
         work = asyncio.create_task(step())

@@ -15,11 +15,19 @@
     POST   /runs/{id}/stop             Stop a run that is working
     GET    /runs/{id}/diff             The run's change as files and a unified diff
     POST   /scout                      Look for new work in a project now
+    GET    /projects/{key}/charter           The project's charter: what waits, what is in force
+    POST   /projects/{key}/charter/draft     Draft it now from the project's own files
+    PUT    /projects/{key}/charter           The person's own version of its lines
+    POST   /projects/{key}/charter/confirm   Put what the person read in force
+    POST   /projects/{key}/charter/discard   Drop what waits; what is in force stays
 
 What raises how far Folio may go by itself is the person's alone: the choice
 of projects, the mode, a seal and an approval need the person at the app's
 window (``control_auth.person_at_window``). An agent with the control key can
 read the page, add an idea and ask for changes; it cannot approve its own work.
+A charter is the person's word about a project: its lines are written,
+confirmed and discarded at the window only. An agent can read it and ask for a
+draft, which is in force for nothing.
 """
 
 from __future__ import annotations
@@ -30,7 +38,8 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from dodaios.folio import Folio
+from dodaios.core.trigger_context import CapacityDeferred
+from dodaios.folio import Folio, charter
 from dodaios.folio import current as current_folio
 from dodaios.folio.context import BuildError
 
@@ -66,6 +75,21 @@ class ChangesBody(BaseModel):
 
 class ScoutBody(BaseModel):
     project: str
+
+
+class CharterLine(BaseModel):
+    id: str = Field(default="", max_length=40)
+    text: str = Field(max_length=2_000)
+
+
+class CharterBody(BaseModel):
+    #: The ``stamp`` of the charter the person read; a charter that moved since is not touched.
+    seen: int = 0
+    sections: dict[str, list[CharterLine]] = Field(default_factory=dict)
+
+
+class SeenBody(BaseModel):
+    seen: int = 0
 
 
 def _folio(request: Request) -> Folio:
@@ -196,3 +220,49 @@ async def scout(request: Request, body: ScoutBody) -> dict[str, Any]:
     except BuildError as exc:
         raise _refused(exc) from exc
     return {"added": added}
+
+
+@router.get("/projects/{key}/charter")
+async def charter_page(request: Request, key: str) -> dict[str, Any]:
+    try:
+        return await charter.read(_folio(request), key)
+    except BuildError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/projects/{key}/charter/draft")
+async def charter_draft(request: Request, key: str) -> dict[str, Any]:
+    try:
+        return await charter.draft_now(_folio(request), key)
+    except CapacityDeferred as exc:  # no subscription or local model is free: nothing was billed
+        raise HTTPException(status_code=409, detail="charter_no_model") from exc
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+@router.put("/projects/{key}/charter")
+async def charter_edit(request: Request, key: str, body: CharterBody) -> dict[str, Any]:
+    _person(request)
+    lines = {name: [row.model_dump() for row in rows] for name, rows in body.sections.items()}
+    try:
+        return await charter.change(_folio(request), key, charter.edit, lines, body.seen)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/projects/{key}/charter/confirm")
+async def charter_confirm(request: Request, key: str, body: SeenBody) -> dict[str, Any]:
+    _person(request)
+    try:
+        return await charter.change(_folio(request), key, charter.confirm, body.seen)
+    except BuildError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/projects/{key}/charter/discard")
+async def charter_discard(request: Request, key: str, body: SeenBody) -> dict[str, Any]:
+    _person(request)
+    try:
+        return await charter.change(_folio(request), key, charter.discard, body.seen)
+    except BuildError as exc:
+        raise _refused(exc) from exc

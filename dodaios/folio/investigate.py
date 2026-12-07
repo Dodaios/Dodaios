@@ -112,6 +112,7 @@ async def answer(
     language: str,
     *,
     occupied_seats: Callable[[], set[str]] | None = None,
+    max_tokens: int = 2600,
 ) -> dict[str, Any]:
     from dodaios.self_build import brain
 
@@ -123,10 +124,10 @@ async def answer(
     )
     prompt = json.dumps(data, ensure_ascii=False)
     if occupied_seats is None:
-        raw = await brain.ask(config, system, prompt, max_tokens=2600)
+        raw = await brain.ask(config, system, prompt, max_tokens=max_tokens)
     else:
         raw = await capacity.complete(
-            config, system, prompt, max_tokens=2600, occupied_seats=occupied_seats
+            config, system, prompt, max_tokens=max_tokens, occupied_seats=occupied_seats
         )
     parsed = explore._json(raw, "{", "}")
     return parsed if isinstance(parsed, dict) else {}

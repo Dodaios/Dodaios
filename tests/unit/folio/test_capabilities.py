@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from dodaios.folio import capabilities, reachable
+from dodaios.folio import capabilities, loop, reachable
 from dodaios.folio.capabilities import CapabilityMap, Refused
 from dodaios.folio.reachable import Tree
 from dodaios.folio.store import FolioStore, Project
@@ -433,11 +433,17 @@ async def test_the_page_carries_the_map_of_every_project_that_is_switched_on(
     async def research_step(*args: Any, **kwargs: Any) -> None:
         researched.append("step")
 
+    async def charter_step(*args: Any, **kwargs: Any) -> bool:
+        researched.append("charter")
+        return False
+
     monkeypatch.setattr(world.folio._research, "step", research_step)
+    monkeypatch.setattr(loop.charter, "step", charter_step)
     await world.folio._research_step(project)
-    assert researched == [] and len(model.asked) == 1  # the map round took this pass
+    # The map round took this pass's research step; the charter kept its turn after it.
+    assert researched == ["charter"] and len(model.asked) == 1
     await world.folio._research_step(project)
-    assert researched == ["step"] and len(model.asked) == 1
+    assert researched == ["charter", "step", "charter"] and len(model.asked) == 1
     shown = (await world.folio.overview())["capabilities"][0]
     assert shown["complete"] and shown["surfaces"] == {"sorted": 7, "of": 7}
     assert [entry["job"] for entry in shown["entries"]] == ["share a board with someone"]
