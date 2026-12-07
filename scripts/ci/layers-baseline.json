@@ -179,7 +179,6 @@
   "dodaios.plugins.tts.piper_local -> dodaios.speech [B: a plugin may import only core/platform/i18n]",
   "dodaios.plugins.wake.openwakeword_provider -> dodaios.assets [B: a plugin may import only core/platform/i18n]",
   "dodaios.setup.macos_app_bundle -> dodaios.ui [A: setup is a lower layer than ui]",
-  "dodaios.terminal.pty_host_client -> dodaios.ui [A: terminal is a lower layer than ui]",
   "dodaios.trust.privacy -> dodaios.ui [A: trust is a lower layer than ui]"
  ]
 }

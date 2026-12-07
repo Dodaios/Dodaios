@@ -806,7 +806,7 @@ def maybe_reexec_through_branded_launcher(argv: list[str]) -> int | None:
         venv_pythonw = Path(sys.executable).with_name("pythonw.exe")
         if venv_pythonw.is_file():
             env["__PYVENV_LAUNCHER__"] = str(venv_pythonw)
-        # DETACHED_PROCESS | CREATE_NO_WINDOW — same idiom as dodaios.ui.relauncher:
+        # DETACHED_PROCESS | CREATE_NO_WINDOW — same idiom as dodaios.desktop_shell.relauncher:
         # cut the child loose from the parent's console/process group and keep
         # pythonw from flashing a console. Redirect all three std streams to
         # DEVNULL: DETACHED_PROCESS leaves them as INVALID handles otherwise, and

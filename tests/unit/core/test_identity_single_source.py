@@ -35,7 +35,7 @@ from dodaios.core.instance import (
     resolve_data_dir,
 )
 from dodaios.core.paths import user_data_dir
-from dodaios.ui.desktop_log import desktop_log_path
+from dodaios.desktop_shell.desktop_log import desktop_log_path
 
 _ROOT = Path(__file__).resolve().parents[3]
 
