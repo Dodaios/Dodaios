@@ -516,3 +516,50 @@ def test_voice_call_route_accepts_inline_chat_binding(monkeypatch):
     assert res_bound.status_code == 200
     assert res_bound.json() == {"armed": True, "reason": ""}
     assert bound_calls == [("chat-42", None)]
+
+
+def test_live_transcript_preserves_turn_order_on_identical_clock_ticks(monkeypatch):
+    from uuid import uuid4
+
+    from dodaios.live.transcript import LiveTranscript
+
+    # Simulate coarse Windows timer resolution where consecutive captions share
+    # identical monotonic start_ms and wall-clock timestamp_ns values.
+    monkeypatch.setattr("time.time_ns", lambda: 1_700_000_000_000_000_000)
+    transcript = LiveTranscript()
+    trace_id = uuid4()
+    for idx, (user, answer) in enumerate(
+        (
+            ("I prefer golden notebooks.", "Understood."),
+            ("Please always label the top left corner.", "I can do that."),
+        )
+    ):
+        transcript.feed(
+            session_id="win-tick",
+            trace_id=trace_id,
+            event_id=f"u-{idx}",
+            role="user",
+            text=user,
+            start_ms=100,
+            end_ms=100,
+            snapshot=True,
+        )
+        transcript.finish("user")
+        transcript.feed(
+            session_id="win-tick",
+            trace_id=trace_id,
+            event_id=f"a-{idx}",
+            role="assistant",
+            text=answer,
+            start_ms=100,
+            end_ms=100,
+            snapshot=False,
+        )
+        transcript.finish("assistant")
+
+    turns = transcript.recent_turns(finalized_user_only=True)
+    assert [(user, answer) for _, user, answer in turns] == [
+        ("I prefer golden notebooks.", "Understood."),
+        ("Please always label the top left corner.", "I can do that."),
+    ]
+
