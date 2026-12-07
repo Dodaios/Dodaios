@@ -1,20 +1,31 @@
 {
   "learning_book": {
     "title": "Livro de aprendizagem",
-    "subtitle": "Tudo o que o assistente aprendeu e mudou por si próprio, dos quatro lugares em que aprende. Cada entrada diz o que é, de onde vem, o que se esperava dela e o que foi observado até agora.",
     "loading": "A carregar o livro de aprendizagem",
-    "tracks": "Aprendido e mudado",
+    "view_all": "Ver tudo",
+    "show_less": "Ver menos",
     "earlier": "Mostrar entradas anteriores",
-    "unreadable": "Não foi possível ler: {loops}. As entradas de lá faltam abaixo. Tudo o resto está completo.",
+    "back": "Voltar",
+    "empty_from": "Não há aqui nada de {loop}.",
     "error": {
       "load": "Não foi possível carregar o livro de aprendizagem ({detail}). Verifica se o Dodaios está a correr e tenta de novo.",
       "retry": "Tentar de novo",
       "action": "Isso não funcionou: {detail}"
     },
     "since": {
-      "first": "É a tua primeira visita. Até agora: {learned} aprendido, {changed} mudado.",
-      "new": "Desde a tua última visita {when}: {learned} aprendido, {changed} mudado.",
-      "none": "Nada de novo desde a tua última visita {when}."
+      "first": "Até agora: {learned} aprendido, {changed} mudado",
+      "new": "Desde {when}: {learned} aprendido, {changed} mudado",
+      "none": "Nada de novo desde {when}"
+    },
+    "head": {
+      "paused": "{loops} em pausa",
+      "stopped": "{loops} parado",
+      "unreadable": "{loops} não pôde ser lido",
+      "unreadable_many": "{n} de {of} lugares não puderam ser lidos"
+    },
+    "filter": {
+      "label": "Filtrar pelo lugar onde aprendeu",
+      "all": "Tudo"
     },
     "loops": {
       "title": "Onde aprende"
@@ -22,16 +33,7 @@
     "loop": {
       "memory": {
         "name": "Memória e notas",
-        "about": "Notas e memórias que guarda das vossas conversas."
-      },
-      "folio": {
-        "about": "Lições e verificações do trabalho nos teus projetos."
-      },
-      "self_build": {
-        "about": "Skills, rotinas e ajudantes criados para pedidos que repetes."
-      },
-      "self_improvement": {
-        "about": "Definições e regras testadas em rondas de aprendizagem e mantidas por medição."
+        "short": "Memória"
       }
     },
     "loop_state": {
@@ -40,15 +42,10 @@
       "stopped": "Parado",
       "unreadable": "Não foi possível ler"
     },
-    "loop_body": {
-      "unreadable": "Não está a correr nesta app, ou os registos não puderam ser abertos. As entradas faltam abaixo.",
-      "first_visit": "Ainda não começou. Começa depois da tua primeira visita à página.",
-      "quiet_start": "Nos primeiros dias tranquilos: observa o que repetes e ainda não cria nada.",
-      "readonly": "Uma versão mais recente da app escreveu estes registos. Esta versão só os mostra.",
-      "memory_stopped": "O ciclo de aprendizagem não está a correr nesta sessão. O que já aprendeu mantém-se.",
-      "self_build_paused": "Nada é observado nem criado até retomares. O que foi criado mantém-se.",
-      "folio_paused": "Nenhuma execução nova começa até retomares.",
-      "self_improvement_stopped": "Nada é testado, medido ou mudado até retomares. O que já aprendeu continua em vigor."
+    "loop_reason": {
+      "first_visit": "Ainda não começou",
+      "quiet_start": "Primeiros dias tranquilos",
+      "readonly": "Só é mostrado"
     },
     "control": {
       "pause": "Pausar",
@@ -56,19 +53,17 @@
       "resume": "Retomar"
     },
     "track": {
-      "learned": {
-        "tab": "Aprendido",
-        "about": "Notas, lições, verificações e memórias. Valem a partir do momento em que são escritas.",
-        "empty": "Ainda nada aprendido. As notas e memórias aparecem aqui depois das conversas; as lições e verificações, depois do trabalho nos teus projetos."
-      },
       "changed": {
-        "tab": "Mudado",
-        "about": "Definições, regras, skills, rotinas e políticas. Cada mudança passou por um registo que guarda o estado anterior, por isso pode ser desfeita.",
-        "empty": "Ainda nada mudado. Uma mudança aparece aqui quando algo criado entra em teste ou uma ronda de aprendizagem admite uma mudança."
+        "title": "Mudado",
+        "empty": "Ainda nada mudado."
+      },
+      "learned": {
+        "title": "Aprendido",
+        "empty": "Ainda nada aprendido."
       }
     },
     "entry": {
-      "new": "Novo",
+      "new": "Novo desde a tua última visita",
       "open": "Abrir em {loop}"
     },
     "field": {

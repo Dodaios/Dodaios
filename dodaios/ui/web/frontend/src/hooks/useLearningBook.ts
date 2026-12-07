@@ -9,8 +9,8 @@
  * "Since your last look" is kept in this window's storage, not in the backend:
  * the book has no store of its own (docs/learning-book.md).
  */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { learningBookApi, type BookAction, type Track } from "@/lib/learningBookApi";
+import { useIsFetching, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { TRACKS, learningBookApi, type BookAction, type BookEntry, type LearningBook, type Track } from "@/lib/learningBookApi";
 
 export const learningBookKeys = {
   all: ["learning-book"] as const,
@@ -56,14 +56,40 @@ export function useLearningBook(sinceMs: number | null) {
   });
 }
 
-/** One page further back in one track. */
-export function useOlderEntries(track: Track, beforeMs: number, enabled: boolean) {
-  return useQuery({
-    queryKey: learningBookKeys.older(track, beforeMs),
-    queryFn: ({ signal }) => learningBookApi.read({ track, beforeMs }, signal),
-    enabled,
-    retry: false,
+/** The pages further back in one track, one per `before` the person asked for. */
+export function useOlderEntries(track: Track, befores: number[]) {
+  return useQueries({
+    queries: befores.map((beforeMs) => ({
+      queryKey: learningBookKeys.older(track, beforeMs),
+      queryFn: ({ signal }: { signal: AbortSignal }) => learningBookApi.read({ track, beforeMs }, signal),
+      retry: false,
+    })),
   });
+}
+
+/**
+ * The newest answer that holds an entry, from whatever page of the book is in
+ * the cache: the detail of an entry follows the loop after an action, also when
+ * the entry came from a page further back.
+ */
+export function useFreshEntry(snapshot: BookEntry | null): BookEntry | null {
+  const client = useQueryClient();
+  // Read again whenever a page of the book starts or ends a fetch.
+  useIsFetching({ queryKey: learningBookKeys.all });
+  if (!snapshot) return null;
+  // Newest answer first: a page left over from an earlier visit must not win.
+  const answers = client
+    .getQueryCache()
+    .findAll({ queryKey: learningBookKeys.all })
+    .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt);
+  for (const answer of answers) {
+    const book = answer.state.data as LearningBook | undefined;
+    for (const track of TRACKS) {
+      const found = book?.[track]?.entries.find((entry) => entry.id === snapshot.id);
+      if (found) return found;
+    }
+  }
+  return snapshot;
 }
 
 /**

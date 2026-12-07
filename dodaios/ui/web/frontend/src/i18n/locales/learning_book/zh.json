@@ -1,20 +1,31 @@
 {
   "learning_book": {
     "title": "学习手册",
-    "subtitle": "助手自己学到和改动的一切，来自它学习的四个地方。每一条都说明它是什么、从哪里来、原本期望它起什么作用，以及目前观察到了什么。",
     "loading": "正在加载学习手册",
-    "tracks": "学到的和改动的",
+    "view_all": "查看全部",
+    "show_less": "收起",
     "earlier": "显示更早的条目",
-    "unreadable": "无法读取：{loops}。下面缺少来自那里的条目，其余内容是完整的。",
+    "back": "返回",
+    "empty_from": "这里没有来自“{loop}”的内容。",
     "error": {
       "load": "无法加载学习手册（{detail}）。请确认 Dodaios 正在运行，然后重试。",
       "retry": "重试",
       "action": "没有成功：{detail}"
     },
     "since": {
-      "first": "这是你第一次查看。到目前为止：学到 {learned} 条，改动 {changed} 条。",
-      "new": "自你上次查看（{when}）以来：学到 {learned} 条，改动 {changed} 条。",
-      "none": "自你上次查看（{when}）以来没有新内容。"
+      "first": "到目前为止：学到 {learned} 条，改动 {changed} 条",
+      "new": "自{when}以来：学到 {learned} 条，改动 {changed} 条",
+      "none": "自{when}以来没有新内容"
+    },
+    "head": {
+      "paused": "{loops}已暂停",
+      "stopped": "{loops}已停止",
+      "unreadable": "{loops}无法读取",
+      "unreadable_many": "{of} 个地方中有 {n} 个无法读取"
+    },
+    "filter": {
+      "label": "按学习的地方筛选",
+      "all": "全部"
     },
     "loops": {
       "title": "它在哪里学习"
@@ -22,16 +33,7 @@
     "loop": {
       "memory": {
         "name": "记忆与笔记",
-        "about": "它从你们的对话中留下的笔记和记忆。"
-      },
-      "folio": {
-        "about": "在你的项目上工作得到的经验和检查。"
-      },
-      "self_build": {
-        "about": "为你反复提出的请求构建的技能、例行任务和助手。"
-      },
-      "self_improvement": {
-        "about": "在学习轮次中试用、经测量后保留的设置和规则。"
+        "short": "记忆"
       }
     },
     "loop_state": {
@@ -40,15 +42,10 @@
       "stopped": "已停止",
       "unreadable": "无法读取"
     },
-    "loop_body": {
-      "unreadable": "它没有在此应用中运行，或者它的记录无法打开。下面缺少它的条目。",
-      "first_visit": "尚未开始。你第一次打开它的页面后才会开始。",
-      "quiet_start": "处于安静的最初几天：它只观察你重复做的事，还不构建任何东西。",
-      "readonly": "这些记录由更新版本的应用写入。此版本只显示它们。",
-      "memory_stopped": "学习循环在本次会话中没有运行。已经学到的内容仍然保留。",
-      "self_build_paused": "在你恢复之前，不会留意或构建任何东西。已构建的内容仍然保留。",
-      "folio_paused": "在你恢复之前，不会开始新的运行。",
-      "self_improvement_stopped": "在你恢复之前，不会试用、测量或改动任何东西。已经学到的内容仍然有效。"
+    "loop_reason": {
+      "first_visit": "尚未开始",
+      "quiet_start": "安静的最初几天",
+      "readonly": "仅显示"
     },
     "control": {
       "pause": "暂停",
@@ -56,19 +53,17 @@
       "resume": "恢复"
     },
     "track": {
-      "learned": {
-        "tab": "学到的",
-        "about": "笔记、经验、检查和记忆。它们从写下的那一刻起生效。",
-        "empty": "还没有学到什么。笔记和记忆会在对话之后出现在这里，经验和检查会在处理你的项目之后出现。"
-      },
       "changed": {
-        "tab": "改动的",
-        "about": "设置、规则、技能、例行任务和策略。每一项都经过一份保留先前状态的记录，因此可以撤回。",
-        "empty": "还没有任何改动。当构建的东西进入试用，或某个学习轮次放行一项改动时，它会出现在这里。"
+        "title": "改动的",
+        "empty": "还没有任何改动。"
+      },
+      "learned": {
+        "title": "学到的",
+        "empty": "还没有学到什么。"
       }
     },
     "entry": {
-      "new": "新",
+      "new": "自你上次查看以来的新内容",
       "open": "在“{loop}”中打开"
     },
     "field": {

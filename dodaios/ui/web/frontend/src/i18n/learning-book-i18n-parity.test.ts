@@ -98,22 +98,17 @@ describe("learning book strings", () => {
   it("every key the page builds from a backend value exists in English", () => {
     // The values of the contract: `/api/learning-book` (dodaios/learning_book/).
     const expand: Record<string, string[]> = {
-      "learning_book.loop.memory.": ["name", "about"],
-      "learning_book.loop.folio.": ["about"],
-      "learning_book.loop.self_build.": ["about"],
-      "learning_book.loop.self_improvement.": ["about"],
+      "learning_book.loop.memory.": ["name", "short"],
       "learning_book.loop_state.": ["running", "paused", "stopped", "unreadable"],
-      "learning_book.loop_body.": [
-        "unreadable", "first_visit", "quiet_start", "readonly",
-        "memory_stopped", "self_build_paused", "folio_paused", "self_improvement_stopped",
-      ],
+      "learning_book.loop_reason.": ["first_visit", "quiet_start", "readonly"],
+      "learning_book.head.": ["paused", "stopped", "unreadable", "unreadable_many"],
       "learning_book.state.": ["on_trial", "in_effect", "taken_back", "archived", "locked"],
       "learning_book.kind.": [
         "memory", "note", "lesson", "check", "parameter", "coding_policy", "skill", "routine", "agent", "code", "other",
       ],
       "learning_book.expected.": ["none", "admitted", "remembered", "remembered_soul", "recalled", "check", "check_any"],
-      "learning_book.track.learned.": ["tab", "about", "empty"],
-      "learning_book.track.changed.": ["tab", "about", "empty"],
+      "learning_book.track.learned.": ["title", "empty"],
+      "learning_book.track.changed.": ["title", "empty"],
     };
     for (const [prefix, names] of Object.entries(expand)) {
       for (const name of names) expect(source.has(prefix + name), prefix + name).toBe(true);

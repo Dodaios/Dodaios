@@ -1,35 +1,34 @@
 /**
- * One entry of the learning book. Every loop's entry has the same four parts:
- * what it is, where it comes from (a link into that loop's own page), what it
- * was expected to do, and what was seen so far. "Take back" and "Lock" appear
- * where the loop offers them and call the loop's own routes.
+ * One row of the learning book: a state icon, a title on one line, one quiet
+ * line of facts ending in the time, and a dot when it is new since the last
+ * look. The whole row opens the entry's detail; a row has no button of its own.
  */
-import { Loader2, Lock } from "lucide-react";
-import { fill, useT } from "@/i18n";
+import { Archive, CircleCheck, FlaskConical, Lock, Undo2, type LucideIcon } from "lucide-react";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import type { BookAction, BookEntry } from "@/lib/learningBookApi";
+import type { BookEntry } from "@/lib/learningBookApi";
 import { relativeTime } from "../selfBuild/shared";
-import { evidenceWords, expectedWords, kindWord, loopName, seenWords, stateWord, whatWords } from "./words";
+import { kindWord, loopName, stateWord, whatWords } from "./words";
 
-const BUTTON =
-  "inline-flex h-7 items-center gap-1.5 rounded-md border border-border-strong px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
+/** Glyph and tone together: a state is never told by colour alone. */
+const STATE: Record<string, { icon: LucideIcon; tone: string }> = {
+  on_trial: { icon: FlaskConical, tone: "text-warning" },
+  in_effect: { icon: CircleCheck, tone: "text-success" },
+  locked: { icon: Lock, tone: "text-foreground" },
+  taken_back: { icon: Undo2, tone: "text-muted-foreground" },
+  archived: { icon: Archive, tone: "text-muted-foreground" },
+};
 
-/** The mark before a state: live is green, a trial is still open, the rest is over. */
-function StateMark({ state }: { state: string }) {
-  if (state === "locked") return <Lock aria-hidden className="h-3 w-3 shrink-0 text-muted-foreground" />;
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "inline-block h-2 w-2 shrink-0 rounded-[1px]",
-        state === "in_effect"
-          ? "bg-success"
-          : state === "on_trial"
-            ? "bg-warning"
-            : "border border-border-strong bg-transparent",
-      )}
-    />
-  );
+export function StateIcon({ state, className }: { state: string; className?: string }) {
+  const { icon: Icon, tone } = STATE[state] ?? STATE.in_effect;
+  return <Icon aria-hidden strokeWidth={1.75} className={cn("h-4 w-4 shrink-0", tone, className)} />;
+}
+
+/** The facts under a title, joined by " · " and ending in the time. */
+export function metaWords(t: (key: string) => string, entry: BookEntry, locale: string, now: number): string {
+  const facts = [loopName(t, entry.loop), kindWord(t, entry.kind), stateWord(t, entry.state)];
+  if (entry.at_ms > 0) facts.push(relativeTime(entry.at_ms, locale, now));
+  return facts.join(" · ");
 }
 
 export function EntryRow({
@@ -37,26 +36,17 @@ export function EntryRow({
   locale,
   now,
   isNew,
-  busy,
   onOpen,
-  onAction,
 }: {
   entry: BookEntry;
   locale: string;
   now: number;
   /** Newer than the person's last look. */
   isNew: boolean;
-  /** One of this entry's buttons is working. */
-  busy: boolean;
-  /** Open the entry in its loop's own page. */
+  /** Open the entry's detail. */
   onOpen: () => void;
-  onAction: (action: BookAction) => void;
 }) {
   const t = useT();
-  const what = whatWords(t, entry, locale);
-  const loop = loopName(t, entry.loop);
-  const evidence = evidenceWords(t, entry);
-  const { take_back: takeBack, lock } = entry.actions;
   const over = entry.state === "taken_back" || entry.state === "archived";
   return (
     <li
@@ -65,100 +55,36 @@ export function EntryRow({
       data-loop={entry.loop}
       data-track={entry.track}
       data-state={entry.state}
-      className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:gap-5"
     >
-      <div className="min-w-0 flex-1">
-        <p
-          data-testid="lb-what"
-          className={cn(
-            "whitespace-pre-line text-[15px] font-medium leading-snug",
-            over ? "text-muted-foreground" : "text-foreground-strong",
-          )}
-        >
-          {what}
-        </p>
-        <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-meta text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5" data-testid="lb-state">
-            <StateMark state={entry.state} />
-            <span className={cn(!over && "text-foreground")}>{stateWord(t, entry.state)}</span>
-          </span>
-          <span aria-hidden>·</span>
-          <span>{kindWord(t, entry.kind)}</span>
-          {entry.at_ms > 0 && (
-            <>
-              <span aria-hidden>·</span>
-              <time dateTime={new Date(entry.at_ms).toISOString()}>{relativeTime(entry.at_ms, locale, now)}</time>
-            </>
-          )}
-          {isNew && (
-            <span
-              data-testid="lb-new"
-              className="rounded-full border border-info px-1.5 text-[11px] font-medium leading-[1.4] text-info"
-            >
-              {t("learning_book.entry.new")}
-            </span>
-          )}
-        </p>
-        <dl className="mt-2.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-body">
-          <dt className="text-muted-foreground">{t("learning_book.field.from")}</dt>
-          <dd className="min-w-0 text-foreground" data-testid="lb-from">
-            <button
-              type="button"
-              data-testid="lb-open"
-              onClick={onOpen}
-              aria-label={fill(t("learning_book.entry.open"), { loop })}
-              className="rounded-sm text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {loop}
-            </button>
-            {evidence && <span className="text-muted-foreground"> · {evidence}</span>}
-          </dd>
-          <dt className="text-muted-foreground">{t("learning_book.field.expected")}</dt>
-          <dd className="min-w-0 text-foreground" data-testid="lb-expected">
-            {expectedWords(t, entry, locale)}
-          </dd>
-          <dt className="text-muted-foreground">{t("learning_book.field.seen")}</dt>
-          <dd
-            className={cn("min-w-0 tabular-nums", entry.observed.measured ? "text-foreground" : "text-muted-foreground")}
-            data-testid="lb-seen"
+      <button
+        type="button"
+        data-testid="lb-row"
+        aria-haspopup="dialog"
+        onClick={onOpen}
+        className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <StateIcon state={entry.state} className="mt-[3px]" />
+        <span className="min-w-0 flex-1">
+          <span
+            data-testid="lb-what"
+            className={cn(
+              "block truncate text-[15px] font-semibold leading-snug",
+              over ? "text-muted-foreground" : "text-foreground-strong",
+            )}
           >
-            {seenWords(t, entry)}
-          </dd>
-        </dl>
-      </div>
-      {(takeBack || lock) && (
-        <div className="flex shrink-0 items-center gap-2">
-          {lock && (
-            <button
-              type="button"
-              data-testid="lb-lock"
-              disabled={busy}
-              title={t("learning_book.action.lock_effect")}
-              aria-label={fill(t("learning_book.action.named"), {
-                action: t(lock.locked ? "learning_book.action.unlock" : "learning_book.action.lock"),
-                what,
-              })}
-              onClick={() => onAction(lock)}
-              className={BUTTON}
-            >
-              {t(lock.locked ? "learning_book.action.unlock" : "learning_book.action.lock")}
-            </button>
-          )}
-          {takeBack && (
-            <button
-              type="button"
-              data-testid="lb-take-back"
-              disabled={busy}
-              aria-label={fill(t("learning_book.action.named"), { action: t("learning_book.action.take_back"), what })}
-              onClick={() => onAction(takeBack)}
-              className={BUTTON}
-            >
-              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
-              {t("learning_book.action.take_back")}
-            </button>
-          )}
-        </div>
-      )}
+            {whatWords(t, entry, locale)}
+          </span>
+          <span data-testid="lb-meta" className="mt-0.5 block truncate text-meta text-muted-foreground">
+            {metaWords(t, entry, locale, now)}
+          </span>
+        </span>
+        {isNew && (
+          <span data-testid="lb-new" className="mt-2 flex shrink-0 items-center">
+            <span aria-hidden className="h-2 w-2 rounded-full bg-accent" />
+            <span className="sr-only">{t("learning_book.entry.new")}</span>
+          </span>
+        )}
+      </button>
     </li>
   );
 }

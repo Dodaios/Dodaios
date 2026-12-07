@@ -1,20 +1,31 @@
 {
   "learning_book": {
     "title": "Learning book",
-    "subtitle": "Everything the assistant learned and changed by itself, from all four places it learns in. Every entry says what it is, where it comes from, what it was expected to do and what was seen so far.",
     "loading": "Loading the learning book",
-    "tracks": "Learned and changed",
+    "view_all": "View all",
+    "show_less": "Show less",
     "earlier": "Show earlier entries",
-    "unreadable": "Could not be read: {loops}. Entries from there are missing below. Everything else is complete.",
+    "back": "Back",
+    "empty_from": "Nothing here from {loop}.",
     "error": {
       "load": "The learning book could not be loaded ({detail}). Check that Dodaios is running, then try again.",
       "retry": "Try again",
       "action": "That did not work: {detail}"
     },
     "since": {
-      "first": "This is your first look. So far: {learned} learned, {changed} changed.",
-      "new": "Since your last look {when}: {learned} learned, {changed} changed.",
-      "none": "Nothing new since your last look {when}."
+      "first": "So far: {learned} learned, {changed} changed",
+      "new": "Since {when}: {learned} learned, {changed} changed",
+      "none": "Nothing new since {when}"
+    },
+    "head": {
+      "paused": "{loops} paused",
+      "stopped": "{loops} stopped",
+      "unreadable": "{loops} could not be read",
+      "unreadable_many": "{n} of {of} places could not be read"
+    },
+    "filter": {
+      "label": "Filter by where it learned",
+      "all": "All"
     },
     "loops": {
       "title": "Where it learns"
@@ -22,16 +33,7 @@
     "loop": {
       "memory": {
         "name": "Memory and notes",
-        "about": "Notes and memories it keeps from your conversations."
-      },
-      "folio": {
-        "about": "Lessons and checks from the work on your projects."
-      },
-      "self_build": {
-        "about": "Skills, routines and helpers built for requests you repeat."
-      },
-      "self_improvement": {
-        "about": "Settings and rules tried in learning rounds and kept by measurement."
+        "short": "Memory"
       }
     },
     "loop_state": {
@@ -40,15 +42,10 @@
       "stopped": "Stopped",
       "unreadable": "Could not be read"
     },
-    "loop_body": {
-      "unreadable": "It is not running in this app, or its records could not be opened. Its entries are missing below.",
-      "first_visit": "Not started yet. It starts after your first visit to its page.",
-      "quiet_start": "In its quiet first days: it watches what you repeat and builds nothing yet.",
-      "readonly": "A newer version of the app wrote these records. This version only shows them.",
-      "memory_stopped": "The learning loop is not running in this session. What it already learned stays.",
-      "self_build_paused": "Nothing is noticed or built until you resume. What it built stays.",
-      "folio_paused": "No new run starts until you resume.",
-      "self_improvement_stopped": "Nothing is tried, measured or changed until you resume. What it already learned stays in effect."
+    "loop_reason": {
+      "first_visit": "Not started yet",
+      "quiet_start": "Quiet first days",
+      "readonly": "Shown only"
     },
     "control": {
       "pause": "Pause",
@@ -56,19 +53,17 @@
       "resume": "Resume"
     },
     "track": {
-      "learned": {
-        "tab": "Learned",
-        "about": "Notes, lessons, checks and memories. They apply from the moment they are written.",
-        "empty": "Nothing learned yet. Notes and memories appear here after conversations, lessons and checks after work on your projects."
-      },
       "changed": {
-        "tab": "Changed",
-        "about": "Settings, rules, skills, routines and policies. Each one went through a record that keeps the earlier state, so it can be taken back.",
-        "empty": "Nothing changed yet. A change appears here when a build goes on trial or a learning round lets a change in."
+        "title": "Changed",
+        "empty": "Nothing changed yet."
+      },
+      "learned": {
+        "title": "Learned",
+        "empty": "Nothing learned yet."
       }
     },
     "entry": {
-      "new": "New",
+      "new": "New since your last look",
       "open": "Open in {loop}"
     },
     "field": {

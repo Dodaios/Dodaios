@@ -1,20 +1,31 @@
 {
   "learning_book": {
     "title": "Lernbuch",
-    "subtitle": "Alles, was der Assistent von sich aus gelernt und geändert hat, aus allen vier Orten, an denen er lernt. Jeder Eintrag sagt, was es ist, woher es kommt, was es bewirken sollte und was bisher beobachtet wurde.",
     "loading": "Das Lernbuch wird geladen",
-    "tracks": "Gelernt und geändert",
+    "view_all": "Alle anzeigen",
+    "show_less": "Weniger anzeigen",
     "earlier": "Frühere Einträge zeigen",
-    "unreadable": "Nicht lesbar: {loops}. Einträge von dort fehlen unten. Alles andere ist vollständig.",
+    "back": "Zurück",
+    "empty_from": "Hier ist nichts aus {loop}.",
     "error": {
       "load": "Das Lernbuch konnte nicht geladen werden ({detail}). Prüfe, ob Dodaios läuft, und versuche es erneut.",
       "retry": "Erneut versuchen",
       "action": "Das hat nicht geklappt: {detail}"
     },
     "since": {
-      "first": "Das ist dein erster Blick. Bisher: {learned} gelernt, {changed} geändert.",
-      "new": "Seit deinem letzten Blick {when}: {learned} gelernt, {changed} geändert.",
-      "none": "Nichts Neues seit deinem letzten Blick {when}."
+      "first": "Bisher: {learned} gelernt, {changed} geändert",
+      "new": "Seit {when}: {learned} gelernt, {changed} geändert",
+      "none": "Nichts Neues seit {when}"
+    },
+    "head": {
+      "paused": "{loops} pausiert",
+      "stopped": "{loops} angehalten",
+      "unreadable": "{loops} nicht lesbar",
+      "unreadable_many": "{n} von {of} Orten nicht lesbar"
+    },
+    "filter": {
+      "label": "Filtern nach dem Ort, an dem gelernt wurde",
+      "all": "Alle"
     },
     "loops": {
       "title": "Wo er lernt"
@@ -22,16 +33,7 @@
     "loop": {
       "memory": {
         "name": "Gedächtnis und Notizen",
-        "about": "Notizen und Erinnerungen, die er aus euren Gesprächen behält."
-      },
-      "folio": {
-        "about": "Lektionen und Prüfungen aus der Arbeit an deinen Projekten."
-      },
-      "self_build": {
-        "about": "Skills, Routinen und Helfer für Anfragen, die du wiederholst."
-      },
-      "self_improvement": {
-        "about": "Einstellungen und Regeln, in Lernrunden erprobt und nach Messung behalten."
+        "short": "Gedächtnis"
       }
     },
     "loop_state": {
@@ -40,15 +42,10 @@
       "stopped": "Angehalten",
       "unreadable": "Nicht lesbar"
     },
-    "loop_body": {
-      "unreadable": "Läuft in dieser App nicht, oder die Aufzeichnungen ließen sich nicht öffnen. Die Einträge fehlen unten.",
-      "first_visit": "Noch nicht gestartet. Es beginnt nach deinem ersten Besuch auf der Seite.",
-      "quiet_start": "In den ruhigen ersten Tagen: Er beobachtet, was du wiederholst, und baut noch nichts.",
-      "readonly": "Eine neuere Version der App hat diese Aufzeichnungen geschrieben. Diese Version zeigt sie nur an.",
-      "memory_stopped": "Die Lernschleife läuft in dieser Sitzung nicht. Was schon gelernt ist, bleibt.",
-      "self_build_paused": "Nichts wird bemerkt oder gebaut, bis du fortsetzt. Was gebaut wurde, bleibt.",
-      "folio_paused": "Kein neuer Lauf startet, bis du fortsetzt.",
-      "self_improvement_stopped": "Nichts wird erprobt, gemessen oder geändert, bis du fortsetzt. Was schon gelernt ist, bleibt wirksam."
+    "loop_reason": {
+      "first_visit": "Noch nicht gestartet",
+      "quiet_start": "Ruhige erste Tage",
+      "readonly": "Nur Anzeige"
     },
     "control": {
       "pause": "Pausieren",
@@ -56,19 +53,17 @@
       "resume": "Fortsetzen"
     },
     "track": {
-      "learned": {
-        "tab": "Gelernt",
-        "about": "Notizen, Lektionen, Prüfungen und Erinnerungen. Sie gelten ab dem Moment, in dem sie geschrieben sind.",
-        "empty": "Noch nichts gelernt. Notizen und Erinnerungen erscheinen hier nach Gesprächen, Lektionen und Prüfungen nach der Arbeit an deinen Projekten."
-      },
       "changed": {
-        "tab": "Geändert",
-        "about": "Einstellungen, Regeln, Skills, Routinen und Richtlinien. Jede Änderung lief über eine Aufzeichnung, die den früheren Stand behält, und lässt sich darum zurücknehmen.",
-        "empty": "Noch nichts geändert. Eine Änderung erscheint hier, wenn etwas Gebautes in die Probe geht oder eine Lernrunde eine Änderung zulässt."
+        "title": "Geändert",
+        "empty": "Noch nichts geändert."
+      },
+      "learned": {
+        "title": "Gelernt",
+        "empty": "Noch nichts gelernt."
       }
     },
     "entry": {
-      "new": "Neu",
+      "new": "Neu seit deinem letzten Blick",
       "open": "In {loop} öffnen"
     },
     "field": {

@@ -37,20 +37,15 @@ export function loopName(t: T, loop: string): string {
   return own(t, `loop.${loop}.name`, loop);
 }
 
-export function loopAbout(t: T, loop: string): string {
-  return own(t, `loop.${loop}.about`, "");
+/** The short word a filter pill carries for a loop. */
+export function loopShort(t: T, loop: string): string {
+  return own(t, `loop.${loop}.short`, loopName(t, loop));
 }
 
+/** A loop's state in a word or two; a state with a reason of its own says that instead. */
 export function loopStateWord(t: T, head: LoopHead): string {
-  return own(t, `loop_state.${head.state}`, head.state);
-}
-
-/** One sentence under a loop's state, when its state needs one. */
-export function loopStateBody(t: T, head: LoopHead): string {
-  if (!head.readable) return t("learning_book.loop_body.unreadable");
-  if (head.reason) return own(t, `loop_body.${head.reason}`, "");
-  if (head.state !== "running") return own(t, `loop_body.${head.loop}_${head.state}`, "");
-  return "";
+  const reason = head.reason ? own(t, `loop_reason.${head.reason}`, "") : "";
+  return reason || own(t, `loop_state.${head.state}`, head.state);
 }
 
 /** What a loop's one button says: the opposite of its state, in the loop's own word. */

@@ -62,20 +62,39 @@ measurement; the person's own changes. A build the registry mirrors is listed
 once, as the build. Folio's goals are measurements, not something learned or
 changed, and stay on Folio's page.
 
-## The head
+## The page
 
-In words: how many entries are newer than the person's last look ("Since your
-last look yesterday: 3 learned, 1 changed"). The window keeps the time of the
-last look in its own storage and sends it as `since_ms`; the backend stores
-nothing about it. Then the four loops, each with its state (running, paused,
-stopped) and the loop's own one button: Pause or Resume for Built for you and
-for Ideas & Implementation, Stop or Resume for Self-improvement. The memory has
-no stop of its own, so it has no button. Folio before the person's first visit
-reads "not started yet", and opening the book is not that visit: the book
-reads `folio.db` directly and never asks for Folio's page.
+One calm column, top to bottom:
 
-A loop that is not running or whose records cannot be read is named ("Could not
-be read: …"), its entries are missing, and everything else still shows.
+- **The title and one line under it**: how many entries are newer than the
+  person's last look ("Since yesterday: 3 learned, 1 changed"), and in a few
+  words a loop that is paused, stopped or could not be read ("Built for you
+  could not be read"). The window keeps the time of the last look in its own
+  storage and sends it as `since_ms`; the backend stores nothing about it.
+- **A row of pills**: All, then the four places it learns in. One is selected
+  at a time and filters both lists. A pill carries no count.
+- **Two lists**, Changed first, then Learned, each newest first. A list shows
+  six rows; "View all" opens it in full, and there "Show earlier entries" pages
+  back in time. A row is a state icon (glyph and tone together), a title on one
+  line, one quiet line of facts ending in the time ("Built for you · Skill · On
+  trial · 4 hours ago"), and a dot when it is new since the last look. A row
+  has no button of its own.
+- **The detail**: a row opens its entry over the list, with a way back. There
+  the one entry shape reads in full (where from, with the link into the loop's
+  page; expected; seen so far) and "Take back" and "Lock" / "Unlock" sit where
+  the loop offers them.
+- **The menu beside the title** lists the four loops, each with its state in a
+  word (running, paused, stopped, not started yet, could not be read) and the
+  loop's own one button: Pause or Resume for Built for you and for Ideas &
+  Implementation, Stop or Resume for Self-improvement. The memory has no stop
+  of its own, so it has no button.
+
+Folio before the person's first visit reads "not started yet", and opening the
+book is not that visit: the book reads `folio.db` directly and never asks for
+Folio's page.
+
+A loop that is not running or whose records cannot be read is named on the line
+under the title, its entries are missing, and everything else still shows.
 
 Nothing is announced: no toast after an action, no sound, no count on the
 navigation row. The page speaks of learning rounds, never of nights.
