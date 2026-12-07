@@ -143,6 +143,27 @@ describe("installAppZoomWheel", () => {
     expect(steps).toEqual(["out"]);
   });
 
+  it("steps once per notch after a step in, where the engine shrinks and rounds the notch", () => {
+    // What Electron reported on Windows and macOS at 110 %: a 100 px notch as
+    // 90.9 CSS px in single precision, and wheelDeltaY 120 / 1.1 rounded to 109.
+    options.zoom = 1.1;
+    page.dispatchEvent(notchTurn({ deltaY: Math.fround(-100 / 1.1), buttons: 4 }, 109));
+    expect(steps).toEqual(["in"]);
+    options.zoom = 1.3;
+    page.dispatchEvent(notchTurn({ deltaY: Math.fround(-100 / 1.3), ctrlKey: true }, 92));
+    expect(steps).toEqual(["in", "in"]);
+  });
+
+  it("steps once per notch of a high-resolution wheel when zoomed in", () => {
+    // Eight events of 15 units each, shrunk by 110 % and rounded to 14.
+    options.zoom = 1.1;
+    const eighth = Math.fround(-12.5 / 1.1);
+    for (let i = 0; i < 7; i += 1) page.dispatchEvent(notchTurn({ deltaY: eighth, ctrlKey: true }, 14));
+    expect(steps).toEqual([]);
+    page.dispatchEvent(notchTurn({ deltaY: eighth, ctrlKey: true }, 14));
+    expect(steps).toEqual(["in"]);
+  });
+
   it("steps once per notch where Windows scrolls one line per notch", () => {
     // One line is a third of a usual notch in pixels, but still a whole notch.
     page.dispatchEvent(notchTurn({ deltaY: -100 / 3, ctrlKey: true }, 120));

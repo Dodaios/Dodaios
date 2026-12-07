@@ -151,8 +151,9 @@ async function attach(cdpPort, appUrl) {
         const waiting = new Map();
         socket.onmessage = (message) => {
           const reply = JSON.parse(message.data);
-          const done = waiting.get(reply.id);
-          if (done) {
+          // Only answers to our own numbered requests; events carry no id.
+          const done = Number.isInteger(reply?.id) ? waiting.get(reply.id) : undefined;
+          if (typeof done === "function") {
             waiting.delete(reply.id);
             done(reply);
           }
@@ -249,6 +250,8 @@ async function main() {
       { name: `${MOD} + 0 goes back to the start level`, from: 1.5, steps: key("0"), expect: "start" },
       { name: "ctrl + wheel away zooms in", from: 1, steps: ctrlWheel(1), expect: 1.1, wheel: true },
       { name: "ctrl + wheel towards zooms out", from: 1, steps: ctrlWheel(-1), expect: 0.9, wheel: true },
+      // Zoomed in, the engine reports a notch shrunk by the zoom and rounded.
+      { name: "ctrl + wheel away at 125 %: one step in", from: 1.25, steps: ctrlWheel(1), expect: 1.5, wheel: true },
       {
         name: "wheel held down, two notches away: two steps in",
         from: 1,
@@ -294,7 +297,7 @@ async function main() {
       // direction is recorded, the step count still has to be right.
       let note = "";
       if (MAC && scenario.wheel && !near(level, expect)) {
-        const mirrored = { 1.1: 0.9, 0.9: 1.1, 1.25: 0.8 }[expect];
+        const mirrored = { 1.1: 0.9, 0.9: 1.1, 1.25: 0.8, 1.5: 1.1 }[expect];
         if (mirrored && near(level, mirrored)) {
           note = "wheel direction reversed by the OS scroll setting";
           expect = mirrored;
@@ -332,6 +335,16 @@ async function main() {
       for (const s of report.scenarios) {
         const result = s.pass ? "pass" : `**fail** ${JSON.stringify(s.checks)}`;
         lines.push(`| ${s.name} | ${s.expect} | ${s.level} | ${s.drawn.toFixed(3)} | ${result}${s.note ? ` (${s.note})` : ""} |`);
+      }
+      // What the engine reported for each failed gesture, so a failure can be
+      // read from the job log alone.
+      const failed = report.scenarios.filter((s) => !s.pass);
+      if (failed.length) lines.push("", "Wheel events of the failed gestures (deltaY, deltaMode, wheelDeltaY, buttons, ctrl):", "");
+      for (const s of failed) {
+        const wheels = s.seen
+          .filter((e) => e.type === "wheel")
+          .map((e) => `(${e.deltaY}, ${e.deltaMode}, ${e.wheelDeltaY}, ${e.buttons}, ${e.ctrlKey})`);
+        lines.push(`- ${s.name}: ${wheels.join(" ") || "none"}`);
       }
     }
     const text = lines.join("\n") + "\n";

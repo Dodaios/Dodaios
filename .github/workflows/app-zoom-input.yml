@@ -5,10 +5,11 @@
 # hook, sends every gesture through the OS the way a physical mouse and
 # keyboard do (XTest under Xvfb, user32 on Windows, Quartz on macOS), and
 # checks both the level the app chose and the zoom the engine really drew:
-# Ctrl (Cmd on a Mac) + = / - / 0, Ctrl + wheel, the wheel held down while it
-# turns, a wheel click then a turn, plain scrolling, and nothing zooming while
-# app zoom is switched off. Each job's summary lists what the engine reported
-# for each gesture; the JSON report keeps the raw events.
+# Ctrl (Cmd on a Mac) + = / - / 0, Ctrl + wheel at 100 % and zoomed in, the
+# wheel held down while it turns, a wheel click then a turn, plain scrolling,
+# and nothing zooming while app zoom is switched off. Each job's summary lists
+# the result of every gesture and the wheel events of any that failed; the
+# JSON report keeps every raw event.
 #
 # A runner whose OS refuses posted input (macOS without the accessibility
 # grant) cannot check anything; that job ends with a warning, not a pass.

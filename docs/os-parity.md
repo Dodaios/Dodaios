@@ -775,7 +775,11 @@ their own content on Ctrl + wheel (whiteboard, run graph, team canvas, clip
 timeline) carry `data-own-wheel-zoom` and keep both gestures. The wheel
 steps once per notch, counted like Chrome in `wheelDeltaY` (120 per notch):
 pixels alone made Windows set to one line per notch need two notches and a
-high-resolution wheel step twice per notch. A touchpad pinch reports no
+high-resolution wheel step twice per notch. Both measures are multiplied by
+the zoom level, and nine tenths of a notch count as one: zoomed in, the engine
+shrinks a notch by the level and rounds it (at 110 % to 109 units and to a
+hair under 100 px), and before that every step past 100 % took two notches on
+Windows and macOS. A touchpad pinch reports no
 notches and is measured in pixels. A held press ends when an event shows the
 button up; WebKit reports no buttons on wheel events, so there only a move,
 a release, a key or another button ends it. Tests:
@@ -786,9 +790,10 @@ Real input on all three systems: the workflow `app-zoom-input.yml` runs
 starts the real Electron shell with the app's own `useAppZoom`, sends every
 gesture through the OS like a physical device (XTest, user32, Quartz) and
 checks the level the app chose and the zoom the engine drew: the keys,
-Ctrl + wheel, the held and the clicked wheel, plain scrolling, and nothing
-zooming while app zoom is off. Its job summary lists the raw events each
-engine reported. Run it locally with `xvfb-run node
+Ctrl + wheel at 100 % and zoomed in, the held and the clicked wheel, plain
+scrolling, and nothing zooming while app zoom is off. Its job summary lists
+the wheel events the engine reported for each failed gesture; the JSON
+report keeps every raw event. Run it locally with `xvfb-run node
 scripts/ci/app_zoom_input/run.mjs` after `npm ci` in the frontend and in
 `dodaios/ui/electron_shell`.
 

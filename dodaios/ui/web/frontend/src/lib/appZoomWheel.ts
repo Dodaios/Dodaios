@@ -35,6 +35,12 @@
  * wheel splits one notch into many small events. A touchpad pinch reports no
  * notches at all and is measured in pixels.
  *
+ * Both measures shrink as the window zooms in: at 110 % the engine reports a
+ * notch as 120 / 1.1, rounded to 109 units, and 100 / 1.1 px in single
+ * precision, which times 1.1 is a hair under 100. So both are multiplied back
+ * by the level, and a notch counts once it reaches nine tenths of one; without
+ * that, every step past 100 % took two notches on Windows and macOS.
+ *
  * ## Why the app claims the gesture itself
  *
  * The engine would zoom on Ctrl + wheel by itself, off the app's ladder, with
@@ -85,6 +91,12 @@ export const WHEEL_NOTCH_UNITS = 120;
  * step only after this much, so the two measures agree on one step per notch.
  */
 const WHEEL_NOTCH_PX = 100;
+
+/**
+ * The share of a notch that counts as the whole notch: room for the engine's
+ * rounding of a zoomed notch (see "One step per notch"), far from half a notch.
+ */
+const NOTCH_SHARE = 0.9;
 
 /**
  * How long, in ms, the wheel stays on zoom after the wheel button was let go,
@@ -251,13 +263,16 @@ export function installAppZoomWheel(
     }
     // Turning back mid-gesture drops what was banked the other way, so the
     // correction takes effect on the next notch.
-    const delta = wheel.deltaY * Math.max(0.1, level());
-    const units = wheelNotchUnits(wheel);
+    const zoom = Math.max(0.1, level());
+    const delta = wheel.deltaY * zoom;
+    const units = wheelNotchUnits(wheel) * zoom;
     if (travel !== 0 && Math.sign(travel) !== Math.sign(delta)) forget();
     travel += delta;
     notches += units;
-    const stepPx = units !== 0 ? WHEEL_NOTCH_PX : APP_ZOOM_WHEEL_STEP;
-    if (Math.abs(notches) < WHEEL_NOTCH_UNITS && Math.abs(travel) < stepPx) return;
+    const counted = units !== 0;
+    const stepPx = counted ? WHEEL_NOTCH_PX * NOTCH_SHARE : APP_ZOOM_WHEEL_STEP;
+    const stepUnits = WHEEL_NOTCH_UNITS * NOTCH_SHARE;
+    if (Math.abs(notches) < stepUnits && Math.abs(travel) < stepPx) return;
     // One step per event, however far a coalesced burst travelled.
     forget();
     apply(intent);
