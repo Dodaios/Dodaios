@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 from asyncio.subprocess import DEVNULL, PIPE
+from collections.abc import Callable
 from typing import Literal
 
 from dodaios.clis.spec import CliSpec, CliStatus, StatusParseStrategy
@@ -125,7 +126,19 @@ async def _stop_probe_process(proc: asyncio.subprocess.Process, name: str) -> No
 
 
 class CliStatusProber:
-    async def probe(self, spec: CliSpec) -> CliStatus:
+    def __init__(
+        self,
+        *,
+        env_provider: Callable[[CliSpec], dict[str, str]] | None = None,
+    ) -> None:
+        self._env_provider = env_provider
+
+    async def probe(
+        self,
+        spec: CliSpec,
+        *,
+        extra_env: dict[str, str] | None = None,
+    ) -> CliStatus:
         installed, version, binary_path = await self._probe_binary(spec)
         if not installed:
             return CliStatus(
@@ -134,7 +147,7 @@ class CliStatusProber:
                 binary_path=None,
                 auth_status="unknown",
             )
-        auth_status = await self._probe_auth(spec)
+        auth_status = await self._probe_auth(spec, extra_env=extra_env)
         return CliStatus(
             installed=True,
             version=version,
@@ -242,7 +255,10 @@ class CliStatusProber:
         return True, version, path
 
     async def _probe_auth(
-        self, spec: CliSpec
+        self,
+        spec: CliSpec,
+        *,
+        extra_env: dict[str, str] | None = None,
     ) -> Literal["connected", "expired", "not_connected", "unknown"]:
         if spec.auth.type == "none" or not spec.auth.status_command:
             return "connected"
@@ -252,6 +268,16 @@ class CliStatusProber:
             resolve_executable(spec.auth.status_command[0]),
             *spec.auth.status_command[1:],
         )
+        env = {**os.environ, "CI": "true"}
+        env_provider = getattr(self, "_env_provider", None)
+        if env_provider is not None:
+            env.update(env_provider(spec))
+        elif spec.auth.type == "api_key":
+            from dodaios.clis.auth import CliAuthManager
+
+            env.update(CliAuthManager(prober=self).env_for(spec))
+        if extra_env:
+            env.update(extra_env)
         try:
             # Status checks must never start an interactive login. In particular,
             # Neon opens a browser from `me` when credentials are missing unless
@@ -261,7 +287,7 @@ class CliStatusProber:
                 stdin=DEVNULL,
                 stdout=PIPE,
                 stderr=PIPE,
-                env={**os.environ, "CI": "true"},
+                env=env,
                 creationflags=NO_WINDOW_CREATIONFLAGS,
                 start_new_session=_OWN_GROUP,
             )

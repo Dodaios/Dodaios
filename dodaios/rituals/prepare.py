@@ -175,30 +175,13 @@ def looks_only(name: str, args: dict[str, Any] | None = None) -> bool:
     """Whether a call that asked for an approval in a gathering run only looks.
 
     The vendor CLI's own looking tools (reading a file, a web page), as for a
-    standing task that watches, and every command of the app's registry that
-    is a plain read (a ``GET`` that is not marked dangerous): the list of the
-    person's pull requests, of their routines, of their rituals.
+    standing task that watches, every plain-read command of the app's registry
+    (a ``GET`` that is not marked dangerous), and read-only calls to Dodaios'
+    own tools (web search, mail/calendar reads, status reads).
     """
-    from dodaios.core.mcp_names import TOOLS_SERVER_NAMES, own_cli_tool
     from dodaios.standing_tasks.service import run_may
 
-    bare = str(name or "").strip()
-    if run_may(bare, dict(args or {}), autonomy="watch", folder=""):
-        return True
-    tool = own_cli_tool(bare)
-    if tool is None:
-        # A runner that names the app's tools "<server>__<tool>", without the MCP prefix.
-        server = next((s for s in TOOLS_SERVER_NAMES if bare.startswith(f"{s}__")), "")
-        tool = bare[len(server) + 2 :] if server else bare
-    bare = tool
-    try:
-        from dodaios.commands.registry import get_registry
-
-        command = next((cmd for cmd in get_registry() if cmd.id == bare), None)
-    except Exception:  # noqa: BLE001 — an unreadable registry lets nothing through
-        log.debug("rituals: command registry unreadable", exc_info=True)
-        return False
-    return command is not None and command.method.upper() == "GET" and not command.dangerous
+    return run_may(str(name or "").strip(), dict(args or {}), autonomy="watch", folder="")
 
 
 def answer_open_cards(service: Any, session_id: str) -> int:

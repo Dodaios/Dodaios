@@ -661,12 +661,13 @@ class SpawnWorkerTool:
                 error=i18n_catalog.t("tools.spawn_worker.not_ready", mission_language),
             )
 
-        # On a context bleed the brain's action/target belong to the wrong turn
-        # — drop them so the worker builds only from the verbatim utterance.
+        # On a context bleed the brain's action/target/context_hints belong to
+        # the wrong turn — drop them so the worker builds only from the verbatim
+        # utterance.
         raw_action = "" if context_bleed else (args.get("action") or "").strip()
         action = raw_action or _GENERIC_ACTION_FALLBACK
         target = "" if context_bleed else (args.get("target") or "").strip()
-        context_hints = args.get("context_hints") or []
+        context_hints = [] if context_bleed else (args.get("context_hints") or [])
         # The worker reads ONLY the mission prompt. Enrich the verbatim
         # utterance with the brain's interpreted action so a VAD-cut fragment
         # doesn't leave the worker building from garbage (2026-05-29 fix ①).

@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 from threading import RLock
 from typing import Any
@@ -274,18 +275,36 @@ def import_claude_desktop() -> tuple[int, list[str], str]:
     return count, added, note
 
 
+def _claude_desktop_config_path() -> Path | None:
+    """Resolve Claude Desktop's config path per OS (Windows/macOS/Linux)."""
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        return Path(appdata) / "Claude" / "claude_desktop_config.json" if appdata else None
+    if sys.platform == "darwin":
+        return (
+            Path.home()
+            / "Library"
+            / "Application Support"
+            / "Claude"
+            / "claude_desktop_config.json"
+        )
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".config"
+    return base / "Claude" / "claude_desktop_config.json"
+
+
 def import_claude_desktop_coded() -> tuple[int, list[str], str, str, dict[str, str]]:
     """Import ``mcpServers`` from the Claude Desktop config into our mcp.json.
 
-    Path: ``%APPDATA%/Claude/claude_desktop_config.json`` (Windows).
+    Resolves the config path per OS (Windows ``%APPDATA%``, macOS
+    ``~/Library/Application Support``, Linux ``$XDG_CONFIG_HOME`` or ``~/.config``).
     Existing entries with the same name are NOT overwritten — the user
     should resolve merge conflicts manually. New entries are created with
     ``enabled=false`` (safe default).
     """
-    appdata = os.environ.get("APPDATA")
-    if not appdata:
+    src = _claude_desktop_config_path()
+    if src is None:
         return (0, [], "APPDATA variable not set.", "appdata_missing", {})
-    src = Path(appdata) / "Claude" / "claude_desktop_config.json"
     if not src.exists():
         return (
             0,
@@ -325,18 +344,35 @@ def import_claude_desktop_coded() -> tuple[int, list[str], str, str, dict[str, s
             if not isinstance(entry, dict):
                 continue
             command = entry.get("command")
-            if not command:
+            url = entry.get("url")
+            if not command and not url:
                 continue
             if name in servers:
                 skipped.append(name)
                 continue
-            servers[name] = {
-                "command": command,
-                "args": list(entry.get("args", [])),
-                "env": dict(entry.get("env", {})),
-                "enabled": False,
-                "description": "Imported from Claude Desktop.",
-            }
+            if command:
+                servers[name] = {
+                    "command": command,
+                    "args": list(entry.get("args", [])),
+                    "env": dict(entry.get("env", {})),
+                    "enabled": False,
+                    "description": "Imported from Claude Desktop.",
+                }
+            else:
+                raw_transport = str(
+                    entry.get("transport") or entry.get("type") or "http"
+                ).lower()
+                transport = "sse" if raw_transport == "sse" else "http"
+                imported_entry: dict[str, Any] = {
+                    "transport": transport,
+                    "url": str(url),
+                    "enabled": False,
+                    "description": "Imported from Claude Desktop.",
+                }
+                headers = entry.get("headers")
+                if isinstance(headers, dict) and headers:
+                    imported_entry["headers"] = dict(headers)
+                servers[name] = imported_entry
             added.append(name)
         _write_mcp_json(cfg)
 

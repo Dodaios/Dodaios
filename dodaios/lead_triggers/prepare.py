@@ -237,10 +237,13 @@ class Preparer:
     # --------------------------------------------------------------- settings
 
     async def settings(self) -> PrepareSettings:
+        raw = await self.meta_store.get_meta(META_PREPARE)
+        if not raw:
+            return PrepareSettings()
         try:
-            raw = await self.meta_store.get_meta(META_PREPARE)
             return PrepareSettings.from_dict(json.loads(raw))
-        except ValueError:  # nothing saved yet, or unreadable: every kind stays off
+        except ValueError as exc:
+            log.warning("lead prepare: corrupt stored settings, using defaults: %s", exc)
             return PrepareSettings()
 
     async def save_settings(self, settings: PrepareSettings) -> PrepareSettings:

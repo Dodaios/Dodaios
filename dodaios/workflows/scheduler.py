@@ -130,11 +130,12 @@ class WorkflowScheduler:
             cron_expr = row.get("cron_expression")
             if not cron_expr:
                 continue
+            cron_tz = _cron_tz_from_row(row)
             wid = row["id"]
 
             stored_next = row.get("next_run_at_ns")
             if stored_next is None:
-                stored_next = _compute_next_cron_ns(cron_expr, now_ns)
+                stored_next = _compute_next_cron_ns(cron_expr, now_ns, cron_tz)
                 if stored_next is None:
                     continue
                 await self._store.set_next_run(wid, stored_next)
@@ -156,6 +157,7 @@ class WorkflowScheduler:
                     next_after = await self._skip_missed(
                         wid, cron_expr, stored_next, now_ns,
                         name=_name_for(rows, wid),
+                        timezone=cron_tz,
                     )
                     if next_after is not None and (
                         upcoming_min_ns is None or next_after < upcoming_min_ns
@@ -172,6 +174,7 @@ class WorkflowScheduler:
             next_after = _compute_next_cron_ns(
                 _cron_expr_for(rows, wid),
                 now_ns + 60_000_000_000,  # at least 60s in the future, to avoid drift
+                _cron_tz_for(rows, wid),
             )
             await self._store.set_next_run(wid, next_after)
             if next_after is not None:
@@ -212,6 +215,7 @@ class WorkflowScheduler:
         now_ns: int,
         *,
         name: str,
+        timezone: str = "local",
     ) -> int | None:
         """Record a missed slot and move the workflow to its next occurrence.
 
@@ -232,7 +236,7 @@ class WorkflowScheduler:
                 await record(wid, due_at_ns=stored_next, late_by_s=late_s)
             except Exception:  # noqa: BLE001
                 log.exception("Could not record the missed run for workflow %s", wid)
-        next_after = _compute_next_cron_ns(cron_expr, now_ns)
+        next_after = _compute_next_cron_ns(cron_expr, now_ns, timezone)
         await self._store.set_next_run(wid, next_after)
         if next_after is not None:
             await self._bus.publish(
@@ -292,16 +296,30 @@ def _iso_local(ns: int) -> str:
         return str(ns)
 
 
-def _compute_next_cron_ns(cron_expr: str, base_ns: int) -> int | None:
-    """Next fire time in ns, or None if the cron syntax is broken."""
+def _compute_next_cron_ns(
+    cron_expr: str, base_ns: int, timezone: str = "local"
+) -> int | None:
+    """Next fire time in ns, or None if the cron syntax or timezone is invalid."""
     if not _HAVE_CRONITER:
         return None
+    tz_name = (timezone or "local").strip()
     try:
-        base_dt = datetime.fromtimestamp(base_ns / 1e9).astimezone()
+        if tz_name.lower() == "local":
+            base_dt = datetime.fromtimestamp(base_ns / 1e9).astimezone()
+        else:
+            from zoneinfo import ZoneInfo
+
+            base_dt = datetime.fromtimestamp(base_ns / 1e9, tz=ZoneInfo(tz_name))
         it = croniter(cron_expr, base_dt)
         nxt = it.get_next(datetime)
         return int(nxt.timestamp() * 1e9)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        log.warning(
+            "Invalid cron schedule %r (timezone=%r): %s",
+            cron_expr,
+            tz_name,
+            exc,
+        )
         return None
 
 
@@ -310,6 +328,31 @@ def _cron_expr_for(rows: list[dict[str, Any]], wid: str) -> str:
         if r["id"] == wid:
             return r.get("cron_expression") or ""
     return ""
+
+
+def _cron_tz_from_row(row: dict[str, Any]) -> str:
+    tz = row.get("cron_timezone")
+    if isinstance(tz, str) and tz.strip():
+        return tz.strip()
+    def_json = row.get("def_json")
+    if isinstance(def_json, str) and def_json:
+        try:
+            import json
+
+            parsed = json.loads(def_json)
+            trig = parsed.get("trigger") if isinstance(parsed, dict) else None
+            if isinstance(trig, dict) and isinstance(trig.get("timezone"), str):
+                return trig["timezone"].strip() or "local"
+        except Exception:  # noqa: BLE001
+            log.debug("Could not read trigger.timezone from def_json", exc_info=True)
+    return "local"
+
+
+def _cron_tz_for(rows: list[dict[str, Any]], wid: str) -> str:
+    for r in rows:
+        if r["id"] == wid:
+            return _cron_tz_from_row(r)
+    return "local"
 
 
 def _name_for(rows: list[dict[str, Any]], wid: str) -> str:

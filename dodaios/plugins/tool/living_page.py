@@ -187,7 +187,7 @@ class LivingPageTool:
                 page = await asyncio.to_thread(
                     store.update_rows,
                     page_id,
-                    rows=rows if rows else None,
+                    rows=rows,
                     columns=args.get("columns"),
                     note=str(args.get("note") or ""),
                 )

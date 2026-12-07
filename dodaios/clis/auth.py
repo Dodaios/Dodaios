@@ -19,7 +19,7 @@ from typing import Literal
 from dodaios.clis.prober import CliStatusProber
 from dodaios.clis.spec import CliSpec
 from dodaios.core.config import delete_secret, get_secret, set_secret
-from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS, resolve_executable
 
 log = logging.getLogger(__name__)
 
@@ -72,22 +72,14 @@ class CliAuthManager:
             return False, f"missing secrets: {', '.join(missing)}"
 
         if validate:
-            import os
-            backup: dict[str, str | None] = {}
-            try:
-                for key, env_var in zip(spec.auth.secret_keys, spec.auth.env_vars, strict=False):
-                    backup[env_var] = os.environ.get(env_var)
-                    if secrets.get(key):
-                        os.environ[env_var] = secrets[key]
-                status = await self._prober.probe(spec)
-                if status.auth_status != "connected":
-                    return False, f"Validation failed (status={status.auth_status})"
-            finally:
-                for env_var, old in backup.items():
-                    if old is None:
-                        os.environ.pop(env_var, None)
-                    else:
-                        os.environ[env_var] = old
+            candidate_env = {
+                env_var: secrets[key]
+                for key, env_var in zip(spec.auth.secret_keys, spec.auth.env_vars, strict=False)
+                if secrets.get(key)
+            }
+            status = await self._prober.probe(spec, extra_env=candidate_env)
+            if status.auth_status != "connected":
+                return False, f"Validation failed (status={status.auth_status})"
 
         for key, value in secrets.items():
             if key not in spec.auth.secret_keys:
@@ -144,8 +136,12 @@ class CliAuthManager:
     async def disconnect_oauth(self, spec: CliSpec) -> tuple[bool, str | None]:
         if spec.auth.type != "oauth_cli" or not spec.auth.logout_command:
             return False, "no logout_command defined"
+        logout_argv = (
+            resolve_executable(spec.auth.logout_command[0]),
+            *spec.auth.logout_command[1:],
+        )
         proc = await asyncio.create_subprocess_exec(
-            *spec.auth.logout_command,
+            *logout_argv,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             creationflags=NO_WINDOW_CREATIONFLAGS,
@@ -165,9 +161,13 @@ class CliAuthManager:
         on_line: callable | None,  # type: ignore[valid-type]
     ) -> Literal["connected", "timeout", "cancelled", "error"]:
         assert spec.auth.login_command, "precondition: login_command must be set"
+        login_argv = (
+            resolve_executable(spec.auth.login_command[0]),
+            *spec.auth.login_command[1:],
+        )
         try:
             proc = await asyncio.create_subprocess_exec(
-                *spec.auth.login_command,
+                *login_argv,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 creationflags=NO_WINDOW_CREATIONFLAGS,

@@ -47,6 +47,8 @@ class CliToolRegistry:
         self._catalog = catalog or CliCatalog()
         self._prober = prober or CliStatusProber()
         self._auth = auth or CliAuthManager(prober=self._prober)
+        if prober is None and isinstance(self._prober, CliStatusProber):
+            self._prober._env_provider = self._auth.env_for
         self._usage = usage_log or UsageLog()
         self._installer = installer or CliInstaller()
         self._bus = bus

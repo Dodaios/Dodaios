@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ from .subscriptions import Subscription, SubscriptionStore
 log = logging.getLogger(__name__)
 
 TRIGGER_TAG = "lead-trigger"
+PREPARE_TAG = "lead-prepare"
 NOTICE_KIND = "event_trigger"
 _SEAT_TIMEOUT_S = 120.0
 
@@ -119,8 +120,72 @@ def job_prompt(event: TriggerEvent, policy: Policy, reason: str) -> str:
     )
 
 
+async def permission_mode(
+    tags: Sequence[str], *, provider: str = "", account_id: str = ""
+) -> str:
+    """``ask`` for ``lead-prepare`` and ``lead-trigger`` runs, ``""`` for others.
+
+    Untrusted external events must never run in ``bypass`` mode. Raises
+    ``RuntimeError`` if the chosen seat cannot enforce ``ask`` in a background
+    chat so the run never silently degrades to unguarded execution.
+    """
+    if PREPARE_TAG not in tags and TRIGGER_TAG not in tags:
+        return ""
+    if provider:
+        from dodaios.agent_chat.permissions import society_mode_supported
+        from dodaios.agent_chat.service import resolve_runner
+        from dodaios.society.chat_binding import SURFACE
+
+        runner = resolve_runner(provider, surface=SURFACE, account_id=account_id)
+        if not society_mode_supported(runner, "ask"):
+            raise RuntimeError(
+                "Background trigger work cannot run unasked, and this model cannot ask for "
+                "approval in a background chat, so the run did not start."
+            )
+    return "ask"
+
+
+def answer_open_cards(service: Any, session_id: str, tags: Sequence[str] = ()) -> int:
+    """Answer approval cards open in a ``lead-prepare`` or ``lead-trigger`` run.
+
+    ``lead-prepare`` runs are strictly read-only (``watch``); ``lead-trigger``
+    runs may look and prepare files inside their own folder (``prepare``).
+    Everything else is refused with ``UNATTENDED_DENIAL``.
+    """
+    if PREPARE_TAG not in tags and TRIGGER_TAG not in tags:
+        return 0
+    from dodaios.standing_tasks.service import UNATTENDED_DENIAL, run_may
+
+    autonomy = "watch" if PREPARE_TAG in tags else "prepare"
+    refused = 0
+    try:
+        pending = list(service.pending_approvals(session_id))
+        if not pending:
+            return 0
+        folder = ""
+        if autonomy != "watch":
+            store = getattr(service, "store", None)
+            session = store.get_session(session_id) if store is not None else None
+            folder = str(getattr(session, "cwd", "") or "")
+        calls = getattr(service, "_approval_call", {})
+        for approval_id in pending:
+            name, args = calls.get(approval_id) or ("", {})
+            if run_may(name, args, autonomy=autonomy, folder=folder):
+                service.resolve_approval(session_id, approval_id, "allow")
+                continue
+            refused += bool(
+                service.resolve_approval(
+                    session_id, approval_id, "deny", feedback=UNATTENDED_DENIAL
+                )
+            )
+    except Exception:  # noqa: BLE001 — a card that stays open is answered on the next pass
+        log.warning("lead triggers: open card in %s not answered", session_id, exc_info=True)
+    return refused
+
+
 async def _start_job(event: TriggerEvent, policy: Policy, reason: str) -> str:
     """A one-shot lead routine: the existing delegation path, billing hold included."""
+    from dodaios.agent_chat.proactive_checks import _seat_for_checks
     from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.society.roster import LEAD_AGENT_ID
     from dodaios.society.routines import build_task_spec, create_routine
@@ -132,11 +197,16 @@ async def _start_job(event: TriggerEvent, policy: Policy, reason: str) -> str:
     lead = await runtime.roster.get(LEAD_AGENT_ID)
     if task_store is None or scheduler is None or lead is None:
         raise RuntimeError("The task scheduler is unavailable")
+    seat = await _seat_for_checks(runtime, lead)
     spec = build_task_spec(
         lead,
         title=event.summary[:60] or "Event",
         prompt=job_prompt(event, policy, reason),
         schedule={"kind": "after_delay", "delay_seconds": 5},
+        provider=seat.get("provider"),
+        model=seat.get("model"),
+        effort=seat.get("effort"),
+        account_id=seat.get("account_id"),
     )
     spec = spec.model_copy(update={"tags": (*spec.tags, TRIGGER_TAG, QUIET_TAG)})
     return await create_routine(task_store, scheduler, spec)
@@ -274,6 +344,7 @@ async def _agent_json(title: str, prompt: str, budget_s: float) -> dict[str, Any
     The job is cancelled when the budget runs out. It starts like any lead routine, so the
     billing hold, the owner's stop and the approval tiers apply to everything it does.
     """
+    from dodaios.agent_chat.proactive_checks import _seat_for_checks
     from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.society.roster import LEAD_AGENT_ID
     from dodaios.society.routines import build_task_spec, create_routine
@@ -285,11 +356,18 @@ async def _agent_json(title: str, prompt: str, budget_s: float) -> dict[str, Any
     lead = await runtime.roster.get(LEAD_AGENT_ID)
     if task_store is None or scheduler is None or lead is None:
         return None
+    seat = await _seat_for_checks(runtime, lead)
     spec = build_task_spec(
-        lead, title=title[:60], prompt=prompt,
+        lead,
+        title=title[:60],
+        prompt=prompt,
         schedule={"kind": "after_delay", "delay_seconds": 2},
+        provider=seat.get("provider"),
+        model=seat.get("model"),
+        effort=seat.get("effort"),
+        account_id=seat.get("account_id"),
     )
-    spec = spec.model_copy(update={"tags": (*spec.tags, TRIGGER_TAG, QUIET_TAG, "lead-prepare")})
+    spec = spec.model_copy(update={"tags": (*spec.tags, TRIGGER_TAG, QUIET_TAG, PREPARE_TAG)})
     task_id = await create_routine(task_store, scheduler, spec)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + budget_s
@@ -337,7 +415,10 @@ async def _vault_notes(people: list[str]) -> list[str]:
         return []
     notes: list[str] = []
     for person in people:
-        name = person.split("<", 1)[0].strip()
+        raw = str(person or "").strip()
+        name = raw.split("<", 1)[0].strip()
+        if not name and "<" in raw:
+            name = raw.split("<", 1)[1].split(">", 1)[0].strip()
         if name:
             notes.extend(m.text for m in vault.about(name, include_closed=False)[-4:])
     return notes
@@ -388,7 +469,21 @@ async def _style() -> str:
         "reply email tone style signature greeting short formal", limit=6,
         kinds=("preference", "procedural"),
     )
-    return "\n".join(f"- {h.memory.text}" for h in hits)
+    texts = [h.memory.text for h in hits]
+    if not texts and hasattr(vault, "list"):
+        # FTS5 keyword search only matches English terms; fall back to recent
+        # preference/procedural memories so non-English style preferences are kept.
+        seen: list[str] = []
+        for kind in ("preference", "procedural"):
+            for mem in vault.list(kind=kind, limit=6):
+                if mem.text not in seen:
+                    seen.append(mem.text)
+                if len(seen) >= 6:
+                    break
+            if len(seen) >= 6:
+                break
+        texts = seen
+    return "\n".join(f"- {t}" for t in texts)
 
 
 async def _owns_pr(event: TriggerEvent) -> bool:
@@ -400,9 +495,20 @@ async def _owns_pr(event: TriggerEvent) -> bool:
     def ask() -> bool:
         import subprocess
 
+        from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS, resolve_executable
+
+        gh = resolve_executable("gh")
+
         def run(*args: str) -> str:
             done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-                ["gh", *args], capture_output=True, text=True, timeout=30, check=False
+                [gh, *args],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                check=False,
+                creationflags=NO_WINDOW_CREATIONFLAGS,
             )
             return done.stdout.strip() if done.returncode == 0 else ""
 

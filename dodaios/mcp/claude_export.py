@@ -19,10 +19,13 @@ Enabled rule mirrors :func:`dodaios.mcp.state.get_enabled_names`: a missing
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
 log = logging.getLogger(__name__)
+
+_SECRET_TOKEN_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def _default_resolver(key: str) -> str | None:
@@ -104,9 +107,30 @@ def mcp_json_to_claude_servers(
             }
             headers = entry.get("headers")
             if isinstance(headers, dict):
-                converted["headers"] = {
-                    str(k): _tmpl(str(v)) for k, v in headers.items()
-                }
+                resolved_headers: dict[str, str] = {}
+                for h_key, h_val in headers.items():
+                    if not isinstance(h_val, str):
+                        continue
+                    unresolved: list[str] = []
+
+                    def _sub(match: re.Match[str], _missing: list[str] = unresolved) -> str:
+                        secret_key = match.group(1)
+                        secret = resolver(secret_key)
+                        if secret:
+                            return secret
+                        _missing.append(match.group(0))
+                        return match.group(0)
+
+                    expanded = _SECRET_TOKEN_RE.sub(_sub, _tmpl(h_val))
+                    if unresolved:
+                        log.warning(
+                            "mcp.json[%s].headers[%s] has unresolvable secret(s) %s — dropped",
+                            name, h_key, ", ".join(unresolved),
+                        )
+                        continue
+                    resolved_headers[str(h_key)] = expanded
+                if resolved_headers or not headers:
+                    converted["headers"] = resolved_headers
             out[name] = converted
         # else: neither command nor url -> not runnable -> skip
 

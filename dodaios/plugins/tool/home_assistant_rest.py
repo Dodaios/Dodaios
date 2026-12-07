@@ -129,6 +129,23 @@ class HomeAssistantRestTool:
         self._connection = connection_provider or _default_connection
         self._pool = HttpClientPool(transport=transport)
 
+    def risk_tier_for_args(self, args: dict[str, Any]) -> str:
+        """Per-action risk tier (consulted by ``RiskTierEvaluator``).
+
+        Reads (``list_entities`` / ``get_state``) are ``safe`` so smart-home
+        status checks do not prompt for confirmation. ``call_service`` (and any
+        unknown action) keeps ``ask`` because it acts on the user's home.
+        """
+        action = str((args or {}).get("action") or "list_entities").strip()
+        if action in ("list_entities", "get_state"):
+            return "safe"
+        return "ask"
+
+    def effect_for_args(self, args: dict[str, Any]) -> str:
+        """Per-action effect class matching ``risk_tier_for_args``."""
+        action = str((args or {}).get("action") or "list_entities").strip()
+        return "read" if action in ("list_entities", "get_state") else "modify"
+
     # -- internal helpers ---------------------------------------------------
 
     def _resolve(self) -> tuple[str, dict[str, str]] | None:

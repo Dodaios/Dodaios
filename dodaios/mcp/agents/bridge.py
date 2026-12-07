@@ -164,9 +164,14 @@ def build_bridge_server() -> Any:
         return list(listed.tools)
 
     @server.call_tool()  # type: ignore[misc, no-untyped-call]
-    async def _call_tool(name: str, arguments: dict[str, Any] | None) -> list[Any]:
+    async def _call_tool(name: str, arguments: dict[str, Any] | None) -> Any:
         if name == "jarvis_unavailable":
-            return [types.TextContent(type="text", text=_offline_note(RuntimeError("not running")))]
+            return types.CallToolResult(
+                content=[
+                    types.TextContent(type="text", text=_offline_note(RuntimeError("not running")))
+                ],
+                isError=True,
+            )
         try:
             async with _upstream() as session:
                 result = await session.call_tool(
@@ -174,8 +179,14 @@ def build_bridge_server() -> Any:
                 )
         except Exception as exc:  # noqa: BLE001 — same
             log.warning("agent MCP bridge: %s failed: %s", name, exc)
-            return [types.TextContent(type="text", text=_offline_note(exc))]
-        return list(result.content)
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text=_offline_note(exc))],
+                isError=True,
+            )
+        return types.CallToolResult(
+            content=list(result.content),
+            isError=bool(getattr(result, "isError", False)),
+        )
 
     @server.list_resources()  # type: ignore[misc, no-untyped-call]
     async def _list_resources() -> list[Any]:
@@ -193,6 +204,7 @@ def build_bridge_server() -> Any:
             async with _upstream() as session:
                 result = await session.read_resource(uri)
         except Exception as exc:  # noqa: BLE001 — same
+            log.warning("agent MCP bridge: read_resource(%s) failed: %s", uri, exc)
             return _offline_note(exc)
         parts = [getattr(c, "text", "") for c in result.contents]
         return "\n".join(p for p in parts if p)
@@ -209,8 +221,20 @@ def build_bridge_server() -> Any:
 
     @server.get_prompt()  # type: ignore[misc, no-untyped-call]
     async def _get_prompt(name: str, arguments: dict[str, str] | None) -> Any:
-        async with _upstream() as session:
-            return await session.get_prompt(name, dict(arguments or {}))
+        try:
+            async with _upstream() as session:
+                return await session.get_prompt(name, dict(arguments or {}))
+        except Exception as exc:  # noqa: BLE001 — offline app yields an explanatory prompt
+            log.warning("agent MCP bridge: get_prompt(%s) failed: %s", name, exc)
+            return types.GetPromptResult(
+                description="Dodaios is not reachable",
+                messages=[
+                    types.PromptMessage(
+                        role="user",
+                        content=types.TextContent(type="text", text=_offline_note(exc)),
+                    )
+                ],
+            )
 
     return server
 
