@@ -178,3 +178,26 @@ describe("society memory writes", () => {
     expect(files![0].created).toBe(true);
   });
 });
+
+describe("every runner's editing tools", () => {
+  // The shapes of real calls in thread logs (2026-12-07).
+  it("paints Grok Build's search_replace and OpenCode's edit as diffs", () => {
+    const grok = toolDiff("search_replace", { file_path: "run.bat", old_string: "budget=2500", new_string: "budget=8000" });
+    expect(grok?.[0]).toMatchObject({ path: "run.bat", added: 1, removed: 1 });
+    const opencode = toolDiff("edit", { filePath: "tests/test_x.py", oldString: "a == 1", newString: "a == 2" });
+    expect(opencode?.[0]).toMatchObject({ path: "tests/test_x.py", added: 1, removed: 1 });
+    const written = toolDiff("write", { filePath: "notes.md", content: "one\ntwo" });
+    expect(written?.[0]).toMatchObject({ path: "notes.md", added: 2, created: true });
+  });
+
+  it("counts Antigravity's file tools as edits that carry no lines of their own", () => {
+    for (const name of ["edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content"]) {
+      expect(isDiffTool(name)).toBe(true);
+      expect(toolDiff(name, { TargetFile: "src/a.py" })).toBeNull();
+    }
+  });
+
+  it("leaves those runners' reading tools alone", () => {
+    for (const name of ["read_file", "view_file", "grep_search", "run_command", "list_dir"]) expect(isDiffTool(name)).toBe(false);
+  });
+});

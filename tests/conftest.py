@@ -576,6 +576,24 @@ def _macos_shell_registration_in_tmp(tmp_path_factory, monkeypatch):  # noqa: AN
 
 
 @pytest.fixture(autouse=True)
+def _github_names_offline(monkeypatch):  # noqa: ANN001
+    """Keep the GitHub rename lookup off the network.
+
+    A folder's repository label is the name GitHub gives it today
+    (``github_link.current_repository``), which asks GitHub once per repository.
+    Every suite that connects a folder with a GitHub remote would reach out
+    (and read the developer's real ``gh`` login). Here GitHub knows nothing, so
+    each name stays as written; ``test_github_current_name`` puts the real
+    lookup back on a mock transport.
+    """
+    from dodaios.agentic_ide import github_link
+
+    monkeypatch.setattr(github_link, "_lookup_current_name", lambda _repo: None)
+    monkeypatch.setattr(github_link, "_current_names", {})
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _pricing_feed_in_tmp(tmp_path_factory, monkeypatch):  # noqa: ANN001
     """Keep cost tracking's provider-feed refresh off the network and off the
     developer's real ``data/model_catalog_cache.json``.

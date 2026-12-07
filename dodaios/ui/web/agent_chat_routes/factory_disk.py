@@ -190,4 +190,47 @@ class DiskChanges:
         return out[-MAX_DISK_FILES:]
 
 
-__all__ = ["MAX_DISK_FILES", "DiskChanges"]
+#: A file's diff lines with its counts of added and removed lines.
+_Lines = tuple[list[dict[str, str]], int, int]
+
+
+class GitLines:
+    """Git's lines of a file an editing call named without saying what changed.
+
+    Antigravity's ``edit_file`` and Codex's change list carry only the file's
+    name. Its lines are Git's diff of the file as it is now, read once per
+    version of the file: the key holds the file's size and write time.
+    """
+
+    _MAX: Final[int] = 256
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._held: OrderedDict[tuple[str, str, int, int], _Lines] = OrderedDict()
+
+    def of(self, folder: Path, name: str) -> _Lines | None:
+        """``(lines, added, removed)`` of a file inside ``folder``, or ``None``."""
+        rel = _relative(name, folder)
+        if not rel:
+            return None
+        try:
+            info = (folder / rel).stat()
+        except OSError as exc:
+            # Removed again later in the turn, or never written: nothing to diff.
+            logger.debug("factory: named file {} could not be read: {}", rel, exc)
+            return None
+        key = (str(folder), rel, int(info.st_mtime_ns), int(info.st_size))
+        with self._lock:
+            held = self._held.get(key)
+            if held is not None:
+                self._held.move_to_end(key)
+                return held
+        read = _lines_of(folder, rel)
+        with self._lock:
+            self._held[key] = read
+            while len(self._held) > self._MAX:
+                self._held.popitem(last=False)
+        return read
+
+
+__all__ = ["MAX_DISK_FILES", "DiskChanges", "GitLines"]
