@@ -90,6 +90,44 @@ def _tool_output_text(message: BrainMessage) -> str:
     return json.dumps(content, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
+def _openai_assistant_tool_entry(
+    blocks: list[Any],
+    name_map: dict[str, str],
+    taken: set[str],
+    assistant_tool_call_extra_content: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Convert an assistant block list (text + tool_use) to an OpenAI message dict."""
+    text_parts: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "text":
+            text_parts.append(block.get("text", ""))
+        elif block.get("type") == "tool_use":
+            original_name = str(block.get("name") or "")
+            tool_calls.append({
+                "id": block.get("id", ""),
+                "type": "function",
+                "function": {
+                    "name": _resolve_openai_wire_name(original_name, name_map, taken),
+                    "arguments": json.dumps(
+                        block.get("input", {}), ensure_ascii=False, separators=(",", ":")
+                    ),
+                },
+            })
+    if tool_calls and assistant_tool_call_extra_content:
+        # Gemini 3 validates a thought signature on the first call in
+        # each reconstructed assistant tool step. Other compatible
+        # providers leave this unset. The caller owns the provider-
+        # specific payload; this shared adapter only preserves it.
+        tool_calls[0]["extra_content"] = assistant_tool_call_extra_content
+    entry: dict[str, Any] = {"role": "assistant", "content": "\n".join(text_parts) or None}
+    if tool_calls:
+        entry["tool_calls"] = tool_calls
+    return entry
+
+
 def _to_openai_messages(
     messages: tuple[BrainMessage, ...],
     system_extra: str | None,
@@ -132,36 +170,11 @@ def _to_openai_messages(
             continue
 
         if m.role == "assistant" and isinstance(m.content, list):
-            # Assistant with tool calls
-            text_parts: list[str] = []
-            tool_calls: list[dict[str, Any]] = []
-            for block in m.content:
-                if not isinstance(block, dict):
-                    continue
-                if block.get("type") == "text":
-                    text_parts.append(block.get("text", ""))
-                elif block.get("type") == "tool_use":
-                    original_name = str(block.get("name") or "")
-                    tool_calls.append({
-                        "id": block.get("id", ""),
-                        "type": "function",
-                        "function": {
-                            "name": _resolve_openai_wire_name(original_name, name_map, taken),
-                            "arguments": json.dumps(
-                                block.get("input", {}), ensure_ascii=False, separators=(",", ":")
-                            ),
-                        },
-                    })
-            if tool_calls and assistant_tool_call_extra_content:
-                # Gemini 3 validates a thought signature on the first call in
-                # each reconstructed assistant tool step. Other compatible
-                # providers leave this unset. The caller owns the provider-
-                # specific payload; this shared adapter only preserves it.
-                tool_calls[0]["extra_content"] = assistant_tool_call_extra_content
-            entry: dict[str, Any] = {"role": "assistant", "content": "\n".join(text_parts) or None}
-            if tool_calls:
-                entry["tool_calls"] = tool_calls
-            out.append(entry)
+            out.append(
+                _openai_assistant_tool_entry(
+                    m.content, name_map, taken, assistant_tool_call_extra_content
+                )
+            )
             continue
 
         # user | assistant (with string content)

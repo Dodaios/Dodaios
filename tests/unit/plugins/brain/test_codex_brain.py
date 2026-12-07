@@ -551,6 +551,55 @@ async def test_cli_raises_when_error_or_turn_failed_follows_agent_message(
         await _collect(brain._complete_via_cli(_wiki_request()))
 
 
+@pytest.mark.asyncio
+async def test_cli_recovers_after_transient_error_when_turn_completed_follows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retryable mid-turn error notifications (e.g. Reconnecting...) followed
+    by a real agent_message and turn.completed must return the completed answer."""
+    payload = (
+        b'{"type":"error","message":"Reconnecting... 1/5"}\n'
+        b'{"type":"item.completed","item":{"type":"agent_message","text":"Recovered answer."}}\n'
+        b'{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}\n'
+    )
+
+    class _FakeStdin:
+        def write(self, data: bytes) -> None:
+            del data
+
+        async def drain(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.stdin = _FakeStdin()
+            self.pid = 7778
+            self.returncode = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return payload, b""
+
+        def kill(self) -> None:
+            return None
+
+        async def wait(self) -> int:
+            return self.returncode
+
+    async def _fake_exec(*_args: object, **_kwargs: object) -> _FakeProc:
+        return _FakeProc()
+
+    monkeypatch.setattr(codex_module, "_resolve_codex_binary", lambda: "codex")
+    monkeypatch.setattr(codex_module, "_ensure_node_reachable", lambda _env, _bin: None)
+    monkeypatch.setattr(codex_module.asyncio, "create_subprocess_exec", _fake_exec)
+
+    brain = CodexBrain()
+    answer = await _collect(brain._complete_via_cli(_wiki_request()))
+    assert answer == "Recovered answer."
+
+
 def test_ensure_client_passes_timeout_max_retries_and_resolved_base_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

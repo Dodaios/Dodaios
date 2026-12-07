@@ -319,6 +319,10 @@ def _parse_cli_json_events(stdout_text: str) -> tuple[str, str | None]:
                 txt = item.get("text", "")
                 if txt:
                     text_parts.append(str(txt))
+        elif event_type == "turn.completed":
+            # A completed turn wins over a retryable mid-turn error
+            # (e.g. "Reconnecting... 1/5").
+            error_text = None
         elif event_type in ("error", "turn.failed"):
             msg = obj.get("message") or obj.get("error")
             if isinstance(msg, dict):
@@ -769,6 +773,9 @@ class CodexBrain:
             return self._client
         return await asyncio.to_thread(self._ensure_client, api_key)
 
+    def _subscription_model_label(self) -> str:
+        return self._cli_model or "default"
+
     # ---- public API ---------------------------------------------------
 
     async def complete(self, req: BrainRequest) -> AsyncIterator[BrainDelta]:
@@ -777,7 +784,7 @@ class CodexBrain:
                 raise RuntimeError("Codex ChatGPT subscription mode cannot execute brain tools.")
             log.info(
                 "CodexBrain.complete: explicit ChatGPT-subscription path (model=%s)",
-                self._cli_model or "default",
+                self._subscription_model_label(),
             )
             stream = (
                 self._complete_via_cli(req)
@@ -806,7 +813,7 @@ class CodexBrain:
         ):
             log.info(
                 "CodexBrain.complete: structured request on the ChatGPT subscription (model=%s)",
-                self._cli_model or "default",
+                self._subscription_model_label(),
             )
             stream = (
                 self._complete_via_cli(req)
