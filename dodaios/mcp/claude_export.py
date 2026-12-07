@@ -52,6 +52,39 @@ def _default_data_dir() -> str:
         return ""
 
 
+def _resolve_http_headers(
+    name: str,
+    headers: dict[str, Any],
+    tmpl: Callable[[str], str],
+    resolver: Callable[[str], str | None],
+) -> dict[str, str] | None:
+    resolved_headers: dict[str, str] = {}
+    for h_key, h_val in headers.items():
+        if not isinstance(h_val, str):
+            continue
+        unresolved: list[str] = []
+
+        def _sub(match: re.Match[str], _missing: list[str] = unresolved) -> str:
+            secret_key = match.group(1)
+            secret = resolver(secret_key)
+            if secret:
+                return secret
+            _missing.append(match.group(0))
+            return match.group(0)
+
+        expanded = _SECRET_TOKEN_RE.sub(_sub, tmpl(h_val))
+        if unresolved:
+            log.warning(
+                "mcp.json[%s].headers[%s] has unresolvable secret(s) %s — dropped",
+                name,
+                h_key,
+                ", ".join(unresolved),
+            )
+            continue
+        resolved_headers[str(h_key)] = expanded
+    return resolved_headers if (resolved_headers or not headers) else None
+
+
 def mcp_json_to_claude_servers(
     servers: dict[str, Any] | None,
     *,
@@ -107,29 +140,8 @@ def mcp_json_to_claude_servers(
             }
             headers = entry.get("headers")
             if isinstance(headers, dict):
-                resolved_headers: dict[str, str] = {}
-                for h_key, h_val in headers.items():
-                    if not isinstance(h_val, str):
-                        continue
-                    unresolved: list[str] = []
-
-                    def _sub(match: re.Match[str], _missing: list[str] = unresolved) -> str:
-                        secret_key = match.group(1)
-                        secret = resolver(secret_key)
-                        if secret:
-                            return secret
-                        _missing.append(match.group(0))
-                        return match.group(0)
-
-                    expanded = _SECRET_TOKEN_RE.sub(_sub, _tmpl(h_val))
-                    if unresolved:
-                        log.warning(
-                            "mcp.json[%s].headers[%s] has unresolvable secret(s) %s — dropped",
-                            name, h_key, ", ".join(unresolved),
-                        )
-                        continue
-                    resolved_headers[str(h_key)] = expanded
-                if resolved_headers or not headers:
+                resolved_headers = _resolve_http_headers(name, headers, _tmpl, resolver)
+                if resolved_headers is not None:
                     converted["headers"] = resolved_headers
             out[name] = converted
         # else: neither command nor url -> not runnable -> skip

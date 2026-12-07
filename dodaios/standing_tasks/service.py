@@ -230,13 +230,19 @@ def _routine_fields(task: StandingTask) -> dict[str, Any]:
     }
 
 
-async def _create_routine(task: StandingTask, services: tuple[Any, Any, Any, Any]) -> str:
+async def seat_for_checks(runtime: Any, lead: Any) -> dict[str, Any]:
+    """Select the subscription or lead seat for unattended lead checks and triggers."""
     from dodaios.agent_chat.proactive_checks import _seat_for_checks
+
+    return dict(await _seat_for_checks(runtime, lead))
+
+
+async def _create_routine(task: StandingTask, services: tuple[Any, Any, Any, Any]) -> str:
     from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.society.routines import build_task_spec, create_routine
 
     runtime, task_store, scheduler, lead = services
-    seat = await _seat_for_checks(runtime, lead)
+    seat = await seat_for_checks(runtime, lead)
     spec = build_task_spec(
         lead,
         **_routine_fields(task),
@@ -1039,7 +1045,7 @@ def dodaios_read_only_call(name: str, args: dict[str, Any] | None = None) -> boo
         from dodaios.commands.registry import get_registry
 
         command = next((cmd for cmd in get_registry() if cmd.id == wire), None)
-    except Exception:  # noqa: BLE001 — an unreadable registry lets nothing through
+    except Exception:  # broad-except: an unreadable registry lets nothing through
         log.debug("standing tasks: command registry unreadable", exc_info=True)
         command = None
     if command is not None:
@@ -1047,14 +1053,14 @@ def dodaios_read_only_call(name: str, args: dict[str, Any] | None = None) -> boo
 
     # 2. Live SupervisorToolGateway catalog (authoritative when running).
     try:
-        from dodaios.mcp.dodaios_tools_server import _read_only, _wire_catalog, offered_tools
+        from dodaios.mcp.dodaios_tools_server import is_read_only_tool
 
-        entry = _wire_catalog(offered_tools()).get(wire)
-    except Exception:  # noqa: BLE001 — unreadable gateway falls back to static core tools
+        live_verdict = is_read_only_tool(wire, call_args)
+    except Exception:  # broad-except: unreadable gateway falls back to static core tools
         log.debug("standing tasks: tool gateway unreadable", exc_info=True)
-        entry = None
-    if entry is not None:
-        return _read_only(entry, call_args)
+        live_verdict = None
+    if live_verdict is not None:
+        return live_verdict
 
     # 3. Core Dodaios tools fallback when no gateway is booted (e.g. unit tests).
     if wire in _CORE_READ_ONLY_TOOLS or canon in _CORE_READ_ONLY_TOOLS:
@@ -1067,7 +1073,7 @@ def dodaios_read_only_call(name: str, args: dict[str, Any] | None = None) -> boo
         try:
             cls = getattr(importlib.import_module(mod_name), cls_name)
             return str(cls.risk_tier_for_args(None, call_args)) == "safe"
-        except Exception:  # noqa: BLE001 — unsure means not read-only
+        except Exception:  # broad-except: unsure means not read-only
             log.debug("standing tasks: risk_tier_for_args failed for %s", wire, exc_info=True)
             return False
     return False

@@ -343,7 +343,7 @@ def _cron_tz_from_row(row: dict[str, Any]) -> str:
             trig = parsed.get("trigger") if isinstance(parsed, dict) else None
             if isinstance(trig, dict) and isinstance(trig.get("timezone"), str):
                 return trig["timezone"].strip() or "local"
-        except Exception:  # noqa: BLE001
+        except (ValueError, TypeError):
             log.debug("Could not read trigger.timezone from def_json", exc_info=True)
     return "local"
 

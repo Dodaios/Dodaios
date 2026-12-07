@@ -95,7 +95,7 @@ def _resolve_call_language(user_text: str) -> str:
         normalized_ui = normalize_language_tag(raw_ui)
         if normalized_ui != "unknown":
             ui_language = normalized_ui
-    except Exception:  # noqa: BLE001 — unreadable config falls back to turn text / default
+    except Exception:  # broad-except: unreadable config falls back to turn text / default
         log.debug("jarvis MCP: config language unavailable", exc_info=True)
     return resolve_output_language(
         reply_language,
@@ -523,36 +523,7 @@ def build_server() -> Any:
             log.warning("jarvis MCP: %s raised", name, exc_info=True)
             return failed(f"Tool failed: {type(exc).__name__}: {exc}")
         if name == "society_browser":
-            from dodaios.core.bounded_json import bound_json
-
-            success = bool(getattr(result, "success", False))
-            text = _render(result)
-            if not success:
-                # A partial browser run may already have submitted a form.
-                # Preserve its observed outcome so a planner can inspect the
-                # current page instead of blindly repeating a side effect.
-                # A run that needs the person (an approval nobody answered, a
-                # sign-in, a human check) says what to do next; the planner
-                # gets that instead of a bare "retry".
-                output = getattr(result, "output", None)
-                next_action = output.get("next_action") if isinstance(output, dict) else None
-                text = bound_json(
-                    {
-                        "ok": False,
-                        "error": getattr(result, "error", None),
-                        "result": output,
-                        "retry": str(
-                            next_action or "Inspect current state before repeating any action."
-                        ),
-                    },
-                    mcp_max_output_chars(),
-                )
-            browser_content: list[Any] = [types.TextContent(type="text", text=text)]
-            browser_content.extend(
-                types.ImageContent(type="image", data=data, mimeType=mime)
-                for mime, data in _image_contents(result, allow_on_error=True)
-            )
-            return types.CallToolResult(content=browser_content, isError=not success)
+            return _format_society_browser_result(types, result)
         content: list[Any] = [types.TextContent(type="text", text=_render(result))]
         content.extend(
             types.ImageContent(type="image", data=data, mimeType=mime)
@@ -566,12 +537,52 @@ def build_server() -> Any:
     return server
 
 
+def _format_society_browser_result(types: Any, result: Any) -> Any:
+    """Render a ``society_browser`` result with bounded failure JSON and image artifacts."""
+    from dodaios.core.bounded_json import bound_json
+
+    success = bool(getattr(result, "success", False))
+    text = _render(result)
+    if not success:
+        # A partial browser run may already have submitted a form. Preserve its
+        # observed outcome so a planner can inspect the current page instead of
+        # blindly repeating a side effect.
+        output = getattr(result, "output", None)
+        next_action = output.get("next_action") if isinstance(output, dict) else None
+        text = bound_json(
+            {
+                "ok": False,
+                "error": getattr(result, "error", None),
+                "result": output,
+                "retry": str(
+                    next_action or "Inspect current state before repeating any action."
+                ),
+            },
+            mcp_max_output_chars(),
+        )
+    browser_content: list[Any] = [types.TextContent(type="text", text=text)]
+    browser_content.extend(
+        types.ImageContent(type="image", data=data, mimeType=mime)
+        for mime, data in _image_contents(result, allow_on_error=True)
+    )
+    return types.CallToolResult(content=browser_content, isError=not success)
+
+
+def is_read_only_tool(wire: str, args: dict[str, Any] | None = None) -> bool | None:
+    """Whether ``wire(args)`` is read-only in the live gateway catalog, else ``None``."""
+    entry = _wire_catalog(offered_tools()).get(wire)
+    if entry is None:
+        return None
+    return _read_only(entry, args)
+
+
 __all__ = [
     "CHAT_APPROVAL_TIMEOUT_S",
     "CHAT_ORIGIN",
     "CHAT_SESSION_REF",
     "approval_snapshot",
     "build_server",
+    "is_read_only_tool",
     "mcp_max_output_chars",
     "offered_tools",
     "tool_rows",

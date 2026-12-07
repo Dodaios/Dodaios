@@ -224,7 +224,7 @@ def build_bridge_server() -> Any:
         try:
             async with _upstream() as session:
                 return await session.get_prompt(name, dict(arguments or {}))
-        except Exception as exc:  # noqa: BLE001 — offline app yields an explanatory prompt
+        except Exception as exc:  # broad-except: offline app yields an explanatory prompt
             log.warning("agent MCP bridge: get_prompt(%s) failed: %s", name, exc)
             return types.GetPromptResult(
                 description="Dodaios is not reachable",

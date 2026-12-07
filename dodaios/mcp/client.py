@@ -223,24 +223,7 @@ class MCPClient:
                 )
                 read, write = await stack.enter_async_context(stdio_client(params))
             elif self.spec.transport == "sse":
-                from mcp.client.sse import sse_client
-
-                if self.spec.url:
-                    # Marketplace connectors name the stream and its auth
-                    # header the same way an http server does.
-                    url = self.spec.url
-                else:
-                    command, args, _env = self._resolve_install_command()
-                    # install_command for SSE transport = [url] (by convention)
-                    url = args[0] if args else command
-                headers = self._resolve_headers()
-                read, write = await stack.enter_async_context(
-                    sse_client(
-                        url,
-                        headers=headers or None,
-                        **({"auth": self._http_auth} if self._http_auth is not None else {}),
-                    )
-                )
+                read, write = await self._open_sse_transport(stack)
             elif self.spec.transport == "http":
                 from mcp.client.streamable_http import streamablehttp_client
 
@@ -548,6 +531,28 @@ class MCPClient:
         )
 
     # ---- Helpers ------------------------------------------------------
+
+    async def _open_sse_transport(self, stack: AsyncExitStack) -> tuple[Any, Any]:
+        """Open an SSE MCP transport with resolved headers and optional HTTP auth."""
+        from mcp.client.sse import sse_client
+
+        if self.spec.url:
+            # Marketplace connectors name the stream and its auth header the same
+            # way an http server does.
+            url = self.spec.url
+        else:
+            command, args, _env = self._resolve_install_command()
+            # install_command for SSE transport = [url] (by convention)
+            url = args[0] if args else command
+        headers = self._resolve_headers()
+        read, write = await stack.enter_async_context(
+            sse_client(
+                url,
+                headers=headers or None,
+                **({"auth": self._http_auth} if self._http_auth is not None else {}),
+            )
+        )
+        return read, write
 
     def _resolve_headers(self) -> dict[str, str]:
         """Resolve ``$SECRET`` placeholders inside http header values.

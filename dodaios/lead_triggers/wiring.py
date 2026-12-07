@@ -178,17 +178,17 @@ def answer_open_cards(service: Any, session_id: str, tags: Sequence[str] = ()) -
                     session_id, approval_id, "deny", feedback=UNATTENDED_DENIAL
                 )
             )
-    except Exception:  # noqa: BLE001 — a card that stays open is answered on the next pass
+    except Exception:  # broad-except: a card that stays open is answered on the next pass
         log.warning("lead triggers: open card in %s not answered", session_id, exc_info=True)
     return refused
 
 
 async def _start_job(event: TriggerEvent, policy: Policy, reason: str) -> str:
     """A one-shot lead routine: the existing delegation path, billing hold included."""
-    from dodaios.agent_chat.proactive_checks import _seat_for_checks
     from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.society.roster import LEAD_AGENT_ID
     from dodaios.society.routines import build_task_spec, create_routine
+    from dodaios.standing_tasks.service import seat_for_checks
 
     runtime = _runtime()
     if runtime is None:
@@ -197,7 +197,7 @@ async def _start_job(event: TriggerEvent, policy: Policy, reason: str) -> str:
     lead = await runtime.roster.get(LEAD_AGENT_ID)
     if task_store is None or scheduler is None or lead is None:
         raise RuntimeError("The task scheduler is unavailable")
-    seat = await _seat_for_checks(runtime, lead)
+    seat = await seat_for_checks(runtime, lead)
     spec = build_task_spec(
         lead,
         title=event.summary[:60] or "Event",
@@ -344,10 +344,10 @@ async def _agent_json(title: str, prompt: str, budget_s: float) -> dict[str, Any
     The job is cancelled when the budget runs out. It starts like any lead routine, so the
     billing hold, the owner's stop and the approval tiers apply to everything it does.
     """
-    from dodaios.agent_chat.proactive_checks import _seat_for_checks
     from dodaios.core.proactive_markers import QUIET_TAG
     from dodaios.society.roster import LEAD_AGENT_ID
     from dodaios.society.routines import build_task_spec, create_routine
+    from dodaios.standing_tasks.service import seat_for_checks
 
     runtime = _runtime()
     if runtime is None:
@@ -356,7 +356,7 @@ async def _agent_json(title: str, prompt: str, budget_s: float) -> dict[str, Any
     lead = await runtime.roster.get(LEAD_AGENT_ID)
     if task_store is None or scheduler is None or lead is None:
         return None
-    seat = await _seat_for_checks(runtime, lead)
+    seat = await seat_for_checks(runtime, lead)
     spec = build_task_spec(
         lead,
         title=title[:60],
