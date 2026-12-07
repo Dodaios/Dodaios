@@ -35,10 +35,9 @@ from dodaios.core import config as cfg
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.protocols import BrainDelta, BrainRequest
 
-from ._openai_base import stream_complete
+from ._openai_base import CLIENT_TIMEOUT, stream_complete
 from .cli_prompt_context import (
-    extract_reply_language_directive,
-    render_cli_context,
+    render_cli_conversational_prompt,
     render_structured_prompt,
 )
 
@@ -281,38 +280,64 @@ _CLI_SYSTEM = (
 )
 
 
+# Structured-safe App Server instructions when ``structured_prompts=True``.
+# The default text-thread instructions tell the model it is a conversational
+# voice assistant answering in plain text, which conflicts with structured
+# JSON/Markdown caller contracts.
+_STRUCTURED_APP_SERVER_BASE_INSTRUCTIONS = (
+    "This ephemeral thread serves a structured text generation request. Follow "
+    "the caller's system instructions and output format contract exactly. "
+    "Never use tools, inspect files, access the workspace, run commands, "
+    "browse, or perform actions."
+)
+_STRUCTURED_APP_SERVER_DEVELOPER_INSTRUCTIONS = (
+    "Structured text-only boundary: return only the requested structured "
+    "output without conversational filler. Do not call tools, shell commands, "
+    "applications, plugins, skills, web search, MCP servers, or other agents. "
+    "Do not read or write the filesystem."
+)
+
+
+def _parse_cli_json_events(stdout_text: str) -> tuple[str, str | None]:
+    """Extract ``agent_message`` text and any terminal error from ``codex exec --json``."""
+    text_parts: list[str] = []
+    error_text: str | None = None
+    for raw in (stdout_text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:  # non-JSON progress/log lines carry no event payload
+            continue
+        if not isinstance(obj, dict):
+            continue
+        event_type = obj.get("type")
+        if event_type == "item.completed":
+            item = obj.get("item") or {}
+            if isinstance(item, dict) and item.get("type") == "agent_message":
+                txt = item.get("text", "")
+                if txt:
+                    text_parts.append(str(txt))
+        elif event_type in ("error", "turn.failed"):
+            msg = obj.get("message") or obj.get("error")
+            if isinstance(msg, dict):
+                msg = msg.get("message") or json.dumps(msg, ensure_ascii=False)
+            error_text = str(msg) if msg else "codex turn failed"
+    return "\n".join(text_parts).strip(), error_text
+
+
 def _build_cli_prompt(req: BrainRequest) -> str:
     """Flatten the recent conversation into a single prompt for ``codex exec``.
 
     The heavy router system prompt (``req.system`` + role=system messages, full
     of tool definitions) is intentionally dropped — feeding it to the codex agent
-    would make it slow, expensive and confused. We send a light conversational
-    instruction plus the last few user/assistant turns for context.
+    would make it slow, expensive and confused. Shared context (identity,
+    standing instructions, memory, prefetched public-fact search evidence,
+    society briefings, and the trailing reply-language directive) rides along
+    with the last few user/assistant turns.
     """
-    lines: list[str] = [_CLI_SYSTEM, ""]
-    prefs = render_cli_context(req.system)
-    # Last ~6 non-system, non-tool turns for context (older history is dropped to
-    # keep the codex turn small — every token is slow + billed on the CLI path).
-    convo = [
-        m
-        for m in req.messages
-        if getattr(m, "role", None) in ("user", "assistant")
-        and isinstance(getattr(m, "content", None), str)
-    ][-6:]
-    for m in convo:
-        speaker = "User" if m.role == "user" else "Assistant"
-        lines.append(f"{speaker}: {m.content}")
-    if prefs:
-        lines.extend(["", prefs])
-    # The reply-language directive rides LAST (highest recency) so the CLI model
-    # answers in the turn's resolved language instead of anchoring to the German
-    # persona — without this the directive is dropped (live bug 2026-06-21, the
-    # antigravity sibling: an English request was answered in German).
-    lang_directive = extract_reply_language_directive(req.system)
-    if lang_directive:
-        lines.extend(["", lang_directive])
-    lines.append("Assistant:")
-    return "\n".join(lines)
+    return render_cli_conversational_prompt(req, cli_system=_CLI_SYSTEM)
 
 
 class CodexBrain:
@@ -411,9 +436,25 @@ class CodexBrain:
 
     def _ensure_client(self, api_key: str) -> Any:
         if self._client is None:
+            ep = cfg.resolve_provider_endpoint("codex")
             from openai import AsyncOpenAI
 
-            self._client = AsyncOpenAI(api_key=api_key)
+            effective_key = ep.credential if ep.via_proxy and ep.credential else api_key
+            kwargs: dict[str, Any] = {
+                "api_key": effective_key,
+                "timeout": CLIENT_TIMEOUT,
+                "max_retries": 0,
+            }
+            if ep.base_url:
+                kwargs["base_url"] = ep.base_url
+            try:
+                self._client = AsyncOpenAI(**kwargs)
+            except TypeError:
+                # Minimal test/legacy AsyncOpenAI double accepting only api_key.
+                log.debug(
+                    "CodexBrain: AsyncOpenAI rejected optional kwargs; retrying with api_key only"
+                )
+                self._client = AsyncOpenAI(api_key=effective_key)
         return self._client
 
     # ---- CLI (ChatGPT-OAuth) path ------------------------------------
@@ -423,6 +464,16 @@ class CodexBrain:
         if self._structured_prompts:
             return render_structured_prompt(req)
         return _build_cli_prompt(req)
+
+    def _app_server_thread_kwargs(self) -> dict[str, Any]:
+        """Keyword arguments for ``client.text_thread_start`` matching this turn's shape."""
+        kwargs: dict[str, Any] = {}
+        if self._cli_model:
+            kwargs["model"] = self._cli_model
+        if self._structured_prompts:
+            kwargs["base_instructions"] = _STRUCTURED_APP_SERVER_BASE_INSTRUCTIONS
+            kwargs["developer_instructions"] = _STRUCTURED_APP_SERVER_DEVELOPER_INSTRUCTIONS
+        return kwargs
 
     async def _complete_via_app_server(self, req: BrainRequest) -> AsyncIterator[BrainDelta]:
         """Stream a ChatGPT-subscription turn over the stable App Server API."""
@@ -443,7 +494,7 @@ class CodexBrain:
             client = CodexAppServerClient(binary_path=binary_path, purpose="text")
         try:
             prompt = self._render_prompt(req)
-            started = await client.text_thread_start()
+            started = await client.text_thread_start(**self._app_server_thread_kwargs())
             thread_id = _app_server_id(started, "threadId")
             if not thread_id:
                 raise RuntimeError("Codex App Server returned no text thread id.")
@@ -679,33 +730,20 @@ class CodexBrain:
             with suppress(OSError):
                 shutil.rmtree(workdir, ignore_errors=True)
 
-        text_parts: list[str] = []
-        error_text: str | None = None
-        for raw in stdout_bytes.decode("utf-8", errors="replace").splitlines():
-            line = raw.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            t = obj.get("type")
-            if t == "item.completed":
-                item = obj.get("item", {}) or {}
-                if item.get("type") == "agent_message":
-                    txt = item.get("text", "")
-                    if txt:
-                        text_parts.append(txt)
-            elif t in ("error", "turn.failed"):
-                msg = obj.get("message") or obj.get("error")
-                if isinstance(msg, dict):
-                    msg = msg.get("message") or json.dumps(msg, ensure_ascii=False)
-                error_text = str(msg) if msg else "codex turn failed"
-
-        answer = "\n".join(text_parts).strip()
+        answer, error_text = _parse_cli_json_events(
+            stdout_bytes.decode("utf-8", errors="replace")
+        )
         elapsed = time.monotonic() - t0
+        if error_text:
+            log.warning(
+                "CodexBrain CLI: reported error after %.1fs rc=%s detail=%s",
+                elapsed,
+                proc.returncode,
+                error_text[:200],
+            )
+            raise RuntimeError(f"Codex (ChatGPT login) failed: {error_text[:300]}")
         if not answer:
-            detail = error_text or (
+            detail = (
                 stderr_bytes.decode("utf-8", errors="replace").strip()[:300] if stderr_bytes else ""
             )
             log.warning(
@@ -726,6 +764,11 @@ class CodexBrain:
         yield BrainDelta(content=answer)
         yield BrainDelta(finish_reason="stop")
 
+    async def _ensure_client_async(self, api_key: str) -> Any:
+        if self._client is not None:
+            return self._client
+        return await asyncio.to_thread(self._ensure_client, api_key)
+
     # ---- public API ---------------------------------------------------
 
     async def complete(self, req: BrainRequest) -> AsyncIterator[BrainDelta]:
@@ -734,7 +777,7 @@ class CodexBrain:
                 raise RuntimeError("Codex ChatGPT subscription mode cannot execute brain tools.")
             log.info(
                 "CodexBrain.complete: explicit ChatGPT-subscription path (model=%s)",
-                self._model,
+                self._cli_model or "default",
             )
             stream = (
                 self._complete_via_cli(req)
@@ -775,7 +818,7 @@ class CodexBrain:
             return
         if api_key:
             log.info("CodexBrain.complete: API-key path (model=%s)", self._model)
-            client = self._ensure_client(api_key)
+            client = await self._ensure_client_async(api_key)
             emitted = False
             try:
                 async for delta in stream_complete(client, self._model, req):

@@ -45,8 +45,7 @@ from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.protocols import BrainDelta, BrainRequest
 
 from .cli_prompt_context import (
-    extract_reply_language_directive,
-    render_cli_context,
+    render_cli_conversational_prompt,
     render_structured_prompt,
 )
 
@@ -165,26 +164,9 @@ def _build_argv(prefix: list[str], model: str | None, supported: frozenset[str])
 
 def _build_cli_prompt(req: BrainRequest) -> str:
     """Flatten the last few conversational turns into one prompt."""
-    lines: list[str] = [_CLI_SYSTEM, ""]
-    convo = [
-        m
-        for m in req.messages
-        if getattr(m, "role", None) in ("user", "assistant")
-        and isinstance(getattr(m, "content", None), str)
-    ][-_CONVO_TURNS:]
-    for m in convo:
-        speaker = "User" if m.role == "user" else "Assistant"
-        lines.append(f"{speaker}: {m.content}")
-    prefs = render_cli_context(req.system)
-    if prefs:
-        lines.extend(["", prefs])
-    # The reply-language directive rides last so the answer follows the turn's
-    # resolved language.
-    lang_directive = extract_reply_language_directive(req.system)
-    if lang_directive:
-        lines.extend(["", lang_directive])
-    lines.append("Assistant:")
-    return "\n".join(lines)
+    return render_cli_conversational_prompt(
+        req, cli_system=_CLI_SYSTEM, max_turns=_CONVO_TURNS
+    )
 
 
 def parse_events(stdout: str) -> tuple[str, str | None]:

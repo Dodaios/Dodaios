@@ -357,3 +357,97 @@ def test_team_proxy_fallback_uses_openai_subpath() -> None:
     assert gemini_mod._openai_compat_base_url("https://keys.example/p/gemini") == (
         "https://keys.example/p/gemini/openai/"
     )
+
+
+@pytest.mark.asyncio
+async def test_openai_compat_fallback_forwards_reasoning_effort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression guard for #6.13: _openai_compat_request must preserve
+    req.reasoning_effort so compat fallback carries caller effort hints."""
+    brain, harness = _install_sdk_free_client(
+        monkeypatch,
+        missing_module="google.genai",
+        responses=[lambda _kwargs: [_chunk(content="OK"), _chunk(finish_reason="stop")]],
+    )
+    request = BrainRequest(
+        messages=(BrainMessage(role="user", content="Classify."),),
+        reasoning_effort="none",
+    )
+
+    copied = gemini_mod._openai_compat_request(request)
+    assert copied.reasoning_effort == "none"
+
+    deltas = [delta async for delta in brain.complete(request)]
+    assert [delta.content for delta in deltas if delta.content] == ["OK"]
+    assert harness.calls[0].get("reasoning_effort") == "none"
+
+
+@pytest.mark.asyncio
+async def test_stale_cache_403_recovers_after_thinking_level_400_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression guard for #6.13: when attempt 1 fails with a thinking_level
+    400 and retries with thinking_budget=0 while cached_content is still on the
+    wire, a subsequent 403 CachedContent-not-found on attempt 2 must still
+    invalidate the cache and recover inline instead of skipping recovery."""
+    pytest.importorskip("google.genai")
+
+    gemini_mod._REJECTED_THINKING_LEVELS.clear()
+    gemini_mod._REJECTED_THINKING_BUDGETS.clear()
+    monkeypatch.setenv("JARVIS_GEMINI_CONTEXT_CACHE", "1")
+
+    class _ThinkingThenStaleCacheClient:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+            self.aio = SimpleNamespace(models=self)
+
+        async def generate_content_stream(
+            self, *, model: str, contents: list[Any], config: dict[str, Any]
+        ) -> Any:
+            del model, contents
+            self.calls.append(dict(config))
+            tc = config.get("thinking_config")
+            if tc is not None and getattr(tc, "thinking_level", None):
+                raise RuntimeError(
+                    "400 INVALID_ARGUMENT. thinking_level is not supported for this model."
+                )
+            if config.get("cached_content"):
+                raise RuntimeError(
+                    '403 Forbidden. {"error": {"code": 403, '
+                    '"message": "CachedContent not found (or permission denied)", '
+                    '"status": "PERMISSION_DENIED"}}'
+                )
+
+            async def _stream() -> Any:
+                yield SimpleNamespace(text="Recovered!", candidates=[], usage_metadata=None)
+
+            return _stream()
+
+    system_text = "X" * (4096 * 4 + 100)
+    brain = GeminiBrain(model="gemini-2.5-flash")
+    client = _ThinkingThenStaleCacheClient()
+    brain._client = client  # type: ignore[assignment]
+    brain._cached_content_name = "cachedContents/dead-after-thinking-retry"
+    brain._cache_signature = (str(hash(system_text)), "")
+    req = BrainRequest(
+        messages=(BrainMessage(role="user", content="ping"),),
+        tools=(),
+        system=system_text,
+        reasoning_effort="none",
+    )
+
+    try:
+        deltas = [d async for d in brain.complete(req)]
+    finally:
+        gemini_mod._REJECTED_THINKING_LEVELS.clear()
+        gemini_mod._REJECTED_THINKING_BUDGETS.clear()
+
+    assert [d.content for d in deltas if d.content] == ["Recovered!"]
+    assert len(client.calls) == 3
+    assert client.calls[0].get("cached_content") == "cachedContents/dead-after-thinking-retry"
+    assert client.calls[1].get("cached_content") == "cachedContents/dead-after-thinking-retry"
+    assert getattr(client.calls[1].get("thinking_config"), "thinking_budget", None) == 0
+    assert "cached_content" not in client.calls[2]
+    assert client.calls[2].get("system_instruction") == system_text
+    assert brain._cached_content_name is None
