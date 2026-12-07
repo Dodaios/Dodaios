@@ -185,6 +185,8 @@ class TurnHandle:
     on_conversation: Callable[[str], None] | None = None
     #: The phone reply style, carried as system context by the brain runner.
     channel_style: str = ""
+    #: Compaction floor (``after_seq``) for reloading events on continuation waves.
+    history_start: int | None = None
 
 
 async def _plain_images(handle: TurnHandle, brain: Any) -> tuple[Any, ...]:
@@ -466,6 +468,46 @@ def _cap(text: str, limit: int) -> str:
 # ---------------------------------------------------------------- turn
 
 
+def _api_system_prompt(
+    handle: TurnHandle,
+    *,
+    cwd: Path,
+    permission_mode: str,
+    provider: str,
+    effort: str,
+    plain: bool,
+) -> str:
+    """Build the API runner's system prompt, including coding-thread contracts."""
+    session = handle.session
+    system = handle.plain_system or system_prompt(
+        cwd=cwd, assistant_name=handle.assistant_name, plan=permission_mode == "plan"
+    )
+    if not plain:
+        from dodaios.agent_chat.surface_kits import kit_for
+
+        if kit_for(session.surface).turn_prompts:
+            from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
+            from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
+            from dodaios.briefs import standing
+
+            system += (
+                "\n\n"
+                + PROGRESS_GUIDE.strip()
+                + "\n\n"
+                + ASK_PROTOCOL.strip()
+                + "\n\n"
+                + VISUALS_GUIDE
+            )
+            if standing.opened_by_agent(handle) and not standing.has_rules(system):
+                system += "\n\n" + standing.WORK_ORDER_RULES
+    if handle.output_language:
+        system += reply_language_line(session.surface, handle.output_language)
+    note = effort_note(provider, effort)
+    if note:
+        system += "\n\n" + note.strip()
+    return system
+
+
 async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     """Run one turn. Emits events through ``handle.emit``; never raises to the
     caller except ``asyncio.CancelledError``."""
@@ -503,14 +545,14 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     permission_mode = normalize_permission("api", session.permission_mode)
     # Either says it: a turn told to carry no tools never gets the tool set.
     plain = handle.tools_disabled or bool(handle.plain_system)
-    system = handle.plain_system or system_prompt(
-        cwd=cwd, assistant_name=handle.assistant_name, plan=permission_mode == "plan"
+    system = _api_system_prompt(
+        handle,
+        cwd=cwd,
+        permission_mode=permission_mode,
+        provider=provider,
+        effort=effort,
+        plain=plain,
     )
-    if handle.output_language:
-        system += "\nRespond in this language: " + handle.output_language
-    note = effort_note(provider, effort)
-    if note:
-        system += "\n\n" + note.strip()
     # Plan mode hands the model only the reading tools: it cannot change a
     # thing, and it is told so in the system prompt.
     # A plain chat hands it none at all: the answer is the whole turn.

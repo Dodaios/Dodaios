@@ -16,11 +16,14 @@ from dodaios.agent_chat.permissions import (
     normalize_permission,
 )
 from dodaios.agent_chat.runner_cli.base import (
+    _REMOTE_PLANNING,
+    CLI_BINARIES,
     CliPlan,
     CliUnavailable,
     _argv_prompt,
     _cli_tool_summary,
     _identity_message,
+    _resolved_cwd,
 )
 from dodaios.agent_chat.subagent_events import (
     is_spawn_tool,
@@ -31,9 +34,12 @@ from dodaios.agent_chat.subagent_events import (
 
 
 def cursor_argv_prefix() -> list[str]:
-    from dodaios.workspace.cursor_cli import resolve_cursor_binary
+    if _REMOTE_PLANNING.get():
+        binary = _rc._which(*CLI_BINARIES["cursor-cli"])
+    else:
+        from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
-    binary = resolve_cursor_binary()
+        binary = resolve_cursor_binary()
     if not binary:
         raise CliUnavailable(
             "The Cursor CLI is not installed on this computer. It is now part of "
@@ -59,15 +65,25 @@ def plan_cursor(
     proposes. Ask and Plan are ``--mode`` flags and do not take ``--force``,
     because those stances are supposed to leave the tree alone.
     """
-    del cwd, effort  # cwd is the spawn cwd; Cursor has no effort flag.
+    del effort  # Cursor has no effort flag.
     mode = normalize_permission("cursor-cli", permission_mode)
     prompt = _identity_message("cursor-cli", prompt, identity, resume)
+    work = _resolved_cwd(cwd)
+    after_turn = None
+    mcp_mounted = False
+    if identity is not None and not _REMOTE_PLANNING.get():
+        mounted = dodaios_harness.install_cursor_jarvis_mcp(work, identity.session_id)
+        if mounted is not None:
+            _, after_turn = mounted
+            mcp_mounted = True
     argv = [
         *_rc.cursor_argv_prefix(),
         "-p",
         "--output-format",
         "stream-json",
     ]
+    if mcp_mounted:
+        argv.append("--approve-mcps")
     if model:
         argv += ["--model", model]
     if mode == "plan":
@@ -78,9 +94,11 @@ def plan_cursor(
         argv += ["--force"]
     if resume:
         argv += ["--resume", resume]
-    argv.append(_argv_prompt(argv, prompt))
+    argv += ["--", _argv_prompt(argv, prompt)]
     env = _rc._registry_env("cursor", _rc._account_env("cursor"))
-    return CliPlan(argv, env, None, "cursor", resume)
+    if identity is not None and not _REMOTE_PLANNING.get():
+        env = dodaios_harness.apply_env(env)
+    return CliPlan(argv, env, None, "cursor", resume, after_turn=after_turn)
 
 
 # ---------------------------------------------------------- cursor translation

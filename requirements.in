@@ -169,7 +169,7 @@ click>=8.1
 fastapi>=0.115
 uvicorn>=0.32
 websockets>=13
-filelock>=4.2.1
+filelock>=4.3.0
 jsonschema>=4.23
 packaging>=24.0
 
