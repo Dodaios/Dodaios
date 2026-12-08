@@ -389,15 +389,7 @@ class AppSetupMixin(_HostBase):
         # "Speak in this conversation". Reuses chat_store + session_store +
         # brain + speech_pipeline from app.state (graceful 503s when absent).
         app.include_router(chats_router)
-        # Agent chat — the typed front-page chat as an agent session on the
-        # agent-tier providers (dodaios/agent_chat). The service is built on
-        # first use by the routes (store = data/agent_chat.db) so nothing
-        # opens on the boot path (AP-26); stop() cancels running turns.
-        app.state.agent_chat = None
-        app.state.agent_chat_factory = self._build_agent_chat_service
-        app.include_router(attention_router)
-        app.include_router(status_light_router)
-        app.include_router(agent_chat_router)
+        self._configure_agent_chat(app, attention_router, status_light_router, agent_chat_router)
         # What a short phrase starts ("good morning"): the lead's rituals.
         app.include_router(ritual_router)
         from ..agent_server_routes import router as agent_server_router
@@ -755,3 +747,20 @@ class AppSetupMixin(_HostBase):
         if pending:
             logger.warning("{} registry bootstrap owner(s) still stopping", len(pending))
         return not pending
+
+    def _configure_agent_chat(
+        self, app: Any, attention_router: Any, status_light_router: Any, agent_chat_router: Any
+    ) -> None:
+        # Agent chat — the typed front-page chat as an agent session on the
+        # agent-tier providers (dodaios/agent_chat). The service is built on
+        # first use by the routes (store = data/agent_chat.db) so nothing
+        # opens on the boot path (AP-26); stop() cancels running turns.
+        app.state.agent_chat = None
+        app.state.agent_chat_factory = self._build_agent_chat_service
+        app.state.agent_chat_db = (
+            Path(getattr(getattr(self.cfg, "memory", None), "data_dir", None) or "data")
+            / "agent_chat.db"
+        )
+        app.include_router(attention_router)
+        app.include_router(status_light_router)
+        app.include_router(agent_chat_router)

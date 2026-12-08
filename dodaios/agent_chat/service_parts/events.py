@@ -261,6 +261,16 @@ class EventsMixin(_HostBase):
             # must already read the turn as over (``reports_running``).
             run = self._running.get(session_id)
             finished_id = str((event.get("payload") or {}).get("turn_id") or "")
+            if finished_id:
+                try:
+                    self.store.delete_remote_turn(session_id, finished_id)
+                except _s.sqlite3.Error as exc:
+                    _s.log.debug(
+                        "agent chat %s: remote turn cleanup failed for %s: %s",
+                        session_id,
+                        finished_id,
+                        exc,
+                    )
             if run is not None and run.turn_id == finished_id:
                 run.finished = True
         self._deliver_event(session_id, stored)
