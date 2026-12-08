@@ -434,7 +434,8 @@ export function ThreadView({ onScreen, column }: {
     onCloudRepo={(repo) => void chatStore.getState().setDraft({ cloudRepo: repo, cloudBranch: "" })}
     cloudBranch={cloudBranch}
     onCloudBranch={(branch) => void chatStore.getState().setDraft({ cloudBranch: branch })}
-    draft={isDraft} checkout={checkout} onCheckout={setCheckout} base={base} onBase={setBase} locked={running} />;
+    draft={isDraft} checkout={checkout} onCheckout={setCheckout} base={base} onBase={setBase} locked={running}
+    pendingMove={session?.pending_move ?? ""} />;
 
   return <div ref={viewRoot} className="relative flex h-full min-h-0 flex-col" data-testid="thread-view">
     {memberOf && <BackToTeam teamId={memberOf} projectId={project.id} />}
@@ -480,7 +481,8 @@ export function ThreadView({ onScreen, column }: {
           className="selection-text-only pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-[length:calc(100%-1.5rem)] to-transparent px-5 pb-4 pt-6">
           <div className="selection-text-only pointer-events-auto">
             {session && isCloud && activeProvider?.cloud && (
-              <ThreadCloudBar key={session.session_id} session={session} cloud={activeProvider.cloud} running={running} />
+              <ThreadCloudBar key={session.session_id} session={session} cloud={activeProvider.cloud} running={running}
+                onContinueHere={() => void chatStore.getState().setDraft({ computerId: "" })} />
             )}
             <ThreadComposer threadKey={threadKey} prepareDraft={prepareDraft} onSessionCreated={rememberCreated} autoFocusNonce={focusNonce} strip={strip} onScreen={onScreen}
               subagentModel={agent?.model ?? ""}

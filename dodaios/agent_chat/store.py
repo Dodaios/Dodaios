@@ -69,7 +69,9 @@ CREATE TABLE IF NOT EXISTS agent_chat_sessions (
     build_mode       TEXT NOT NULL DEFAULT '',
     cleared_seq      INTEGER NOT NULL DEFAULT 0,
     cloud_repo       TEXT NOT NULL DEFAULT '',
-    cloud_branch     TEXT NOT NULL DEFAULT ''
+    cloud_branch     TEXT NOT NULL DEFAULT '',
+    pending_move     TEXT NOT NULL DEFAULT '',
+    conversation_on  TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS agent_chat_events (
     session_id  TEXT NOT NULL,
@@ -284,6 +286,14 @@ class AgentChatSession:
     #: Remote branch name targeted when running in a provider's cloud;
     #: empty = infer from the repository's default / pushed branch.
     cloud_branch: str = ""
+    #: A move asked for while a turn ran, made as that turn ends
+    #: (``dodaios.agent_chat.thread_moves``): ``here`` for this computer, a
+    #: connected computer's id or a cloud target. Empty = none waits.
+    pending_move: str = ""
+    #: Where the CLI's conversation file (``vendor_session``) still is after the
+    #: thread moved between machines: ``here`` or a connected computer's id. The
+    #: next turn copies it to where it runs. Empty = it is already there.
+    conversation_on: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -424,6 +434,17 @@ class AgentChatStore:
         if "cloud_branch" not in have:
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_branch TEXT NOT NULL DEFAULT ''"
+            )
+        if "pending_move" not in have:
+            # No move waited for a turn before the column.
+            self._conn.execute(
+                "ALTER TABLE agent_chat_sessions ADD COLUMN pending_move TEXT NOT NULL DEFAULT ''"
+            )
+        if "conversation_on" not in have:
+            # Before the column a move always started a new conversation.
+            self._conn.execute(
+                "ALTER TABLE agent_chat_sessions ADD COLUMN conversation_on TEXT NOT NULL "
+                "DEFAULT ''"
             )
 
     def close(self) -> None:
@@ -754,6 +775,8 @@ class AgentChatStore:
             "computer_id",
             "cloud_repo",
             "cloud_branch",
+            "pending_move",
+            "conversation_on",
         }
         updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
         if not updates:
@@ -832,10 +855,15 @@ class AgentChatStore:
         return [self._row_to_session(row) for row in rows]
 
     def keep_vendor_session(self, session: AgentChatSession, vendor: str) -> None:
-        """Save a turn's resume id only while its provider still owns the chat."""
+        """Save a turn's resume id only while its provider still owns the chat.
+
+        The conversation the id names lives where the turn ran, which the
+        match on ``computer_id`` makes where the thread runs now: nothing is
+        left to carry there (``conversation_on``)."""
         with self._lock:
             self._conn.execute(
-                "UPDATE agent_chat_sessions SET vendor_session = ?, updated_ms = ? "
+                "UPDATE agent_chat_sessions SET vendor_session = ?, conversation_on = '', "
+                "updated_ms = ? "
                 "WHERE session_id = ? AND provider = ? AND runtime = ? "
                 "AND cwd = ? AND computer_id = ? AND cloud_repo = ? AND cloud_branch = ?",
                 (
@@ -1952,4 +1980,6 @@ class AgentChatStore:
             cleared_seq=i("cleared_seq"),
             cloud_repo=s("cloud_repo"),
             cloud_branch=s("cloud_branch"),
+            pending_move=s("pending_move"),
+            conversation_on=s("conversation_on"),
         )

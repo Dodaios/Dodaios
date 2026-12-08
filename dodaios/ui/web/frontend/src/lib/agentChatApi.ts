@@ -104,8 +104,8 @@ export interface AgentChatSession {
   /** Absent on a backend older than the surface split; the store keeps such rows. */
   surface?: AgentChatSurface;
   account_id?: string;
-  /** A coding thread's placement: the computer its turns run on; empty = this one. */
-  computer_id?: string; cloud_repo?: string; cloud_branch?: string;
+  /** A coding thread's placement: the computer its turns run on (empty = this one); `pending_move` = where it moves when the running turn ends ("here", a computer id or a cloud target; `thread_moves.py`). */
+  computer_id?: string; cloud_repo?: string; cloud_branch?: string; pending_move?: string;
   vendor_session: string | null;
   created_ms: number;
   updated_ms: number;
