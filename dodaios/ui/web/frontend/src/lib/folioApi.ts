@@ -14,6 +14,8 @@
 
 import { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile } from "./folioDiff";
 export { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile };
+import { normalizeWaitingGoals, type FolioWaitingGoal } from "./folioComposed";
+export { composedSentence, normalizeWaitingGoals, type FolioSentence, type FolioWaitingGoal } from "./folioComposed";
 
 /** 1: proposals wait for the person. 2: runs alone up to a pull request. 3: runs alone to main. */
 export type FolioMode = 1 | 2 | 3;
@@ -465,29 +467,6 @@ export interface Investigation {
   result: {before: number; after: number; improved: boolean; path: string; head: string} | null;
 }
 
-/** A goal sentence of the grammar: `<subject, metric, direction, target, window, guardrails>`. */
-export interface FolioSentence {
-  /** `project`, `cell`, `source` or `folder`. */
-  subject: string;
-  /** Which one: "" or a level for the project, `source/kind/level` for a cell, a source, a folder ending in /. */
-  of: string;
-  metric: string;
-  direction: "at_least" | "at_most";
-  target: number;
-  /** How many runs or proposals it counts. */
-  span: number;
-  /** Metrics, besides the ones its metric implies, that must not get worse. */
-  guardrails: string[];
-}
-
-/** A goal a model composed that waits for the person to set it (mode 1). */
-export interface FolioWaitingGoal {
-  id: string;
-  project: string;
-  sentence: FolioSentence;
-  at_ms: number;
-}
-
 export interface FolioOverview {
   investigations?: Investigation[];
   research_wait?: string;
@@ -854,33 +833,6 @@ function normalizeGoal(raw: Partial<FolioGoal>): FolioGoal {
   };
 }
 
-export function normalizeSentence(raw: unknown): FolioSentence {
-  const said = fields(raw);
-  return {
-    subject: text(said.subject),
-    of: text(said.of),
-    metric: text(said.metric),
-    direction: said.direction === "at_most" ? "at_most" : "at_least",
-    target: count(said.target),
-    span: count(said.span),
-    guardrails: texts(said.guardrails),
-  };
-}
-
-/** A composed goal's sentence, read back from the goal: its subject is `<subject>:<which one>`. */
-export function composedSentence(goal: FolioGoal): FolioSentence {
-  const at = goal.subject.indexOf(":");
-  return {
-    subject: at < 0 ? goal.subject : goal.subject.slice(0, at),
-    of: at < 0 ? "" : goal.subject.slice(at + 1),
-    metric: goal.metric,
-    direction: goal.direction,
-    target: goal.target,
-    span: goal.span,
-    guardrails: goal.guardrails.map((rail) => rail.metric),
-  };
-}
-
 const EVIDENCE_KINDS: readonly string[] = ["command", "route", "setting", "page", "doc", "file"];
 
 function normalizeCapability(raw: Partial<FolioCapability>): FolioCapability {
@@ -968,9 +920,7 @@ export function normalizeOverview(raw: unknown): FolioOverview {
     goals: list<Partial<FolioGoal>>(data.goals)
       .map(normalizeGoal)
       .filter((goal) => GOAL_KINDS.includes(goal.kind)),
-    waiting_goals: list<Partial<FolioWaitingGoal>>(data.waiting_goals)
-      .map((item) => ({ id: text(item.id), project: text(item.project), sentence: normalizeSentence(item.sentence), at_ms: count(item.at_ms) }))
-      .filter((item) => item.id && item.sentence.metric),
+    waiting_goals: normalizeWaitingGoals(data.waiting_goals),
   };
 }
 

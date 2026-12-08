@@ -93,6 +93,15 @@ def current() -> Folio | None:
     return _current
 
 
+def _waiting_goals(learned: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Composed goals that wait for the person's seal (mode 1), each with its project."""
+    return [
+        {**item, "project": key}
+        for key, known in learned.items()
+        for item in known["waiting_goals"]
+    ]
+
+
 class Folio:
     def __init__(
         self,
@@ -981,12 +990,7 @@ class Folio:
             "lessons": store.lessons(limit=40),
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
-            # Composed goals that wait for the person's seal (mode 1), with their project.
-            "waiting_goals": [
-                {**item, "project": key}
-                for key, known in learned.items()
-                for item in known["waiting_goals"]
-            ],
+            "waiting_goals": _waiting_goals(learned),
             "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],
         }
 

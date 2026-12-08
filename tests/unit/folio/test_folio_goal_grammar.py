@@ -8,7 +8,10 @@ with lives in ``dodaios/folio/metrics.py``, kernel code no learner can change.
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -148,11 +151,19 @@ def test_the_registry_is_kernel_code_no_learner_can_change() -> None:
     assert not surfaces.is_kernel_path("dodaios/folio/goals.py")
 
 
+_CATALOGS = Path(goals.__file__).parents[1] / "ui/web/frontend/src/i18n/locales/folio"
+
+
+def _folio_words(lang: str) -> dict[str, Any]:
+    """The ``folio`` section of one locale catalog: data the page reads, not source text."""
+    data: dict[str, Any] = json.loads((_CATALOGS / f"{lang}.json").read_text(encoding="utf-8"))
+    return data["folio"]
+
+
 def test_the_page_has_words_for_every_metric_and_every_refusal() -> None:
     """A metric added to the registry, or a reason a composed goal is refused, without its
     words in every language fails here, not in front of a person. The page says a median as
     a median by its name, so every median is named ``median_*``."""
-    catalogs = Path(goals.__file__).parents[1] / "ui/web/frontend/src/i18n/locales/folio"
     codes = {
         "full",
         "subject_unknown",
@@ -168,19 +179,29 @@ def test_the_page_has_words_for_every_metric_and_every_refusal() -> None:
         "not_waiting",
     }
     for lang in ("en", "de", "es", "pt", "zh"):
-        folio = json.loads((catalogs / f"{lang}.json").read_text(encoding="utf-8"))["folio"]
+        folio = _folio_words(lang)
         assert set(folio["metric"]) == set(metrics.REGISTRY), lang
         assert set(folio["goals"]["refused"]) == codes, lang
     for name, metric in metrics.REGISTRY.items():
         assert (metric.shape == "median") == name.startswith("median_"), name
 
 
-def test_the_metric_counting_reads_no_other_folio_module() -> None:
-    """Nothing outside the kernel file can move how a metric is counted."""
-    text = (Path(goals.__file__).parent / "metrics.py").read_text(encoding="utf-8")
-    imports = [line for line in text.splitlines() if line.startswith(("from .", "import ."))]
-    assert imports == []
-    assert "from .store import Proposal, Run" in text  # for the types only
+def test_the_metric_counting_reads_no_other_folio_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing outside the kernel file can move how a metric is counted: loaded on its own,
+    outside its package, so a relative import would fail, the registry still counts."""
+    spec = importlib.util.spec_from_file_location("isolated_folio_metrics", metrics.__file__)
+    assert spec is not None and spec.loader is not None
+    alone = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, alone)
+    spec.loader.exec_module(alone)
+    borrowed = [
+        name
+        for name, value in vars(alone).items()
+        if isinstance(value, types.ModuleType) and value.__name__.startswith("dodaios")
+    ]
+    assert borrowed == []
+    assert set(alone.REGISTRY) == set(metrics.REGISTRY)
+    assert alone.read("clean_runs", []) == metrics.read("clean_runs", [])
 
 
 # ------------------------------------------------------------------ the grammar

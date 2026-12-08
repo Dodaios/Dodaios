@@ -711,24 +711,8 @@ def _reached(metric: str, value: float, target: int) -> bool:
     return value >= target if metrics.at_least(metric) else value <= target
 
 
-def refusal(
-    said: Sentence,
-    runs: list[Run],
-    proposals: list[Proposal],
-    *,
-    taken: Sequence[Sentence],
-    ended: Sequence[Goal],
-    room: int,
-    now: int,
-) -> dict[str, Any] | None:
-    """Why a composed sentence may not become a goal; ``None`` when it may.
-
-    ``taken``: the sentences of the open goals and of those that wait for the seal.
-    ``ended``: the goals that ended. ``room``: how many more goals may be open. The reason
-    is ``{"code", ...}`` with the numbers behind it.
-    """
-    if room <= 0:
-        return {"code": "full", "open": MAX_OPEN}
+def _malformed(said: Sentence, runs: list[Run], proposals: list[Proposal]) -> dict[str, Any] | None:
+    """Why a sentence is no sentence this project's grammar can count; ``None`` when it is."""
     if said.subject not in SUBJECTS or said.of not in known(said.subject, runs, proposals):
         return {"code": "subject_unknown", "subject": said.subject, "of": said.of}
     metric = metrics.get(said.metric)
@@ -744,6 +728,12 @@ def refusal(
             return {"code": "guardrail_unregistered", "guardrail": rail}
     if not SPAN_MIN <= said.span <= SPAN_MAX:
         return {"code": "window", "span": said.span, "min": SPAN_MIN, "max": SPAN_MAX}
+    return None
+
+
+def _unworthy(said: Sentence, runs: list[Run], proposals: list[Proposal]) -> dict[str, Any] | None:
+    """The minimal criterion: a goal is not already met and not out of reach of its baseline,
+    the last window before now. ``None`` when the sentence meets it."""
     looked = _items(said, runs, proposals)[: said.span]
     if len(looked) < said.span:
         return {"code": "too_few", "counted": len(looked), "needed": said.span}
@@ -751,15 +741,48 @@ def refusal(
     if _reached(said.metric, baseline["value"], said.target):
         return {"code": "already_met", "baseline": baseline, "target": said.target}
     band = _band(said.metric, baseline["value"], said.span)
-    beyond = metric.shape == "count" and not 0 <= said.target <= said.span
+    beyond = _shape(said.metric) == "count" and not 0 <= said.target <= said.span
     if beyond or abs(said.target - baseline["value"]) > band:
         return {"code": "out_of_reach", "baseline": baseline, "target": said.target, "band": band}
+    return None
+
+
+def _duplicate(
+    said: Sentence, taken: Sequence[Sentence], ended: Sequence[Goal], now: int
+) -> dict[str, Any] | None:
+    """A goal on the same subject and metric is open, waits, or ended within DUPLICATE_MS."""
     if any(other.key() == said.key() for other in taken):
         return {"code": "duplicate", "of": "open"}
     for goal in ended:
         if sentence_of(goal).key() == said.key() and now - goal.settled_ms < DUPLICATE_MS:
             return {"code": "duplicate", "of": goal.id}
     return None
+
+
+def refusal(
+    said: Sentence,
+    runs: list[Run],
+    proposals: list[Proposal],
+    *,
+    taken: Sequence[Sentence],
+    ended: Sequence[Goal],
+    room: int,
+    now: int,
+) -> dict[str, Any] | None:
+    """Why a composed sentence may not become a goal; ``None`` when it may.
+
+    ``taken``: the sentences of the open goals and of those that wait for the seal.
+    ``ended``: the goals that ended. ``room``: how many more goals may be open. The reason
+    is ``{"code", ...}`` with the numbers behind it: first a free place, then the grammar
+    (:func:`_malformed`), the minimal criterion (:func:`_unworthy`) and duplicates.
+    """
+    if room <= 0:
+        return {"code": "full", "open": MAX_OPEN}
+    return (
+        _malformed(said, runs, proposals)
+        or _unworthy(said, runs, proposals)
+        or _duplicate(said, taken, ended, now)
+    )
 
 
 def _open_composed(
