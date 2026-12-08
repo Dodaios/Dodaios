@@ -12589,10 +12589,6 @@
       "paper": {
         "name": "Paper",
         "description": "Warm cream paper with brown ink and no animation."
-      },
-      "winter": {
-        "name": "Winter",
-        "description": "Frosted arctic blue and crisp snow with gentle flakes falling."
       }
     }
   },
