@@ -198,6 +198,9 @@ class LiveTools:
         self.ledger = ledger
         self.session_id = session_id
         self.language = language
+        # Full caller language (including languages outside the 4 system-phrase
+        # catalogs) used for host-owned hang-up confirmation prompts.
+        self.spoken_language = language
         self.backend_model = backend_model
         # Recent user caption segments, newest last (see ``user_text``).
         self._recent_user: list[str] = []
@@ -232,6 +235,11 @@ class LiveTools:
         self._defer_catalog = False
         self.end_requested = False
         self.accepting = True
+
+    @property
+    def hangup_pending(self) -> bool:
+        """Whether a host hang-up confirmation question is awaiting a separate yes."""
+        return self._hangup_confirmation.is_pending
 
     @property
     def revision(self) -> int:
@@ -688,7 +696,7 @@ class LiveTools:
     async def _execute_recorded(
         self, call_id: str, name: str, args: dict, revision: int, replay_result: dict | None,
     ) -> dict:
-        if (self._hangup_confirmation.pending_turn is not None
+        if (self._hangup_confirmation.is_pending
                 and confirms_hangup(self.user_text) and name != "end_call"):
             return {
                 "success": False, "executed": False,
@@ -793,36 +801,7 @@ class LiveTools:
                 return {"success": False, "error": "Tool arguments must be an object."}
             name, args = str(args["name"]), inner
         if name == "end_call":
-            decision = self._hangup_confirmation.observe(self.user_text, revision)
-            if decision in {"request", "waiting"}:
-                question = hangup_confirmation_question(self.language)
-                if decision == "request" and callable(self.ask_hangup):
-                    await self.ask_hangup(question)
-                    self._hangup_confirmation.arm(revision)
-                return {
-                    "success": False, "executed": False,
-                    "confirmation_required": True,
-                    "question": question,
-                    "next_step": "Dodaios asks this question. Wait for a separate explicit yes "
-                    "and then call end_call again. Never confirm another action with this yes.",
-                }
-            if decision != "confirmed":
-                # Live 2026-10-01: after "Ja" to a pending approval the model
-                # called end_call instead of confirm_action and the call dropped.
-                refusal: dict = {
-                    "success": False,
-                    "executed": False,
-                    "error": "The user did not ask to hang up. Stay on the call.",
-                }
-                if self._pending:
-                    refusal["approval_ids"] = list(self._pending)
-                    refusal["next_step"] = (
-                        "If the user approved, call confirm_action with the approval_id."
-                    )
-                log.info("Live end_call refused: the user's turn holds no hang-up request")
-                return refusal
-            self.end_requested = True
-            return {"success": True, "status": "closing_voice"}
+            return await self._execute_end_call(revision)
         if name == "discover_tools":
             # One ranked search for every provider. The native path's old rule
             # (every query word in one tool) found nothing for "die Jarvis
@@ -1004,6 +983,58 @@ class LiveTools:
             self._remembered_segments.add(segment_id)
         return result
 
+    async def _execute_end_call(self, revision: int) -> dict:
+        turn_key = self._caption_segment_id or revision
+        decision = self._hangup_confirmation.observe(self.user_text, turn_key)
+        if decision in {"request", "waiting"}:
+            question = hangup_confirmation_question(self.spoken_language or self.language)
+            if decision == "request" and callable(self.ask_hangup):
+                await self.ask_hangup(question)
+                self._hangup_confirmation.arm(turn_key)
+            return {
+                "success": False, "executed": False,
+                "confirmation_required": True,
+                "question": question,
+                "next_step": "Dodaios asks this question. Wait for a separate explicit yes "
+                "and then call end_call again. Never confirm another action with this yes.",
+            }
+        if decision != "confirmed":
+            # Live 2026-10-01: after "Ja" to a pending approval the model
+            # called end_call instead of confirm_action and the call dropped.
+            refusal: dict = {
+                "success": False,
+                "executed": False,
+                "error": "The user did not ask to hang up. Stay on the call.",
+            }
+            if self._pending:
+                refusal["approval_ids"] = list(self._pending)
+                refusal["next_step"] = (
+                    "If the user approved, call confirm_action with the approval_id."
+                )
+            log.info("Live end_call refused: the user's turn holds no hang-up request")
+            return refusal
+        self.end_requested = True
+        return {"success": True, "status": "closing_voice"}
+
+    def observe_hangup_turn(self, text: str, turn: object) -> str:
+        """Evaluate one finalized user utterance against host-owned hang-up confirmation."""
+        return self._hangup_confirmation.observe(text, turn)
+
+    def arm_hangup(self, turn: object) -> None:
+        self._hangup_confirmation.arm(turn)
+
+    def reset_hangup(self) -> None:
+        self._hangup_confirmation.reset()
+
+    def _record_user_text(self, text: str) -> None:
+        last = self._recent_user[-1] if self._recent_user else None
+        if last is not None and (text.startswith(last) or last.startswith(text)):
+            self._recent_user[-1] = text  # the same segment, transcribed further
+        elif text.strip():
+            self._recent_user = [*self._recent_user[-(_RECENT_SEGMENTS - 1) :], text]
+        elif last is None:
+            self._recent_user = [text]
+
     @property
     def user_text(self) -> str:
         """The user's latest caption segment: what answers a question just asked."""
@@ -1013,20 +1044,25 @@ class LiveTools:
     def user_text(self, text: str) -> None:
         self._caption_segment_id = ""
         text = text or ""
-        if (self._hangup_confirmation.pending_turn is not None
+        if (self._hangup_confirmation.is_pending
                 and text.strip() and not confirms_hangup(text)
                 and not user_asked_to_hang_up(text)):
             self._hangup_confirmation.reset()
-        last = self._recent_user[-1] if self._recent_user else None
-        if last is not None and (text.startswith(last) or last.startswith(text)):
-            self._recent_user[-1] = text  # the same segment, transcribed further
-        elif text.strip():
-            self._recent_user = [*self._recent_user[-(_RECENT_SEGMENTS - 1) :], text]
-        elif last is None:
-            self._recent_user = [text]
+        self._record_user_text(text)
 
-    def note_user_caption(self, text: str, segment_id: str) -> None:
-        self.user_text = text
+    def note_user_caption(self, text: str, segment_id: str, *, is_final: bool = False) -> None:
+        """Record a streaming or finalized caption without breaking pending hang-up mid-delta."""
+        text = text or ""
+        if (
+            is_final
+            and self._hangup_confirmation.is_pending
+            and segment_id != self._hangup_confirmation.pending_turn
+            and text.strip()
+            and not confirms_hangup(text)
+            and not user_asked_to_hang_up(text)
+        ):
+            self._hangup_confirmation.reset()
+        self._record_user_text(text)
         self._caption_segment_id = segment_id
 
     def remembered(self, segment_id: str) -> bool:

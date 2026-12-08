@@ -9,11 +9,11 @@ import pytest
 
 from dodaios.core.live_config import LiveConfig
 from dodaios.core.protocols import SupervisorToolDescriptor, ToolResult
+from dodaios.live.config import build_session_config
 from dodaios.live.coordination import NAMED_TOOLS
 from dodaios.live.session import LiveVoiceSession
 from dodaios.live.state import LiveLedger, TranscriptFragment
 from dodaios.live.tools import LiveTools
-from dodaios.live.config import build_session_config
 
 
 class Gateway:
@@ -1313,3 +1313,296 @@ async def test_a_tool_sees_the_order_not_only_the_answer_to_a_question(ledger):
     assert (await runtime.execute("w", "call_tool", request, 0))["success"]
     utterance = gateway.calls[-1][2].user_utterance
     assert utterance == "Write a file that says hello please Yes, go"
+
+
+@pytest.mark.asyncio
+async def test_live_session_reported_exchange_and_confirmed_teardown_keeps_bg_work(ledger):
+    """OpenAI Live API: host owns hang-up confirmation and full audio teardown."""
+    frames: list[dict] = []
+    wire_sent: list[dict] = []
+    closed: list[bool] = []
+    bg_started, bg_release = asyncio.Event(), asyncio.Event()
+
+    class SlowBgGateway(Gateway):
+        async def execute(self, name, args, request):
+            bg_started.set()
+            await bg_release.wait()
+            assert not request.cancel_token.is_cancelled()
+            return ToolResult(True, {"done": True})
+
+    class Connection:
+        answer_sdp = ""
+        session_id = "wire-hangup"
+
+        async def send(self, event):
+            wire_sent.append(event)
+
+        async def close(self):
+            closed.append(True)
+
+    async def send_json(msg):
+        frames.append(msg)
+
+    async def send_binary(_data):
+        return None
+
+    cfg = SimpleNamespace(brain=SimpleNamespace(reply_language="de"))
+    provider = SimpleNamespace(name="openai-live", requires_close_ack=False)
+    session = LiveVoiceSession(
+        session_id="live-hangup",
+        send_binary=send_binary,
+        send_json=send_json,
+        providers=[provider],
+        config=cfg,
+    )
+    session._ledger = ledger
+    session._connection = Connection()
+    session._tools = LiveTools(
+        SlowBgGateway(), ledger, "live-hangup", language="de", backend_model="chosen"
+    )
+    session._tools.ask_hangup = session._ask_voice_hangup
+
+    # Start background work before hang-up; it must continue after disconnect.
+    bg_job = asyncio.create_task(
+        session._tools.execute(
+            "bg-1",
+            "call_tool",
+            {"name": "write-file", "arguments_json": '{"text":"keep"}'},
+            0,
+        )
+    )
+    session._background_work.add(bg_job)
+    await bg_started.wait()
+
+    # Turn 1: reported code-switched hang-up; model only says "Mach ich", never calls end_call.
+    await session._event({
+        "type": "session.input_transcript.delta",
+        "event_id": "u1",
+        "delta": "Okay, ciao, hang off",
+        "start_ms": 0,
+        "end_ms": 500,
+    })
+    await session._event({
+        "type": "response.event",
+        "delegation_id": "d1",
+        "event": {"type": "response.created", "response": {"id": "r1"}},
+    })
+    assert [f["text"] for f in frames if f.get("type") == "error_spoken"] == [
+        "Möchtest du wirklich auflegen?",  # i18n-allow
+    ]
+    assert not session._ended
+
+    # Turn 2: greeting "Hallo" cancels pending hang-up; even end_call must not drop the call.
+    await session._event({
+        "type": "session.input_transcript.delta",
+        "event_id": "u2",
+        "delta": "Hallo",  # i18n-allow
+        "start_ms": 3000,
+        "end_ms": 3400,
+    })
+    await session._event({
+        "type": "response.event",
+        "delegation_id": "d2",
+        "event": {"type": "response.created", "response": {"id": "r2"}},
+    })
+    refused = await session._tools.execute("e-hallo", "end_call", {}, session._tools.revision)
+    assert not refused["success"]
+    assert not session._ended
+
+    # Turn 3 + Turn 4: new hang-up request -> question -> separate explicit "Ja" -> disconnect!
+    await session._event({
+        "type": "session.input_transcript.delta",
+        "event_id": "u3",
+        "delta": "Okay, ciao, hang off",
+        "start_ms": 6000,
+        "end_ms": 6500,
+    })
+    await session._event({
+        "type": "response.event",
+        "delegation_id": "d3",
+        "event": {"type": "response.created", "response": {"id": "r3"}},
+    })
+    assert len([f for f in frames if f.get("type") == "error_spoken"]) == 2
+    assert not session._ended
+
+    await session._event({
+        "type": "session.input_transcript.delta",
+        "event_id": "u4",
+        "delta": "Ja",  # i18n-allow
+        "start_ms": 9000,
+        "end_ms": 9300,
+    })
+    await session._event({
+        "type": "response.event",
+        "delegation_id": "d4",
+        "event": {"type": "response.created", "response": {"id": "r4"}},
+    })
+    await asyncio.sleep(0)
+    assert session._ended
+    assert session.hangup_reason == "voice_pattern"
+    assert closed == [True]
+    assert {"type": "session.close"} in wire_sent
+    assert any(f.get("type") == "hangup" for f in frames)
+    assert any(f.get("type") == "audio_closed" for f in frames)
+
+    # Background agent/tool must continue undisturbed.
+    bg_release.set()
+    assert (await bg_job)["success"] is True
+
+
+@pytest.mark.asyncio
+async def test_subscription_live_reported_exchange_and_confirmed_teardown(monkeypatch):
+    """ChatGPT Live subscription: host owns hang-up even when speaker never delegates."""
+    import dodaios.live.subscription as sub_mod
+    from tests.fakes.fake_subscription_session import (
+        ScriptedSubscriptionReasoning,
+        SubscriptionConnection,
+        SubscriptionGateway,
+        subscription_provider,
+    )
+
+    monkeypatch.setattr(
+        sub_mod, "SubscriptionReasoning", lambda **kwargs: ScriptedSubscriptionReasoning([])
+    )
+    cfg = SimpleNamespace(
+        live=LiveConfig(
+            configured=True,
+            auth_mode="chatgpt_subscription",
+            backend_model="retained-api-model",
+            voice="gleam",
+            subscription_backend_model="subscription-model",
+            subscription_voice="cove",
+        ),
+        brain=SimpleNamespace(reply_language="auto"),
+    )
+    frames: list[dict] = []
+
+    async def send(value):
+        if isinstance(value, dict):
+            frames.append(value)
+
+    session = sub_mod.SubscriptionLiveVoiceSession(
+        session_id="sub-hangup",
+        providers=[subscription_provider()],
+        config=cfg,
+        send_binary=send,
+        send_json=send,
+    )
+    ledger = LiveLedger(":memory:")
+    session._ledger = ledger
+    session._connection = SubscriptionConnection()
+    session._tools = LiveTools(
+        SubscriptionGateway(),
+        ledger,
+        "sub-hangup",
+        language="de",
+        backend_model="subscription-model",
+    )
+    session._tools.ask_hangup = session._ask_voice_hangup
+
+    async def user_final(seg: str, text: str, ms: int) -> None:
+        await session._event({
+            "type": "session.input_transcript.done",
+            "segment_id": seg,
+            "transcript": text,
+            "snapshot": True,
+            "is_final": True,
+            "start_ms": ms,
+            "end_ms": ms + 200,
+        })
+
+    # Establish German in auto mode; code-switched "ciao" must not flip it to Italian.
+    await user_final("s0", "Kannst du mir kurz beim Projekt helfen?", 0)  # i18n-allow
+
+    # Reported exchange: "Okay, ciao, hang off" without any delegation -> asks confirmation.
+    await user_final("s1", "Okay, ciao, hang off", 1000)
+    assert [f["text"] for f in frames if f.get("type") == "error_spoken"] == [
+        "Möchtest du wirklich auflegen?",  # i18n-allow
+    ]
+    assert not session._ended
+
+    # Later "Hallo" resets pending hang-up and keeps call connected.
+    await user_final("s2", "Hallo", 3000)  # i18n-allow
+    assert not session._ended
+
+    # Second request + explicit "Ja" without delegation -> disconnects & releases audio!
+    await user_final("s3", "Okay, ciao, hang off", 6000)
+    assert len([f for f in frames if f.get("type") == "error_spoken"]) == 2
+    assert not session._ended
+    await user_final("s4", "Ja", 9000)  # i18n-allow
+    await asyncio.sleep(0)
+    assert session._ended
+    assert session.hangup_reason == "voice_pattern"
+    assert session._connection.closed
+    assert any(f.get("type") == "hangup" for f in frames)
+    assert any(f.get("type") == "audio_closed" for f in frames)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("auto_responses", [True, False], ids=["gemini-like", "local-like"])
+async def test_native_live_reported_exchange_and_confirmed_teardown(tmp_path, auto_responses):
+    """NativeLiveVoiceSession (Gemini Live API / Vertex / Grok / Local): host owns hang-up."""
+    from dodaios.live.native import NativeLiveVoiceSession
+    from dodaios.realtime.protocol import RealtimeEvent
+    from tests.fakes.fake_native_voice import (
+        FakeNativeConnection,
+        FakeToolGateway,
+        gemini_like_provider,
+        local_voice_like_provider,
+    )
+
+    provider = gemini_like_provider() if auto_responses else local_voice_like_provider()
+    frames: list[dict] = []
+
+    async def send_json(frame):
+        frames.append(frame)
+
+    async def send_binary(_data):
+        return None
+
+    cfg = SimpleNamespace(brain=SimpleNamespace(reply_language="de"))
+    session = NativeLiveVoiceSession(
+        session_id="native-hangup",
+        send_json=send_json,
+        send_binary=send_binary,
+        providers=[provider],
+        config=cfg,
+    )
+    events = [
+        RealtimeEvent(type="input_transcript", text="Okay, ciao, hang off", is_final=True),
+        RealtimeEvent(type="output_transcript_delta", text="Mach ich"),  # i18n-allow
+        RealtimeEvent(type="turn_complete"),
+        RealtimeEvent(type="input_transcript", text="Hallo", is_final=True),  # i18n-allow
+        RealtimeEvent(type="tool_call", call_id="c-hallo", tool_name="end_call", tool_args={}),
+        RealtimeEvent(type="turn_complete"),
+        RealtimeEvent(type="input_transcript", text="Okay, ciao, hang off", is_final=True),
+        RealtimeEvent(type="turn_complete"),
+        RealtimeEvent(type="input_transcript", text="Ja", is_final=True),  # i18n-allow
+    ]
+    conn = FakeNativeConnection(
+        creates_responses_automatically=auto_responses, model="m"
+    )
+    for event in events:
+        conn.push(event)
+    ledger = LiveLedger(tmp_path / f"native-{auto_responses}.sqlite3")
+    session._connection = conn
+    session._ledger = ledger
+    session._tools = LiveTools(
+        FakeToolGateway(), ledger, "native-hangup", language="de", backend_model=""
+    )
+    session._tools.ask_hangup = session._ask_voice_hangup
+
+    session._pump_task = asyncio.create_task(session._pump())
+    await asyncio.wait_for(session.wait_finished(), 5)
+    if not session._pump_task.done():
+        await asyncio.wait_for(session._pump_task, 2)
+
+    assert [f["text"] for f in frames if f.get("type") == "error_spoken"] == [
+        "Möchtest du wirklich auflegen?",  # i18n-allow
+        "Möchtest du wirklich auflegen?",  # i18n-allow
+    ]
+    assert session._ended
+    assert session.hangup_reason == "voice_pattern"
+    assert conn.closed
+    assert any(f.get("type") == "hangup" for f in frames)
+    assert any(f.get("type") == "audio_closed" for f in frames)
