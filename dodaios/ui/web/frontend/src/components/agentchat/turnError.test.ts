@@ -169,7 +169,7 @@ describe("turnErrorView for runtime failures", () => {
   it("maps missing working folders and legacy WinError 267 to a clear non-retryable reason", () => {
     for (const raw of [
       "This thread's working folder no longer exists. Pick an existing folder or start a new thread.",
-      "Could not start codex-cli: [WinError 267] Der Verzeichnisname ist ungültig",
+      "Could not start codex-cli: [WinError 267] Der Verzeichnisname ist ungültig", // i18n-allow: a German Windows reports WinError 267 in its own language.
     ]) {
       const view = turnErrorView(raw, null, t)!;
       expect(view.reason).toBe("T:thread_turn.errors.missing_workdir");
