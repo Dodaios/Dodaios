@@ -710,5 +710,73 @@
       "refused": "Aún no fusionado. El motivo está escrito en el diario de esta ejecución.",
       "waits_for_checks": "Aprobado. Se fusiona en cuanto pasen sus comprobaciones."
     }
+  },
+  "proactive": {
+    "open_day_planner": {
+      "title": "Tu calendario está despejado hoy",
+      "body": "Hoy tienes {busy_minutes} min ocupados con un bloque libre de {free_hours} h, además de {unread_count} mensaje(s) sin leer y {open_items_count} tema(s) abierto(s). ¿Quieres que busque planes en tu correo o prepare un horario de concentración?"
+    },
+    "imminent_meeting_prep_gap": {
+      "title": "Preparación antes de {title}",
+      "body": "{title} empieza en {minutes_until} min y hay {unread_count} mensaje(s) sin leer de asistentes y {open_items_count} elemento(s) abierto(s) relacionado(s). ¿Quieres un resumen rápido?"
+    },
+    "commitment_calendar_missing": {
+      "title": "Falta en el calendario: {title}",
+      "body": "{title} está previsto para {when}, pero todavía no aparece en tu calendario. ¿Quieres que prepare un borrador del evento?"
+    },
+    "commitment_calendar_clash": {
+      "title": "Conflicto de calendario con {title}",
+      "body": "{title} ({when}) coincide con {clash_title} en tu calendario. ¿Quieres que revise los detalles o te ayude a resolver el cruce?"
+    },
+    "unanswered_thread": {
+      "title": "Pendiente de tu respuesta: {sender}",
+      "body": "{sender} hizo una pregunta directa en «{subject}» hace {age_hours} h y aún no ha recibido respuesta. ¿Quieres un borrador breve?"
+    },
+    "stalled_goal": {
+      "title": "Objetivo en riesgo antes de la fecha límite: {title}",
+      "body": "{title} vence en {days_left} día(s) sin avances recientes (carga del calendario {load_pct}%). ¿Quieres reservar tiempo de concentración o dividirlo en un primer paso?"
+    },
+    "schedule_clash": {
+      "title": "Solapamiento: {first_title} y {second_title}",
+      "body": "{first_title} y {second_title} se solapan durante {overlap_minutes} min. ¿Busco huecos alternativos o redacto una nota para reprogramar?"
+    },
+    "schedule_overload": {
+      "title": "Agenda muy cargada el {day}",
+      "body": "Tienes {total_hours} h de reuniones el {day} con un tramo seguido de {contiguous_hours} h. ¿Quieres que añada un bloque de margen o revise qué podría moverse?"
+    },
+    "dev_ci_blocker": {
+      "title": "Flujo bloqueado: {title}",
+      "body": "{title} tiene comprobaciones fallidas o conflictos que bloquean el avance. ¿Quieres que diagnostique el fallo o prepare un plan de corrección?"
+    },
+    "dev_review_waiting": {
+      "title": "Revisión pendiente: {title}",
+      "body": "{title} lleva {wait_hours} h esperando revisión. ¿Quieres un resumen rápido de los cambios y comentarios abiertos?"
+    },
+    "option": {
+      "find_plans_in_emails": "Buscar planes en el correo",
+      "build_day_plan": "Crear un plan del día",
+      "block_focus_time": "Bloquear tiempo de concentración",
+      "build_prep_brief": "Preparar resumen previo",
+      "summarize_attendee_context": "Resumir contexto de asistentes",
+      "draft_talking_points": "Redactar puntos clave",
+      "resolve_calendar_clash": "Resolver conflicto de horario",
+      "draft_calendar_event": "Preparar evento en calendario",
+      "inspect_source_email": "Revisar mensaje original",
+      "draft_concise_reply": "Redactar respuesta breve",
+      "summarize_thread_questions": "Resumir preguntas pendientes",
+      "remind_tomorrow_morning": "Recordar mañana por la mañana",
+      "reserve_focus_slot": "Reservar bloque de concentración",
+      "break_into_first_step": "Dividir en un primer paso",
+      "draft_blocker_nudge": "Redactar recordatorio breve",
+      "find_alternative_slots": "Buscar huecos alternativos",
+      "draft_reschedule_note": "Redactar nota para reprogramar",
+      "add_buffer_block": "Añadir bloque de margen",
+      "diagnose_ci_failure": "Diagnosticar fallo de CI",
+      "summarize_pr_review": "Resumir revisión del PR",
+      "draft_fix_plan": "Preparar plan de corrección"
+    },
+    "digest": {
+      "header": "Notas silenciosas desde el último resumen"
+    }
   }
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fastapi import (
@@ -17,8 +18,10 @@ from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
     LeadBriefBody,
     LeadCheckinBody,
+    LeadInsightFeedbackBody,
     LeadLifeAdminBody,
     LeadProactiveBody,
+    LeadProactiveScanBody,
     LeadStandingBody,
     LeadStandingPatchBody,
     LeadTriggerEventBody,
@@ -184,6 +187,129 @@ async def post_lead_checkin(body: LeadCheckinBody) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+def _insight_emitter(request: Request) -> Callable[[dict[str, Any]], Awaitable[None]] | None:
+    """Best-effort async emitter posting settlement notices into the lead chat."""
+    svc = getattr(request.app.state, "agent_chat", None)
+    if svc is None or not callable(getattr(svc, "post_notice", None)):
+        return None
+
+    async def _emit(payload: dict[str, Any]) -> None:
+        from dodaios.agent_chat.lead import lead_session
+
+        try:
+            session = await asyncio.to_thread(lead_session, svc, create=False)
+            if session is not None:
+                await svc.post_notice(session.session_id, payload)
+        except Exception:  # broad-except: feedback stays recorded even if notice fails
+            _r.log.debug("proactive insights: settlement notice failed", exc_info=True)
+
+    return _emit
+
+
+def _scan_response(result: Any) -> dict[str, Any]:
+    if isinstance(result, dict):
+        body = dict(result)
+    else:
+        to_dict = getattr(result, "to_dict", None)
+        body = dict(to_dict()) if callable(to_dict) else {"result": result}
+    if "count" not in body:
+        emitted = body.get("emitted")
+        if isinstance(emitted, list | tuple):
+            body["count"] = len(emitted)
+        elif isinstance(emitted, int) and not isinstance(emitted, bool):
+            body["count"] = emitted
+    return body
+
+
+@router.post(
+    "/lead/proactive/scan",
+    summary="Run a cross-connector proactive intelligence scan right now",
+)
+async def post_lead_proactive_scan(
+    request: Request,
+    body: LeadProactiveScanBody | None = None,
+) -> dict[str, Any]:
+    from dodaios.proactive.engine import run_scan_now
+
+    svc = getattr(request.app.state, "agent_chat", None)
+    if svc is None:
+        svc = await asyncio.to_thread(_r._service_from_state, request.app.state)
+    force = body.force if body is not None else False
+    try:
+        result = await run_scan_now(service=svc, force=force)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return _scan_response(result)
+
+
+@router.get("/lead/insights", summary="Recent proactive insights, muted categories, and pacing")
+def get_lead_insights(limit: int = Query(30, ge=1, le=200)) -> dict[str, Any]:
+    from dodaios.proactive.engine import get_engine
+
+    return dict(get_engine().overview(limit=limit))
+
+
+@router.post(
+    "/lead/insights/{insight_id}/feedback",
+    summary="Record the person's outcome on a proactive insight card",
+)
+async def post_lead_insight_feedback(
+    insight_id: str,
+    body: LeadInsightFeedbackBody,
+    request: Request,
+) -> dict[str, Any]:
+    from dodaios.proactive.engine import get_engine
+
+    try:
+        result = await get_engine().record_feedback(
+            insight_id,
+            outcome=body.outcome,
+            option_id=body.option_id,
+            option_label=body.option_label,
+            snooze_minutes=body.snooze_minutes,
+            category=body.category,
+            topic=body.topic,
+            emit_fn=_insight_emitter(request),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not result:
+        raise HTTPException(status_code=404, detail="No such proactive insight")
+    if isinstance(result, dict):
+        return result
+    return {"ok": True, "insight_id": insight_id, "outcome": body.outcome}
+
+
+@router.post(
+    "/lead/insights/{insight_id}/undo",
+    summary="Undo the latest dismissal or mute feedback on a proactive insight card",
+)
+async def post_lead_insight_undo(insight_id: str, request: Request) -> dict[str, Any]:
+    from dodaios.proactive.engine import get_engine
+
+    result = await get_engine().undo_feedback(insight_id, emit_fn=_insight_emitter(request))
+    if not result:
+        raise HTTPException(status_code=404, detail="No such proactive insight")
+    if isinstance(result, dict):
+        return result
+    return {"ok": True, "insight_id": insight_id, "status": "reopened"}
+
+
+@router.post(
+    "/lead/insights/categories/{category}/unmute",
+    summary="Re-enable proactive insights for a muted category",
+)
+def post_lead_insight_unmute_category(category: str) -> dict[str, Any]:
+    from dodaios.proactive.engine import get_engine
+
+    result = get_engine().unmute_category(category)
+    if isinstance(result, dict):
+        return result
+    return {"ok": True, "category": category, "unmuted": bool(result)}
 
 
 @router.get("/lead/life-admin", summary="Life admin: settings and the open items (off by default)")

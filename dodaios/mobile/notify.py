@@ -49,6 +49,8 @@ REMINDER_NOTICE_KINDS = frozenset(
         "team_report",
     }
 )
+#: Notice kinds that settle UI state silently and must never trigger a push.
+_SILENT_NOTICE_KINDS = frozenset({"proactive_insight_resolved"})
 #: The same card or notice is pushed at most once per this window.
 DEDUPE_S = 90.0
 _BODY_CHARS = 180
@@ -122,27 +124,22 @@ class MobilePushNotifier:
         add(self.listener)
         self._attached.add(id(service))
 
+    def _should_push_notice(self, session_id: str, payload: dict[str, Any]) -> bool:
+        notice_kind = str(payload.get("kind") or "")
+        if notice_kind in _SILENT_NOTICE_KINDS or payload.get("push") is False:
+            return False
+        if payload.get("push") is not True and notice_kind not in REMINDER_NOTICE_KINDS:
+            return False
+        if is_background_notice(payload) or payload.get("voice_covered"):
+            return False
+        return session_id == (self._lead_session_id() or session_id)
+
     def listener(self, session_id: str, event: dict[str, Any]) -> None:
         """Chat-service event listener: records, then schedules the push."""
         if event.get("kind") != "notice":
             return
         payload = event.get("payload") or {}
-        if not isinstance(payload, dict):
-            return
-        notice_kind = str(payload.get("kind") or "")
-        if payload.get("push") is False:
-            # The notice says so itself: it answers what the person just asked
-            # for where they are (a ritual they started), so their pocket stays quiet.
-            return
-        if payload.get("push") is not True and notice_kind not in REMINDER_NOTICE_KINDS:
-            return
-        if is_background_notice(payload):
-            # A failed or skipped routine run is in its run history; no chat shows it.
-            return
-        if session_id != (self._lead_session_id() or session_id):
-            return
-        if payload.get("voice_covered"):
-            # Told inside the message of the notice before it (``proactive_voice``).
+        if not isinstance(payload, dict) or not self._should_push_notice(session_id, payload):
             return
         text = _line(
             payload.get("voice")
@@ -156,14 +153,19 @@ class MobilePushNotifier:
             loop = asyncio.get_running_loop()
         except RuntimeError:  # emitted off the loop: no push for this one
             return
+        notice_kind = str(payload.get("kind") or "") or "notice"
         title = _line(payload.get("title"), 60) or self._assistant_name()
+        urgency = (
+            "high" if str(payload.get("urgency") or "") in {"high", "critical"} else "normal"
+        )
         task = loop.create_task(
             self.push(
                 tag=f"notice-{event.get('seq') or int(time.time())}",
                 title=title,
                 body=text,
-                kind=notice_kind or "notice",
+                kind=notice_kind,
                 url="/m/",
+                urgency=urgency,
             ),
             name="mobile-push-notice",
         )

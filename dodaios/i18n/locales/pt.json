@@ -710,5 +710,73 @@
       "refused": "Ainda não integrado. O motivo está escrito no diário desta execução.",
       "waits_for_checks": "Aprovado. Será integrado assim que as verificações passarem."
     }
+  },
+  "proactive": {
+    "open_day_planner": {
+      "title": "O teu calendário está livre hoje",
+      "body": "Tens {busy_minutes} min ocupados hoje com uma janela livre de {free_hours} h, além de {unread_count} mensagem(ns) por ler e {open_items_count} item(ns) em aberto. Queres que verifique o e-mail à procura de planos ou prepare um horário de foco?"
+    },
+    "imminent_meeting_prep_gap": {
+      "title": "Preparação antes de {title}",
+      "body": "{title} começa em {minutes_until} min com {unread_count} mensagem(ns) por ler de participantes e {open_items_count} item(ns) em aberto relacionado(s). Queres um resumo rápido?"
+    },
+    "commitment_calendar_missing": {
+      "title": "Em falta no calendário: {title}",
+      "body": "{title} está previsto para {when}, mas ainda não consta no teu calendário. Queres que prepare um rascunho de evento?"
+    },
+    "commitment_calendar_clash": {
+      "title": "Conflito de agenda com {title}",
+      "body": "{title} ({when}) sobrepõe-se a {clash_title} no teu calendário. Queres que verifique os detalhes ou ajude a resolver o conflito?"
+    },
+    "unanswered_thread": {
+      "title": "À espera da tua resposta: {sender}",
+      "body": "{sender} fez uma pergunta direta em «{subject}» há {age_hours} h e ainda não recebeu resposta. Queres um rascunho de resposta breve?"
+    },
+    "stalled_goal": {
+      "title": "Objetivo em risco antes do prazo: {title}",
+      "body": "{title} vence em {days_left} dia(s) sem progressos recentes (carga de calendário {load_pct}%). Queres reservar tempo de foco ou dividi-lo num primeiro passo?"
+    },
+    "schedule_clash": {
+      "title": "Sobreposição: {first_title} e {second_title}",
+      "body": "{first_title} e {second_title} sobrepõem-se durante {overlap_minutes} min. Queres que procure horários alternativos ou redija uma nota para reagendar?"
+    },
+    "schedule_overload": {
+      "title": "Agenda muito cheia em {day}",
+      "body": "Tens {total_hours} h de reuniões em {day} com uma sequência contínua de {contiguous_hours} h. Queres que adicione um bloco de pausa ou veja o que pode mudar?"
+    },
+    "dev_ci_blocker": {
+      "title": "Fluxo bloqueado: {title}",
+      "body": "{title} tem verificações com falhas ou conflitos a bloquear o progresso. Queres que diagnostique a falha ou prepare um plano de correção?"
+    },
+    "dev_review_waiting": {
+      "title": "Revisão pendente: {title}",
+      "body": "{title} aguarda revisão há {wait_hours} h. Queres um resumo rápido das alterações e comentários abertos?"
+    },
+    "option": {
+      "find_plans_in_emails": "Procurar planos no e-mail",
+      "build_day_plan": "Criar um plano para o dia",
+      "block_focus_time": "Bloquear tempo de foco",
+      "build_prep_brief": "Preparar resumo prévio",
+      "summarize_attendee_context": "Resumir contexto dos participantes",
+      "draft_talking_points": "Redigir pontos de conversa",
+      "resolve_calendar_clash": "Resolver conflito de agenda",
+      "draft_calendar_event": "Preparar evento no calendário",
+      "inspect_source_email": "Verificar mensagem original",
+      "draft_concise_reply": "Redigir resposta breve",
+      "summarize_thread_questions": "Resumir questões em aberto",
+      "remind_tomorrow_morning": "Lembrar amanhã de manhã",
+      "reserve_focus_slot": "Reservar bloco de foco",
+      "break_into_first_step": "Dividir num primeiro passo",
+      "draft_blocker_nudge": "Redigir breve lembrete",
+      "find_alternative_slots": "Procurar horários alternativos",
+      "draft_reschedule_note": "Redigir nota de reagendamento",
+      "add_buffer_block": "Adicionar bloco de pausa",
+      "diagnose_ci_failure": "Diagnosticar falha de CI",
+      "summarize_pr_review": "Resumir revisão do PR",
+      "draft_fix_plan": "Preparar plano de correção"
+    },
+    "digest": {
+      "header": "Notas silenciosas desde o último resumo"
+    }
   }
 }
