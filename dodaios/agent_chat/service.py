@@ -641,7 +641,7 @@ def _current_task() -> asyncio.Task[Any] | None:
 class _Running:
     __slots__ = (
         "asks", "task", "cancel", "turn_id", "setup_task", "ready", "detached", "finished",
-        "has_output",
+        "has_output", "wake",
     )
 
     def __init__(self, turn_id: str, cancel: asyncio.Event) -> None:
@@ -650,10 +650,12 @@ class _Running:
         self.task: asyncio.Task[None] | None = None
         self.setup_task: asyncio.Task[Any] | None = _current_task()
         self.ready = asyncio.Event()
+        #: Wakes a polling/reconnecting remote turn immediately (e.g. when reopened).
+        self.wake = asyncio.Event()
         #: Question cards this turn has shown (MAX_ASKS_PER_TURN).
         self.asks = 0
         #: The app is shutting down and this turn's CLI keeps running in the
-        #: turn host: the task ends without closing the turn.
+        #: turn host or remotely: the task ends without closing the turn.
         self.detached = False
         #: The turn's ``turn_finished`` is published; only its cleanup runs.
         self.finished = False
@@ -794,6 +796,9 @@ class AgentChatService(
         # open for the next process instead of stopping their CLI.
         self._held_for_reattach: set[str] = set()
         self._reattach_task: Any = None
+        self._remote_reattach_task: Any = None
+        self._remote_reattach_tasks: set[asyncio.Task[None]] = set()
+        self._legacy_cloud_checked: set[tuple[str, str]] = set()
         self._retire_cli_seats()
         self._seal_orphaned_turns()
         self._restart_recovery_task: Any = None

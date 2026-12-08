@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Final
@@ -77,9 +78,30 @@ _ACTION_TIMEOUT_S: Final[float] = 60.0
 _EXEC_TIMEOUT_S: Final[float] = 120.0
 _POLL_INITIAL_S: Final[float] = 3.0
 _POLL_MAX_S: Final[float] = 10.0
-_POLL_LIMIT_S: Final[float] = 1800.0
+_POLL_LIMIT_S: Final[float] = 21600.0
 _DIFF_PREVIEW_CHARS: Final[int] = 12_000
 _WIN_ARGV_MAX_CHARS: Final[int] = 28_000
+
+
+class CloudTurnResult(tuple[str, str | None, str | None]):
+    """3-tuple ``(status, error, vendor_session)`` carrying optional usage and cost."""
+
+    usage: dict[str, int]
+    cost_usd: float | None
+
+    def __new__(
+        cls,
+        status: str,
+        error: str | None,
+        vendor_session: str | None,
+        *,
+        usage: dict[str, int] | None = None,
+        cost_usd: float | None = None,
+    ) -> CloudTurnResult:
+        obj = super().__new__(cls, (status, error, vendor_session))
+        obj.usage = dict(usage or {})
+        obj.cost_usd = cost_usd
+        return obj
 
 _CLAUDE_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:Session ID:\s*|claude\.ai/code/)([A-Za-z0-9_-]{8,})"
@@ -267,6 +289,16 @@ def _persist_conversation(handle: Any, sid: str) -> None:
             log.debug("cloud on_conversation hook failed: %s", exc)
 
 
+def _persist_remote_turn(handle: Any, kind: str, state: dict[str, Any]) -> None:
+    """Persist live remote-turn state so a later app restart can reattach."""
+    hook = getattr(handle, "on_remote_turn", None)
+    if callable(hook):
+        try:
+            hook(kind, dict(state))
+        except (OSError, RuntimeError, ValueError) as exc:
+            log.debug("cloud on_remote_turn hook failed (%s): %s", kind, exc)
+
+
 def _parse_claude_cloud_output(stdout: str, stderr: str) -> tuple[str, str, str | None]:
     """Return ``(session_id, url, error)`` from ``claude --cloud`` output."""
     clean_out = _strip_ansi(stdout)
@@ -452,6 +484,22 @@ async def _run_claude_cloud_turn(
 
     auth = await asyncio.to_thread(load_claude_cloud_auth, env)
     if auth is not None and final_sid and start_seq is not None:
+        started_at = time.time()
+        remote_state: dict[str, Any] = {
+            "runner": "claude-cli",
+            "vendor_session": final_sid,
+            "session_url": final_url,
+            "start_seq": start_seq,
+            "last_seq": start_seq,
+            "new_session": not resume,
+            "started_at": started_at,
+        }
+        _persist_remote_turn(handle, "claude_cloud", remote_state)
+
+        def _on_seq(seq: int) -> None:
+            remote_state["last_seq"] = seq
+            _persist_remote_turn(handle, "claude_cloud", remote_state)
+
         outcome = await stream_claude_cloud_turn(
             handle,
             sid=final_sid,
@@ -461,15 +509,88 @@ async def _run_claude_cloud_turn(
             session_url=final_url,
             cancel=cancel,
             new_session=not resume,
+            on_seq=_on_seq,
+            existing_history=getattr(handle, "history", None),
             permission_mode=_session_permission_mode(handle),
         )
         if outcome.streamed:
             _note_spend(spend, outcome)
-            return outcome.status, outcome.error, final_sid or None
+            return CloudTurnResult(
+                outcome.status,
+                outcome.error,
+                final_sid or None,
+                usage=outcome.usage,
+                cost_usd=outcome.cost_usd,
+            )
 
     lines = _format_claude_cloud_reply(resume, final_sid, final_url, cloud_repo)
     await _emit_text(handle, "\n".join(lines))
-    return "done", None, final_sid or None
+    return CloudTurnResult("done", None, final_sid or None)
+
+
+async def resume_claude_cloud_turn(
+    handle: Any,
+    state: dict[str, Any],
+    *,
+    wake: asyncio.Event | None = None,
+) -> CloudTurnResult:
+    """Reattach to a Claude Cloud turn after an app restart or reboot."""
+    sid = str(state.get("vendor_session") or "").strip()
+    if not sid:
+        return CloudTurnResult("error", "Claude Cloud session identifier is missing.", None)
+    env = _rc._account_env("claude")
+    auth = await asyncio.to_thread(load_claude_cloud_auth, env)
+    if auth is None:
+        return CloudTurnResult(
+            "error",
+            "Claude Cloud credentials are unavailable on this computer.",
+            sid,
+        )
+    start_seq = max(0, int(state.get("start_seq") or 0))
+    replay_upto = max(start_seq, int(state.get("last_seq") or 0))
+    final_url = str(state.get("session_url") or "") or cloud_session_url("claude-cli", sid)
+    remote_state = dict(state)
+    remote_state.setdefault("runner", "claude-cli")
+    remote_state["vendor_session"] = sid
+    remote_state["session_url"] = final_url
+    remote_state["start_seq"] = start_seq
+    remote_state["last_seq"] = replay_upto
+    _persist_remote_turn(handle, "claude_cloud", remote_state)
+
+    def _on_seq(seq: int) -> None:
+        if seq > int(remote_state.get("last_seq") or 0):
+            remote_state["last_seq"] = seq
+            _persist_remote_turn(handle, "claude_cloud", remote_state)
+
+    outcome = await stream_claude_cloud_turn(
+        handle,
+        sid=sid,
+        auth=auth,
+        env=env,
+        start_seq=start_seq,
+        replay_upto=replay_upto,
+        session_url=final_url,
+        cancel=getattr(handle, "cancel", None),
+        new_session=bool(state.get("new_session", False)),
+        on_seq=_on_seq,
+        existing_history=getattr(handle, "history", None),
+        reattach=True,
+        wake=wake,
+        permission_mode=_session_permission_mode(handle),
+    )
+    if outcome.streamed:
+        return CloudTurnResult(
+            outcome.status,
+            outcome.error,
+            sid,
+            usage=outcome.usage,
+            cost_usd=outcome.cost_usd,
+        )
+    return CloudTurnResult(
+        "error",
+        outcome.error or "Could not reconnect to Claude Cloud.",
+        sid,
+    )
 
 
 def _note_spend(spend: dict[str, Any] | None, outcome: Any) -> None:
@@ -773,6 +894,21 @@ async def _finish_wham_turn(
     return "done", None, task_id
 
 
+def _codex_progress_tracker(
+    handle: Any,
+    remote_state: dict[str, Any],
+) -> Any:
+    """Persist initial Codex Cloud turn state and return a progress callback."""
+    _persist_remote_turn(handle, "codex_cloud", remote_state)
+
+    def _on_progress(seen: int) -> None:
+        if seen > int(remote_state.get("seen_worklog") or 0):
+            remote_state["seen_worklog"] = seen
+            _persist_remote_turn(handle, "codex_cloud", remote_state)
+
+    return _on_progress
+
+
 async def _continue_codex_task(
     handle: Any,
     task_id: str,
@@ -799,6 +935,21 @@ async def _continue_codex_task(
         return "error", receipt.error, task_id
     if receipt is None or receipt.task_id != task_id:
         return "error", t("clis.cloud.unconfirmed", language), task_id
+    started_at = time.time()
+    on_progress = _codex_progress_tracker(
+        handle,
+        {
+            "runner": "codex-cli",
+            "vendor_session": task_id,
+            "used_wham": True,
+            "parent_id": parent.turn_id,
+            "submitted_id": receipt.turn_id,
+            "seen_worklog": 0,
+            "language": language,
+            "cwd": str(getattr(getattr(handle, "session", None), "cwd", "") or ""),
+            "started_at": started_at,
+        },
+    )
     details, cancelled = await poll_wham_task(
         handle,
         task_id,
@@ -806,6 +957,8 @@ async def _continue_codex_task(
         cancel=handle.cancel,
         parent_id=parent.turn_id,
         submitted_id=receipt.turn_id,
+        on_progress=on_progress,
+        started_at=started_at,
     )
     return await _finish_wham_turn(handle, task_id, details, cancelled, language)
 
@@ -990,8 +1143,30 @@ async def _run_codex_wham_or_cli_turn(
     if submit_err:
         return "error", submit_err, None
     _persist_conversation(handle, task_id)
+    started_at = time.time()
+    on_progress = _codex_progress_tracker(
+        handle,
+        {
+            "runner": "codex-cli",
+            "vendor_session": task_id,
+            "used_wham": used_wham,
+            "parent_id": "",
+            "submitted_id": "",
+            "seen_worklog": 0,
+            "language": language,
+            "cwd": str(work),
+            "started_at": started_at,
+        },
+    )
     if used_wham:
-        details, stopped = await poll_wham_task(handle, task_id, env=env, cancel=cancel)
+        details, stopped = await poll_wham_task(
+            handle,
+            task_id,
+            env=env,
+            cancel=cancel,
+            on_progress=on_progress,
+            started_at=started_at,
+        )
         if details is not None or stopped:
             return await _finish_wham_turn(handle, task_id, details, stopped, language)
 
@@ -1012,6 +1187,64 @@ async def _run_codex_wham_or_cli_turn(
         return "done", None, task_id
     await _emit_text(handle, "Still running in Codex Cloud — use Refresh below to check progress.")
     return "done", None, task_id
+
+
+async def resume_codex_cloud_turn(
+    handle: Any,
+    state: dict[str, Any],
+    *,
+    wake: asyncio.Event | None = None,
+) -> CloudTurnResult:
+    """Reattach to a Codex Cloud task after an app restart or reboot."""
+    task_id = str(state.get("vendor_session") or "").strip()
+    if not task_id:
+        return CloudTurnResult("error", "Codex Cloud task identifier is missing.", None)
+    env = _rc._account_env("codex")
+    language = str(state.get("language") or getattr(handle, "output_language", "") or "en")
+    cancel = getattr(handle, "cancel", None)
+    started_at = float(state.get("started_at") or time.time())
+    used_wham = bool(state.get("used_wham", True))
+    remote_state = dict(state)
+    remote_state.setdefault("runner", "codex-cli")
+    remote_state["vendor_session"] = task_id
+    remote_state["used_wham"] = used_wham
+    on_progress = _codex_progress_tracker(handle, remote_state)
+    if used_wham:
+        details, stopped = await poll_wham_task(
+            handle,
+            task_id,
+            env=env,
+            cancel=cancel,
+            parent_id=str(state.get("parent_id") or ""),
+            submitted_id=str(state.get("submitted_id") or ""),
+            initial_seen_worklog=int(state.get("seen_worklog") or 0),
+            reattach=True,
+            on_progress=on_progress,
+            wake=wake,
+            started_at=started_at,
+        )
+        status, err, sid = await _finish_wham_turn(handle, task_id, details, stopped, language)
+        return CloudTurnResult(status, err, sid)
+    raw_cwd = str(state.get("cwd") or getattr(getattr(handle, "session", None), "cwd", "") or "")
+    work = _safe_cwd(Path(raw_cwd) if raw_cwd else Path.home())
+    base = _rc.codex_argv_prefix()
+    poll_state, status_text, poll_cancelled = await _poll_codex_task(
+        base, task_id, cwd=work, env=env, cancel=cancel
+    )
+    if poll_cancelled:
+        await _emit_text(handle, t("clis.cloud.stopped_waiting", language))
+        return CloudTurnResult("cancelled", None, task_id)
+    if poll_state == "failed":
+        return CloudTurnResult(
+            "error", status_text or f"Codex Cloud task {task_id} failed.", task_id
+        )
+    if poll_state in ("ready", "applied"):
+        await _emit_codex_ready_result(
+            handle, base, task_id, status_text, work=work, env=env, cancel=cancel
+        )
+        return CloudTurnResult("done", None, task_id)
+    await _emit_text(handle, t("clis.cloud.check_progress", language))
+    return CloudTurnResult("done", None, task_id)
 
 
 async def _resume_codex_cloud_turn(

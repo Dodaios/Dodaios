@@ -92,6 +92,7 @@ class CloudCapability:
     supports_diff: bool = False
     supports_model: bool = True
     supports_effort: bool = True
+    supports_live_reattach: bool = False
     supports_approvals: bool = False
     supports_permission_mode: bool = False
 
@@ -123,6 +124,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_diff=False,
         supports_model=True,
         supports_effort=True,
+        supports_live_reattach=True,
         supports_approvals=True,
         supports_permission_mode=True,
     ),
@@ -139,9 +141,12 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_diff=True,
         supports_model=False,
         supports_effort=False,
+        supports_live_reattach=True,
         supports_approvals=True,
         supports_permission_mode=True,
     ),
+    # ``devin --cloud -p`` returns a session URL immediately and offers no
+    # headless event-stream endpoint for live progress or post-restart reattach.
     "devin-cli": CloudCapability(
         label="Devin Cloud",
         mode="session",
@@ -152,6 +157,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_diff=False,
         supports_model=True,
         supports_effort=False,
+        supports_live_reattach=False,
         supports_approvals=False,
         supports_permission_mode=False,
     ),

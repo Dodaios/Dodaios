@@ -244,6 +244,9 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
             from dodaios.agent_chat.send_queue import close_orphans
 
             await close_orphans(svc, session_id)
+        ensure = getattr(svc, "ensure_remote_reattach", None)
+        if callable(ensure):
+            ensure(session_id)
         events = svc.store.list_events(session_id, after_seq=after)
         if session.surface == "jarvis":
             events = await asyncio.to_thread(
