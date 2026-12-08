@@ -567,6 +567,78 @@
       "collapse_all": "Collapse all",
       "expand_all": "Expand all",
       "viewed": "Viewed"
+    },
+    "calibration": {
+      "title": "Predictions",
+      "kind": {
+        "level": "Goals to reach the next level",
+        "source": "Goals to propose better work",
+        "nudges": "Goals to need fewer follow-up orders"
+      },
+      "of": {
+        "level": "goals to reach the next level",
+        "source": "goals to propose better work",
+        "nudges": "goals to need fewer follow-up orders"
+      },
+      "verdict": {
+        "too_much": "expects too much of {what}",
+        "too_little": "expects too little of {what}",
+        "right": "is right about {what}"
+      },
+      "sentence": "{name} {what}.",
+      "sentence_none": "Too few goals to say yet.",
+      "state": {
+        "too_few": "Too few goals to say",
+        "too_much": "Expects too much",
+        "too_little": "Expects too little",
+        "right": "Right about these goals"
+      },
+      "expected": "Expected {expected} of {span}",
+      "reached": "reached {reached} of {span}",
+      "expected_median": "Expected {expected} follow-up orders",
+      "reached_median": "reached {reached}",
+      "goals": "{goals} goals",
+      "too_few": "{goals} of {needed} goals",
+      "too_few_detail": "Too few goals to say: {goals} of {needed} judged.",
+      "sum": {
+        "clean_runs": "Expected {expected} of {span} runs to merge unchanged; {reached} of {span} did.",
+        "bad_proposals": "Expected {expected} of {span} proposals to be declined or discarded; {reached} of {span} were.",
+        "median_nudges": "Expected {expected} follow-up orders, each goal's median added up; {reached} came.",
+        "other": "Expected {expected} of {span}; reached {reached}."
+      },
+      "right": "{right} of {goals} predictions were right.",
+      "its_goals": "Its goals",
+      "time": {
+        "title": "The first {half} goals against the latest {half}",
+        "first": "First {half}: {right} of {half} right",
+        "latest": "latest {half}: {right} of {half} right",
+        "first_detail": "Of the first {half} goals, {right} predictions were right.",
+        "latest_detail": "Of the latest {half} goals, {right} predictions were right.",
+        "too_few": "{goals} of {needed} goals",
+        "too_few_detail": "Too few goals to compare: {goals} of {needed} judged.",
+        "verdict": {
+          "too_few": "Too few goals to compare",
+          "closer": "Closer than at first",
+          "further": "Further off than at first",
+          "same": "As close as at first"
+        }
+      },
+      "line": {
+        "title": "Goals over time",
+        "no_prediction": "Too few to predict",
+        "expected_median": "Expected a median of {expected}",
+        "reached_median": "reached a median of {reached}",
+        "so_far": "{counted} of {span} so far",
+        "window_runs": "Its runs",
+        "window_proposals": "Its proposals",
+        "from": "Came from",
+        "to": "Led to",
+        "lessons": "Lessons of its time",
+        "right": "Prediction right",
+        "off": "Prediction off",
+        "unscored": "Not counted: nothing was measured to the end",
+        "surroundings": "Not counted: the surroundings broke"
+      }
     }
   }
 }

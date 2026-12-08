@@ -35,6 +35,7 @@ from loguru import logger
 from . import (
     activity,
     builder,
+    calibration,
     capabilities,
     capability,
     capacity,
@@ -902,6 +903,7 @@ class Folio:
             "record": {"project": project.key, **known},
             "goals": goals.page(self.store, project.key, runs, proposals),
             "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
+            "calibration": calibration.page(self.store, project.key, runs, proposals, stamp),
         }
 
     def _overview(self) -> dict[str, Any]:
@@ -955,6 +957,7 @@ class Folio:
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
             "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],
+            "calibration": [known["calibration"] for known in learned.values()],
         }
 
 

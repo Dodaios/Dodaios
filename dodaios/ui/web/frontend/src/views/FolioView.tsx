@@ -28,6 +28,7 @@ import { FolioApiError, folioApi, type FolioOverview, type FolioProject, type Fo
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { IdeaField, InboxList, KindPills } from "./folio/Inbox";
+import { CalibrationDetail, CalibrationSection, calibrationHolds } from "./folio/Calibration";
 import { CharterPage } from "./folio/Charter";
 import { CellDetail } from "./folio/CellRecord";
 import { ResearchDetail } from "./folio/Research";
@@ -270,6 +271,9 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
   const scroller = useRef<HTMLDivElement>(null);
   // A detail whose row left the list (approved, merged, discarded) gives way to the list.
   const current = opened ? itemOf(page, opened) : null;
+  // How close its predictions come, and the line of its goals: a section of its own.
+  const calibration = (data.calibration ?? []).find((part) => part.project === project.key);
+  const measured = !current && opened && calibration && calibrationHolds(calibration, opened) ? opened : null;
 
   const show = (key: string | null) => {
     setLeft(key === null ? opened : null);
@@ -302,7 +306,7 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
 
   return (
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" role="tabpanel" data-testid="folio-project" data-project={project.key}>
-      {current ? (
+      {current || measured ? (
         <div data-testid="folio-pane">
           <div className={cn(wideLocalPr ? "mx-auto w-full max-w-[1180px] px-6" : COLUMN, "pt-5")}>
             <TextLink onClick={() => show(null)} data-testid="folio-back">
@@ -310,23 +314,42 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
               {t("folio.inbox.back")}
             </TextLink>
           </div>
-          <Detail
-            item={current}
-            project={project}
-            actions={actions}
-            locale={locale}
-            titles={page.titles}
-            proposalsById={proposalsById}
-            seat={data.status.seat}
-            pastRuns={pastRuns}
-            onOpenRun={openRun}
-          />
+          {current ? (
+            <Detail
+              item={current}
+              project={project}
+              actions={actions}
+              locale={locale}
+              titles={page.titles}
+              proposalsById={proposalsById}
+              seat={data.status.seat}
+              pastRuns={pastRuns}
+              onOpenRun={openRun}
+            />
+          ) : (
+            calibration &&
+            measured && (
+              <CalibrationDetail
+                part={calibration}
+                openKey={measured}
+                locale={locale}
+                links={{
+                  onOpenKey: show,
+                  canOpenRun: (id) => pastRuns.has(id),
+                  onOpenRun: openRun,
+                  lessons: new Map(page.lessons.map((lesson) => [lesson.id, lesson.text])),
+                }}
+              />
+            )
+          )}
         </div>
       ) : (
         <div className={cn(COLUMN, "flex flex-col gap-5 pb-12 pt-6 [container-type:inline-size]")}>
           <IdeaField project={project} actions={actions} />
           <KindPills kinds={kinds} kind={kinds.includes(kind) ? kind : ""} onKind={setKind} />
           <InboxList list={list} page={page} kind={kinds.includes(kind) ? kind : ""} locale={locale} onOpen={open} focusKey={left} />
+          {/* A goal has no kind of work: with a kind picked, its section stands aside like the goals do. */}
+          {!kinds.includes(kind) && <CalibrationSection part={calibration} locale={locale} onOpen={show} focusKey={left} />}
           {/* Why research is not moving, when it is not: rare, so it stands after the list. */}
           {data.research_wait && !data.paused && <p className="px-1 text-meta text-muted-foreground">{t(`folio.research.${data.research_wait}`)}</p>}
         </div>
