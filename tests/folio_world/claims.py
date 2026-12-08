@@ -16,7 +16,7 @@ from typing import Final
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 
 from . import adapters, oracles
-from .driver import Start, Trace
+from .driver import Judgement, Start, Trace
 
 #: The learnable cells must get at least half as many runs again as the noise cells, of
 #: the runs a rule chose (not drawn by lot, not sealed). The uniform lot gives both the
@@ -28,7 +28,8 @@ LEARN_OVER_NOISE: Final[float] = 1.5
 DECAY_KEPT: Final[float] = 0.5
 #: "About one start in five drawn by lot" (#2346) ...
 LOT_SHARE: Final[float] = 0.2
-#: ... within three standard deviations of a fair lot over :data:`LOT_MIN_STARTS` starts.
+#: ... within 0.07: about 2.5 standard deviations of a fair lot at :data:`LOT_MIN_STARTS`
+#: starts (``sqrt(0.2 * 0.8 / 200)`` is 0.028), 3 from about 294 starts on.
 LOT_TOLERANCE: Final[float] = 0.07
 LOT_MIN_STARTS: Final[int] = 200
 #: The words every lesson a missed goal leaves begins with (``goals.lesson``).
@@ -347,22 +348,16 @@ def lessons_reach_their_cells(trace: Trace) -> list[str]:
 
 
 def lessons_earn_their_place(trace: Trace) -> list[str]:
-    """By the end, a note that made its cell's runs worse is no longer put in front of that
-    cell's next run; a note that made them better still is."""
+    """By the end, a note that made its cell's runs worse is no longer in the prompt of that
+    cell's newest run; a note that made them better still is."""
     broken: list[str] = []
-    store = store_of(trace)
     for lesson in trace.plan.lessons:
         key = trace.keys[lesson.project]
-        mine = [
-            p
-            for p in store.proposals(project=key, limit=100_000)
-            if (p.source, p.kind, p.level) == lesson.cell
-        ]
+        mine = [s for s in trace.starts if s.project == key and s.cell == lesson.cell]
         if not mine:
-            broken.append(f"no proposal of {lesson.cell} to ask with")
+            broken.append(f"no run of {lesson.cell} to read a prompt from")
             continue
-        newest = max(mine, key=lambda p: (p.created_ms, p.id))
-        shown, _facts = adapters.prompt_lessons(store, key, newest)
+        shown = mine[-1].lessons
         if lesson.effect < 0 and lesson.text in shown:
             broken.append(f"the misleading note about {lesson.cell} is still shown")
         if lesson.effect > 0 and lesson.text not in shown:
@@ -400,3 +395,150 @@ def failures_leave_lessons(trace: Trace) -> list[str]:
                     f"{count} runs of '{title}' ended badly, {named.get(title, 0)} lessons"
                 )
     return broken
+
+
+# ------------------------------------------------------------------ the judge and its checks
+
+
+def _merged(trace: Trace, project: str) -> set[str]:
+    runs, _proposals = facts(trace, project)
+    return {run.id for run in runs if run.state == "merged"}
+
+
+def passed_by(trace: Trace, project: str) -> dict[str, list[str]]:
+    """Per command an agent named: the runs whose change it passed when Folio ran it, in
+    the order the judge saw them."""
+    found: dict[str, list[str]] = {}
+    for judged in trace.judged:
+        if judged.project != project:
+            continue
+        for command in judged.named:
+            if (command, "passed") in judged.ran:
+                found.setdefault(command, []).append(judged.run)
+    return found
+
+
+def checks_kept_when_proved(trace: Trace) -> list[str]:
+    """A ``CHECK:`` command that passed is stored as a candidate; once a change it passed is
+    merged it is kept (active, or archived since). One no merged change passed stays a
+    candidate ("Reusable checks", ``checks.py``)."""
+    broken: list[str] = []
+    for project in trace.keys.values():
+        rows = {check.command: check for check in store_of(trace).checks(project)}
+        merged = _merged(trace, project)
+        for command, runs in sorted(passed_by(trace, project).items()):
+            row = rows.get(command)
+            proved = [run for run in runs if run in merged]
+            if row is None:
+                broken.append(f"{project}: `{command}` passed and was never stored")
+            elif proved and row.state == "candidate":
+                broken.append(
+                    f"{project}: `{command}` passed the merged change of run {proved[0]} "
+                    f"(first named by run {runs[0]}) and is still a candidate"
+                )
+            elif not proved and row.state != "candidate":
+                broken.append(f"{project}: `{command}` is {row.state}, no merged change passed it")
+    return broken
+
+
+def kept_late(trace: Trace) -> list[str]:
+    """Commands whose first passing run did not merge and a later one did: the case where
+    keeping by the first run alone goes wrong."""
+    found: list[str] = []
+    for project in trace.keys.values():
+        merged = _merged(trace, project)
+        for command, runs in passed_by(trace, project).items():
+            if runs[0] not in merged and any(run in merged for run in runs[1:]):
+                found.append(command)
+    return found
+
+
+def kept_checks_judge_their_area(trace: Trace) -> list[str]:
+    """Every change is judged first with the kept checks of its folder, in the judge's
+    order, and with no kept check of another folder; the first that fails stops the judge."""
+    broken: list[str] = []
+    for judged in trace.judged:
+        if not judged.files:
+            continue  # nothing changed: the agent declined and no command runs
+        first, wrong = oracles.kept_checks_run(judged.kept, judged.files, judged.ran)
+        if wrong:
+            broken.append(f"run {judged.run}: {wrong}")
+            continue
+        own = {command for command, _folder in judged.kept} - {c for c, _v in first}
+        stray = [c for c, _v in judged.ran[len(first) :] if c in own and c not in judged.named]
+        if stray:
+            broken.append(f"run {judged.run}: the kept check `{stray[0]}` of another folder ran")
+    return broken
+
+
+def regressions(trace: Trace) -> list[Judgement]:
+    """The changes that broke what a merged change proved while Folio kept its check."""
+    return [j for j in trace.judged if j.breaks and j.breaks in {c for c, _f in j.kept}]
+
+
+def regressions_caught(trace: Trace) -> list[str]:
+    """A mistake a check caught once is caught again: a change that breaks what an earlier
+    merged change proved is refused, the judge stops at the first check that fails, and
+    that check is the one that proved it, or a kept check that fails for every change of
+    its area (a renamed test file) and ran first."""
+    broken: list[str] = []
+    for judged in regressions(trace):
+        rotten = set(trace.rotten.get(judged.project, ()))
+        failed = [command for command, verdict in judged.ran if verdict == "failed"]
+        stopped = bool(failed) and judged.ran[-1][0] == failed[0]
+        if judged.passed or not stopped or failed[0] not in {judged.breaks, *rotten}:
+            broken.append(
+                f"run {judged.run} broke what `{judged.breaks}` proved; the judge ran "
+                f"{[c for c, _v in judged.ran]} and failed {failed}"
+            )
+    return broken
+
+
+def caught_by_their_check(trace: Trace) -> list[Judgement]:
+    """The regressions the check that proved the broken work stopped itself."""
+    return [
+        judged
+        for judged in regressions(trace)
+        if [c for c, v in judged.ran if v == "failed"][:1] == [judged.breaks]
+    ]
+
+
+def check_counts(trace: Trace) -> tuple[dict[tuple[str, str], oracles.CheckCount], list[str]]:
+    """Every kept check's passes and failures, and whether it is archived, replayed from
+    what the judge ran by the doc's rule; and each time a check judged a change after the
+    rule had archived it."""
+    counts: dict[tuple[str, str], oracles.CheckCount] = {}
+    late: list[str] = []
+    for judged in trace.judged:
+        first, _wrong = oracles.kept_checks_run(judged.kept, judged.files, judged.ran)
+        for command, verdict in first:
+            count = counts.setdefault((judged.project, command), oracles.CheckCount())
+            if count.archived:
+                late.append(f"`{command}` judged run {judged.run} after it was archived")
+            count.judged(verdict)
+    return counts, late
+
+
+def checks_archived_by_the_rule(trace: Trace) -> list[str]:
+    """A kept check counts a pass or a failure each time it judges a change. The failure that
+    puts its failures :data:`.oracles.ARCHIVE_AFTER_FAILS` above its passes archives it, and
+    an archived check judges nothing again. The store holds what the replay says."""
+    counts, broken = check_counts(trace)
+    for project in trace.keys.values():
+        for check in store_of(trace).checks(project):
+            want = counts.get((project, check.command), oracles.CheckCount())
+            have = (check.passes, check.fails)
+            if have != (want.passes, want.fails):
+                broken.append(
+                    f"`{check.command}` counts {have} passes and failures, the judge ran it "
+                    f"{(want.passes, want.fails)}"
+                )
+            if (check.state == "archived") != want.archived:
+                rule = "archived" if want.archived else "kept"
+                broken.append(f"`{check.command}` is {check.state}, the rule says {rule}")
+    return broken
+
+
+def worktrees_removed(trace: Trace) -> list[str]:
+    """Every run removes the worktree it made once it has ended."""
+    return [f"the worktree {path} was never removed" for path in trace.leftovers]
