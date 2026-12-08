@@ -73,3 +73,52 @@ async def test_closing_words_in_normal_speech_never_prompt(text):
     assert not await session._handle_voice_hangup_input()
     assert messages == []
     await session.end(reason="client_stop")
+
+
+async def test_reported_exchange_and_confirmed_teardown_on_realtime_session():
+    from dodaios.core.protocols import AudioChunk
+
+    audio = AudioChunk(pcm=b"\x01\x00" * 160, sample_rate=24000, timestamp_ns=0)
+    provider = FakeProvider([
+        RealtimeEvent(type="input_transcript", text="Okay, ciao, hang off", is_final=True),
+        RealtimeEvent(type="output_transcript_delta", text="Mach ich"),  # i18n-allow
+        RealtimeEvent(type="audio_delta", audio=audio),
+        RealtimeEvent(type="turn_complete"),
+        RealtimeEvent(type="speech_started"),
+        RealtimeEvent(type="input_transcript", text="Hallo", is_final=True),  # i18n-allow
+        RealtimeEvent(type="tool_call", call_id="end-hallo", tool_name="end_call"),
+        RealtimeEvent(type="output_transcript_delta", text="Ich lege jetzt auf."),  # i18n-allow
+        RealtimeEvent(type="audio_delta", audio=audio),
+        RealtimeEvent(type="turn_complete"),
+        RealtimeEvent(type="speech_started"),
+        RealtimeEvent(type="input_transcript", text="Okay, ciao, hang off", is_final=True),
+        RealtimeEvent(type="turn_complete"),
+        RealtimeEvent(type="speech_started"),
+        RealtimeEvent(type="input_transcript", text="Ja", is_final=True),  # i18n-allow
+        RealtimeEvent(type="turn_complete"),
+    ])
+    messages = []
+    cfg = _cfg()
+    cfg.brain.reply_language = "de"
+    session = RealtimeVoiceSession(
+        session_id="realtime-reported-hangup", provider=provider, config=cfg, bus=None,
+        send_binary=lambda _data: asyncio.sleep(0),
+        send_json=lambda msg: messages.append(msg) or asyncio.sleep(0),
+        tool_bridge=FakeToolBridge(),
+    )
+    await session.handle_control({"type": "audio_start", "sample_rate": 16000})
+    await asyncio.wait_for(session.wait_finished(), 5)
+    questions = [m.get("text") for m in messages if m.get("type") == "error_spoken"]
+    assert questions == [
+        "Möchtest du wirklich auflegen?",  # i18n-allow
+        "Möchtest du wirklich auflegen?",  # i18n-allow
+    ]
+    # "Hallo" must never hang up even when the model calls end_call.
+    assert any(
+        call_id == "end-hallo" and result.get("success") is False
+        for call_id, _name, result in provider.session.tool_results
+    )
+    assert session.hangup_reason == "voice_pattern"
+    assert any(m.get("type") == "hangup" for m in messages)
+    await session.end(reason="voice_pattern")
+    assert provider.session.closed

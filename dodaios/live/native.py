@@ -29,6 +29,12 @@ from dodaios.live.coordination import (
     conversation_rules,
     spoken_language_rule,
 )
+from dodaios.live.hangup_control import (
+    emit_audio_stopping,
+    emit_live_hangup_teardown,
+    note_live_user_caption,
+    reject_native_tool_if_hangup_suppressed,
+)
 from dodaios.live.identity import _identity, _memory, recall_memory
 from dodaios.live.product import PRODUCT_BRIEF
 from dodaios.live.runtime import claim, register, unregister
@@ -693,18 +699,23 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         }:
             self._native_turn_complete = False
         if event.type == "audio_delta" and event.audio is not None:
+            if self._hangup_suppress_output:
+                return
             self._report_started()
             await self._note_speaking()
             await self._send_binary(event.audio.pcm)
         elif event.type in {"input_transcript", "output_transcript_delta"}:
             await self._native_transcript(event)
         elif event.type == "tool_call":
+            if await reject_native_tool_if_hangup_suppressed(self, event):
+                return
             # The model is answering the report, starting with a tool.
             self._report_started()
             await self._note_thinking()
             task = asyncio.create_task(self._call(event, self._tools.revision))
             self._track_job(task)
         elif event.type in {"interrupted", "speech_started"}:
+            self._hangup_suppress_output = False
             # A barge-in into a report: the user heard its start and chose to
             # talk. The report is in the model's context for follow-ups.
             self._report_finished(delivered=True)
@@ -756,6 +767,28 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                 raise RuntimeError("Native voice connection failed")
             log.warning("Native voice rejected a recoverable operation")
 
+    async def _note_native_user_transcript(
+        self, text: str, segment_id: str, is_final: bool,
+    ) -> None:
+        assert self._tools is not None
+        self._hangup_suppress_output = False
+        note_live_user_caption(self._tools, text, segment_id, is_final=is_final)
+        if not is_final:
+            return
+        self._tools.revision += 1
+        if self._bus is not None:
+            from dodaios.core.events import BrainTurnStarted
+
+            await self._bus.publish(BrainTurnStarted(
+                source_layer="live.native", trace_id=self._indicator_trace_id,
+                provider=self.active_provider, model=self._active_model,
+            ))
+        if not self._closing and not self._recovering:
+            self._resume_needs_input = False
+            self._tools.accept_new_input()
+            self._reconnect_attempts = 0
+        self._update_user_language(text)
+
     async def _native_transcript(self, event: Any) -> None:
         """Project captions, then persist each accepted transcript fragment."""
         assert self._tools is not None and self._ledger is not None
@@ -763,6 +796,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         role: Literal["user", "assistant"] = (
             "user" if event.type == "input_transcript" else "assistant"
         )
+        if role == "assistant" and self._hangup_suppress_output:
+            return
         stamp = time.monotonic_ns() // 1_000_000
         event_id = str(uuid4())
         caption = self._transcript.feed(
@@ -771,53 +806,29 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             start_ms=stamp, end_ms=stamp, snapshot=role == "user",
         )
         if role == "user":
-            self._tools.note_user_caption(text, caption.segment_id)
-            if event.is_final:
-                self._tools.revision += 1
-                if self._bus is not None:
-                    from dodaios.core.events import BrainTurnStarted
-
-                    await self._bus.publish(BrainTurnStarted(
-                        source_layer="live.native", trace_id=self._indicator_trace_id,
-                        provider=self.active_provider, model=self._active_model,
-                    ))
-                if not self._closing and not self._recovering:
-                    self._resume_needs_input = False
-                    self._tools.accept_new_input()
-                    self._reconnect_attempts = 0
-                self._update_user_language(text)
-                if not getattr(self._connection, "creates_responses_automatically", True):
-                    task = asyncio.create_task(self._request_native_response(
-                        self._conversation_language or self._language, text, self._tools.revision,
-                    ))
-                    self._control_tasks.add(task)
-                    task.add_done_callback(self._control_tasks.discard)
-        if role == "assistant":
+            await self._note_native_user_transcript(text, caption.segment_id, bool(event.is_final))
+        else:
             self._report_started()
         if role == "assistant" or event.is_final:
             await asyncio.to_thread(
                 self._ledger.append,
-                TranscriptFragment(
-                    self.session_id,
-                    event_id,
-                    role,
-                    text,
-                    stamp,
-                    stamp,
-                ),
+                TranscriptFragment(self.session_id, event_id, role, text, stamp, stamp),
             )
         await self._send_json(
-            {
-                "type": "transcript",
-                "role": role,
-                "text": text,
-                "is_final": event.is_final,
-            }
+            {"type": "transcript", "role": role, "text": text, "is_final": event.is_final}
         )
         if self._bus is not None:
             await self._bus.publish(caption)
         if role == "user" and event.is_final:
             self._transcript.finish("user")
+            if await self._handle_voice_hangup(text, turn_key=caption.segment_id):
+                return
+            if not getattr(self._connection, "creates_responses_automatically", True):
+                task = asyncio.create_task(self._request_native_response(
+                    self._conversation_language or self._language, text, self._tools.revision,
+                ))
+                self._control_tasks.add(task)
+                task.add_done_callback(self._control_tasks.discard)
 
     async def _call(self, event: Any, revision: int) -> None:
         assert self._tools is not None
@@ -913,20 +924,34 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             raise
         return True
 
+    async def _deliver_hangup_prompt(self, text: str, language: str) -> None:
+        from dodaios.realtime.protocol import PHONE_SURFACE
+
+        if self._surface == PHONE_SURFACE:
+            await self.speak_line(text, kind="clarify")
+            return
+        await self._interrupt_reply()
+        await self._ask_voice_hangup(text, language=language)
+
     async def handle_control(self, message: dict) -> None:
         if self._closing:
             return
         if message.get("type") == "text_input" and self._connection is not None:
             self._native_turn_complete = False
+            text = str(message.get("text", ""))
             if self._tools is not None:
-                self._tools.user_text = str(message.get("text", ""))
+                self._tools.user_text = text
                 self._update_user_language(self._tools.user_text)
                 self._tools.revision += 1
                 if not self._recovering:
                     self._resume_needs_input = False
                     self._tools.accept_new_input()
                     self._reconnect_attempts = 0
-            await self._connection.send_text(str(message.get("text", "")))
+                if await self._handle_voice_hangup(
+                    text, turn_key=f"typed:{self._tools.revision}",
+                ):
+                    return
+            await self._connection.send_text(text)
         else:
             await super().handle_control(message)
 
@@ -987,6 +1012,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         self._hangup_reason = reason
         unregister(self.session_id, owner=self)
         self._notify_ended()
+        await emit_audio_stopping(self)
         if self._tools is not None:
             await self._tools.close()
         for task in list(self._control_tasks):
@@ -994,7 +1020,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         await asyncio.gather(*self._control_tasks, return_exceptions=True)
         if self._connection is not None:
             await self._connection.close()
-        if self._pump_task is not None:
+        if self._pump_task is not None and self._pump_task is not asyncio.current_task():
             self._pump_task.cancel()
             await asyncio.gather(self._pump_task, return_exceptions=True)
         if self._ledger is not None:
@@ -1008,4 +1034,4 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             else:
                 await asyncio.to_thread(self._ledger.close)
         self._closed.set()
-        await self._send_json({"type": "audio_closed"})
+        await emit_live_hangup_teardown(self, reason, require_connection=False)
