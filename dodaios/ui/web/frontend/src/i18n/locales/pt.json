@@ -8049,6 +8049,16 @@
       "turns_many": "{count} turnos",
       "turns_partial": "{included} de {total} turnos",
       "tokens": "~{tokens} tokens"
+    },
+    "thread_moved": {
+      "kept": "Mudou para {where}. O agente mantém a conversa.",
+      "fresh": "Mudou para {where}. O agente começa lá uma conversa nova com o contexto desta thread.",
+      "teleport": "Mudou para este computador. Sua próxima mensagem traz a sessão da nuvem para cá: o branch dela é feito checkout e a conversa continua.",
+      "dropped": "A thread fica onde está: o destino da mudança não está mais disponível.",
+      "carry_failed": "Não foi possível trazer a conversa (origem: {where}), então o agente começa uma nova com o contexto desta thread.",
+      "here": "este computador",
+      "cloud": "a nuvem",
+      "computer": "o outro computador"
     }
   },
   "work_trace": {
@@ -11104,6 +11114,10 @@
       "search_placeholder": "Pesquisar agente ou modelo…",
       "no_connected": "Liga primeiro um agente de código"
     },
+    "move_waiting": "Muda para {target} quando esta resposta terminar",
+    "move_waiting_hint": "após esta resposta",
+    "cloud_continue_here": "Continuar aqui",
+    "cloud_continue_here_title": "Traz esta sessão da nuvem para este computador: sua próxima mensagem faz checkout do branch dela aqui e continua a conversa. Faça commit ou stash das alterações locais antes.",
     "selection": {
       "actions_aria": "Ações de seleção",
       "ask_side_chat": "Perguntar no chat lateral",
