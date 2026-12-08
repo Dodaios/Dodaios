@@ -22,6 +22,7 @@ from dodaios.core.model_selection import ModelSelection
 from dodaios.core.turn_language import validate_output_language
 from dodaios.i18n import language_name, t
 from dodaios.live.coordination import spoken_language_rule
+from dodaios.live.hangup_control import emit_audio_closed_once, note_live_user_caption
 from dodaios.live.identity import _identity, recall_memory
 from dodaios.live.recovery import REASONING_HISTORY_TOKENS, seed_messages
 from dodaios.live.session import LiveVoiceSession
@@ -215,6 +216,8 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             }
         )
         self._local_delegations.add(identifier)
+        if self._closing or self._hangup_suppress_output:
+            return
         await self._event(
             {
                 "type": "session.delegation.created",
@@ -240,6 +243,8 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 return
             if len(self._seen_delegations) >= _MAX_DELEGATIONS:
                 await self._failure("session_capacity", terminal=True)
+                return
+            if await self._intercept_delegation_hangup(event, identifier):
                 return
             self._seen_delegations.add(identifier)
             assert self._tools is not None
@@ -306,17 +311,36 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         if kind in {"session.usage.updated", "session.closed"}:
             # Private voice accounting is not the public per-minute API ledger.
             if kind == "session.closed":
-                if not self._closing and event.get("reason") in {"expired", "connection_lost"}:
-                    if await self._wait_for_connection(session_expired=True):
-                        return
-                    if self._closing:
-                        return
-                self._closed.set()
-                await self._send_json({"type": "audio_closed"})
-                if not self._closing:
-                    await self.end(reason="provider_closed")
+                await self._handle_session_closed(event)
             return
         await super()._event(event, caption_epoch=caption_epoch)
+
+    async def _handle_session_closed(self, event: dict) -> None:
+        if not self._closing and event.get("reason") in {"expired", "connection_lost"}:
+            if await self._wait_for_connection(session_expired=True):
+                return
+            if self._closing:
+                return
+        self._closed.set()
+        await emit_audio_closed_once(self)
+        if not self._closing:
+            await self.end(reason="provider_closed")
+
+    async def _intercept_delegation_hangup(self, event: dict, identifier: str) -> bool:
+        if event.get("application_event"):
+            return False
+        if self._hangup_suppress_output:
+            return True
+        assert self._tools is not None
+        early_prompt = self._delegation_prompt(event)
+        turn_key = self._tools._caption_segment_id or identifier
+        if await self._handle_voice_hangup(early_prompt, turn_key=turn_key):
+            self._seen_delegations.add(identifier)
+            return True
+        return False
+
+    def _should_drop_caption(self, role: str) -> bool:
+        return role == "assistant" and self._hangup_suppress_output
 
     def _delegation_prompt(self, event: dict) -> str:
         assert self._tools is not None
@@ -329,6 +353,8 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
     async def _caption(self, event: dict, *, caption_epoch: int | None = None) -> None:
         assert self._ledger is not None and self._tools is not None
         role = "user" if event["type"].startswith("session.input_") else "assistant"
+        if self._should_drop_caption(role):
+            return
         segment = str(
             event.get("segment_id") or event.get("turn_id") or event.get("event_id") or ""
         )
@@ -395,13 +421,15 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 event.get("fragment_start_ms"), event.get("fragment_end_ms"),
             )
         if event.get("is_final"):
-            if role == "assistant" and self._awaiting_output_clear:
-                # Subscription transports also signal cancellation by ending
-                # the old turn. Do not wait forever for an optional clear event.
-                self._last_output_audio_end = max(self._last_output_audio_end, end)
-                await self._clear_playback()
-            self._transcript.finish(role)
-            self._notify_pause()
+            await self._finish_final_caption(role, end)
+
+    async def _finish_final_caption(self, role: str, end: int) -> None:
+        if role == "assistant" and self._awaiting_output_clear:
+            # Subscription transports also signal cancellation by ending the old turn.
+            self._last_output_audio_end = max(self._last_output_audio_end, end)
+            await self._clear_playback()
+        self._transcript.finish(role)
+        self._notify_pause()
 
     async def _note_user_caption(
         self, event: dict, segment: str, caption_id: str, text: str,
@@ -409,8 +437,18 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         assert self._tools is not None
         if segment != next(reversed(self._user_caption_segments)):
             return  # A late revision still belongs in the transcript.
-        self._tools.note_user_caption(text, caption_id)
-        if not event.get("is_final") or not self._update_user_language(text):
+        is_final = bool(event.get("is_final"))
+        if caption_id != self._last_hangup_turn:
+            self._hangup_suppress_output = False
+        note_live_user_caption(self._tools, text, caption_id, is_final=is_final)
+        if not is_final:
+            return
+        language_changed = self._update_user_language(text)
+        if await self._handle_voice_hangup(text, turn_key=caption_id):
+            if self._reasoning_task is not None:
+                self._reasoning_task.cancel()
+            return
+        if not language_changed:
             return
         # The speaker also handles small talk without a delegation. Give it
         # the same decision as the backend without requesting speech.

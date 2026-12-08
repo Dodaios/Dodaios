@@ -696,7 +696,12 @@ def _said() -> tuple[Any, ...]:
 async def test_what_was_said_is_filed_before_the_call_is_over(monkeypatch, no_bridge):
     """The chat's recap said that no conversation was recorded, after every call:
     the client keeps the words to itself until its voice chat stops."""
-    from dodaios.core.events import RealtimeSessionReady, VoiceTranscriptUpdated, VoiceTurnCompleted, VoiceTurnStarted
+    from dodaios.core.events import (
+        RealtimeSessionReady,
+        VoiceTranscriptUpdated,
+        VoiceTurnCompleted,
+        VoiceTurnStarted,
+    )
     from dodaios.speech import pipeline as pl
 
     cfg = config("subscription")
@@ -920,6 +925,7 @@ async def test_google_voice_tools_auth_admit_invoke_and_revoke(tmp_path, monkeyp
     # The app's approval card stays the gate for a tool that changes something.
     assert opts["permissions"]["allow"] == [
         "mcp(dodaios/get_call_context)",
+        "mcp(dodaios/end_call)",
         "mcp(dodaios/get_weather)",
         "mcp(dodaios/send_mail)",
     ]
@@ -1719,3 +1725,146 @@ async def test_desktop_call_appshots_reach_only_its_tool_calls():
     finally:
         delivery.desktop_call_closed(tools.call_id)
     assert not get_store().available(scope)
+
+
+async def test_google_subscription_reported_exchange_and_confirmed_hangup(
+    monkeypatch, no_bridge,
+):
+    """Real call: 'Okay, ciao, hang off' -> 'Mach ich', later 'Hallo' stays connected;
+    only a separate explicit yes to the host confirmation disconnects and releases audio."""
+    from dodaios.core.events import VoiceTranscriptUpdated
+    from dodaios.sessions.constants import HANGUP_VOICE_PATTERN
+    from dodaios.speech import pipeline as pl
+
+    cfg = config("subscription")
+    cfg.brain.reply_language = "de"
+    pipe = _FakePipe(cfg)
+    pipe.language = "de"
+    listening = asyncio.Event()
+    client_closed = asyncio.Event()
+    words_cb: list[Any] = []
+
+    async def client(_mgr: Any, _exe: str, report: Any, **options: Any) -> None:
+        options["controls"](_OwnAudio())
+        words_cb.append(options["words"])
+        await report("active")
+        listening.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            client_closed.set()
+
+    _call_with(monkeypatch, pipe, client)
+    task = asyncio.create_task(google_subscription_call.run_subscription_call(pipe))
+    await asyncio.wait_for(listening.wait(), 2)
+    words = words_cb[0]
+
+    # Reported turn 1: code-switched hang-up, client just replies "Mach ich" without end_call.
+    await words("", "Okay, ciao, hang off", "Mach ich")  # i18n-allow
+    assert not task.done()
+    questions = [
+        e.text for e in pipe.published
+        if isinstance(e, VoiceTranscriptUpdated) and e.role == "assistant"
+        and "auflegen" in e.text.lower()  # i18n-allow
+    ]
+    assert questions == ["Möchtest du wirklich auflegen?"]  # i18n-allow
+
+    # Reported turn 2: greeting "Hallo" resets pending hang-up; call stays connected.
+    await words("", "Hallo", "Ich lege jetzt auf.")  # i18n-allow
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    assert pipe.microphone.closed == 0
+
+    # Turn 3 + Turn 4: new hang-up request -> question -> separate explicit "Ja" -> disconnect!
+    await words("", "Okay, ciao, hang off", "Mach ich")  # i18n-allow
+    assert not task.done()
+    await words("", "Ja", "")  # i18n-allow
+    reason = await asyncio.wait_for(task, 3)
+    assert reason == HANGUP_VOICE_PATTERN
+    assert pipe.microphone.closed == 1
+    assert pipe.turn_states[-1] is pl.TurnTakingState.IDLE
+    await asyncio.wait_for(client_closed.wait(), 2)
+
+
+async def test_google_voice_tools_end_call_requires_confirmation_and_keeps_inflight_bg_work(
+    tmp_path, monkeypatch,
+):
+    """GoogleVoiceTools exposes end_call with host confirmation, refuses greetings/unrelated
+    turns, triggers real disconnect on separate yes, and leaves running background tools alive."""
+    from dodaios.live import identity
+
+    bg_started, bg_release = asyncio.Event(), asyncio.Event()
+
+    class _SlowBridge(_FakeBridge):
+        async def execute_client_tool(
+            self, name: str, arguments: dict[str, Any], *, client_prompt: str = "",
+        ) -> tuple[str, dict[str, Any]]:
+            if name == "send_mail":
+                bg_started.set()
+                await bg_release.wait()
+            return await super().execute_client_tool(name, arguments, client_prompt=client_prompt)
+
+    monkeypatch.setattr(identity, "live_identity", lambda _cfg: "Identity rules")
+    asked: list[str] = []
+    disconnected: list[str] = []
+
+    async def on_ask(question: str) -> None:
+        asked.append(question)
+
+    async def on_confirm() -> None:
+        disconnected.append("confirmed")
+
+    tools = GoogleVoiceTools(
+        config("subscription"), "call-hang", "de", _SlowBridge(),
+        on_ask_hangup=on_ask, on_confirm_hangup=on_confirm,
+    )
+    workspace = tmp_path / "conversation"
+    workspace.mkdir()
+    tools.configure(workspace, {})
+    await tools.admit(workspace)
+
+    # Start background work before hang-up.
+    (workspace / ".agents" / "tool-request.json").write_text(
+        _hook_note("send_mail", _briefing('[1] user: "Send the report"')),
+        encoding="utf-8",
+    )
+    bg_task = asyncio.create_task(tools.invoke("send_mail", {"to": "anna"}))
+    await asyncio.wait_for(bg_started.wait(), 2)
+
+    # Greeting must never request or confirm hang-up.
+    (workspace / ".agents" / "tool-request.json").write_text(
+        _hook_note("end_call", _briefing('[2] user: "Hallo"')),  # i18n-allow
+        encoding="utf-8",
+    )
+    refused = await tools.invoke("end_call", {})
+    assert refused["success"] is False
+    assert not disconnected
+
+    # Code-switched hang-up requests confirmation in German.
+    (workspace / ".agents" / "tool-request.json").write_text(
+        _hook_note("end_call", _briefing('[3] user: "Okay, ciao, hang off"')),
+        encoding="utf-8",
+    )
+    first = await tools.invoke("end_call", {})
+    assert first["success"] is False and first.get("confirmation_required") is True
+    assert first.get("question") == "Möchtest du wirklich auflegen?"  # i18n-allow
+    assert asked == ["Möchtest du wirklich auflegen?"]  # i18n-allow
+    assert not disconnected
+
+    # Separate explicit "Ja" triggers actual disconnect callback.
+    (workspace / ".agents" / "tool-request.json").write_text(
+        _hook_note("end_call", _briefing(
+            '[3] user: "Okay, ciao, hang off"',
+            '[4] talker: "Möchtest du wirklich auflegen?"',  # i18n-allow
+            '[5] user: "Ja"',  # i18n-allow
+        )),
+        encoding="utf-8",
+    )
+    confirmed = await tools.invoke("end_call", {})
+    assert confirmed["success"] is True
+    assert disconnected == ["confirmed"]
+
+    # Revoking tools on call teardown must not cancel already-running background work.
+    tools.revoke()
+    bg_release.set()
+    assert (await asyncio.wait_for(bg_task, 2))["success"] is True

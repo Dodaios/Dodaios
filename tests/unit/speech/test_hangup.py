@@ -277,3 +277,99 @@ def test_portuguese_answers_to_the_hangup_question(answer, expected):
 def test_portuguese_hangup_question_and_cancel_reply():
     assert hangup_confirmation_question("pt-PT") == "Queres mesmo desligar?"
     assert hangup_cancelled_reply("pt") == "Ok, continuamos a falar."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Okay, ciao, hang off",
+        "Okay, ciao, hang up",
+        "Ok, tschüss, leg auf",  # i18n-allow: code-switched hang-up test
+        "Danke, bye, auflegen bitte",  # i18n-allow: code-switched hang-up test
+        "Kannst du bitte auflegen?",  # i18n-allow: polite German hang-up
+        "Beende bitte den Call",  # i18n-allow: German-English hang-up
+        "Bitte den Anruf beenden",  # i18n-allow: German hang-up
+        "End this call please",
+        "Disconnect the call",
+        "Merci, bye, raccroche",
+        "Gracias, ciao, cuelga",
+        "Vale, bye, desliga",
+        "Ciao, chiudi la chiamata",
+        "Ok, doei, hang op",
+        "Tamam, görüşürüz, kapat",  # i18n-allow: Turkish speech vocabulary
+        "通話を終了して",
+        "전화 끊어줘",
+        "挂断电话",
+    ],
+)
+def test_multilingual_and_code_switched_hangup_requests_are_recognized(text: str) -> None:
+    assert user_asked_to_hang_up(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hallo",  # i18n-allow: greeting must not trigger hang-up
+        "Hallo.",  # i18n-allow: greeting must not trigger hang-up
+        "Hello",
+        "Hi there",
+        "Nein, bleib dran",  # i18n-allow: refusal
+        "No, don't hang off",
+        'If I say "Okay, ciao, hang off", ask first',
+        'Wenn ich "ciao, hang off" sage, leg nicht sofort auf',  # i18n-allow: quoted example
+        (
+            "Das Feature ist praktisch, wenn du ihm sagst, dass er auflegen soll"  # i18n-allow
+        ),
+        "The hang-up function is broken when I say hang off",
+        "Okay, ciao, hang off, actually wait keep talking",
+        "Ja, schick ihn los",  # i18n-allow: unrelated approval
+        "Yes, go ahead and deploy it",
+    ],
+)
+def test_greetings_refusals_quotes_technical_discussion_and_approvals_never_request_hangup(
+    text: str,
+) -> None:
+    assert not user_asked_to_hang_up(text)
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("Ja", "confirmed"),
+        ("Ja, bitte auflegen", "confirmed"),  # i18n-allow
+        ("Ja, mach das", "confirmed"),  # i18n-allow
+        ("Ja, hang off", "confirmed"),
+        ("Yes, hang up", "confirmed"),
+        ("Yes, do it", "confirmed"),
+        ("Oui, raccroche", "confirmed"),
+        ("Sì, riattacca", "confirmed"),
+        ("Evet, kapat", "confirmed"),
+        ("Hallo", ""),  # i18n-allow: greeting clears pending hang-up
+        ("Nein, bleib dran", "cancelled"),  # i18n-allow: refusal cancels
+        ("No, stay on the call", "cancelled"),
+        ("Ja, aber warte noch", ""),  # i18n-allow: hedge clears pending hang-up
+    ],
+)
+def test_hangup_confirmation_answers_across_languages(answer: str, expected: str) -> None:
+    guard = HangupConfirmation()
+    assert guard.observe("Okay, ciao, hang off", "turn-1") == "request"
+    guard.arm("turn-1")
+    assert guard.observe(answer, "turn-2") == expected
+    # Pending confirmation never survives into a third unrelated turn.
+    assert guard.observe("Yes", "turn-3") == ""
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("de", "Möchtest du wirklich auflegen?"),  # i18n-allow
+        ("en", "Do you really want to hang up?"),
+        ("es", "¿De verdad quieres colgar?"),
+        ("pt", "Queres mesmo desligar?"),
+        ("fr", "Veux-tu vraiment raccrocher ?"),
+        ("it", "Vuoi davvero riattaccare?"),
+        ("nl", "Wil je echt ophangen?"),
+    ],
+)
+def test_hangup_confirmation_question_uses_callers_language(language: str, expected: str) -> None:
+    assert hangup_confirmation_question(language) == expected

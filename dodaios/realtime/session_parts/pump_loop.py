@@ -6,6 +6,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from dodaios.realtime import session as _s
+from dodaios.speech.hangup import should_preserve_language_for_hangup
 
 if TYPE_CHECKING:
     from dodaios.realtime.session import _PumpInputState, _PumpSignal
@@ -666,6 +667,41 @@ class _PumpLoopMixin(_HostBase):
             await self._ensure_turn_started()
         return None
 
+    async def _update_final_turn_language(self, event: Any, transcript: str) -> str:
+        """Resolve and announce call language on a finalized user transcript."""
+        voiced_ms = int(getattr(event, "voiced_ms", 0) or 0)
+        if should_preserve_language_for_hangup(
+            transcript,
+            has_established_language=self._conversation_established,
+            hangup_pending=self._hangup_confirmation.is_pending,
+        ):
+            new_language = self._language
+        else:
+            new_language = self._resolve_lang(text=transcript, voiced_ms=voiced_ms)
+        if not self._conversation_established and (
+            _s.detect_language_request(transcript)
+            or (
+                _s.is_substantive_turn(transcript)
+                and (
+                    voiced_ms == 0
+                    or voiced_ms >= _s._CONVERSATION_LANGUAGE_MIN_VOICED_MS
+                )
+            )
+        ):
+            # From here on the call language sticks; a later thin interjection
+            # cannot flip it (the resolver's own stickiness takes over).
+            self._conversation_established = True
+        if new_language != self._language:
+            self._language_flips += 1
+            self._language = new_language
+            self._gate = _s.ScrubHoldGate(new_language)
+            if self._tool_bridge is not None:
+                self._tool_bridge.set_language(new_language)
+            # The surfaces label the call with this; a flip that only the
+            # session knows about leaves every indicator stuck on the opening language.
+            await self._announce_language()
+        return new_language
+
     async def _pump_input_language(
         self, event: Any, st: _PumpInputState
     ) -> str | _PumpSignal | None:
@@ -676,40 +712,8 @@ class _PumpLoopMixin(_HostBase):
         input_item_id = st.input_item_id
         new_language = self._language
         if transcript and event.is_final:
-            # FINALS ONLY (H3): a partial used to flip the call
-            # language mid-utterance, rebuild the scrub gate and
-            # announce — churn a growing caption re-triggered
-            # several times per sentence, and the en/en bookings
-            # on German turns came from exactly these flips.
-            voiced_ms = int(getattr(event, "voiced_ms", 0) or 0)
-            new_language = self._resolve_lang(
-                text=transcript, voiced_ms=voiced_ms
-            )
-            if not self._conversation_established and (
-                _s.detect_language_request(transcript)
-                or (
-                    _s.is_substantive_turn(transcript)
-                    and (
-                        voiced_ms == 0
-                        or voiced_ms
-                        >= _s._CONVERSATION_LANGUAGE_MIN_VOICED_MS
-                    )
-                )
-            ):
-                # From here on the call language sticks; a later
-                # thin interjection cannot flip it (the resolver's
-                # own stickiness takes over).
-                self._conversation_established = True
-            if new_language != self._language:
-                self._language_flips += 1
-                self._language = new_language
-                self._gate = _s.ScrubHoldGate(new_language)
-                if self._tool_bridge is not None:
-                    self._tool_bridge.set_language(new_language)
-                # The surfaces label the call with this; a flip
-                # that only the session knows about leaves every
-                # indicator stuck on the opening language.
-                await self._announce_language()
+            # FINALS ONLY (H3): partials must not flip the call language mid-utterance.
+            new_language = await self._update_final_turn_language(event, transcript)
         if input_observed:
             self._mark_latency_named(
                 "REALTIME_INPUT_COMMITTED",

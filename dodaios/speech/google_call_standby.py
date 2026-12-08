@@ -174,6 +174,29 @@ class ReadyClient:
         """Hand the client to the call ``call_id``: its tools act for that call."""
         self.harness.bind(call_id, used)
 
+    def bind_hangup(
+        self,
+        *,
+        hangup: Any,
+        on_ask_hangup: Any,
+        on_confirm_hangup: Any,
+        on_cancel_hangup: Any,
+        on_hangup_armed: Any,
+        language: str,
+    ) -> None:
+        """Attach this call's host-owned hang-up controller to the ready client's tools."""
+        if self.harness is not None and hasattr(self.harness, "bind"):
+            self.harness.bind(
+                self.harness.call_id,
+                self.harness.used,
+                hangup=hangup,
+                on_ask_hangup=on_ask_hangup,
+                on_confirm_hangup=on_confirm_hangup,
+                on_cancel_hangup=on_cancel_hangup,
+                on_hangup_armed=on_hangup_armed,
+                language=language,
+            )
+
     async def close(self, record: Callable[[tuple[Any, ...]], None] | None = None) -> None:
         try:
             if self.client is not None:

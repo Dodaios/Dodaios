@@ -11,10 +11,17 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from dodaios.core.events import RealtimeSessionReady, VoiceInputHeld, VoiceMuteChanged, VoiceSpeakerMuteChanged
+from dodaios.core.events import (
+    RealtimeSessionReady,
+    VoiceInputHeld,
+    VoiceMuteChanged,
+    VoiceSpeakerMuteChanged,
+)
 from dodaios.core.google_access import PROVIDER, call_options, client_path
 from dodaios.i18n.catalog import t
+from dodaios.sessions.constants import HANGUP_VOICE_PATTERN
 from dodaios.speech.google_call_captions import CallCaptions
+from dodaios.speech.google_call_hangup import GoogleCallHangup
 from dodaios.speech.google_call_standby import Terms, standby
 from dodaios.speech.google_voice_tools import GoogleVoiceTools
 
@@ -205,10 +212,11 @@ async def _file_turns(
         await pipe._publish_event(VoiceTurnStarted(
             source_layer=layer, session_id=call_id, turn_id=turn_id, turn_index=index, **began,
         ))
+        model = getattr(pipe, "_active_realtime_model", "") or "Gemini Live"
         await pipe._publish_event(VoiceTurnCompleted(
             source_layer=layer, session_id=call_id, turn_id=turn_id,
             user_text=turn.user, user_lang=spoken, jarvis_text=turn.voice, jarvis_lang=spoken,
-            tier="realtime", provider=PROVIDER, model=getattr(pipe, "_active_realtime_model", "") or "Gemini Live",
+            tier="realtime", provider=PROVIDER, model=model,
             tool_calls=tools, **ended,
         ))
 
@@ -260,10 +268,12 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
     #: What the client's status row said last, whether or not it was passed on.
     row = "listening"
     captions = CallCaptions(pipe._publish_event, call_id)
+    hangup = GoogleCallHangup(pipe, captions, language)
 
     async def words(heard: str, line: str, answer: str) -> None:
-        if ready and not pipe._hangup_event.is_set():
-            await captions.show(heard, line, answer, timed=desk is not None and desk.carries)
+        if not ready or pipe._hangup_event.is_set() or hangup.event.is_set():
+            return
+        await hangup.observe_words(heard, line, answer, desk=desk)
 
     async def track_playback() -> None:
         while True:
@@ -361,6 +371,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
         ring()
         async with GoogleVoiceTools.open(
             pipe._config, call_id, language, basis=basis, used=used,
+            **hangup.tool_kwargs(),
         ) as harness:
             media.started = media.client_volume()
             await run_voice_client(None, executable, report, harness=harness,
@@ -384,6 +395,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
                     ring()
                 try:
                     held.bind(call_id, used)
+                    hangup.bind_to(held)
                     await run_voice_client(None, executable, report, controls=media.attach,
                                            phase=phase, record=kept, client=held.client,
                                            words=words)
@@ -418,15 +430,21 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
     media.listen(pipe._bus)
     call = asyncio.create_task(client(executable))
     stop = asyncio.create_task(pipe._hangup_event.wait())
+    voice_stop = asyncio.create_task(hangup.event.wait())
     lost = asyncio.create_task(_microphone_lost(desk))
     tracker = asyncio.create_task(track_playback())
     hung_up = False
     try:
-        done, _ = await asyncio.wait({call, stop, lost}, return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait(
+            {call, stop, voice_stop, lost}, return_when=asyncio.FIRST_COMPLETED,
+        )
         if call not in done:
             if stop in done:
                 hung_up = True
                 return pl.HANGUP_HOTKEY
+            if voice_stop in done:
+                hung_up = True
+                return HANGUP_VOICE_PATTERN
             # Without a microphone the call would go on in silence.
             await report("audio_unavailable")
             return pl.HANGUP_ERROR
@@ -438,7 +456,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
         tracker.cancel()
         await asyncio.gather(tracker, return_exceptions=True)
         desktop_call_closed(call_id)
-        for task in (stop, lost, call):
+        for task in (stop, voice_stop, lost, call):
             task.cancel()
         await stop_ringing()
         if desk is not None:
@@ -467,6 +485,6 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
             call.add_done_callback(_closed)
         else:
             await asyncio.gather(call, return_exceptions=True)
-        await asyncio.gather(stop, lost, return_exceptions=True)
+        await asyncio.gather(stop, voice_stop, lost, return_exceptions=True)
         media.forget(pipe._bus)
     return reason
