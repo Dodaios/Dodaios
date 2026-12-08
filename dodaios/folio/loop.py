@@ -34,6 +34,7 @@ from loguru import logger
 
 from . import (
     activity,
+    bets,
     builder,
     capabilities,
     capability,
@@ -239,7 +240,7 @@ class Folio:
         """
         if proposal.state != "proposed":
             return False
-        if project.mode <= 1 or proposal.source in ("person", "signal"):
+        if project.mode <= 1 or proposal.source in ("person", "signal", bets.SOURCE):
             return True
         if proposal.level > level_now or proposal.size == "large":
             return True
@@ -264,6 +265,8 @@ class Folio:
                 changed = self._give_up(project, stamp) or changed
             elif project.enabled and not project.blocked:
                 changed = self._learn(project, stamp) or changed
+                # A bet's prototype, trial and removal follow their runs (docs/folio.md).
+                changed = bets.review(self.store, project, say=self.deps.say) or changed
         if changed:
             self.changed()
         return changed
@@ -637,12 +640,12 @@ class Folio:
         for proposal in sorted(store.proposals(states=("queued",)), key=lambda p: p.updated_ms):
             project = projects.get(proposal.project)
             if project is not None:
-                return Choice(proposal, project, "sealed")
+                return Choice(proposal, bets.run_project(proposal, project), "sealed")
         stamp = now_ms()
         free = [
             candidate
             for place, project in enumerate(projects.values())
-            for candidate in self._free(project, place, stamp)
+            for candidate in bets.within_shares(store, self._free(project, place, stamp), stamp)
         ]
         return choose(free)
 
@@ -667,6 +670,7 @@ class Folio:
         run = self.store.run(run_id)
         if run is None:
             raise BuildError("no such run")
+        bets.refuse_merge(self.store, run)
         waits = await review.approve(self.deps, run)
         self.changed()
         return self.deps.say(f"note.{waits}") if waits else ""

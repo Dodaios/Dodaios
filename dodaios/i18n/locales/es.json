@@ -689,7 +689,8 @@
       "failed": "La ejecución falló: {reason}",
       "held": "La ejecución se pospuso: {reason}",
       "declined": "El agente no cambió nada y explicó por qué: {reason}",
-      "declined_silent": "El agente no cambió nada y no dio ningún motivo."
+      "declined_silent": "El agente no cambió nada y no dio ningún motivo.",
+      "prototype_kept": "El prototipo se queda en la rama {branch}. Nunca se fusiona."
     },
     "choice": {
       "sealed": "Iniciada porque la aprobaste.",
@@ -709,6 +710,16 @@
     "note": {
       "refused": "Aún no fusionado. El motivo está escrito en el diario de esta ejecución.",
       "waits_for_checks": "Aprobado. Se fusiona en cuanto pasen sus comprobaciones."
+    },
+    "bet": {
+      "prototype_title": "Prototipo: {title}",
+      "prototype_why": "Una apuesta que aprobaste en su caso. Se construye en una rama propia y nunca se fusiona.",
+      "trial_title": "Prueba: {title}",
+      "trial_why": "Una apuesta que llevaste a prueba. Se fusiona detrás del interruptor {switch}, apagado para todos menos para ti.",
+      "removal_title": "Quitar: {title}",
+      "removal_why": "Su prueba alcanzó {count} de {at_least} en {days} días, así que ahora se ejecuta la retirada que lleva desde su caso.",
+      "restore_title": "Restaurar: {title}",
+      "restore_why": "Deshiciste la retirada de esta apuesta."
     }
   },
   "proactive": {
