@@ -7,17 +7,22 @@ no two stamps are equal and every order by time is total), and ids count up.
 Nothing reads the real clock and nothing draws an unseeded random number, so a
 seed fixes every byte ``folio.db`` holds.
 
-While the world runs, :func:`sealed` also makes the three things a harness
-must never do fail loudly: sleeping, reaching the network and asking a model.
-A breach is remembered even when the code under test catches the exception
-(several of Folio's cleanup steps catch everything on purpose), and
-:meth:`Seal.check` raises it once the run is over.
+While the world runs, :func:`sealed` also makes the four things a harness
+must never do fail loudly: sleeping, reaching the network, starting a process
+(git, a test command, a coding CLI) and asking a model. A breach is remembered
+even when the code under test catches the exception (several of Folio's cleanup
+steps catch everything on purpose), and :meth:`Seal.check` raises it once the
+run is over. The world answers the few places where a run would reach git or
+run a command itself (:mod:`.workshop`), through :meth:`Seal.swap`, so they are
+put back with everything else when the seal ends.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import socket
+import subprocess
 import sys
 import time
 from collections.abc import Iterator
@@ -73,6 +78,8 @@ class Seal:
     """What broke the seal while the world ran; empty when nothing did."""
 
     leaks: list[str] = field(default_factory=list)
+    #: ``(owner, name, value before)`` for every name the seal replaced, in order.
+    swaps: list[tuple[Any, str, Any]] = field(default_factory=list, repr=False)
 
     def breach(self, what: str) -> WorldLeak:
         self.leaks.append(what)
@@ -81,6 +88,16 @@ class Seal:
     def check(self) -> None:
         if self.leaks:
             raise WorldLeak("the world reached outside itself: " + "; ".join(self.leaks))
+
+    def swap(self, owner: Any, name: str, value: Any) -> None:
+        """Replace ``owner.name`` with ``value`` until the seal ends."""
+        self.swaps.append((owner, name, getattr(owner, name)))
+        setattr(owner, name, value)
+
+    def restore(self) -> None:
+        for owner, name, value in reversed(self.swaps):
+            setattr(owner, name, value)
+        self.swaps.clear()
 
 
 def _folio_modules() -> list[Any]:
@@ -96,16 +113,12 @@ def _folio_modules() -> list[Any]:
 
 @contextmanager
 def sealed(clock: SimClock, ids: SimIds) -> Iterator[Seal]:
-    """World time and ids for Folio, and no sleep, network or model while inside."""
+    """World time and ids for Folio, and no sleep, network, process or model while inside."""
     from dodaios.folio import store
     from dodaios.self_build import brain
 
     seal = Seal()
-    swaps: list[tuple[Any, str, Any]] = []
-
-    def swap(owner: Any, name: str, value: Any) -> None:
-        swaps.append((owner, name, getattr(owner, name)))
-        setattr(owner, name, value)
+    swap = seal.swap
 
     real_now, real_id = store.now_ms, store.new_id
     for module in _folio_modules():
@@ -127,6 +140,9 @@ def sealed(clock: SimClock, ids: SimIds) -> Iterator[Seal]:
     def no_network(*args: Any, **kwargs: Any) -> Any:
         raise seal.breach(f"network access {args[1:2] or args[:1]}")
 
+    def no_process(*args: Any, **kwargs: Any) -> Any:
+        raise seal.breach(f"a process was started: {str(args[:1])[:120]}")
+
     async def no_model(system: str, prompt: str, max_tokens: int) -> str:
         raise seal.breach("a model was asked")
 
@@ -136,6 +152,8 @@ def sealed(clock: SimClock, ids: SimIds) -> Iterator[Seal]:
     swap(socket, "getaddrinfo", no_network)
     swap(socket.socket, "connect", no_network)
     swap(socket.socket, "connect_ex", no_network)
+    swap(subprocess, "Popen", no_process)
+    swap(os, "system", no_process)
     swap(brain, "_override", no_model)
     # Thousands of runs end in a world: their log lines would bury a failing scenario's.
     logger.disable("dodaios")
@@ -143,5 +161,4 @@ def sealed(clock: SimClock, ids: SimIds) -> Iterator[Seal]:
         yield seal
     finally:
         logger.enable("dodaios")
-        for owner, name, value in reversed(swaps):
-            setattr(owner, name, value)
+        seal.restore()

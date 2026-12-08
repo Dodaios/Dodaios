@@ -402,7 +402,8 @@ def _carry_thread_conversation(runner: str, resume: str | None, env: dict[str, s
     if resume and resume.startswith("fork:"):
         # A pending fork reads the source conversation on this seat.
         resume = resume[len("fork:") :]
-    if not resume or pair is None:
+    if not resume or pair is None or resume.startswith("teleport:"):
+        # A teleport brings its conversation from the provider's cloud.
         return
     platform, kind = pair
     try:

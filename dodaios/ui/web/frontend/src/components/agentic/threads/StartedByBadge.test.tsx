@@ -1,6 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useEventStore } from "@/store/events";
+const openExternalUrl = vi.fn().mockResolvedValue(true);
+vi.mock("@/lib/openExternal", () => ({ openExternalUrl: (url: string) => openExternalUrl(url) }));
+
 import { CloudMark, StartedByBadge } from "./StartedByBadge";
 
 afterEach(cleanup);
@@ -30,5 +33,20 @@ describe("the cloud mark at the right of a thread row", () => {
     // Not a badge pinned to the logo's corner any more.
     expect(badge.className).not.toContain("absolute");
     expect(badge.querySelector("svg")).not.toBeNull();
+    expect(badge.tagName).toBe("SPAN");
+  });
+
+  it("opens the session in its cloud's web app, in the real browser, and not the thread", () => {
+    const rowClick = vi.fn();
+    render(<div onClick={rowClick}>
+      <CloudMark testId="cloud" href="https://claude.ai/code/session_01ABC" cloudLabel="Claude Cloud" />
+    </div>);
+    const link = screen.getByTestId("cloud");
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toBe("https://claude.ai/code/session_01ABC");
+    expect(link.getAttribute("title")).toBe("Open in Claude Cloud");
+    fireEvent.click(link);
+    expect(openExternalUrl).toHaveBeenCalledWith("https://claude.ai/code/session_01ABC");
+    expect(rowClick).not.toHaveBeenCalled();
   });
 });

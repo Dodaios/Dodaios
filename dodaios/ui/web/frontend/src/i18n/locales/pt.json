@@ -8049,6 +8049,16 @@
       "turns_many": "{count} turnos",
       "turns_partial": "{included} de {total} turnos",
       "tokens": "~{tokens} tokens"
+    },
+    "thread_moved": {
+      "kept": "Mudou para {where}. O agente mantém a conversa.",
+      "fresh": "Mudou para {where}. O agente começa lá uma conversa nova com o contexto desta thread.",
+      "teleport": "Mudou para este computador. Sua próxima mensagem traz a sessão da nuvem para cá: o branch dela é feito checkout e a conversa continua.",
+      "dropped": "A thread fica onde está: o destino da mudança não está mais disponível.",
+      "carry_failed": "Não foi possível trazer a conversa (origem: {where}), então o agente começa uma nova com o contexto desta thread.",
+      "here": "este computador",
+      "cloud": "a nuvem",
+      "computer": "o outro computador"
     }
   },
   "work_trace": {
@@ -10938,6 +10948,7 @@
     "started_by_lead": "Iniciado por {name}",
     "started_by_agent": "Iniciado por um agente do Dodaios",
     "runs_in_cloud": "Roda na nuvem do provedor",
+    "open_cloud_session": "Abrir em {cloud}",
     "pr_state_open": "Aberto",
     "pr_state_draft": "Rascunho",
     "pr_state_queued": "Na fila de merge",
@@ -11103,6 +11114,19 @@
       "chip_title": "Transferir o contexto deste tópico para outro agente ou modelo",
       "search_placeholder": "Pesquisar agente ou modelo…",
       "no_connected": "Liga primeiro um agente de código"
+    },
+    "move_waiting": "Muda para {target} quando esta resposta terminar",
+    "move_waiting_hint": "após esta resposta",
+    "cloud_continue_here": "Continuar aqui",
+    "cloud_continue_here_title": "Traz esta sessão da nuvem para este computador: sua próxima mensagem faz checkout do branch dela aqui e continua a conversa. Faça commit ou stash das alterações locais antes.",
+    "selection": {
+      "actions_aria": "Ações de seleção",
+      "ask_side_chat": "Perguntar no chat lateral",
+      "quote": "Citar",
+      "remove_quote": "Remover citação",
+      "show_quote": "Mostrar citação completa",
+      "hide_quote": "Recolher citação",
+      "quoted_label": "Texto citado"
     }
   },
   "plan_review": {
@@ -12575,10 +12599,6 @@
       "paper": {
         "name": "Papel",
         "description": "Papel creme quente com tinta castanha, sem animação."
-      },
-      "winter": {
-        "name": "Inverno",
-        "description": "Azul ártico gelado e neve fresca com flocos a cair devagar."
       }
     }
   },

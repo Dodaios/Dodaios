@@ -255,10 +255,12 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
-with the folder its change lived in. When that change is merged, the check
-becomes active: every later change in that folder is judged with it first. A
-stored command runs without a shell, only when it starts with a known test or
-lint runner and holds no shell syntax. A check that keeps failing is archived.
+with the folder its change lived in. When a change it passed is merged, the
+check becomes active, whichever run named it first: every later change in that
+folder is judged with it first. A stored command runs without a shell, only
+when it starts with a known test or lint runner and holds no shell syntax. A
+check that keeps failing is archived: the failure that puts its failures 3
+above its passes archives it.
 
 **Lessons** are found by words (SQLite FTS5 where the build has it) and put in
 front of the next agent that works on something similar in that project.
@@ -333,8 +335,15 @@ the person and merged, and `at_ms`, when one of its proposals last changed.
 on. Each cell also names its last 5 settled runs, the newest first, as `last`
 (`id`, `outcome`, `at_ms`: when the run ended). The page gets the 120 newest
 runs and 300 newest proposals over all projects (`PAGE_RUNS`,
-`PAGE_PROPOSALS` in `loop.py`) and, however old, every run a cell names with
-its proposal, so each of a cell's last runs can be named and opened.
+`PAGE_PROPOSALS` in `loop.py`); its *History* is that window, whole. Apart
+from it, as `named_runs`, come the runs a cell names that the window lacks,
+however old, each with the title of its work, so each of a cell's last runs
+can be named and opened; the list does not show them. That is at most 5 per
+cell, read from the project's 400 newest runs (`record.RUNS_READ`). A settled
+run, in either list, is an entry of the history: it comes without its journal
+and the review facts (`tests`, `changed`, `critic`; `REVIEW_FACTS` in
+`loop.py`), which only the detail of work in hand or in review shows, and its
+journal is not read.
 
 **The page of a project** (`views/FolioView.tsx`, `views/folio/Inbox.tsx`) is
 one column, at every width. From the top: a field for an idea of the person's
@@ -350,8 +359,12 @@ section stands unfolded and the row has the focus.
 
 A row is one button: an icon whose shape and colour say its state, a title on
 one line, and a quiet line of at most three facts that ends with the row's
-time. Nothing stands at its right. Inside a section the newest row stands
-first, by that time. A check carries no time in the contract and stands last.
+time. The time always stands whole: on a narrow window the facts before it
+are cut, with an ellipsis. Facts are short; a sentence belongs to the detail.
+A goal's line says how it ended, once it has, and how much of its window is
+counted ("Met · 5 of 5 runs"). Nothing stands at its right. Inside a section
+the newest row stands first, by that time. A check carries no time in the
+contract and stands last.
 
 A click on a row opens that row's own detail over the list (one goal, one
 check, one lesson, one source, one kind of work, one run), with a link back to
@@ -730,7 +743,7 @@ at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
 `map`) are judged by those two files.
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
-verification harness. Folio's own choice, goal, record, lesson and goal-judge
+verification harness. Folio's own choice, goal, record, lesson, build and judge
 code runs for thousands of steps against a simulated project whose kinds of
 work have a planted nature (learnable, noise, mastered, decaying, impossible),
 on a simulated clock and a seed. One scenario per roadmap property, baselines a

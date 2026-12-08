@@ -21,10 +21,10 @@ function flatten(node: unknown, prefix = ""): Record<string, string> {
 const block = (locale: Locale) => flatten(locale.designs);
 const placeholders = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
 
-const BUILTIN_KEYS = ["deep_sea", "ember", "forest", "night_sky", "dusk", "paper", "winter"] as const;
+const BUILTIN_KEYS = ["deep_sea", "ember", "forest", "night_sky", "dusk", "paper"] as const;
 
 describe("designs i18n parity", () => {
-  it("defines name and description for every built-in design including winter", () => {
+  it("defines name and description for every built-in design", () => {
     const source = block(en as Locale);
     for (const id of BUILTIN_KEYS) {
       expect(source[`builtin.${id}.name`]?.trim().length, id).toBeGreaterThan(0);

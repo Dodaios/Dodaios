@@ -91,6 +91,10 @@
       "archived": "Archived",
       "locked": "Locked"
     },
+    "ended": {
+      "assistant": "By the assistant itself",
+      "person": "By you"
+    },
     "what": {
       "coding_policy": "A rule for steering coding agents"
     },

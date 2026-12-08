@@ -209,6 +209,45 @@ def test_a_failing_stored_check_stops_the_change(tmp_path: Path) -> None:
     assert store.checks("k")[0].fails == 1
 
 
+def test_a_check_is_kept_when_a_change_it_passed_is_merged(tmp_path: Path) -> None:
+    """The run that first named a check ended without a merge; a later run's change the
+    check passed is merged, and the check is kept from then on."""
+    work = sandbox(tmp_path)
+    store = FolioStore(tmp_path / "f.db")
+    command = "python -m pytest -q tests/test_calc.py"
+    store.note_check("k", command, trigger="", origin="r0")
+    store.note_check("other", command, trigger="", origin="r9")
+    summary = f"Done.\n\nCHECK: {command}\n"
+    passed, detail = checks.judge_change(
+        store,
+        project="k",
+        run_id="r1",
+        worktree=work,
+        changed=["calc.py"],
+        summary=summary,
+        tests=[],
+        setup=[],
+    )
+    assert passed, detail
+    assert checks.proved(summary, detail) == [command]
+    store.promote_checks("r1")
+    assert [c.state for c in store.checks("k")] == ["candidate"]  # r1 did not name it first
+    store.promote_checks("r1", project="k", commands=checks.proved(summary, detail))
+    assert [c.state for c in store.checks("k")] == ["active"]
+    assert [c.state for c in store.checks("other")] == ["candidate"]
+
+
+def test_only_a_check_that_passed_is_proved() -> None:
+    summary = "CHECK: pytest tests/a.py\nCHECK: pytest tests/b.py\nCHECK: ruff check src\n"
+    detail = (
+        "`pytest tests/a.py` passed in 3 s\n"
+        "`pytest tests/b.py` did not finish within 15 min\n"
+        "`python -m pytest` passed in 9 s"
+    )
+    assert checks.proved(summary, detail) == ["pytest tests/a.py"]
+    assert checks.proved("", detail) == []
+
+
 def test_the_full_suite_is_left_to_ci_once_a_scoped_check_covers_the_change(
     tmp_path: Path,
 ) -> None:

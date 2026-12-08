@@ -59,7 +59,9 @@
           // Keep the key, the element id and the class in lockstep with it.
           try {
             var design = JSON.parse(localStorage.getItem("jarvis.design") || "null");
-            if (design && typeof design.css === "string" && design.css) {
+            if (design && design.design && design.design.id === "winter") {
+              localStorage.removeItem("jarvis.design");
+            } else if (design && typeof design.css === "string" && design.css) {
               var style = document.createElement("style");
               style.id = "dodaios-design";
               style.textContent = design.css;

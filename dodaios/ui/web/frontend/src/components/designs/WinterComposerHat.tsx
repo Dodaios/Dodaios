@@ -1,14 +1,13 @@
 /**
  * Frozen, frost-glazed Santa hat fitted snugly around the top-right rounded
- * corner of prompt input composers while the built-in Winter design is active,
- * paired with a crystalline frozen ice border (`WinterComposerIce`).
+ * corner of prompt input composers, paired with a crystalline frozen ice
+ * border (`WinterComposerIce`).
  *
  * Purely decorative (`aria-hidden`, `pointer-events: none`), rendered with
  * per-instance gradient ids (`useId`) so multiple composers on screen never
  * collide in SVG `<defs>`.
  */
 import { useId } from "react";
-import { useDesignsStore } from "@/store/designs";
 import { WinterComposerIce } from "./WinterComposerIce";
 import "./winterComposer.css";
 
@@ -16,15 +15,10 @@ export type WinterHatSize = "xs" | "sm" | "md";
 
 interface Props {
   size?: WinterHatSize;
-  /** Always render (used inside the Winter tile in DesignPreview). */
-  force?: boolean;
 }
 
-export function WinterComposerHat({ size = "md", force = false }: Props) {
-  const isWinter = useDesignsStore((s) => s.current?.id === "winter");
+export function WinterComposerHat({ size = "md" }: Props) {
   const uid = useId().replace(/:/g, "");
-
-  if (!force && !isWinter) return null;
 
   const velvetId = `wh-velvet-${uid}`;
   const frostVeilId = `wh-frost-${uid}`;
