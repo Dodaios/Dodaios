@@ -75,6 +75,10 @@ MAX_AUTO_RUNS_PER_DAY: Final[int] = 4
 MODES: Final[tuple[int, ...]] = (1, 2, 3)
 CHOICES: Final[tuple[str, ...]] = ("auto", "on", "off")
 _DAY_MS: Final[int] = 86_400_000
+#: The newest proposals and runs, over every project, the page gets; the runs a kind of
+#: work names as its last ones come with them, however old (:meth:`Folio._overview`).
+PAGE_PROPOSALS: Final[int] = 300
+PAGE_RUNS: Final[int] = 120
 
 Publish = Callable[[Any], Awaitable[None]]
 
@@ -875,11 +879,19 @@ class Folio:
         """What Folio knows about its work in one project, read for the page."""
         runs, proposals = self._facts(project.key)
         rests = record.resting(self.store, project.key, stamp)
+        known = record.to_json(runs, proposals, rests)
+        # The runs a kind of work names as its last ones, with their proposals: the page
+        # names and opens each of them, however far back in the history it lies.
+        named = {entry["id"] for cell in known["cells"] for entry in cell["last"]}
+        named_runs = [run for run in runs if run.id in named]
+        of_named = {run.proposal for run in named_runs}
         return {
             "level": int(capability.level(runs, {p.id: p for p in proposals})["now"]),
             "rested": frozenset(rests),
-            "record": {"project": project.key, **record.to_json(runs, proposals, rests)},
+            "record": {"project": project.key, **known},
             "goals": goals.page(self.store, project.key, runs, proposals),
+            "named_runs": named_runs,
+            "named_proposals": [p for p in proposals if p.id in of_named],
         }
 
     def _overview(self) -> dict[str, Any]:
@@ -888,9 +900,16 @@ class Folio:
         by_key = {p.key: p for p in projects}
         stamp = now_ms()
         learned = {p.key: self._learned(p, stamp) for p in projects if p.enabled}
-        proposals = store.proposals(limit=300)
+        # The newest of everything, and every run a kind of work names, with its proposal.
+        proposals = store.proposals(limit=PAGE_PROPOSALS)
+        held = {p.id for p in proposals}
+        proposals += [
+            p for known in learned.values() for p in known["named_proposals"] if p.id not in held
+        ]
         proposals.sort(key=lambda p: (p.state not in PROPOSAL_OPEN, -p.updated_ms))
-        runs = store.runs(limit=120)
+        runs = store.runs(limit=PAGE_RUNS)
+        held = {r.id for r in runs}
+        runs += [r for known in learned.values() for r in known["named_runs"] if r.id not in held]
         runs.sort(key=lambda r: (r.state in RUN_SETTLED, -r.updated_ms))
 
         def shown(proposal: Proposal) -> dict[str, Any]:

@@ -9,6 +9,11 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
+/** An icon in the tone of what it says: a row's state, or the state line of a detail. */
+export function tone(node: ReactNode, ink: string): ReactNode {
+  return <span className={cn("shrink-0 [&>svg]:h-4 [&>svg]:w-4", ink)}>{node}</span>;
+}
+
 /** A count beside a group label or a project tab. */
 export function Count({ n, strong = false, ...rest }: { n: number; strong?: boolean } & React.HTMLAttributes<HTMLSpanElement>) {
   return (

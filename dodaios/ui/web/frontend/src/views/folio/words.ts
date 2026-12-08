@@ -30,6 +30,11 @@ export function word(t: Translate, group: string, value: string): string {
   return found === key ? value : found;
 }
 
+/** A word that begins a sentence elsewhere ("from an open issue", "open") as a title: with a capital. */
+export function capital(text: string, locale: string): string {
+  return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
+}
+
 /** A journal line's time: the clock today, the day and the clock before that. */
 export function inkTime(ms: number, locale: string, now = Date.now()): string {
   if (!ms) return "";
@@ -101,7 +106,7 @@ export function waitingFor(data: FolioOverview, key: string): number {
   return seals + reviews;
 }
 
-/** What a row in the list stands for; a click opens its detail or, for a run with a thread, the thread. */
+/** What a row in the list stands for; a click opens its detail over the list. */
 export type InboxItem =
   | { key: string; type: "research"; investigation: ProjectPage["investigations"][number] }
   | { key: string; type: "review"; run: FolioRun }
@@ -146,14 +151,6 @@ export function kindOf(item: InboxItem, page: ProjectPage): string {
 }
 
 /**
- * The page's list: what needs the person first (work to review, proposals to
- * approve), then the pull requests in work, the ideas (research and proposals
- * that come next), what is done, and what the assistant learned: its goals,
- * what it knows about each kind of work, a source of proposals that rests, its
- * checks and its lessons. With a `kind`, only the rows of that kind of work.
- * Inside every section the newest row stands first, by the time its line ends with.
- */
-/**
  * The time a row shows at the end of its line, and the one its section is
  * sorted by: 0 where the backend says none (a check, a research question).
  */
@@ -171,7 +168,7 @@ export function timeOf(item: InboxItem): number {
     case "cell":
       return item.cell.last[0]?.at_ms ?? 0;
     case "source":
-      return item.source.rest?.since_ms ?? 0;
+      return item.source.at_ms || item.source.rest?.since_ms || 0;
     case "lesson":
       return item.lesson.ts_ms;
     case "research":
@@ -183,6 +180,14 @@ export function timeOf(item: InboxItem): number {
 /** The newest first; rows without a time keep their order, after the others. */
 const newestFirst = (items: InboxItem[]) => [...items].sort((a, b) => timeOf(b) - timeOf(a));
 
+/**
+ * The page's list: what needs the person first (work to review, proposals to
+ * approve), then the pull requests in work, the ideas (research and proposals
+ * that come next), what is done, and what the assistant learned: its goals,
+ * what it knows about each kind of work, where its proposals come from, its
+ * checks and its lessons. With a `kind`, only the rows of that kind of work.
+ * Inside every section the newest row stands first, by the time its line ends with.
+ */
 export function inbox(page: ProjectPage, kind = ""): Inbox {
   const needs: InboxItem[] = [
     ...page.review.map((run): InboxItem => ({ key: `review:${run.id}`, type: "review", run })),
@@ -212,10 +217,8 @@ export function inbox(page: ProjectPage, kind = ""): Inbox {
         shared: cells.some((other) => other !== cell && other.kind === cell.kind && other.level === cell.level),
       }),
     ),
-    // A source is news only while it rests; all of them stand in the detail of a kind of work.
-    ...(page.record?.sources ?? [])
-      .filter((source) => source.rest)
-      .map((source): InboxItem => ({ key: `source:${source.source}`, type: "source", source })),
+    // Where the proposals come from: every source, with what became of its proposals.
+    ...(page.record?.sources ?? []).map((source): InboxItem => ({ key: `source:${source.source}`, type: "source", source })),
     // The checks in use first; an archived one stays readable under them.
     ...[...page.checks]
       .sort((a, b) => Number(a.state === "archived") - Number(b.state === "archived"))
