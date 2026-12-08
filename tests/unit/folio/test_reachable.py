@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -90,6 +91,15 @@ def test_manifests_declare_commands_and_a_broken_one_declares_none(tmp_path: Pat
     ]
 
 
+def test_a_long_make_line_is_read_in_time_that_grows_with_its_length() -> None:
+    target = reachable._TARGET.match("deploy-all: build")
+    assert target is not None and target[1] == "deploy-all"
+    long_assignment = "a" * 50_000 + " := x"
+    start = time.perf_counter()
+    assert not reachable._TARGET.match(long_assignment)
+    assert time.perf_counter() - start < 1.0
+
+
 @pytest.mark.parametrize(
     ("path", "line", "expected"),
     [
@@ -156,6 +166,59 @@ def test_settings_are_the_top_level_names_of_settings_files(tmp_path: Path) -> N
         ("settings.toml", "keep"),
         ("appsettings.json", "Logging"),
     }
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("config.yaml", True),
+        ("appsettings.Development.json", True),
+        ("config.local-dev.yaml", True),
+        ("settings_prod.toml", True),
+        ("Defaults.YML", True),
+        ("application-dev.yaml", True),
+        ("config--x.yaml", True),
+        ("app.example.ini", True),
+        ("config-.yaml", False),
+        ("config..yaml", False),
+        ("configs.yaml", False),
+        ("my-config.yaml", False),
+        ("config.yaml.bak", False),
+        ("data.yaml", False),
+    ],
+)
+def test_a_settings_file_is_known_by_its_name(name: str, expected: bool) -> None:
+    assert bool(reachable._SETTINGS_FILE.search(name)) is expected
+
+
+#: Forty characters that are each both a separator and a letter: the earlier pattern
+#: took some ten to fifteen seconds on such a name and doubled with each further one.
+#: The last name is long, to show the time grows with the length and no faster.
+_HOSTILE_NAMES = (
+    "config-" + "-" * 40 + "!",
+    "appsettings" + "_-" * 20 + "!",
+    "settings" + "-a." * 20_000 + "yaml!",
+)
+
+
+@pytest.mark.parametrize("name", _HOSTILE_NAMES)
+def test_a_hostile_file_name_is_read_at_once(name: str) -> None:
+    start = time.perf_counter()
+    assert not reachable._SETTINGS_FILE.search(name)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_a_hostile_file_name_in_the_tree_does_not_hold_up_the_settings(
+    tmp_path: Path,
+) -> None:
+    tree = tree_of(
+        tmp_path,
+        {_HOSTILE_NAMES[0]: "theme: dark\n", "config.local-dev.yaml": "theme: dark\n"},
+    )
+    start = time.perf_counter()
+    found = reachable.settings(tree)
+    assert time.perf_counter() - start < 5.0
+    assert found == [Surface("setting", "config.local-dev.yaml", "theme")]
 
 
 def test_pages_are_markup_files_under_a_pages_folder(tmp_path: Path) -> None:

@@ -262,7 +262,10 @@ def python_scripts(tree: Tree) -> list[Surface]:
 
 
 _MAKE = re.compile(r"^(makefile|gnumakefile|justfile|.*\.mk)$", re.IGNORECASE)
-_TARGET = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)[^:=]*:(?!=)")
+#: The name is taken whole (``*+``) and never handed back: ``[^:=]*`` reads the same
+#: characters, so giving some back cannot help a match, and on a long ``name :=`` line
+#: trying it every way took time growing with the square of the line.
+_TARGET = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*+)[^:=]*:(?!=)")
 
 
 def make_targets(tree: Tree) -> list[Surface]:
@@ -433,9 +436,16 @@ def routes(tree: Tree) -> list[Surface]:
 # ------------------------------------------------------------------ settings
 
 _ENV_FILE = re.compile(r"^\.?env\.(example|sample|template|dist)$|\.env\.(example|sample)$")
+#: A settings file by its name: ``config.yaml``, ``settings.local.toml``,
+#: ``appsettings.Development.json``, ``app.example.yaml``. The part after the stem is
+#: at most one ``-``/``_`` piece, then dot pieces without a dot inside. Written so a
+#: character can be read only one way: ``([._-][\w-]+)*``, the same names, let ``-``
+#: and ``_`` be both a separator and a letter, and a file named ``config-`` with forty
+#: dashes behind it took the matcher seconds, a few more took it hours.
 _SETTINGS_FILE = re.compile(
-    r"^(config|settings|defaults?|application|appsettings)([._-][\w-]+)*\.(ya?ml|toml|ini|json)$"
-    r"|\.(example|sample)\.(ya?ml|toml|ini|json)$",
+    r"^(?:config|settings|defaults?|application|appsettings)(?:[_-][\w-]+)?(?:\.[\w-]+)*"
+    r"\.(?:ya?ml|toml|ini|json)$"
+    r"|\.(?:example|sample)\.(?:ya?ml|toml|ini|json)$",
     re.IGNORECASE,
 )
 _SETTING = re.compile(
