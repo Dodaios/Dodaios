@@ -46,7 +46,7 @@ from __future__ import annotations
 import re
 from typing import Final
 
-from dodaios.speech.hangup import HANGUP_RE
+from dodaios.speech.hangup import HANGUP_RE, user_asked_to_hang_up
 
 #: Nothing in the utterance asks to stop.
 INTERRUPT_NONE: Final[str] = ""
@@ -210,7 +210,7 @@ def classify_interrupt(text: str | None) -> str:
         return INTERRUPT_NONE
     # Hang-up owns its own phrases; a closing command must end the CALL, not
     # merely cancel an action and leave the session listening.
-    if HANGUP_RE.search(utterance):
+    if HANGUP_RE.search(utterance) or user_asked_to_hang_up(utterance):
         return INTERRUPT_NONE
 
     match = _ANY_LEAD_RE.match(utterance)
