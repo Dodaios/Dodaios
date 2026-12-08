@@ -22,16 +22,16 @@ export function StartedByBadge({ startedBy, testId }: { startedBy: string; testI
 }
 
 /**
- * The small cloud mark on the lower left of a coding agent's logo: this thread
- * runs in its provider's cloud (Claude Cloud, Codex Cloud, Devin Cloud), not on
- * this computer. Sits opposite the Dodaios mark so a thread can carry both.
- * Its parent must be `relative`.
+ * The cloud mark at the right end of a thread row, beside its pull request and
+ * worktree marks: this thread runs in its provider's cloud (Claude Cloud, Codex
+ * Cloud, Devin Cloud), not on this computer. A plain outline in the row's muted
+ * colour, so it reads like the other marks there.
  */
-export function CloudBadge({ testId }: { testId?: string }) {
+export function CloudMark({ testId }: { testId?: string }) {
   const t = useT();
   const label = t("ide_threads.runs_in_cloud");
   return <span role="img" aria-label={label} title={label} data-testid={testId}
-    className="absolute -bottom-1 -left-1 flex h-[11px] w-[11px] items-center justify-center rounded-full bg-foreground-strong ring-1 ring-black/40">
-    <Cloud aria-hidden strokeWidth={3} className="h-[7px] w-[7px] text-background" />
+    className="flex shrink-0 items-center">
+    <Cloud aria-hidden className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
   </span>;
 }
