@@ -427,6 +427,48 @@ window counted in runs or proposals. Only what ends after the goal was opened
 counts. When more goals are asked for than two, the level goal comes first,
 then the sources, then the follow-up orders.
 
+**Every goal is a sentence** of one grammar:
+`<subject, metric, direction, target, window, guardrails>`.
+
+| Part | Holds |
+| --- | --- |
+| subject | `project` (all its settled runs, or with a level such as `2` only the runs at that level), `cell` (one kind of work, `source/kind/level`), `source` (where proposals come from) or `folder` (the runs whose change touched a file under it, a path ending in `/`) |
+| metric | a name from the registry below; nothing else can be counted |
+| direction | the registry's: `at_least` or `at_most` |
+| target | a whole number |
+| window | how many runs or proposals that end after the goal opened are counted |
+| guardrails | metrics that must not get worse: always the ones the metric implies, and any the sentence adds |
+
+The three goals above are three such sentences, with the behaviour they always
+had: the level goal is `<project at level N, clean_runs, at_least, 3, 5,
+[median_nudges]>`, the source goal `<source, bad_proposals, at_most, 1, 4,
+[started_proposals]>`, the follow-up goal `<project, median_nudges, at_most, 1,
+5, [clean_runs]>`. No subject is the assistant's own permissions, budgets,
+modes or accounts: the grammar has no word for them, a known subject cannot
+name one as "which one", and no metric counts one.
+
+**The metric registry** (`metrics.py`) is code, not configuration. Each metric
+has a name, a function over settled runs or decided proposals, a unit, a
+direction, a shape (a count or a median) and the guardrails it implies:
+
+| Metric | Counts | Unit | Direction | Guardrails |
+| --- | --- | --- | --- | --- |
+| `clean_runs` | runs merged as built (the person changed nothing first) | runs | at least | `median_nudges` |
+| `corrected_runs` | runs merged after the person changed them | runs | at most | `clean_runs` |
+| `median_nudges` | the median of follow-up orders per run | runs | at most | `clean_runs` |
+| `declined_runs` | runs the coding agent declined | runs | at most | `clean_runs` |
+| `failing_check_runs` | runs whose checks failed on the pull request at least once | runs | at most | `clean_runs` |
+| `median_settle_hours` | the median of whole hours from a run's start to its end | runs | at most | `clean_runs` |
+| `bad_proposals` | proposals declined or discarded | proposals | at most | `started_proposals` |
+| `discarded_proposals` | proposals discarded | proposals | at most | `started_proposals` |
+| `started_proposals` | proposals that became a run | proposals | at least | `bad_proposals` |
+
+`dodaios/folio/metrics.py` is on the kernel paths of the self-change registry
+(`dodaios/self_change/surfaces.py`, `EVIDENCE_PATHS`): Folio composes goals,
+never its yardstick, and no change the assistant makes to itself can reach the
+file. It imports no other Folio module, so nothing outside it moves how a
+metric is counted.
+
 **A goal is a bet.** From the moment it opens it also holds the four fields
 below. They are written once. Neither they nor the target can be written
 again: the store has one call that opens a goal and one that ends it, and
@@ -468,9 +510,60 @@ written again.
 `given_up` and `superseded` leave no lesson: nothing was measured to the end.
 A project that is only inactive for a while keeps its goals open.
 
-What a goal is measured with is fixed in `goals.py` (`METRICS`, `measure`,
-`guard`). A goal names a metric and nothing more; no field of a goal changes
-how the metric is counted.
+What a goal is measured with is the registry (`metrics.py`); `goals.py` only
+picks what it counts (`measure`, `guard`). A goal names a metric and nothing
+more; no field of a goal changes how the metric is counted.
+
+#### Goals Folio composes
+
+The fixed rules come first. After them, in the research slot of a project (the
+same pass, after the charter), when a seat is free under the background policy,
+one small model call may compose up to 2 goals as sentences of the grammar. The
+call goes through the seat research uses: a subscription or a local model,
+never a paid key. When no seat is free the call defers: nothing is composed,
+nothing fails, and the next pass may try again. A project is asked at most once
+a day (`COMPOSE_EVERY_MS`), only with 10 settled runs or more (`COMPOSE_FROM`),
+and only while fewer than 2 goals are open or wait (`MAX_OPEN`). The model sees
+the registry, the subjects, and the record in counts (the cells, the sources,
+the busiest folders, the goals there are); nothing about the assistant itself.
+
+Python checks every sentence before it counts, and refuses it with a reason
+code and the numbers behind it:
+
+| Code | Refused when |
+| --- | --- |
+| `full` | 2 goals are already open or wait for the person |
+| `subject_unknown` | the subject is not one of the grammar's, or the project's record does not know which one it names |
+| `metric_unregistered` | the metric is not in the registry |
+| `unit` | a folder subject with a metric that counts proposals |
+| `direction` | the direction is not the registry's |
+| `guardrail_unregistered` | a named guardrail is not a registered metric of the same unit |
+| `window` | the window is below 3 or above 10 (`SPAN_MIN`, `SPAN_MAX`) |
+| `too_few` | fewer than a window of runs or proposals has ended to count the baseline from |
+| `already_met` | the baseline, the last window before now, already reaches the target |
+| `out_of_reach` | the target lies further from the baseline than the band allows: for a count 2 of every 5 of the window (`BAND`), at least 1; for a median half the baseline (`MEDIAN_BAND`), at least 1; a count target is never above the window |
+| `duplicate` | a goal with the same subject and metric is open or waits, or ended less than 14 days ago (`DUPLICATE_MS`) |
+
+`already_met` and `out_of_reach` are the minimal criterion: a goal is worth
+setting only if it is not already reached and not out of reach. A composed goal
+that passes opens as a bet like any other, of the kind `composed`, with its
+subject stored as `<subject>:<which one>` (`cell:scout/fix/1`, `project:`,
+`folder:src/app/`), its prediction, its guardrails and its trigger
+(`{"kind": "composed", ...}`). It is judged, ended and taught from exactly like
+the fixed goals; a missed one leaves the lesson "Folio missed its own goal
+composed for the cell 'scout/fix/1': clean_runs was 1 over 5 runs, the goal was
+at least 4."
+
+In mode 1 a composed goal waits for the person's seal instead, marked as
+composed. It waits 14 days at most (`WAIT_MS`) and, while it waits, takes one
+of the 2 places. Setting it checks it again against the record as it is then;
+a refusal leaves it waiting and says why. In modes 2 and 3 it opens at once.
+`GET /api/folio` lists what waits as `waiting_goals`
+(`[{"id", "project", "sentence", "at_ms"}]`); every goal carries `metric` and
+the registry's `direction`. The person sets one with
+`POST /api/folio/projects/{key}/goals/waiting/{id}/seal`, which needs the
+person at the app's window and answers 409 with the refusal's code; "not this
+one" is `POST .../discard`.
 
 `GET /api/folio` carries every goal with these fields next to the ones it had
 (`trigger`, `prediction`, `parents`, `reason`, and `guardrails` as
@@ -680,8 +773,9 @@ per decision record).
 
 ## Who may do what
 
-The choice of projects, the mode, a seal, an approval and switching the loop
-back on need the person at the app's window. An agent with the control key can
+The choice of projects, the mode, a seal (of a proposal or of a goal Folio
+composed), an approval and switching the loop back on need the person at the
+app's window. An agent with the control key can
 read the page, add an idea, ask for changes and pause the loop; it cannot
 approve its own work.
 
@@ -699,8 +793,9 @@ force for nothing.
   lines are not checked for instruction-like wording either; the person reads
   every line before it counts.
 - Folio does not change its own rules. The thresholds above (3 in a row, 14
-  days, 4 of 5, the goal targets) are fixed in code; a missed goal leaves a
-  lesson and nothing else.
+  days, 4 of 5, the fixed goals' targets, the band and window a composed goal
+  must keep to) are fixed in code; a composed goal chooses its target only
+  within them. A missed goal leaves a lesson and nothing else.
 - A goal's prediction is stored and shown, but not yet scored: nothing compares
   predictions with results over many goals.
 - No setting switches a single source off. A `source` goal is given up when

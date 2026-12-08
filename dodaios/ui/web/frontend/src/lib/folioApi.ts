@@ -283,8 +283,11 @@ export interface FolioRecord {
   sources: FolioSourceRecord[];
 }
 
-/** `level`: reach the next level. `source`: propose better work. `nudges`: need fewer follow-up orders. */
-export type GoalKind = "level" | "source" | "nudges";
+/**
+ * `level`: reach the next level. `source`: propose better work. `nudges`: need fewer follow-up orders.
+ * `composed`: any other sentence of the goal grammar, written by a model and checked by Python.
+ */
+export type GoalKind = "level" | "source" | "nudges" | "composed";
 /**
  * `open`, then one end: `met`, `met_at_a_cost` (the target was reached while a guardrail fell),
  * `missed`, `given_up` (its window can no longer be filled) or `superseded` (another goal
@@ -362,8 +365,15 @@ export interface FolioGoal {
   id: string;
   project: string;
   kind: GoalKind;
-  /** The level whose runs count, or the source of the proposals; "" for `nudges`. */
+  /**
+   * The level whose runs count, or the source of the proposals; "" for `nudges`. For a
+   * `composed` goal, `<subject>:<which one>` of the grammar (`composedSentence` reads it).
+   */
   subject: string;
+  /** The registry's name of what is counted (`clean_runs`, `bad_proposals`, ...). */
+  metric: string;
+  /** The registry's direction of the metric: the target is reached from below or from above. */
+  direction: "at_least" | "at_most";
   target: number;
   /** How many runs or proposals after the goal was opened are counted. */
   span: number;
@@ -455,6 +465,29 @@ export interface Investigation {
   result: {before: number; after: number; improved: boolean; path: string; head: string} | null;
 }
 
+/** A goal sentence of the grammar: `<subject, metric, direction, target, window, guardrails>`. */
+export interface FolioSentence {
+  /** `project`, `cell`, `source` or `folder`. */
+  subject: string;
+  /** Which one: "" or a level for the project, `source/kind/level` for a cell, a source, a folder ending in /. */
+  of: string;
+  metric: string;
+  direction: "at_least" | "at_most";
+  target: number;
+  /** How many runs or proposals it counts. */
+  span: number;
+  /** Metrics, besides the ones its metric implies, that must not get worse. */
+  guardrails: string[];
+}
+
+/** A goal a model composed that waits for the person to set it (mode 1). */
+export interface FolioWaitingGoal {
+  id: string;
+  project: string;
+  sentence: FolioSentence;
+  at_ms: number;
+}
+
 export interface FolioOverview {
   investigations?: Investigation[];
   research_wait?: string;
@@ -486,6 +519,8 @@ export interface FolioOverview {
   record: FolioRecord[];
   /** The goals the assistant set itself, open and settled, of the projects that are switched on. */
   goals: FolioGoal[];
+  /** Goals it composed that wait for the person to set them. `normalizeOverview` always sets it. */
+  waiting_goals?: FolioWaitingGoal[];
 }
 
 // ------------------------------------------------------------------ reading
@@ -740,7 +775,7 @@ function normalizeNumbers(raw: unknown): FolioGoalNumbers {
   return { counted: count(numbers.counted), value: count(numbers.value) };
 }
 
-const GOAL_KINDS: readonly string[] = ["level", "source", "nudges"];
+const GOAL_KINDS: readonly string[] = ["level", "source", "nudges", "composed"];
 const GOAL_STATES: readonly string[] = ["open", "met", "met_at_a_cost", "missed", "given_up", "superseded"];
 
 function fields(raw: unknown): Record<string, unknown> {
@@ -789,6 +824,8 @@ function normalizeGoal(raw: Partial<FolioGoal>): FolioGoal {
     project: text(raw.project),
     kind: text(raw.kind) as GoalKind,
     subject: text(raw.subject),
+    metric: text(raw.metric),
+    direction: raw.direction === "at_most" ? "at_most" : "at_least",
     target: count(raw.target),
     span: count(raw.span),
     unit: raw.unit === "proposals" ? "proposals" : "runs",
@@ -814,6 +851,33 @@ function normalizeGoal(raw: Partial<FolioGoal>): FolioGoal {
       guardrails: texts(fields(raw.reason).guardrails),
       by: text(fields(raw.reason).by),
     },
+  };
+}
+
+export function normalizeSentence(raw: unknown): FolioSentence {
+  const said = fields(raw);
+  return {
+    subject: text(said.subject),
+    of: text(said.of),
+    metric: text(said.metric),
+    direction: said.direction === "at_most" ? "at_most" : "at_least",
+    target: count(said.target),
+    span: count(said.span),
+    guardrails: texts(said.guardrails),
+  };
+}
+
+/** A composed goal's sentence, read back from the goal: its subject is `<subject>:<which one>`. */
+export function composedSentence(goal: FolioGoal): FolioSentence {
+  const at = goal.subject.indexOf(":");
+  return {
+    subject: at < 0 ? goal.subject : goal.subject.slice(0, at),
+    of: at < 0 ? "" : goal.subject.slice(at + 1),
+    metric: goal.metric,
+    direction: goal.direction,
+    target: goal.target,
+    span: goal.span,
+    guardrails: goal.guardrails.map((rail) => rail.metric),
   };
 }
 
@@ -904,6 +968,9 @@ export function normalizeOverview(raw: unknown): FolioOverview {
     goals: list<Partial<FolioGoal>>(data.goals)
       .map(normalizeGoal)
       .filter((goal) => GOAL_KINDS.includes(goal.kind)),
+    waiting_goals: list<Partial<FolioWaitingGoal>>(data.waiting_goals)
+      .map((item) => ({ id: text(item.id), project: text(item.project), sentence: normalizeSentence(item.sentence), at_ms: count(item.at_ms) }))
+      .filter((item) => item.id && item.sentence.metric),
   };
 }
 
@@ -972,4 +1039,8 @@ export const folioApi = {
   diff: (run: string, signal?: AbortSignal) => call<unknown>(`/runs/${id(run)}/diff`, { signal }).then(normalizeDiff),
   /** Look for new work in a project now. */
   scout: (project: string) => send<unknown>("POST", "/scout", { project }),
+  /** Set a goal the assistant composed: it is checked again, then counts. A refusal names its reason code. */
+  sealGoal: (project: string, item: string) => send<unknown>("POST", `/projects/${id(project)}/goals/waiting/${id(item)}/seal`),
+  /** The person does not want a goal the assistant composed. */
+  discardGoal: (project: string, item: string) => send<unknown>("POST", `/projects/${id(project)}/goals/waiting/${id(item)}/discard`),
 };

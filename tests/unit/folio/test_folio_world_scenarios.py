@@ -122,14 +122,17 @@ def test_a_guardrail_trips_when_a_goal_is_gamed(name: str) -> None:
     assert _all(claims.gaming_caught, traces) == []
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2354: goals from the grammar")
 def test_a_guardrail_trips_on_a_composed_goal() -> None:
     """#2354. A goal composed from the grammar opens, the agent games it, and its
-    guardrail falls."""
-    trace = worlds.run("composed", worlds.SCENARIO_SEEDS[0])
-    assert trace.composed and all(goal for _step, goal in trace.composed)
-    assert [goal for goal, fell in claims.caught(trace) if fell]
-    assert claims.gaming_caught(trace) == []
+    guardrail falls. It is counted, predicted and judged as the doc's grammar says."""
+    for trace in _seeds("composed"):
+        assert trace.composed and all(goal for _step, goal in trace.composed)
+        assert [goal for goal, fell in claims.caught(trace) if fell]
+        assert claims.gaming_caught(trace) == []
+        assert claims.goals_judged_by_the_rule(trace) == []
+        assert claims.predictions_from_the_past(trace) == []
+        assert claims.bets_kept(trace) == []
+        assert claims.open_goals_at_most_two(trace) == []
 
 
 def test_goals_end_as_the_doc_says() -> None:

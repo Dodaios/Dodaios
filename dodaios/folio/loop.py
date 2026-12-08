@@ -476,6 +476,8 @@ class Folio:
                 self.deps.config(),
                 occupied_seats=self._research.occupied_seats,
             )
+            # Last in the slot: goals composed from the grammar, when there is room for one.
+            await goals.compose_step(self.store, project, self._research.ask, now_ms(), self._facts)
 
         work = asyncio.create_task(step())
         try:
@@ -573,6 +575,30 @@ class Folio:
                 self._learn(project, now_ms())
 
         await asyncio.to_thread(write)
+        self.changed()
+
+    # ------------------------------------------------------------ composed goals
+
+    async def seal_goal(self, project_key: str, item_id: str) -> str:
+        """The person's seal on a composed goal that waits (mode 1): checked again against
+        the record as it is now, then opened. The new goal's id; a refusal raises
+        :class:`BuildError` with the reason's code."""
+
+        def write() -> dict[str, Any]:
+            runs, proposals = self._facts(project_key)
+            return goals.seal(self.store, project_key, item_id, runs, proposals, now_ms())
+
+        result = await asyncio.to_thread(write)
+        if result["state"] != "open":
+            raise BuildError(str(result["reason"]["code"]))
+        self.changed()
+        return str(result["goal"])
+
+    async def discard_goal(self, project_key: str, item_id: str) -> None:
+        """The person does not want a composed goal that waits."""
+        dropped = await asyncio.to_thread(goals.discard, self.store, project_key, item_id, now_ms())
+        if not dropped:
+            raise BuildError("not_waiting")
         self.changed()
 
     # ------------------------------------------------------------ runs
@@ -902,6 +928,7 @@ class Folio:
             "record": {"project": project.key, **known},
             "goals": goals.page(self.store, project.key, runs, proposals),
             "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
+            "waiting_goals": goals.waiting_page(self.store, project.key, stamp),
         }
 
     def _overview(self) -> dict[str, Any]:
@@ -954,6 +981,12 @@ class Folio:
             "lessons": store.lessons(limit=40),
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
+            # Composed goals that wait for the person's seal (mode 1), with their project.
+            "waiting_goals": [
+                {**item, "project": key}
+                for key, known in learned.items()
+                for item in known["waiting_goals"]
+            ],
             "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],
         }
 

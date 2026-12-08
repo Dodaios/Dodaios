@@ -462,6 +462,54 @@
       "row": {
         "runs": "{counted} de {span} execuções",
         "proposals": "{counted} de {span} propostas"
+      },
+      "composed": {
+        "mark": "redigida por {name}",
+        "name": "{metric}: {about}",
+        "about": {
+          "project": "todo o projeto",
+          "level": "o trabalho de nível {level}",
+          "cell": "{kind} no nível {level}, {source}",
+          "folder": "alterações em {of}"
+        },
+        "text": {
+          "at_least": "{metric}: pelo menos {target} das próximas {span}.",
+          "at_most": "{metric}: no máximo {target} das próximas {span}.",
+          "median": "{metric}: uma mediana de no máximo {target} nas próximas {span} execuções."
+        },
+        "baseline": {
+          "count": "Quando foi definida: {value} das últimas {counted}.",
+          "median": "Quando foi definida: uma mediana de {value} nas últimas {counted} execuções."
+        },
+        "progress": {
+          "count": "Até agora {value} de {counted}; ao todo contam-se {span}.",
+          "median": "{counted} de {span} execuções até agora, com uma mediana de {value}.",
+          "none": "Ainda nada foi contado."
+        },
+        "result": {
+          "count": "{metric}: {value} de {counted}.",
+          "median": "A mediana em {counted} execuções foi {value}."
+        },
+        "guards": "Não pode piorar entretanto: {metric}.",
+        "waiting": "espera que a defina",
+        "why": "{name} redigiu esta meta a partir dos números do seu próprio trabalho, e ela foi verificada com o histórico. Só começa quando a definir.",
+        "seal": "Definir esta meta",
+        "seal_title": "A partir de agora esta meta conta. O seu alvo e as suas salvaguardas nunca mudam depois disso.",
+        "discard": "Esta não"
+      },
+      "refused": {
+        "full": "Já há duas metas abertas ou à espera aqui.",
+        "subject_unknown": "O seu sujeito não é um que este projeto conheça.",
+        "metric_unregistered": "A sua medida não está no registo.",
+        "unit": "Essa medida não conta o que este sujeito contém.",
+        "direction": "A sua direção não corresponde à sua medida.",
+        "guardrail_unregistered": "Uma das suas salvaguardas não é uma medida do mesmo tipo.",
+        "window": "A sua janela é demasiado curta ou demasiado longa.",
+        "too_few": "Ainda terminou muito pouco para partir daí.",
+        "already_met": "O histórico já a cumpre.",
+        "out_of_reach": "Está demasiado longe de onde o histórico está.",
+        "duplicate": "Uma meta como esta está aberta, à espera, ou terminou há pouco.",
+        "not_waiting": "Já não está à espera."
       }
     },
     "record": {
@@ -567,6 +615,17 @@
       "collapse_all": "Recolher tudo",
       "expand_all": "Expandir tudo",
       "viewed": "Revisado"
+    },
+    "metric": {
+      "clean_runs": "Execuções integradas sem alterações",
+      "corrected_runs": "Execuções integradas após as suas alterações",
+      "median_nudges": "Ordens de seguimento por execução (mediana)",
+      "declined_runs": "Execuções recusadas",
+      "failing_check_runs": "Execuções com verificações a falhar no pull request",
+      "median_settle_hours": "Horas até uma execução terminar (mediana)",
+      "bad_proposals": "Propostas recusadas ou descartadas",
+      "discarded_proposals": "Propostas descartadas",
+      "started_proposals": "Propostas iniciadas"
     }
   }
 }

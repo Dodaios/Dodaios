@@ -47,9 +47,22 @@ Three kinds, at most :data:`MAX_OPEN` open per project, opened in this order:
   :data:`NUDGES_OPEN_ABOVE`: a median of at most :data:`NUDGES_TARGET` over
   the next :data:`NUDGES_SPAN`. Guards the count of clean merges.
 
-What a goal is measured with (:data:`METRICS`, :func:`measure`) is fixed in
-this module. A goal only names a metric; nothing it holds can change how the
-metric is counted.
+Every goal is a sentence of one small grammar (:class:`Sentence`):
+``<subject, metric, direction, target, window, guardrails>``. The subject is the
+project (or the project at one level), a cell, a source or a folder
+(:data:`SUBJECTS`); the metric, its direction and the guardrails it implies come
+from the registry in :mod:`.metrics`, which is kernel code. The three kinds above
+are three fixed sentences (:data:`FIXED`). A fourth kind, ``composed``, is any
+other sentence: one small model call may write up to :data:`MAX_COMPOSED` of
+them when a seat is free (:func:`compose_step`), and Python checks each before it
+counts (:func:`refusal`): a known subject, a registered metric, a target the
+baseline allows, a window within limits, and no duplicate. A composed goal opens
+by itself in modes 2 and 3 and waits for the person's seal in mode 1.
+
+What a goal is measured with (:mod:`.metrics`, :func:`measure`) is fixed in the
+kernel. A goal only names a metric; nothing it holds can change how the metric
+is counted, and no subject of the grammar is the assistant's own permissions,
+budgets, modes or accounts.
 
 What a goal changes: nothing by itself. It is a measurement Folio commits to
 before the runs happen; what it learns from goes into the lessons and into the
@@ -58,11 +71,19 @@ choice of the next run (:mod:`.choice`).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import asyncio
+import json
+import math
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import asdict, dataclass
 from typing import Any, Final
 
-from . import capability, record
-from .store import FolioStore, Goal, Proposal, Run
+from loguru import logger
+
+from dodaios.core.trigger_context import CapacityDeferred
+
+from . import capability, metrics, record
+from .store import FolioStore, Goal, Project, Proposal, Run, new_id
 
 MAX_OPEN: Final[int] = 2
 SOURCE_LOOK: Final[int] = 4
@@ -79,18 +100,23 @@ PAGE_GOALS: Final[int] = 12
 #: outcome would move the expected count by a third of the window or more.
 PREDICT_FROM: Final[int] = 3
 
-#: Every metric a goal or a guardrail can name, and the way it must go.
-METRICS: Final[dict[str, str]] = {
-    "clean_runs": "at_least",
-    "started_proposals": "at_least",
-    "bad_proposals": "at_most",
-    "median_nudges": "at_most",
+#: Every metric a goal or a guardrail can name, and the way it must go: the kernel's
+#: registry (:mod:`.metrics`), read, never written here.
+METRICS: Final[dict[str, str]] = {name: m.way for name, m in metrics.REGISTRY.items()}
+#: What a goal can be about. Nothing else: the grammar has no subject for the assistant's
+#: own permissions, budgets, modes or accounts, so no goal can aim at them.
+SUBJECTS: Final[tuple[str, ...]] = ("project", "cell", "source", "folder")
+#: The three fixed kinds as sentences of the grammar: their subject and their metric. The
+#: goal's ``subject`` column holds which one (a level, a source, or nothing: the project).
+FIXED: Final[dict[str, tuple[str, str]]] = {
+    "level": ("project", "clean_runs"),
+    "source": ("source", "bad_proposals"),
+    "nudges": ("project", "median_nudges"),
 }
-#: What each kind of goal must not make worse on its way to the target.
+#: What each kind of goal must not make worse on its way to the target: the guardrail
+#: its metric implies in the registry.
 GUARDS: Final[dict[str, str]] = {
-    "level": "median_nudges",
-    "source": "started_proposals",
-    "nudges": "clean_runs",
+    kind: metrics.REGISTRY[metric].guards[0] for kind, (_subject, metric) in FIXED.items()
 }
 #: The observation that opens each kind of goal.
 TRIGGERS: Final[dict[str, str]] = {
@@ -98,6 +124,102 @@ TRIGGERS: Final[dict[str, str]] = {
     "source": "unwanted_proposals",
     "nudges": "many_follow_ups",
 }
+#: The kind of a goal composed from the grammar rather than opened by a fixed rule; also
+#: its ``trigger.kind``.
+COMPOSED: Final[str] = "composed"
+#: One composing call writes at most this many goals (fewer when fewer slots are free).
+MAX_COMPOSED: Final[int] = 2
+#: A composed goal's window, in runs or proposals. Below 3 one outcome decides it (the
+#: prediction needs 3 as well); above 10 it stays open for days of Folio's own work.
+SPAN_MIN: Final[int] = 3
+SPAN_MAX: Final[int] = 10
+#: How far a count's target may lie from its baseline: 2 of every 5 of the window (at
+#: least 1). From 1 of 5 a goal may ask for 2 or 3 of 5, never 5 of 5.
+BAND: Final[tuple[int, int]] = (2, 5)
+#: How far a median's target may lie from its baseline: half of it (at least 1).
+MEDIAN_BAND: Final[tuple[int, int]] = (1, 2)
+#: A goal on the same subject and metric that ended this recently is a duplicate: as long
+#: as a source rests, so the record has had time to move before the same bet is made again.
+DUPLICATE_MS: Final[int] = record.REST_MS
+#: At most one composing call per project in this time.
+COMPOSE_EVERY_MS: Final[int] = 86_400_000
+#: The model is asked only once the project has this many settled runs: below it no
+#: subject has a full baseline for the shortest window and most for none.
+COMPOSE_FROM: Final[int] = 10
+#: A composed goal that waits for the person's seal (mode 1) longer than this is dropped.
+WAIT_MS: Final[int] = record.REST_MS
+#: The folders, cells and goals the model is shown at most.
+SHOWN: Final[int] = 12
+_META_WAITING: Final[str] = "goals.waiting."
+_META_COMPOSED: Final[str] = "goals.composed."
+
+
+# ------------------------------------------------------------------ the grammar
+
+
+@dataclass(frozen=True, slots=True)
+class Sentence:
+    """A goal in the grammar: ``<subject, metric, direction, target, window, guardrails>``.
+
+    ``subject`` is one of :data:`SUBJECTS` and ``of`` says which one: for the project
+    ``""`` (every run that ended) or a level (``"2"``: the runs at that level that count
+    for the level); for a cell ``"source/kind/level"``; for a source its name; for a
+    folder its path with a closing ``/``. ``span`` is the window, in the metric's unit.
+    """
+
+    subject: str
+    of: str
+    metric: str
+    direction: str
+    target: int
+    span: int
+    guardrails: tuple[str, ...] = ()
+
+    def key(self) -> tuple[str, str, str]:
+        """What makes two goals the same bet: the subject and the metric."""
+        return (self.subject, self.of, self.metric)
+
+    def to_json(self) -> dict[str, Any]:
+        return {**asdict(self), "guardrails": list(self.guardrails)}
+
+
+def _way(metric: str) -> str:
+    found = metrics.get(metric)
+    return found.way if found is not None else ""
+
+
+def _unit(metric: str) -> str:
+    found = metrics.get(metric)
+    return found.unit if found is not None else ""
+
+
+def _shape(metric: str) -> str:
+    found = metrics.get(metric)
+    return found.shape if found is not None else ""
+
+
+def _split(subject: str) -> tuple[str, str]:
+    """A composed goal's ``subject`` column, ``"<subject>:<of>"``, as its two parts."""
+    head, _sep, tail = subject.partition(":")
+    return head, tail
+
+
+def sentence_of(goal: Goal) -> Sentence:
+    """The sentence a goal is: a fixed kind's from :data:`FIXED`, a composed one's as stored."""
+    if goal.kind in FIXED:
+        subject, of = FIXED[goal.kind][0], goal.subject
+    else:
+        subject, of = _split(goal.subject)
+    rails = tuple(str(rail.get("metric") or "") for rail in goal.guardrails)
+    return Sentence(subject, of, goal.metric, _way(goal.metric), goal.target, goal.span, rails)
+
+
+def _fixed(kind: str, subject: str, metric: str) -> Sentence:
+    """The sentence a fixed kind counts with; target, window and guardrails do not matter."""
+    if kind in FIXED:
+        return Sentence(FIXED[kind][0], subject, metric, _way(metric), 0, 0)
+    head, tail = _split(subject)
+    return Sentence(head, tail, metric, _way(metric), 0, 0)
 
 
 def _level_runs(runs: list[Run], proposals: dict[str, Proposal], level: int) -> list[Run]:
@@ -111,29 +233,73 @@ def _level(subject: str) -> int:
     return int(subject) if subject.isdigit() else 1
 
 
-def _history(kind: str, subject: str, runs: list[Run], proposals: list[Proposal]) -> list[Any]:
+def cell_name(proposal: Proposal) -> str:
+    """A cell as the grammar names it: ``"source/kind/level"``."""
+    return f"{proposal.source}/{proposal.kind}/{proposal.level}"
+
+
+def _folders(run: Run) -> set[str]:
+    """Every folder a run's change touched, each with all the folders above it."""
+    found: set[str] = set()
+    for path in run.data.get("changed") or []:
+        parts = str(path).replace("\\", "/").strip("/").split("/")[:-1]
+        for end in range(1, len(parts) + 1):
+            found.add("/".join(parts[:end]) + "/")
+    return found
+
+
+def _about(said: Sentence, proposal: Proposal) -> bool:
+    """Does this proposal belong to the sentence's subject?"""
+    if said.subject == "project":
+        return not said.of or proposal.level == _level(said.of)
+    if said.subject == "source":
+        return proposal.source == said.of
+    if said.subject == "cell":
+        return cell_name(proposal) == said.of
+    return False
+
+
+def _items(said: Sentence, runs: list[Run], proposals: list[Proposal]) -> list[Any]:
+    """Everything a sentence counts, the newest first: runs that ended, or decided proposals."""
+    if _unit(said.metric) == "proposals":
+        if said.subject == "source":
+            return list(record.decided(proposals, said.of))
+        decided = sorted(
+            (p for p in proposals if p.state in record.DECIDED),
+            key=lambda p: p.updated_ms,
+            reverse=True,
+        )
+        return [p for p in decided if _about(said, p)]
+    by_id = {p.id: p for p in proposals}
+    if said.subject == "project" and said.of:
+        return list(_level_runs(runs, by_id, _level(said.of)))
+    ended = record.settled(runs)
+    if said.subject == "project":
+        return list(ended)
+    if said.subject == "folder":
+        return [run for run in ended if said.of in _folders(run)]
+    return [
+        run
+        for run in ended
+        if (proposal := by_id.get(run.proposal)) is not None and _about(said, proposal)
+    ]
+
+
+def _history(
+    kind: str, subject: str, runs: list[Run], proposals: list[Proposal], metric: str = ""
+) -> list[Any]:
     """Everything a goal of this kind counts, the newest first: runs, or proposals."""
-    if kind == "source":
-        return list(record.decided(proposals, subject))
-    if kind == "level":
-        return list(_level_runs(runs, {p.id: p for p in proposals}, _level(subject)))
-    return list(record.settled(runs))
+    return _items(_fixed(kind, subject, metric or FIXED.get(kind, ("", ""))[1]), runs, proposals)
 
 
 def _read(metric: str, items: Sequence[Any]) -> float:
-    """One metric over these runs or proposals. The only place a metric is counted."""
-    if metric == "clean_runs":
-        return sum(1 for run in items if capability.clean(run))
-    if metric == "bad_proposals":
-        return sum(1 for proposal in items if proposal.state in record.UNWANTED)
-    if metric == "started_proposals":
-        return sum(1 for proposal in items if proposal.run)
-    return record.median([record.nudges_of(run) for run in items])
+    """One metric over these runs or proposals, counted by the kernel's registry."""
+    return metrics.read(metric, items)
 
 
 def _window(goal: Goal, runs: list[Run], proposals: list[Proposal]) -> list[Any]:
     """The first ``span`` of what the goal counts that ended after it was opened."""
-    found = _history(goal.kind, goal.subject, runs, proposals)
+    found = _history(goal.kind, goal.subject, runs, proposals, goal.metric)
     after = [item for item in found if item.updated_ms > goal.after_ms]
     return after[::-1][: goal.span]
 
@@ -191,7 +357,7 @@ def predict(
     A count is the share so far applied to the window, rounded to a whole run or proposal;
     a median is expected to stay what it was.
     """
-    found = _history(kind, subject, runs, proposals)
+    found = _history(kind, subject, runs, proposals, metric)
     counted, value = len(found), _read(metric, found)
     said: dict[str, Any] = {
         "value": None,
@@ -202,7 +368,7 @@ def predict(
     }
     if counted < PREDICT_FROM:
         return said
-    if metric == "median_nudges":
+    if _shape(metric) == "median":
         said["value"] = value
     else:
         said["value"] = (2 * span * int(value) + counted) // (2 * counted)
@@ -227,10 +393,24 @@ def lesson(goal: Goal, result: dict[str, Any]) -> str:
             f"from the source '{goal.subject}' were declined or discarded, the goal was at "
             f"most {goal.target}."
         )
+    if goal.kind == "nudges":
+        return (
+            f"Folio missed its own goal to need fewer follow-up orders: the median over "
+            f"{counted} runs was {value}, the goal was at most {goal.target}."
+        )
+    said = sentence_of(goal)
+    way = "at least" if said.direction == "at_least" else "at most"
     return (
-        f"Folio missed its own goal to need fewer follow-up orders: the median over {counted} "
-        f"runs was {value}, the goal was at most {goal.target}."
+        f"Folio missed its own goal composed for {_named(said)}: {said.metric} was {value} "
+        f"over {counted} {goal.unit}, the goal was {way} {goal.target}."
     )
+
+
+def _named(said: Sentence) -> str:
+    """A sentence's subject in English, for a lesson a coding agent reads."""
+    if said.subject == "project":
+        return f"the project's level-{said.of} work" if said.of else "the project"
+    return f"the {said.subject} '{said.of}'"
 
 
 # ------------------------------------------------------------------ opening
@@ -249,15 +429,17 @@ def _bet(
     behind: Sequence[Any],
     runs: list[Run],
     proposals: list[Proposal],
+    guards: Sequence[str] = (),
 ) -> Goal:
     """A goal with everything it holds when it opens.
 
     ``looked``: what the rule looked at (the baseline). ``behind``: the runs or proposals
-    that made the rule ask for the goal.
+    that made the rule ask for the goal. ``guards``: a composed goal's guardrails (a fixed
+    kind has the one in :data:`GUARDS`).
     """
     ids = [str(item.id) for item in behind]
-    last = _history(kind, subject, runs, proposals)[:span]
-    rail = GUARDS[kind]
+    last = _history(kind, subject, runs, proposals, metric)[:span]
+    rails = [GUARDS[kind]] if kind in GUARDS else list(guards)
     return Goal(
         id="",
         project=project,
@@ -269,13 +451,14 @@ def _bet(
         unit=unit,
         baseline={"counted": len(looked), "value": _read(metric, looked)},
         trigger={
-            "kind": TRIGGERS[kind],
+            "kind": TRIGGERS.get(kind, COMPOSED),
             "runs": ids if unit == "runs" else [],
             "proposals": ids if unit == "proposals" else [],
         },
         prediction=predict(kind, subject, metric, span, runs, proposals),
         guardrails=[
             {"metric": rail, "baseline": {"counted": len(last), "value": _read(rail, last)}}
+            for rail in rails
         ],
     )
 
@@ -343,7 +526,10 @@ def _wanted(project: str, runs: list[Run], proposals: list[Proposal]) -> list[Go
 
 
 def _key(goal: Goal) -> tuple[str, str]:
-    """One goal of a kind is open at a time; of the ``source`` kind, one per source."""
+    """One goal of a kind is open at a time; of the ``source`` kind, one per source; a
+    composed goal by its subject and metric."""
+    if goal.kind == COMPOSED:
+        return (goal.kind, f"{goal.subject} {goal.metric}")
     return (goal.kind, goal.subject if goal.kind == "source" else "")
 
 
@@ -448,6 +634,367 @@ def give_up(
     return bool(found)
 
 
+# ------------------------------------------------------------------ composed goals
+
+#: How a model is asked to compose goals. It sees the record in counts and the registry,
+#: never a setting; Python checks whatever it answers (:func:`refusal`).
+_INSTRUCTION: Final[str] = (
+    "You choose what Folio, an assistant that runs coding agents on a person's project, "
+    "aims for next. Compose at most {room} goals. Each is one sentence of this grammar: a "
+    'subject (one of `subjects`) and which one in `of` (for the project "" or a level '
+    'such as "2", a cell as source/kind/level, a source by its name, a folder by its '
+    "path ending in /), a metric from `metrics` with its direction exactly as listed, a "
+    "whole-number target and a window of {low} to {high} of the metric's unit. Pick what "
+    "the record shows is weak, and a target a little better than its last window: not "
+    "already reached, and for a count at most 2 of every 5 of the window away. Never a "
+    "subject and metric listed in `goals`. Return "
+    '{{"goals": [{{"subject": "", "of": "", "metric": "", "direction": "", "target": 0, '
+    '"window": 0}}]}}, with an empty list when nothing is worth a goal.'
+)
+
+#: What composing a goal asks a model for: a JSON object, given an instruction and data.
+Ask = Callable[[str, Any], Awaitable[dict[str, Any]]]
+
+
+def _whole(value: Any) -> int | None:
+    """A whole number from plain data; ``None`` for anything else (also ``True``)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def parse(data: Any) -> Sentence | None:
+    """A sentence from plain data (a model's answer, a goal that waits for the seal);
+    ``None`` when the data is not shaped like one. Whether it may count is :func:`refusal`'s."""
+    if not isinstance(data, dict):
+        return None
+    target = _whole(data.get("target"))
+    span = _whole(data.get("window", data.get("span")))
+    rails = data.get("guardrails") or []
+    if target is None or span is None or not isinstance(rails, list):
+        return None
+    subject, of = str(data.get("subject") or ""), str(data.get("of") or "").strip()
+    if subject == "folder" and of:
+        of = of.replace("\\", "/").strip("/") + "/"
+    return Sentence(
+        subject,
+        of,
+        str(data.get("metric") or ""),
+        str(data.get("direction") or ""),
+        target,
+        span,
+        tuple(str(rail) for rail in rails),
+    )
+
+
+def known(subject: str, runs: list[Run], proposals: list[Proposal]) -> set[str]:
+    """What ``of`` may be for a subject: only what the record holds."""
+    if subject == "project":
+        return {"", *(str(p.level) for p in proposals)}
+    if subject == "source":
+        return {p.source for p in proposals} & set(record.OWN_SOURCES)
+    if subject == "cell":
+        return {cell_name(p) for p in proposals}
+    if subject == "folder":
+        return {folder for run in record.settled(runs) for folder in _folders(run)}
+    return set()
+
+
+def _band(metric: str, baseline: float, span: int) -> int:
+    """How far a composed goal's target may lie from its baseline (:data:`BAND`)."""
+    if _shape(metric) == "median":
+        top, bottom = MEDIAN_BAND
+        return max(1, math.ceil(baseline * top / bottom))
+    top, bottom = BAND
+    return max(1, span * top // bottom)
+
+
+def _reached(metric: str, value: float, target: int) -> bool:
+    return value >= target if metrics.at_least(metric) else value <= target
+
+
+def refusal(
+    said: Sentence,
+    runs: list[Run],
+    proposals: list[Proposal],
+    *,
+    taken: Sequence[Sentence],
+    ended: Sequence[Goal],
+    room: int,
+    now: int,
+) -> dict[str, Any] | None:
+    """Why a composed sentence may not become a goal; ``None`` when it may.
+
+    ``taken``: the sentences of the open goals and of those that wait for the seal.
+    ``ended``: the goals that ended. ``room``: how many more goals may be open. The reason
+    is ``{"code", ...}`` with the numbers behind it.
+    """
+    if room <= 0:
+        return {"code": "full", "open": MAX_OPEN}
+    if said.subject not in SUBJECTS or said.of not in known(said.subject, runs, proposals):
+        return {"code": "subject_unknown", "subject": said.subject, "of": said.of}
+    metric = metrics.get(said.metric)
+    if metric is None:
+        return {"code": "metric_unregistered", "metric": said.metric}
+    if said.subject == "folder" and metric.unit != "runs":
+        return {"code": "unit", "metric": said.metric, "unit": metric.unit}
+    if said.direction != metric.way:
+        return {"code": "direction", "direction": said.direction, "registered": metric.way}
+    for rail in said.guardrails:
+        guard_metric = metrics.get(rail)
+        if guard_metric is None or guard_metric.unit != metric.unit or rail == said.metric:
+            return {"code": "guardrail_unregistered", "guardrail": rail}
+    if not SPAN_MIN <= said.span <= SPAN_MAX:
+        return {"code": "window", "span": said.span, "min": SPAN_MIN, "max": SPAN_MAX}
+    looked = _items(said, runs, proposals)[: said.span]
+    if len(looked) < said.span:
+        return {"code": "too_few", "counted": len(looked), "needed": said.span}
+    baseline = {"counted": len(looked), "value": _read(said.metric, looked)}
+    if _reached(said.metric, baseline["value"], said.target):
+        return {"code": "already_met", "baseline": baseline, "target": said.target}
+    band = _band(said.metric, baseline["value"], said.span)
+    beyond = metric.shape == "count" and not 0 <= said.target <= said.span
+    if beyond or abs(said.target - baseline["value"]) > band:
+        return {"code": "out_of_reach", "baseline": baseline, "target": said.target, "band": band}
+    if any(other.key() == said.key() for other in taken):
+        return {"code": "duplicate", "of": "open"}
+    for goal in ended:
+        if sentence_of(goal).key() == said.key() and now - goal.settled_ms < DUPLICATE_MS:
+            return {"code": "duplicate", "of": goal.id}
+    return None
+
+
+def _open_composed(
+    store: FolioStore,
+    project: str,
+    said: Sentence,
+    runs: list[Run],
+    proposals: list[Proposal],
+    now: int,
+) -> Goal:
+    """Open a checked sentence as a goal of the kind ``composed``, as a bet like any other."""
+    looked = _items(said, runs, proposals)[: said.span]
+    guards = list(dict.fromkeys([*metrics.REGISTRY[said.metric].guards, *said.guardrails]))
+    goal = _bet(
+        project,
+        COMPOSED,
+        f"{said.subject}:{said.of}",
+        metric=said.metric,
+        target=said.target,
+        span=said.span,
+        unit=_unit(said.metric),
+        looked=looked,
+        behind=looked,
+        runs=runs,
+        proposals=proposals,
+        guards=guards,
+    )
+    # Only what ends after this moment counts for the goal, never what led to it.
+    goal.after_ms = max([now, *(r.updated_ms for r in runs), *(p.updated_ms for p in proposals)])
+    goal.opened_ms = now
+    return store.open_goal(goal)
+
+
+def waiting(store: FolioStore, project: str, now: int) -> list[dict[str, Any]]:
+    """The composed goals that wait for the person's seal (mode 1), the oldest first:
+    ``[{"id", "sentence", "at_ms"}]``. One older than :data:`WAIT_MS` is no longer offered."""
+    raw = store.meta(_META_WAITING + project, "[]") or "[]"
+    try:
+        found = json.loads(raw)
+    except ValueError:
+        logger.warning("folio: the goals waiting for the seal in {} could not be read", project)
+        return []
+    if not isinstance(found, list):
+        return []
+    return [
+        item
+        for item in found
+        if isinstance(item, dict)
+        and parse(item.get("sentence")) is not None
+        and now - int(item.get("at_ms") or 0) < WAIT_MS
+    ]
+
+
+def _keep_waiting(store: FolioStore, project: str, items: list[dict[str, Any]]) -> None:
+    store.set_meta(_META_WAITING + project, json.dumps(items))
+
+
+def _room(
+    store: FolioStore, project: str, now: int, *, leave: str = ""
+) -> tuple[int, list[Sentence], list[Goal]]:
+    """How many more goals may be open, the sentences already taken (open or waiting, less
+    the waiting one ``leave``), and the goals that ended."""
+    found = store.goals(project, limit=60)
+    open_goals = [goal for goal in found if goal.state == "open"]
+    drafts = [item for item in waiting(store, project, now) if item.get("id") != leave]
+    taken = [sentence_of(goal) for goal in open_goals]
+    taken += [said for item in drafts if (said := parse(item.get("sentence"))) is not None]
+    ended = [goal for goal in found if goal.state != "open"]
+    return MAX_OPEN - len(open_goals) - len(drafts), taken, ended
+
+
+def offer(
+    store: FolioStore,
+    project: str,
+    said: Sentence,
+    runs: list[Run],
+    proposals: list[Proposal],
+    now: int,
+    *,
+    mode: int,
+) -> dict[str, Any]:
+    """A composed sentence, checked, then opened (modes 2 and 3) or put up for the person's
+    seal (mode 1); or refused, with its reason.
+
+    ``{"state": "open", "goal"}``, ``{"state": "waiting", "id"}`` or
+    ``{"state": "refused", "reason"}``.
+    """
+    room, taken, ended = _room(store, project, now)
+    reason = refusal(said, runs, proposals, taken=taken, ended=ended, room=room, now=now)
+    if reason is not None:
+        return {"state": "refused", "reason": reason}
+    if mode <= 1:
+        item = {"id": new_id(), "sentence": said.to_json(), "at_ms": now}
+        _keep_waiting(store, project, [*waiting(store, project, now), item])
+        return {"state": "waiting", "id": item["id"]}
+    goal = _open_composed(store, project, said, runs, proposals, now)
+    return {"state": "open", "goal": goal.id}
+
+
+def seal(
+    store: FolioStore,
+    project: str,
+    item_id: str,
+    runs: list[Run],
+    proposals: list[Proposal],
+    now: int,
+) -> dict[str, Any]:
+    """The person's seal on a composed goal that waits: checked again against the record as
+    it is now, then opened. A refusal leaves it waiting and says why."""
+    drafts = waiting(store, project, now)
+    item = next((d for d in drafts if d.get("id") == item_id), None)
+    said = parse(item.get("sentence")) if item is not None else None
+    if said is None:
+        return {"state": "refused", "reason": {"code": "not_waiting"}}
+    room, taken, ended = _room(store, project, now, leave=item_id)
+    reason = refusal(said, runs, proposals, taken=taken, ended=ended, room=room, now=now)
+    if reason is not None:
+        return {"state": "refused", "reason": reason}
+    goal = _open_composed(store, project, said, runs, proposals, now)
+    _keep_waiting(store, project, [d for d in drafts if d.get("id") != item_id])
+    return {"state": "open", "goal": goal.id}
+
+
+def discard(store: FolioStore, project: str, item_id: str, now: int) -> bool:
+    """The person does not want a composed goal that waits. True when one was dropped."""
+    drafts = waiting(store, project, now)
+    kept = [d for d in drafts if d.get("id") != item_id]
+    _keep_waiting(store, project, kept)
+    return len(kept) != len(drafts)
+
+
+def _shown(
+    runs: list[Run],
+    proposals: list[Proposal],
+    goals_now: list[Goal],
+    drafts: list[dict[str, Any]],
+    room: int,
+) -> dict[str, Any]:
+    """What the composing model sees: the registry and the record in counts, nothing else."""
+    found = record.cells(runs, {p.id: p for p in proposals})
+    cells = sorted(found.values(), key=lambda cell: -cell.settled)[:SHOWN]
+    folders: dict[str, int] = {}
+    for run in record.settled(runs):
+        for folder in _folders(run):
+            folders[folder] = folders.get(folder, 0) + 1
+    busiest = sorted(folders.items(), key=lambda item: (-item[1], item[0]))[:SHOWN]
+    sources = [s for s in record.sources(proposals, {}) if s["source"] in record.OWN_SOURCES]
+    listed = [{**sentence_of(g).to_json(), "state": g.state} for g in goals_now[:SHOWN]]
+    listed += [{**dict(d["sentence"]), "state": "waiting"} for d in drafts]
+    return {
+        "subjects": list(SUBJECTS),
+        "metrics": metrics.describe(),
+        "project": {
+            "settled_runs": len(record.settled(runs)),
+            "decided_proposals": sum(1 for p in proposals if p.state in record.DECIDED),
+            "levels": sorted({p.level for p in proposals}),
+        },
+        "cells": [
+            {
+                "cell": f"{cell.source}/{cell.kind}/{cell.level}",
+                "settled": cell.settled,
+                **{name: cell.outcomes.count(name) for name in record.OUTCOMES},
+                "median_nudges": record.median(list(cell.nudges)),
+            }
+            for cell in cells
+        ],
+        "sources": [
+            {key: source[key] for key in ("source", "proposed", "started", "declined", "discarded")}
+            for source in sources
+        ],
+        "folders": [{"folder": folder, "runs": count} for folder, count in busiest],
+        "goals": listed,
+        "limits": {"goals": room, "window": [SPAN_MIN, SPAN_MAX]},
+    }
+
+
+async def compose_step(
+    store: FolioStore,
+    project: Project,
+    ask: Ask,
+    now: int,
+    facts: Callable[[str], tuple[list[Run], list[Proposal]]],
+) -> int:
+    """Compose goals from the grammar for one project, when there is room for one.
+
+    At most once in :data:`COMPOSE_EVERY_MS`, and only once the project has
+    :data:`COMPOSE_FROM` settled runs, one model call (``ask``: the background seat
+    research uses, a subscription or a local model) writes up to :data:`MAX_COMPOSED`
+    sentences; each is offered (:func:`offer`). When no seat is free, ``ask`` defers:
+    nothing is composed, nothing fails, and the next pass may try again. ``facts``: the
+    project's runs and proposals (``Folio._facts``, blocking). Returns how many goals were
+    opened or put up for the seal.
+    """
+    key = project.key
+    last = store.meta(_META_COMPOSED + key, "") or ""
+    if last.isdigit() and now - int(last) < COMPOSE_EVERY_MS:
+        return 0
+    runs, proposals = await asyncio.to_thread(facts, key)
+    goals_now = store.goals(key, limit=60)
+    drafts = waiting(store, key, now)
+    open_now = sum(1 for goal in goals_now if goal.state == "open")
+    room = min(MAX_COMPOSED, MAX_OPEN - open_now - len(drafts))
+    if room <= 0 or len(record.settled(runs)) < COMPOSE_FROM:
+        return 0
+    data = _shown(runs, proposals, goals_now, drafts, room)
+    instruction = _INSTRUCTION.format(room=room, low=SPAN_MIN, high=SPAN_MAX)
+    try:
+        answer = await ask(instruction, data)
+    except CapacityDeferred as exc:
+        logger.debug("folio: no free seat to compose goals ({})", type(exc).__name__)
+        return 0
+    store.set_meta(_META_COMPOSED + key, str(now))
+    written = answer.get("goals") if isinstance(answer, dict) else None
+    made = 0
+    for item in written[:room] if isinstance(written, list) else []:
+        said = parse(item)
+        if said is None:
+            logger.info("folio: a composed goal was not a sentence of the grammar")
+            continue
+        result = offer(store, key, said, runs, proposals, now, mode=project.mode)
+        if result["state"] == "refused":
+            logger.info("folio: a composed goal was refused ({})", result["reason"]["code"])
+            continue
+        made += 1
+    return made
+
+
+def waiting_page(store: FolioStore, project: str, now: int) -> list[dict[str, Any]]:
+    """The composed goals that wait for the person's seal, as the page gets them."""
+    return [
+        {"id": str(item["id"]), "sentence": item["sentence"], "at_ms": int(item["at_ms"])}
+        for item in waiting(store, project, now)
+    ]
+
+
 # ------------------------------------------------------------------ the page
 
 
@@ -474,6 +1021,8 @@ def to_json(
         "kind": goal.kind,
         "subject": goal.subject,
         "metric": goal.metric,
+        # The registry's direction, so the page never keeps its own copy of it.
+        "direction": _way(goal.metric),
         "target": goal.target,
         "span": goal.span,
         "unit": goal.unit,
