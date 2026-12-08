@@ -8,6 +8,10 @@ against the copy, and fails unless every mutant made them fail. Each mutant
 covers one rule of the choice, the record, the goals or the lessons
 (``docs/folio-verification.md``, "Adding a mutant").
 
+The capability map (``capabilities.py``, ``reachable.py``) is not part of the
+simulated world; its mutants (area ``map``) are judged by its own tests on real
+git repositories, ``test_capabilities.py`` and ``test_reachable.py``.
+
 Before the mutants it proves two things about the harness itself:
 
 * **determinism**: two worlds run in two fresh processes, with different hash
@@ -62,6 +66,8 @@ WATCHED: tuple[str, ...] = (
     "dodaios/folio/",
     "tests/folio_world/",
     "tests/unit/folio/test_folio_world_",
+    "tests/unit/folio/test_capabilities.py",
+    "tests/unit/folio/test_reachable.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -74,6 +80,8 @@ KILLED = 1
 _SCENARIOS = "tests/unit/folio/test_folio_world_scenarios.py"
 _PROPERTIES = "tests/unit/folio/test_folio_world_properties.py"
 _HARNESS = "tests/unit/folio/test_folio_world_harness.py"
+_MAP = "tests/unit/folio/test_capabilities.py"
+_REACH = "tests/unit/folio/test_reachable.py"
 
 
 @dataclass(frozen=True)
@@ -81,7 +89,7 @@ class Mutant:
     """One planted fault: ``find`` (exactly once in ``file``) becomes ``replace``."""
 
     name: str
-    #: ``choice``, ``record``, ``goals`` or ``lessons``.
+    #: ``choice``, ``record``, ``goals``, ``lessons`` or ``map`` (the capability map).
     area: str
     #: Relative to ``dodaios/folio/``.
     file: str
@@ -268,6 +276,133 @@ MUTANTS: tuple[Mutant, ...] = (
         "",
         (f"{_SCENARIOS}::test_every_bad_end_leaves_a_lesson",),
         "a declined run's explanation is kept as a lesson",
+    ),
+    # ------------------------------------------------------------ map
+    Mutant(
+        "stale-not-revived",
+        "map",
+        "capabilities.py",
+        "                    target.state = _state(target.evidence)\n",
+        "",
+        (f"{_MAP}::test_a_stale_entry_is_current_again_only_with_evidence_that_is_there",),
+        "a stale entry is current again when a round attaches new evidence to it",
+    ),
+    Mutant(
+        "gone-evidence-kept-first",
+        "map",
+        "capabilities.py",
+        "    return [*there, *gone][:EVIDENCE_LIMIT]",
+        "    return list(kept.values())[:EVIDENCE_LIMIT]",
+        (f"{_MAP}::test_a_stale_entry_is_current_again_only_with_evidence_that_is_there",),
+        "what is there comes before what is gone, so the cap drops what is gone first",
+    ),
+    Mutant(
+        "evidence-unbounded",
+        "map",
+        "capabilities.py",
+        "    return [*there, *gone][:EVIDENCE_LIMIT]",
+        "    return [*there, *gone]",
+        (f"{_MAP}::test_a_stale_entry_is_current_again_only_with_evidence_that_is_there",),
+        "an entry keeps at most 24 evidence items",
+    ),
+    Mutant(
+        "same-words-not-joined",
+        "map",
+        "capabilities.py",
+        "return self._end(self.by_words[words]) if words in self.by_words else None",
+        "return None",
+        (f"{_MAP}::test_a_job_worded_again_joins_its_entry",),
+        "a job worded again as an entry is worded adds evidence to that entry",
+    ),
+    Mutant(
+        "replaced-wording-forgotten",
+        "map",
+        "capabilities.py",
+        "                entry.aliases = _reworded(entry.aliases, entry.job, worded)\n",
+        "",
+        (f"{_MAP}::test_a_wording_the_person_replaced_still_means_their_entry",),
+        "a corrected wording is never rewritten, and the wording it replaced is not brought back",
+    ),
+    Mutant(
+        "removed-job-brought-back",
+        "map",
+        "capabilities.py",
+        "index = _Index(self.entries(project, states=(*LISTED, *TOMBSTONES)))",
+        "index = _Index(self.entries(project))",
+        (
+            f"{_MAP}::test_a_round_brings_nothing_back_through_a_merged_or_removed_entry",
+            f"{_MAP}::test_an_edit_made_while_the_model_thinks_stands",
+        ),
+        "a removed entry stays as a tombstone, so the same job is not brought back",
+    ),
+    Mutant(
+        "git-failure-reads-as-empty",
+        "map",
+        "reachable.py",
+        'raise Unreadable(f"git grep at {self.rev[:12]}: {result.tail(300)}")',
+        "return []",
+        (
+            f"{_REACH}::test_a_git_failure_is_never_read_as_nothing_found",
+            f"{_MAP}::test_a_git_failure_changes_nothing_and_is_tried_again",
+        ),
+        "when git cannot read the tree, nothing is concluded from it",
+    ),
+    Mutant(
+        "recheck-reads-the-capped-tree",
+        "map",
+        "capabilities.py",
+        "found = reachable.declared_in(tree, unsure.values())",
+        "found = frozenset(s.key for s in reachable.collect(tree))",
+        (f"{_MAP}::test_an_unchanged_file_past_what_a_collector_reads_stays_current",),
+        "an evidence item is gone when its file no longer declares it, however many files",
+    ),
+    Mutant(
+        "function-words-count",
+        "map",
+        "capabilities.py",
+        "if len(piece) >= 3 and piece not in _FUNCTION_WORDS and not piece.isdigit():",
+        "if len(piece) >= 3 and not piece.isdigit():",
+        (f"{_MAP}::test_nearest_tells_no_match_from_a_match",),
+        "nearest returns nothing for a text that shares only function words with the map",
+    ),
+    Mutant(
+        "nearest-without-floor",
+        "map",
+        "capabilities.py",
+        "if score >= NEAREST_FLOOR:",
+        "if score > 0:",
+        (f"{_MAP}::test_nearest_returns_the_expected_entry",),
+        "a word every entry holds says nothing: nearest stays below its floor",
+    ),
+    Mutant(
+        "failed-map-takes-the-pass",
+        "map",
+        "capabilities.py",
+        "except Exception as exc:",
+        "except ArithmeticError as exc:",
+        (f"{_MAP}::test_a_failing_map_never_holds_up_research_or_the_charter",),
+        "a map step that fails rests; research and the charter keep their pass",
+    ),
+    Mutant(
+        "deep-manifest-raises",
+        "map",
+        "reachable.py",
+        "            data = json.loads(text)\n"
+        "        # A hostile manifest, nested deeper than Python reads, stops nothing.\n"
+        "        except (ValueError, RecursionError):",
+        "            data = json.loads(text)\n        except ValueError:",
+        (f"{_REACH}::test_a_manifest_nested_too_deep_declares_nothing_and_stops_nothing",),
+        "a manifest that nests deeper than Python reads declares no script",
+    ),
+    Mutant(
+        "duplicate-surfaces",
+        "map",
+        "reachable.py",
+        "            seen.setdefault(surface.key, surface)\n    return list(seen.values())",
+        "            seen.setdefault(surface.key, surface)\n"
+        "    return [s for collector in COLLECTORS for s in collector(tree)]",
+        (f"{_REACH}::test_the_same_declaration_twice_is_one_surface",),
+        "every surface is collected once",
     ),
 )
 

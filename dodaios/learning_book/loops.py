@@ -125,6 +125,18 @@ _BUILD_STATES: Final[dict[str, str]] = {
 _BUILD_LIVE: Final[frozenset[str]] = frozenset({"trial", "kept"})
 
 
+def _build_take_back(native: str, row: Mapping[str, Any]) -> bool:
+    """Whether "Built for you" offers Undo for a listed build.
+
+    The same rule as ``canUndo`` in ``views/selfBuild/BuildActions.tsx``: a build
+    on trial or kept, and an archived one that made something (its artefact has
+    a type), which ``self_build.undo`` still removes.
+    """
+    if native in _BUILD_LIVE:
+        return bool(row.get("undoable", True))
+    return native == "archived" and bool(_mapping(row.get("artefact")).get("type"))
+
+
 def self_build(found: Mapping[str, Any]) -> LoopRead:
     """The self-build ledger: ``{"builds", "status"}`` as ``GET /api/self-build`` answers."""
     status = _mapping(found.get("status"))
@@ -160,7 +172,7 @@ def self_build(found: Mapping[str, Any]) -> LoopRead:
                 observed={"measured": uses > 0, "kind": "uses", "uses": uses, "outcomes": outcomes},
                 take_back=(
                     post(f"/api/self-build/{build_id}/undo")
-                    if native in _BUILD_LIVE and row.get("undoable", True)
+                    if _build_take_back(native, row)
                     else None
                 ),
                 facts={"state": native},
@@ -258,7 +270,9 @@ def _reverted(row: Mapping[str, Any]) -> dict[str, Any]:
         track=CHANGED,
         kind=_change_kind(row),
         what="",
-        at_ms=as_int(row.get("created_ms")),
+        # When it went into effect, as a change in effect is dated (the overview's
+        # ``since_ms``): taking a change back never moves its row in time.
+        at_ms=as_int(row.get("applied_ms")) or as_int(row.get("created_ms")),
         state=TAKEN_BACK,
         evidence=text(row.get("reason")),
         facts={
