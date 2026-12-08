@@ -36,6 +36,10 @@ export function hashUnit(text: string): number {
  */
 export function noiseField(size: number, seed: number, baseCells: number, octaves: number, stretchY = 1): Float32Array {
   const field = new Float32Array(size * size);
+  // Per column, the two lattice cells and the eased weight between them; the same for every row.
+  const colA = new Int32Array(size);
+  const colB = new Int32Array(size);
+  const colS = new Float64Array(size);
   let amplitude = 1;
   let total = 0;
   for (let octave = 0; octave < octaves; octave += 1) {
@@ -44,6 +48,14 @@ export function noiseField(size: number, seed: number, baseCells: number, octave
     const random = seeded(seed * 97 + octave * 131);
     const lattice = new Float32Array(cellsX * cellsY);
     for (let index = 0; index < lattice.length; index += 1) lattice[index] = random();
+    for (let x = 0; x < size; x += 1) {
+      const fx = (x / size) * cellsX;
+      const x0 = Math.floor(fx);
+      const tx = fx - x0;
+      colA[x] = x0 % cellsX;
+      colB[x] = (x0 + 1) % cellsX;
+      colS[x] = tx * tx * (3 - 2 * tx);
+    }
     for (let y = 0; y < size; y += 1) {
       const fy = (y / size) * cellsY;
       const y0 = Math.floor(fy);
@@ -51,16 +63,16 @@ export function noiseField(size: number, seed: number, baseCells: number, octave
       const sy = ty * ty * (3 - 2 * ty);
       const row0 = (y0 % cellsY) * cellsX;
       const row1 = ((y0 + 1) % cellsY) * cellsX;
+      const out = y * size;
       for (let x = 0; x < size; x += 1) {
-        const fx = (x / size) * cellsX;
-        const x0 = Math.floor(fx);
-        const tx = fx - x0;
-        const sx = tx * tx * (3 - 2 * tx);
-        const a = x0 % cellsX;
-        const b = (x0 + 1) % cellsX;
-        const top = lattice[row0 + a] + (lattice[row0 + b] - lattice[row0 + a]) * sx;
-        const bottom = lattice[row1 + a] + (lattice[row1 + b] - lattice[row1 + a]) * sx;
-        field[y * size + x] += (top + (bottom - top) * sy) * amplitude;
+        const a = colA[x];
+        const b = colB[x];
+        const sx = colS[x];
+        const t0 = lattice[row0 + a];
+        const t1 = lattice[row1 + a];
+        const top = t0 + (lattice[row0 + b] - t0) * sx;
+        const bottom = t1 + (lattice[row1 + b] - t1) * sx;
+        field[out + x] += (top + (bottom - top) * sy) * amplitude;
       }
     }
     total += amplitude;
@@ -122,7 +134,7 @@ export interface SurfaceMaps {
 export function paintSurface(spec: SurfaceSpec, size: number): SurfaceMaps {
   const grain = noiseField(size, spec.seed, spec.cells ?? 6, 5);
   const patches = noiseField(size, spec.seed + 7, 3, 3);
-  const streaks = noiseField(size, spec.seed + 13, 24, 2, spec.streak ?? 6);
+  const streaks = spec.streak ? noiseField(size, spec.seed + 13, 24, 2, spec.streak) : null;
   const height = new Float32Array(size * size);
   const colour = canvasOf(size);
   const rough = canvasOf(size);
@@ -131,7 +143,7 @@ export function paintSurface(spec: SurfaceSpec, size: number): SurfaceMaps {
   const stainAmount = spec.stainAmount ?? 0;
   for (let index = 0; index < size * size; index += 1) {
     const g = grain[index];
-    const streak = spec.streak ? (streaks[index] - 0.5) * 0.5 : 0;
+    const streak = streaks ? (streaks[index] - 0.5) * 0.5 : 0;
     const level = Math.min(1, Math.max(0, g + streak));
     height[index] = level;
     let rgb = mix(spec.dark, spec.light, level * level);
