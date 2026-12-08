@@ -14,7 +14,7 @@
     "dodaios/agent_chat/turn_host.py": 66,
     "dodaios/agentic_ide/git_ops.py": 12,
     "dodaios/agentic_ide/git_overview.py": 12,
-    "dodaios/agentic_ide/intent.py": 12,
+    "dodaios/agentic_ide/intent_parts/spawn_parse.py": 12,
     "dodaios/agentic_ide/names.py": 12,
     "dodaios/agentic_ide/recap.py": 15,
     "dodaios/agentic_ide/session.py": 24,
