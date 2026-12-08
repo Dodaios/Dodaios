@@ -27,6 +27,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -1045,12 +1046,25 @@ class FolioStore:
             self._conn.execute("UPDATE checks SET state = ? WHERE id = ?", (state, check_id))
             self._conn.commit()
 
-    def promote_checks(self, run_id: str) -> None:
-        """The run's change was merged: the commands that checked it are kept for reuse."""
+    def promote_checks(
+        self, run_id: str, *, project: str = "", commands: Sequence[str] = ()
+    ) -> None:
+        """The run's change was merged: the commands that checked it are kept for reuse.
+
+        Those are the candidates the run first named, and those of ``project`` whose
+        command is in ``commands`` (the ones that passed on the merged change, though
+        an earlier run of the project named them first).
+        """
+        named = list(dict.fromkeys(commands)) if project else []
+        where = "origin = ?"
+        args: list[Any] = [run_id]
+        if named:
+            where += f" OR (project = ? AND command IN ({', '.join('?' for _ in named)}))"
+            args += [project, *named]
         with self._lock:
             self._conn.execute(
-                "UPDATE checks SET state = 'active' WHERE origin = ? AND state = 'candidate'",
-                (run_id,),
+                f"UPDATE checks SET state = 'active' WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
+                args,
             )
             self._conn.commit()
 

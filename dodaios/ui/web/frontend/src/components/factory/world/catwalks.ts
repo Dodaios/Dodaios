@@ -8,8 +8,10 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { SPECIALIST_WORKSHOP_IDS, type WorkshopId } from "../data/workshopRouter";
 import type { GlbKit } from "./glbKit";
 import {
-  HUB_WALKWAY_INNER, HUB_WALKWAY_OUTER, SHAFT_WALL_RADIUS, SPECIALIST_SITES,
-  TRUNK_ANGLES_DEG, WORKSHOP_SITES, siteToWorld, type WorkshopSite,
+  BRIDGE_HALF_W, HUB_DOCK_Y, HUB_WALKWAY_INNER, LEVEL_CROSSING_HALF_W, LEVEL_CROSSING_INNER_R, LEVEL_CROSSING_OUTER_R, HUB_WALKWAY_OUTER, RING_INNER_R, RING_OUTER_R, SHAFT_WALL_RADIUS,
+  SOUTH_TRANSFER_BRIDGE_X, SOUTH_TRANSFER_BRIDGE_Z, SOUTH_TRANSFER_R, SOUTH_TRANSFER_Y, SPECIALIST_SITES,
+  TRUNK_ANGLES_DEG, WORKSHOP_DECK_HALF_X, WORKSHOP_SITES, bridgeLandX, bridgeLateralZ, siteToWorld,
+  ringOuterR, southTransferFrame, type WorkshopSite,
 } from "./topology";
 import type { Frame, Walk } from "./walk";
 
@@ -31,25 +33,17 @@ type DeckMatKey = "deck" | "iron" | "steel" | "brass" | "bronze" | "lamp";
 interface DeckTextures { map: CanvasTexture; bumpMap: CanvasTexture; roughnessMap: CanvasTexture }
 
 const ORIGIN_FRAME: Frame = { x: 0, y: 0, z: 0, yaw: 0 };
-const DECK_HALF_X = 9.0; // 18 m radial span
+const DECK_HALF_X = WORKSHOP_DECK_HALF_X; // 18 m radial span
 const DECK_HALF_Z = 7.0; // 14 m tangential span
 const DECK_SLAB_H = 0.28;
 const DECK_TILE_M = 2.0; // 2 m x 2 m riveted steel diamond-grating plate tile
 const PLATFORM_OUTER_R = 57.4;
 const PLATFORM_HALF_Z = 4.4;
-const RING_INNER_R = 13.8;
-const RING_OUTER_R = 17.2;
 const RING_SEGMENTS = 36;
-const BRIDGE_LAND_R = 16.5;
-const BRIDGE_HALF_W = 1.05;
-const BRIDGE_OFFSET_Z = 3.5;
 const CATWALK_MODULE_LEN = 6.0;
 const CATWALK_DECK_LOCAL_Y = 0.956;
 const EXPANSION_SEAM = 0.02;
 const RAIL_H = 1.02;
-const SOUTH_TRANSFER_DEG = 200;
-const SOUTH_TRANSFER_R = 54.4;
-const SOUTH_TRANSFER_Y = 3.0;
 const DEG = Math.PI / 180;
 
 const _pos = new Vector3();
@@ -66,9 +60,20 @@ function shortestAngleDelta(fromRad: number, toRad: number): number {
   return d;
 }
 
-function bridgeLateralZ(site: WorkshopSite): number {
-  const delta = shortestAngleDelta(site.angleRad, TRUNK_ANGLES_DEG[site.trunkIndex] * DEG);
-  return delta >= 0 ? BRIDGE_OFFSET_Z : -BRIDGE_OFFSET_Z;
+/**
+ * Where a person arrives in a workshop: on its deck at the top of the bridge,
+ * looking into the workshop. The hub's arrival is the south overlook, looking
+ * at the final assembly in the middle of the works.
+ */
+export function arrivalSpot(id: WorkshopId): { x: number; y: number; z: number; yaw: number } {
+  if (id === "w10") return { x: 0, y: 0, z: 16.6, yaw: 0 };
+  const site = WORKSHOP_SITES[id];
+  const frame: Frame = { x: site.x, y: site.y, z: site.z, yaw: site.yaw };
+  const spot = framePoint(frame, DECK_HALF_X - 1.6, 0, bridgeLateralZ(site));
+  // Local -X (into the workshop) in world terms; a yaw looks along (-sin, -cos).
+  const dx = -Math.cos(site.yaw);
+  const dz = Math.sin(site.yaw);
+  return { x: spot.x, y: spot.y, z: spot.z, yaw: Math.atan2(-dx, -dz) };
 }
 
 function makeFrameMatrix(frame: Frame): Matrix4 {
@@ -427,7 +432,7 @@ function buildSpecialistDeck(
     insulatorMatrices.push(new Matrix4().compose(corner, new Quaternion().setFromAxisAngle(_up, site.yaw), new Vector3(0.85, 0.85, 0.85)));
   }
 
-  const bridgeEndX = site.radius - Math.sqrt(BRIDGE_LAND_R * BRIDGE_LAND_R - bridgeZ * bridgeZ);
+  const bridgeEndX = bridgeLandX(frame, site.radius, bridgeZ);
   appendBridgeSegments(
     framePoint(frame, DECK_HALF_X, 0, bridgeZ), framePoint(frame, bridgeEndX, -site.y, bridgeZ),
     site.yaw, bridgeMatrices, insulatorMatrices, collector, hasCatwalkGlb,
@@ -441,11 +446,7 @@ function buildSpecialistDeck(
 function buildSouthTransferStation(
   collector: StaticCollector, walk: Walk, bridgeMatrices: Matrix4[], insulatorMatrices: Matrix4[], hasCatwalkGlb: boolean,
 ): void {
-  const rad = SOUTH_TRANSFER_DEG * DEG;
-  const frame: Frame = {
-    x: Math.cos(rad) * SOUTH_TRANSFER_R, y: SOUTH_TRANSFER_Y, z: Math.sin(rad) * SOUTH_TRANSFER_R,
-    yaw: Math.atan2(Math.sin(rad), -Math.cos(rad)),
-  };
+  const frame: Frame = southTransferFrame();
   const fm = makeFrameMatrix(frame);
   collector.box("deck", fm, 3.6, 0.26, 8.4, 0, -0.13, 0);
   collector.box("steel", fm, 3.74, 0.58, 8.54, 0, -0.57, 0);
@@ -454,16 +455,46 @@ function buildSouthTransferStation(
     collector.bollard(framePoint(frame, -1.4, 0, sz));
     collector.railing(framePoint(frame, -1.7, 0, sz), framePoint(frame, 1.7, 0, sz));
   }
-  const bridgeZ = 2.6;
+  const bridgeZ = SOUTH_TRANSFER_BRIDGE_Z;
   addGappedRailing(collector, frame, true, 1.72, -4.1, 4.1, [[bridgeZ - 1.25, bridgeZ + 1.25]]);
-  const bridgeEndX = SOUTH_TRANSFER_R - Math.sqrt(BRIDGE_LAND_R * BRIDGE_LAND_R - bridgeZ * bridgeZ);
+  const bridgeEndX = bridgeLandX(frame, SOUTH_TRANSFER_R, bridgeZ);
   appendBridgeSegments(
-    framePoint(frame, 1.8, 0, bridgeZ), framePoint(frame, bridgeEndX, -SOUTH_TRANSFER_Y, bridgeZ),
+    framePoint(frame, SOUTH_TRANSFER_BRIDGE_X, 0, bridgeZ), framePoint(frame, bridgeEndX, -SOUTH_TRANSFER_Y, bridgeZ),
     frame.yaw, bridgeMatrices, insulatorMatrices, collector, hasCatwalkGlb,
   );
   walk.deck(frame, -1.9, 2.0, -4.2, 4.2, 0, "w10:platform");
-  walk.ramp(frame, 1.8, bridgeEndX, bridgeZ - BRIDGE_HALF_W, bridgeZ + BRIDGE_HALF_W, 0, -SOUTH_TRANSFER_Y, "w10:bridge");
+  walk.ramp(frame, SOUTH_TRANSFER_BRIDGE_X, bridgeEndX, bridgeZ - BRIDGE_HALF_W, bridgeZ + BRIDGE_HALF_W, 0, -SOUTH_TRANSFER_Y, "w10:bridge");
   walk.deck(frame, bridgeEndX - 0.15, bridgeEndX + 1.0, bridgeZ - BRIDGE_HALF_W, bridgeZ + BRIDGE_HALF_W, -SOUTH_TRANSFER_Y, "w10:bridge");
+}
+
+/**
+ * The four rail trunks cross the ring walkway at grade. Each crossing is a flush plate with
+ * the rails set in it, so a person steps across; the sleds give way to anyone on the rails
+ * (see `OrderFlowSystem`), and signal posts on the outer edge mark the crossing.
+ */
+function buildLevelCrossings(collector: StaticCollector, walk: Walk): void {
+  const len = LEVEL_CROSSING_OUTER_R - LEVEL_CROSSING_INNER_R;
+  const W = LEVEL_CROSSING_HALF_W;
+  const top = HUB_DOCK_Y;
+  for (const deg of TRUNK_ANGLES_DEG) {
+    const theta = deg * DEG;
+    // Local +X runs radially inward from the crossing's outer end; local Z along the ring.
+    const frame: Frame = {
+      x: Math.cos(theta) * LEVEL_CROSSING_OUTER_R, y: 0, z: Math.sin(theta) * LEVEL_CROSSING_OUTER_R,
+      yaw: Math.atan2(Math.sin(theta), -Math.cos(theta)),
+    };
+    const fm = makeFrameMatrix(frame);
+    collector.box("deck", fm, len, top, 2 * W, len / 2, top / 2, 0);
+    for (const sz of [-1, 1]) {
+      collector.box("brass", fm, len, 0.05, 0.1, len / 2, top + 0.005, sz * (W - 0.05));
+      collector.box("steel", fm, len, 0.05, 0.1, len / 2, top, sz * 0.75);
+      const foot = framePoint(frame, 0.45, 0, sz * (W + 0.45));
+      const head = framePoint(frame, 0.45, 1.9, sz * (W + 0.45));
+      collector.strut("iron", foot, head, 0.12, 0.12);
+      collector.box("lamp", makeFrameMatrix({ x: head.x, y: head.y, z: head.z, yaw: frame.yaw }), 0.22, 0.3, 0.22, 0, 0.12, 0);
+    }
+    walk.deck(frame, 0, len, -W, W, top, "w10:crossing");
+  }
 }
 
 function buildW10RingAndOverlook(collector: StaticCollector, walk: Walk, insulatorMatrices: Matrix4[]): void {
@@ -475,21 +506,17 @@ function buildW10RingAndOverlook(collector: StaticCollector, walk: Walk, insulat
   const outerGapAngles: number[] = TRUNK_ANGLES_DEG.map((d) => d * DEG);
   for (const site of SPECIALIST_SITES) {
     const bz = bridgeLateralZ(site);
-    const pt = siteToWorld(site, site.radius - Math.sqrt(BRIDGE_LAND_R * BRIDGE_LAND_R - bz * bz), -site.y, bz);
+    const pt = siteToWorld(site, bridgeLandX({ x: site.x, y: site.y, z: site.z, yaw: site.yaw }, site.radius, bz), -site.y, bz);
     outerGapAngles.push(Math.atan2(pt.z, pt.x));
   }
-  const tRad = SOUTH_TRANSFER_DEG * DEG;
-  const tFrame: Frame = { x: Math.cos(tRad) * SOUTH_TRANSFER_R, y: SOUTH_TRANSFER_Y, z: Math.sin(tRad) * SOUTH_TRANSFER_R, yaw: Math.atan2(Math.sin(tRad), -Math.cos(tRad)) };
-  const tPt = framePoint(tFrame, SOUTH_TRANSFER_R - Math.sqrt(BRIDGE_LAND_R * BRIDGE_LAND_R - 2.6 * 2.6), -SOUTH_TRANSFER_Y, 2.6);
+  const tFrame: Frame = southTransferFrame();
+  const tPt = framePoint(tFrame, bridgeLandX(tFrame, SOUTH_TRANSFER_R, SOUTH_TRANSFER_BRIDGE_Z), -SOUTH_TRANSFER_Y, SOUTH_TRANSFER_BRIDGE_Z);
   outerGapAngles.push(Math.atan2(tPt.z, tPt.x));
 
   const trunkRads = TRUNK_ANGLES_DEG.map((d) => d * DEG);
   const southRad = Math.PI * 0.5;
   const near = (ang: number, list: readonly number[], tol: number): boolean => list.some((g) => Math.abs(shortestAngleDelta(ang, g)) < tol);
-  const outerRAt = (ang: number): number => {
-    const d = Math.abs(shortestAngleDelta(ang, southRad));
-    return d >= 24 * DEG ? RING_OUTER_R : RING_OUTER_R + (19.6 - RING_OUTER_R) * Math.cos((d / (24 * DEG)) * Math.PI * 0.5) ** 2;
-  };
+  const outerRAt = ringOuterR;
 
   for (let i = 0; i < RING_SEGMENTS; i += 1) {
     const a0 = (i / RING_SEGMENTS) * Math.PI * 2;
@@ -556,6 +583,7 @@ export function buildCatwalkNetwork(kit: GlbKit, walk: Walk): CatwalkNetwork {
   }
   buildSouthTransferStation(collector, walk, bridgeMatrices, insulatorMatrices, hasCatwalkGlb);
   buildW10RingAndOverlook(collector, walk, insulatorMatrices);
+  buildLevelCrossings(collector, walk);
 
   const ownedGeometries = collector.build(materials, group);
   const ownedInstanced: InstancedMesh[] = [];

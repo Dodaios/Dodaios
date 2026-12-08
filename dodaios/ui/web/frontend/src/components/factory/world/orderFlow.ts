@@ -12,6 +12,7 @@ import {
 } from "../data/workshopRouter";
 import type { GlbAssetKey, GlbKit } from "./glbKit";
 import { buildViaductCurve, HUB_DOCK_Y, WORKSHOP_SITES, type TrunkIndex } from "./topology";
+import { boxBlocks, type MovingBox } from "./collision";
 
 /**
  * Physical Order Flow System (F082): maps up to 10 active visible `FactoryOrder`s
@@ -35,6 +36,20 @@ const HUB_STAGE_Y = HUB_DOCK_Y;
 const HUB_ROTATE_SPEED = 0.045;
 const POSE_HEIGHT = 1.45;
 const TRUNK_BRANCH_STEP_Y = 0.018;
+/** Closest two sleds may come, centre to centre: a loaded sled's length and a buffer. */
+const SLED_GAP_M = 4.6;
+/** How far back a sled looks for room when it first appears on a rail. */
+const SLED_BACKOFF_M = 0.5;
+/** How fast a sled that stops (waiting, failed, queued) rolls to its place, in curve per second. */
+const SETTLE_RATE = 0.12;
+/** Longest frame step the sleds move in one go, so a stalled tab never teleports them. */
+const MAX_STEP_S = 0.1;
+/** A loaded sled's footprint and height over the rail top, for people around it. */
+const SLED_HALF_L_M = 2.0;
+const SLED_HALF_W_M = 1.35;
+const SLED_TALL_M = 4.0;
+/** Room a sled keeps from a person in its way. */
+const PERSON_ROOM_M = 0.6;
 const BEACON_RADIUS = 0.09;
 const BEACON_CORNERS: readonly (readonly [number, number, number])[] = [
   [-1.62, 1.29, -1.02], [1.62, 1.29, -1.02], [-1.62, 1.29, 1.02], [1.62, 1.29, 1.02],
@@ -76,6 +91,16 @@ interface OrderSledEntry {
   phase: number; speed: number; trunkSlot: number; deliveredSlot: number; deliveredTotal: number;
   lastCurveT: number; posePos: Vector3; poseDir: Vector3; worldMatrix: Matrix4;
 }
+/** One sled's wish for this frame: where it starts, how fast it moves, and where it stops. */
+interface RailMover {
+  key: string;
+  id: SpecialistWorkshopId;
+  loops: boolean;
+  rate: number;
+  start: number;
+  target?: number;
+}
+interface PlacedSled { pos: Vector3; dir: Vector3; trunk: TrunkIndex; remaining: number }
 interface ShowcaseSledEntry { spec: ShowcaseSpec; hitRoot: Group; trunkIndex: TrunkIndex; worldMatrix: Matrix4; }
 interface InstancedLayer { mesh: InstancedMesh; geometry: BufferGeometry; }
 
@@ -234,12 +259,24 @@ export class OrderFlowSystem {
   private readonly tmpBeaconMat = new Matrix4();
   private frozenTime = 0;
   private disposed = false;
+  /** Where each sled on a rail is (curve parameter), or null while it waits in its workshop. */
+  private readonly railU = new Map<string, number | null>();
+  private readonly curveLength = {} as Record<SpecialistWorkshopId, number>;
+  private lastClock: number | null = null;
+  private readonly placed: PlacedSled[] = [];
+  private readonly probe = new Vector3();
+  private readonly probeDir = new Vector3();
+  private person: { x: number; y: number; z: number } | null = null;
+  private readonly boxes: MovingBox[] = [];
 
   constructor(kit: GlbKit) {
     this.kit = kit;
     this.group.name = "order-flow-system";
     this.branchOffsets = computeBranchOffsets();
-    for (const id of SPECIALIST_WORKSHOP_IDS) this.curves[id] = buildViaductCurve(id);
+    for (const id of SPECIALIST_WORKSHOP_IDS) {
+      this.curves[id] = buildViaductCurve(id);
+      this.curveLength[id] = this.curves[id].getLength();
+    }
 
     this.sledLayers = buildConsolidatedLayers(
       kit, "rail_sled", MAX_ACTIVE_ORDER_SLEDS, "order-sled",
@@ -287,6 +324,7 @@ export class OrderFlowSystem {
       if (!nextIds.has(sessionId)) {
         this.group.remove(entry.hitRoot);
         this.orderEntries.delete(sessionId);
+        this.railU.delete(sessionId);
       }
     }
 
@@ -335,33 +373,54 @@ export class OrderFlowSystem {
   update(time: number, still: boolean): void {
     if (this.disposed) return;
     const tClock = still ? this.frozenTime : (this.frozenTime = time);
-    const trunkOccupied: Array<{ trunk: TrunkIndex; u: number }> = [];
+    const dt = this.lastClock === null ? 0 : Math.max(0, Math.min(MAX_STEP_S, tClock - this.lastClock));
+    this.lastClock = tClock;
     const cargoCounts = new Map<DeliverableKind, number>();
     for (const kind of this.cargoBatches.keys()) cargoCounts.set(kind, 0);
+
+    // Every sled that runs on a rail, in one queue, so no two ever share the same stretch.
+    const neededShowcase = Math.max(0, AMBIENT_SHOWCASE_TARGET - this.orderEntries.size);
+    const movers: RailMover[] = [];
+    let budget = MAX_ACTIVE_ORDER_SLEDS;
+    for (const entry of this.orderEntries.values()) {
+      if (budget <= 0) break;
+      budget -= 1;
+      if (entry.state === "delivered") continue;
+      movers.push(this.orderMover(entry, tClock));
+    }
+    for (let i = 0; i < this.showcaseEntries.length; i += 1) {
+      const showcase = this.showcaseEntries[i];
+      if (i >= neededShowcase || budget <= 0) {
+        showcase.hitRoot.visible = false;
+        this.railU.delete(showcase.spec.id);
+        continue;
+      }
+      budget -= 1;
+      const spec = showcase.spec;
+      movers.push({
+        key: spec.id, id: spec.workshopId, loops: true, rate: spec.speed * (TRANSIT_MAX_T - TRANSIT_MIN_T),
+        start: TRANSIT_MIN_T + fract(spec.phase + tClock * spec.speed) * (TRANSIT_MAX_T - TRANSIT_MIN_T),
+      });
+    }
+    this.advanceRail(movers, dt);
 
     let sledCount = 0;
     let amberCount = 0;
     let crimsonCount = 0;
-
+    budget = MAX_ACTIVE_ORDER_SLEDS;
     for (const entry of this.orderEntries.values()) {
-      if (sledCount >= MAX_ACTIVE_ORDER_SLEDS) { entry.hitRoot.visible = false; continue; }
-      this.poseOrderSled(entry, tClock);
-      if (entry.state !== "delivered") {
-        trunkOccupied.push({ trunk: WORKSHOP_SITES[entry.routing.primaryWorkshop].trunkIndex, u: entry.lastCurveT });
-      }
+      if (budget <= 0) { entry.hitRoot.visible = false; continue; }
+      budget -= 1;
+      if (!this.poseOrderSled(entry, tClock)) continue;
       this.writeSledInstance(sledCount++, entry.worldMatrix, entry.routing.deliverableKind, cargoCounts);
       if (entry.state === "question") amberCount = this.writeCornerBeacons(this.amberBeacons, amberCount, entry.worldMatrix);
       else if (entry.state === "failed") crimsonCount = this.writeCornerBeacons(this.crimsonBeacons, crimsonCount, entry.worldMatrix);
     }
-
-    const neededShowcase = Math.max(0, AMBIENT_SHOWCASE_TARGET - this.orderEntries.size);
-    for (let i = 0; i < this.showcaseEntries.length; i += 1) {
+    for (let i = 0; i < this.showcaseEntries.length && i < neededShowcase; i += 1) {
       const showcase = this.showcaseEntries[i];
-      if (i >= neededShowcase || sledCount >= MAX_ACTIVE_ORDER_SLEDS) { showcase.hitRoot.visible = false; continue; }
-      const u = TRANSIT_MIN_T + fract(showcase.spec.phase + tClock * showcase.spec.speed) * (TRANSIT_MAX_T - TRANSIT_MIN_T);
-      const blocked = trunkOccupied.some((occ) => occ.trunk === showcase.trunkIndex && Math.abs(occ.u - u) < 0.11);
-      showcase.hitRoot.visible = !blocked;
-      if (blocked) continue;
+      const u = this.railU.get(showcase.spec.id);
+      showcase.hitRoot.visible = u !== undefined && u !== null && sledCount < MAX_ACTIVE_ORDER_SLEDS;
+      if (!showcase.hitRoot.visible || u === undefined || u === null) continue;
       this.placeAlongCurve(showcase.hitRoot, showcase.worldMatrix, showcase.spec.workshopId, u);
       this.writeSledInstance(sledCount++, showcase.worldMatrix, showcase.spec.kind, cargoCounts);
     }
@@ -498,9 +557,128 @@ export class OrderFlowSystem {
     }
   }
 
-  private poseOrderSled(entry: OrderSledEntry, tClock: number): void {
-    entry.hitRoot.visible = true;
+/** Where an order's sled wants to be on its rail: running round, or rolling to where it waits. */
+  private orderMover(entry: OrderSledEntry, tClock: number): RailMover {
+    const key = entry.sessionId;
+    const id = entry.routing.primaryWorkshop;
+    if (entry.state === "working") {
+      return {
+        key, id, loops: true, rate: entry.speed * (TRANSIT_MAX_T - TRANSIT_MIN_T),
+        start: TRANSIT_MIN_T + fract(entry.phase + tClock * entry.speed) * (TRANSIT_MAX_T - TRANSIT_MIN_T),
+      };
+    }
+    let target: number;
+    if (entry.state === "question") target = Math.max(0.72, Math.min(0.9, 0.88 - entry.trunkSlot * 0.045));
+    else if (entry.state === "failed" || entry.state === "stopped") target = Math.max(0.24, Math.min(0.6, 0.56 - entry.trunkSlot * 0.06));
+    else target = Math.max(TRANSIT_MIN_T, Math.min(0.22, 0.06 + entry.trunkSlot * 0.04));
+    return { key, id, loops: false, rate: SETTLE_RATE, start: target, target };
+  }
+
+  /**
+   * Moves every rail sled one step without letting any two overlap. Sleds are taken in the
+   * order they reach the hub; each one moves only as far as the stretch ahead is free, so a
+   * sled behind waits (a queue), and the sled in front can always move: nothing deadlocks.
+   * A sled that comes round to its workshop again waits there until its exit is clear.
+   */
+  private advanceRail(movers: RailMover[], dt: number): void {
+    const remaining = (m: RailMover): number => {
+      const u = this.railU.get(m.key);
+      if (u === null) return Infinity;
+      return (1 - (u ?? m.start)) * this.curveLength[m.id];
+    };
+    movers.sort((a, b) => remaining(a) - remaining(b) || (a.key < b.key ? -1 : 1));
+    this.placed.length = 0;
+    for (const m of movers) {
+      const prev = this.railU.get(m.key);
+      let u: number | null;
+      if (prev === undefined) {
+        u = this.firstFree(m.id, m.start);
+      } else if (prev === null) {
+        u = this.isFree(m.id, TRANSIT_MIN_T) ? TRANSIT_MIN_T : null;
+      } else {
+        let next: number;
+        if (m.target === undefined) next = prev + m.rate * dt;
+        // A rail runs one way: a sled that stops past its waiting place stays where it is.
+        else next = prev < m.target ? Math.min(m.target, prev + m.rate * dt) : prev;
+        if (m.loops && next > TRANSIT_MAX_T) u = this.isFree(m.id, TRANSIT_MIN_T) ? TRANSIT_MIN_T : null;
+        else u = next === prev || this.isFree(m.id, next) ? next : prev;
+      }
+      this.railU.set(m.key, u);
+      if (u !== null) {
+        this.placed.push({
+          pos: this.railPoint(m.id, u, new Vector3()), dir: this.curves[m.id].getTangentAt(Math.max(0, Math.min(1, u)), new Vector3()),
+          trunk: WORKSHOP_SITES[m.id].trunkIndex,
+          remaining: (1 - u) * this.curveLength[m.id],
+        });
+      }
+    }
+    this.boxes.length = 0;
+    for (const p of this.placed) this.boxes.push(this.sledBox(p.pos, p.dir));
+  }
+
+  /** The nearest free place at or behind `u` on a rail, or null when the whole way back is taken. */
+  private firstFree(id: SpecialistWorkshopId, u: number): number | null {
+    const step = SLED_BACKOFF_M / this.curveLength[id];
+    for (let t = u; t >= TRANSIT_MIN_T - 1e-9; t -= step) if (this.isFree(id, t)) return t;
+    return null;
+  }
+
+  /**
+   * Whether a sled fits at `u`: clear of every sled already placed this frame, and on a
+   * shared trunk at least a sled's gap behind the one ahead, counted along the way to the
+   * hub, so two branches never feed sleds into their junction side by side.
+   */
+  private isFree(id: SpecialistWorkshopId, u: number): boolean {
+    this.railPoint(id, u, this.probe);
+    const trunk = WORKSHOP_SITES[id].trunkIndex;
+    const remaining = (1 - u) * this.curveLength[id];
+    if (this.person) {
+      this.curves[id].getTangentAt(Math.max(0, Math.min(1, u)), this.probeDir);
+      if (boxBlocks(this.sledBox(this.probe, this.probeDir), this.person.x, this.person.y, this.person.z, PERSON_ROOM_M)) return false;
+    }
+    for (const p of this.placed) {
+      if (p.pos.distanceToSquared(this.probe) < SLED_GAP_M * SLED_GAP_M) return false;
+      if (p.trunk === trunk && Math.abs(p.remaining - remaining) < SLED_GAP_M) return false;
+    }
+    return true;
+  }
+
+  private railPoint(id: SpecialistWorkshopId, u: number, out: Vector3): Vector3 {
+    this.curves[id].getPointAt(Math.max(0, Math.min(1, u)), out);
+    out.y -= this.branchOffsets[id];
+    return out;
+  }
+
+  /** Where the person is, so sleds stop short of them; null when nobody walks the works. */
+  setPerson(position: { x: number; y: number; z: number } | null): void {
+    this.person = position ? { x: position.x, y: position.y, z: position.z } : null;
+  }
+
+  /** Every sled on the rails this frame as a box a person cannot walk into. */
+  movingBoxes(): readonly MovingBox[] {
+    return this.boxes;
+  }
+
+  private sledBox(pos: Vector3, dir: Vector3): MovingBox {
+    const flat = Math.hypot(dir.x, dir.z) || 1;
+    return {
+      x: pos.x, y: pos.y, z: pos.z, dirX: dir.x / flat, dirZ: dir.z / flat,
+      halfL: SLED_HALF_L_M, halfW: SLED_HALF_W_M, height: SLED_TALL_M,
+    };
+  }
+
+  /** Smallest centre distance between two sleds on the rails, for audits; Infinity with fewer than two. */
+  auditMinSledGap(): number {
+    let best = Infinity;
+    for (let i = 0; i < this.placed.length; i += 1) {
+      for (let j = i + 1; j < this.placed.length; j += 1) best = Math.min(best, this.placed[i].pos.distanceTo(this.placed[j].pos));
+    }
+    return best;
+  }
+
+  private poseOrderSled(entry: OrderSledEntry, tClock: number): boolean {
     if (entry.state === "delivered") {
+      entry.hitRoot.visible = true;
       const theta = (entry.deliveredSlot / entry.deliveredTotal) * Math.PI * 2 + tClock * HUB_ROTATE_SPEED;
       const cos = Math.cos(theta);
       const sin = Math.sin(theta);
@@ -510,24 +688,16 @@ export class OrderFlowSystem {
       entry.lastCurveT = TRANSIT_MAX_T;
       entry.posePos.set(this.tmpPos.x, this.tmpPos.y + POSE_HEIGHT, this.tmpPos.z);
       entry.poseDir.copy(this.tmpDir);
-      return;
+      return true;
     }
-
-    let u = TRANSIT_MIN_T;
-    if (entry.state === "working") {
-      u = TRANSIT_MIN_T + fract(entry.phase + tClock * entry.speed) * (TRANSIT_MAX_T - TRANSIT_MIN_T);
-    } else if (entry.state === "question") {
-      u = Math.max(0.72, Math.min(0.9, 0.88 - entry.trunkSlot * 0.045));
-    } else if (entry.state === "failed" || entry.state === "stopped") {
-      u = Math.max(0.24, Math.min(0.6, 0.56 - entry.trunkSlot * 0.06));
-    } else {
-      u = Math.max(TRANSIT_MIN_T, Math.min(0.22, 0.06 + entry.trunkSlot * 0.04));
-    }
-
+    const u = this.railU.get(entry.sessionId);
+    entry.hitRoot.visible = u !== undefined && u !== null;
+    if (u === undefined || u === null) return false;
     entry.lastCurveT = u;
     this.placeAlongCurve(entry.hitRoot, entry.worldMatrix, entry.routing.primaryWorkshop, u);
     entry.posePos.set(this.tmpPos.x, this.tmpPos.y + POSE_HEIGHT, this.tmpPos.z);
     entry.poseDir.copy(this.tmpDir);
+    return true;
   }
 
   private placeAlongCurve(target: Group, outMatrix: Matrix4, id: SpecialistWorkshopId, u: number): void {

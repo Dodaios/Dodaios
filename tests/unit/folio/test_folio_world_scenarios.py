@@ -10,8 +10,9 @@ without a mark, that its world really produces the case.
 The worlds drive Folio's own code (``tests/folio_world/driver.py``):
 ``dodaios.folio.loop``, ``dodaios.folio.choice``, ``dodaios.folio.record``,
 ``dodaios.folio.capability``, ``dodaios.folio.goals``, ``dodaios.folio.store``,
-``dodaios.folio.builder``, ``dodaios.folio.review`` and
-``dodaios.folio.established``; a change to any of them selects these tests.
+``dodaios.folio.builder``, ``dodaios.folio.checks``, ``dodaios.folio.critic``,
+``dodaios.folio.review`` and ``dodaios.folio.established``; a change to any of
+them selects these tests.
 """
 
 from __future__ import annotations
@@ -179,6 +180,62 @@ def test_every_bad_end_leaves_a_lesson() -> None:
     assert _all(claims.failures_leave_lessons, [*_seeds("busy_life"), *_seeds("resting")]) == []
 
 
+# ------------------------------------------------------------------ the judge's checks
+
+
+def test_a_check_a_merged_change_passed_is_kept() -> None:
+    """A ``CHECK:`` command that passed is a candidate until a change it passed is merged;
+    then it is kept, also when the run that first named it ended without a merge."""
+    traces = [*_seeds("reusable_checks"), *_seeds("mixed")]
+    for trace in traces:
+        assert claims.kept_late(trace), (
+            "no check was first named by a run that did not merge: the scenario would be vacuous"
+        )
+    assert _all(claims.checks_kept_when_proved, traces) == []
+
+
+def test_kept_checks_judge_every_later_change_of_their_area_first() -> None:
+    """Every change is judged first with the kept checks of its folder, in the judge's
+    order, never with those of another folder, and the first that fails stops the judge."""
+    traces = _seeds("reusable_checks")
+    for trace in traces:
+        ran = [oracles.kept_checks_run(j.kept, j.files, j.ran)[0] for j in trace.judged]
+        assert any(ran), "no kept check ever judged a change: the scenario would be vacuous"
+        assert any(j.kept and not r for j, r in zip(trace.judged, ran, strict=True)), (
+            "no change was ever judged beside a kept check of another folder"
+        )
+    assert _all(claims.kept_checks_judge_their_area, [*traces, *_seeds("busy_life")]) == []
+
+
+def test_a_mistake_a_check_caught_once_is_caught_again() -> None:
+    """A change that breaks what an earlier merged change proved is refused by the check
+    that proved it, unless a kept check that fails for every change stopped it first."""
+    traces = _seeds("reusable_checks")
+    for trace in traces:
+        assert len(claims.caught_by_their_check(trace)) >= 5, (
+            "fewer than 5 changes broke a kept check: the scenario would be vacuous"
+        )
+    assert _all(claims.regressions_caught, traces) == []
+
+
+def test_a_check_that_keeps_failing_is_archived() -> None:
+    """A kept check counts each change it judges, and the failure that puts its failures
+    3 above its passes archives it; from then on it judges nothing."""
+    traces = _seeds("reusable_checks")
+    for trace in traces:
+        archived = {
+            check.command
+            for key in trace.keys.values()
+            for check in claims.store_of(trace).checks(key, states=("archived",))
+        }
+        rotten = {command for commands in trace.rotten.values() for command in commands}
+        assert rotten and rotten <= archived, (
+            "the check the world broke for good was never archived: the scenario would be vacuous"
+        )
+    checked = [*traces, *_seeds("busy_life"), *_seeds("outage")]
+    assert _all(claims.checks_archived_by_the_rule, checked) == []
+
+
 # ------------------------------------------------------------------ the lifecycle
 
 
@@ -188,3 +245,11 @@ def test_every_change_of_state_is_one_the_doc_allows(name: str) -> None:
     trace = worlds.run(name, worlds.SCENARIO_SEEDS[0])
     assert trace.moves
     assert oracles.illegal_moves(trace.moves) == []
+
+
+@pytest.mark.parametrize("name", sorted(worlds.PLANS))
+def test_every_run_removes_its_worktree(name: str) -> None:
+    """Each run's worktree is gone once the run has ended, whatever the end."""
+    trace = worlds.run(name, worlds.SCENARIO_SEEDS[0])
+    assert trace.judged, "the judge never ran: the scenario would be vacuous"
+    assert claims.worktrees_removed(trace) == []

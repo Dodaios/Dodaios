@@ -126,7 +126,8 @@ export function FactoryView() {
         asking={handheld.open ? null : asking} onHandheld={() => toggle.current()} onAnswer={(sessionId) => openHandheld("ask", sessionId)} onExit={exit}
         onCameraMode={(mode) => engine.current?.setCameraMode(mode)}
         onFocusWorkshop={(id) => engine.current?.focusWorkshop(id)}
-        onToggleSound={() => engine.current?.setSoundEnabled(!engine.current.isSoundEnabled())} />
+        onToggleSound={() => engine.current?.setSoundEnabled(!engine.current.isSoundEnabled())}
+        onToggleView={() => engine.current?.toggleView()} />
       {handheld.open && (
         <Handheld say={say} orders={orders} source={source} tab={handheld.tab} onTab={(tab) => setHandheld((known) => ({ ...known, tab }))}
           selected={handheld.selected} onSelect={(selected) => setHandheld((known) => ({ ...known, selected }))}
