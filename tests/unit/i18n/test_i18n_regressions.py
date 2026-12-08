@@ -135,7 +135,8 @@ def test_select_tests_picks_catalog_tests_for_locale_json_edits() -> None:
     [
         ("de-DE", "de"),
         ("pt_PT", "pt"),
-        ("fr-FR", "en"),
+        ("fr-FR", "fr"),
+        ("et-EE", "en"),
         (None, "en"),
     ],
 )
@@ -149,7 +150,9 @@ def test_hangup_and_overlay_normalize_bcp47_and_none(raw: str | None, expected: 
     if expected == "pt":
         assert "desligar" in q
     elif expected == "de":
-        assert "auflegen" in q
+        assert "auflegen" in q  # i18n-allow
+    elif expected == "fr":
+        assert "raccrocher" in q
     else:
         assert "hang up" in q
 
