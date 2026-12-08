@@ -9,6 +9,7 @@ const cloudApi = vi.hoisted(() => ({
   fetchSessionCloudStatus: vi.fn(),
   fetchSessionCloudDiff: vi.fn(),
   applySessionCloudResult: vi.fn(),
+  syncSessionCloud: vi.fn(),
 }));
 vi.mock("@/lib/agentCloudApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/agentCloudApi")>()),
@@ -273,4 +274,27 @@ describe("ThreadCloudBar", () => {
     expect(cloudApi.fetchSessionCloudStatus).toHaveBeenCalledTimes(2);
     expect(screen.getByText("task_123")).toBeTruthy();
   });
+
+  it("shows live running state and triggers sync on Refresh for live-reattach Claude Cloud threads", async () => {
+    const claudeLive: CloudCapability = { ...CLAUDE_CLOUD, supports_live_reattach: true };
+    cloudApi.syncSessionCloud.mockReset().mockResolvedValue({ ok: true, syncing: true, running: true });
+    cloudApi.fetchSessionCloudStatus.mockResolvedValue({
+      runner: "claude-cli", mode: "session", task_id: "session_01LIVE", status: "idle",
+      url: "https://claude.ai/code/session_01LIVE", summary: "", can_diff: false, can_apply: true,
+    });
+    const claudeSession = {
+      ...baseSession,
+      provider: "claude-api",
+      computer_id: "cloud",
+      vendor_session: "session_01LIVE",
+    };
+    const { rerender } = render(<ThreadCloudBar session={claudeSession} cloud={claudeLive} running />);
+    expect(screen.getByText(/running/i)).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByTestId("thread-cloud-refresh")); });
+    expect(cloudApi.syncSessionCloud).toHaveBeenCalledWith("s-cloud-1");
+
+    rerender(<ThreadCloudBar session={claudeSession} cloud={claudeLive} running={false} />);
+    await screen.findByText("idle");
+  });
 });
+

@@ -20,15 +20,26 @@ from dodaios.agent_chat.surface_kits import kit_for
 from dodaios.ui.web import agent_chat_routes as _r
 
 
+def _has_pending_remote_turns(state: Any) -> bool:
+    """Read-only probe for pending cloud or detached-SSH turns after a cold reboot."""
+    db_path = getattr(state, "agent_chat_db", None)
+    if not db_path:
+        return False
+    from dodaios.agent_chat.remote_turn_resume import has_remote_turns_in_db
+
+    return has_remote_turns_in_db(db_path)
+
+
 def schedule_turn_reattach(state: Any) -> asyncio.Task[None] | None:
-    """Carry on the thread turns the turn host kept running, right after boot.
+    """Carry on turns the turn host or remote runners kept alive, right after boot.
 
     Called by the two real app entry points beside the Agentic IDE's
     ``schedule_boot_restore``. Without it a reattached turn waited for the
-    first window to open a chat: its output piled up in the host and an
-    approval its CLI asked for stayed unanswered meanwhile. Building the
+    first window to open a chat: its output piled up in the host or cloud and
+    an approval its CLI asked for stayed unanswered meanwhile. Building the
     service is what reattaches (``AgentChatService._seal_orphaned_turns``),
-    so this builds it only when the host or its spool holds something.
+    so this builds it only when the host, its spool, or the DB holds a live
+    hosted/remote turn.
     """
     from dodaios.agent_chat import turn_host_client
 
@@ -49,7 +60,11 @@ def schedule_turn_reattach(state: Any) -> asyncio.Task[None] | None:
 
     async def _run() -> None:
         await asyncio.sleep(_r._REATTACH_DELAY_S)
-        if not await asyncio.to_thread(turn_host_client.may_hold_turns):
+        has_hosted = await asyncio.to_thread(turn_host_client.may_hold_turns)
+        has_remote = (
+            False if has_hosted else await asyncio.to_thread(_has_pending_remote_turns, state)
+        )
+        if not has_hosted and not has_remote:
             return
         if (await asyncio.to_thread(_r._service_from_state, state)) is None:
             _r.log.warning("agent chat: thread turns wait — the chat service could not be built")
