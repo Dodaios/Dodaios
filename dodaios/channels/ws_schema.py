@@ -104,6 +104,10 @@ class WSCommand(BaseModel):
         # default) fills the composer; "insert" pastes into the focused field
         # of whatever application is in front.
         "stt_dictate",
+        # A window's answer to a dictation routed into the app: payload
+        # {"id": <DictationTranscript.delivery_id>, "result": "field" |
+        # "terminal" | "composer" | "inactive" | "none"}.
+        "dictation_delivery",
         # Drag-drop a mission/output card onto the Jarvis dock: payload
         # {slug, utterance, status, summary?, error?, mission_id?, thread_id?}.
         # Pulls the sub-agent task into the live conversation context.

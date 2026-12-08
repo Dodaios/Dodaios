@@ -7,6 +7,8 @@
       "listening": "Hört zu",
       "start": "Diktat starten",
       "stop": "Diktat beenden",
+      "sound": "Ton beim Starten und Beenden des Diktats",
+      "sound_master_off": "Soundeffekte sind für die ganze App unter Einstellungen ausgeschaltet.",
       "unavailable": "Diktieren ist auf diesem Computer nicht eingerichtet.",
       "cannot_type": "Text kann gerade nicht in andere Apps geschrieben werden.",
       "engine_no_key": "Für {configured} ist kein Schlüssel gespeichert, deshalb wird Sprache auf diesem Computer erkannt.",
