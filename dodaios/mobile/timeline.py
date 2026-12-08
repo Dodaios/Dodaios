@@ -23,11 +23,112 @@ def _text(value: Any, limit: int = _MAX_TEXT) -> str:
     return str(value or "").strip()[:limit]
 
 
+def _sanitize_sources(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        value = _text(item, 60)
+        if value and value not in out:
+            out.append(value)
+        if len(out) >= 6:
+            break
+    return out
+
+
+def _sanitize_options(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        label = _text(item.get("label"), 120)
+        if not label:
+            continue
+        out.append(
+            {
+                "id": _text(item.get("id"), 80),
+                "label": label,
+                "action": _text(item.get("action"), 40) or "send_prompt",
+                "prompt": _text(item.get("prompt"), 600),
+                "primary": bool(item.get("primary")),
+            }
+        )
+        if len(out) >= 4:
+            break
+    return out
+
+
+def _fold_notice(
+    payload: dict[str, Any],
+    *,
+    seq: int,
+    ts: int,
+    rows: list[dict[str, Any]],
+    open_insights: dict[str, dict[str, Any]],
+) -> None:
+    notice_kind = str(payload.get("kind") or "")
+    if notice_kind == "proactive_insight_resolved":
+        insight_id = str(payload.get("insight_id") or "")
+        row = open_insights.get(insight_id)
+        if row is not None:
+            status = _text(payload.get("status") or payload.get("outcome"), 40)
+            row["resolved"] = "" if status == "reopened" else status
+            row["status"] = status
+            row["chosen_option_label"] = _text(payload.get("option_label"), 120)
+        return
+    if payload.get("voice_covered"):
+        return
+    if notice_kind == "proactive_insight":
+        text = _text(payload.get("voice") or payload.get("text") or payload.get("title"), 1200)
+        if not text:
+            return
+        insight_id = _text(payload.get("insight_id"), 120)
+        row = {
+            "id": f"n-{seq}",
+            "kind": "notice",
+            "notice_kind": notice_kind,
+            "text": text,
+            "status": _text(payload.get("status"), 40),
+            "ts_ms": ts,
+            "insight_id": insight_id,
+            "category": _text(payload.get("category"), 80),
+            "urgency": _text(payload.get("urgency"), 32) or "normal",
+            "title": _text(payload.get("title"), 200),
+            "sources": _sanitize_sources(payload.get("sources")),
+            "options": _sanitize_options(payload.get("options")),
+            "resolved": "",
+            "chosen_option_label": "",
+        }
+        if insight_id:
+            open_insights[insight_id] = row
+        rows.append(row)
+        return
+    # What the assistant said on its own (``agent_chat/proactive_voice``)
+    # reads in its words; an item told inside the message before it is not
+    # drawn again.
+    text = _text(payload.get("voice") or payload.get("text") or payload.get("report"), 1200)
+    if notice_kind in _SILENT_NOTICES or not text or is_background_notice(payload):
+        return
+    rows.append(
+        {
+            "id": f"n-{seq}",
+            "kind": "notice",
+            "notice_kind": notice_kind,
+            "text": text,
+            "status": _text(payload.get("status"), 40),
+            "ts_ms": ts,
+        }
+    )
+
+
 def fold_events(events: list[dict[str, Any]], *, running: bool = False) -> dict[str, Any]:
     """Rows for the phone plus the open approvals and the last event seq."""
     rows: list[dict[str, Any]] = []
     open_approvals: dict[str, dict[str, Any]] = {}
     open_questions: dict[str, dict[str, Any]] = {}
+    open_insights: dict[str, dict[str, Any]] = {}
     turn_text: dict[str, int] = {}  # turn_id -> index of its assistant row
     last_seq = 0
 
@@ -99,25 +200,7 @@ def fold_events(events: list[dict[str, Any]], *, running: bool = False) -> dict[
             if row is not None:
                 row["answered"] = True
         elif kind == "notice":
-            notice_kind = str(payload.get("kind") or "")
-            # What the assistant said on its own (``agent_chat/proactive_voice``)
-            # reads in its words; an item told inside the message before it is not
-            # drawn again.
-            text = _text(payload.get("voice") or payload.get("text") or payload.get("report"), 1200)
-            if payload.get("voice_covered"):
-                continue
-            if notice_kind in _SILENT_NOTICES or not text or is_background_notice(payload):
-                continue
-            rows.append(
-                {
-                    "id": f"n-{seq}",
-                    "kind": "notice",
-                    "notice_kind": notice_kind,
-                    "text": text,
-                    "status": _text(payload.get("status"), 40),
-                    "ts_ms": ts,
-                }
-            )
+            _fold_notice(payload, seq=seq, ts=ts, rows=rows, open_insights=open_insights)
         elif kind == "error":
             text = _text(payload.get("message") or payload.get("text"), 600)
             if text:

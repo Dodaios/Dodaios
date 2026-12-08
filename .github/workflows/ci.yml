@@ -333,7 +333,9 @@ jobs:
         uses: ./.github/actions/install-locked
         with:
           tools-only: "true"
-          with: typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging jsonschema
+          # pytest, pytest-asyncio, hypothesis, tomlkit and fastapi: the folio-mutants gate
+          # runs the Folio harness (tests/folio_world) against each planted mutant.
+          with: typer platformdirs click httpx rich pyyaml pydantic loguru python-dotenv packaging jsonschema pytest pytest-asyncio hypothesis tomlkit fastapi
       - name: Run every static gate
         env:
           PRIVACY_PRIVATE_EMAILS: ${{ vars.PRIVACY_PRIVATE_EMAILS }}
