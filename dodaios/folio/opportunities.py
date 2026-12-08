@@ -31,7 +31,17 @@ A round asks for many cheap candidates in one call, then filters them in Python:
 
 What passes is ranked by spread first (:func:`spread`): no two of the top
 candidates share a source and a move. At most :data:`PASS_ON` of them are
-``chosen``, the ones the next step (feature bets) may draft a case from.
+``chosen`` (:func:`rank`), the ones the next step (feature bets) drafts a case
+from (:meth:`Opportunities.cases`).
+
+**Taste** (#2361). A cell is one source with one move. The bets drafted from a
+cell's candidates are its record (``record.bet_cells``): the chosen slots go to
+the cells the person's decisions favour (``record.taste``: few decided cases,
+or bets that were kept), one slot in :data:`LOT_EVERY` to a cell drawn by lot,
+and none to a cell that rests (``record.bet_rest``). A round is shown the
+person's latest "no"s with their reasons, word for word, and a candidate that
+resembles one of them by words (:func:`resembles`) without saying in one
+sentence how it differs is refused (``turned_down``).
 
 A round runs only for a project whose charter is in force, whose capability map
 is complete, with room in its build queue and a free model seat, and at most once
@@ -50,6 +60,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import random
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -59,7 +70,7 @@ from loguru import logger
 
 from dodaios.core.trigger_context import CapacityDeferred
 
-from . import capabilities, charter, sources
+from . import bets, capabilities, charter, record, sources
 from . import investigate as inv
 from .capacity import ForegroundActive
 from .context import Deps
@@ -112,6 +123,19 @@ PROPOSE_MAX_TOKENS: Final[int] = 5_000
 PAGE_ROWS: Final[int] = 60
 #: A request counted at least this often by the self-build loop is a need.
 NOTICED_TIMES: Final[int] = 2
+#: One chosen slot in this many goes to a cell drawn by lot (#2361): counted over the cases
+#: drafted for the project, so every third case the person sees comes from a cell the
+#: record did not pick, and a cell the first answers put low still gets heard.
+LOT_EVERY: Final[int] = 3
+#: What seeds the lot, with the project and the slot's place: the same slot draws the same.
+LOT_SEED: Final[str] = "folio-opportunity-lot"
+#: A candidate resembles a case the person turned down when its job and that case share
+#: words weighing at least this much (the weighted Dice score of :func:`closest`, 0 to 1).
+#: Looser than a duplicate (above 0.6): "export a month to the calendar" resembles
+#: "export the week as a calendar file"; "share a board with a link" does not.
+RESEMBLES: Final[float] = 0.35
+#: One sentence on how a candidate differs from a case the person turned down.
+MAX_DIFFERS_CHARS: Final[int] = 240
 
 _META_ROUND: Final[str] = "opportunities.round."
 _META_SUBJECTS: Final[str] = "opportunities.subjects."
@@ -129,7 +153,10 @@ limit), remove (what could go away), automate (a job the person does by hand), s
 situation or audience).
 Stay inside the charter's limits and outside what it says the project is not. Do not restate
 a capability on the map or an earlier candidate.
-Return {{candidates: [{{source, move, job, text, refs, field, inverts}}]}} with at most
+turned_down lists cases the person said no to, by number, each with their reason in their own
+words. A candidate that resembles one of them must say in one sentence how it differs from
+each one it resembles, in differs: [{{case, how}}].
+Return {{candidates: [{{source, move, job, text, refs, field, inverts, differs}}]}} with at most
 {PER_SOURCE} candidates per source. job is the job a user could then get done, in at most 12
 words, worded like the map's jobs. text says what it is in one or two sentences."""
 
@@ -386,6 +413,9 @@ def parse(
         inverts = _number(entry.get("inverts"))
         if inverts is not None:
             detail["inverts"] = inverts
+        differs = _differs(entry.get("differs"))
+        if differs:
+            detail["differs"] = differs
         found.append(
             Candidate(
                 id=new_id(),
@@ -408,6 +438,18 @@ def parse(
             )
         )
     return found, unreadable
+
+
+def _differs(raw: Any) -> list[dict[str, Any]]:
+    """``[{"case": n, "how": sentence}]`` as written, one per case number, the sentence
+    cut to :data:`MAX_DIFFERS_CHARS`; entries without a number or a sentence are left out."""
+    found: dict[int, str] = {}
+    for entry in raw if isinstance(raw, list) else []:
+        number = _number(entry.get("case")) if isinstance(entry, dict) else None
+        how = _clean(entry.get("how"), MAX_DIFFERS_CHARS) if isinstance(entry, dict) else ""
+        if number is not None and how and number not in found:
+            found[number] = how
+    return [{"case": number, "how": how} for number, how in found.items()]
 
 
 def founded(
@@ -507,9 +549,9 @@ def crossed(
     return out
 
 
-def closest(job: str, others: Sequence[tuple[str, str]]) -> tuple[str, str, float]:
-    """The one of ``others`` (``(id, job)``) whose job is nearest to ``job`` by words,
-    as ``(id, job, score)``; ``("", "", 0.0)`` when none shares a word.
+def scores(job: str, others: Sequence[tuple[str, str]]) -> list[tuple[str, str, float]]:
+    """How near each of ``others`` (``(id, text)``) is to ``job`` by words, as
+    ``(id, text, score)`` in their order, 0 (no word shared) to 1.
 
     The capability map's measure (:meth:`capabilities.CapabilityMap.nearest`): a
     weighted Dice coefficient over the words that can name a job, a word weighing
@@ -517,7 +559,7 @@ def closest(job: str, others: Sequence[tuple[str, str]]) -> tuple[str, str, floa
     query = capabilities._words(job)
     bags = [(key, text, capabilities._words(text)) for key, text in others]
     if not query or not bags:
-        return "", "", 0.0
+        return [(key, text, 0.0) for key, text in others]
     held: Counter[str] = Counter(word for _key, _text, bag in bags for word in bag)
     total = len(bags)
 
@@ -526,12 +568,23 @@ def closest(job: str, others: Sequence[tuple[str, str]]) -> tuple[str, str, floa
         return math.log(1 + (total - n + 0.5) / (n + 0.5))
 
     asked = sum(weight(word) for word in query)
-    best: tuple[str, str, float] = ("", "", 0.0)
+    out: list[tuple[str, str, float]] = []
     for key, text, bag in bags:
         shared = query & bag
-        if not shared:
-            continue
-        score = 2 * sum(weight(w) for w in shared) / (asked + sum(weight(w) for w in bag))
+        score = (
+            2 * sum(weight(w) for w in shared) / (asked + sum(weight(w) for w in bag))
+            if shared
+            else 0.0
+        )
+        out.append((key, text, score))
+    return out
+
+
+def closest(job: str, others: Sequence[tuple[str, str]]) -> tuple[str, str, float]:
+    """The one of ``others`` (``(id, job)``) whose job is nearest to ``job`` by words
+    (:func:`scores`), as ``(id, job, score)``; ``("", "", 0.0)`` when none shares a word."""
+    best: tuple[str, str, float] = ("", "", 0.0)
+    for key, text, score in scores(job, others):
         if score > best[2]:
             best = (key, text, score)
     return best
@@ -599,6 +652,184 @@ def pick(ranked: Sequence[Candidate]) -> list[Candidate]:
         pairs.add((candidate.source, candidate.move))
         out.append(candidate)
     return out
+
+
+# ------------------------------------------------------------------ taste (#2361)
+
+
+def _cell(candidate: Candidate) -> record.BetCellKey:
+    return (candidate.source, candidate.move)
+
+
+def lot_slot(place: int) -> bool:
+    """Whether the chosen slot at ``place`` (from 0, over the cases drafted for the
+    project) goes to a cell drawn by lot: the last of every :data:`LOT_EVERY`."""
+    return place % LOT_EVERY == LOT_EVERY - 1
+
+
+def draw(project: str, place: int, cells: Sequence[record.BetCellKey]) -> record.BetCellKey:
+    """The cell the lot gives the slot at ``place``: one of ``cells``, each as likely. Seeded
+    with the project and the place, so the same slot draws the same."""
+    pool = sorted(set(cells))
+    luck = random.Random(f"{LOT_SEED}:{project}:{place}")  # noqa: S311 - a seeded lot, not a secret
+    return pool[luck.randrange(len(pool))]
+
+
+def rank(
+    passed: Sequence[Candidate],
+    cells: Mapping[record.BetCellKey, record.BetCell],
+    resting: Mapping[record.BetCellKey, Any],
+    *,
+    project: str,
+    shown: int,
+) -> list[Candidate]:
+    """Choose from ``passed`` and rank it; returns the chosen, best first.
+
+    At most :data:`PASS_ON` slots, no two from the same cell and none from a cell that
+    rests. The slot at place ``shown + i`` (``shown``: the cases drafted for the project so
+    far) goes to a cell drawn by lot when :func:`lot_slot` says so (its candidate is marked
+    ``detail["drawn"]``), else to the cell the person's decisions favour most
+    (``record.taste``), among equals the one with fewer decided cases, then the order of
+    :func:`spread`. In a drawn cell the candidate first in spread order stands. Every
+    passed candidate gets its ``rank``: the chosen first, then the rest by spread."""
+    order = spread(passed)
+    place = {id(row): i for i, row in enumerate(order)}
+
+    def favour(row: Candidate) -> tuple[Any, ...]:
+        cell = cells.get(_cell(row))
+        return (-record.taste(cell), cell.decided if cell else 0, place[id(row)])
+
+    chosen: list[Candidate] = []
+    used: set[record.BetCellKey] = set()
+    for slot in range(PASS_ON):
+        open_ = [row for row in order if _cell(row) not in used and _cell(row) not in resting]
+        if not open_:
+            break
+        if lot_slot(shown + slot):
+            cell = draw(project, shown + slot, [_cell(row) for row in open_])
+            best = next(row for row in open_ if _cell(row) == cell)
+            best.detail["drawn"] = True
+        else:
+            best = min(open_, key=favour)
+        chosen.append(best)
+        used.add(_cell(best))
+    picked = {id(row) for row in chosen}
+    for number, row in enumerate([*chosen, *(r for r in order if id(r) not in picked)], 1):
+        row.rank = number
+    return chosen
+
+
+def resembles(
+    job: str, turned: Sequence[Mapping[str, Any]]
+) -> list[tuple[int, Mapping[str, Any], float]]:
+    """The cases the person turned down (numbered from 1, as a round shows them) that
+    ``job`` resembles by words: a score (:func:`scores`) of at least :data:`RESEMBLES`
+    against the case's title or the job of the candidate it was drafted from."""
+    texts = [
+        (str(number), text)
+        for number, case in enumerate(turned, 1)
+        for text in (str(case.get("title") or ""), str(case.get("job") or ""))
+        if text
+    ]
+    best: dict[int, float] = {}
+    for key, _text, score in scores(job, texts):
+        best[int(key)] = max(best.get(int(key), 0.0), score)
+    return [
+        (number, turned[number - 1], score)
+        for number, score in sorted(best.items())
+        if score >= RESEMBLES
+    ]
+
+
+def unaddressed(candidate: Candidate, turned: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """Why ``candidate`` is refused for resembling a case the person turned down without
+    saying how it differs from it (``differs`` names the case's number with a sentence);
+    ``None`` when it resembles none, or says how it differs from each it resembles."""
+    said = {
+        entry.get("case")
+        for entry in candidate.detail.get("differs") or []
+        if isinstance(entry, dict) and entry.get("how")
+    }
+    for number, case, score in resembles(candidate.job, turned):
+        if number not in said:
+            return {
+                "code": "turned_down",
+                "case": str(case.get("id") or ""),
+                "title": str(case.get("title") or ""),
+                "reason": str(case.get("reason") or ""),
+                "score": round(score, 3),
+            }
+    return None
+
+
+def _name_cases(candidate: Candidate, turned: Sequence[Mapping[str, Any]]) -> None:
+    """Name the bet behind each case number a candidate's ``differs`` gives; a number the
+    round did not show is left out."""
+    named = []
+    for entry in candidate.detail.get("differs") or []:
+        number = entry.get("case")
+        if isinstance(number, int) and 1 <= number <= len(turned):
+            named.append({**entry, "bet": str(turned[number - 1].get("id") or "")})
+    if named:
+        candidate.detail["differs"] = named
+    else:
+        candidate.detail.pop("differs", None)
+
+
+@dataclass
+class Taste:
+    """What the person made of a project's bets, as a round reads it."""
+
+    #: Per cell of bets, its record (``record.bet_cells``).
+    cells: dict[record.BetCellKey, record.BetCell] = field(default_factory=dict)
+    #: The cells that rest now, with since when, until when and why.
+    resting: dict[record.BetCellKey, dict[str, Any]] = field(default_factory=dict)
+    #: Cases drafted from the project's opportunities so far: where the next slot stands.
+    shown: int = 0
+    #: The person's latest "no"s, newest first, each with the job of its candidate.
+    turned: list[dict[str, Any]] = field(default_factory=list)
+
+
+def linked(store: FolioStore, project: str, ids: Sequence[str]) -> dict[str, tuple[str, str, str]]:
+    """``{id: (source, move, job)}`` of the project's candidates among ``ids``."""
+    wanted = sorted({key for key in ids if key})
+    if not wanted:
+        return {}
+    _ensure(store)
+    conn, lock = store.database()
+    found: dict[str, tuple[str, str, str]] = {}
+    for start in range(0, len(wanted), 400):
+        chunk = wanted[start : start + 400]
+        marks = ", ".join("?" for _ in chunk)
+        with lock:
+            rows = conn.execute(
+                "SELECT id, source, move, job FROM opportunities"  # noqa: S608 - fixed columns, bound values
+                f" WHERE project = ? AND id IN ({marks})",
+                [project, *chunk],
+            ).fetchall()
+        found.update({str(r[0]): (str(r[1]), str(r[2]), str(r[3])) for r in rows})
+    return found
+
+
+def taste(store: FolioStore, project: str, stamp: int) -> Taste:
+    """Read the project's bets as a round needs them. Blocking; counts only."""
+    every = bets.bets(store, project)
+    links = linked(store, project, [bet.opportunity for bet in every])
+    cells = record.bet_cells(every, {key: (v[0], v[1]) for key, v in links.items()})
+    resting = {key: found for key, cell in cells.items() if (found := record.bet_rest(cell, stamp))}
+    turned = [
+        {**row, "job": links.get(str(row["opportunity"]), ("", "", ""))[2]}
+        for row in record.turned_down(every)
+    ]
+    shown = sum(1 for bet in every if bet.opportunity)
+    return Taste(cells=cells, resting=resting, shown=shown, turned=turned)
+
+
+def bets_record(store: FolioStore, project: str, stamp: int) -> dict[str, Any]:
+    """The project's record of bets for ``GET /api/folio`` (``record.bets_json``)."""
+    every = bets.bets(store, project)
+    links = linked(store, project, [bet.opportunity for bet in every])
+    return record.bets_json(every, {key: (v[0], v[1]) for key, v in links.items()}, stamp)
 
 
 # ------------------------------------------------------------------ the inputs
@@ -740,11 +971,21 @@ class Opportunities:
 
         Nothing runs, and nothing is stored or logged as a failure, when the build
         queue is full, the charter is not in force, a round ran within
-        :data:`ROUND_EVERY_MS`, the map is not complete or no seat is free."""
+        :data:`ROUND_EVERY_MS`, the person's share for bets is zero,
+        ``bets.MAX_CASES`` cases wait for the person already,
+        the map is not complete or no seat is free. After a round, a case is drafted
+        from each chosen candidate while there is room (:meth:`cases`)."""
         if room <= 0 or project.blocked:
             return False
         stamp = now_ms()
         if not await asyncio.to_thread(due, self.store, project.key, stamp):
+            return False
+        # A bets share of zero stops discovery (``bets.may_discover``'s first rule). Its
+        # second, a discovery within the share's seven days, is this round's own weekly
+        # cadence already; asked here it would hold the next round back by a moment.
+        if (await asyncio.to_thread(bets.shares, self.store, project.key))["bets"] <= 0:
+            return False
+        if await asyncio.to_thread(self._waiting, project.key) >= bets.MAX_CASES:
             return False
         lines = await asyncio.to_thread(charter.in_force, self.store.path, project.key)
         if lines is None:
@@ -754,7 +995,10 @@ class Opportunities:
         if not await asyncio.to_thread(self.seat_free):
             return False
         try:
-            await self.round(project, threads, lines)
+            work = await self.round(project, threads, lines)
+            # It counts against the bets share of self-started work (``bets.within_shares``).
+            await asyncio.to_thread(bets.note_discovery, self.store, project.key, work.at_ms)
+            await self.cases(project, work, lines)
         except ForegroundActive:
             raise  # the person took the seat: the loop waits, as for research
         except CapacityDeferred as exc:
@@ -762,6 +1006,46 @@ class Opportunities:
             # still due and runs at a later pass. Not a failure of the round.
             logger.info("folio: opportunities of {} wait for a seat ({})", project.name, exc)
         return True
+
+    def _waiting(self, project: str) -> int:
+        return len(bets.bets(self.store, project, stages=("case",)))
+
+    async def cases(
+        self, project: Project, work: Round, lines: Mapping[str, list[str]]
+    ) -> list[bets.Bet]:
+        """Draft a case from each chosen candidate of ``work``, best first, while fewer than
+        ``bets.MAX_CASES`` cases wait: one model call each (``bets.draft``, through
+        :meth:`ask`). A case starts nothing; it waits for the person. A draft the checks
+        refuse is logged and skipped; a chosen candidate without room stays as it is."""
+        chosen = sorted((row for row in work.rows if row.state == "chosen"), key=lambda r: r.rank)
+        if not chosen:
+            return []
+        room = bets.MAX_CASES - await asyncio.to_thread(self._waiting, project.key)
+        jobs = [
+            entry.job
+            for entry in capabilities.CapabilityMap(self.store).entries(
+                project.key, states=("current",)
+            )[:MAP_SHOWN]
+        ]
+        drafted: list[bets.Bet] = []
+        for row in chosen[: max(0, room)]:
+            try:
+                bet = await bets.draft(
+                    self.store,
+                    project,
+                    row.to_json(),
+                    self.deps.config(),
+                    in_force=lines,
+                    capabilities=jobs,
+                    ask=self.ask,
+                )
+            except bets.Refused as exc:
+                logger.info("folio: no case drafted from candidate {} ({})", row.id, exc)
+                continue
+            drafted.append(bet)
+        if drafted:
+            self.deps.changed()
+        return drafted
 
     async def _need(self, project: Project, threads: Sequence[str]) -> dict[str, str]:
         """The person's own actions: their coding threads in the project (Folio's own
@@ -822,6 +1106,7 @@ class Opportunities:
         work.subject = _subject(store, project.key)
         readings = await self._readings(work.subject)
         earlier = candidates(store, project.key)
+        known = await asyncio.to_thread(taste, store, project.key, stamp)
         principles = list(lines.get("principles") or [])
         limits = list(lines.get("limits") or [])
         raw = await self.ask(
@@ -844,6 +1129,15 @@ class Opportunities:
                     for ref, row in readings.items()
                 ],
                 "earlier": [row.job for row in earlier[:EARLIER_SHOWN]],
+                "turned_down": [
+                    {
+                        "case": number,
+                        "title": case["title"],
+                        "problem": case["problem"],
+                        "reason": case["reason"],
+                    }
+                    for number, case in enumerate(known.turned, 1)
+                ],
             },
             max_tokens=PROPOSE_MAX_TOKENS,
         )
@@ -862,13 +1156,16 @@ class Opportunities:
             )
             if candidate.source == "outside":
                 candidate.detail["subject"] = work.subject
+            if reason is None:
+                reason = unaddressed(candidate, known.turned)
+            _name_cases(candidate, known.turned)
             if reason is not None:
                 candidate.state, candidate.reason = "refused", reason
             else:
                 open_.append(candidate)
         work.rows.extend(written)
         open_ = await self._charter(work, open_, limits)
-        self._novelty(work, open_, earlier)
+        self._novelty(work, open_, earlier, known)
         await asyncio.to_thread(_save, store, work.rows, work.summary())
         read = [
             s for s in _loads(store.meta(_META_SUBJECTS + project.key), []) if isinstance(s, str)
@@ -948,13 +1245,25 @@ class Opportunities:
         return kept
 
     def _novelty(
-        self, work: Round, rows: Sequence[Candidate], earlier: Sequence[Candidate]
+        self,
+        work: Round,
+        rows: Sequence[Candidate],
+        earlier: Sequence[Candidate],
+        known: Taste | None = None,
     ) -> None:
-        """Mark duplicates; rank what passes by spread; choose the top."""
+        """Mark duplicates; choose by the person's taste and the lot, and rank (:func:`rank`).
+        A reshaped candidate that resembles a turned-down case without saying how it
+        differs is refused first, as a written one was before the charter."""
+        known = known or Taste()
         cmap = capabilities.CapabilityMap(self.store)
         compared = [(row.id, row.job) for row in earlier]
         passed: list[Candidate] = []
         for row in sorted(rows, key=lambda r: r.n):
+            if row.reshaped_from:
+                refusal = unaddressed(row, known.turned)
+                if refusal is not None:
+                    row.state, row.reason = "refused", refusal
+                    continue
             distance, near = novelty(cmap, work.project, row.job, compared)
             row.distance = round(distance, 3)
             if distance < MIN_DISTANCE:
@@ -962,12 +1271,18 @@ class Opportunities:
                 row.reason = {"code": "duplicate", **near, "distance": row.distance}
                 continue
             row.state = "passed"
+            rests = known.resting.get(_cell(row))
+            if rests is not None:
+                row.reason = {
+                    "code": "cell_rests",
+                    "since_ms": rests["since_ms"],
+                    "until_ms": rests["until_ms"],
+                }
             passed.append(row)
             compared.append((row.id, row.job))
-        ranked = spread(passed)
-        for place, row in enumerate(ranked, 1):
-            row.rank = place
-        for row in pick(ranked):
+        for row in rank(
+            passed, known.cells, known.resting, project=work.project, shown=known.shown
+        ):
             row.state = "chosen"
 
 

@@ -77,6 +77,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_opportunities.py",
     "tests/unit/folio/test_folio_learning.py",
     "tests/unit/folio/test_bets.py",
+    "tests/unit/folio/test_taste.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -96,6 +97,9 @@ _OPPS = "tests/unit/folio/test_opportunities.py"
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
 #: Feature bets (``bets.py``): their own tests, on ``folio.db`` and once end to end.
 _BETS = "tests/unit/folio/test_bets.py"
+#: Folio's taste in bets (#2361): the record per cell, its rests, the ranking, the lot and
+#: the resemblance check, on ``folio.db`` and on a real round; and the planted person.
+_TASTE = "tests/unit/folio/test_taste.py"
 
 
 @dataclass(frozen=True)
@@ -104,7 +108,8 @@ class Mutant:
 
     name: str
     #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge``, ``map`` (the capability map)
-    #: ``opportunities`` (the opportunity round) or ``bets`` (feature bets).
+    #: ``opportunities`` (the opportunity round), ``bets`` (feature bets) or ``taste`` (what
+    #: the person's decisions on bets teach the round).
     area: str
     #: Relative to ``dodaios/folio/``.
     file: str
@@ -867,6 +872,177 @@ MUTANTS: tuple[Mutant, ...] = (
         "        best = open_shares[0]",
         (f"{_BETS}::test_the_share_furthest_behind_starts_next",),
         "the share furthest behind its part starts next",
+    ),
+    # ------------------------------------------------------------ taste (#2361)
+    Mutant(
+        "taste-rests-after-two",
+        "taste",
+        "record.py",
+        "    streak = cell.decided_cases[:BET_REST_AFTER]\n    if len(streak) < BET_REST_AFTER or",
+        "    streak = cell.decided_cases[:2]\n    if len(streak) < 2 or",
+        (
+            f"{_TASTE}::test_three_turned_down_cases_in_a_row_rest_the_cell_and_a_kept_bet_ends_the_rest",
+        ),
+        "three cases turned down in a row rest the cell",
+    ),
+    Mutant(
+        "taste-kept-bet-leaves-the-rest",
+        "taste",
+        "record.py",
+        "    if now >= until or any(at > since for at in cell.kept_ms):",
+        "    if now >= until:",
+        (
+            f"{_TASTE}::test_three_turned_down_cases_in_a_row_rest_the_cell_and_a_kept_bet_ends_the_rest",
+        ),
+        "a kept bet of the cell ends its rest",
+    ),
+    Mutant(
+        "taste-rest-never-runs-out",
+        "taste",
+        "record.py",
+        "    if now >= until or any(",
+        "    if any(",
+        (
+            f"{_TASTE}::test_three_turned_down_cases_in_a_row_rest_the_cell_and_a_kept_bet_ends_the_rest",
+        ),
+        "a cell rests for 28 days from its third no",
+    ),
+    Mutant(
+        "taste-kept-bets-not-counted",
+        "taste",
+        "record.py",
+        "        return self.taken + self.further + self.fruitful + self.kept\n",
+        "        return self.taken + self.further + self.fruitful\n",
+        (
+            f"{_TASTE}::test_the_counts_per_cell_follow_each_bet_to_its_end",
+            f"{_TASTE}::test_ranking_prefers_few_decided_cases_and_kept_bets_and_skips_a_resting_cell",
+        ),
+        "a cell's points count its kept bets",
+    ),
+    Mutant(
+        "taste-untried-worth-nothing",
+        "taste",
+        "record.py",
+        "UNTRIED_POINTS: Final[int] = 1\n",
+        "UNTRIED_POINTS: Final[int] = 0\n",
+        (
+            f"{_TASTE}::test_ranking_prefers_few_decided_cases_and_kept_bets_and_skips_a_resting_cell",
+        ),
+        "a cell with few decided cases stands above one whose cases were turned down",
+    ),
+    Mutant(
+        "taste-stepping-stone-not-fruitful",
+        "taste",
+        "record.py",
+        "            fruitful=sum(1 for bet in own if bet.id in fruitful),\n",
+        "            fruitful=0,\n",
+        (f"{_TASTE}::test_a_prototype_a_later_bet_built_on_is_fruitful_and_a_kept_bet_names_it",),
+        "a prototype a later bet built on counts as fruitful",
+    ),
+    Mutant(
+        "taste-favours-what-was-turned-down",
+        "taste",
+        "opportunities.py",
+        "        return (-record.taste(cell), cell.decided if cell else 0, place[id(row)])",
+        "        return (record.taste(cell), cell.decided if cell else 0, place[id(row)])",
+        (
+            f"{_TASTE}::test_ranking_prefers_few_decided_cases_and_kept_bets_and_skips_a_resting_cell",
+            f"{_SCENARIOS}::test_the_persons_planted_preference_is_learned_within_its_decisions",
+        ),
+        "the round passes on first the cell the person's decisions favour",
+    ),
+    Mutant(
+        "taste-resting-cell-chosen",
+        "taste",
+        "opportunities.py",
+        "if _cell(row) not in used and _cell(row) not in resting]",
+        "if _cell(row) not in used]",
+        (
+            f"{_TASTE}::test_ranking_prefers_few_decided_cases_and_kept_bets_and_skips_a_resting_cell",
+            f"{_SCENARIOS}::test_a_resting_cell_gets_no_slot_and_the_reasons_are_kept_word_for_word",
+        ),
+        "no slot goes to a cell while it rests",
+    ),
+    Mutant(
+        "taste-lot-every-other-slot",
+        "taste",
+        "opportunities.py",
+        "    return place % LOT_EVERY == LOT_EVERY - 1\n",
+        "    return place % 2 == 1\n",
+        (
+            f"{_TASTE}::test_the_drawn_slot_appears_one_time_in_three_over_seeded_rounds",
+            f"{_SCENARIOS}::test_one_chosen_slot_in_three_goes_to_a_cell_drawn_by_lot",
+        ),
+        "one chosen slot in three goes to a cell drawn by lot",
+    ),
+    Mutant(
+        "taste-no-lot",
+        "taste",
+        "opportunities.py",
+        "        if lot_slot(shown + slot):\n",
+        "        if False:\n",
+        (
+            f"{_TASTE}::test_the_drawn_slot_appears_one_time_in_three_over_seeded_rounds",
+            f"{_SCENARIOS}::test_one_chosen_slot_in_three_goes_to_a_cell_drawn_by_lot",
+        ),
+        "one chosen slot in three goes to a cell drawn by lot",
+    ),
+    Mutant(
+        "taste-resemblance-unchecked",
+        "taste",
+        "opportunities.py",
+        "            if reason is None:\n"
+        "                reason = unaddressed(candidate, known.turned)\n",
+        "",
+        (
+            f"{_TASTE}::test_a_candidate_resembling_a_turned_down_case_without_addressing_it_is_dropped",
+        ),
+        "a candidate that resembles a turned-down case without saying how it differs is dropped",
+    ),
+    Mutant(
+        "taste-resemblance-too-strict",
+        "taste",
+        "opportunities.py",
+        "RESEMBLES: Final[float] = 0.35\n",
+        "RESEMBLES: Final[float] = 0.95\n",
+        (
+            f"{_TASTE}::test_resemblance_is_by_words_and_a_sentence_for_another_case_does_not_count",
+            f"{_TASTE}::test_a_candidate_resembling_a_turned_down_case_without_addressing_it_is_dropped",
+        ),
+        "a candidate resembling a turned-down case by words is checked",
+    ),
+    Mutant(
+        "taste-no-shown-to-the-round",
+        "taste",
+        "opportunities.py",
+        "                    for number, case in enumerate(known.turned, 1)\n",
+        "                    for number, case in enumerate(known.turned[:0], 1)\n",
+        (
+            f"{_TASTE}::test_a_candidate_resembling_a_turned_down_case_without_addressing_it_is_dropped",
+            f"{_SCENARIOS}::test_a_resting_cell_gets_no_slot_and_the_reasons_are_kept_word_for_word",
+        ),
+        "the round is shown the person's latest no's with their reasons",
+    ),
+    Mutant(
+        "taste-reason-trimmed",
+        "taste",
+        "bets.py",
+        '    return raw if raw.strip() else ""\n',
+        "    return raw.strip()\n",
+        (
+            f"{_TASTE}::test_the_persons_reason_is_kept_word_for_word_and_a_too_long_one_is_refused",
+            f"{_SCENARIOS}::test_a_resting_cell_gets_no_slot_and_the_reasons_are_kept_word_for_word",
+        ),
+        "the person's reason for a no is kept word for word",
+    ),
+    Mutant(
+        "taste-drafts-past-the-room",
+        "taste",
+        "opportunities.py",
+        "        for row in chosen[: max(0, room)]:\n",
+        "        for row in chosen:\n",
+        (f"{_TASTE}::test_a_round_drafts_cases_from_what_it_chose_best_first_while_there_is_room",),
+        "a round drafts cases while fewer than three wait",
     ),
 )
 

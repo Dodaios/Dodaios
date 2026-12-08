@@ -35,6 +35,12 @@ by measured use (docs/folio.md, "Feature bets")::
   again. A removal the person rejects in review keeps the bet too.
 * **Guards against overload**: at most :data:`MAX_CASES` cases wait per
   project, and at most :data:`MAX_PAST_CASE` bet is past the case stage.
+* **The person's reasons.** A "no" at the case (:func:`drop`) or at the
+  prototype (:func:`shelve`) keeps the person's reason word for word with the
+  bet; later rounds of discovery are shown it (``record.turned_down``).
+* **Stepping stones.** A case may name the earlier bets of its project it
+  builds on (``builds_on``); its prototype is told about them, and a kept bet
+  names them (``record.stepping_stones``).
 * **Shares.** The person splits Folio's self-started work per project into
   upkeep, improvement and bets (:data:`DEFAULT_SHARES`). The next run Folio
   starts by itself comes from the share that is furthest behind
@@ -58,7 +64,7 @@ import json
 import re
 import weakref
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
@@ -151,6 +157,13 @@ MAX_USES: Final[int] = MAX_AT_LEAST
 ESTABLISHED_CHARS: Final[int] = 900
 #: Shelved prototypes a later prototype's prompt names, newest first.
 EARLIER_PROTOTYPES: Final[int] = 3
+#: Earlier bets a case may name as built on (``builds_on``), and earlier bets a draft is
+#: shown to name them from: a capability that stands on more is more than one bet.
+MAX_BUILDS_ON: Final[int] = 5
+EARLIER_SHOWN: Final[int] = 8
+#: The person's reason for a "no", kept word for word: a few sentences, never trimmed;
+#: a longer one is refused (``bet_reason_too_long``) rather than cut.
+MAX_REASON_CHARS: Final[int] = 2_000
 DAY_MS: Final[int] = 86_400_000
 #: A switch is a name a setting, a variable or a flag can carry.
 _SWITCH: Final[re.Pattern[str]] = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{1,62}")
@@ -171,7 +184,9 @@ new_place: true only when it adds a new top-level place to the product. switch: 
 the trial hides it behind. measure: {{kind, name, at_least, days}}: kind is "uses" (uses the
 owner reports) or "references" (lines naming `name` in the code, beyond those there when the
 trial lands); at_least the count that shows it is used; days from {MIN_TRIAL_DAYS} to
-{MAX_TRIAL_DAYS}. Leave a field empty when the material does not support it."""
+{MAX_TRIAL_DAYS}. builds_on: the ids of the earlier bets below whose prototype or trial this
+one builds on, at most {MAX_BUILDS_ON}; empty when none. Leave a field empty when the material
+does not support it."""
 DRAFT_MAX_TOKENS: Final[int] = 1_600
 
 _SCHEMA: Final[str] = """
@@ -208,6 +223,9 @@ _COLS: Final[str] = (
 _READY: weakref.WeakSet[FolioStore] = weakref.WeakSet()
 
 Say = Callable[..., str]
+#: Asks a model for JSON: ``(instruction, data, max_tokens)``. The default is research's
+#: path under the background policy (``investigate.answer``).
+Ask = Callable[[str, Any, int], Awaitable[dict[str, Any]]]
 
 
 class Refused(BuildError):
@@ -308,7 +326,24 @@ def check_case(title: Any, raw: Mapping[str, Any]) -> tuple[str, dict[str, Any],
     if not isinstance(switch, str) or not _SWITCH.fullmatch(switch.strip()):
         raise Refused("bet_case_switch")
     case["switch"] = switch.strip()
+    built_on = raw.get("builds_on") or []
+    if not isinstance(built_on, list) or not all(isinstance(key, str) for key in built_on):
+        raise Refused("bet_case_builds_on")
+    case["builds_on"] = list(dict.fromkeys(key.strip() for key in built_on if key.strip()))
+    if len(case["builds_on"]) > MAX_BUILDS_ON:
+        raise Refused("bet_case_builds_on")
     return name, case, check_measure(raw.get("measure"))
+
+
+def _stones(store: FolioStore, project: str, case: dict[str, Any], before_ms: int) -> None:
+    """Keep in ``case["builds_on"]`` only bets of ``project`` written before ``before_ms``:
+    a case builds on what exists, and an id nothing answers to is no stepping stone."""
+    named = [str(key) for key in case.get("builds_on") or []]
+    if not named:
+        case["builds_on"] = []
+        return
+    known = {bet.id: bet for bet in bets(store, project)}
+    case["builds_on"] = [key for key in named if key in known and known[key].created_ms < before_ms]
 
 
 def _mentions(line: str, name: str) -> bool:
@@ -475,8 +510,21 @@ def _end(store: FolioStore, bet: Bet, stage: str, result: dict[str, Any], stamp:
     return _save(store, bet, stamp)
 
 
-def _decided(bet: Bet, step: str, stamp: int) -> None:
-    bet.data.setdefault("decisions", []).append({"step": step, "at_ms": stamp})
+def _decided(bet: Bet, step: str, stamp: int, reason: str = "") -> None:
+    bet.data.setdefault("decisions", []).append({"step": step, "at_ms": stamp, "reason": reason})
+
+
+def check_reason(raw: Any) -> str:
+    """The person's reason for a "no", word for word: nothing is trimmed or reworded. A
+    reason of spaces only is no reason (``""``); one longer than :data:`MAX_REASON_CHARS`
+    is refused (``bet_reason_too_long``), never cut."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise Refused("bet_reason")
+    if len(raw) > MAX_REASON_CHARS:
+        raise Refused("bet_reason_too_long")
+    return raw if raw.strip() else ""
 
 
 # ------------------------------------------------------------------ writing a case
@@ -499,6 +547,7 @@ def open_case(
     if in_force is not None and charter_refusal(case, in_force) == "bet_crosses_limit":
         raise Refused("bet_crosses_limit")
     stamp = stamp or now_ms()
+    _stones(store, project, case, stamp)
     conn, lock = _db(store)
     with lock:
         waiting = [b for b in bets(store, project, stages=("case",))]
@@ -533,6 +582,7 @@ def edit_case(
     if bet.stage not in ("case", "prototype"):
         raise Refused("bet_ended")
     name, case, measure = check_case(title, raw)
+    _stones(store, bet.project, case, bet.created_ms)
     stamp = stamp or now_ms()
     conn, lock = _db(store)
     with lock:
@@ -628,6 +678,9 @@ def prototype_prompt(store: FolioStore, bet: Bet) -> str:
         "",
         *_case_text(bet),
     ]
+    stones = _built_on(store, bet)
+    if stones:
+        parts += ["", "## It builds on these earlier bets of this project", *stones]
     earlier = _earlier(store, bet)
     if earlier:
         parts += [
@@ -636,6 +689,21 @@ def prototype_prompt(store: FolioStore, bet: Bet) -> str:
             *earlier,
         ]
     return "\n".join(parts)
+
+
+def _built_on(store: FolioStore, bet: Bet) -> list[str]:
+    """The earlier bets the case names as built on, with where their work is."""
+    lines: list[str] = []
+    for key in bet.case.get("builds_on") or []:
+        other = get(store, str(key))
+        if other is None:
+            continue
+        proto = other.data.get("prototype") or {}
+        branch = str(proto.get("branch") or "")
+        what = str(proto.get("established") or "")
+        where = f" (branch {branch})" if branch else ""
+        lines.append(f"- {other.title}{where}: {what or 'nothing written down'}")
+    return lines
 
 
 def trial_prompt(bet: Bet, prototype: Run | None) -> str:
@@ -732,14 +800,15 @@ def go_prototype(
         return _save(store, bet, stamp)
 
 
-def drop(store: FolioStore, bet_id: str, *, stamp: int = 0) -> Bet:
-    """The person's no at the case."""
+def drop(store: FolioStore, bet_id: str, *, reason: Any = None, stamp: int = 0) -> Bet:
+    """The person's no at the case, with their reason kept word for word."""
+    said = check_reason(reason)
     stamp = stamp or now_ms()
     bet = _bet_or_refuse(store, bet_id)
     if bet.stage != "case":
         raise Refused("bet_not_a_case")
-    _decided(bet, "drop", stamp)
-    return _end(store, bet, "dropped", {"code": "dropped"}, stamp)
+    _decided(bet, "drop", stamp, said)
+    return _end(store, bet, "dropped", {"code": "dropped", "reason": said}, stamp)
 
 
 def _prototype_ready(store: FolioStore, bet: Bet) -> Run | None:
@@ -782,9 +851,13 @@ def go_trial(store: FolioStore, bet_id: str, *, say: Say, stamp: int = 0) -> tup
     return _bet_or_refuse(store, bet_id), prototype
 
 
-def shelve(store: FolioStore, bet_id: str, *, stamp: int = 0) -> tuple[Bet, Run | None]:
-    """The person stops a prototype. The bet keeps the prototype's branch name and what it
-    established. Returns the run the caller ends (:func:`close_prototype`), if one waits."""
+def shelve(
+    store: FolioStore, bet_id: str, *, reason: Any = None, stamp: int = 0
+) -> tuple[Bet, Run | None]:
+    """The person stops a prototype, with their reason kept word for word. The bet keeps the
+    prototype's branch name and what it established. Returns the run the caller ends
+    (:func:`close_prototype`), if one waits."""
+    said = check_reason(reason)
     stamp = stamp or now_ms()
     bet = _bet_or_refuse(store, bet_id)
     if bet.stage != "prototype":
@@ -798,12 +871,13 @@ def shelve(store: FolioStore, bet_id: str, *, stamp: int = 0) -> tuple[Bet, Run 
     waiting = run if run is not None and run.state in ("review", "merged") else None
     if waiting is not None:
         _note_prototype(bet, waiting)
-    _decided(bet, "shelve", stamp)
+    _decided(bet, "shelve", stamp, said)
     proto = bet.data.get("prototype") or {}
     result = {
         "code": "shelved",
         "branch": str(proto.get("branch") or ""),
         "established": str(proto.get("established") or ""),
+        "reason": said,
     }
     return _end(store, bet, "shelved", result, stamp), waiting
 
@@ -1412,7 +1486,12 @@ def to_json(bet: Bet) -> dict[str, Any]:
             "unreadable": bool(bet.data.get("unreadable")),
         },
         "result": bet.result,
-        "decisions": list(bet.data.get("decisions") or []),
+        "decisions": [
+            {"step": "", "at_ms": 0, "reason": "", **entry}
+            for entry in bet.data.get("decisions") or []
+            if isinstance(entry, dict)
+        ],
+        "builds_on": [str(key) for key in bet.case.get("builds_on") or []],
         "created_ms": bet.created_ms,
         "updated_ms": bet.updated_ms,
         "trial_ms": bet.trial_ms,
@@ -1435,6 +1514,27 @@ def page(store: FolioStore, project: str, stamp: int = 0) -> dict[str, Any]:
 # ------------------------------------------------------------------ from an opportunity
 
 
+def _earlier_bets(store: FolioStore, project: str) -> list[dict[str, Any]]:
+    """The earlier bets of a project a draft may name as built on: those with a prototype
+    or a trial, the newest first, with what their prototype established."""
+    shown: list[dict[str, Any]] = []
+    for other in bets(store, project):
+        proto = other.data.get("prototype") or {}
+        if not proto.get("branch") and not other.trial_ms:
+            continue
+        shown.append(
+            {
+                "id": other.id,
+                "title": other.title,
+                "stage": other.stage,
+                "established": str(proto.get("established") or "")[:ESTABLISHED_CHARS],
+            }
+        )
+        if len(shown) >= EARLIER_SHOWN:
+            break
+    return shown
+
+
 async def draft(
     store: FolioStore,
     project: Project,
@@ -1444,30 +1544,36 @@ async def draft(
     in_force: Mapping[str, list[str]] | None = None,
     capabilities: Sequence[str] = (),
     occupied_seats: Callable[[], set[str]] | None = None,
+    ask: Ask | None = None,
 ) -> Bet:
     """Turn one opportunity into a case: one model call under the background policy (the
-    path research uses), then the same checks as a case a person writes. A case the answer
-    cannot fill is refused and nothing is stored."""
+    path research uses, or ``ask``), then the same checks as a case a person writes. A case
+    the answer cannot fill is refused and nothing is stored."""
     key = str(opportunity.get("id") or "")
     if not key:
         raise Refused("bet_opportunity_unknown")
-    raw = await inv.answer(
-        config,
-        DRAFT,
-        {
-            "project": project.name,
-            "candidate": {
-                name: opportunity.get(name)
-                for name in ("text", "title", "source", "move")
-                if opportunity.get(name)
-            },
-            "charter": in_force or {},
-            "capabilities": list(capabilities)[:40],
+    data = {
+        "project": project.name,
+        "candidate": {
+            name: opportunity.get(name)
+            for name in ("text", "title", "source", "move")
+            if opportunity.get(name)
         },
-        lang_of(config),
-        occupied_seats=occupied_seats,
-        max_tokens=DRAFT_MAX_TOKENS,
-    )
+        "charter": in_force or {},
+        "capabilities": list(capabilities)[:40],
+        "earlier": await asyncio.to_thread(_earlier_bets, store, project.key),
+    }
+    if ask is not None:
+        raw = await ask(DRAFT, data, DRAFT_MAX_TOKENS)
+    else:
+        raw = await inv.answer(
+            config,
+            DRAFT,
+            data,
+            lang_of(config),
+            occupied_seats=occupied_seats,
+            max_tokens=DRAFT_MAX_TOKENS,
+        )
     return await asyncio.to_thread(
         open_case,
         store,
@@ -1524,8 +1630,9 @@ async def change_case(folio: Folio, bet_id: str, raw: Mapping[str, Any]) -> dict
     return to_json(bet)
 
 
-async def decide(folio: Folio, bet_id: str, step: str) -> dict[str, Any]:
-    """One of :data:`STEPS`, taken by the person at the app's window."""
+async def decide(folio: Folio, bet_id: str, step: str, reason: Any = None) -> dict[str, Any]:
+    """One of :data:`STEPS`, taken by the person at the app's window. A "no" (``drop`` at the
+    case, ``shelve`` at the prototype) keeps ``reason`` word for word."""
     if step not in STEPS:
         raise Refused("bet_unknown_step")
     store, say = folio.store, folio.deps.say
@@ -1539,12 +1646,12 @@ async def decide(folio: Folio, bet_id: str, step: str) -> dict[str, Any]:
         in_force = await asyncio.to_thread(_in_force, folio, project.key)
         bet = await asyncio.to_thread(go_prototype, store, bet_id, say=say, in_force=in_force)
     elif step == "drop":
-        bet = await asyncio.to_thread(drop, store, bet_id)
+        bet = await asyncio.to_thread(lambda: drop(store, bet_id, reason=reason))
     elif step == "trial":
         bet, prototype = await asyncio.to_thread(go_trial, store, bet_id, say=say)
         await close_prototype(folio.deps, prototype)
     elif step == "shelve":
-        bet, waiting = await asyncio.to_thread(shelve, store, bet_id)
+        bet, waiting = await asyncio.to_thread(lambda: shelve(store, bet_id, reason=reason))
         await close_prototype(folio.deps, waiting)
     else:
         bet = await asyncio.to_thread(restore, store, bet_id, say=say)

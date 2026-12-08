@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from dodaios.folio import charter, sources
+from dodaios.folio import bets, charter, sources
 from dodaios.folio import investigate as inv
 from dodaios.folio import opportunities as opp
 from dodaios.folio.capabilities import CapabilityMap
@@ -53,12 +53,15 @@ class Model:
         self.propose: Answer = lambda kind, data: {"candidates": []}
         self.check: Answer = lambda kind, data: passes_all(data)
         self.reshape: Answer = lambda kind, data: {"candidates": []}
+        #: A case drafted from a chosen candidate (#2361); the default drafts none.
+        self.draft: Answer = lambda kind, data: {}
 
         async def ask(system: str, prompt: str, max_tokens: int) -> str:
             for kind, instruction in (
                 ("propose", opp.PROPOSE),
                 ("check", opp.CHECK),
                 ("reshape", opp.RESHAPE),
+                ("draft", bets.DRAFT),
             ):
                 if system.startswith(instruction):
                     data = json.loads(prompt)
@@ -70,7 +73,11 @@ class Model:
         monkeypatch.setattr(brain, "_override", ask)
 
     def kinds(self) -> list[str]:
-        return [kind for kind, _data in self.calls]
+        """The round's calls, in order; the drafts of cases after it are :meth:`drafts`."""
+        return [kind for kind, _data in self.calls if kind != "draft"]
+
+    def drafts(self) -> list[dict[str, Any]]:
+        return [data for kind, data in self.calls if kind == "draft"]
 
     def data(self, kind: str, nth: int = 0) -> dict[str, Any]:
         return [data for k, data in self.calls if k == kind][nth]
@@ -755,7 +762,7 @@ async def test_the_round_is_researchs_second_kind_of_investigation_and_the_page_
     # The next pass, with the round done for the week, is an ordinary discovery.
     await engine.step(project, threads, room=8, team=no_team)
     assert model.kinds()[2:] == ["other"]
-    assert model.calls[2][1]["system"] == inv.QUESTION[:80]
+    assert [data for kind, data in model.calls if kind != "draft"][2]["system"] == inv.QUESTION[:80]
     overview = await world.folio.overview()
     (shown,) = [p for p in overview["opportunities"] if p["project"] == project.key]
     assert shown["round"]["written"] == 2

@@ -25,7 +25,8 @@
     PUT    /projects/{key}/shares            The person's split of self-started work
     PUT    /bets/{id}                        The person's words for a case, before its trial
     POST   /bets/{id}/{step}                 The person's decision: prototype, trial, drop,
-                                             shelve or restore (take a removal back)
+                                             shelve or restore (take a removal back); a
+                                             drop or shelve keeps ``reason`` word for word
     POST   /bets/{id}/uses                   The person used a trial once
 
 What raises how far Folio may go by itself is the person's alone: the choice
@@ -295,6 +296,15 @@ class BetBody(BaseModel):
     new_place: bool | None = None
     switch: str = Field(default="", max_length=200)
     measure: dict[str, Any] = Field(default_factory=dict)
+    #: Earlier bets of the project this one builds on (``bets.MAX_BUILDS_ON`` at most).
+    builds_on: list[str] = Field(default_factory=list, max_length=40)
+
+
+class DecisionBody(BaseModel):
+    """The person's reason with a "no" (drop, shelve), kept word for word by ``bets.py``,
+    which refuses one longer than ``bets.MAX_REASON_CHARS``."""
+
+    reason: str | None = Field(default=None, max_length=8_000)
 
 
 @router.get("/projects/{key}/bets")
@@ -345,9 +355,10 @@ async def bet_decide(
     request: Request,
     bet_id: str,
     step: Literal["prototype", "trial", "drop", "shelve", "restore"],
+    body: DecisionBody | None = None,
 ) -> dict[str, Any]:
     _person(request)
     try:
-        return await bets.decide(_folio(request), bet_id, step)
+        return await bets.decide(_folio(request), bet_id, step, body.reason if body else None)
     except BuildError as exc:
         raise _refused(exc) from exc

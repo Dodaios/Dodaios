@@ -904,7 +904,12 @@ class Folio:
         return {
             "level": int(capability.level(runs, by_id)["now"]),
             "rested": frozenset(rests),
-            "record": {"project": project.key, **known},
+            # The bets' part: per cell of bets the person's decisions, and its rest (#2361).
+            "record": {
+                "project": project.key,
+                **known,
+                "bets": opportunities.bets_record(self.store, project.key, stamp),
+            },
             "goals": goals.page(self.store, project.key, runs, proposals),
             "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
         }
