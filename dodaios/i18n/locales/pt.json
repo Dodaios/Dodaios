@@ -690,7 +690,7 @@
       "held": "A execução foi adiada: {reason}",
       "declined": "O agente não alterou nada e explicou porquê: {reason}",
       "declined_silent": "O agente não alterou nada e não deu nenhum motivo.",
-      "prototype_kept": "O protótipo fica no branch {branch}. Nunca é mesclado."
+      "prototype_kept": "O protótipo fica no branch {branch}. Nunca é integrado."
     },
     "choice": {
       "sealed": "Iniciada porque a aprovaste.",
@@ -713,13 +713,13 @@
     },
     "bet": {
       "prototype_title": "Protótipo: {title}",
-      "prototype_why": "Uma aposta que você aprovou no seu caso. É construída em um branch próprio e nunca é mesclada.",
+      "prototype_why": "Uma aposta que aprovaste no seu caso. É construída num branch próprio e nunca é integrada.",
       "trial_title": "Teste: {title}",
-      "trial_why": "Uma aposta que você levou a teste. É mesclada atrás do interruptor {switch}, desligado para todos menos você.",
+      "trial_why": "Uma aposta que levaste a teste. É integrada atrás do interruptor {switch}, desligado para todos menos para ti.",
       "removal_title": "Remover: {title}",
       "removal_why": "O teste alcançou {count} de {at_least} em {days} dias, então a remoção que ela traz desde o caso é executada agora.",
       "restore_title": "Restaurar: {title}",
-      "restore_why": "Você desfez a remoção desta aposta."
+      "restore_why": "Desfizeste a remoção desta aposta."
     }
   },
   "proactive": {
