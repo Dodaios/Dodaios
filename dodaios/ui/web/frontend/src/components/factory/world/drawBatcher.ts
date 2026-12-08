@@ -31,6 +31,13 @@ export interface StaticBatchResult {
 }
 
 const EPS = 1e-4;
+/**
+ * Static batches are cut into squares of this size (by where each piece stands), so the
+ * renderer skips the squares outside the view instead of drawing the whole works each frame.
+ */
+const SECTOR_M = 36;
+/** A piece larger than this (a shaft wall, the dome) stays in one batch for the whole world. */
+const SECTOR_MAX_SPAN_M = 48;
 const ATLAS_SLOTS = 128;
 const EMISSIVE_SLOTS = 64;
 const _mA = new Matrix4();
@@ -253,7 +260,7 @@ function bakeGeo(
 }
 
 interface Snap { m0: Float32Array; im0: Float32Array | null; sig0: string; ancM0: Map<Object3D, Float32Array> }
-interface StaticBucket { mat: Material; renderOrder: number; label: string; geos: BufferGeometry[]; srcs: Set<Mesh> }
+interface StaticBucket { mat: Material; renderOrder: number; label: string; baseKey: string; geos: BufferGeometry[]; srcs: Set<Mesh> }
 interface SkinnedBucket { mat: Material; renderOrder: number; label: string; boneMap: Map<Object3D, number>; roots: Object3D[]; geos: BufferGeometry[]; srcs: Set<Mesh> }
 
 export function batchStaticSceneMeshes(
@@ -294,11 +301,20 @@ export function batchStaticSceneMeshes(
     return { key: `ref:${mesh.renderOrder}:${mat.uuid}`, mat, atlasU: null, label: mat.name || mat.uuid.slice(0, 8) };
   };
 
-  const sectorOf = (obj: Object3D): string => {
-    let top: Object3D = obj;
-    while (top.parent && top.parent !== scene) top = top.parent;
-    return top.name.startsWith("workshop_") ? top.name : "shared";
+  // Which square of the works a baked (world-space) piece stands in.
+  const sectorOfGeo = (geo: BufferGeometry): string => {
+    geo.computeBoundingBox();
+    const box = geo.boundingBox;
+    if (!box) return "world";
+    if (box.max.x - box.min.x > SECTOR_MAX_SPAN_M || box.max.z - box.min.z > SECTOR_MAX_SPAN_M) return "world";
+    const cx = Math.floor((box.min.x + box.max.x) / 2 / SECTOR_M);
+    const cz = Math.floor((box.min.z + box.max.z) / 2 / SECTOR_M);
+    return `${cx}:${cz}`;
   };
+  // Meshes per material key, across all squares: a key shared by fewer than two meshes is
+  // left alone (nothing to gain), and otherwise every square of it is built, so each source
+  // mesh is drawn by batches only, never twice.
+  const keySources = new Map<string, Set<Mesh>>();
 
   for (const [mesh, s] of snaps) {
     if (!isVis(mesh)) continue;
@@ -310,23 +326,24 @@ export function batchStaticSceneMeshes(
 
     if (!worldMoved) {
       const info = classify(mesh, mat, stable);
-      const bKey = mat.name === "M_FactoryPbrPalette" ? `${info.key}@${sectorOf(mesh)}` : info.key;
-      let b = staticBuckets.get(bKey);
-      if (!b) { b = { mat: info.mat, renderOrder: mesh.renderOrder, label: info.label, geos: [], srcs: new Set() }; staticBuckets.set(bKey, b); }
+      const add = (geo: BufferGeometry): void => {
+        const bKey = `${info.key}@${sectorOfGeo(geo)}`;
+        let b = staticBuckets.get(bKey);
+        if (!b) { b = { mat: info.mat, renderOrder: mesh.renderOrder, label: info.label, baseKey: info.key, geos: [], srcs: new Set() }; staticBuckets.set(bKey, b); }
+        b.geos.push(geo);
+        b.srcs.add(mesh);
+        keySources.set(info.key, (keySources.get(info.key) ?? new Set<Mesh>()).add(mesh));
+      };
       if (mesh instanceof InstancedMesh) {
         for (let i = 0; i < mesh.count; i += 1) {
           mesh.getMatrixAt(i, _mA);
           _mB.multiplyMatrices(mesh.matrixWorld, _mA);
           const geo = bakeGeo(mesh.geometry, _mB, info.atlasU, null, mat.vertexColors);
-          if (!geo) continue;
-          b.geos.push(geo);
-          b.srcs.add(mesh);
+          if (geo) add(geo);
         }
       } else {
         const geo = bakeGeo(mesh.geometry, mesh.matrixWorld, info.atlasU, null, mat.vertexColors);
-        if (!geo) continue;
-        b.geos.push(geo);
-        b.srcs.add(mesh);
+        if (geo) add(geo);
       }
       continue;
     }
@@ -372,7 +389,7 @@ export function batchStaticSceneMeshes(
   let mergedDrawCalls = 0;
 
   for (const b of staticBuckets.values()) {
-    if (b.srcs.size < 2 || b.geos.length === 0) {
+    if ((keySources.get(b.baseKey)?.size ?? 0) < 2 || b.geos.length === 0) {
       for (const g of b.geos) g.dispose();
       continue;
     }
@@ -385,7 +402,8 @@ export function batchStaticSceneMeshes(
     const m = new Mesh(merged, b.mat);
     m.name = `static-batch:${b.label}`;
     m.renderOrder = b.renderOrder;
-    m.frustumCulled = false;
+    // Each batch covers one square of the works, so the view skips the squares behind it.
+    m.frustumCulled = true;
     m.matrixAutoUpdate = false;
     m.updateMatrix();
     group.add(m);

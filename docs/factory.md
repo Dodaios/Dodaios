@@ -27,12 +27,37 @@ Agents board stays as it is.
 | F | At a casting stand: run the recorded order again from the first machine. |
 | Tab or H | Take out the handheld. Esc puts it away. |
 
+The person walks the works as their own figure: no free-flying camera. They
+start in the middle, on the final assembly's overlook at the hub. The view is
+third person behind the figure by default; V switches to first person, and the
+mouse wheel moves the camera nearer or further.
+
 A person can stand only on decks, stairs, the lift and the tram. A walking
 step that would leave them is turned into a slide along the edge, and a seam
 of up to 0.55 m between two platforms is walked across. A jump can leave the
 footing: the person lands on any deck, stair or lift under them, and one who
 drops 7 m below where they last stood is put back there. So nobody stays in
 the shaft.
+
+### Physics
+
+- **Nobody walks through a machine.** At start-up every solid triangle of the
+  works is clipped into a grid of 0.25 m cells with 128 height slices
+  (`world/collision.ts`). A step is allowed only where the person's body, from
+  knee height to the head, fits. Floors, beams overhead and railings low
+  enough to step over do not block.
+- **Sleds never pass through each other.** Each rail is a queue: a sled keeps
+  at least 4.6 m to the one ahead, and where two rails join the trunk, the
+  sled with less way left goes first (`world/orderFlow.ts`).
+- **Sleds stop for the person.** A sled that would touch the person waits
+  until the way is free; a person cannot walk into a moving sled either.
+- **Rails and walkways never meet at head height.** The walk bridges reach the
+  hub on their own side of each deck, away from the rail. Where a rail must
+  cross a bridge, its height is worked out so that a loaded sled (4 m) passes
+  under the bridge, or the person has 2.3 m of headroom under the rail
+  (`clearOfWalkBridges` in `world/topology.ts`). The rails cross the hub ring
+  on four level crossings with signal posts, at right angles, and no pier
+  stands on a walkway.
 
 The tram waits at a stop while the person is aboard. Each stop serves one
 line. The lift carries the piece and the person together; a stair beside it
@@ -212,7 +237,7 @@ person's place (`data/memory.ts`); no order restarts.
 | three.js directly, one imperative scene and loop | It is already in the app. A walkable world needs movement, footing and every machine's stroke in one clock; a React scene graph adds cost per part and no gain. |
 | Machines built in code from a small kit of parts (`world/parts.ts`, `world/batch.ts`) | No binary assets, no licences, nothing to load. Every joint, hook and lug reads its measure from `line/geometry.ts`, so contact is exact by construction. All parts of one material are welded into one mesh. |
 | Surfaces painted at start-up from noise (`world/textures.ts`) | One palette across every machine, a few kilobytes of code. |
-| Footing as decks and ramps, no collision meshes (`world/walk.ts`) | A walking step cannot leave the footing, a railing needs no collider, and the rule is a pure function with tests. A jump that misses every deck ends where the person last stood (`world/player.ts`). |
+| Footing as decks and ramps (`world/walk.ts`), solids as a voxel grid (`world/collision.ts`) | A walking step cannot leave the footing, a railing needs no collider, and the rule is a pure function with tests. The grid is built from the same triangles that are drawn, clipped exactly per cell, in about 0.3 s, so no collider is drawn by hand and none can drift from the picture. A jump that misses every deck ends where the person last stood (`world/player.ts`). |
 | A pure choreography between facts and motion (`line/choreo.ts`) | The line between real and staged is one small module that tests can hold. |
 | The order contract in the backend, per thread, incremental | The frontend stays light, every coding agent's tool vocabulary is read in one place, and the rule "only what the log proves" has tests against recorded logs. |
 | Operators are the agents' marks, not humanoid figures | Recognition and the link to the session matter most; the marks already exist and are already checked against their sources. |
@@ -257,10 +282,19 @@ that wrote its files with a shell command showed no change at all (now the
 second source of a revision), and a check whose interpreter could not start
 was shown as passed (now "ran, outcome unread").
 
+**In Chrome on the development server** (same machine, 2026-12-08), for the
+walk and the physics: the scene is ready about 1.8 s after the page opens,
+including the collision grid and compiling every shader before the first
+frame. Static parts are drawn in batches per 36 m square, so the parts behind
+the camera are skipped. Without a frame cap a frame takes 2.3 to 3.8 ms. All
+ten workshops are reached on foot from the start, the closest two sleds ever
+came was 4.6 m, and sleds stopped 2.6 m from a person standing on a level
+crossing.
+
 **Automated, without graphics** (run on Windows; CI runs them on Linux): the
 order reducer against recorded and scripted logs, the three routes, the
 choreography, line assignment, late and repeated readings, the sample orders,
-footing and the shaft's plan, the strings in five languages, where an answer
+footing and the shaft's plan, collision against machines, rail clearance under every walk bridge, the sled queue, the strings in five languages, where an answer
 and a new order go, and the section without WebGL.
 
 **Not checked on a physical machine:** macOS and Linux desktops, the pointer
