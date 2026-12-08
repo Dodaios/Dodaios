@@ -428,7 +428,9 @@
       "title": "Ziele, die {name} sich selbst gesetzt hat",
       "baseline_none": "Als es gesetzt wurde, war hier noch kein solcher Lauf abgeschlossen.",
       "set": "gesetzt am {when}",
+      "set_ago": "gesetzt {when}",
       "judged": "bewertet am {when}",
+      "judged_ago": "bewertet {when}",
       "state": {
         "open": "offen",
         "met": "erreicht",
@@ -458,6 +460,106 @@
         "progress": "Bisher {counted} von {span} Läufen, mit einem Median von {value}.",
         "progress_none": "Bisher {counted} von {span} Läufen.",
         "result": "Der Median über {counted} Läufe lag bei {value}."
+      },
+      "section": {
+        "goal": "Ziel",
+        "why": "Warum",
+        "bet": "Wette",
+        "evidence": "Belege",
+        "guardrails": "Leitplanken",
+        "effect": "Was es ändert",
+        "result": "Ergebnis",
+        "followed": "Was folgte"
+      },
+      "by": {
+        "assistant": "Gesetzt von {name}",
+        "person": "Von dir gesetzt"
+      },
+      "trigger": {
+        "below_top_level": "Die Läufe hier waren noch nicht gut genug für die nächste Stufe.",
+        "unwanted_proposals": "Zu viele Vorschläge aus dieser Quelle wurden abgelehnt oder verworfen.",
+        "many_follow_ups": "Läufe brauchten viele Nachaufträge, bis sie fertig waren."
+      },
+      "parent": "das Ziel davor",
+      "bet": {
+        "expected": "Erwartet: {what}",
+        "so_far": "Bisher hier: {what}",
+        "count": "{value} von {counted}",
+        "median": "ein Median von {value} über {counted}",
+        "too_few": "Noch zu wenig hier, um etwas zu erwarten",
+        "needed": "{counted} von den {needed} nötigen, um es zu sagen"
+      },
+      "slot": {
+        "run": "Ein Lauf",
+        "proposal": "Ein Vorschlag",
+        "counted_run": "Lauf {n} von {total}",
+        "counted_proposal": "Vorschlag {n} von {total}",
+        "waits_run": "Wartet auf Lauf {n} von {total}",
+        "waits_proposal": "Wartet auf Vorschlag {n} von {total}",
+        "none_run": "Kein Lauf gezählt",
+        "none_proposal": "Kein Vorschlag gezählt"
+      },
+      "rail": {
+        "clean_runs": "Unverändert gemergte Läufe",
+        "started_proposals": "Vorschläge, aus denen ein Lauf wurde",
+        "bad_proposals": "Abgelehnte oder verworfene Vorschläge",
+        "median_nudges": "Nachaufträge je Lauf",
+        "count": "{value} von {counted}",
+        "median": "ein Median von {value} über {counted}",
+        "before": "vorher: {what}",
+        "now": "jetzt: {what}",
+        "too_few": "zu wenig, um es zu beurteilen",
+        "fell": "schlechter geworden",
+        "held": "gehalten",
+        "pending": "wird am Ende beurteilt",
+        "verdict": "{what}: {detail}"
+      },
+      "effect": {
+        "level": "Zählt dafür: jeder Lauf der Stufe {level}",
+        "source": "Zählt dafür: jeder Vorschlag aus dieser Quelle ({source})",
+        "nudges": "Zählt dafür: jeder Lauf",
+        "waiting": "{n} von {total} wartenden Vorschlägen zählen dafür",
+        "none_waiting": "Gerade wartet kein Vorschlag"
+      },
+      "reason": {
+        "project_off": "Aufgegeben: das Projekt wurde ausgeschaltet",
+        "project_gone": "Aufgegeben: das Projekt ist weg",
+        "source_off": "Aufgegeben: {name} schlägt aus dieser Quelle nichts mehr vor",
+        "not_this_one": "Nicht dieses, hast du gesagt: {what}",
+        "level_fell": "Ersetzt: das Projekt fiel unter Stufe {level}",
+        "guardrail_fell": "Erreicht, aber eine Leitplanke wurde schlechter"
+      },
+      "cause": {
+        "title": "Ursache: {what}",
+        "wrong_goal": "das Ziel war es nicht wert oder nicht erreichbar",
+        "wrong_plan": "die Vorschläge waren schlecht geschnitten",
+        "execution": "der Coding-Agent hat solide Arbeit vermasselt",
+        "surroundings": "das Projekt, seine Prüfungen oder das Coding-Werkzeug haben sich geändert",
+        "chance": "Zufall, zu wenige Läufe, um es zu sagen",
+        "not_examined": "nicht untersucht",
+        "evidence": "Zitate: {n}"
+      },
+      "followed": {
+        "lesson": "die Lektion, die es hinterließ",
+        "goal": "das Ziel danach",
+        "replaced_by": "trat an seine Stelle",
+        "rests": "Ziele dieser Art ruhen hier bis {until}"
+      },
+      "control": {
+        "pin": "Anheften",
+        "unpin": "Lösen",
+        "lock": "Sperren",
+        "unlock": "Entsperren",
+        "lock_title": "{name} ersetzt ein gesperrtes Ziel nicht",
+        "not_this_one": "Nicht dieses",
+        "reason_label": "Warum dieses Ziel nicht das richtige ist",
+        "reason_placeholder": "Sag, warum dieses Ziel nicht das richtige ist",
+        "give_up": "Aufgeben",
+        "cancel": "Abbrechen"
+      },
+      "mark": {
+        "pinned": "Angeheftet",
+        "frames": "Ein offenes Ziel zählt diese Arbeit: {what}"
       }
     },
     "record": {

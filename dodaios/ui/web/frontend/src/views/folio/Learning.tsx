@@ -2,99 +2,18 @@
  * What the assistant learns from its own work in one project, in the reading
  * pane, one entry at a time.
  *
- * A goal it set itself: a sentence that can be counted, the numbers it started
- * from, how far it is ("2 of 5 runs so far"), and the result once the runs are
- * in. A source of proposals: what became of its proposals, and whether it
- * rests. What it knows about each kind of work is in `CellRecord.tsx`. Every
- * number is a count, "x of n"; no percentage is ever shown, and with too few
- * runs the page says so.
+ * A source of proposals: what became of its proposals, and whether it rests.
+ * A goal it set itself is in `Goals.tsx`, what it knows about each kind of
+ * work in `CellRecord.tsx`. Every number is a count, "x of n"; no percentage
+ * is ever shown, and with too few runs the page says so.
  */
 import type { ReactNode } from "react";
-import { CircleCheck, CircleDot, CircleX, Pause, Target } from "lucide-react";
+import { CircleDot, Pause } from "lucide-react";
 import { fill, useT } from "@/i18n";
-import type { FolioGoal, FolioSourceRecord } from "@/lib/folioApi";
+import type { FolioSourceRecord } from "@/lib/folioApi";
 import { Block, DetailHead, PANE, joinFacts, tone } from "./parts";
 import { SOURCE_ICON } from "./visual";
 import { capital, inkDay, word, type Translate } from "./words";
-
-/** A count or a median: whole numbers plain, a half with one decimal. */
-function plain(value: number, locale: string): string {
-  return Number.isInteger(value) ? String(value) : value.toLocaleString(locale, { maximumFractionDigits: 1 });
-}
-
-/** The values a goal's sentences are filled with. */
-function goalValues(t: Translate, goal: FolioGoal, numbers: FolioGoal["progress"], locale: string) {
-  const level = Number(goal.subject) || 1;
-  return {
-    level,
-    next: level + 1,
-    source: goal.kind === "source" ? word(t, "source", goal.subject) : "",
-    target: goal.target,
-    span: goal.span,
-    counted: numbers.counted,
-    value: plain(numbers.value, locale),
-  };
-}
-
-/** A goal's state as an icon: open is a target, met a tick, every other end a cross. */
-export function goalIcon(goal: Pick<FolioGoal, "state">): ReactNode {
-  if (goal.state === "open") return tone(<Target aria-hidden="true" />, "text-accent");
-  if (goal.state === "met") return tone(<CircleCheck aria-hidden="true" />, "text-success");
-  return tone(<CircleX aria-hidden="true" />, "text-destructive");
-}
-
-/** A goal's name and its line of progress or result, for its row in the list. */
-export function goalRow(t: Translate, goal: FolioGoal, locale: string): { title: string; line: string } {
-  const key = `folio.goals.${goal.kind}`;
-  const now = goalValues(t, goal, goal.progress, locale);
-  const progressKey = goal.kind === "nudges" && goal.progress.counted === 0 ? "progress_none" : "progress";
-  const said = (name: string) => {
-    const text = t(`${key}.${name}`);
-    // A kind of goal this build has no words for reads as a goal, never as a key.
-    return text === `${key}.${name}` ? "" : fill(text, now);
-  };
-  return { title: said("name") || t("folio.goals.title"), line: said(goal.state === "open" ? progressKey : "result") };
-}
-
-/** One goal: its state, what it asks for, where it stands or how it ended, and what it started from. */
-export function GoalDetail({ goal, locale }: { goal: FolioGoal; locale: string }) {
-  const t = useT();
-  const key = `folio.goals.${goal.kind}`;
-  const start = goalValues(t, goal, goal.baseline, locale);
-  const open = goal.state === "open";
-  const said = goalRow(t, goal, locale);
-  const asked = t(`${key}.text`);
-  return (
-    <article className={PANE} data-testid="folio-goal" data-goal={goal.id} data-kind={goal.kind} data-state={goal.state}>
-      <DetailHead
-        facts={joinFacts([
-          t("folio.goals.title"),
-          goal.opened_ms > 0 && fill(t("folio.goals.set"), { when: inkDay(goal.opened_ms, locale) }),
-          !open && goal.settled_ms > 0 && fill(t("folio.goals.judged"), { when: inkDay(goal.settled_ms, locale) }),
-        ])}
-        title={said.title}
-      >
-        <p className="flex items-center gap-2 text-body font-medium text-foreground" data-testid="folio-goal-state">
-          {goalIcon(goal)}
-          {capital(t(`folio.goals.state.${goal.state}`), locale)}
-        </p>
-      </DetailHead>
-      <Block>
-        <div className="flex flex-col gap-1.5">
-          {asked !== `${key}.text` && <p data-testid="folio-goal-text">{fill(asked, goalValues(t, goal, goal.progress, locale))}</p>}
-          {said.line && (
-            <p className="text-foreground" data-testid="folio-goal-progress">
-              {said.line}
-            </p>
-          )}
-          <p className="text-body text-muted-foreground" data-testid="folio-goal-baseline">
-            {goal.baseline.counted > 0 ? fill(t(`${key}.baseline`), start) : t("folio.goals.baseline_none")}
-          </p>
-        </div>
-      </Block>
-    </article>
-  );
-}
 
 /** A source's icon: two bars while it rests, else what it is (an issue, the code, an idea, ...). */
 export function sourceIcon(source: FolioSourceRecord): ReactNode {

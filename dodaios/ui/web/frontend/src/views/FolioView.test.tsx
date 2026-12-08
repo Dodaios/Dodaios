@@ -15,7 +15,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 
 import { FolioView } from "@/views/FolioView";
 import { loadLocaleChunk, setUiLanguage } from "@/i18n";
-import type { FolioOverview } from "@/lib/folioApi";
+import type { FolioGoal, FolioOverview } from "@/lib/folioApi";
 import { useEventStore } from "@/store/events";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeThreadsStore } from "@/store/ideThreads";
@@ -85,6 +85,22 @@ function backend() {
       return json({ ok: true });
     }
     if (url === "/api/folio/scout") return json({ ok: true });
+    const goal = /^\/api\/folio\/goals\/([^/]+)(\/give-up)?$/.exec(url);
+    if (goal) {
+      const found = state.goals.find((g) => g.id === goal[1])!;
+      if (goal[2]) {
+        // "Not this one": given up with the person's reason, and no lesson.
+        Object.assign(found, {
+          state: "given_up",
+          settled_ms: Date.now(),
+          reason: { ...found.reason, code: "not_this_one", text: String(body?.reason), until_ms: Date.now() + 14 * 86_400_000 },
+        });
+        return json({ ok: true });
+      }
+      if (typeof body?.pinned === "boolean") found.pinned = body.pinned;
+      if (typeof body?.locked === "boolean") found.locked = body.locked;
+      return json({ pinned: found.pinned, locked: found.locked });
+    }
     return json({ detail: "Not found" }, 404);
   });
 }
@@ -1013,11 +1029,11 @@ describe("the goals it set itself and what it knows about its work", () => {
     };
     const level = goalOf("goal:g-level");
     expect(level.dataset.goal).toBe("g-level");
-    expect(within(level).getByRole("heading").textContent).toBe("Reach level 3");
+    expect(within(level).getByRole("heading", { level: 2 }).textContent).toBe("Reach level 3");
     expect(level.textContent).toContain("Goals Nova set itself");
     expect(level.textContent).toContain("At least 3 of the next 5 level-2 runs are merged unchanged.");
-    expect(within(level).getByTestId("folio-goal-progress").textContent).toBe("2 of 5 runs so far, 1 of them merged unchanged.");
-    expect(within(level).getByTestId("folio-goal-baseline").textContent).toBe(
+    expect(within(level).getByTestId("folio-goal-progress-title").textContent).toBe("2 of 5 runs so far, 1 of them merged unchanged.");
+    expect(within(level).getByTestId("folio-goal-baseline-title").textContent).toBe(
       "When it was set: 2 of the last 5 level-2 runs merged unchanged.",
     );
     expect(within(level).getByTestId("folio-goal-state").textContent).toBe("Open");
@@ -1026,24 +1042,136 @@ describe("the goals it set itself and what it knows about its work", () => {
     expect(level.textContent).not.toContain("Need fewer follow-up orders");
 
     const source = goalOf("goal:g-source");
-    expect(within(source).getByRole("heading").textContent).toBe("Propose better work");
+    expect(within(source).getByRole("heading", { level: 2 }).textContent).toBe("Propose better work");
     expect(source.textContent).toContain("At most 1 of the next 4 proposals from this source (an idea of Nova) are declined or discarded.");
-    expect(within(source).getByTestId("folio-goal-progress").textContent).toBe("1 of 4 proposals so far, 1 of them declined or discarded.");
-    expect(within(source).getByTestId("folio-goal-baseline").textContent).toBe(
+    expect(within(source).getByTestId("folio-goal-progress-title").textContent).toBe("1 of 4 proposals so far, 1 of them declined or discarded.");
+    expect(within(source).getByTestId("folio-goal-baseline-title").textContent).toBe(
       "When it was set: 3 of its last 4 proposals declined or discarded.",
     );
 
     // A settled goal stays, with the numbers it was judged by.
     const nudges = goalOf("goal:g-nudges");
-    expect(within(nudges).getByRole("heading").textContent).toBe("Need fewer follow-up orders");
+    expect(within(nudges).getByRole("heading", { level: 2 }).textContent).toBe("Need fewer follow-up orders");
     expect(within(nudges).getByTestId("folio-goal-state").textContent).toBe("Met");
-    expect(within(nudges).getByTestId("folio-goal-progress").textContent).toBe("The median over 5 runs was 1.");
-    expect(within(nudges).getByTestId("folio-goal-baseline").textContent).toBe("When it was set: a median of 3 over the last 5 runs.");
+    expect(within(nudges).getByTestId("folio-goal-progress-title").textContent).toBe("The median over 5 runs was 1.");
+    expect(within(nudges).getByTestId("folio-goal-baseline-title").textContent).toBe("When it was set: a median of 3 over the last 5 runs.");
     expect(nudges.textContent).toMatch(/judged /);
     const first = goalOf("goal:g-first");
     expect(within(first).getByTestId("folio-goal-state").textContent).toBe("Missed");
-    expect(within(first).getByTestId("folio-goal-progress").textContent).toBe("2 of 5 runs were merged unchanged.");
-    expect(within(first).getByTestId("folio-goal-baseline").textContent).toBe("When it was set, no such run had finished here.");
+    expect(within(first).getByTestId("folio-goal-progress-title").textContent).toBe("2 of 5 runs were merged unchanged.");
+    expect(within(first).getByTestId("folio-goal-baseline-title").textContent).toBe("When it was set, no such run had finished here.");
+  });
+
+  it("reads a goal as a bet in rows: why, what it expected, each place of its window, its guardrail and what counts toward it", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    const level = within(openRow("goal:g-level")).getByTestId("folio-goal");
+    const title = (testid: string) => within(level).getByTestId(`${testid}-title`).textContent;
+    expect(title("folio-goal-trigger")).toBe("The runs here were not yet good enough for the next level.");
+    expect(title("folio-goal-bet")).toBe("Expected: 2 of 5");
+    expect(within(level).getByTestId("folio-goal-bet-meta").textContent).toBe("So far here: 4 of 9");
+    // Five places: the two it counted, the newest first, then three that wait.
+    const slots = within(level).getAllByTestId("folio-goal-slot");
+    expect(slots.map((slot) => `${slot.dataset.place}:${slot.dataset.filled}`)).toEqual(["2:true", "1:true", "3:false", "4:false", "5:false"]);
+    expect(within(slots[0]).getByTestId("folio-goal-slot-title").textContent).toBe("Sort notes by the day they were written");
+    expect(within(slots[0]).getByTestId("folio-goal-slot-meta").textContent).toMatch(/^Merged after you changed it \u00b7 /);
+    expect(within(slots[2]).getByTestId("folio-goal-slot-title").textContent).toBe("Waits for run 3 of 5");
+    expect(within(slots[2]).queryByRole("button")).toBeNull();
+    const [rail] = within(level).getAllByTestId("folio-goal-guardrail");
+    expect(within(rail).getByTestId("folio-goal-guardrail-title").textContent).toBe("Follow-up orders per run: judged at the end");
+    expect(within(rail).getByTestId("folio-goal-guardrail-meta").textContent).toBe(
+      "before: a median of 1 over 5 \u00b7 now: a median of 1 over 2",
+    );
+    // What it changes now: the waiting level-2 proposals count toward it, and open from here.
+    expect(title("folio-goal-effect")).toBe("Counts toward it: every level-2 run");
+    const next = within(level).getAllByTestId("folio-goal-next");
+    expect(next.map((row) => within(row).getByTestId("folio-goal-next-title").textContent)).toEqual(["Keep the chosen microphone after a restart"]);
+    expect(within(level).getByTestId("folio-goal-effect-meta").textContent).toBe("1 of 3 waiting proposals count toward it");
+    // A filled place opens its run's entry of the history, over the list.
+    fireEvent.click(within(within(screen.getByTestId("folio-pane")).getAllByTestId("folio-goal-behind")[0]).getByRole("button"));
+    const entry = within(screen.getByTestId("folio-pane")).getByTestId("folio-chronicle-entry");
+    expect(entry.textContent).toContain("Stop the sidebar from jumping on resize");
+    // No chart, no percentage, no box inside a row.
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByTestId("folio-pane").textContent).not.toContain("%");
+  });
+
+  it("pins a goal so it stands first, and locks an open one, from the person at the window", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    // What it learned stands newest first, whatever it is; a pinned goal stands before all of it.
+    const firstLearned = () => groupKeys("learned")[0];
+    expect(firstLearned()).toBe("source:scout");
+    const first = within(openRow("goal:g-first")).getByTestId("folio-goal");
+    // A goal that ended can be pinned, never locked or given up.
+    expect(within(first).queryByTestId("folio-goal-lock")).toBeNull();
+    expect(within(first).queryByTestId("folio-goal-not-this-one")).toBeNull();
+    fireEvent.click(within(first).getByTestId("folio-goal-pin"));
+    await waitFor(() => expect(writes()).toEqual(["PUT /api/folio/goals/g-first"]));
+    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ pinned: true });
+    await waitFor(() => expect(within(screen.getByTestId("folio-pane")).getByTestId("folio-goal-pin").getAttribute("aria-pressed")).toBe("true"));
+    wholeList();
+    expect(firstLearned()).toBe("goal:g-first");
+    const pinned = rowOf("goal:g-first");
+    expect(within(pinned).getByTestId("folio-row-mark").textContent).toBe("Pinned");
+    // Locking an open goal says so on its button.
+    const level = within(openRow("goal:g-level")).getByTestId("folio-goal");
+    fireEvent.click(within(level).getByTestId("folio-goal-lock"));
+    await waitFor(() => expect(writes()).toEqual(["PUT /api/folio/goals/g-first", "PUT /api/folio/goals/g-level"]));
+    await waitFor(() => expect(within(screen.getByTestId("folio-pane")).getByTestId("folio-goal-lock").textContent).toBe("Unlock"));
+  });
+
+  it("gives a goal up with the person's reason, in place, and it leaves no lesson", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    wholeList();
+    const lessonsBefore = groupKeys("learned").filter((key) => key?.startsWith("lesson:")).length;
+    expect(lessonsBefore).toBe(2);
+    const level = () => within(screen.getByTestId("folio-pane")).getByTestId("folio-goal");
+    openRow("goal:g-level");
+    fireEvent.click(within(level()).getByTestId("folio-goal-not-this-one"));
+    // No dialog: the reason is asked for in place, and nothing is sent without one.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const give = within(level()).getByTestId("folio-goal-give-up") as HTMLButtonElement;
+    expect(give.disabled).toBe(true);
+    fireEvent.change(within(level()).getByTestId("folio-goal-reason"), { target: { value: "  Level 2 is not   what matters now " } });
+    fireEvent.click(give);
+    await waitFor(() => expect(writes()).toEqual(["POST /api/folio/goals/g-level/give-up"]));
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ reason: "Level 2 is not what matters now" });
+    await waitFor(() => expect(level().dataset.state).toBe("given_up"));
+    expect(within(level()).getByTestId("folio-goal-reason-title").textContent).toBe("Not this one, you said: Level 2 is not what matters now");
+    expect(within(level()).getByTestId("folio-goal-rests-title").textContent).toMatch(/^Goals of this kind rest here until /);
+    expect(within(level()).queryByTestId("folio-goal-lesson")).toBeNull();
+    // Only pinning is left for a goal that ended.
+    expect(within(level()).queryByTestId("folio-goal-not-this-one")).toBeNull();
+    wholeList();
+    expect(groupKeys("learned").filter((key) => key?.startsWith("lesson:"))).toHaveLength(lessonsBefore);
+  });
+
+  it("says a refused control beside it, never in a toast", async () => {
+    failing["/api/folio/goals/g-level/give-up"] = [403, "Only the person at the app's window can do this."];
+    renderView();
+    await screen.findByTestId("folio-project");
+    const level = within(openRow("goal:g-level")).getByTestId("folio-goal");
+    fireEvent.click(within(level).getByTestId("folio-goal-not-this-one"));
+    fireEvent.change(within(level).getByTestId("folio-goal-reason"), { target: { value: "Not now" } });
+    fireEvent.click(within(level).getByTestId("folio-goal-give-up"));
+    const error = await within(level).findByTestId("folio-goal-control-error");
+    expect(error.textContent).toContain("Only the person at the app's window can do this.");
+    expect(useEventStore.getState().toasts).toEqual([]);
+    // The form stays, with the reason, so it can be sent again.
+    expect((within(level).getByTestId("folio-goal-reason") as HTMLInputElement).value).toBe("Not now");
+  });
+
+  it("marks the kind of work an open goal counts, with one quiet mark at the row's right", async () => {
+    // An open goal for level 1: the cell "fix, level 1" is framed by it.
+    Object.assign(state.goals.find((goal) => goal.id === "g-level")!, { subject: "1" });
+    renderView();
+    await screen.findByTestId("folio-project");
+    const framed = rowOf("cell:scout:fix:1");
+    expect(within(framed).getAllByTestId("folio-row-mark")).toHaveLength(1);
+    expect(within(framed).getByTestId("folio-row-mark").textContent).toBe("An open goal counts this work: Reach level 2");
+    expect(within(rowOf("cell:scout:prototype:3")).queryByTestId("folio-row-mark")).toBeNull();
   });
 
   it("says a median over no run only as how many runs are in", async () => {
@@ -1053,12 +1181,12 @@ describe("the goals it set itself and what it knows about its work", () => {
     await screen.findByTestId("folio-project");
     const goal = within(openRow("goal:g-nudges")).getByTestId("folio-goal");
     expect(goal.dataset.goal).toBe("g-nudges");
-    expect(within(goal).getByTestId("folio-goal-progress").textContent).toBe("0 of 5 runs so far.");
+    expect(within(goal).getByTestId("folio-goal-progress-title").textContent).toBe("0 of 5 runs so far.");
     open.progress = { counted: 2, value: 1.5 };
     await client.invalidateQueries({ queryKey: folioKeys.all });
     await waitFor(() => {
       const again = within(screen.getByTestId("folio-pane")).getByTestId("folio-goal");
-      expect(within(again).getByTestId("folio-goal-progress").textContent).toBe("2 of 5 runs so far, with a median of 1.5.");
+      expect(within(again).getByTestId("folio-goal-progress-title").textContent).toBe("2 of 5 runs so far, with a median of 1.5.");
     });
   });
 
@@ -1477,6 +1605,7 @@ describe("every word on the page is a word", () => {
     for (const stage of stages) expect(stageLines).not.toContain(stage);
     expect(new Set(stageLines).size).toBe(stages.length);
   });
+  // Thirty-six goals, each opened in turn: more than the default five seconds on a busy machine.
   it("for every goal, every way a run can end and every learning verdict", async () => {
     const [cell] = state.record[0].cells;
     const [goal] = state.goals;
@@ -1498,8 +1627,15 @@ describe("every word on the page is a word", () => {
       ...state.record[0].sources[0],
       source,
     }));
+    // Why each end came about, as the backend says it; a miss with the cause it was examined for.
+    const ends: Record<string, Partial<FolioGoal>> = {
+      met_at_a_cost: { reason: { ...goal.reason, code: "guardrail_fell", guardrails: ["median_nudges"] } },
+      given_up: { reason: { ...goal.reason, code: "not_this_one", text: "Not now", until_ms: goal.opened_ms + 9 * 86_400_000 } },
+      superseded: { reason: { ...goal.reason, code: "level_fell", by: "g-level" } },
+      missed: { cause: { code: "execution", evidence: [{ run: "r-dates", quote: "the test was never run" }], until_ms: 0 } },
+    };
     state.goals = (["level", "source", "nudges"] as const).flatMap((kind) =>
-      (["open", "met", "missed"] as const).flatMap((goalState) =>
+      (["open", "met", "missed", "met_at_a_cost", "given_up", "superseded"] as const).flatMap((goalState) =>
         [0, 3].map((counted) => ({
           ...goal,
           id: `g-${kind}-${goalState}-${counted}`,
@@ -1509,13 +1645,14 @@ describe("every word on the page is a word", () => {
           baseline: { counted, value: 1 },
           progress: { counted, value: 1.5 },
           settled_ms: goalState === "open" ? 0 : goal.opened_ms + 1000,
+          ...ends[goalState],
         })),
       ),
     );
     renderView();
     await screen.findByTestId("folio-project");
     const goalKeys = rowKeys().filter((key) => key?.startsWith("goal:"));
-    expect(goalKeys).toHaveLength(18);
+    expect(goalKeys).toHaveLength(36);
     for (const key of goalKeys) {
       const goal = within(openRow(key!)).getByTestId("folio-goal");
       expect(goal.dataset.goal).toBe(key!.slice("goal:".length));
@@ -1542,7 +1679,7 @@ describe("every word on the page is a word", () => {
     wholeList();
     expect(screen.getByTestId("folio-group-learned").textContent).not.toMatch(/\{\w+\}/);
     expect(rawKeys()).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe("when the page cannot be read", () => {

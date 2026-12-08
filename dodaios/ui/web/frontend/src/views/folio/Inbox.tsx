@@ -5,9 +5,11 @@
  * Every section is a quiet label and one bordered container; its rows are
  * separated by hairlines. A row is always the same two things: an icon that
  * carries the state (its shape and its colour together), and a title on one
- * line with one quiet line of facts under it. Nothing stands at its right: no
- * mark, no button, no badge and no box sits inside a row. Everything else is
- * in the row's detail, which a click opens over the list.
+ * line with one quiet line of facts under it. At most one small quiet mark
+ * stands at its right (the pin of a goal the person pinned, the target of an
+ * open goal that frames a kind of work); no button, no badge and no box sits
+ * inside a row. Everything else is in the row's detail, which a click opens
+ * over the list.
  */
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
@@ -24,9 +26,11 @@ import {
   LayoutList,
   Lightbulb,
   LightbulbOff,
+  Pin,
   Search,
   Shield,
   ShieldCheck,
+  Target,
 } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import type { FolioActions } from "@/hooks/useFolio";
@@ -34,7 +38,8 @@ import { folioApi, type FolioProject, type FolioRun } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { StateGlyph, cellMeta, cellState, cellTitle } from "./CellRecord";
-import { goalIcon, goalRow, sourceIcon, sourceStarted } from "./Learning";
+import { framingGoal, goalIcon, goalRow } from "./Goals";
+import { sourceIcon, sourceStarted } from "./Learning";
 import { ErrorLine, TextLink, joinFacts, tone } from "./parts";
 import { KIND_ICON } from "./visual";
 import { capital, timeOf, word, type Inbox, type InboxGroup, type InboxItem, type ProjectPage, type Translate } from "./words";
@@ -186,6 +191,8 @@ interface RowLook {
   state: string;
   title: string;
   meta: string;
+  /** The one small quiet mark at the row's right, with its words for a screen reader. */
+  mark?: { icon: ReactNode; label: string };
 }
 
 
@@ -263,15 +270,22 @@ function useRowLook(locale: string, page: ProjectPage) {
           state: capital(t(`folio.goals.state.${goal.state}`), locale),
           title: said.title,
           meta: joinFacts([said.line, when(item, goal.state === "open" ? "created" : "updated")]),
+          mark: goal.pinned ? { icon: <Pin aria-hidden="true" />, label: t("folio.goals.mark.pinned") } : undefined,
         };
       }
-      case "cell":
+      case "cell": {
+        // An open goal that counts this kind of work's runs frames its cell.
+        const framing = framingGoal(page.goals, item.cell);
         return {
           icon: <StateGlyph state={cellState(item.cell)} />,
           state: "",
           title: cellTitle(t, item.cell, item.shared),
           meta: joinFacts([cellMeta(t, item.cell), when(item, "updated")]),
+          mark: framing
+            ? { icon: <Target aria-hidden="true" />, label: fill(t("folio.goals.mark.frames"), { what: goalRow(t, framing, locale).title }) }
+            : undefined,
         };
+      }
       case "source": {
         const { source } = item;
         const resting = source.rest ? t("folio.record.state.resting") : "";
@@ -331,6 +345,12 @@ function Row({ item, look, onOpen }: { item: InboxItem; look: RowLook; onOpen: (
             </span>
           )}
         </span>
+        {look.mark && (
+          <span className="mt-1 flex shrink-0 text-muted-foreground [&>svg]:h-3.5 [&>svg]:w-3.5" title={look.mark.label} data-testid="folio-row-mark">
+            {look.mark.icon}
+            <span className="sr-only">{look.mark.label}</span>
+          </span>
+        )}
       </button>
     </li>
   );

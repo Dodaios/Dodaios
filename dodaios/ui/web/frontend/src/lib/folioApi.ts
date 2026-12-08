@@ -335,13 +335,42 @@ export interface FolioGoalParent {
 export interface FolioGoalReason {
   /**
    * `target_met`, `target_missed`, `guardrail_fell`, `project_off`, `project_gone`,
-   * `source_off`, `level_fell`.
+   * `source_off`, `level_fell`, `not_this_one`.
    */
   code: string;
   /** With `guardrail_fell`: the metrics that fell. */
   guardrails: string[];
   /** With `level_fell`: the id of the goal that replaced this one. */
   by: string;
+  /** With `not_this_one`: the person's reason. */
+  text: string;
+  /** With `not_this_one`: until when no goal of this kind and subject is opened; 0 without. */
+  until_ms: number;
+}
+
+/** A run or a proposal a goal names: one it counted, or one behind its trigger. */
+export interface FolioGoalItem {
+  id: string;
+  kind: "run" | "proposal";
+  /** The title of its work; "" when the backend does not know it. */
+  title: string;
+  /** How a run ended (`clean`, `corrected`, `closed`, `failed`, `declined`) or a proposal's state. */
+  outcome: string;
+  /** The run to open; "" for a proposal that never became one. */
+  run: string;
+  at_ms: number;
+}
+
+/**
+ * Why a missed goal was missed (#2348), when the backend examined it: `wrong_goal`,
+ * `wrong_plan`, `execution`, `surroundings`, `chance` or `not_examined`.
+ */
+export interface FolioGoalCause {
+  code: string;
+  /** The runs the cause rests on, with the passage quoted from each, when the backend names them. */
+  evidence: { run: string; quote: string }[];
+  /** Until when this kind of goal rests, when the backend says; 0 without. */
+  until_ms: number;
 }
 
 /**
@@ -371,6 +400,20 @@ export interface FolioGoal {
   guardrails: FolioGoalGuardrail[];
   parents: FolioGoalParent[];
   reason: FolioGoalReason;
+  /** Who set it: the assistant, or the person. Every goal so far is the assistant's. */
+  origin: "assistant" | "person";
+  /** The person pinned it: it stands first. */
+  pinned: boolean;
+  /** The person locked it: the assistant does not replace it. */
+  locked: boolean;
+  /** What it counted, the oldest first: one entry per filled place of its window. */
+  window: FolioGoalItem[];
+  /** The runs or proposals its trigger names, the newest first. */
+  behind: FolioGoalItem[];
+  /** The lesson it left, if any. */
+  lesson: { id: string; text: string; ts_ms: number } | null;
+  /** The cause of a miss, when the backend has one; null when it has none. */
+  cause: FolioGoalCause | null;
 }
 
 export type CapabilityState = "current" | "stale";
@@ -767,7 +810,38 @@ function normalizeParent(raw: unknown): FolioGoalParent {
   return { kind: parent.kind === "lesson" ? "lesson" : "goal", id: text(parent.id) };
 }
 
+function normalizeItem(raw: unknown): FolioGoalItem {
+  const item = fields(raw);
+  return {
+    id: text(item.id),
+    kind: item.kind === "proposal" ? "proposal" : "run",
+    title: text(item.title),
+    outcome: text(item.outcome),
+    run: text(item.run),
+    at_ms: count(item.at_ms),
+  };
+}
+
+/**
+ * The cause of a miss, read wherever the backend puts it: `cause` on the goal or in its
+ * `reason`, as a word or as `{code, evidence, until_ms}`. Null when there is none.
+ */
+function normalizeCause(raw: Record<string, unknown>): FolioGoalCause | null {
+  const reason = fields(raw.reason);
+  const said = raw.cause ?? reason.cause;
+  const shape = fields(said);
+  const code = typeof said === "string" ? said : text(shape.code) || text(shape.cause) || text(shape.kind);
+  if (!code) return null;
+  const evidence = list<unknown>(shape.evidence ?? reason.evidence ?? shape.quotes ?? reason.quotes)
+    .map((entry) => fields(entry))
+    .map((entry) => ({ run: text(entry.run) || text(entry.id), quote: text(entry.quote) || text(entry.passage) || text(entry.text) }))
+    .filter((entry) => entry.run || entry.quote);
+  return { code, evidence, until_ms: count(shape.until_ms) || count(reason.rests_until_ms) };
+}
+
 function normalizeGoal(raw: Partial<FolioGoal>): FolioGoal {
+  const loose = raw as Record<string, unknown>;
+  const lesson = fields(fields(loose.followed).lesson);
   return {
     id: text(raw.id),
     project: text(raw.project),
@@ -797,7 +871,20 @@ function normalizeGoal(raw: Partial<FolioGoal>): FolioGoal {
       code: text(fields(raw.reason).code),
       guardrails: texts(fields(raw.reason).guardrails),
       by: text(fields(raw.reason).by),
+      text: text(fields(raw.reason).text),
+      until_ms: count(fields(raw.reason).until_ms),
     },
+    origin: loose.origin === "person" ? "person" : "assistant",
+    pinned: raw.pinned === true,
+    locked: raw.locked === true,
+    window: list<unknown>(raw.window)
+      .map(normalizeItem)
+      .filter((item) => item.id),
+    behind: list<unknown>(raw.behind)
+      .map(normalizeItem)
+      .filter((item) => item.id),
+    lesson: text(lesson.id) ? { id: text(lesson.id), text: text(lesson.text), ts_ms: count(lesson.ts_ms) } : null,
+    cause: normalizeCause(loose),
   };
 }
 
@@ -955,4 +1042,9 @@ export const folioApi = {
   diff: (run: string, signal?: AbortSignal) => call<unknown>(`/runs/${id(run)}/diff`, { signal }).then(normalizeDiff),
   /** Look for new work in a project now. */
   scout: (project: string) => send<unknown>("POST", "/scout", { project }),
+  /** The person pins or locks a goal; a mark left out stays as it is. */
+  markGoal: (goal: string, marks: { pinned?: boolean; locked?: boolean }) =>
+    send<{ pinned: boolean; locked: boolean }>("PUT", `/goals/${id(goal)}`, marks),
+  /** "Not this one": the goal is given up, with the person's reason. */
+  giveUpGoal: (goal: string, reason: string) => send<unknown>("POST", `/goals/${id(goal)}/give-up`, { reason }),
 };

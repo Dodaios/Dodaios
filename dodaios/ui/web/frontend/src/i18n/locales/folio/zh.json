@@ -428,7 +428,9 @@
       "title": "{name} 给自己定的目标",
       "baseline_none": "定下目标时，这里还没有这类运行结束。",
       "set": "定于 {when}",
+      "set_ago": "{when}设定",
       "judged": "评定于 {when}",
+      "judged_ago": "{when}评定",
       "state": {
         "open": "进行中",
         "met": "已达成",
@@ -458,6 +460,106 @@
         "progress": "目前已有 {span} 次中的 {counted} 次运行，中位数是 {value}。",
         "progress_none": "目前已有 {span} 次中的 {counted} 次运行。",
         "result": "{counted} 次运行的中位数是 {value}。"
+      },
+      "section": {
+        "goal": "目标",
+        "why": "原因",
+        "bet": "押注",
+        "evidence": "证据",
+        "guardrails": "护栏",
+        "effect": "它改变了什么",
+        "result": "结果",
+        "followed": "之后发生了什么"
+      },
+      "by": {
+        "assistant": "由 {name} 设定",
+        "person": "由你设定"
+      },
+      "trigger": {
+        "below_top_level": "这里的运行还不足以达到下一级。",
+        "unwanted_proposals": "这个来源的提议被拒绝或丢弃得太多。",
+        "many_follow_ups": "运行在完成前需要很多后续指令。"
+      },
+      "parent": "之前的目标",
+      "bet": {
+        "expected": "预期：{what}",
+        "so_far": "这里目前：{what}",
+        "count": "{counted} 中的 {value}",
+        "median": "{counted} 次中的中位数为 {value}",
+        "too_few": "这里的记录还太少，无法预期",
+        "needed": "已有 {counted}，需要 {needed} 才能判断"
+      },
+      "slot": {
+        "run": "一次运行",
+        "proposal": "一个提议",
+        "counted_run": "第 {n} 次运行，共 {total} 次",
+        "counted_proposal": "第 {n} 个提议，共 {total} 个",
+        "waits_run": "等待第 {n} 次运行，共 {total} 次",
+        "waits_proposal": "等待第 {n} 个提议，共 {total} 个",
+        "none_run": "没有计入的运行",
+        "none_proposal": "没有计入的提议"
+      },
+      "rail": {
+        "clean_runs": "原样合并的运行",
+        "started_proposals": "变成运行的提议",
+        "bad_proposals": "被拒绝或丢弃的提议",
+        "median_nudges": "每次运行的后续指令",
+        "count": "{counted} 中的 {value}",
+        "median": "{counted} 次中的中位数为 {value}",
+        "before": "之前：{what}",
+        "now": "现在：{what}",
+        "too_few": "太少，无法判断",
+        "fell": "变差了",
+        "held": "守住了",
+        "pending": "结束时判断",
+        "verdict": "{what}：{detail}"
+      },
+      "effect": {
+        "level": "计入它的：每次 {level} 级运行",
+        "source": "计入它的：这个来源（{source}）的每个提议",
+        "nudges": "计入它的：每次运行",
+        "waiting": "{total} 个等待中的提议里有 {n} 个计入它",
+        "none_waiting": "现在没有提议在等待"
+      },
+      "reason": {
+        "project_off": "已放弃：项目被关闭",
+        "project_gone": "已放弃：项目已不存在",
+        "source_off": "已放弃：{name} 不再从这个来源提议",
+        "not_this_one": "不是这个，你说：{what}",
+        "level_fell": "已替换：项目跌到了 {level} 级以下",
+        "guardrail_fell": "已达成，但有一条护栏变差了"
+      },
+      "cause": {
+        "title": "原因：{what}",
+        "wrong_goal": "目标不值得或无法达到",
+        "wrong_plan": "提议切分得不好",
+        "execution": "编码代理把可靠的工作做砸了",
+        "surroundings": "项目、它的检查或编码工具发生了变化",
+        "chance": "偶然，运行太少无法判断",
+        "not_examined": "未检查",
+        "evidence": "引用：{n}"
+      },
+      "followed": {
+        "lesson": "它留下的教训",
+        "goal": "之后的目标",
+        "replaced_by": "取代了它",
+        "rests": "这类目标在这里暂停到 {until}"
+      },
+      "control": {
+        "pin": "置顶",
+        "unpin": "取消置顶",
+        "lock": "锁定",
+        "unlock": "解锁",
+        "lock_title": "{name} 不会替换已锁定的目标",
+        "not_this_one": "不是这个",
+        "reason_label": "为什么这个目标不对",
+        "reason_placeholder": "说说为什么这个目标不对",
+        "give_up": "放弃它",
+        "cancel": "取消"
+      },
+      "mark": {
+        "pinned": "已置顶",
+        "frames": "一个开放目标计入这项工作：{what}"
       }
     },
     "record": {

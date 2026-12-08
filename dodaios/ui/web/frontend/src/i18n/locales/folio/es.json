@@ -428,7 +428,9 @@
       "title": "Metas que {name} se ha puesto",
       "baseline_none": "Cuando se puso, aquí no había terminado ninguna ejecución de ese tipo.",
       "set": "puesta el {when}",
+      "set_ago": "puesta {when}",
       "judged": "evaluada el {when}",
+      "judged_ago": "evaluada {when}",
       "state": {
         "open": "abierta",
         "met": "cumplida",
@@ -458,6 +460,106 @@
         "progress": "{counted} de {span} ejecuciones hasta ahora, con una mediana de {value}.",
         "progress_none": "{counted} de {span} ejecuciones hasta ahora.",
         "result": "La mediana en {counted} ejecuciones fue {value}."
+      },
+      "section": {
+        "goal": "Meta",
+        "why": "Por qué",
+        "bet": "Apuesta",
+        "evidence": "Pruebas",
+        "guardrails": "Barandillas",
+        "effect": "Qué cambia",
+        "result": "Resultado",
+        "followed": "Qué vino después"
+      },
+      "by": {
+        "assistant": "Puesta por {name}",
+        "person": "Puesta por ti"
+      },
+      "trigger": {
+        "below_top_level": "Las ejecuciones aquí aún no eran lo bastante buenas para el siguiente nivel.",
+        "unwanted_proposals": "Demasiadas propuestas de esta fuente fueron rechazadas o descartadas.",
+        "many_follow_ups": "Las ejecuciones necesitaron muchas órdenes de seguimiento antes de terminar."
+      },
+      "parent": "la meta anterior",
+      "bet": {
+        "expected": "Esperado: {what}",
+        "so_far": "Hasta ahora aquí: {what}",
+        "count": "{value} de {counted}",
+        "median": "una mediana de {value} sobre {counted}",
+        "too_few": "Aún hay muy poco aquí para esperar nada",
+        "needed": "{counted} de las {needed} necesarias para decirlo"
+      },
+      "slot": {
+        "run": "Una ejecución",
+        "proposal": "Una propuesta",
+        "counted_run": "Ejecución {n} de {total}",
+        "counted_proposal": "Propuesta {n} de {total}",
+        "waits_run": "Espera la ejecución {n} de {total}",
+        "waits_proposal": "Espera la propuesta {n} de {total}",
+        "none_run": "Ninguna ejecución contada",
+        "none_proposal": "Ninguna propuesta contada"
+      },
+      "rail": {
+        "clean_runs": "Ejecuciones fusionadas sin cambios",
+        "started_proposals": "Propuestas que se convirtieron en ejecución",
+        "bad_proposals": "Propuestas rechazadas o descartadas",
+        "median_nudges": "Órdenes de seguimiento por ejecución",
+        "count": "{value} de {counted}",
+        "median": "una mediana de {value} sobre {counted}",
+        "before": "antes: {what}",
+        "now": "ahora: {what}",
+        "too_few": "muy poco para juzgar",
+        "fell": "empeoró",
+        "held": "se mantuvo",
+        "pending": "se juzga al final",
+        "verdict": "{what}: {detail}"
+      },
+      "effect": {
+        "level": "Cuenta para ella: cada ejecución de nivel {level}",
+        "source": "Cuenta para ella: cada propuesta de esta fuente ({source})",
+        "nudges": "Cuenta para ella: cada ejecución",
+        "waiting": "{n} de {total} propuestas en espera cuentan para ella",
+        "none_waiting": "Ahora no espera ninguna propuesta"
+      },
+      "reason": {
+        "project_off": "Abandonada: el proyecto se desactivó",
+        "project_gone": "Abandonada: el proyecto ya no está",
+        "source_off": "Abandonada: {name} ya no propone desde esta fuente",
+        "not_this_one": "Esta no, dijiste: {what}",
+        "level_fell": "Sustituida: el proyecto bajó del nivel {level}",
+        "guardrail_fell": "Cumplida, pero una barandilla empeoró"
+      },
+      "cause": {
+        "title": "Causa: {what}",
+        "wrong_goal": "la meta no valía la pena o no era alcanzable",
+        "wrong_plan": "las propuestas estaban mal cortadas",
+        "execution": "el agente de código falló en un trabajo sólido",
+        "surroundings": "el proyecto, sus comprobaciones o la herramienta de código cambiaron",
+        "chance": "azar, muy pocas ejecuciones para saberlo",
+        "not_examined": "no examinada",
+        "evidence": "citas: {n}"
+      },
+      "followed": {
+        "lesson": "la lección que dejó",
+        "goal": "la meta siguiente",
+        "replaced_by": "ocupó su lugar",
+        "rests": "Las metas de este tipo descansan aquí hasta {until}"
+      },
+      "control": {
+        "pin": "Fijar",
+        "unpin": "Soltar",
+        "lock": "Bloquear",
+        "unlock": "Desbloquear",
+        "lock_title": "{name} no sustituye una meta bloqueada",
+        "not_this_one": "Esta no",
+        "reason_label": "Por qué esta meta no es la adecuada",
+        "reason_placeholder": "Di por qué esta meta no es la adecuada",
+        "give_up": "Abandonarla",
+        "cancel": "Cancelar"
+      },
+      "mark": {
+        "pinned": "Fijada",
+        "frames": "Una meta abierta cuenta este trabajo: {what}"
       }
     },
     "record": {

@@ -253,6 +253,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
+| `goal_marks` | the person's pin and lock on a goal, kept apart from the goal's bet, which is never written again |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
 with the folder its change lived in. When a change it passed is merged, the
@@ -352,8 +353,11 @@ section stands unfolded and the row has the focus.
 
 A row is one button: an icon whose shape and colour say its state, a title on
 one line, and a quiet line of at most three facts that ends with the row's
-time. Nothing stands at its right. Inside a section the newest row stands
-first, by that time. A check carries no time in the contract and stands last.
+time. At most one small quiet mark stands at its right: the pin of a goal the
+person pinned, or the target on a kind of work an open goal counts. Inside a
+section the newest row stands first, by that time; a pinned goal stands
+before every other row of *Learned*. A check carries no time in the contract
+and stands last.
 
 A click on a row opens that row's own detail over the list (one goal, one
 check, one lesson, one source, one kind of work, one run), with a link back to
@@ -451,7 +455,7 @@ written again.
 | `met` | the window is full, the target was reached and no guardrail fell | `target_met` | no |
 | `met_at_a_cost` | the window is full and the target was reached, but a guardrail fell | `guardrail_fell`, with `guardrails`: the metrics that fell | no |
 | `missed` | the window is full and the target was not reached | `target_missed` | yes |
-| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), or the source is no longer one Folio answers for (`source_off`) | as named | no |
+| `given_up` | the window can no longer be filled: the person switched the project off (`project_off`), the project is gone from the library (`project_gone`), or the source is no longer one Folio answers for (`source_off`); or the person said "not this one" (`not_this_one`) | as named; `not_this_one` with `text` (the person's reason) and `until_ms` | no |
 | `superseded` | another goal replaced it: the project fell below the level the goal counts, so the goal for the level it is at now took its place | `level_fell`, with `by`: the id of the new goal | no |
 
 `given_up` and `superseded` leave no lesson: nothing was measured to the end.
@@ -470,6 +474,50 @@ it is opened and loses nothing.
 
 A goal changes nothing by itself. It is a measurement Folio commits to before
 the runs happen.
+
+**The person's marks** (`goal_marks`, kept apart from the goal so the bet is
+never written again). Three controls stand on a goal's detail, without a
+dialog; each needs the person at the app's window, like a seal:
+
+- **Pin** (any goal): it stands first, in `GET /api/folio` and in *Learned*,
+  and the page never cuts it, however many goals there are.
+- **Lock** (an open goal only): Folio never replaces it. A level goal whose
+  project fell below its level stays open while it is locked.
+- **Not this one** (an open goal only), with the person's reason (at most 300
+  characters): the goal ends `given_up` with
+  `reason: {"code": "not_this_one", "text", "until_ms"}` and leaves no lesson.
+  For 14 days (`NOT_THIS_ONE_MS`, the length of a source's rest) Folio opens no
+  goal of the same kind and subject in that project.
+
+| Route | Body | Answers |
+| --- | --- | --- |
+| `PUT /api/folio/goals/{id}` | `{"pinned"?, "locked"?}` | the goal's marks; 409 for an unknown goal, or a lock on a goal that ended |
+| `POST /api/folio/goals/{id}/give-up` | `{"reason"}` | 409 for an unknown goal, one that ended, or a reason of spaces only |
+
+`GET /api/folio` carries, on every goal, `pinned` and `locked`; `window`: the
+runs or proposals it counted, the oldest first, one entry per filled place
+(`{"id", "kind", "title", "outcome", "run", "at_ms"}`; for a goal that ended,
+the ones it was judged by); `behind`: the runs or proposals its trigger names,
+the newest first; and `followed.lesson`: the lesson a missed goal left
+(`{"id", "text", "ts_ms"}` or null). The page holds every run a shown goal
+names, beside the newest ones.
+
+**A goal's detail** (`views/folio/Goals.tsx`) is the page's list pattern, with
+no chart: a quiet label over one bordered container of rows per part.
+*Goal*: the sentence it counts, who set it and when. *Why*: the trigger in one
+sentence, the baseline, and the runs or proposals behind it, each opening its
+entry. *Bet*: "Expected: 2 of 5", with "So far here: 4 of 9" (or too few to
+say). *Evidence*: one row per place of the window, the filled ones newest
+first with their outcome, each opening its run, the ones that wait after
+them; then *Guardrails*, each with its state, before and now. While it is
+open, *What it changes*: which work counts toward it, and the waiting
+proposals that do. Once it ended, *Result*: the result beside what was
+expected, why it ended (the person's reason, a source switched off, the level
+that fell, the guardrail that got worse), and the cause of a miss with its
+quotes when the backend examined one; then *What followed*: the lesson it
+left, the goal that took its place, and a rest of this kind of goal while it
+lasts. A goal from before the bet shows what it has: its sentence, its
+baseline and how many places it counted.
 
 ### Which run starts next (`choice.py`)
 
@@ -678,6 +726,9 @@ A charter is the person's word about a project. Writing its lines, confirming
 it and discarding what waits need the person at the app's window, like a seal.
 An agent with the control key can read it and ask for a draft, which is in
 force for nothing.
+
+Pinning, locking and giving up a goal ("not this one") need the person at the
+app's window too. An agent with the control key reads a goal and nothing more.
 
 ## Not built yet
 

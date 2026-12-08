@@ -428,7 +428,9 @@
       "title": "Goals {name} set itself",
       "baseline_none": "When it was set, no such run had finished here.",
       "set": "set {when}",
+      "set_ago": "set {when}",
       "judged": "judged {when}",
+      "judged_ago": "judged {when}",
       "state": {
         "open": "open",
         "met": "met",
@@ -458,6 +460,106 @@
         "progress": "{counted} of {span} runs so far, with a median of {value}.",
         "progress_none": "{counted} of {span} runs so far.",
         "result": "The median over {counted} runs was {value}."
+      },
+      "section": {
+        "goal": "Goal",
+        "why": "Why",
+        "bet": "Bet",
+        "evidence": "Evidence",
+        "guardrails": "Guardrails",
+        "effect": "What it changes",
+        "result": "Result",
+        "followed": "What followed"
+      },
+      "by": {
+        "assistant": "Set by {name}",
+        "person": "Set by you"
+      },
+      "trigger": {
+        "below_top_level": "The runs here were not yet good enough for the next level.",
+        "unwanted_proposals": "Too many proposals from this source were declined or discarded.",
+        "many_follow_ups": "Runs needed many follow-up orders before they were done."
+      },
+      "parent": "the goal before it",
+      "bet": {
+        "expected": "Expected: {what}",
+        "so_far": "So far here: {what}",
+        "count": "{value} of {counted}",
+        "median": "a median of {value} over {counted}",
+        "too_few": "Too few here yet to expect anything",
+        "needed": "{counted} of the {needed} needed to say"
+      },
+      "slot": {
+        "run": "A run",
+        "proposal": "A proposal",
+        "counted_run": "Run {n} of {total}",
+        "counted_proposal": "Proposal {n} of {total}",
+        "waits_run": "Waits for run {n} of {total}",
+        "waits_proposal": "Waits for proposal {n} of {total}",
+        "none_run": "No run counted",
+        "none_proposal": "No proposal counted"
+      },
+      "rail": {
+        "clean_runs": "Runs merged unchanged",
+        "started_proposals": "Proposals that became a run",
+        "bad_proposals": "Proposals declined or discarded",
+        "median_nudges": "Follow-up orders per run",
+        "count": "{value} of {counted}",
+        "median": "a median of {value} over {counted}",
+        "before": "before: {what}",
+        "now": "now: {what}",
+        "too_few": "too few to judge",
+        "fell": "got worse",
+        "held": "held",
+        "pending": "judged at the end",
+        "verdict": "{what}: {detail}"
+      },
+      "effect": {
+        "level": "Counts toward it: every level-{level} run",
+        "source": "Counts toward it: every proposal from this source ({source})",
+        "nudges": "Counts toward it: every run",
+        "waiting": "{n} of {total} waiting proposals count toward it",
+        "none_waiting": "No proposal waits now"
+      },
+      "reason": {
+        "project_off": "Given up: the project was switched off",
+        "project_gone": "Given up: the project is gone",
+        "source_off": "Given up: {name} no longer proposes from this source",
+        "not_this_one": "Not this one, you said: {what}",
+        "level_fell": "Replaced: the project fell below level {level}",
+        "guardrail_fell": "Met, but a guardrail got worse"
+      },
+      "cause": {
+        "title": "Cause: {what}",
+        "wrong_goal": "the goal was not worth it or not reachable",
+        "wrong_plan": "the proposals were cut badly",
+        "execution": "the coding agent failed sound work",
+        "surroundings": "the project, its checks or the coding tool changed",
+        "chance": "chance, too few runs to tell",
+        "not_examined": "not examined",
+        "evidence": "quotes: {n}"
+      },
+      "followed": {
+        "lesson": "the lesson it left",
+        "goal": "the goal after it",
+        "replaced_by": "took its place",
+        "rests": "Goals of this kind rest here until {until}"
+      },
+      "control": {
+        "pin": "Pin",
+        "unpin": "Unpin",
+        "lock": "Lock",
+        "unlock": "Unlock",
+        "lock_title": "{name} does not replace a locked goal",
+        "not_this_one": "Not this one",
+        "reason_label": "Why this goal is not the one",
+        "reason_placeholder": "Say why this goal is not the one",
+        "give_up": "Give it up",
+        "cancel": "Cancel"
+      },
+      "mark": {
+        "pinned": "Pinned",
+        "frames": "An open goal counts this work: {what}"
       }
     },
     "record": {

@@ -556,7 +556,12 @@ function record(now: number): FolioRecord[] {
   ];
 }
 
-/** The goals it set itself: two open, one met and one missed in the history. */
+/**
+ * The goals it set itself: two open, one met and one missed in the history. The
+ * open level goal is a whole bet (trigger, prediction, guardrail, the two runs
+ * its window counted so far); the others are goals from before the bet, with
+ * only the numbers they had.
+ */
 function goals(now: number): FolioGoal[] {
   const base = {
     project: "harbor-notes",
@@ -567,7 +572,14 @@ function goals(now: number): FolioGoal[] {
     prediction: null,
     guardrails: [],
     parents: [],
-    reason: { code: "", guardrails: [], by: "" },
+    reason: { code: "", guardrails: [], by: "", text: "", until_ms: 0 },
+    origin: "assistant" as const,
+    pinned: false,
+    locked: false,
+    window: [],
+    behind: [],
+    lesson: null,
+    cause: null,
   };
   return [
     {
@@ -580,6 +592,18 @@ function goals(now: number): FolioGoal[] {
       baseline: { counted: 5, value: 2 },
       progress: { counted: 2, value: 1 },
       opened_ms: now - 3 * DAY,
+      trigger: { kind: "below_top_level", runs: ["r-older-5"], proposals: [] },
+      prediction: { value: 2, span: 5, so_far: { counted: 9, value: 4 }, too_few: false, needed: 5 },
+      guardrails: [
+        { metric: "median_nudges", baseline: { counted: 5, value: 1 }, reading: { counted: 2, value: 1 }, fell: false, too_few: false },
+      ],
+      window: [
+        { id: "r-older-7", kind: "run", title: "Keep the cursor in place after saving", outcome: "clean", run: "r-older-7", at_ms: now - 2 * DAY - 6 * HOUR },
+        { id: "r-dates", kind: "run", title: "Sort notes by the day they were written", outcome: "corrected", run: "r-dates", at_ms: now - 2 * DAY },
+      ],
+      behind: [
+        { id: "r-older-5", kind: "run", title: "Stop the sidebar from jumping on resize", outcome: "corrected", run: "r-older-5", at_ms: now - 11 * DAY },
+      ],
     },
     {
       ...base,

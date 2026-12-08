@@ -180,13 +180,18 @@ export function timeOf(item: InboxItem): number {
 /** The newest first; rows without a time keep their order, after the others. */
 const newestFirst = (items: InboxItem[]) => [...items].sort((a, b) => timeOf(b) - timeOf(a));
 
+/** A goal the person pinned stands before every other row of its section; the rest keep their order. */
+const pinned = (item: InboxItem) => item.type === "goal" && item.goal.pinned;
+const pinnedFirst = (items: InboxItem[]) => [...items].sort((a, b) => Number(pinned(b)) - Number(pinned(a)));
+
 /**
  * The page's list: what needs the person first (work to review, proposals to
  * approve), then the pull requests in work, the ideas (research and proposals
  * that come next), what is done, and what the assistant learned: its goals,
  * what it knows about each kind of work, where its proposals come from, its
  * checks and its lessons. With a `kind`, only the rows of that kind of work.
- * Inside every section the newest row stands first, by the time its line ends with.
+ * Inside every section the newest row stands first, by the time its line ends with;
+ * a goal the person pinned stands before them all.
  */
 export function inbox(page: ProjectPage, kind = ""): Inbox {
   const needs: InboxItem[] = [
@@ -231,7 +236,7 @@ export function inbox(page: ProjectPage, kind = ""): Inbox {
     { id: "work", items: only(work) },
     { id: "ideas", items: only(ideas) },
     { id: "past", items: only(past) },
-    { id: "learned", items: only(learned) },
+    { id: "learned", items: pinnedFirst(only(learned)) },
   ];
   return { groups, all: groups.flatMap((group) => group.items) };
 }

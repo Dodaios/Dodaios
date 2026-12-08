@@ -31,14 +31,15 @@ import { IdeaField, InboxList, KindPills } from "./folio/Inbox";
 import { CharterPage } from "./folio/Charter";
 import { CellDetail } from "./folio/CellRecord";
 import { ResearchDetail } from "./folio/Research";
-import { GoalDetail, SourceDetail } from "./folio/Learning";
+import { GoalDetail } from "./folio/Goals";
+import { SourceDetail } from "./folio/Learning";
 import { ProjectChoice, ReadingProjects } from "./folio/ProjectChoice";
 import { Blocked, ProjectHead } from "./folio/ProjectHead";
 import { ProposalDetail } from "./folio/Proposals";
 import { CheckDetail, LessonDetail, PastDetail } from "./folio/Records";
 import { ReviewDetail, WorkDetail, openRunPr } from "./folio/Runs";
 import { COLUMN, Count, ErrorLine, TextLink } from "./folio/parts";
-import { inbox, projectKinds, projectPage, waitingFor, type InboxItem } from "./folio/words";
+import { inbox, projectKinds, projectPage, waitingFor, type InboxItem, type ProjectPage as ProjectPageData } from "./folio/words";
 
 export function FolioView() {
   const ready = useLocaleChunk("folio");
@@ -269,7 +270,10 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
   const [left, setLeft] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   // A detail whose row left the list (approved, merged, discarded) gives way to the list.
-  const current = opened ? (inbox(page).all.find((item) => item.key === opened) ?? null) : null;
+  const everything = inbox(page).all;
+  const current = opened ? (everything.find((item) => item.key === opened) ?? null) : null;
+  // The rows a detail may point at (a goal's runs, its lesson, the goal after it).
+  const keys = new Set(everything.map((item) => item.key));
 
   const show = (key: string | null) => {
     setLeft(key === null ? opened : null);
@@ -293,6 +297,11 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
     const run = item.type === "review" || item.type === "work" || item.type === "past" ? item.run : undefined;
     if (run && openRunPr(run)) return;
     show(item.key);
+  };
+  /** A row a detail points at, by its key: a settled run the way `openRun` opens one, any other row over the list. */
+  const openKey = (key: string) => {
+    if (key.startsWith("past:run:")) openRun(key.slice("past:run:".length));
+    else show(key);
   };
   // The settled runs the page holds: a cell's last runs link to them.
   const pastRuns = new Map(page.settled.map((run) => [run.id, page.titles.get(run.proposal) || run.branch]));
@@ -319,6 +328,9 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
             seat={data.status.seat}
             pastRuns={pastRuns}
             onOpenRun={openRun}
+            page={page}
+            openable={(key) => keys.has(key)}
+            onOpenKey={openKey}
           />
         </div>
       ) : (
@@ -344,6 +356,9 @@ function Detail({
   seat,
   pastRuns,
   onOpenRun,
+  page,
+  openable,
+  onOpenKey,
 }: {
   item: InboxItem;
   project: FolioProject;
@@ -356,6 +371,12 @@ function Detail({
   /** The settled runs the list holds, by id, with the title of their work. */
   pastRuns: ReadonlyMap<string, string>;
   onOpenRun: (id: string) => void;
+  /** The project's page, for a detail that names other rows of it. */
+  page: ProjectPageData;
+  /** Whether the list holds a row of this key. */
+  openable: (key: string) => boolean;
+  /** Open a row by its key. */
+  onOpenKey: (key: string) => void;
 }) {
   switch (item.type) {
     case "research":
@@ -378,7 +399,9 @@ function Detail({
     case "past":
       return <PastDetail key={item.key} run={item.run} proposal={item.proposal} titles={titles} locale={locale} />;
     case "goal":
-      return <GoalDetail key={item.key} goal={item.goal} locale={locale} />;
+      return (
+        <GoalDetail key={item.key} goal={item.goal} page={page} locale={locale} actions={actions} openable={openable} onOpen={onOpenKey} />
+      );
     case "cell":
       return <CellDetail key={item.key} cell={item.cell} shared={item.shared} locale={locale} runs={pastRuns} onOpenRun={onOpenRun} />;
     case "source":
