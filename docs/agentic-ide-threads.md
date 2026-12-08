@@ -404,6 +404,30 @@ omit cloud targets from the picker. Selecting a different cloud repository
 or branch starts a new conversation. Reopening the same thread keeps its
 cloud task.
 
+For async cloud threads (`mode` `"session"` or `"task"`), `ThreadCloudBar.tsx`
+renders a compact action bar above the composer to open the session in the
+provider portal, refresh status, inspect a unified diff (where `supports_diff`
+is true), and apply the finished result locally or copy the CLI teleport
+command. The backing routes live in `dodaios/ui/web/agent_chat_routes/cloud.py`:
+
+- `GET /api/agent-chat/cloud/environments?provider=...&surface=...&account_id=...`
+- `GET /api/agent-chat/sessions/{session_id}/cloud/status`
+- `GET /api/agent-chat/sessions/{session_id}/cloud/diff`
+- `POST /api/agent-chat/sessions/{session_id}/cloud/apply`
+
+A Claude Cloud turn reads the session's own event stream
+(`claude_cloud_stream.py`) through the same translator as a local Claude Code
+turn, so tool calls, sub-agents (`parent_tool_use_id`, `task_*` lines), edited
+files and pull requests show the same way, and the cloud's `result` line fills
+`turn_finished` with the turn's tokens and cost. A cloud turn has no wall-clock
+limit, like a local one: the thread stops watching only once the stream has
+been silent for 30 minutes and the session no longer reports it is running
+(Codex Cloud: once the task shows no progress for 30 minutes). A provider
+cloud takes text only, so a picture attached to a cloud thread keeps its
+vision description in the prompt instead of going to the CLI as an image; the
+same holds for Codex on a connected computer, whose `--image=` path names a
+file on this computer (`plain_chat.native_images_reach`).
+
 ### Moving a thread between machines
 
 `dodaios/agent_chat/thread_moves.py` decides what a move keeps. The picker
@@ -412,10 +436,11 @@ works at any time:
 - **While a turn runs**, the pick is stored as `Session.pending_move`
   (`"here"` for this computer, otherwise the target `computer_id`) instead of
   being refused. The chip shows a clock and the waiting target. The move is
-  made when the turn ends (`_send_turn_cleanup`, and the restored-turn path in
-  `restore.py`), or at the next send if the app restarted in between. A pick
-  of the current place cancels a waiting move. A target that is gone by then
-  drops the move with a notice.
+  made when the turn ends (`_send_turn_cleanup`, and `_carry_on` in
+  `restore.py` for a turn reattached after a restart), or at the next send
+  when the restart itself ended the turn. A pick of the current place
+  cancels a waiting move. A target that is gone by then drops the move with
+  a notice.
 - **Between this computer and an SSH computer** (and between two SSH
   computers) a runner whose conversation lives in a file
   (`CONVERSATION_FILES`: `claude-cli` and `codex-cli`) keeps its
@@ -442,30 +467,6 @@ works at any time:
 Each move leaves a `thread_moved` notice in the timeline
 (`ThreadNoticeLines.tsx`): where the thread runs now and whether the agent
 kept its conversation, continues the cloud one, or starts fresh.
-
-For async cloud threads (`mode` `"session"` or `"task"`), `ThreadCloudBar.tsx`
-renders a compact action bar above the composer to open the session in the
-provider portal, refresh status, inspect a unified diff (where `supports_diff`
-is true), and apply the finished result locally or copy the CLI teleport
-command. The backing routes live in `dodaios/ui/web/agent_chat_routes/cloud.py`:
-
-- `GET /api/agent-chat/cloud/environments?provider=...&surface=...&account_id=...`
-- `GET /api/agent-chat/sessions/{session_id}/cloud/status`
-- `GET /api/agent-chat/sessions/{session_id}/cloud/diff`
-- `POST /api/agent-chat/sessions/{session_id}/cloud/apply`
-
-A Claude Cloud turn reads the session's own event stream
-(`claude_cloud_stream.py`) through the same translator as a local Claude Code
-turn, so tool calls, sub-agents (`parent_tool_use_id`, `task_*` lines), edited
-files and pull requests show the same way, and the cloud's `result` line fills
-`turn_finished` with the turn's tokens and cost. A cloud turn has no wall-clock
-limit, like a local one: the thread stops watching only once the stream has
-been silent for 30 minutes and the session no longer reports it is running
-(Codex Cloud: once the task shows no progress for 30 minutes). A provider
-cloud takes text only, so a picture attached to a cloud thread keeps its
-vision description in the prompt instead of going to the CLI as an image; the
-same holds for Codex on a connected computer, whose `--image=` path names a
-file on this computer (`plain_chat.native_images_reach`).
 
 ## Questions, approvals and plans
 
